@@ -78,6 +78,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
 
+#include "NanoPadMerge.h"   // Merge Controllers
 #include "NanoSlots.h"   // padmerge56: session/slots_gen (sections 7.8, 15.2)
 #include "NanoI18n.h"
 #include "NanoTriggerKeys.h"
@@ -2070,9 +2071,12 @@ bool NanoMenu::pairButtonKey(uint16_t code, int32_t value) {
 // Back is held back until it is let go (devkeys::backRelease): let go on its own it goes back then,
 // or, where Back doubles as the function button, a hold of 1 to 3 s opens the Quick Menu; with
 // another key pressed meanwhile it does nothing. Pressed while the Anbernic button is held it is a
-// chord, and neither acts. Returns true when the event is taken.
+// chord, and neither acts. Another player's Back (Controller Enable off, fdHotkeys) is no hotkey and no
+// part of player 1's hold: it goes back as it is pressed, as their other buttons act. A release goes by
+// its press. Returns true when the event is taken.
 bool NanoMenu::backKey(int32_t value) {
     if (value == 2) return true;
+    if (!fdHotkeys(mCurrentInputFd) && !(value == 0 && mBackHeld && mBackFd == mCurrentInputFd)) return false;
     const int64_t now = android::uptimeMillis();
     if (value == 1) {
         mBackHeld = true;
@@ -3367,6 +3371,20 @@ bool NanoMenu::fdMenuAllowed(int fd) {
     return nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd());
 }
 
+bool NanoMenu::fdHotkeys(int fd) {
+    if (!fdMenuAllowed(fd)) return false;
+    if (anySlotFd()) return true;
+    const int merge = padmerge::mergeOn([](const std::string& key) { return android::base::GetProperty(key, ""); }) ? 1 : 0;
+    if (mFirstPadMerge != merge || mFirstPadGen != mInputGen) {
+        std::vector<nanofirstpad::Node> nodes;
+        for (int f : mInputFds) nodes.push_back(nanofirstpad::readNode(f, fdPlayer(f)));
+        mFirstPad.update(std::move(nodes), merge != 0);
+        mFirstPadMerge = merge;
+        mFirstPadGen = mInputGen;
+    }
+    return !mFirstPad.guest(fd);
+}
+
 
 // padmerge56 (section 7.8): the runner session. Nothing here blocks the render thread: the
 // property is written once, and gammapad's acknowledgement (its slots file's session line
@@ -3462,11 +3480,10 @@ void NanoMenu::qrSlotsRescan() {
 // down, read from the devices; *fdOut gets the one it is down on.
 bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
     const std::vector<int> codes = devkeys::current().modifierCodes();
-    const bool anySlot = anySlotFd();
     for (int fd : mInputFds) {
-        // Player 1's button only: a slot 2..16 (or, while slots exist, raw pad) press of the
-        // same code is not the Anbernic button (section 8.2).
-        if (!nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)) continue;
+        // Player 1's button only: another player's press of the same code is not the Anbernic
+        // button (section 8.2).
+        if (!fdHotkeys(fd)) continue;
         unsigned char state[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
         for (int code : codes) {
@@ -3476,10 +3493,11 @@ bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
     return false;
 }
 
-// Back is down on a device, whichever player's: the Quick Resume splash asks before a hold counts, since
-// the release may be among lost events.
+// Player 1's Back is down (fdHotkeys): the Quick Resume splash asks before a hold counts, since the
+// release may be among lost events.
 bool NanoMenu::backPhysicallyDown() {
     for (int fd : mInputFds) {
+        if (!fdHotkeys(fd)) continue;
         unsigned char state[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
         for (int code = 0; code <= KEY_MAX; code++)
@@ -3858,7 +3876,8 @@ void NanoMenu::pollInput() {
         while (nextInputEvent(fd, ev)) {
             // padmerge56: menus and Thimsy's chords are player 1's (section 8.2). Slots 2..16
             // are dropped here, and raw gamepad nodes while a slot device is open; with no
-            // slot (Controller Enable off) every controller drives the menus (Q18). Replayed
+            // slot (Controller Enable off) every controller drives the menus (Q18), but the
+            // function button and the chords below are player 1's then too (fdHotkeys). Replayed
             // keys are player 1's own, put back by Nano itself.
             if (!mKeyReplaying) {
                 if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;
@@ -3915,7 +3934,8 @@ void NanoMenu::pollInput() {
             }
             // The Anbernic button's own state, for Anbernic + Volume (brightness). Its release can be
             // missed (inputEventsLost, the overlay raise and hide clear it).
-            if (ev.type == EV_KEY && devkeys::isModifierCode(ev.code) && ev.value != 2) {
+            if (ev.type == EV_KEY && devkeys::isModifierCode(ev.code) && ev.value != 2
+                && (mKeyReplaying || (ev.value == 0 && mAnbernicFd == fd) || fdHotkeys(fd))) {
                 mAnbernicHeld = (ev.value != 0);
                 mAnbernicFd = fd;
             }
@@ -4069,14 +4089,21 @@ void NanoMenu::pollInput() {
                 if (ev.value == 0) chordLetGo = mChordWaits.letGo(fd, ev.code);
                 else if (ev.value == 1) mChordWaits.drop(fd, ev.code);
             }
+            // Controller Enable off: another player's function button opens and closes nothing (fdHotkeys).
+            // The test screens show it like any button.
+            if (!mKeyReplaying && ev.type == EV_KEY
+                && (ev.code == KEY_F10 || ev.code == BTN_MODE || devkeys::isFunctionCode(ev.code))
+                && !mGpTestActive && !mGpCalibActive && !fdHotkeys(fd)) continue;
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.
             // Not the pad under a touch-only pop-up on the second screen (Dual Screen over a game): the game
             // has the pad, and the pad gate below drops it for Nano.
-            // A press with the Anbernic button held is a chord and still the pop-up's to swallow.
+            // A press with the Anbernic button held is a chord and still the pop-up's to swallow; another
+            // player's then is still the game's (fdHotkeys).
             if (!touchEv && (mPromptUp || !mPromptSwallowUp.empty()) &&
-                !(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))) {
+                !(mDualTouchOnly && !mKeyReplayTouch && overlaypause::isPadEvent(ev.type, ev.code)
+                  && !(mAnbernicHeld && fdHotkeys(fd)))) {
                 int pc = ev.code;
                 if (ev.type == EV_KEY && pc != KEY_F10 && devkeys::isFunctionCode(pc)) pc = KEY_F10;
                 else if (ev.type == EV_KEY && pc != KEY_BACK && devkeys::current().isBack(pc)) pc = KEY_BACK;
@@ -4121,20 +4148,27 @@ void NanoMenu::pollInput() {
                     if (backKey(ev.value)) continue;
                 } else if (mBackHeld && ev.value != 0
                            && ((ev.type == EV_KEY && ev.value == 1)
-                               || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
+                               || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))
+                           && (mBackFd == fd || fdHotkeys(fd))) {
                     mBackUsed = true;
                 }
             }
+            const int pairIdx = ev.type == EV_KEY ? hkcombo::indexOfLinux(ev.code) : -1;
+            // Another player's button (Controller Enable off, fdHotkeys) makes no chord and ends none of
+            // player 1's: it goes on as a plain key of the menu. Asked for a button only while it matters.
+            const bool chordKey = mKeyReplaying || !(mAnbernicHeld || mAnbernicArmed || pairIdx >= 0 || pairAnyHeld())
+                || !(ev.type == EV_KEY || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))
+                || fdHotkeys(fd);
             // Anbernic + the Switch Screen Button (the top button) in dual screen mode (screenSwap);
             // over an app PhoneWindowManager reads it (screenSwapPoll).
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
                 && anbernicPhysicallyDown() && screenChordKey(fd, ev.code)) {
                 mAnbernicArmed = false;
                 mChordWaits.add({ev.code, fd, hkcombo::kSwitchScreen, -1});
                 continue;
             }
             // Anbernic + the Button Map Button (the bottom button) opens the button map.
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && anbernicPhysicallyDown()
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && anbernicPhysicallyDown()
                 && bmapChordKey(fd, ev.code, ev.value)) {
                 mAnbernicArmed = false;
                 continue;
@@ -4142,7 +4176,7 @@ void NanoMenu::pollInput() {
             // Anbernic + Select turns the display shader on or off (the selected shader is kept), and
             // Anbernic + Start opens or closes the Applications view, each as Select or Start is let go
             // (menuChordRun). The Quick Menu does not open on the Anbernic button's release.
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
                 && (ev.code == BTN_SELECT || ev.code == BTN_START)
                 && anbernicPhysicallyDown()) {
                 mAnbernicArmed = false;
@@ -4153,10 +4187,10 @@ void NanoMenu::pollInput() {
             // A button pressed while the Anbernic button is held makes it a chord: the Quick Menu does
             // not open on its release, and the chord's button does nothing here. A Volume key still
             // goes on, as Anbernic + Volume (brightness).
-            if (mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
+            if (chordKey && mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
                 && (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN)) {
                 mAnbernicArmed = false;
-            } else if (mAnbernicArmed && ev.value != 0
+            } else if (chordKey && mAnbernicArmed && ev.value != 0
                 && ((ev.type == EV_KEY && ev.code != KEY_F10 && ev.code != BTN_MODE && ev.code != BTN_TOUCH
                      && ev.code != KEY_POWER)
                     || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
@@ -4165,9 +4199,8 @@ void NanoMenu::pollInput() {
             }
             // Start + Select (or the hotkey combo) + the Button Map Button opens it too, in the menus
             // only (bmapChordKey). Not with a Button Map Button that is one of the pair's own.
-            const int pairIdx = ev.type == EV_KEY ? hkcombo::indexOfLinux(ev.code) : -1;
             if (pairIdx >= 0 && !mKeyReplaying) pairsRefresh();
-            if (!mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
+            if (chordKey && !mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
                 bool pairDown = false;
                 for (const auto& p : mPairs)
                     pairDown = pairDown || (p.a >= 0 && !p.has(pairIdx) && mPairHeld[p.a] && mPairHeld[p.b]);
@@ -4179,9 +4212,10 @@ void NanoMenu::pollInput() {
             // Not under a touch-only menu (Dual Screen over a game): Start, Select and the hotkey combo are
             // the game's there, which has them (no drop_input); taken here they would also close Nano's menu.
             if (!mKeyReplaying && !mDualTouchOnly) {
-                if (pairIdx >= 0 && (pairLive(pairIdx) || mPairHeld[pairIdx])) {
+                if (pairIdx >= 0 && (chordKey ? pairLive(pairIdx) || mPairHeld[pairIdx]
+                                              : mPairHeld[pairIdx] && mPairFd[pairIdx] == fd)) {
                     if (pairButtonKey(ev.code, ev.value)) continue;
-                } else if (pairAnyHeld() && ev.value != 0
+                } else if (chordKey && pairAnyHeld() && ev.value != 0
                            && ((ev.type == EV_KEY && ev.value == 1)
                                || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
                     pairMarkUsed(-1);
@@ -4716,7 +4750,7 @@ void NanoMenu::pollInput() {
                 // the button's own events, and is cleared wherever its release can be missed
                 // (inputEventsLost, the overlay raise and hide), so plain volume stays volume.
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
-                    if (mAnbernicHeld && anbernicPhysicallyDown()) {   // a release can have been drained
+                    if (mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
                                                                       nanoseam::hud::present())) {

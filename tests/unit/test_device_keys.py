@@ -12,6 +12,7 @@ import re
 import tempfile
 
 from tests import util
+from tests.unit import test_chord_release as chord_release
 from tests.unit import test_screen_arrangement as arrangement
 
 TABLE = os.path.join(util.MODS, "device-keys.json")
@@ -24,6 +25,8 @@ CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
 TRIGGER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/trigger_keys.json")
 OTHER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/other_controller.json")
+PLAYER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/player_one.json")
+PLAYER_CHECK = os.path.join(util.TESTS, "fixtures/device_keys/PlayerOneCheck.java")
 FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
 PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 # What an entry, one of its keys and its match may name (HOTKEYS.md, How a device's buttons are found): the
@@ -478,6 +481,57 @@ class JavaResolver(util.TestCase):
             p = self.write("cases.json", json.dumps({"table": "t.json", "cases": [{"props": {"ro.product.vendor.model": "RG405M"}}]}))
             (r,) = self.resolve(p)
             self.assertEqual((r["id"], r["function_linux"], r["shared_back"]), ("builtin", [68, 316], False), bad)
+
+
+def player_one_lines(doc):
+    """player_one.json as PlayerOneCheck reads it."""
+    lines = []
+    for case in doc["player_one"]:
+        lines.append(["case", int(case.get("running", False)), int(case.get("merge", True)), int(case.get("after", False))])
+        for place, d in enumerate(case["devices"], 1):
+            if d is None:
+                lines.append(["gone", place])
+                continue
+            name, vendor, product, sources, external, number = d[:6]
+            lines.append(["device", d[6] if len(d) > 6 else place, name, vendor, product, sources, int(external), number])
+    lines += [["merge", new, old] for new, old, _ in doc["merge_controllers"]]
+    return "".join("\t".join(map(str, line)) + "\n" for line in lines)
+
+
+class PlayerOne(util.TestCase):
+    def test_player_one_devices(self):
+        """Only player 1 has the hotkeys, with Controller Enable off too: the handheld's own controls and, with
+        Merge Controllers on, the first external controller (ThimsyDeviceKeys.playerOneDevices and FirstPad),
+        whichever others come and go; every controller where no built-in pad can be told. It needs a JDK and no
+        AOSP tree, so that it runs on GitHub."""
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
+        with open(PLAYER_CASES, encoding="utf-8") as f:
+            doc = json.load(f)
+        resolver = arrangement.new_file(util.thimsy_patch(text=True), POLICY_REL)
+        # The class reads its table with org.json, which nothing here asks for.
+        files = {rel: text for rel, text in chord_release.STUBS.items() if rel.startswith("org/json/")}
+        files["com/android/server/policy/ThimsyDeviceKeys.java"] = resolver
+        with tempfile.TemporaryDirectory() as work:
+            sources = [PLAYER_CHECK]
+            for rel, text in files.items():
+                sources.append(os.path.join(work, "src", rel))
+                os.makedirs(os.path.dirname(sources[-1]), exist_ok=True)
+                with open(sources[-1], "w", encoding="utf-8") as f:
+                    f.write(text)
+            classes, cases = os.path.join(work, "classes"), os.path.join(work, "cases.txt")
+            with open(cases, "w", encoding="utf-8") as f:
+                f.write(player_one_lines(doc))
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes, *sources], timeout=300))
+            got = self.assertOk(util.run([java, "-cp", classes, "com.android.server.policy.PlayerOneCheck",
+                                          cases])).stdout.split("\n")
+        want = [(c["name"], "".join(map(str, c["want"]))) for c in doc["player_one"]]
+        want += [(f"Merge Controllers {new!r}, before {old!r}", str(on)) for new, old, on in doc["merge_controllers"]]
+        self.assertEqual(len(got), len(want) + 1)
+        for (name, answer), line in zip(want, got):
+            with self.subTest(name):
+                self.assertEqual(line, answer)
 
 
 class ChordHoldWiring(util.TestCase):

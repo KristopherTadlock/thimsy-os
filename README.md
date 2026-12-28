@@ -293,7 +293,9 @@ because players 2 and up never send those system keys). See HOTKEYS.md,
 **Controller Enable** is on by default where it was never set; if you turned
 it off, it stays off. With it off there are no players and no Merge:
 controllers reach apps as they are, apps number them in the order they see
-them, and every controller uses the menus and Thimsy's hotkeys.
+them, and every controller moves in Nano's menus. Thimsy's hotkeys and the
+Back hold are still player 1's alone: the handheld's own controls and, with
+Merge Controllers on, the first external controller.
 
 Each player device has exactly the axes a real Xbox Wireless Controller
 has: the left stick, the right stick (Z/RZ), the two analog triggers and the

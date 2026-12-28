@@ -311,12 +311,30 @@ public class HeldCheck {
         f = new Fake();
         f.down(5, A);
         check(ThimsyDeviceKeys.heldOnPlayerOne(f, sup, A), "the built-in function node counts");
-        // gammapad off (Controller Enable off, Q18): any device
+        // gammapad off (Controller Enable off): player 1's devices only, there too
         final ThimsyDeviceKeys.PlayerOneSnapshot off = new ThimsyDeviceKeys.PlayerOneSnapshot(false, 0,
-                new int[0], new boolean[0]);
+                new int[] {1, 2}, new boolean[] {true, false});
         f = new Fake();
         f.down(2, A);
-        check(ThimsyDeviceKeys.heldOnPlayerOne(f, () -> off, A), "gammapad off: any device's key counts");
+        check(!ThimsyDeviceKeys.heldOnPlayerOne(f, () -> off, A), "gammapad off: another player's key does not count");
+        f.down(1, A);
+        check(ThimsyDeviceKeys.heldOnPlayerOne(f, () -> off, A), "gammapad off: player 1's does");
+
+        // A key goes by its press until it is let go, whatever its device is by then.
+        ThimsyDeviceKeys.Presses presses = new ThimsyDeviceKeys.Presses();
+        final int none = ThimsyDeviceKeys.Presses.UNKNOWN;
+        check(presses.answer(1, A, true) == none, "a release whose press was not seen");
+        presses.press(1, A, true);
+        presses.press(2, A, false);
+        check(presses.answer(1, A, false) == 1 && presses.answer(2, A, false) == 0, "each device's own press");
+        check(presses.answer(1, A + 1, false) == none, "another key");
+        check(presses.held(f, A) && !presses.held(f, A + 1), "player 1's press, still down");
+        check(presses.answer(1, A, true) == 1 && presses.answer(1, A, true) == none, "forgotten once let go");
+        check(!presses.held(f, A), "player 2's press is not player 1's hold");
+        presses.press(2, A, true);
+        check(presses.answer(2, A, false) == 1, "a new press has its own answer");
+        for (int i = 0; i < 40; i++) presses.press(3, 200 + i, true);   // releases that never came
+        check(presses.answer(2, A, false) == none && presses.answer(3, 239, false) == 1, "the oldest goes");
 
         // JF3: an unseen id rebuilds the snapshot, at most every 100 ms; an id no device has is no player 1's
         check(!ThimsyDeviceKeys.unknownIdRebuilds(1099, 1000) && ThimsyDeviceKeys.unknownIdRebuilds(1100, 1000),

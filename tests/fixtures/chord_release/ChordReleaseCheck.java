@@ -13,7 +13,10 @@ import java.util.Set;
 final class Slog {
     static void i(String t, String m) {}
     static void d(String t, String m) {}
+    static void w(String t, String m) {}
 }
+
+final class WindowManagerPolicy { static final int FLAG_INJECTED = 0x01000000; }
 
 final class SystemClock {
     static long now = 1000;
@@ -22,7 +25,11 @@ final class SystemClock {
 
 final class SystemProperties {
     static final Map<String, String> P = new HashMap<>();
-    static String get(String k, String d) { return P.getOrDefault(k, d); }
+    /** "gammapad=0": Controller Enable off, where the service does not run. */
+    static String get(String k, String d) {
+        if (k.equals("init.svc.gammapad")) return "0".equals(P.get("gammapad")) ? "stopped" : "running";
+        return P.getOrDefault(k, d);
+    }
     static String get(String k) { return get(k, ""); }
     static long getLong(String k, long d) { return P.containsKey(k) ? Long.parseLong(P.get(k)) : d; }
     static boolean getBoolean(String k, boolean d) { return P.containsKey(k) ? P.get(k).equals("1") : d; }
@@ -39,6 +46,7 @@ final class InputDevice {
     private final String mName;
     private final int mVendor, mProduct, mSources;
     private final boolean mExternal;
+    int number = 0;
     InputDevice(String name, int vendor, int product, int sources, boolean external) {
         mName = name;
         mVendor = vendor;
@@ -51,12 +59,32 @@ final class InputDevice {
     int getProductId() { return mProduct; }
     int getSources() { return mSources; }
     boolean isExternal() { return mExternal; }
+    int getControllerNumber() { return number; }
 }
 
 final class InputManager {
     private static final int PAD_SOURCES = ThimsyDeviceKeys.SOURCE_KEYBOARD | ThimsyDeviceKeys.SOURCE_GAMEPAD;
-    int[] getInputDeviceIds() { return new int[] {-1, PhoneWindowManager.PAD, PhoneWindowManager.PAD2}; }
+    int[] getInputDeviceIds() {
+        return new int[] {-1, 1, PhoneWindowManager.PAD, PhoneWindowManager.PAD2, 9};
+    }
     InputDevice getInputDevice(int id) {
+        final InputDevice d = device(id);
+        if (d == null || (d.getSources() & ThimsyDeviceKeys.SOURCE_GAMEPAD) != ThimsyDeviceKeys.SOURCE_GAMEPAD) return d;
+        d.number = id == 1 ? 1 : (id - PhoneWindowManager.PAD + 1) + ("1".equals(SystemProperties.get("handheld", "")) ? 1 : 0);
+        return d;
+    }
+    private static InputDevice device(int id) {
+        // "handheld=1": the handheld's own pad beside the two controllers, which pressed nothing itself.
+        if (id == 1) {
+            return !"1".equals(SystemProperties.get("handheld", "")) ? null
+                    : new InputDevice("Handheld Pad", 0x484b, 0x1101, PAD_SOURCES, false);
+        }
+        if ((id == PhoneWindowManager.PAD || id == PhoneWindowManager.PAD2)
+                && "running".equals(SystemProperties.get("init.svc.gammapad", ""))
+                && !"gone".equals(SystemProperties.get("pad1", ""))) {
+            return new InputDevice("Thimsy Player " + (id == PhoneWindowManager.PAD ? 1 : 2), 0x045e, 0x0b13,
+                    PAD_SOURCES, true);
+        }
         if (id == PhoneWindowManager.PAD) {
             switch (SystemProperties.get("pad1", "")) {
                 case "gone": return null;
@@ -116,7 +144,8 @@ public final class PhoneWindowManager {
     static final String TAG = "check";
     public static final List<String> log = new ArrayList<>();
     static final int PAD = 7;   // Thimsy Player 1's device
-    static final int PAD2 = 8;   // another one ("+l1@2"): a hotkey's only with Controller Enable off ("gammapad=0")
+    static final int PAD2 = 8;   // another one ("+l1@2"): a hotkey's only with Controller Enable off ("gammapad=0"),
+                                 // and then only where it is player 1's too (ThimsyDeviceKeys.playerOneDevices)
 
     // The keys the app has down. HAS: one that heeds the cancelled releases the dispatcher sends as a key of the
     // pad is kept from it; IGNORES: one that does not (YabaSanshiro 2).
@@ -200,15 +229,19 @@ public final class PhoneWindowManager {
     private final Set<Integer> mHeld2 = new HashSet<>();   // on PAD2
     private final ThimsyDeviceKeys.KeyStateQuery mNanoKeyState = (device, keyCode) -> heldOn(device, keyCode) ? 1 : 0;
     private boolean heldOn(int device, int keyCode) {
-        return (device != PAD2 && mHeld.contains(keyCode)) || ((device == -1 || device == PAD2) && mHeld2.contains(keyCode));
+        return (device != PAD2 && device != 1 && mHeld.contains(keyCode)) || ((device == -1 || device == PAD2) && mHeld2.contains(keyCode));
     }
-    private ThimsyDeviceKeys.PlayerOneSnapshot nanoPlayerOneSnapshot() {
-        return new ThimsyDeviceKeys.PlayerOneSnapshot(!"0".equals(SystemProperties.get("gammapad", "")), 0,
-                new int[0], new boolean[0]);
-    }
-    // Any controller's with Controller Enable off.
-    private boolean held(int keyCode) { return heldOn(nanoPlayerOneSnapshot().gammapadRunning ? PAD : -1, keyCode); }
-    private boolean nanoHeldOnPlayerOne(int keyCode) { return held(keyCode); }
+    private static final long NANO_PLAYER_ONE_MAX_AGE_MS = 1000;
+    private volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;
+    private final java.util.concurrent.atomic.AtomicInteger mNanoSlotWarned =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final ThimsyDeviceKeys.FirstPad mNanoFirstPad = new ThimsyDeviceKeys.FirstPad();
+    private final ThimsyDeviceKeys.Presses mNanoPresses = new ThimsyDeviceKeys.Presses();
+    private volatile int mNanoGuestBack;
+    private boolean mBackPressed;
+    private final java.util.function.Supplier<ThimsyDeviceKeys.PlayerOneSnapshot> mNanoPlayerOneSupplier =
+            this::nanoPlayerOneSnapshot;
+    private boolean held(int keyCode) { return nanoHeldOnPlayerOne(keyCode); }
     private boolean nanoOverApp(int policyFlags) { return !"1".equals(SystemProperties.get("show_overlay", "0")); }
     private boolean nanoFunctionOverApp(int policyFlags, boolean home) { return nanoOverApp(policyFlags); }
     private boolean nanoComboOverApp(int policyFlags) {
@@ -250,7 +283,7 @@ public final class PhoneWindowManager {
         final int policyFlags = 0;
         final int keyCode = event.getKeyCode();
         final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        final boolean nanoChordKey = event.getDeviceId() != PAD2 || !nanoPlayerOneSnapshot().gammapadRunning;
+@PLAYER@
         final NanoKeys nanoKeys = nanoKeys();
 @HOLD@
         final boolean sharedBackKey = nanoKeys.sharedBack && nanoKeys.isBack(keyCode);
@@ -273,6 +306,7 @@ public final class PhoneWindowManager {
     static {
         KEYS.put("fn", KeyEvent.KEYCODE_F10);
         KEYS.put("back", KeyEvent.KEYCODE_BACK);
+        KEYS.put("home", KeyEvent.KEYCODE_HOME);
         KEYS.put("vol", KeyEvent.KEYCODE_VOLUME_UP);
         KEYS.put("menu2", KeyEvent.KEYCODE_UNKNOWN);   // scan code 0x100 (the KeyEvent stand-in)
         KEYS.put("start", KeyEvent.KEYCODE_BUTTON_START);

@@ -257,7 +257,8 @@ inline int runnerPort(int player, bool anySlot) {
 }
 
 // Back, the Back hold and Nano's chords in the runner: player 1's only
-// (slot 1 and non-gamepad nodes; a raw pad only while no slot exists).
+// (slot 1 and non-gamepad nodes; a raw pad only while no slot exists, and
+// then only player 1's: NanoFirstPad.h).
 inline bool runnerBackAllowed(int player, bool anySlot) {
     if (player >= 2) return false;
     if (player == -1) return !anySlot;
