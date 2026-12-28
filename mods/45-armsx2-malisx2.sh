@@ -50,7 +50,7 @@ post_armsx2() {
     [ -e /$app/shared_prefs/ARMSX2.xml ] && return 0
     step "Setting up the MaliSX2 driver in ARMSX2."
     tar -xzf /system/etc/$PACK -C / && own_app_data com.armsx2 && \\
-        restorecon -R /$app/files /$app/shared_prefs
+        restorecon -RD /$app/files /$app/shared_prefs
 }
 EOF
 else
@@ -62,7 +62,7 @@ launcheruser=\$(stat -c "%U" /$app) && \\
 launchergroup=\$(stat -c "%G" /$app) && \\
 tar -xzf /system/etc/$PACK -C / && \\
 chown -R \$launcheruser:\$launchergroup /$app/files /$app/shared_prefs && \\
-restorecon -R /$app/files /$app/shared_prefs
+restorecon -RD /$app/files /$app/shared_prefs
 fi
 
 EOF

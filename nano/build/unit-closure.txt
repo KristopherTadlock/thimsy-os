@@ -19,6 +19,7 @@ NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cp
 NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoCanvasTurn_test	-	-
 NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp platform/firmware/StorageNames.cpp	@ps3xmb
+NanoCjkFace_test	-	-
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoTextWrap.cpp NanoCpuRaster.cpp	-
@@ -82,7 +83,7 @@ NanoReturnPlace_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapeFetch_test	-	-
-NanoScrapeMatch_test	-	-
+NanoScrapeMatch_test	NanoEsdeSystemName.cpp	-
 NanoScrapePlan_test	-	-
 NanoScrapeQueue_test	-	-
 NanoScreenChoice_test	-	-
@@ -98,6 +99,7 @@ NanoStorageUse_test	-	-
 NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTextWrap_test	NanoTextWrap.cpp	-
+NanoThaiMarks_test	-	-
 NanoTouchMount_test	-	-
 NanoTouchViz_test	-	-
 NanoTouch_test	NanoTouch.cpp	-
@@ -120,11 +122,16 @@ NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoEarlyAudio_test	-	-
+NanoEffectSteps_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
+NanoEqUpdate_test	-	-
+NanoEsdeArt_test	-	-
+NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoFirstPad_test	-	-
 NanoFolderLister_test	-	-
 NanoHelpRow_test	-	-
 NanoRowFit_test	-	-
@@ -135,6 +142,8 @@ NanoImageCap_test	-	-
 NanoKeepRule_test	-	-
 NanoM3u_test	platform/firmware/StorageNames.cpp	-
 NanoMediaKeys_test	NanoJson.cpp	-
+NanoLibraryFile_test	-	-
+NanoPosterCache_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
@@ -144,6 +153,7 @@ NanoSvg_test	-	-
 NanoNetLists_test	-	-
 NanoNetPoll_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
+NanoKeyboardText_test	-	-
 NanoOskInput_test	NanoBidi.cpp	-
 NanoOskText_test	-	-
 OverlayLayer_test	-	-
@@ -176,6 +186,7 @@ NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoOtaRules_test	NanoJson.cpp	-
 NanoAviFile_test	NanoAviFile.cpp	-
+NanoCea608_test	NanoCea608.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-

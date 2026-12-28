@@ -140,7 +140,12 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
     };
     stick(ABS_X, ABS_X);
     stick(ABS_Y, ABS_Y);
-    const bool rightStickRxRy = caps.abs.count(ABS_RX) > 0;
+    // A pad in DirectInput's order has its right stick on ABS_Z and ABS_RZ, whatever else it has. With ABS_RX and
+    // ABS_RY too it has a DualShock 4's own report, and those are its triggers; one of them alone (a Saitek
+    // Cyborg's fifth axis) is neither a stick nor a trigger of one side.
+    const bool directInput = codes == bmap::PadCodes::DirectInput && caps.abs.count(ABS_Z) && caps.abs.count(ABS_RZ);
+    const bool dualShock4 = directInput && caps.abs.count(ABS_RX) && caps.abs.count(ABS_RY);
+    const bool rightStickRxRy = caps.abs.count(ABS_RX) > 0 && !directInput;
     if (rightStickRxRy) {
         stick(ABS_RX, ABS_RX);
         stick(ABS_RY, ABS_RY);
@@ -149,8 +154,8 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
         stick(ABS_RZ, ABS_RY);
     }
     // The triggers: left, then right.
-    const uint16_t left = rightStickRxRy ? ABS_Z : ABS_BRAKE;
-    const uint16_t right = rightStickRxRy ? ABS_RZ : ABS_GAS;
+    const uint16_t left = dualShock4 ? ABS_RX : rightStickRxRy ? ABS_Z : ABS_BRAKE;
+    const uint16_t right = dualShock4 ? ABS_RY : rightStickRxRy ? ABS_RZ : ABS_GAS;
     auto trigger = [&](uint16_t from, uint16_t axisTo, uint16_t keyTo) {
         if (!caps.abs.count(from)) {
             if (!layout.padAbs.count(axisTo)) return;
@@ -342,6 +347,36 @@ void Merger::apply(const SourceEvent& ev) {
     }
 }
 
+// Which way each pad's d-pad points: by its own buttons that count (left with right is neither), else by its
+// hat. The built-in controls are one pad, whichever of device.json's sources they are on.
+void Merger::noteDpads() {
+    std::vector<unsigned> held(members_.size() + 1, 0u);  // the built-in controls, then each member's place
+    for (const Input& in : held_) {
+        if (suppressed_.count(in)) continue;
+        const size_t pad = in.first < specSources() ? 0 : static_cast<size_t>(in.first - specSources()) + 1;
+        for (const Target& t : routesOf(in)) {
+            if (t.kind == TargetKind::Hat) held[pad] |= 1u << (t.code - BTN_DPAD_UP);
+        }
+    }
+    auto note = [this](unsigned keys, const std::map<uint16_t, int32_t>& hat, Dpad* dpad) {
+        auto down = [keys](int code) { return static_cast<int32_t>((keys >> (code - BTN_DPAD_UP)) & 1u); };
+        const int32_t byKeys[2] = {down(BTN_DPAD_RIGHT) - down(BTN_DPAD_LEFT), down(BTN_DPAD_DOWN) - down(BTN_DPAD_UP)};
+        const uint16_t axis[2] = {ABS_HAT0X, ABS_HAT0Y};
+        for (int i = 0; i < 2; ++i) {
+            int32_t dir = byKeys[i];
+            auto h = hat.find(axis[i]);
+            if (dir == 0 && h != hat.end()) dir = h->second;
+            if (dir == dpad[i].dir) continue;
+            dpad[i].dir = dir;
+            dpad[i].moved = ++moves_;
+        }
+    };
+    note(held[0], passHat_, dpad_);
+    for (size_t k = 0; k < members_.size(); ++k) {
+        if (members_[k].used) note(held[k + 1], members_[k].hat, members_[k].dpad);
+    }
+}
+
 std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
     std::vector<int32_t> v = neutral();
     if (tags) tags->assign(slots_.size(), 0);
@@ -349,16 +384,11 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
         auto it = slotIndex_.find({type, code});
         if (it != slotIndex_.end()) v[it->second] = value;
     };
-    bool up = false, down = false, left = false, right = false;
     for (const Input& in : held_) {
         if (suppressed_.count(in)) continue;
         for (const Target& t : routesOf(in)) {
-            if (t.kind == TargetKind::Hat) {
-                up |= t.code == BTN_DPAD_UP;
-                down |= t.code == BTN_DPAD_DOWN;
-                left |= t.code == BTN_DPAD_LEFT;
-                right |= t.code == BTN_DPAD_RIGHT;
-            } else if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
+            if (t.kind == TargetKind::Hat) continue;  // noteDpads
+            if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
                 set(EV_KEY, t.code, 1);
                 // The face button's tag: a member's own, unless a built-in source holds the same button
                 // too (held_ is ordered by source, and the members' indexes come last).
@@ -372,17 +402,15 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
             }
         }
     }
-    int32_t hx = (right ? 1 : 0) - (left ? 1 : 0);
-    int32_t hy = (down ? 1 : 0) - (up ? 1 : 0);
-    if (hx == 0 && passHat_.count(ABS_HAT0X)) hx = passHat_.at(ABS_HAT0X);
-    if (hy == 0 && passHat_.count(ABS_HAT0Y)) hy = passHat_.at(ABS_HAT0Y);
-    for (const Member& m : members_) {
-        if (!m.used) continue;
-        if (hx == 0 && m.hat.count(ABS_HAT0X)) hx = m.hat.at(ABS_HAT0X);
-        if (hy == 0 && m.hat.count(ABS_HAT0Y)) hy = m.hat.at(ABS_HAT0Y);
+    // The d-pad, across and down each by itself: of the pads that hold a direction, the last to have moved.
+    for (int i = 0; i < 2; ++i) {
+        const Dpad* best = &dpad_[i];
+        for (const Member& m : members_) {
+            const Dpad& d = m.dpad[i];
+            if (android::padslots::axisWins(d.dir, d.moved, best->dir, best->moved, kHatMax)) best = &d;
+        }
+        set(EV_ABS, i == 0 ? ABS_HAT0X : ABS_HAT0Y, best->dir);
     }
-    set(EV_ABS, ABS_HAT0X, hx);
-    set(EV_ABS, ABS_HAT0Y, hy);
     // Where several pads drive one output, the one moved last wins, among those off their rest while there is
     // one (axisWins, gammapad's rule: player_slots_plan.md 7.4): a pad let go never holds back another's
     // stick, and one that lies idle, its stick resting a little off the middle, never takes it.
@@ -518,6 +546,7 @@ void Merger::gateApply(std::vector<int32_t>* target) const {
 }
 
 void Merger::flush(std::vector<OutEvent>* out) {
+    noteDpads();  // behind a gate too, so the order they moved in is right as it opens
     if (gated_) return;  // the members' state is kept (held_, the axes) and shown as the gate opens
     std::vector<int> tags;
     std::vector<int32_t> target;

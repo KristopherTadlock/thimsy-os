@@ -29,7 +29,8 @@ namespace esdesys {
 #include "NanoEsdeEmulators.inc"
 
 bool esdeKnownSystem(const std::string& n) {
-    for (const auto& kv : kEsdeSystemFullNames) if (n == kv.first) return true;
+    // The first letter first: themes ask for each system they draw, at every frame.
+    for (const auto& kv : kEsdeSystemFullNames) if (n[0] == kv.first[0] && n == kv.first) return true;
     return false;
 }
 
@@ -117,6 +118,15 @@ std::string esdePlatformSystemName(const std::string& romDir, const std::string&
     return mapCatalogId(canon, kCatalog, sizeof(kCatalog) / sizeof(kCatalog[0]));
 }
 
+std::string esdePlayedSystemName(const std::string& romDir, const std::string& shortname) {
+    const std::string own = esdePlatformSystemName(romDir, shortname);
+    if (own.empty() || esdeKnownSystem(own)) return own;
+    const std::string first = secondSystemOf(romDir);
+    if (first.empty()) return own;
+    const std::string played = esdePlatformSystemName(first, std::string());
+    return esdeKnownSystem(played) ? played : own;
+}
+
 std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname) {
     const std::string sys = esdePlatformSystemName(romDir, shortname);
     // Themes name the Bally Astrocade's art astrocade, not after ES-DE's system.
@@ -131,6 +141,23 @@ std::string esdeThemeSystemName(const std::string& romDir, const std::string& sh
         {"c128", "c64"}, {"segacd32x", "sega32x"},
     };
     return mapCatalogId(sys, kGamesFor, sizeof(kGamesFor) / sizeof(kGamesFor[0]));
+}
+
+std::string esdeArtSystemName(const std::string& romDir, const std::string& shortname) {
+    const std::string first = secondSystemOf(romDir);
+    if (first.empty() || esdeKnownSystem(romDir) || esdeKnownSystem(lower(romDir)))
+        return esdeThemeSystemName(romDir, shortname);
+    const std::string art = esdeThemeSystemName(first, std::string());
+    if (esdeKnownSystem(art) || art == "astrocade") return art;
+    // Catalog platforms ES-DE has no system for: a theme's art for them has the platform's id.
+    static const char* const kOwnArt[] = {
+        "advision", "apf", "atom", "cannonball", "cavestory", "chip8", "ebook", "elektor", "flashback",
+        "idtech", "microvision", "moonlight", "namcops2", "pet", "pico", "quake2", "studio2", "varcade",
+        "vc4000", "videos", "xcloud",
+    };
+    for (const char* id : kOwnArt)
+        if (art == id) return art;
+    return esdeThemeSystemName(romDir, shortname);   // "new_system_2": no platform's name
 }
 
 std::vector<EsdeCommand> esdeSystemCommands(const std::string& esdeName) {

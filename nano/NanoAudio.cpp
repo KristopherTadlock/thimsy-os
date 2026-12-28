@@ -227,10 +227,10 @@ bool NanoAudioPlayer::probe(const std::string& path, Meta& out, int wantTrack) {
     // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data source
     // so the audio track (e.g. AC-3) is visible to the extractor. Without this the probe
     // fails on a scrambled .ts and open() bails before the decode thread starts.
-    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; int tsPmt = -1;
+    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
     media_status_t ms;
-    if (tsNeedsDescramble(fd, tsPmt)) {
-        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, tsPmt, &tsUd);
+    if (tsNeedsDescramble(fd, marked)) {
+        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd);
         ms = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
     } else {
         ms = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
@@ -400,6 +400,7 @@ void NanoAudioPlayer::resetPlayback(double sec) {
     mEos = false;
     mRing.clear();
     mClock.reset(sec);
+    mPreroll.forget();
     mClockArmed = false;
 }
 
@@ -419,6 +420,7 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
     // over a streaming source (0 tracks). Route those to NanoIcyDemux (custom demux -> AMediaCodec
     // -> fed PCM). MP3 / HLS / unknown fall through to the extractor below (which handles them).
     std::string from = path;       // the station's own address, when `path` is a pointer to it
+    bool list = false;             // the station is an HLS list, whatever its address ends in
     if (radioStream) {
         NanoIcyDemux::Codec c = NanoIcyDemux::probe(path, [this] { return mShutdown.load(); }, &from);
         if (mShutdown.load()) return false;   // release() came while the station was asked
@@ -435,13 +437,14 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
             mOpenFailed.store(true);
             return false;
         }
-        // c == kUnknown: fall through to the extractor (MP3 etc.)
+        list = c == NanoIcyDemux::kHls;
+        // kHls, kUnknown: fall through to the extractor (MP3 etc.)
     }
 
     // Parse the container + select the track ONCE here (fills the meta) and cache the
     // demuxer; the decode thread and every later seek reuse it without re-parsing.
     Meta m;
-    if (!setupExtractor(from, audioTrackIndex, m)) {
+    if (!setupExtractor(from, audioTrackIndex, m, list)) {
         ALOGW("NanoAudio: open failed %s", logUrl(from).c_str());
         mOpenFailed.store(true);
         freeExtractor();
@@ -451,7 +454,7 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
 
     // Reset playback state.
     resetPlayback(0.0);
-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
+    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (music default; video re-mutes)
     mPendingSeekUs = -1;
     mStopped = false;
     { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = m; }
@@ -479,7 +482,7 @@ bool NanoAudioPlayer::openFed(int rate, int channels) {
     endDecoder();                  // no decode thread runs in fed mode, but be safe
     freeExtractor();               // fed mode owns no extractor
     resetPlayback(0.0);
-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
+    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (video re-mutes after openFed)
     mPendingSeekUs = -1;
     mStopped = false;
     { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = Meta{}; mMeta.sampleRate = rate; mMeta.channels = channels; }
@@ -532,10 +535,12 @@ void NanoAudioPlayer::resumeOutput() {
 // position() == videoFirstPts at the arm instant and tracks the video thereafter. For a 0-based
 // path with a seek already applied (mp4/mov resume, .ts normalized) the raw position already
 // equals the media time, so the offset is ~0; for live (raw MPEG-TS PTS, no seek) it is the raw
-// first PTS. Computed while still muted (mClock stands still), so the read is stable. Idempotent.
-void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
-    mOriginPts.store(videoFirstPtsSec - mClock.seconds());
-    mPrerollMute.store(false);
+// first PTS. Sound that was let go during the mute (drainPreroll) had its time too: what is heard first
+// lies behind it, and so it does when the sound starts before `pictureSec`. No callback counts meanwhile,
+// so nothing goes between the two.
+void NanoAudioPlayer::armOrigin(double videoFirstPtsSec, double pictureSec) {
+    nanoaudio::CallbackGate::Hold hold(mGate);
+    mOriginPts.store(mPreroll.arm(videoFirstPtsSec, pictureSec, mClock.rate()) - mClock.seconds());
 }
 
 void NanoAudioPlayer::togglePause() {
@@ -704,22 +709,18 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
 void NanoAudioPlayer::fillFromRing(int16_t* dst, int32_t numFrames, int ch) {
     if (ch <= 0) return;
     const int32_t want = numFrames * ch;
-    int32_t toRead = (int32_t)std::min((size_t)want, mRing.readable());
+    // Not begun: all the sound there is lies before the first picture.
+    const bool begun = mPreroll.muted() || mPreroll.skipEarly(mRing, ch);
+    int32_t toRead = begun ? (int32_t)std::min((size_t)want, mRing.readable()) : 0;
     toRead -= toRead % ch;   // whole frames only: half a one would swap the sides from then on
 
     // Step 1 start-together preroll: emit SILENCE and FREEZE the clock until the host arms the
-    // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
-    // one read pointer) never wedges on a full audio ring. mClockArmed stays false -> clockArmed()
-    // keeps the video on wall-clock pacing until real audio actually starts.
-    if (mPrerollMute.load(std::memory_order_relaxed)) {
+    // origin. The ring keeps its sound, unless drainPreroll() asked for it to go (setPrerollMute says
+    // when). mClockArmed stays false -> clockArmed() keeps the video on wall-clock pacing until real
+    // audio actually starts.
+    if (mPreroll.muted()) {
         for (int32_t i = 0; i < want; i++) dst[i] = 0;
-        // drain (fed/live): discard the muted audio so the shared .ts/.avi worker never wedges on a
-        // full ring / the stream stays at the live edge. HOLD (mp4/mov separate decoder): leave the
-        // ring intact (the decoder back-pressures) so playback begins at content time 0 in lock-step
-        // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
-        // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
-        if (mPrerollDrain.load(std::memory_order_relaxed))
-            mRing.skip((size_t)toRead);
+        mPreroll.pass(mRing, (size_t)toRead, ch);
         return;
     }
     mRing.read(dst, (size_t)toRead, mVol.load(std::memory_order_relaxed));
@@ -794,7 +795,7 @@ void NanoAudioPlayer::getBands(Bands& out) {
 
 // Parse the container + select the audio track once, caching the demuxer so seeks (which
 // restart the decode thread) never re-parse. Must run with the decode thread stopped.
-bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta) {
+bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList) {
     freeExtractor();                                  // drop any previous cache
     // Network stream (http/https, incl. HLS .m3u8): point the extractor at the URL; the
     // platform fetches the manifest/segments. No fd, no descramble (IPTV is clear).
@@ -804,6 +805,7 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
         // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
         // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
         NanoHls* hls = new NanoHls(path, mRadioStream, /*sound=*/true);
+        if (hlsList) hls->takeAsList();
         if (!hls->start()) { delete hls; return false; }
         { std::lock_guard<std::mutex> lk(mHlsMx); mExHls = hls; }
         if (mShutdown.load()) { dropHls(); return false; }   // release() came just before
@@ -845,10 +847,10 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
     AMediaExtractor* ex = AMediaExtractor_new();
     // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data source so
     // the audio track (e.g. AC-3) is extractable, the same source the video path uses.
-    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; int tsPmt = -1;
+    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
     media_status_t dst;
-    if (tsNeedsDescramble(fd, tsPmt)) {
-        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, tsPmt, &tsUd);
+    if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {   // open() is a worker's
+        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd);
         dst = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
     } else {
         dst = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);

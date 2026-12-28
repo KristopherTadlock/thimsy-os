@@ -149,21 +149,24 @@ nrc::Inputs LinuxEnv::read() {
     in.fgPublished = true;
     in.screenOn = screenOnFrom(mOpt.prop(kPowerStateKey));
     in.forced = mOpt.prop(kForcedKey) == "1";
-    // The overlay is alive while the heartbeat's writer runs; with no heartbeat yet it cannot be
-    // judged, and only the setting is acted on (as Android's DeviceEnv).
+    // The overlay is alive while the heartbeat's writer runs. With no heartbeat yet it is starting, and
+    // only the setting is acted on (as Android's DeviceEnv); one that has none after kFirstHeartbeatMs
+    // never came up, and counts as dead.
+    const int64_t now = mOpt.nowMs();
+    if (mFirstReadMs < 0) mFirstReadMs = now;
     const nshm::Snapshot hb = heartbeat();
     const bool hbOk = hb.version == nshm::kVersion && hb.pid != 0;
-    in.overlayAlive = !hbOk || overlayRunning(hb);
-    if (!hbOk && !in.forced) in.showOverlay = false;
+    const bool neverUp = !hbOk && now - mFirstReadMs >= kFirstHeartbeatMs;
+    in.overlayAlive = hbOk ? overlayRunning(hb) : !neverUp;
+    if (!hbOk && !neverUp && !in.forced) in.showOverlay = false;
     // The function button's clean hold (PLAN D5, CU-W40-D13-4): padd publishes its start, this
     // times it for NanoGpuStall's kHoldMs, and the heartbeat says whether a summon could be
-    // answered at all. showOverlay as read above (a summon with no heartbeat is not one).
-    const int64_t now = mOpt.nowMs();
+    // answered at all. showOverlay as read above (a summon while the overlay starts is not one).
     const int64_t held = functionHeldMsFrom(mOpt.prop(kFnHoldKey), now);
     mHoldWatch.update(held >= 0, in.showOverlay);
     in.functionHeldMs = held > 0 ? held : 0;
     in.summonDuringHold = mHoldWatch.summonDuringHold();
-    in.systemStuck = systemStuckFrom(hb, hbOk, in.overlayAlive, now);
+    in.systemStuck = neverUp || systemStuckFrom(hb, hbOk, in.overlayAlive, now);
     return in;
 }
 

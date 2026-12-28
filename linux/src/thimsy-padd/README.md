@@ -41,7 +41,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   whole pad and drives "Thimsy Virtual Mouse", made on demand, with Android's controls: the left stick
   and the d-pad point, the right stick scrolls (without one nothing does), the bottom face button
   clicks, the top one right-clicks, the right one is Back (`KEY_BACK` on Thimsy Keys, as in Browser
-  Mode) and the left one held is Boost. Nothing else reaches the game; the function button, the
+  Mode) and the left one held is Boost. Nothing else reaches the game but L1, R1, Start and Select
+  once all four are held (RetroArch's menu); the function button, the
   device's own Back button, the hotkeys, Custom Button Actions (a gamepad button one taps is the
   game's, not a click), volume, the menu and the keyboard work as ever. The speeds are Nano's Mouse
   Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to D-Pad, D-Pad to
@@ -54,8 +55,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
   `/storage/.config/thimsy/hotkeys` then `/usr/share/thimsy/hotkeys`, read once per launch). Keys are
   tapped for 100 ms (or held, or sent in a sequence) on Thimsy Keys, which always stands; held keys
-  are let go when the menu opens, at quit, at another launch and at sleep. `exit` is the stage's
-  `close`, `force_stop` its `close now`, `retroarch_cmd` goes to RetroArch's stdin through the stage
+  are let go when the menu opens, at quit, at another launch, at a switch's next game and at sleep.
+  `exit` is the stage's `close`, `force_stop` its `close now`, `retroarch_cmd` goes to RetroArch's stdin through the stage
   (`stage.sock`'s `ra`); without a stage the session's `quit-game`. The 3 s hold runs the profile's
   quit.
 - **Menu blocking**, intercept as a lease (`overlay.md` section 8, guard 3): a summon gives a lease to
@@ -87,7 +88,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's
   player LEDs), and once more a second later. Nano's `NanoPadLights.h` has the
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
-  left alone.
+  left alone. The pads of one Xbox 360 wireless receiver have their rings in one directory: padd notes
+  each pad's own as it comes, and writes nothing when it is not certain whose is whose.
 - **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
   Left and Right Stick, Global Sensitivity, Analog to D-Pad, D-Pad to Analog), Button and Axis Remap,
   Button Combo Map, Axis to Button, Button to Trigger Axis and the Passthrough Blacklist on every pad's

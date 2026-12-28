@@ -494,6 +494,18 @@ std::string Theme::subst(const std::string& in, bool keepSystem) const {
     return s;
 }
 
+std::string variantForMedia(const std::string& selected, const std::vector<Capability>& variants,
+                            const std::function<bool(const std::vector<std::string>&)>& hasMedia) {
+    if (variants.empty()) return selected;
+    const Capability* used = &variants.front();
+    for (const auto& v : variants)
+        if (v.name == selected) { used = &v; break; }
+    std::string to;
+    if (!used->triggerNoMedia.empty() && !hasMedia(used->triggerNoMediaTypes)) to = used->triggerNoMedia;
+    else if (!used->triggerNoVideos.empty() && !hasMedia({"video"})) to = used->triggerNoVideos;
+    return to.empty() || to == used->name ? selected : to;
+}
+
 // Pick the label to show for a <variant>/<colorScheme>. ES-DE allows one <label> per language and
 // displays the one for the active UI language, defaulting to en_US (a theme like Art Book Next uses
 // a single attribute-less <label> instead). nano's options menu is English, so prefer en_US, then

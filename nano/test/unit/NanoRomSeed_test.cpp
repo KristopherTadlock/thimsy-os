@@ -969,19 +969,33 @@ TEST(RomSeedSync, OneFolderRefusedHoldsTheFileBack) {
     EXPECT_EQ("[General]\nISOPaths = 2\nISOPath0 = " + kGc + "\nISOPath1 = " + kWii + "\n", d.files[kDolphinFile]);
 }
 
-// Android gives no folder of an NTFS drive (its name is sixteen hex digits): the others are not held up by it.
-TEST(RomSeedSync, AnNtfsDrivesFolderDoesNotHoldUpTheOthers) {
+// An NTFS drive's name is sixteen hex digits: its folder is given and listed as a card's is.
+TEST(RomSeedSync, AnNtfsDrivesFolderIsGivenAndListed) {
     const Folder ntfs = F("0123456789ABCDEF", "ROMs/gc");
+    const std::string uri = std::string(kTree) + "0123456789ABCDEF%3AROMs%2Fgc";
     Disk d;
     d.record = true;
     d.installed = {"org.dolphinemu.dolphinemu"};
     d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
-    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + folderUri(ntfs)};
     std::vector<Report> r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube"), ntfs}}});
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(1u, d.granted.count("org.dolphinemu.dolphinemu|" + uri));
+    EXPECT_EQ("[General]\nISOPaths = 2\nISOPath0 = " + kGc + "\nISOPath1 = " + uri + "\n", d.files[kDolphinFile]);
+}
+
+// A volume name in a form Android does not take is refused every time: the other folders are not held up by it.
+TEST(RomSeedSync, AFolderNeverGivenDoesNotHoldUpTheOthers) {
+    const Folder odd = F("0123456789ABCDE", "ROMs/gc");
+    Disk d;
+    d.record = true;
+    d.installed = {"org.dolphinemu.dolphinemu"};
+    d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
+    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + folderUri(odd)};
+    std::vector<Report> r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube"), odd}}});
     EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
     EXPECT_EQ("[General]\nISOPaths = 1\nISOPath0 = " + kGc + "\n", d.files[kDolphinFile]);
     EXPECT_EQ(1u, d.offeredKeys["org.dolphinemu.dolphinemu"].size());
-    r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {ntfs}}});
+    r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {odd}}});
     EXPECT_TRUE(allSettled(r));
 }
 
@@ -1166,6 +1180,9 @@ TEST(RomSeedSeeders, ThePlayerThenEveryOtherEmulatorThatCanPlayIt) {
     // Its table names n64 only: a 64DD folder is its only when it is that system's player.
     EXPECT_EQ((std::vector<std::string>{kM64Pkg}), seedersFor({"n64dd"}, kM64Pkg, false));
     EXPECT_TRUE(seedersFor({"n64dd"}, "com.joeysretro.joey64", false) == std::vector<std::string>{"com.joeysretro.joey64"});
+    // A second N64 system: its own id and folder, and the first's name (seedersOf in NanoMenuRomSeed.cpp).
+    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, "com.joeysretro.joey64", kM64Pkg}),
+              seedersFor({"n64_2", "n64_2", "n64"}, kRetroarchPkg, true));
     // PSP played by a core: RetroArch first, PPSSPP too.
     EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kPpssppPkg}), seedersFor({"psp"}, kRetroarchPkg, true));
     // GameCube by Nano's id or ES-DE's name, any case; the player is not listed twice.

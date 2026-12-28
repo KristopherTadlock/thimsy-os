@@ -122,6 +122,32 @@ The first event of a logged run is `log_file` with its path (without
   next step and for the error, result and `Finished:` lines, with a note
   that lines are missing. `clean` never removes logs.
 
+### When the app goes away
+
+A run whose app crashed or was ended is seen by nobody, and would keep the
+workspace or the card from the next one. So it ends by itself with
+`cancelled`, at a place where that does no harm:
+
+- `build`: within a download (its `.partial` stays, and the next build goes
+  on from it), before the firmware is unpacked, and before each build step.
+  An unpacking, a step or a check that has begun is finished first, and after
+  the last step so is the build.
+- `prepare`, and `flash` before it asks for the device: before each partition
+  is unpacked.
+- `flash`: until the first write is confirmed (see `flash` below).
+- `storage`: before the next file.
+- `sdcard-write`: until right before the first byte is erased.
+
+Once a device or a card is being erased or written, the run goes to its end.
+
+The engine knows that the app is gone when writing a line to it fails, and on
+Linux and macOS also when it gets a new parent process. The second counts only
+for a run as an app starts it: with `--json`, its output read through a pipe,
+and SIGHUP not ignored. A run started by hand goes on after its terminal is
+closed: under `nohup` (with `--json` too), or in the background with its
+output in a file. Without `--json`, messages that nobody reads any more
+(stderr) end nothing, not even a `flash` before its first write.
+
 ### Keeping the computer awake
 
 While it writes to a device or a card, the engine keeps the computer from
@@ -546,10 +572,9 @@ Before anything is written:
   `spd_dump` is also killed with the engine (Windows: it joins a
   kill-on-close job before it starts); on Linux and macOS SIGTERM, SIGINT and
   SIGHUP kill it before the engine exits.
-- If the app goes away (writing an event to it fails, or on Linux and macOS
-  the engine gets a new parent process) before the first "yes", `spd_dump`
-  is killed and the engine stops (`cancelled`), also when it goes away while
-  the checks above are still running. After that the flash runs to
+- If the app goes away (see "When the app goes away") before the first "yes",
+  `spd_dump` is killed and the engine stops (`cancelled`), also when it goes
+  away while the checks above are still running. After that the flash runs to
   its end: stopping in the middle of a partition is worse, and every further
   write still needs its own confirmation from the checked plan.
 
@@ -749,6 +774,14 @@ on-device confirmation). For `guided` devices it returns
   came, `tool_failed` when it was declined or Windows refused. The other
   package isn't removed. Windows may keep the choice for that USB port only,
   so the app says to use the same one. Other hosts have nothing to replace.
+- Windows on a PC with an ARM processor (asked of Windows itself: the engine
+  runs emulated there): Unisoc's driver has no ARM version. `ok` when a
+  published package with an ARM driver (`NTarm64`) covers each ID, or Windows
+  gave the device WinUSB when it was connected; `--install` then has nothing
+  to do. Otherwise `missing`, with a `detail` that says so, and `--install`,
+  `--replace` and `flash` fail with `unsupported_host` before anything is
+  asked or written. `catalog` and `resolve` give the device `none` for this
+  host and a `host_message`, so the app says it before the build.
 - Linux: `ok` when the engine runs as root, or a udev rule in
   `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
@@ -805,7 +838,8 @@ A failed `drivers` ends with the current state:
   failure but a question; the hint says how large the download is. Ask, then
   `build --package newest` or `build --package cached`.
 - `busy`: another build, flash or clean is using the workspace (its
-  `.thimsy.lock`); nothing was done. Wait, or use another workspace.
+  `.thimsy.lock`), or another `storage` run the card; nothing was done. Wait,
+  or use another workspace.
 - `not_enough_space`: the workspace drive is too full, or (`storage`) the
   card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
@@ -822,7 +856,10 @@ A failed `drivers` ends with the current state:
   card image (no GPT, a foreign or damaged table, an entry past the file's
   end, an image that runs into where the games drive goes) is
   `bad_package` too; nothing was written.
-- `cancelled`: the app went away before the first write was confirmed.
+- `cancelled`: the app went away, and the run ended before it had erased or
+  written anything on a device or a card, or (`storage`) between two files.
+  A `build` keeps what it downloaded and unpacked: the next one goes on from
+  there.
 - `drive_protected` (`sdcard-write`): the chosen drive may not be written
   -- a system disk, a partition, a fixed internal disk, a drive in use
   (mounted, swap, dm/md/LVM, or held by anything else the kernel knows of),
@@ -925,6 +962,12 @@ reported in `kept_changed`. The pack-ins about to be written are recorded
 before the first copy, so a run that is stopped never turns one into the
 user's; the next run also removes the temporary copies a stopped run left
 beside the files it was writing (LIBRARY-FORMAT.md 4.28). Links are never followed on either side.
+A second run on the same card is `busy` before it reads or changes anything:
+the first holds a lock on an empty `thimsy-storage-….lock` in this computer's
+temporary folder, which ends with that engine, however it ends (a preview
+takes none; where the lock can't be had at all, a `log` says so and the run
+goes on). Once the app is gone, a run stops before its next file
+(`cancelled`), with what it copied recorded.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
 links, unusable names and folders that can't be read). A drive's own
@@ -961,7 +1004,12 @@ this computer's system root (`/`, the system drive's root on Windows), the
 user's home folder and a folder that holds either (`/home`, `C:\Users`) are
 `bad_input`, and so is every root where Windows does not name its system
 drive. Stages: `storage_layout`, then `storage_copy` once for each of
-pack-ins, ROMs and BIOS that was given; progress counts the files of each.
+pack-ins, ROMs and BIOS that was given; progress counts the bytes of each
+one's files. A file is read, written and read back, and each of these moves
+the bar on by a part of its size: `done` is `total` only once the last file is
+finished. A file that is kept, failed or not placed counts in full too. (The
+pack-ins count twice in a real run, which reads them all before it copies the
+first.)
 Each copy is read back from the card before it replaces anything
 (a copy that does not match is `failed`, and a file already there stays as
 it was): Linux drops the cache first

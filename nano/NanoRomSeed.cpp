@@ -51,13 +51,13 @@ bool isVolumeId(const std::string& v) {
     return !v.empty() && v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
 }
 
-// A volume whose folders system_server gives (NanoUriGrant.parse): 1234-ABCD, 32 hex digits or a UUID. An NTFS
-// drive's sixteen are refused every time.
+// A volume whose folders system_server gives (NanoUriGrant.parse, the same forms: one it refuses holds up every
+// other folder): 1234-ABCD, an NTFS drive's 16 hex digits, 32 of them, or a UUID.
 bool grantVolume(const std::string& v) {
     if (v == "primary") return true;
     std::string form;
     for (char c : v) form += c == '-' ? '-' : 'x';
-    return isVolumeId(v) && (form == "xxxx-xxxx" || form == std::string(32, 'x') ||
+    return isVolumeId(v) && (form == "xxxx-xxxx" || form == std::string(16, 'x') || form == std::string(32, 'x') ||
                              form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
 }
 

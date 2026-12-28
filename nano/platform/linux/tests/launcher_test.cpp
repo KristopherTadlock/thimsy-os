@@ -650,8 +650,8 @@ TEST_F(LauncherTest, RequestForPrefersTheFullValuesItWrote) {
     const std::string longRom = "/storage/1234-ABCD/ROMs/snes/" + std::string(100, 'x') + ".sfc";
     l->commit(LaunchTuple().romPath("/r/short.sfc").core("/c/snes9x_libretro_android.so"));
     l->commit(LaunchTuple().romPath(longRom).game("snes", longRom, "/c/snes9x_libretro_android.so"));
-    // The store refused the long value: launch_rom keeps the older path, launch_game stays "".
-    ASSERT_EQ(get("sys.gammaos.nano.launch_rom"), "/r/short.sfc");
+    // The store refused the long value: both are empty, never the older path.
+    ASSERT_EQ(get("sys.gammaos.nano.launch_rom"), "");
     ASSERT_EQ(get("sys.gammaos.nano.launch_game"), "");
     nanolinux::controlkeys::LaunchRequest h;
     h.trigger = "sys.gammaos.nano.do_launch";
@@ -723,13 +723,45 @@ TEST_F(LauncherTest, ALongRomPathAfterAShortOne) {
     // Nano commits the short path again without a trigger (the store keeps it), then the long one.
     android::commitLaunch(LaunchTuple().romPath(shortRom));
     android::commitLaunch(LaunchTuple().romPath(longRom).game("snes", longRom, core).core(core));
-    EXPECT_EQ(get("sys.gammaos.nano.launch_rom"), shortRom);  // the store refused the long path
+    EXPECT_EQ(get("sys.gammaos.nano.launch_rom"), "");  // the store refused the long path; the short one is gone
     android::commitLaunch(LaunchTuple().doLaunch("1"));
     ASSERT_TRUE(launcher->queued());
     ASSERT_TRUE(nanolinux::launcher::runQueued(5).has_value());
     const std::string text = compat_test::readFile(out);
     EXPECT_NE(text.find(" " + longRom + "\n"), std::string::npos) << text;
     EXPECT_EQ(text.find(shortRom), std::string::npos) << text;
+}
+
+// A game with a long path picked over one with a short path, as the overlay writes it: the store does not
+// go on naming the old game, and the switch starts the new one.
+TEST_F(LauncherTest, SwitchToALongRomPathDropsTheOldGamesRecord) {
+    using nanolinux::launcher::kLaunchNextKindKey;
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.stageVerb = [](const std::string&) { return true; };
+    defs.push_back(parseDef(ppssppDef(dir_ / "ppsspp")));
+    ASSERT_TRUE(writeExecutable(dir_ / "ppsspp", "#!/bin/sh\nexit 0\n"));
+    std::unique_ptr<LinuxLauncher> l = make();
+    const std::string longRom = "/storage/1234-ABCD/ROMs/psp/" + std::string(100, 'x') + ".iso";
+    l->commit(LaunchTuple().romPath("").core("").game("psp", "/r/a.iso").app("org.ppsspp.ppsspp"));
+    ASSERT_EQ(get("sys.gammaos.nano.launch_game"), "/r/a.iso");
+    // Alone, with no romPath before it: the refused path takes the old one away too.
+    l->commit(LaunchTuple().game("psp", longRom));
+    EXPECT_EQ(get("sys.gammaos.nano.launch_game"), "");
+    l->commit(LaunchTuple().romPath("").core("").game("psp", longRom).app("org.ppsspp.ppsspp"));
+    EXPECT_EQ(get("sys.gammaos.nano.launch_game"), "");
+    std::string err;
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(get(kLaunchNextKindKey), "game");   // a failed switch: "The game did not start"
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("rom"), longRom);
+    // The signals of a launch that is over cleared, then an app with no record of its own: no game.
+    l->commit(LaunchTuple().romPath(""));
+    l->commit(LaunchTuple().app("org.ppsspp.ppsspp"));
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(get(kLaunchNextKindKey), "app");
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("rom"), "");
 }
 
 // After a core launch, the main menu's RetroArch item writes only the trigger
@@ -2868,6 +2900,14 @@ TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
     EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "game");
     EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+    // The home's launch of a game whose path is too long for launch_game.
+    requests.clear();
+    const std::string longRom = "/storage/1234-ABCD/ROMs/psp/" + std::string(100, 'x') + ".iso";
+    l->commit(LaunchTuple().romPath("").core("").game("psp", longRom).app("org.ppsspp.ppsspp"));
+    EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", longRom), &err));
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "game");
+    l->commit(LaunchTuple().romPath(""));   // the next launch's
     // An app is called one, and a Nano that ends with no launch asked for says nothing.
     requests.clear();
     EXPECT_FALSE(l->launch(packageRequest("org.nosuch.app", ""), &err));

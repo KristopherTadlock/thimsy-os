@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/PressWatch.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 
@@ -623,6 +624,42 @@ TEST(MergeRoom, ADirectInputPadsCaptureButtonIsNoStickClick) {
     EXPECT_EQ(to.count(317), 0u);
 }
 
+// A HORIPAD 4 with its switch on PS4: a DualShock 4's report. Its right stick is ABS_Z and ABS_RZ though it has
+// ABS_RX and ABS_RY, which are its triggers, at 0 at rest.
+TEST(MergeRoom, ADirectInputPadWithADualShock4sAxes) {
+    SourceCaps hori;
+    for (uint16_t k = 304; k <= 317; ++k) hori.keys.insert(k);
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}) hori.abs[a] = range(0, 255);
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(hori, 2, android::bmap::PadCodes::DirectInput);
+    m.syncSource(x, {}, {{ABS_X, 128}, {ABS_Y, 128}, {ABS_Z, 128}, {ABS_RZ, 128}, {ABS_RX, 0}, {ABS_RY, 0}}, &out);
+    EXPECT_EQ(m.shown(EV_KEY, BTN_TR2), 0);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_Z), 0);
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 255}, {EV_ABS, ABS_RZ, 0}}),
+              (Strings{"pad ABS_RX 32767", "pad ABS_RY -32768", "pad SYN_REPORT 0"}));
+    // This device.json has a left trigger axis and no right one: BTN_TR2 past half travel.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RX, 255}, {EV_ABS, ABS_RY, 255}}),
+              (Strings{"pad BTN_TR2 1", "pad ABS_Z 255", "pad SYN_REPORT 0"}));
+
+    // The "press a button to find it" watch reads the same axes: a trigger pulled is a press, the stick is none.
+    PressWatch w = PressWatch::external(hori, android::bmap::PadCodes::DirectInput);
+    EXPECT_FALSE(w.event(EV_ABS, ABS_Z, 255));
+    EXPECT_TRUE(w.event(EV_ABS, ABS_RX, 255));
+
+    // A Saitek Cyborg with a fifth axis between them (SDL: the right stick on a2 and a4), and the HORIPAD on
+    // PS3 with none: the right stick as before, the triggers their keys.
+    hori.abs.erase(ABS_RY);
+    for (int pad = 0; pad < 2; ++pad) {
+        const MergedRoutes routes = mergedRoutes(hori, m.layout(), 4, android::bmap::PadCodes::DirectInput);
+        std::map<uint16_t, uint16_t> axes;
+        for (const AxisMap& a : routes.axes) axes[a.code] = a.to;
+        EXPECT_EQ(axes,
+                  (std::map<uint16_t, uint16_t>{{ABS_X, ABS_X}, {ABS_Y, ABS_Y}, {ABS_Z, ABS_RX}, {ABS_RZ, ABS_RY}}));
+        hori.abs.erase(ABS_RX);
+    }
+}
+
 // A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's
 // buttons): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
 // is let go and pressed again. Its stick goes on where it is.
@@ -837,6 +874,73 @@ TEST(Members, EachStickIsItsOwnAndTheHatsAdd) {
     std::vector<OutEvent> out;
     m.detachMember(x, &out);
     EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_X 0", "pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
+}
+
+// Two people press opposite ways: the d-pad goes where it was pressed last, as a stick does, and back to the
+// one still held when that is let go. The built-in d-pad is buttons, a member's a hat.
+TEST(Members, TheDpadPressedLastWinsOverTheBuiltInOne) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    // Down on one pad and right on the other are both there.
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_DOWN, 1}}), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 0}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}}), (Strings{"pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
+    // The other way round.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    // Left with right on one pad is neither, and leaves the direction to the other.
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_RIGHT, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 0}}), (Strings{"pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
+}
+
+TEST(Members, OfTwoHatsTheOnePressedLastWins) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2), y = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, -1}});
+    EXPECT_EQ(feed(m, y, {{EV_ABS, ABS_HAT0Y, 1}}), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, y, {{EV_ABS, ABS_HAT0Y, 0}}), (Strings{"pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, 0}});
+    feed(m, y, {{EV_ABS, ABS_HAT0Y, 1}});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0Y, -1}}), (Strings{"pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    std::vector<OutEvent> out;
+    m.detachMember(x, &out);  // switched off with its d-pad held: the other's direction is back
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+}
+
+// A d-pad button held as a menu opens or closes is no press there, though it was pressed last.
+TEST(Members, ADpadButtonHeldAcrossTheMenuTakesNothingFromAHat) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_HAT0X, 1}});
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}});
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), -1);
+    std::vector<OutEvent> out;
+    m.setIntercept(true, &out);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), 1);
+    m.setIntercept(false, &out);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), 1);
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}});
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}});
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), -1);
+}
+
+// Another player's device behind its gate: the order the d-pads moved in there counts as it opens.
+TEST(PlayerDevice, TheDpadPressedLastBehindTheGateWinsAsItOpens) {
+    Merger one(spec(), caps(), true);
+    Merger m(one.layout());
+    const int x = m.attachMember(xpadCaps(), 2), y = m.attachMember(xpadCaps(), 2);
+    std::vector<OutEvent> out;
+    m.setGated(true, &out);
+    feed(m, y, {{EV_ABS, ABS_HAT0X, 1}});
+    feed(m, x, {{EV_ABS, ABS_HAT0X, -1}});
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, 1}});
+    feed(m, y, {{EV_ABS, ABS_HAT0Y, -1}});
+    m.setGated(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_HAT0X -1", "pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
 }
 
 // The keys of a member are never pressed twice across a sync, and a member taken out mid-report is quiet.

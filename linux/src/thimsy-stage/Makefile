@@ -103,12 +103,13 @@ unit: guard $(TEST_BINS)
 	@mkdir -p $(O)/log; total=0; failed=0; bad=""; \
 	for t in $(TESTS); do \
 		echo "== $$t"; \
-		if $(TEST_ENV) $(TEST_RUN) $(O)/test/$$t >$(O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
+		if $(TEST_ENV) $(TEST_RUN) $(O)/test/$$t >$(O)/log/$$t.log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $(O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; fi; \
 	done; \
 	echo "thimsy-stage unit: $$total tests, $$failed failed"; \
 	if [ -n "$$bad" ]; then echo "thimsy-stage: FAILED:$$bad" >&2; exit 1; fi

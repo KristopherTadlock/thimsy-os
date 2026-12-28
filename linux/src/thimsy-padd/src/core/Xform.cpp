@@ -99,17 +99,6 @@ int32_t fromNorm(const XformAxis& a, int32_t n) {
                                                  -static_cast<int64_t>(px::kNormMin));
 }
 
-int positionalAxis(uint16_t code, const SourceCaps& caps) {
-    if (caps.abs.count(ABS_RX)) return code;
-    switch (code) {
-        case ABS_Z: return caps.abs.count(ABS_RZ) ? ABS_RX : code;
-        case ABS_RZ: return caps.abs.count(ABS_Z) ? ABS_RY : code;
-        case ABS_BRAKE: return ABS_Z;
-        case ABS_GAS: return ABS_RZ;
-        default: return code;
-    }
-}
-
 void XformStage::setDevice(const std::set<uint16_t>& keys, const std::map<uint16_t, XformAxis>& axes,
                            android::bmap::PadCodes codes) {
     keyRule_.clear();

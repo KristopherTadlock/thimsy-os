@@ -3,14 +3,18 @@
 A hotkey acts on the chord's press: the injected key goes down at once. A tapped key stays down for
 TAP_HOLD_MS, so an emulator that reads its key state once a frame sees the press (a down and an up
 sent together can land in one poll and never register).
+
+The controller is the AOSP tree's where there is one, else the text the patch gives it; so is org.json, for
+which fixtures/hotkeys/json has a small stand-in.
 """
 import json
 import os
 import tempfile
 
 from tests import util
+from tests.unit import test_screen_arrangement as arrangement
 
-POLICY = os.path.join(util.AOSP, "frameworks/base/services/core/java/com/android/server/policy")
+CONTROLLER = "frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java"
 ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
 FIXTURES = os.path.join(util.TESTS, "fixtures/hotkeys")
 HOLD = 100   # ThimsyHotkeyController.TAP_HOLD_MS
@@ -38,6 +42,13 @@ ANNOTATIONS = {
 }
 
 
+def controller():
+    path = os.path.join(util.AOSP, CONTROLLER)
+    if os.path.isfile(path):
+        return util.slurp(path, text=True)
+    return arrangement.new_file(util.thimsy_patch(text=True), CONTROLLER)
+
+
 def ev(at, key, down, meta=0, repeat=0):
     return {"at": at, "key": key, "down": down, "meta": meta, "repeat": repeat}
 
@@ -52,9 +63,6 @@ class KeyDrivers(util.TestCase):
         if not (cls.javac and cls.java):
             cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        if not (os.path.isfile(os.path.join(POLICY, "ThimsyHotkeyController.java")) and os.path.isdir(ORG_JSON)):
-            cls.build_error = f"no AOSP tree at {util.AOSP}"
-            return
         cls.work = tempfile.mkdtemp(prefix="thimsy-hotkeys-")
         src = os.path.join(cls.work, "src")
         for rel, text in ANNOTATIONS.items():
@@ -64,9 +72,12 @@ class KeyDrivers(util.TestCase):
         sources = [os.path.join(src, rel) for rel in ANNOTATIONS]
         for top, _dirs, files in os.walk(os.path.join(FIXTURES, "stubs")):
             sources += [os.path.join(top, n) for n in sorted(files) if n.endswith(".java")]
-        sources += [os.path.join(ORG_JSON, n) for n in sorted(os.listdir(ORG_JSON)) if n.endswith(".java")]
-        sources += [os.path.join(POLICY, "ThimsyHotkeyController.java"),
+        org_json = ORG_JSON if os.path.isdir(ORG_JSON) else os.path.join(FIXTURES, "json/org/json")
+        sources += [os.path.join(org_json, n) for n in sorted(os.listdir(org_json)) if n.endswith(".java")]
+        sources += [os.path.join(src, "ThimsyHotkeyController.java"),
                     os.path.join(FIXTURES, "HotkeyControllerCheck.java")]
+        with open(sources[-2], "w", encoding="utf-8") as f:
+            f.write(controller())
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
         proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
@@ -89,7 +100,7 @@ class KeyDrivers(util.TestCase):
         return json.loads(proc.stdout)
 
     def test_hold_is_the_controllers(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn(f"static final long TAP_HOLD_MS = {HOLD};", text)
 
     def test_tap_goes_down_at_once_and_up_after_the_hold(self):
@@ -131,13 +142,31 @@ class KeyDrivers(util.TestCase):
         self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, Q, True, META_CTRL),
                                          ev(HOLD, Q, False, META_CTRL), ev(HOLD, CTRL, False)])
 
-    def test_a_quits_fallback_is_for_its_own_launch(self):
-        """Joey64 hung, the player went home and started another of its games: the first one's fallback
-        closed it (CU-ARCD-17)."""
-        quit_ = {"at": 0, "run": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}, "action": "quit"}
-        self.assertEqual(self.drive([quit_], 20000)["exits"], [10000])
-        self.assertEqual(self.drive([quit_, {"at": 6000, "launch": "2"}], 20000)["exits"], [])
-        self.assertEqual(self.drive([quit_, {"at": 6000, "pkg": "com.example.other"}], 20000)["exits"], [])
+    def quit_with_then(self, *steps, then="exit", timeout=10000):
+        """A quit key, then the exit after TIMEOUT (10 s: Joey64), at 0; STEPS come after. The closes that follow."""
+        spec = {"driver": "key", "key": "Q", "then": then, "timeout_ms": timeout}
+        return self.drive([{"at": 0, "run": spec, "action": "quit"}, *steps], 30000)["closes"]
+
+    def test_a_quit_that_did_not_close_the_app_falls_back(self):
+        self.assertEqual(self.quit_with_then(), [{"at": 10000, "how": "exit"}])
+        self.assertEqual(self.quit_with_then(then="force_stop", timeout=3000), [{"at": 3000, "how": "force_stop"}])
+        # An app that was started outside Nano has no launch of its own: closed all the same.
+        spec = {"driver": "key", "key": "Q", "then": "exit", "timeout_ms": 3000}
+        out = self.drive([{"at": 0, "launch": ""}, {"at": 1, "run": spec, "action": "quit"}], 9000)
+        self.assertEqual(out["closes"], [{"at": 3001, "how": "exit"}])
+
+    def test_the_fallback_leaves_a_game_started_since_alone(self):
+        """The emulator closed in time and the player started a game in it again: same package, another launch."""
+        gone = {"at": 1500, "pkg": "com.example.home"}
+        self.assertEqual(self.quit_with_then(gone), [])
+        self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"}), [])
+        # Picked in Nano's menu while the old game still runs: the package is in front all along.
+        self.assertEqual(self.quit_with_then({"at": 4000, "launch": "2"}), [])
+        # The new game's own quit still falls back, once, at its own time.
+        spec = {"driver": "key", "key": "Q", "then": "exit", "timeout_ms": 10000}
+        self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"},
+                                             {"at": 6000, "run": spec, "action": "quit"}),
+                         [{"at": 16000, "how": "exit"}])
 
     def test_toggle_tap_is_held_too(self):
         out = self.drive([{"at": 0, "run": {"driver": "key_toggle", "key": "SPACE"}, "action": "fast_forward"}], 1000)
@@ -166,7 +195,7 @@ class KeyDrivers(util.TestCase):
     # key_sequence (disc_next in RetroArch: tray open, next disc, tray closed): each key tapped as the
     # key driver taps it, gap_ms apart; a second press waits for the first sequence to end.
     def test_disc_next_is_the_controllers_action(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn('static final String DISC_NEXT = "disc_next";', text)
         self.assertIn("static final long SEQUENCE_GAP_MS = 150;", text)
 
@@ -204,6 +233,34 @@ class KeyDrivers(util.TestCase):
         second = [ev(450, F2, True), ev(450 + HOLD, F2, False), ev(600, F4, True), ev(600 + HOLD, F4, False),
                   ev(750, F2, True), ev(750 + HOLD, F2, False)]
         self.assertEqual(out["events"], first + second)
+
+    def two_swaps(self, *steps, second):
+        """Two disc swaps, the second's first key down at SECOND; STEPS come after the first press at 0."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        press = {"run": seq, "action": "disc_next"}
+        out = self.drive([{"at": 0, **press}] + [{**s, **press} if s.pop("press", False) else s for s in steps], 3000)
+        want = []
+        for start in (0, second):
+            for i, key in enumerate((F2, F4, F2)):
+                want += [[start + 150 * i, key, True], [start + 150 * i + HOLD, key, False]]
+        return [[e["at"], e["key"], e["down"]] for e in out["events"]], want
+
+    def test_a_second_press_near_the_end_is_a_whole_sequence(self):
+        """Disc 3: a second swap pressed as the first one's last key is down, or just let go. Its Page Up let
+        go and pressed again at one instant is no press to RetroArch, and the tray would stay open."""
+        for at in (301, 350, 399, 401, 449):
+            got, want = self.two_swaps({"at": at, "press": True}, second=450)
+            self.assertEqual(got, want, at)
+
+    def test_a_handler_held_up_keeps_two_sequences_apart(self):
+        """The handler stands still from before the last key's release (400) until after the first sequence's
+        end (450): the second still starts 50 ms after the release, pressed before the stall or after it."""
+        for steps in ([{"at": 50, "press": True}, {"at": 360, "stall": 470}],
+                      [{"at": 350, "press": True}, {"at": 360, "stall": 470}],
+                      [{"at": 360, "stall": 470}, {"at": 470, "press": True}]):
+            got, want = self.two_swaps(*steps, second=520)
+            want[5][0] = 470   # let go late
+            self.assertEqual(got, want)
 
     def test_sequence_after_one_ended_starts_at_once(self):
         seq = {"driver": "key_sequence", "keys": ["F2", "F4"], "gap_ms": 150}
@@ -260,7 +317,7 @@ class KeyDrivers(util.TestCase):
                                              ev(1310 + HOLD, F2, False)])
 
     def test_the_wait_and_its_timings_are_the_controllers(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn(f"static final long SEQUENCE_RESUME_POLL_MS = {POLL};", text)
         self.assertIn(f"static final long SEQUENCE_RESUME_SETTLE_MS = {SETTLE};", text)
 

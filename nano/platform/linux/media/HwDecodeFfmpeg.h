@@ -28,11 +28,14 @@
 //   avcodec_open2(ctx, codec, nullptr);
 //
 // then, for the first frame of a hardware open, !ff::isHardwareFrame(frame) means FFmpeg fell
-// back inside get_format (the hwaccel did not start): report kOpen and reopen in software, so
-// the software decoder gets its threads. A decode error on the hardware path: report kDecode and
-// reopen in software from that position. Each hardware frame goes to PrimeImporter::bind()
-// through ff::primeFrameOf() (kHardwareZeroCopy), or through ff::copyToSoftware() into the YUV
-// textures (kHardwareCopy, and when primeFrameOf or bind fails: report kImport).
+// back inside get_format (the hwaccel did not start): report kOpen if policy().takes() the
+// stream the frame shows, and reopen in software, so the software decoder gets its threads. A
+// decode error on the hardware path: reopen in software from that position, and report kDecode
+// when the software decoder takes what hardware refused (HwTrial). Each hardware frame goes to
+// PrimeImporter::bind() through ff::primeFrameOf() (kHardwareZeroCopy), or through
+// ff::copyToSoftware() into the YUV textures (kHardwareCopy, and for the rest of this video when
+// primeFrameOf or bind fails). Only a frame that bind refused says something about the GPU: report
+// kImport then, and not for one that primeFrameOf refused, which is a property of that video.
 //
 // Built only with NANO_MEDIA_FFMPEG, which cmake/features.d/media.cmake defines with
 // NANO_WITH_MEDIA=ON together with the libavcodec, libavformat, libavutil, libswresample and
@@ -57,8 +60,10 @@ namespace ff {
 
 Codec codecOf(enum AVCodecID id);
 
-// The stream as the policy sees it: codec, size, and luma bit depth from its pixel format.
+// The stream as the policy sees it: codec, size, and bit depth and chroma from its pixel format.
 Stream streamOf(const AVCodecParameters* par);
+// The same from a frame in memory, for a stream whose format was not known when it was opened.
+Stream streamOf(Codec c, const AVFrame* f);
 
 // Before avcodec_open2: the shared v4l2request device, a get_format that takes DRM_PRIME when it
 // is offered and a software format otherwise, one decoding thread (the VPU does the work) and four
@@ -71,6 +76,15 @@ bool prepareHardware(AVCodecContext* ctx);
 void prepareSoftware(AVCodecContext* ctx);
 
 bool isHardwareFrame(const AVFrame* f);
+
+// The size of the picture to show. A hardware frame's width and height are without the stream's
+// right and bottom crop only (FFmpeg leaves crop_left and crop_top on it); a frame in memory comes
+// cropped. The size memoryFrame() gives the same frame (MediaSink.h).
+struct FrameSize {
+    int width = 0;
+    int height = 0;
+};
+FrameSize visibleSizeOf(const AVFrame* f);
 
 // A DRM_PRIME frame as dma-bufs; false for anything else, for a frame of several layers (one per
 // plane), or one cropped at the left or top (the import has no offset for that).

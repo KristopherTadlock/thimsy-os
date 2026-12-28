@@ -204,6 +204,9 @@ struct PadModel {
     bool viaGammapad = false;
     bool axisHotkeys = false;        // GamepadState.axisHotkeys
     bool swapped = false;            // gammapad swapped this pad's face buttons (Nano undoes the swap)
+    // Linux: thimsy-padd's device with the handheld's own Nintendo print in hand (padModelForPadd). The
+    // codes here are the ones apps get, while Nano reads its bottom and right buttons by their print.
+    bool readByPrint = false;
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -368,7 +371,7 @@ struct ContextInputs {
 struct Context {
     enum Kind : uint8_t { kNone, kGame, kBrowser };
     Kind kind = kNone;
-    std::string systemId;     // "" when unknown
+    std::string systemId;     // "" when unknown; a second system of a platform ("psx_2") is the first
     std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
                               // app with none (its console's drawing, no reader)
     std::string package;
@@ -586,7 +589,8 @@ struct ReaderEnv {
 };
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 
-// The universal and fixed chords for the hotkeys section. actions: the profile's action -> driver
+// The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
+// action is the button the game gets). actions: the profile's action -> driver
 // ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 // button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 // Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
@@ -640,12 +644,21 @@ int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag);
 // Linux: which player's device of thimsy-padd's dev is ("Thimsy Gamepad" 1, "Thimsy Player <N>" 2 to 16, at
 // 5448:0001); 0 for any other device.
 int paddPlayerOf(const DeviceId& dev);
+// Player 1's device of thimsy-padd, as bmap_dev and its node name it.
+DeviceId paddPlayerOne();
+// Which of player 1's pads thimsy-padd says pressed the chord: bmap_dev's descriptor is "ext" for an external
+// pad and "builtin" for the handheld's own controls (the slots file's words). As a source tag (slotMemberByTag):
+// 2, 1, or 0 for any other device or word. The word is taken off dev: a padd device has no descriptor, and
+// the readers compare it with the one an emulator saved.
+int takePaddTag(DeviceId* dev);
 // Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
 // names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
-// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or player 1's device with no external
+// pad: padModelFor's, with the names printed gives (the handheld's button that sends a gamepad.rst code ->
+// what is printed on it, "" for one it does not know; nanoseam::builtInButtonLabel).
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
-                         int lastMemberId = -1);
+                         int lastMemberId = -1, const std::function<std::string(int)>& printed = nullptr);
 
 // Players with a member connected (standby/idle slots and waiting pads do
 // not count), from the slots file.

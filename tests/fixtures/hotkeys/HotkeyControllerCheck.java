@@ -13,16 +13,24 @@ import java.lang.reflect.Method;
  * Drives ThimsyHotkeyController's drivers on a virtual clock (the stub Handler and SystemClock) and
  * prints what it injected. Reads a script on stdin, {"steps": [{"at": ms, "run": {driver spec},
  * "action": name} | {"at": ms, "reset": true} | {"at": ms, "front": bool, "launch": id, "pkg":
- * name} (the host from then on: the app in front, the launch running, the foreground package), ...],
- * "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...], "exits": [ms the
- * app was closed at, ...]}.
+ * name} (the host from then on: the app in front, the launch running, the foreground package) |
+ * {"at": ms, "stall": ms} (the handler runs nothing until then), ...], "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...],
+ * "closes": [{"at", "how": "exit" or "force_stop"}, ...]}.
  */
 public final class HotkeyControllerCheck {
     static final class FakeHost implements ThimsyHotkeyController.Host {
         boolean front = true;
         String launch = "1";
         String pkg = "com.example.emu";
-        final JSONArray exits = new JSONArray();
+        final JSONArray closes = new JSONArray();
+
+        private void close(String how) {
+            try {
+                closes.put(new JSONObject().put("at", SystemClock.uptimeMillis()).put("how", how));
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException(e);
+            }
+        }
 
         @Override
         public String foregroundPackage() {
@@ -31,11 +39,12 @@ public final class HotkeyControllerCheck {
 
         @Override
         public void exitApp() {
-            exits.put(SystemClock.uptimeMillis());
+            close("exit");
         }
 
         @Override
         public void forceStopApp(String p) {
+            close("force_stop");
         }
 
         @Override
@@ -69,6 +78,7 @@ public final class HotkeyControllerCheck {
                 host.launch = step.optString("launch", host.launch);
                 host.pkg = step.optString("pkg", host.pkg);
             }
+            if (step.has("stall")) handler.stallTo(step.getLong("stall"));
             if (step.optBoolean("reset")) {
                 c.reset();
             } else if (step.has("run")) {
@@ -89,7 +99,7 @@ public final class HotkeyControllerCheck {
         }
         JSONObject out = new JSONObject();
         out.put("events", events);
-        out.put("exits", host.exits);
+        out.put("closes", host.closes);
         out.put("holding", c.isHolding());
         out.put("now", SystemClock.uptimeMillis());
         System.out.println(out.toString());

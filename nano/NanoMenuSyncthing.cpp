@@ -411,21 +411,13 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
 }
 
 std::string NanoMenu::stDeviceIp() const {
-    // wlan0's IPv4 from the routing table view, without spawning a shell.
+    // The network's IPv4 from the routing table view, without spawning a shell.
     FILE* f = fopen("/proc/net/fib_trie", "r");
     if (!f) return "<device-ip>";
-    char line[256]; std::string prev, found;
-    while (fgets(line, sizeof(line), f)) {
-        std::string l = line;
-        if (l.find("/32 host LOCAL") != std::string::npos && !prev.empty()) {
-            size_t p = prev.find_last_of(' ');
-            std::string ip = (p == std::string::npos) ? prev : prev.substr(p + 1);
-            while (!ip.empty() && (ip.back() == '\n' || ip.back() == ' ')) ip.pop_back();
-            if (ip.rfind("127.", 0) != 0 && found.empty()) found = ip;
-        }
-        prev = l;
-    }
+    char line[256]; std::string text;
+    while (fgets(line, sizeof(line), f)) text += line;
     fclose(f);
+    const std::string found = nanost::deviceIp(text);
     return found.empty() ? "<device-ip>" : found;
 }
 

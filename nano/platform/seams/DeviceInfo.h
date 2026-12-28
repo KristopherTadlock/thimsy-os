@@ -111,5 +111,10 @@ BatteryReading readBattery();
 // the host. Read once by Nano at start, never per frame: a few bytes of one file.
 std::string boardStopModel();
 
+// Whether builds before the EQ's five bands played it in AudioFlinger's fast mixer, whose chain was not the
+// one Linux copied (NanoEqUpdate.h): the firmware yes, Linux no, the host as the firmware. Asked once, at
+// the first start after the update; reads nothing.
+bool olderEqInFastMixer();
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

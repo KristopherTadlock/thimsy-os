@@ -21,7 +21,7 @@ POLICY = "frameworks/base/services/core/java/com/android/server/policy/"
 PWM_METHODS = (
     "private ThimsyDeviceKeys.PlayerOneSnapshot nanoPlayerOneSnapshot()",
     "private ThimsyDeviceKeys.PlayerOneSnapshot nanoBuildPlayerOneSnapshot(long now)",
-    "private boolean nanoPlayerOneDevice(boolean gammapadRunning, InputDevice dev)",
+    "private ThimsyDeviceKeys.Device nanoKeyDevice(boolean gammapadRunning, InputDevice dev)",
     "private boolean nanoPlayerOneKey(KeyEvent event)",
     "private void gammaBackReleased()",
 )
@@ -72,6 +72,7 @@ public class BackSelectCheck {
     final InputManager mInputManager = new InputManager();
     volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;
     final AtomicInteger mNanoSlotWarned = new AtomicInteger();
+    final ThimsyDeviceKeys.FirstPad mNanoFirstPad = new ThimsyDeviceKeys.FirstPad();
     boolean mBackPressed, mBackLongPressActivated, mBackBrightnessMode, mRetroarchBlockOverride;
     boolean mRetroarchSelectDown;
     String mRetroarchSelectDevicePath;
@@ -164,12 +165,22 @@ public class BackSelectCheck {
         p.foreground = "org.example.game";
         p.key(P1);
         check(sent.isEmpty(), "only while Back is held in RetroArch");
-        // Controller Enable Off: no players, any controller's key is the combo as before.
+        // Controller Enable Off with no built-in pad to tell player 1 by: any controller's key is the combo.
         p = policy(false);
         p.mBackPressed = true;
         p.mBackDeviceId = GPIO;
         p.key(RAW);
         check(sent.equals(List.of("/dev/input/event20 314 1")), "gammapad off: every controller");
+        // Beside a handheld's own pad only the first controller is player 1's.
+        for (int key : new int[] { RAW, RAW + 1 }) {
+            p = policy(false);
+            p.mInputManager.devices.put(P1, new InputDevice("retrogame_joypad", 0x484b, 0x1101, PAD, 1, false));
+            p.mInputManager.devices.put(RAW, new InputDevice("Some Pad", 0x1234, 0x5678, PAD, 2, true));
+            p.mInputManager.devices.put(RAW + 1, new InputDevice("Another Pad", 0x1234, 0x9abc, PAD, 3, true));
+            p.mBackPressed = true;
+            p.key(key);
+            check(sent.isEmpty() == (key != RAW), "gammapad off, a handheld: controller " + key);
+        }
         System.out.println(fails + " failed");
         if (fails != 0) System.exit(1);
     }

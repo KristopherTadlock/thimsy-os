@@ -16,7 +16,7 @@
 
 // EQ's settings (settings.d/eq.inc; S-1/audio, S-15; docs/linux/DECISIONS.md CU-EQ-8) on a scratch
 // property store and a scratch features folder: without thimsy-eq's marker no EQ key is supported
-// (the rows hide); with it every one of the 51 is, kept under Android's name, where thimsy-eq's
+// (the rows hide); with it every one of the 34 is, kept under Android's name, where thimsy-eq's
 // plugin reads it; and nothing else of the GammaEQ family is.
 
 #include "Capabilities.h"
@@ -40,25 +40,20 @@ using nanoplat::SettingSource;
 namespace {
 
 // The keys nano/GammaEqDsp.h and the Settings > EQ pages name (NanoMenuPS3Menu.cpp's GammaEQ
-// bindings and ps3BumpEqSeqs), sorted.
+// bindings and ps3BumpEqSeq), sorted.
 const std::vector<std::string> kEqKeys = {
-    "persist.sys.gammaeq.enable",      "persist.sys.gammaeq.force",        "persist.sys.gammaeq.postgain_db",
-    "persist.sys.gammaeq.preamp_db",   "persist.sys.gammaeq.spk_only",     "persist.sys.spk.cryst",
-    "persist.sys.spk.cryst.amount",    "persist.sys.spk.cryst.hz",         "persist.sys.spk.cryst.limit",
-    "persist.sys.spk.cryst.mix",       "persist.sys.spk.cryst.postgain_db", "persist.sys.spk.cryst.pregain_db",
-    "persist.sys.spk.cryst.seq",       "persist.sys.spk.lbp",              "persist.sys.spk.lbp.atk",
-    "persist.sys.spk.lbp.fc",          "persist.sys.spk.lbp.rel",          "persist.sys.spk.lbp.seq",
-    "persist.sys.spk.lbp.thr",         "persist.sys.spk.mp",               "persist.sys.spk.mp.atk",
-    "persist.sys.spk.mp.hpf",          "persist.sys.spk.mp.lpf",           "persist.sys.spk.mp.rel",
-    "persist.sys.spk.mp.seq",          "persist.sys.spk.mp.thr",           "persist.sys.spk.peq",
-    "persist.sys.spk.peq.a1",          "persist.sys.spk.peq.a2",           "persist.sys.spk.peq.b0",
-    "persist.sys.spk.peq.b1",          "persist.sys.spk.peq.b2",           "persist.sys.spk.peq.keepheadroom",
-    "persist.sys.spk.peq.limit",       "persist.sys.spk.peq.pregain",      "persist.sys.spk.peq.seq",
-    "persist.sys.spk.peq2",            "persist.sys.spk.peq2.a1",          "persist.sys.spk.peq2.a2",
-    "persist.sys.spk.peq2.b0",         "persist.sys.spk.peq2.b1",          "persist.sys.spk.peq2.b2",
-    "persist.sys.spk.peq2.seq",        "persist.sys.spk.wide",             "persist.sys.spk.wide.amount",
-    "persist.sys.spk.wide.fc",         "persist.sys.spk.wide.hpf",         "persist.sys.spk.wide.limit",
-    "persist.sys.spk.wide.mix",        "persist.sys.spk.wide.pre",         "persist.sys.spk.wide.seq",
+    "persist.sys.gammaeq.enable",         "persist.sys.gammaeq.force",          "persist.sys.gammaeq.postgain_db",
+    "persist.sys.gammaeq.preamp_db",      "persist.sys.gammaeq.spk_only",       "persist.sys.spk.cryst",
+    "persist.sys.spk.cryst.amount",       "persist.sys.spk.cryst.hz",           "persist.sys.spk.cryst.mix",
+    "persist.sys.spk.cryst.postgain_db",  "persist.sys.spk.cryst.pregain_db",   "persist.sys.spk.eq.bass",
+    "persist.sys.spk.eq.high_mid",        "persist.sys.spk.eq.low_mid",         "persist.sys.spk.eq.mid",
+    "persist.sys.spk.eq.treble",          "persist.sys.spk.lbp",                "persist.sys.spk.lbp.atk",
+    "persist.sys.spk.lbp.fc",             "persist.sys.spk.lbp.rel",            "persist.sys.spk.lbp.thr",
+    "persist.sys.spk.mp",                 "persist.sys.spk.mp.atk",             "persist.sys.spk.mp.hpf",
+    "persist.sys.spk.mp.lpf",             "persist.sys.spk.mp.rel",             "persist.sys.spk.mp.thr",
+    "persist.sys.spk.peq.seq",            "persist.sys.spk.wide",               "persist.sys.spk.wide.amount",
+    "persist.sys.spk.wide.hpf",           "persist.sys.spk.wide.limit",         "persist.sys.spk.wide.mix",
+    "persist.sys.spk.wide.pre",
 };
 
 std::string prop(const char* key) {
@@ -97,8 +92,8 @@ class EqSettingsTest : public ::testing::Test {
 
 }  // namespace
 
-TEST(EqSettingsRows, FiftyOneRowsKeepTheRules) {
-    EXPECT_EQ(kEqKeys.size(), 51u);
+TEST(EqSettingsRows, ThirtyFourRowsKeepTheRules) {
+    EXPECT_EQ(kEqKeys.size(), 34u);
     for (const std::string& p : nanolinux::settings::fragmentProblems()) ADD_FAILURE() << p;
     std::vector<std::string> eqRows;
     for (const std::string& r : nanolinux::settings::fragmentSettings()) {
@@ -130,9 +125,12 @@ TEST_F(EqSettingsTest, EveryKeyWithThePlugin) {
     EXPECT_EQ(settings->read(SettingSource::kProp, "persist.sys.spk.wide.mix", "1.0"), "0.35");
     EXPECT_TRUE(settings->write(SettingSource::kProp, "persist.sys.gammaeq.preamp_db", "-3"));
     EXPECT_EQ(prop("persist.sys.gammaeq.preamp_db"), "-3");
-    // Nothing else of the family: AudioFlinger's route flag is not a setting, and an unknown key
-    // under the prefixes is not one either.
+    // Nothing else of the family: AudioFlinger's route flag is not a setting, an unknown key under the
+    // prefixes is not one either, and the Parametric EQs of older builds are gone.
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "sys.gammaeq.route.spk"));
-    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.sys.spk.peq3"));
+    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.sys.spk.eq.sub"));
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.sys.gammaeq"));
+    for (const char* k : {"persist.sys.spk.peq", "persist.sys.spk.peq.b0", "persist.sys.spk.peq2",
+                          "persist.sys.spk.cryst.limit", "persist.sys.spk.wide.fc"})
+        EXPECT_FALSE(settings->supports(SettingSource::kProp, k)) << k;
 }

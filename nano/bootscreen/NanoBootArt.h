@@ -30,6 +30,7 @@ struct Art {
     std::string svgPath;    // the logo
     std::string fontPath;   // the text's font
     std::vector<std::string> fallbackFonts;   // for the characters it lacks (the status line's languages)
+    int cjkFace = 0;        // the face of the .ttc among them, for the status line's language (NanoCjkFace.h)
     std::string title = "Thimsy";
     uint8_t background[3] = {0x1a, 0x1a, 0x2e};   // Nano's "Midnight" (Background Colour presets)
 };

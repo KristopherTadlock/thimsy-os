@@ -137,7 +137,7 @@ class Wiring(dual.Sections):
         # Quick Menu under them), and its chords do nothing but the Button Map chord, which closes it all
         # (wiibmap53 review).
         self.assertIn("if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;", branch)
-        self.assertIn("if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {", branch)
+        self.assertIn("if (type == EV_KEY && value != 0 && mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {", branch)
         # As its button is let go, once (hotkeys run on release).
         self.assertIn("mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});", branch)
         self.assertNotIn("bmapClose(", branch)
@@ -152,7 +152,7 @@ class Wiring(dual.Sections):
         self.assertIn("else if (p == nc.ok) k = K::Ok;", key)
         self.assertIn("else if (p == nc.edit) k = K::North;", key)
         # North opens edit mode, not with the function button held (its chords).
-        self.assertIn("if (down && p == nc.edit && !(mAnbernicHeld && anbernicPhysicallyDown())) {\n            bmapEditBegin();", key)
+        self.assertIn("if (down && p == nc.edit && !(mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown())) {\n            bmapEditBegin();", key)
 
     def test_touch_only_menus_leave_the_pad_to_the_game(self):
         # Review54: opened from Nano's touch-only menus over a game in Dual Screen (Game Options > Button
@@ -161,8 +161,8 @@ class Wiring(dual.Sections):
         # (overApp) keep them. What a chord left held is let go there.
         bmap = self.left(REL_BMAP)
         key = dual.function(bmap, "bool NanoMenu::bmapKey(int fd, int type, int code, int value) {")
-        gate = key.index("if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && "
-                         "overlaypause::isPadEvent(type, code)) {")
+        gate = key.index("if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && overlaypause::isPadEvent(type, code)\n"
+                         "        && !(mAnbernicHeld && fdHotkeys(fd))) {")
         self.assertLess(key.index("if (isTouchCode(type, code)) return false;"), gate)
         self.assertLess(gate, key.index("if (ui->editOsk && mOskActive) {"))
         branch = key[gate:key.index("if (ui->editOsk && mOskActive) {")]

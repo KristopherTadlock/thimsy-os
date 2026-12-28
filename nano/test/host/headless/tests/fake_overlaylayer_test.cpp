@@ -22,7 +22,9 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <gtest/gtest.h>
+#include <nanocompat/nanocompat.h>
 
 #include "headless_test_util.h"
 #include "platform/host/FakeOverlayLayer.h"
@@ -49,6 +51,12 @@ namespace {
 class FakeOverlayLayer : public ::testing::Test {
  protected:
     void SetUp() override {
+        nanocompat::InitOptions o;   // present() reads a sys.thimsy.host key
+        o.persistFile = dir_ / "persist.props";
+        o.runDir = dir_ / "run";
+        o.watch = false;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(o, &err)) << err;
         nanohost::resetOverlayLayerForTest();
         gSwaps = 0;
         ASSERT_TRUE(nanohost::openEvents(dir_ / "events.jsonl"));
@@ -131,6 +139,21 @@ TEST_F(FakeOverlayLayer, AHideMakesTheNextFrameAnEventAgain) {
     const std::vector<std::string> hides = ofOp("hide");
     ASSERT_EQ(hides.size(), 1u);
     EXPECT_TRUE(has(hides[0], "\"applied\":true"));
+}
+
+// A game that has not set its screen up yet (sys.thimsy.host.overlay_no_hook): the frame does not go out.
+TEST_F(FakeOverlayLayer, AFrameNoHookTakesIsRefused) {
+    ASSERT_TRUE(create());
+    ASSERT_EQ(property_set("sys.thimsy.host.overlay_no_hook", "1"), 0);
+    EXPECT_FALSE(ol::present(&display_, &surface_));
+    EXPECT_EQ(gSwaps, 0);
+    EXPECT_EQ(nanohost::overlayLayerBook().frames(), 0u);
+    ASSERT_EQ(property_set("sys.thimsy.host.overlay_no_hook", "0"), 0);
+    EXPECT_TRUE(ol::present(&display_, &surface_));
+    const std::vector<std::string> frames = ofOp("frame");
+    ASSERT_EQ(frames.size(), 2u);
+    EXPECT_TRUE(has(frames[0], "\"applied\":false"));
+    EXPECT_TRUE(has(frames[1], "\"frames\":1"));
 }
 
 TEST_F(FakeOverlayLayer, DestroyWithoutALayerWritesNothing) {

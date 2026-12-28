@@ -325,7 +325,8 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
     stop();
     mVideoSink = video;
     mSink = audio;
-    mAudioFedOpen = audioPreOpened;   // live (false): the demuxer opens the fed ring lazily
+    mFedRate = audioPreOpened ? kRecordingRate : 0;   // live (false): the demuxer opens the fed ring lazily
+    mFedChans = 2;
     // Arm gate: the caller already opened+prerolled the ring (file path) so the host may arm as
     // soon as the first frame lands; live defers until ensureAudioFed() finishes the lazy open.
     mLiveAudioReady.store(audio == nullptr || audioPreOpened);
@@ -383,9 +384,11 @@ void NanoTsDemux::stop() {
     mAudioPes.free();
     mVideoPes.free();
     mAc3Buf.clear(); mAacBuf.clear();
+    std::vector<int16_t>().swap(mPcm);
+    std::vector<int16_t>().swap(mPcmAtRate);
     mAc3.free();                  // release the liba52 state (no idle audio-decoder footprint when closed)
     mAac.free();                  // release the AAC AMediaCodec (nothing resident when closed)
-    mAudioFedOpen = false;
+    mFedRate = 0;
     mLiveAudioReady.store(false);
     mCea608.reset();             // drop caption state + cues (nothing resident when closed)
     mCcReorder.clear();
@@ -434,18 +437,17 @@ void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
 // Open the audio fed ring lazily (live) once the decoder reports a real rate. No-op when the
 // caller already opened it (recorded-.ts path: audioPreOpened=true). See NanoTsDemux.h.
 void NanoTsDemux::ensureAudioFed(int rate, int channels) {
-    if (mAudioFedOpen || !mSink || rate <= 0) return;
-    if (mSink->openFed(rate, channels > 0 ? channels : 2)) {
-        // Start-together: hold the audio muted until the picture's first frame arms the shared origin.
-        // DRAIN only for LIVE (discard the muted audio to stay at the live edge). For a RECORDED .ts,
-        // HOLD (drain=false): leave the buffered audio intact so playback begins at content time 0 in
-        // lock-step with the picture, NOT skipped ahead by the slow HW MPEG-2 cold start. Draining a
-        // recorded file discarded ~2s of audio during that cold start, so the audio resumed seconds
-        // ahead of the video (the .ts lip-sync bug); the ~3s ring + the bounded video fed-queue mean
-        // HOLD never overflows here (feedPcm just drops if it ever did - it never blocks the worker).
-        mSink->setPrerollMute(true, /*drain=*/mLive);
+    if (mFedRate > 0 || !mSink || rate <= 0) return;
+    if (channels < 2) channels = 2;
+    if (mSink->openFed(rate, channels)) {
+        // Start-together: the audio is held, muted, until the picture's first frame arms the shared
+        // origin, so both begin at the same place. Discarding it meanwhile (~2s in a slow HW MPEG-2 cold
+        // start) began the audio that far ahead of the picture (the .ts lip-sync bug); a channel is not
+        // later for it, as the pictures of that time are all still to be shown.
+        mSink->setPrerollMute(true);
         mSink->play();
-        mAudioFedOpen = true;
+        mFedRate = rate;
+        mFedChans = channels;
         mLiveAudioReady.store(true);   // AFTER preroll+play so the host's arm/un-mute always follows
         TLOGI("NanoTsDemux: live audio fed ring opened %dHz x%d", rate, channels);
     }
@@ -487,17 +489,38 @@ void NanoTsDemux::emitAudioPes(bool cut) {
     }
 }
 
+// Whether the first picture can only come from further on in the stream: none is there yet, and the
+// decoder has all there were (none before the first key picture).
+bool NanoTsDemux::pictureNeedsMore() {
+    if (!mVideoSink || mVideoSink->firstFrameReady()) return false;
+    std::lock_guard<std::mutex> lk(mLiveVidMx);
+    return mLiveVidQ.empty();
+}
+
 // Writes sound into the fed ring, waiting while it is full. Returns how much of it went in; a seek, a new
-// track and the end cut it short.
+// track and the end cut it short. The ring holds its sound until the first picture, so where that one lies
+// behind more sound than it has room for, the oldest goes.
 size_t NanoTsDemux::feedSound(const int16_t* pcm, size_t n) {
-    if (!mSink || !mAudioFedOpen) return n;
+    if (!mSink || mFedRate <= 0) return n;
     size_t off = 0;
     while (off < n && !mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) {
         const size_t w = mSink->feedPcm(pcm + off, n - off);
         off += w;
-        if (w == 0) usleep(2000);
+        if (w != 0) continue;
+        if (pictureNeedsMore()) mSink->drainPreroll();
+        usleep(2000);
     }
     return off;
+}
+
+// Writes mPcm into the fed ring, in the ring's format, and returns how many frames went in. In the usual
+// case, where it has that format, this is feedSound() alone.
+int64_t NanoTsDemux::feedDecoded(int rate, int channels) {
+    if (mFedRate > 0) nanoaudio::toChannels(mPcm, 0, channels, mFedChans);
+    const bool other = mFedRate > 0 && rate > 0 && rate != mFedRate;
+    if (other) mRateChange.convert(mPcm, mFedChans, rate, mFedRate, mPcmAtRate);
+    const std::vector<int16_t>& pcm = other ? mPcmAtRate : mPcm;
+    return (int64_t)(feedSound(pcm.data(), pcm.size()) / (size_t)mFedChans);
 }
 
 // Puts the sound that starts at `t` where the clock will be then. False when it was heard already.
@@ -511,11 +534,11 @@ bool NanoTsDemux::placeSound(int64_t t) {
             return false;
         case Do::Fill: {
             const int rate = mSound.rate();
-            const std::vector<int16_t> quiet(2048, 0);
-            for (int64_t left = mSound.silence() * 2; left > 0;) {
+            const std::vector<int16_t> quiet(1024 * (size_t)mFedChans, 0);
+            for (int64_t left = mSound.silence() * mFedChans; left > 0;) {
                 const size_t n = (size_t)std::min<int64_t>(left, (int64_t)quiet.size());
                 const size_t fed = feedSound(quiet.data(), n);
-                mSound.played((int64_t)(fed / 2), rate);
+                mSound.played((int64_t)(fed / (size_t)mFedChans), rate);
                 if (fed < n) break;
                 left -= (int64_t)n;
             }
@@ -544,27 +567,30 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& 
     const bool first = mAudioOrigin.load() < 0;
     if (first && (!info.timed || info.t < 0)) return;
 
-    std::vector<int16_t> pcm;
-    int rate = 0, chans = 2;                               // the rate is known when a frame was decoded
+    mPcm.clear();
+    int rate = 0;                                          // known when a frame was decoded
     if (info.type == 0x0f) {                               // AAC (ADTS) -> AMediaCodec
         mSound.forget();                                   // its samples come late: not to be counted here
         if (first) mAudioOrigin.store(info.t);
         mAacBuf.insert(mAacBuf.end(), es, es + esLen);
-        int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), pcm, rate, chans);
+        int chans = mFedRate > 0 ? mFedChans : 0;          // the ring's; the first sound says how it is opened
+        int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), mPcm, rate, chans);
         if (consumed > 0) mAacBuf.erase(mAacBuf.begin(), mAacBuf.begin() + consumed);
         if (mAacBuf.size() > kMaxAudioRest) mAacBuf.clear();   // the decoder is stuck
         if (rate > 0) ensureAudioFed(rate, chans);
-        feedSound(pcm.data(), pcm.size());
+        feedDecoded(rate, chans);
     } else {                                               // AC-3 -> liba52
         if (first) mSound.startAt(info.t);
         else if (info.timed && !placeSound(info.t)) return;
         mAc3Buf.insert(mAc3Buf.end(), es, es + esLen);
-        int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+        int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), mPcm, rate);
         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
         if (mAc3Buf.size() > kMaxAudioRest) mAc3Buf.clear();   // there is no decoder
         if (first && rate > 0) mAudioOrigin.store(info.t);     // before the host can hear of an open ring
-        if (rate > 0) ensureAudioFed(rate, chans);
-        mSound.played((int64_t)(feedSound(pcm.data(), pcm.size()) / 2), rate);
+        if (rate > 0) ensureAudioFed(rate, 2);
+        // Counted as it lies in the ring, where the silence for what is missing goes too.
+        const int64_t frames = feedDecoded(rate, 2);
+        mSound.played(frames, rate > 0 && mFedRate > 0 ? mFedRate : rate);
     }
 }
 

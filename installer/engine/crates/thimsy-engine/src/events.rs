@@ -82,12 +82,13 @@ impl Sink for JsonSink {
     }
 }
 
-/// Human-readable text on stderr.
+/// Human-readable text on stderr, for a run started by hand: no app reads
+/// it, so a write that fails (its terminal was closed) ends nothing.
 pub struct TextSink;
 impl Sink for TextSink {
     fn emit(&self, event: &Event) {
         let mut err = std::io::stderr().lock();
-        let written = match event {
+        let _ = match event {
             Event::Stage { title, .. } => writeln!(err, "== {title}"),
             Event::Progress {
                 label, done, total, ..
@@ -114,9 +115,6 @@ impl Sink for TextSink {
             },
             Event::LogFile { path } => writeln!(err, "Log: {path}"),
         };
-        if written.is_err() {
-            set_parent_gone();
-        }
     }
 }
 

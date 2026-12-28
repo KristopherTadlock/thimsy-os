@@ -592,6 +592,21 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
+    def test_ffmpeg_decodes_every_video_type_nano_knows(self):
+        """AV1 had a MIME type and no decoder, so an AV1 video did not play."""
+        d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
+        recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
+        table = (LINUX.parent / "nano/platform/linux/media/MediaMime.cpp").read_text(encoding="utf-8")
+        codecs = re.findall(r'\{"(\w+)", "video/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
+        self.assertIn("av1", codecs)
+        decoders = recipe.vars["THIMSY_FFMPEG_DECODERS"].split()
+        # FFmpeg's configure: mpeg4_decoder selects h263_decoder. Its av1 decoder is for hardware only.
+        by = {"h263": "mpeg4", "av1": "libdav1d"}
+        self.assertEqual([c for c in codecs if by.get(c, c) not in decoders], [])
+        self.assertIn("--enable-libdav1d", recipe.vars["THIMSY_FFMPEG_CONF_OPTS"].split())
+        self.assertIn("dav1d", recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
+        self.assertIn("select BR2_PACKAGE_DAV1D", (d / "Config.in").read_text(encoding="utf-8"))
+
     def test_the_first_builds_faults_stay_fixed(self):
         """CU-FIRST-IMAGE-9: each of these stopped the package's first build."""
         def var(pkg, name):
@@ -3092,7 +3107,7 @@ class Fragments(unittest.TestCase):
                     'busybox.fragment"'):
             self.assertIn(sym, text.splitlines())
         bb = (LINUX / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8")
-        for opt in ("CONFIG_IP=y", "CONFIG_UDHCPC=y", "CONFIG_NTPD=y", "CONFIG_FEATURE_FLOAT_SLEEP=y",
+        for opt in ("CONFIG_IP=y", "CONFIG_UDHCPC=y", "CONFIG_NTPD=y", "CONFIG_FLOAT_DURATION=y",
                     "CONFIG_DD=y", "CONFIG_OD=y", "CONFIG_DESKTOP=y", "CONFIG_CHOWN=y"):
             self.assertIn(opt, bb.splitlines())
 

@@ -144,7 +144,7 @@ class AndroidGamesIcons(HostCheck):
     def test_an_icon_counts_for_the_no_media_variant(self):
         """A theme keeps its layout with pictures for Android games that have only their icons."""
         theme, = nano_sources(["NanoThemeEngine.cpp"])
-        self.assertIn("if (!esdeGameMediaPath(rom, t).empty() || !androidGameIcon(rom, t).empty()) return true;",
+        self.assertIn("|| (app && !androidGameIcon(rom, t).empty()))\n                return true;",
                       body(theme, "bool NanoMenu::esdeSystemHasMedia("))
 
     def test_icons_that_arrive_later_show(self):

@@ -967,6 +967,11 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
 
     // header (tiny dim letter-spaced caps, matching the dashboard)
     ccHeader("APPLICATIONS", X(10), Y(8), TS(11.0f), S(2.2f));
+    if (mCcNotice && nowMs() < mCcNoticeUntilMs) {   // the app tapped last has to wait
+        const char* why = trDyn(mCcNotice);
+        const float w = measureText(why, TS(12.0f));
+        textC(why, DW * 0.5f, 30.0f, w > S(DW - 20.0f) ? 12.0f * S(DW - 20.0f) / w : 12.0f, 1.0f, 0.78f, 0.4f, 1.0f);
+    }
 
     ccEnsureAppList();
     const int   cols = nanocc::kAppCols, visRows = nanocc::kAppRows;
@@ -1120,47 +1125,80 @@ static void clearLaunchedGame() {
             .core(""));
 }
 
+// PKG takes the place of the top app CUR. Until PKG is ready CUR stays what it is, in front with the pad, the
+// Quick Menu and Back: a lock can hold the preparation for seconds, and killing=1 keeps the menu away. So
+// everything that names the new app is written right before CUR is stopped.
+void NanoMenu::ccReplaceTopApp(const std::string& cur, const std::string& pkg, int display) {
+    mCcTopStart.store(true, std::memory_order_release);
+    const uint32_t goHome = mGoHomeCount.load(), launchGen = mLaunchGen.load();
+    NanoMenu* self = this;
+    ccAppsRun([self, cur, pkg, display, goHome, launchGen] {
+        bool began = false;
+        self->startAppOnScreen(cur, pkg, display, [&] {
+            // Not when Back was held or the menu launched something else meanwhile (as overlayLaunchCommand).
+            began = self->mGoHomeCount.load() == goHome && self->mLaunchGen.load() == launchGen;
+            if (began) {
+                // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
+                // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
+                // the home in the gap before the new app registers. Cleared once it is foreground.
+                property_set("sys.gammaos.nano.killing", "1");
+                if (cur != pkg) clearLaunchedGame();
+                // review X1: this app has the pad: gammapad's session for it first (a property write; the
+                // force-stop and start take far longer than its answer).
+                self->appSessionWrite(pkg);
+                LaunchTuple names;
+                names.app(pkg);
+                if (display >= 0) names.launchedPkg(pkg);
+                commitLaunch(names);
+                property_set("sys.gammaos.nano.app_launched", "1");
+            }
+            self->mCcTopStart.store(false, std::memory_order_release);
+            return began;
+        });
+        if (!began) return;
+        for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
+        property_set("sys.gammaos.nano.killing", "0");
+    });
+}
+
 // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
 // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
 // closes the current one first. All the shell work runs off the render thread.
 void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     if (pkg.empty()) return;
+    // As the overlay's launches: no emulator starts while its files move or a BIOS install writes them (the
+    // app already on this panel only comes back). A move that ended behind the game is finished first:
+    // nothing else does that while the overlay is parked.
+    if (mFileJobKind == 4) fileJobTick();
+    const char* held = mCcTopStart.load(std::memory_order_acquire) ? "Please wait..."   // the app tapped before
+                       : pkg == mCcBottomApp ? nullptr : appStartHeld(pkg);
+    if (held) {
+        ALOGI("Control Center: %s does not start now: %s", pkg.c_str(), held);
+        mCcNotice = held;
+        mCcNoticeUntilMs = nowMs() + 4000;
+        return;
+    }
+    mCcNoticeUntilMs = 0;
     ccRestoreBacklightIfSlept();   // chosen while the panel still woke up: the app gets it at full light
     if (dualstackHas(pkg)) {
         // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
         // package is in persist.gammaos.dualstack.pkgs and dual-stack is enabled). Unlike a single-panel
         // bottom app it REPLACES whatever is running, so exit any bottom app and the current top app, then
-        // launch it full-screen on the default display via the normal launch path. Release the CC focus
-        // pin - the dual-stack app owns both panels and controlCenterActive() excludes it, so the CC tears
-        // down on the next park iteration.
+        // launch it full-screen on the default display via the normal launch path. The dual-stack app owns
+        // both panels and controlCenterActive() excludes it, so the CC tears down and lets go of its focus
+        // pin on the park iteration after launch_app names it (ccReplaceTopApp).
         ccEndBottomApp(true);                                   // force-stop + tear down any bottom app
         mCcForceVisible = false;                                // launching dismisses the KEY_ALL_APPLICATIONS overlay
         property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
         char topApp[PROPERTY_VALUE_MAX] = {};
         property_get("sys.gammaos.nano.launch_app", topApp, "");
         std::string cur = nanolaunch::isValidPackageName(topApp) ? topApp : "";
-        if (cur != pkg) clearLaunchedGame();
-        // review X1: this app replaces the one on both panels and has the pad: gammapad's session for it
-        // first (a property write; the force-stop and start below take far longer than its answer).
-        appSessionWrite(pkg);
-        commitLaunch(LaunchTuple().app(pkg.c_str()));
-        property_set("sys.gammaos.nano.app_launched", "1");
-        // It is on both panels and takes the pad and the touches: what kept them from the app under the
-        // Control Center ends here, since the Control Center is not up over this one to end it.
+        // What kept the pad and the touches from the app under the Control Center ends here, since the
+        // Control Center is not up over the new one to end it.
         property_set("sys.gammaos.nano.cc.bottomapp", "");
         property_set("sys.gammaos.nano.drop_input", "0");
-        ccSetFocusDisplay(-1);
         mCcPage = 0;
-        NanoMenu* self = this;
-        ccAppsRun([self, cur, pkg]() {
-            // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
-            // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
-            // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
-            property_set("sys.gammaos.nano.killing", "1");
-            nanoseam::apps::launchReplacing(cur, pkg);   // stop the old app, start this one (Apps.h)
-            for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-            property_set("sys.gammaos.nano.killing", "0");
-        });
+        ccReplaceTopApp(cur, pkg, -1);
         return;
     }
     // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
@@ -1191,28 +1229,11 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
             ccEndBottomApp(true);          // tear down any stray bottom-app state (no-op if none), force-stop it
             mCcForceVisible = false;       // launching dismisses the KEY_ALL_APPLICATIONS overlay
             int td = property_get_int32("persist.gammaos.nano.cc.topdisplay", 2);   // top panel = display 2 (RG DS)
-            clearLaunchedGame();
-            appSessionWrite(pkg);   // review X1: it becomes the top app, which has the pad (the session first)
-            commitLaunch(LaunchTuple()
-                    .app(pkg.c_str())
-                    .launchedPkg(pkg.c_str()));
-            property_set("sys.gammaos.nano.app_launched", "1");
             property_set("sys.gammaos.nano.cc.bottomapp", "");
-            property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-            ccSetFocusDisplay(td);         // hand the controller to the app now on the top panel
+            property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the top app + the CC's bottom digitizer
             (void)ccPollTopTapDown();      // flush the top digitizer's backlog so a stale touch does not bounce focus
             mCcPage = 0;                   // when the CC settles it shows the dashboard, not the app grid
-            NanoMenu* self = this;
-            ccAppsRun([self, cur, pkg, td]() {
-                // Guard the exit+launch transition like the dual-stack branch/overlayLaunchCommand:
-                // RootWindowContainer skips its startHome handling while killing=1, so force-stopping the
-                // dual-stack app cannot make the framework raise home in the gap before the new app
-                // registers. Cleared once the new app is the resolved foreground.
-                property_set("sys.gammaos.nano.killing", "1");
-                nanoseam::apps::launchOnDisplay(cur, pkg, td);   // stop the dual-stack app, start on top
-                for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-                property_set("sys.gammaos.nano.killing", "0");
-            });
+            ccReplaceTopApp(cur, pkg, td);   // the park loop then pins the controller to the top panel
             return;
         }
     }
@@ -1236,8 +1257,13 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
     mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
 
-    // Close the old bottom app and start this one on the bottom display (Apps.h).
-    ccAppsRun([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); });
+    // Make this one ready, then close the old bottom app and start it on the bottom display.
+    mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
+    NanoMenu* self = this;
+    ccAppsRun([self, prev, pkg, bd] {
+        self->startAppOnScreen(prev, pkg, bd);
+        self->mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
+    });
 }
 
 // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
@@ -1255,6 +1281,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
 void NanoMenu::ccPollBottomAppExit() {
     if (mCcBottomApp.empty()) return;
     int64_t t = nowMs();
+    if (mScreenStarts.load(std::memory_order_acquire) > 0) { mCcBottomWatchMs = t + 2500; return; }   // not started yet
     if (t - mCcBottomWatchMs < 1000) return;
     // Serialize: never run two poll threads at once. dumpsys can take >1s under a foreground game, so
     // without this the 1Hz throttle would still let polls overlap - concurrent fetch_add's break the

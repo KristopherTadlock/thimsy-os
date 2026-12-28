@@ -132,7 +132,15 @@ typedef struct {
      * NULL (a profile that never carries them); line_count is 0 when Pass A didn't read them. */
     float* lines;
     int line_count;
+    /* What the raw lines were asked for: pg_tracker_wants_lines's answer that Pass A was drawn with, some
+     * frames before this one's push. 0: not known, taken as PG_ASKED_ALL. */
+    int asked;
 } pg_profile;
+
+/* What wants the raw lines: the tries of schedule [0] or [1] (pg_axis_tracker's fine_wait), and all of
+ * it. PG_ASKED_AGAIN: the frames after a grid was found (fine_again). */
+#define PG_ASKED_AGAIN 4
+#define PG_ASKED_ALL 7
 
 /* n entries, all 0, and no raw lines (the storage stays). 0 when n is negative or over PG_MAX_LEN
  * (p->n is then 0). */
@@ -221,6 +229,8 @@ typedef struct {
     /* The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
      * columns): a lock made on it is checked on the first frames that can tell. */
     int pairs_dark;
+    /* A grid under exact_below (or a sharp one) whose exact fit left out a flat part of the picture. */
+    int past_flat;
 } pg_axis_frame;
 
 /* Coherence of one grid hypothesis. */
@@ -302,6 +312,7 @@ typedef struct {
     double origin;
     double s;      /* the spacing, measured on acquisition */
     double spacing_contrast; /* how much worse a spacing a pixel off over the span fits (acquisition) */
+    int past_flat; /* a flat part of the picture said next to nothing about the origin and counted so (acquisition) */
 } pg_exact;
 
 pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,
@@ -369,6 +380,7 @@ typedef struct {
     int candidate_doubtful;
     int candidate_decisive;
     int candidate_dark; /* one of its frames was pairs_dark */
+    int candidate_past_flat; /* one of its frames was past_flat */
     int duplicate_used;
 
     /* Holding: the last 3 distinct frames */
@@ -407,10 +419,24 @@ typedef struct {
 
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
-     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
+     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count, nor
+     * does one whose lines only something else asked for: they come some frames after they were asked
+     * for, and a schedule tried on them before its own come would have all its next tries early.
+     * Two such schedules run side by side, and a frame is tried when either is due: a grid found on a
+     * try of [0] starts it over, and is one more try on [1], so that a frame that happens to show the
+     * grid through what covers it doesn't move the spaced tries past a later one that shows it well.
+     * A fine lock starts [0] over, so that the next frames try once it's lost, and what [0] counted goes
+     * on as [1]. A grid found past a flat part of the picture has the two change places, and a lock made
+     * on one (lock_past_flat) starts [1] over while [0] goes on counting the locked frames: with every
+     * part of the picture asked there would be no such lock, only spaced tries, and one of them may be
+     * the first frame after a menu. A lock that only all lines together hold, past text on some of them,
+     * becomes one of those: without them it would be lost, and the other axis would get no lines from it.
+     * Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try too (fine_again).
      * fine_recent: the last estimate had candidates (or there was none yet). */
-    int fine_tries;
-    int fine_wait;
+    int fine_tries[2];
+    int fine_wait[2];
+    int fine_again;
+    int lock_past_flat;
     int fine_recent;
 } pg_axis_tracker;
 
@@ -428,7 +454,8 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t time_n
 void pg_axis_tracker_verify(pg_axis_tracker* a);
 /* Whether the next frames' profiles should have the raw lines (wantsLines): a lock under exact_below
  * is checked on them on every frame, and grids under it are tried on the frames given to them. Pass A
- * reads them only then. */
+ * reads them only then. 0, or what they are for (PG_ASKED_ALL's bits), which goes with the frame's
+ * profiles (pg_profile.asked). */
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a);
 
 /* Both axes of one picture. Reset when the analysed region or buffer changes. */
@@ -445,7 +472,7 @@ void pg_tracker_init(pg_tracker* t, const pg_tuning* tuning);
 void pg_tracker_set_turned(pg_tracker* t, int turned);
 /* Returns 1 when either axis's lock changed. */
 int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profile* vertical, int64_t time_ns);
-/* Whether Pass A should read the raw lines for the next frames (either axis wants them). */
+/* Whether Pass A should read the raw lines for the next frames, and what for (either axis's). */
 int pg_tracker_wants_lines(const pg_tracker* t);
 void pg_tracker_reset(pg_tracker* t);
 /* Starts from these locks (after a reset; an unlocked axis stays so): grids known from elsewhere, held and

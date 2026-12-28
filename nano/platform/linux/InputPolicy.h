@@ -110,6 +110,8 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     void silenceGamePad(bool on) override;
     // device.json's touch block through thimsy-prop's device keys (nanotouch::mountFromDevice).
     nanotouch::DigitizerMount digitizerMount() override;
+    // The same block's touch.present: kTouchKey is written only where it is true.
+    bool hasTouchscreen() override;
     // One line in the log for this Nano's first touch, none after it.
     bool wantsTouchPress() const override { return !touchLogged_; }
     void touchPressed(int rawX, int rawY, float x, float y) override;

@@ -172,10 +172,11 @@ define ARC_RUN
 mkdir -p $(ARC_O)/log $(ARC_O)/tmp; bad=""; \
 	for t in $(1); do \
 		echo "== $$t"; log=$(ARC_O)/log/$$t.log; \
-		if (cd $(ARC_O)/tmp && $(ARC_TEST_ENV) $(COMPAT_TEST_RUN) $(ARC_O)/bin/$$t $(2)) >$$log 2>&1; then ok=1; else ok=0; fi; \
+		if (cd $(ARC_O)/tmp && $(ARC_TEST_ENV) $(COMPAT_TEST_RUN) $(ARC_O)/bin/$$t $(2)) >$$log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $$log; \
 		if [ $$ok = 0 ] || ! grep -Eq '^[0-9]+ tests, 0 failed$$|^\[  PASSED  \]|^archive fuzz replay: .*no crash$$' $$log; then \
-			bad="$$bad $$t"; fi; \
+			bad="$$bad $$t$$late"; fi; \
 	done; \
 	if [ -n "$$bad" ]; then echo "nano $(3): FAILED:$$bad" >&2; exit 1; fi; \
 	echo "nano $(3): passed ($(words $(1)) programs)"

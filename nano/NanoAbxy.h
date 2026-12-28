@@ -136,9 +136,10 @@ inline int classifyPlayer(const char* phys, bool hasAbs, bool hasPadKey) {
     return hasAbs && hasPadKey ? -1 : 0;
 }
 
-// Whether an event from a node of this class may drive a menu or a Thimsy hotkey: player 1
+// Whether an event from a node of this class may drive a menu: player 1
 // and non-gamepad nodes always; slots 2..16 never; a raw pad only while no slot device
-// exists (Controller Enable off: every controller drives the menus, Q18).
+// exists (Controller Enable off: every controller drives the menus, Q18). Thimsy's hotkeys
+// need this too, and are player 1's also with Controller Enable off (NanoFirstPad.h).
 inline bool menuEventAllowed(int player, bool anySlot) {
     if (player >= 2) return false;
     if (player == -1) return !anySlot;
@@ -166,6 +167,28 @@ inline int playerOfFd(int fd) {
             hasPadKey = has(keyBits, code);
     }
     return classifyPlayer(phys, hasAbs, hasPadKey);
+}
+
+// Whether a raw node's ABS_X and ABS_Y are a stick, from its class (classifyPlayer) and what else it is. A
+// touch panel, a tablet and a pad's motion sensors report the same two axes for a finger, a pen or gravity.
+inline bool isRawStick(int player, bool touchKey, bool directOrPointer, bool motionSensor) {
+    return player == -1 && !touchKey && !directOrPointer && !motionSensor;
+}
+
+// Whether fd's ABS_X and ABS_Y may move a menu: Thimsy's own pads', and a raw pad's (isRawStick). Reads
+// the device's bits: once per fd, cached by the caller.
+inline bool isStickFd(int fd) {
+    if (fd < 0) return false;
+    if (isGammapadPad(fd)) return true;
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
+    unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
+    auto has = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+    const bool touchKey = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && has(keys, BTN_TOUCH);
+    const bool known = ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0;
+    return isRawStick(playerOfFd(fd), touchKey,
+                      known && (has(props, INPUT_PROP_DIRECT) || has(props, INPUT_PROP_POINTER)),
+                      known && has(props, INPUT_PROP_ACCELEROMETER));
 }
 
 // held: per face button held (BTN_A..BTN_Y order), the code it was given, plus kFlip when it came from

@@ -329,10 +329,32 @@ TEST(Replay, TheMergedPadIsPlayerOne) {
                              &err);
     EXPECT_EQ(err, "");
     EXPECT_NE(got.find("40 chord summon 3 player 1\n"
-                       "40 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
+                       "40 set sys.gammaos.nano.bmap_dev=\"5448:0001:ext:Thimsy Gamepad\"\n"),
               std::string::npos)
             << got;
     EXPECT_NE(got.find("50 pad EV_KEY BTN_TR2 1\n50 pad EV_ABS ABS_RX 32767\n50 pad EV_SYN SYN_REPORT 0\n"),
+              std::string::npos)
+            << got;
+}
+
+// The Button Map is the pad's that pressed the chord last, not the one used before it.
+TEST(Replay, TheButtonMapNamesThePadThatPressed) {
+    std::string err;
+    const std::string got = replay(kArc + kOverlay + kXbox +
+                                           "10 game 1\n"
+                                           "15 xbox EV_KEY BTN_EAST 1\n"
+                                           "15 xbox EV_SYN SYN_REPORT 0\n"
+                                           "16 xbox EV_KEY BTN_EAST 0\n"
+                                           "16 xbox EV_SYN SYN_REPORT 0\n"
+                                           "20 adc-keys-home EV_KEY BTN_BACK 1\n"
+                                           "20 adc-keys-home EV_SYN SYN_REPORT 0\n"
+                                           "30 gpio-keys-control EV_KEY BTN_SOUTH 1\n"
+                                           "30 gpio-keys-control EV_SYN SYN_REPORT 0\n"
+                                           "40 gpio-keys-control EV_KEY BTN_SOUTH 0\n"
+                                           "40 gpio-keys-control EV_SYN SYN_REPORT 0\n",
+                                   &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("40 set sys.gammaos.nano.bmap_dev=\"5448:0001:builtin:Thimsy Gamepad\"\n"),
               std::string::npos)
             << got;
 }

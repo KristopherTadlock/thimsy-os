@@ -10,7 +10,7 @@ use crate::host::Host;
 use crate::lp::Super;
 use crate::package::{self, Op, Package};
 use crate::resolve;
-use crate::{archive, delta, pac, util};
+use crate::{archive, delta, pac, tools, util};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -386,16 +386,16 @@ pub struct WorkspaceLock {
 /// Name of the lock file in a workspace.
 pub const LOCK_FILE: &str = ".thimsy.lock";
 
-/// Takes the workspace lock, or fails with `busy` when another run holds it.
-pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
-    fs::create_dir_all(workspace).with_context(|| format!("creating {}", workspace.display()))?;
-    let path = workspace.join(LOCK_FILE);
+/// Takes an exclusive lock on the file at `path` (made when it isn't
+/// there), held until the file is closed: so also when the engine crashes,
+/// is killed or loses power. `None`: another run holds it.
+pub(crate) fn lock_file(path: &Path) -> Result<Option<File>> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&path)
+        .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
     // A lock just released may still be held for a moment by a process
     // that was being started as it was dropped (fork copies descriptors
@@ -411,8 +411,20 @@ pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
         }
     };
     match got {
-        Ok(()) => Ok(WorkspaceLock { _file: file }),
-        Err(fs4::TryLockError::WouldBlock) => Err(EngineError::new(
+        Ok(()) => Ok(Some(file)),
+        Err(fs4::TryLockError::WouldBlock) => Ok(None),
+        Err(fs4::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", path.display()))
+        }
+    }
+}
+
+/// Takes the workspace lock, or fails with `busy` when another run holds it.
+pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
+    fs::create_dir_all(workspace).with_context(|| format!("creating {}", workspace.display()))?;
+    match lock_file(&workspace.join(LOCK_FILE))? {
+        Some(file) => Ok(WorkspaceLock { _file: file }),
+        None => Err(EngineError::new(
             Code::Busy,
             format!(
                 "another Thimsy Installer task is using {}",
@@ -421,9 +433,6 @@ pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
         )
         .hint("Another Thimsy Installer task is using this workspace. Wait for it to finish, or close the other installer window.")
         .into()),
-        Err(fs4::TryLockError::Error(e)) => {
-            Err(e).with_context(|| format!("locking {}", path.display()))
-        }
     }
 }
 
@@ -849,6 +858,9 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
 
     if !extracted {
         rep.stage("extract", "Unpacking the firmware");
+        // Here and not in unpack_source, whose errors have the downloads
+        // checked again.
+        tools::app_still_there("stopped before unpacking the firmware")?;
         let tmp = working.with_extension("partial");
         // What a stopped run left makes room first: the space check counts
         // on it.
@@ -885,6 +897,8 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     }
 
     rep.stage("assemble", "Building Thimsy for your device");
+    // Before the state says so: the next build can use the unpacked firmware.
+    tools::app_still_there("stopped before the first build step")?;
     let state = State {
         extracted: true,
         assembling: true,
@@ -897,6 +911,7 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             m.build.len(),
             describe(op)
         ));
+        tools::app_still_there("stopped before the next build step")?;
         run_op(op, &working, &package, &opts.profile, &release, rep)
             .with_context(|| format!("build step {} ({})", i + 1, describe(op)))?;
     }

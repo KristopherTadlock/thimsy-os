@@ -599,6 +599,8 @@ static const char* i18nResCode(NanoLocale l) {
     return kLocaleInfo[l].code;
 }
 
+const char* nanoLocaleCode() { return i18nResCode(sCurrentLocale); }
+
 void nanoSetLocale(NanoLocale locale) {
     if (locale >= 0 && locale < LOCALE_COUNT) {
         sCurrentLocale = locale;

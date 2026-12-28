@@ -171,6 +171,17 @@ TEST_F(LaunchCommit, GameWithoutACore) {
     EXPECT_EQ(take(), "launch_system=psp\nlaunch_game=/r/b.iso\nlaunch_game_core=\n");
 }
 
+// A path too long for a property (92 bytes and more): the property keeps nothing of the game before.
+TEST_F(LaunchCommit, ALongPathLeavesNoOlderOne) {
+    const std::string longRom = "/storage/1234-ABCD/ROMs/psp/" + std::string(100, 'x') + ".iso";
+    commitLaunch(LaunchTuple().romPath("/r/a.iso").game("psp", "/r/a.iso"));
+    take();
+    commitLaunch(LaunchTuple().game("psp", longRom));
+    EXPECT_EQ(take(), "launch_system=psp\nlaunch_game=\nlaunch_game_core=\n");
+    commitLaunch(LaunchTuple().romPath(longRom));
+    EXPECT_EQ(take(), kRomPathEmpty);
+}
+
 // A Quick Resume hand-off: three commits around the keys the site writes
 // between them (xmb_return_*, app_drawn), which stay at the site.
 TEST_F(LaunchCommit, QuickResumeHandOffAroundTheSitesOtherWrites) {

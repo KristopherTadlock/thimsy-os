@@ -125,16 +125,17 @@ public:
 
     // Step 1 A/V start-together (video player only; music never calls these). After open the
     // host sets the preroll mute so the stream plays SILENT and its clock stays frozen at the
-    // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
-    // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
-    // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
-    // drain=true (fed .ts shared worker, live edge): discard ring audio while muted so the
-    // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
-    // (mp4/.mov separate decoder, .avi): HOLD the audio (let the decoder back-pressure) so it begins at
-    // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
-    // a long cold start (the bbb desync). The .avi worker feeds pictures while the ring is full.
-    void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
-    void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
+    // origin, while the ring HOLDS the sound (the producer waits when it is full). When the picture has
+    // its first frame the host calls armOrigin(pts): it un-mutes and shifts position() into the video's
+    // PTS domain so both clocks agree. Discarding the sound instead started it ahead of the picture by
+    // the picture's whole cold start (the bbb desync).
+    // One worker that reads pictures and sound must not wait for good on a full ring: the .avi one feeds
+    // pictures meanwhile, and the .ts one calls drainPreroll(), again and again, while the first picture can
+    // only come after more sound. What goes then is counted in armOrigin(), so the clock tells what is heard.
+    // `pictureSec`: sound from before this time is not played (below zero: all of it is).
+    void   setPrerollMute(bool m) { if (m) mPreroll.mute(); else mPreroll.unmute(); }
+    void   drainPreroll() { mPreroll.drain(); }
+    void   armOrigin(double originPtsSec, double pictureSec = -1.0);   // un-mute + set the shared PTS origin
     bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
 
     Meta meta() const;                          // thread-safe copy of the current track's tags
@@ -160,7 +161,8 @@ private:
     // Parse the container + select the audio track ONCE (fills outMeta), caching the
     // extractor/format/datasource/fd below so seek() (decode-thread restart) reuses them
     // instead of re-parsing. Must be called with the decode thread stopped.
-    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta);
+    // hlsList: `path` is a station that answered with an HLS list (NanoHls::takeAsList).
+    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList);
     void freeExtractor();                        // tear the cached demuxer down (thread stopped)
 
     // ---- output ----
@@ -247,8 +249,7 @@ private:
     // ---- position / metadata ----
     nanoaudio::PlayClock mClock;                // the last seek plus the frames the callback has emitted
     std::atomic<double> mOriginPts{0.0};        // Step 1: PTS origin added to position() (0 = music/default)
-    std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
-    std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
+    nanoaudio::Preroll mPreroll;                // Step 1: emit silence + freeze the clock until armOrigin()
     std::atomic<bool> mClockArmed{false};       // real audio has flowed since the last seek/open;
                                                 // before that, underrun silence must NOT advance the
                                                 // clock (else it races ahead during a slow re-prime)

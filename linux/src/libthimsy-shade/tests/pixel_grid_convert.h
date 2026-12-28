@@ -30,6 +30,7 @@ inline void toC(const AxisProfile& a, pg_profile* p) {
     p->line_count = p->lines != nullptr ? a.lineCount() : 0;
     for (size_t i = 0; p->lines != nullptr && i < a.lines.size() && i < static_cast<size_t>(PG_LINES_LEN); i++)
         p->lines[i] = a.lines[i];
+    p->asked = a.asked;
 }
 
 inline pg_grid_type toC(GridType t) {
@@ -93,7 +94,8 @@ inline bool same(const AxisFrame& a, const pg_axis_frame& b) {
            a.span.start == b.span.start && a.span.end == b.span.end && a.mirrored == (b.mirrored != 0) &&
            same(a.grid, b.grid) && a.rho == b.rho && a.fitRms == b.fit_rms && a.offGrid == b.off_grid &&
            static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0) &&
-           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0);
+           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0) &&
+           a.pastFlat == (b.past_flat != 0);
 }
 
 inline bool same(const AxisProfile& a, const pg_profile& b) {

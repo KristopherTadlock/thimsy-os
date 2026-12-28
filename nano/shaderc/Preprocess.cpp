@@ -108,18 +108,19 @@ ParamDecl parseParameter(const std::string& line, size_t i, const std::string& a
     i = close + 1;
     float v[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int n = 0;
-    for (;;) {
+    while (n < 4) {  // what follows the step is not read, as in RetroArch (its sscanf ends there)
         skipWs(line, &i);
         if (i >= line.size()) break;
-        if (n == 4) parseFail(bad);
         const size_t b = i;
         while (i < line.size() && !isWs(line[i])) i++;
         const std::string tok = line.substr(b, i - b);
         if (tok.compare(0, 2, "//") == 0) break;  // a trailing comment
         char* end = nullptr;
         const float f = strtof(tok.c_str(), &end);
-        if (end == tok.c_str() || *end != '\0' || !gs_finite(f)) parseFail(bad);
+        const bool comment = end[0] == '/' && end[1] == '/';  // "0.1//note"
+        if (end == tok.c_str() || (*end != '\0' && !comment) || !gs_finite(f)) parseFail(bad);
         v[n++] = f;
+        if (comment) break;
     }
     if (n < 3) parseFail(bad);
     p.initial = v[0];
@@ -263,7 +264,7 @@ PassText preprocess(Reader& reader, const std::string& path, const std::string& 
             continue;
         }
         if (kind == SourceKind::Slang && (w == "stage" || w == "name" || w == "format")) {
-            const std::string v = trimmed(l.text.substr(rest));
+            const std::string v = trimmed(l.text.substr(rest, l.text.find("//", rest) - rest));  // without a trailing comment
             if (w == "stage") {
                 if (v == "vertex") {
                     stage = SourceLine::Vertex;

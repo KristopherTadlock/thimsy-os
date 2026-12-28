@@ -74,6 +74,7 @@
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
+#include "platform/seams/MenuFeed.h"       // a touch-only menu's chords, where there is a feed
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
@@ -358,6 +359,8 @@ static void overlayThawFromMarker() {
 static void overlayTermHandler(int) {
     if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) nanorescue::writerGone(hb);
     overlayThawFromMarker();
+    // A Resume position or a playlist changed just before is written first (Linux kills after a second).
+    libraryfile::waitWritten(800);
     _exit(0);
 }
 
@@ -876,7 +879,14 @@ bool NanoMenu::dualGameOnMain() const {
     if (secondIsMonitor()) return monitorMenuPlace() == nanoroles::MenuPlace::SecondTouchOnly;
     // With Touch Input Off Nano drops the touchscreen, so a touch-only menu could not be operated at all:
     // not touch-only then (owner rule R1). Read fresh: the raise is rare, and the setting may not be read yet.
-    return android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true);
+    // The same on a handheld without a touchscreen (the RG ARC-S).
+    return touchscreenPresent() && android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true);
+}
+
+// Whether the handheld has a touchscreen (the platform's answer, which cannot change: asked once).
+bool NanoMenu::touchscreenPresent() const {
+    if (mTouchscreenPresent < 0) mTouchscreenPresent = nanoplat::get().input->hasTouchscreen() ? 1 : 0;
+    return mTouchscreenPresent == 1;
 }
 
 // A game (or app) is on the main screen under the overlay, and the second screen can show Nano's UI
@@ -949,12 +959,13 @@ int NanoMenu::secondDisplayId() const {
 // 2026-12-08). Every pop-up does but one the app on the main screen asked for itself (its package is
 // the main screen's foreground app, sys.gammaos.gamepad.fg_pkg, which system_server keeps for the main
 // screen in Dual Screen: GammaosInputMode.foregroundDisplay); the system's (adb, Battery Saver) and
-// any other app's do. With Touch Input Off nothing could answer it there: the main screen then.
+// any other app's do. With Touch Input Off, or no touchscreen, nothing could answer it there: the main
+// screen then.
 bool NanoMenu::promptToSecond(const nanoprompt::Request& req) const {
     if (!mOverlayMode || !mDualPanel) return false;
     // A monitor takes no pop-up: it stays on the main screen, with the controller and the touchscreen.
     if (!nanoroles::promptOnSecond(secondIsMonitor(), true)) return false;
-    if (!android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true)) return false;
+    if (!touchscreenPresent() || !android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true)) return false;
     if (req.appPkg.empty()) return true;
     return req.appPkg != android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
 }
@@ -1045,9 +1056,10 @@ void NanoMenu::overlayTouchOnlyReconcile() {
         return;
     }
     // Touch Input turned Off while the menu is up: touch no longer reaches it, so the pad comes back.
-    // The monitor takes touch-only only with a mouse, which can be unplugged meanwhile (swaproles49).
+    // The monitor takes touch-only only with a mouse, which can be unplugged meanwhile (swaproles49); after a
+    // swap the second screen can be the panel of a handheld without a touchscreen.
     const bool surfaceGone = !mDualPanel || mSecondaryEglSurfaces.empty() || mSecondaryCreatedSize.empty();
-    const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1);
+    const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1 || !touchscreenPresent());
     const bool panelGone = surfaceGone || inputGone;
     const bool noUiOnPanel = !mUiOnPanel && uptimeMillis() - mTouchOnlySinceMs > 1500;
     if (!mOverlayWallpaper && !panelGone && !noUiOnPanel) {
@@ -1702,6 +1714,7 @@ void NanoMenu::overlayShow() {
             nanoabxy::forget(fd);
         }
         touchResync(-1, true);
+        kbdLocksRead();   // Caps Lock and Num Lock as the game left them
     }
     // Raised by Anbernic + Start: the button can still be down, for a following chord.
     mAnbernicHeld = anbernicPhysicallyDown(&mAnbernicFd);
@@ -1993,6 +2006,7 @@ void NanoMenu::overlayGpuPark() {
     if (mOverlayGpuParked) return;
     mOverlayGpuParked = true;
     esdeOverlayCloseAll();   // frees the media viewer's texture
+    esdeBackdropFree();      // the ES-DE menu's picture of a home that is another one at the next raise
     esdeBgVideoStop();       // and a theme or game video (and its sound) behind the app
     // A device with room (3 GB or more: the Cube has 8) keeps the XMB's GPU working set and its heap
     // across the park. Dropping them is for the 1 GB RG DS (a launching game starved of memory), but it
@@ -2049,6 +2063,7 @@ void NanoMenu::overlayGpuDrop() {
     scraperFreeBoxart();
     mpClearAlbumArt();
     photoFreeCovers();
+    for (const GLuint t : mVidPosters.clear()) glDeleteTextures(1, &t);
     iconGridResetCache();
     auto dropMap = [&keep](auto& m) {
         for (auto it = m.begin(); it != m.end();) {
@@ -2086,7 +2101,7 @@ void NanoMenu::overlayGpuDrop() {
     esdeArtCancelAll();
     for (auto& kv : mEsdeTexCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mEsdeTexCache.clear();
-    mEsdeMediaUse.clear();
+    mEsdeArtUse.clear();
     for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
     mEsdeSvgCache.clear();
     for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
@@ -3142,7 +3157,7 @@ static void overlayWaitCleanClose(const std::string& pkg, int closeMs) {
 static void clearLaunchSignals() {
     property_set("service.bootanim.nano_retroarch", "0");
     property_set("sys.gammaos.nano.launch_intent", "");
-    setLaunchRomPath("");   // launch_rom, and the launch_game a launch already set
+    commitLaunch(LaunchTuple().romPath(""));   // launch_rom, and the launch_game a launch already set
     property_set("sys.gammaos.nano.launch_core", "");
     property_set("sys.gammaos.nano.app_launched", "0");
     property_set("sys.gammaos.nano.launch_app", "");
@@ -3187,7 +3202,7 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     ALOGW("overlay: %s drew no window %lld ms after its start: the launch failed, stopping it", pkg.c_str(),
           (long long)(uptimeMillis() - mOverlayLaunchStartedMs.load()));
     const bool game =
-            nanolaunchguard::launchIsGame(pkg, android::base::GetProperty("sys.gammaos.nano.launch_game", ""));
+            nanolaunchguard::launchIsGame(pkg, overlayLaunchedRomPath());   // a long path is in its file
     mOverlayLaunchWatch = false;
     mOverlayLaunchPending = false;
     mOverlayLaunchTarget.clear();
@@ -3239,8 +3254,11 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 .romPath("")
                 .core(""));
     } else if (keys.record == LaunchKeys::Record::Game) {
-        android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
-        commitLaunch(LaunchTuple().game(keys.system, keys.rom, keys.core));
+        // launch_rom and launch_core too: a game the home started over there left its own.
+        commitLaunch(LaunchTuple()
+                .romPath("")
+                .core("")
+                .game(keys.system, keys.rom, keys.core));
     }
     // NOTE: no "pkg == mOverlayPausedPkg -> resume" shortcut here. A single
     // emulator package (com.retroarch.aarch64) hosts MANY games, so selecting a
@@ -4038,21 +4056,30 @@ void NanoMenu::overlayPoll() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.show_overlay", v, "0");
     bool want = (v[0] == '1' && v[1] == '\0');
+    // Read once: a chord written between two reads would be taken by a later branch than its own, which
+    // drops the press that should close a touch-only menu.
+    const int summon = want && mOverlayShown ? property_get_int32("sys.gammaos.nano.qs_summon", 0) : 0;
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
         // Raised to go home: everything is closed before the first frame, which showed the Quick Menu for a
         // moment. Read again: the request can have come while the menu was prepared.
         overlayReadGoHome();
         if (mOverlayShown && mGoHomePending) overlayGoHomeStep();
-    } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+    } else if (summon != 0 && mDualTouchOnly && nanoseam::menuFeedPresent()) {
+        // Touch-only over a game in Dual Screen, where the platform keeps the function button from Nano (Linux:
+        // thimsy-padd): the game has the pad, so the feed is closed and drops the summon's record, and this
+        // key is the only word of the chord. Read as the feed's record is (menuSummon): the overlay's own chord
+        // closes it, another's opens nothing, a pop-up yields. Android has no feed: Nano reads the button itself.
+        property_set("sys.gammaos.nano.qs_summon", "0");
+        menuSummon(summon);
+    } else if (summon != 0 && mMenuFeedFd >= 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.
         property_set("sys.gammaos.nano.qs_summon", "0");
-    } else if (want && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+    } else if (summon != 0) {
         // The Anbernic button pressed while the layer was still up (a retract holding it): open
         // the Quick Menu (or, for Anbernic + Start, the Applications view) on it rather than leave
         // the request for the next raise.
-        const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
         property_set("sys.gammaos.nano.qs_summon", "0");
         // Drop the press itself, still queued on the input fds, so pollInput does not toggle
         // the Quick Menu shut again (overlayShow drains the same way).
@@ -4904,21 +4931,32 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
         return monitorAppToPanel();
     const int disp = secondDisplayId();   // the panel's layer stack is its id; the monitor's is named by system_server
     if (disp < 0) return false;
-    std::string c;
+    // As overlayLaunchCommand: no emulator starts while its files move or a BIOS install writes them (the
+    // app already there only comes back).
+    if (const char* held = settings || pkg == mPanelApp ? nullptr : appStartHeld(pkg)) {
+        ALOGI("NanoMenu: %s does not start on the panel now: %s", pkg.c_str(), held);
+        showXmbMessage(trDyn(held));
+        return true;
+    }
     // The panel's old app is closed by the launch guard's rule (launchhang): stopped unless it is kept in
     // the background or runs a foreground service, which a different app's start does not stop.
     const std::string oldPanel = (!mPanelApp.empty() && mPanelApp != pkg) ? mPanelApp : std::string();
     char amc[192];
-    if (settings) {
-        snprintf(amc, sizeof(amc), "am start --display %d -a android.settings.SETTINGS 2>/dev/null", disp);
-        c += amc;
-    } else {
-        c += nanolaunch::plainAppActCommand(pkg);
-        snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", disp);
-        c += amc;
-    }
+    snprintf(amc, sizeof(amc), "am start --display %d -a android.settings.SETTINGS 2>/dev/null", disp);
+    const std::string settingsCmd = settings ? amc : "";
     ALOGI("NanoMenu: %s on the panel (display %d)", pkg.c_str(), disp);
-    std::thread([this, c, oldPanel, pkg]() {
+    panelAppAdopt(pkg);
+    const auto start = std::make_shared<PanelStart>();
+    start->pkg = pkg;
+    start->display = disp;
+    start->gen = mPanelAppGen.load(std::memory_order_acquire);   // this launch
+    if (mPanelStart) mPanelStart->held.store(false);   // replaced: its worker starts nothing, nor asks the menu
+    if (settings) mPanelStart.reset(); else mPanelStart = start;
+    mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
+    // The boot home can leave for a game meanwhile: ~NanoMenu waits for the token, and past that wait nothing
+    // here uses the menu (`held` is taken by then: above, or by firePanelStart).
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), settingsCmd, oldPanel, pkg,
+                 disp, start]() {
         if (!oldPanel.empty()) {
             nanolaunchguard::Input in;
             in.target = pkg;
@@ -4928,9 +4966,16 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
             if (nanolaunchguard::decide(in).step == nanolaunchguard::Step::ForceStopNow)
                 nanoseam::apps::forceStop(oldPanel);
         }
-        (void)system(c.c_str());
+        if (!settingsCmd.empty()) {
+            (void)system(settingsCmd.c_str());
+        } else if (start->held.load()) {
+            // Not when it was closed, or another app chosen, while it was made ready: it would cover that one.
+            startAppOnScreen("", pkg, disp, [this, start] {
+                return start->held.exchange(false) && panelStartWanted(start->gen);
+            });
+        }
+        if (!quit()) mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
     }).detach();
-    panelAppAdopt(pkg);
     if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
         overlayHide();   // back to the game, which keeps running beside the app
     } else {
@@ -5059,6 +5104,10 @@ bool NanoMenu::monitorAppToPanelRestart() {
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() ||
         mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
         return false;   // panelLaunch would refuse it, after the app was sent to the background
+    if (const char* held = appStartHeld(pkg)) {   // nor could it start there now
+        showXmbMessage(trDyn(held));
+        return true;
+    }
     ALOGI("NanoMenu: %s from the monitor to the panel", pkg.c_str());
     overlayQuitToHome(true);
     return panelLaunch(pkg, false, true);
@@ -5348,6 +5397,7 @@ void NanoMenu::panelAppTick() {
         return;
     }
     const int64_t t = uptimeMillis();
+    if (mScreenStarts.load(std::memory_order_acquire) > 0) { mPanelAppWatchMs = t + 2500; return; }   // not started yet
     if (t - mPanelAppWatchMs < (mOverlayMode && !mOverlayShown ? 3000 : 1000)) return;   // lighter beside a game
     // InputDispatcher clears drop_input when a window gains focus on the screen keys go to: keep the
     // apps off the controller while Nano has it.

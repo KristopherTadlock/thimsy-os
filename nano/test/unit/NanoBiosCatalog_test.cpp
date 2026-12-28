@@ -262,6 +262,39 @@ TEST(BiosCatalog, RegionForLocale) {
   EXPECT_EQ(regionForLocale("", ""), REGION_USA);
 }
 
+// The region of the system's locale, as the BIOS dialog and the installer take it.
+TEST(BiosCatalog, RegionForLocaleTag) {
+  EXPECT_EQ(regionForLocaleTag("en-GB"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag("zh-Hant-TW"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("zh-Hans-CN"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("es-419"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("sr-Latn-RS"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag("de"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag(""), REGION_USA);
+}
+
+// A temperature unit or first day of the week set in Android's Regional preferences.
+TEST(BiosCatalog, RegionalPreferencesKeepTheRegion) {
+  EXPECT_EQ(regionForLocaleTag("en-GB-u-mu-celsius"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag("en-IE-u-mu-celsius"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag("en-AU-u-fw-mon"), REGION_EUR);
+  EXPECT_EQ(regionForLocaleTag("en-US-u-fw-mon-mu-celsius"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("es-MX-u-mu-celsius"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("pt-BR-u-mu-celsius"), REGION_USA);
+  EXPECT_EQ(regionForLocaleTag("en-JP-u-mu-celsius"), REGION_JPN);
+  EXPECT_EQ(regionForLocaleTag("ja-JP-u-fw-mon"), REGION_JPN);
+}
+
+// What System Language stores (NanoMenuStrings.cpp kLocaleInfo).
+TEST(BiosCatalog, RegionOfEachSystemLanguage) {
+  EXPECT_EQ(regionForLocaleTag("ja-JP"), REGION_JPN);
+  for (const char* l : {"en-US", "pt-BR", "ko-KR", "zh-CN", "zh-TW", "ar-SA", "th-TH"})
+    EXPECT_EQ(regionForLocaleTag(l), REGION_USA) << l;
+  for (const char* l : {"es-ES", "fr-FR", "de-DE", "it-IT", "nl-NL", "ru-RU", "tr-TR", "pl-PL", "el-GR", "he-IL",
+                        "da-DK", "fi-FI", "sv-SE", "nb-NO"})
+    EXPECT_EQ(regionForLocaleTag(l), REGION_EUR) << l;
+}
+
 TEST(BiosCatalog, Ps2RomverLabel) {
   int region = 99;
   EXPECT_EQ(ps2RomverLabel("0230AC20080220", &region), "USA v2.30");

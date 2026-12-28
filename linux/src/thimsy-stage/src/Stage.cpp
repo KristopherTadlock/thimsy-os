@@ -519,6 +519,10 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
         case ActKind::ServeSock:
             serveSock(a.num != 0);
             break;
+        case ActKind::DropHeartbeat:
+            if (unlink(opts_.overlayHb.c_str()) != 0 && errno != ENOENT)
+                log("the last overlay's heartbeat stays: " + opts_.overlayHb + ": " + strerror(errno));
+            break;
     }
 }
 

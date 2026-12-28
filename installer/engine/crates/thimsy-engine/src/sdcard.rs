@@ -859,6 +859,9 @@ pub fn write_linux_card(
     // From the first byte erased to the last one read back.
     let _awake = Awake::hold("Writing the card", rep);
     rep.stage("write_card", "Writing the card");
+    // The last moment to stop: from the first byte erased on, a write goes
+    // to its end, whether or not the app is there to see it.
+    crate::tools::app_still_there("stopped before the card was erased")?;
     let image_sha256 = stream_image(
         image,
         disk,
@@ -2114,6 +2117,55 @@ pub(crate) mod tests {
         }
         assert_eq!(span.at("Checking the card"), Some(true));
         assert!(!held());
+    }
+
+    /// The app is gone once the event `at` was sent: a stage, or a progress
+    /// label.
+    struct AppGoneAt(&'static str);
+    impl crate::events::Sink for AppGoneAt {
+        fn emit(&self, event: &crate::events::Event) {
+            use crate::events::Event;
+            let said = match event {
+                Event::Stage { stage, .. } => stage,
+                Event::Progress { label, .. } => label,
+                _ => return,
+            };
+            if said == self.0 {
+                crate::tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_write_whose_app_is_gone_stops_before_the_erase_and_never_after_it() {
+        let write = |at: &'static str| {
+            let d = tempfile::Builder::new()
+                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .unwrap();
+            let (mut image, mut disk, sha) = image_and_used_card(d.path());
+            let rep = Reporter::new(std::sync::Arc::new(AppGoneAt(at)));
+            let r = write_linux_card(
+                &mut image,
+                &mut disk,
+                128 * MIB,
+                Some(&sha),
+                &|| Ok(()),
+                &rep,
+            );
+            crate::tools::test::PARENT_GONE.with(|g| g.set(false));
+            (r, disk, d)
+        };
+        // While the image is checked, for minutes.
+        let (r, mut disk, _d) = write("Checking the image");
+        let err = r.unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+        first_mib_untouched(&mut disk);
+        // Once erased: it is written, given its games drive and read back.
+        for at in ["Writing the card", "verify_card"] {
+            let (r, mut disk, _d) = write(at);
+            assert_eq!(r.unwrap().image_bytes, 12 * MIB, "{at}");
+            assert_eq!(read_gpt(&mut disk).unwrap().entries[5].name, "games");
+        }
     }
 
     #[test]

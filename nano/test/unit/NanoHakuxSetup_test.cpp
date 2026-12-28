@@ -105,8 +105,10 @@ TEST(HakuxSetup, FolderOf) {
     ASSERT_TRUE(folderOf(p, &f)) << p;
     EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/Xbox"}), f) << p;
   }
+  ASSERT_TRUE(folderOf("/storage/0123456789ABCDEF/ROMs/xbox", &f));   // an NTFS drive
+  EXPECT_EQ((Folder{"0123456789ABCDEF", "ROMs/xbox"}), f);
   for (const char* p : {"/storage/1A2B-3C4D", "/data/media/0", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
-                        "/storage/0123456789ABCDEF/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
+                        "/storage/0123456789ABCDE/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
                         "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
                         "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
                         "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
@@ -493,17 +495,25 @@ TEST_F(HakuxSync, NeverThroughALinkedSettingsFile) {
   EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
 }
 
-// Android gives no folder of an NTFS drive (its name is sixteen hex digits): one more refusal at every try,
-// and with it no folder at all, internal storage's included.
-TEST_F(HakuxSync, AnNtfsDriveDoesNotHoldBackTheOthers) {
+// An NTFS drive's name is sixteen hex digits: hakuX gets its folder as it gets a card's.
+TEST_F(HakuxSync, AnNtfsDrivesFolderIsGiven) {
+  const std::string ntfs = std::string(kTree) + "0123456789ABCDEF%3AROMs%2Fxbox";
   Settings s = defaults(false);
   s.candidates.push_back("/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
   mkdirs(root + "/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
   env.mounted = [](const std::string&) { return true; };
-  env.grant = [this](const Folder& f) {
-    granted.push_back(folderUri(f));
-    return f.volume != "0123456789ABCDEF";
-  };
+  EXPECT_EQ(Outcome::kDone, sync(env, s));
+  EXPECT_EQ((std::vector<std::string>{kInternal, ntfs}), granted);
+  EXPECT_EQ((std::vector<std::string>{kInternal, ntfs}), prefsLines(get(prefs()), "gamesFolders"));
+}
+
+// A volume name in a form Android does not take is refused at every try, and one refusal takes every folder
+// back, internal storage's included: such a drive's is not asked for.
+TEST_F(HakuxSync, ADriveNeverGivenDoesNotHoldBackTheOthers) {
+  Settings s = defaults(false);
+  s.candidates.push_back("/mnt/media_rw/0123456789ABCDE/ROMs/xbox");
+  mkdirs(root + "/mnt/media_rw/0123456789ABCDE/ROMs/xbox");
+  env.mounted = [](const std::string&) { return true; };
   EXPECT_EQ(Outcome::kDone, sync(env, s));
   EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
   EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));

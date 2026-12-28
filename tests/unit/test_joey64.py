@@ -655,7 +655,9 @@ public class PbCheck {
                     p = os.path.join(top, n)
                     if p != box.log:
                         modes[norm(p)] = os.lstat(p).st_mode
-            calls = [norm(c) for c in box.calls()]
+            # The one call changed on purpose since the split: -D, or an app's data folder keeps its old labels
+            # (REFACTORING-436).
+            calls = [re.sub(r"^restorecon -R ", "restorecon -RD ", norm(c)) for c in box.calls()]
             return tree, modes, calls
         for card in (None, "1234-ABCD", "00000000-0000-0000-0000-000000000003"):
             for grant in ("ok", "fail"):
@@ -726,7 +728,7 @@ public class PbCheck {
             self.assertIn(f"chown {owner} {p}", calls[:last])
         self.assertIn(f"chown -hR {owner} {box.files}/controls", calls[:last])
         for p in (box.files, f"{box.app}/shared_prefs"):
-            self.assertIn(f"restorecon -R {p}", calls[:last])
+            self.assertIn(f"restorecon -RD {p}", calls[:last])
 
     def test_a_data_folder_that_is_already_set_is_kept(self):
         """Nano may have brought data_folder.xml back from a card before setup answers the questions. The player's own

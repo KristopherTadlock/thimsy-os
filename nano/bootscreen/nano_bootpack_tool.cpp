@@ -40,6 +40,7 @@
 
 #include "NanoBidi.h"
 #include "NanoBootArt.h"
+#include "NanoCjkFace.h"
 #include "splash/NanoBootPack.h"
 #include "NanoBootStatus.h"
 #include "NanoI18n.h"
@@ -64,9 +65,15 @@ class Coverage {
         if (FT_Init_FreeType(&lib_) != 0) return;
         std::vector<std::string> paths = {art.fontPath};
         paths.insert(paths.end(), art.fallbackFonts.begin(), art.fallbackFonts.end());
-        for (const std::string& p : paths) {
+        for (size_t i = 0; i < paths.size(); i++) {
+            const std::string& p = paths[i];
             FT_Face f = nullptr;
-            if (FT_New_Face(lib_, p.c_str(), 0, &f) != 0) { bad_ = p; return; }
+            // The face renderStatus draws from.
+            if (!android::nanocjk::openFace(i ? android::nanocjk::faceIn(p, art.cjkFace) : 0,
+                                            [&](int face) { return FT_New_Face(lib_, p.c_str(), face, &f) == 0; })) {
+                bad_ = p;
+                return;
+            }
             faces_.push_back(f);
         }
     }
@@ -129,8 +136,8 @@ int main(int argc, char** argv) {
         w > 65535 || h > 65535)
         return fail("needs --svg, --font, --i18n, --size WxH and the file to write");
 
-    const Coverage fonts(art);
-    if (!fonts.unreadable().empty()) return fail("cannot read the font " + fonts.unreadable());
+    const std::string unreadable = Coverage(art).unreadable();
+    if (!unreadable.empty()) return fail("cannot read the font " + unreadable);
 
     nanoboot::Art titled = art;
     if (!titleFont.empty()) titled.fontPath = titleFont;
@@ -158,6 +165,8 @@ int main(int argc, char** argv) {
         if (lang != "en" && !android::i18nReadFile((i18nDir + "/" + lang + ".json").c_str(), &json))
             return fail("cannot read " + i18nDir + "/" + lang + ".json");
         android::i18nLoadFromText(lang.c_str(), json);
+        art.cjkFace = android::nanocjk::menuFaceFor(lang);
+        const Coverage fonts(art);
         for (const nanoboot::StatusText& t : nanoboot::kStatusTexts) {
             if (lang != "en" && !t.translated) continue;
             const std::string text = android::trDyn(t.english);

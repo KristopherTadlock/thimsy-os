@@ -278,8 +278,9 @@ static std::string unescapeMountPath(const std::string& s) {
     return out;
 }
 
-std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
-    std::set<std::string> points;   // "<source> <mount point> <type> ...": volume names have no spaces
+// The mount points of /proc/self/mounts' text: "<source> <mount point> <type> ...".
+static std::set<std::string> mountPoints(const std::string& mounts) {
+    std::set<std::string> points;
     for (size_t pos = 0; pos < mounts.size();) {
         size_t eol = mounts.find('\n', pos);
         if (eol == std::string::npos) eol = mounts.size();
@@ -291,6 +292,39 @@ std::string driveNotServed(const std::string& mediaRw, const std::string& mounts
         }
         pos = eol + 1;
     }
+    return points;
+}
+
+static const char kShown[] = "/storage/";   // where apps see a card or a drive
+
+std::set<std::string> storageRoots(const std::string& mounts) {
+    const std::set<std::string> points = mountPoints(mounts);
+    std::set<std::string> out;
+    for (const std::string& p : points) {
+        for (const char* dir : {kShown, kShares}) {
+            const size_t len = strlen(dir);
+            if (p.compare(0, len, dir) != 0 || p.size() == len || p.find('/', len) != std::string::npos) continue;
+            // A share is shown under /storage too: it is told once, as the share.
+            if (dir == kShown && points.count(kShares + p.substr(len)) > 0) continue;
+            out.insert(p);
+        }
+    }
+    return out;
+}
+
+bool storageCame(const std::set<std::string>& before, const std::set<std::string>& now,
+                 const std::vector<std::string>& folders) {
+    for (const std::string& root : now) {
+        if (before.count(root) > 0) continue;
+        if (root.compare(0, strlen(kShown), kShown) == 0) return true;
+        for (const std::string& f : folders)
+            if (f == root || f.compare(0, root.size() + 1, root + "/") == 0) return true;
+    }
+    return false;
+}
+
+std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
+    const std::set<std::string> points = mountPoints(mounts);   // volume names have no spaces
     DIR* d = opendir(mediaRw.c_str());
     if (!d) return std::string();
     std::string waiting;
@@ -307,7 +341,7 @@ std::string driveNotServed(const std::string& mediaRw, const std::string& mounts
         // removable storage for apps) never gets its /storage mount and is waited for in vain.
         const bool mounted = points.count(mediaRw + "/" + name) > 0 || points.count("/mnt/media_rw/" + name) > 0;
         if (!mounted && !isVolumeName(name)) continue;
-        if (points.count("/storage/" + name) == 0) waiting = name;
+        if (points.count(kShown + name) == 0) waiting = name;
     }
     closedir(d);
     return waiting;
@@ -499,6 +533,88 @@ std::string catalogExts(const std::string& playerRegex, const std::string& platf
         if (std::find(left.begin(), left.end(), ext) == left.end()) out += (out.empty() ? "." : ",.") + ext;
     }
     return out.empty() ? all : out;
+}
+
+bool datFilesAreGames(const std::set<std::string>& exts) {
+    return exts.count(".dat") > 0 && (exts.count(".z1") > 0 || exts.count(".z3") > 0);
+}
+
+namespace {
+
+// The package a catalog entry starts: what follows "-n ", up to its component's '/'.
+std::string entryPackage(const CatalogEntry& e) {
+    const size_t n = e.amArgs.find("-n ");
+    if (n == std::string::npos) return std::string();
+    const size_t end = e.amArgs.find_first_of(" /", n + 3);
+    return e.amArgs.substr(n + 3, end == std::string::npos ? end : end - (n + 3));
+}
+
+// ".nds,.zip" as the catalog writes a player's file types ("" for none).
+std::string playerRegexOf(const std::string& exts) {
+    std::string names;
+    for (size_t pos = 0; pos < exts.size();) {
+        const size_t end = std::min(exts.find(',', pos), exts.size());
+        const size_t from = pos < end && exts[pos] == '.' ? pos + 1 : pos;
+        if (from < end) names += (names.empty() ? "" : "|") + exts.substr(from, end - from);
+        pos = end + 1;
+    }
+    return names.empty() ? names : "^(.*)\\.(?:" + names + ")$";
+}
+
+}  // namespace
+
+void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
+                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts) {
+    std::vector<std::string> ids;
+    for (const CatalogEntry& e : *catalog) ids.push_back(lowerAscii(e.platformId));
+    // The platform a system of that folder plays (NanoMenu::emuPlatformFor), else the auto-add's.
+    const std::string low = lowerAscii(system);
+    auto known = [&ids](const std::string& id) {
+        const auto it = std::find(ids.begin(), ids.end(), id);
+        return id.empty() || it == ids.end() ? -1 : (int)(it - ids.begin());
+    };
+    int first = known(low);
+    if (first < 0) first = known(esdesys::emuCatalogAlias(low));
+    if (first < 0) first = autoAddPlatform(low, ids);
+
+    CatalogEntry own;
+    own.player = name;
+    own.amArgs = "-n " + package;
+    own.playerRegex = playerRegexOf(exts);
+    if (first < 0) {
+        own.platformId = low;
+        own.platform = esdesys::esdeSystemFullName(low);
+        if (own.platform.empty()) own.platform = low;
+        catalog->push_back(std::move(own));
+        return;
+    }
+    const std::string id = ids[first];
+    own.platform = (*catalog)[first].platform;
+    own.platformId = (*catalog)[first].platformId;
+    own.platformRegex = (*catalog)[first].platformRegex;
+
+    std::string all;   // the platform's file types
+    bool listed = false;
+    std::vector<CatalogEntry> out;
+    for (size_t i = 0; i < catalog->size(); i++) {
+        CatalogEntry& e = (*catalog)[i];
+        if (ids[i] == id) {
+            all = mergeExts(all, catalogExts(e.playerRegex, e.platformRegex));
+            const std::string pkg = entryPackage(e);
+            if (pkg == package || std::find(packages.begin(), packages.end(), pkg) != packages.end()) {
+                if (listed) continue;   // the same app started another way: one program here
+                listed = true;
+                e.player = name;
+                if (!own.playerRegex.empty()) e.playerRegex = own.playerRegex;
+            }
+        }
+        out.push_back(std::move(e));
+    }
+    if (!listed) {
+        if (own.playerRegex.empty()) own.playerRegex = playerRegexOf(all);
+        out.push_back(std::move(own));
+    }
+    catalog->swap(out);
 }
 
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
@@ -708,7 +824,8 @@ std::map<std::string, ImageDefault>::const_iterator findImageDefault(
         it = std::find_if(defaults.begin(), defaults.end(),
                           [uid](const auto& d) { return esdesys::emuCatalogPlatformOf(d.first, *uid); });
     }
-    return it;
+    const std::string first = it == defaults.end() ? esdesys::secondSystemOf(romDir) : std::string();
+    return first.empty() ? it : findImageDefault(defaults, first, first);
 }
 
 int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,

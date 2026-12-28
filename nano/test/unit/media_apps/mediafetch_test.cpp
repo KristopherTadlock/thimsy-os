@@ -150,6 +150,14 @@ TEST(MediaFetch, ExitCodes) {
     EXPECT_EQ(mf::exitCodeOf(response(Status::BadRequest, -1)), -1);
 }
 
+TEST(MediaFetch, WhatIsAskedForAgain) {
+    // No name, no connection, the end in the middle, the time, no answer, a reset, a broken handshake.
+    for (int code : {6, 7, 18, 28, 52, 56, 35}) EXPECT_TRUE(mf::connectionLost(code)) << code;
+    // A clean end, an address that cannot be asked, a refusal, a full drive, a stopped fetch, the cap; a
+    // redirect to something else than http, and one in a circle.
+    for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
+}
+
 TEST(MediaFetch, UrlResolve) {
     const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
     EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");
@@ -191,6 +199,15 @@ TEST(MediaFetch, WhatIsAPlaylist) {
     // An .m3u is an HLS list or names a station.
     EXPECT_TRUE(mf::isHls("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttp://s.example/1.aac\n"));
     EXPECT_FALSE(mf::isHls("#EXTM3U\n#EXTINF:-1,Station\nhttp://s.example/live\n"));
+}
+
+TEST(MediaFetch, WhatIsText) {
+    EXPECT_TRUE(mf::isText("http://s.example/live\r\n"));
+    EXPECT_TRUE(mf::isText("\xEF\xBB\xBF[playlist]\n\tFile1=http://s.example/live\nTitle1=Caf\xE9\n"));
+    EXPECT_FALSE(mf::isText(""));
+    EXPECT_FALSE(mf::isText("ICY 200 OK\r\nicy-name:S\r\n\r\n"));   // sound follows
+    EXPECT_FALSE(mf::isText(std::string("ID3\x04\0\nhttp://s.example/\n", 24)));
+    EXPECT_FALSE(mf::isText("\x7F" "ELF"));
 }
 
 TEST(MediaFetch, StationPointers) {
@@ -494,6 +511,39 @@ TEST(MediaFetch, AacOfAnotherRateIsTold) {
     ASSERT_TRUE(mf::readAdts(got[1].data(), &after));
     EXPECT_FALSE(mf::sameAdts(before, after));
     EXPECT_TRUE(mf::sameAdts(before, before));
+}
+
+// The same inside a .ts track, whose decoder gets the frames without their headers (NanoAacDec).
+TEST(MediaFetch, AnAacTrackTurnsToAnotherFormat) {
+    const Bytes stereo = adtsFrame(40, 3, 2);
+    const Bytes others[] = {adtsFrame(50, 4, 2), adtsFrame(50, 5, 2), adtsFrame(50, 3, 1), adtsFrame(50, 3, 6)};
+    for (const Bytes& other : others) {
+        const Bytes two = other + other;
+        EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), two.size()) == mf::AdtsTurn::kOther);
+        EXPECT_TRUE(mf::adtsTurn(two.data(), two.data(), two.size()) == mf::AdtsTurn::kNone);
+    }
+}
+
+TEST(MediaFetch, AnAacTurnWaitsForTheNextHeader) {
+    const Bytes stereo = adtsFrame(40, 3, 2), mono = adtsFrame(50, 3, 1), two = mono + mono;
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 50) == mf::AdtsTurn::kWait);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 56) == mf::AdtsTurn::kWait);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 57) == mf::AdtsTurn::kOther);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), stereo.data(), 40) == mf::AdtsTurn::kNone);   // nothing to wait for
+}
+
+TEST(MediaFetch, OneOddAacHeaderIsNoTurn) {
+    const Bytes stereo = adtsFrame(40, 3, 2), chance = adtsFrame(50, 7, 5);
+    const Bytes alone = chance + stereo, damaged = chance + Bytes(20, 0x21);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), alone.data(), alone.size()) == mf::AdtsTurn::kNone);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), damaged.data(), damaged.size()) == mf::AdtsTurn::kNone);
+}
+
+TEST(MediaFetch, AacThatNamesNoChannelsKeepsItsDecoder) {
+    const Bytes stereo = adtsFrame(40, 3, 2), unnamed = adtsFrame(50, 3, 0);
+    const Bytes to = unnamed + unnamed, back = stereo + stereo;
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), to.data(), to.size()) == mf::AdtsTurn::kNone);
+    EXPECT_TRUE(mf::adtsTurn(unnamed.data(), back.data(), back.size()) == mf::AdtsTurn::kOther);
 }
 
 TEST(MediaFetch, IcySniff) {

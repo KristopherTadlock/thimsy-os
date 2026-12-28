@@ -46,6 +46,27 @@ void expectPt(Pt got, float x, float y) {
 
 }  // namespace
 
+// The same place on a 720x480 built-in screen and on a USB monitor that counts to 4095.
+TEST(TouchMount, EachTouchscreenIsPlacedInItsOwnRange) {
+    const nanotouch::TouchRange builtIn{0, 720, 0, 480}, monitor{0, 4095, 0, 4095};
+    Pt p{};
+    ASSERT_TRUE(builtIn.place(180, 240, p.x, p.y));
+    expectPt(p, 0.25f, 0.5f);
+    ASSERT_TRUE(monitor.place(4095, 0, p.x, p.y));
+    expectPt(p, 1.0f, 0.0f);
+    const nanotouch::TouchRange fromMinus{-100, 100, 50, 150};   // a range need not start at 0
+    ASSERT_TRUE(fromMinus.place(0, 75, p.x, p.y));
+    expectPt(p, 0.5f, 0.25f);
+}
+
+TEST(TouchMount, NoRangeOrNoContactHasNoPlace) {
+    Pt p{0.3f, 0.4f};
+    EXPECT_FALSE(nanotouch::TouchRange{}.place(10, 10, p.x, p.y));
+    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 0}).place(10, 10, p.x, p.y));   // one axis unread
+    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 480}).place(-1, 10, p.x, p.y));
+    expectPt(p, 0.3f, 0.4f);
+}
+
 // nano-144's table, on a point near the digitizer's top-left corner (0.1, 0.2).
 TEST(TouchMount, TurnBackIsNano144sTable) {
     expectPt(turned(0, {0.1f, 0.2f}), 0.1f, 0.2f);

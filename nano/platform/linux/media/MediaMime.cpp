@@ -213,6 +213,14 @@ const char* containerMime(const char* inputFormatName) {
     return "";
 }
 
+int rotationOfMatrix(const int32_t matrix[9]) {
+    // A stored (x, y) is shown at (a x + c y, b x + d y), y down.
+    const int64_t a = matrix[0], b = matrix[1], c = matrix[3], d = matrix[4];
+    if (a * d - b * c <= 0) return 0;   // mirrored, or no picture at all
+    if ((b < 0 ? -b : b) > (a < 0 ? -a : a)) return b > 0 ? 90 : 270;
+    return a < 0 ? 180 : 0;
+}
+
 bool isVideoMime(const char* mime) {
     return mime && strncmp(mime, "video/", 6) == 0;
 }

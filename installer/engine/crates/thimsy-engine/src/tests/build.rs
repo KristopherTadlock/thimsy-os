@@ -1075,6 +1075,79 @@ fn an_unpacked_firmware_isnt_downloaded_again() {
     ));
 }
 
+/// The app crashes, and the player starts it again and builds: the first
+/// run has let go of the workspace, and what it finished is used.
+#[test]
+fn a_build_whose_app_is_gone_stops_and_the_next_one_goes_on() {
+    use crate::tools::test::PARENT_GONE;
+
+    /// The app is gone at the first event that says this.
+    struct AppGoneAt(&'static str);
+    impl crate::events::Sink for AppGoneAt {
+        fn emit(&self, event: &Event) {
+            let said = match event {
+                Event::Stage { stage, .. } => stage,
+                Event::Progress { label, .. } => label,
+                Event::Log { message, .. } => message,
+                _ => return,
+            };
+            if said.starts_with(self.0) {
+                PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+
+    let fx = good_fixture();
+    let downloaded = "fw.7z.003 already downloaded";
+    let unpacked = "Firmware already unpacked";
+    // Where the app goes, and what the next run then finds of the firmware.
+    for (at, found) in [
+        ("Importing Thimsy-test", None),
+        ("extract", Some(downloaded)),
+        // Unpacking is not cut short.
+        ("Unpacking firmware.pac", Some(unpacked)),
+        ("assemble", Some(unpacked)),
+        // Half built: unpacked again.
+        ("Step 3/", Some(downloaded)),
+    ] {
+        let ws = fx.dir.path().join(format!("ws {}", at.replace('/', "")));
+        let gone = Reporter::new(Arc::new(AppGoneAt(at)));
+        let r = job::build(&fx.catalog, &opts(&ws, false), &gone);
+        PARENT_GONE.with(|g| g.set(false));
+        let code = crate::error::code_of(&r.unwrap_err()).0;
+        assert_eq!(code, Code::Cancelled, "{at}");
+        drop(job::lock_workspace(&ws).unwrap());
+        let (rep, sink) = quiet();
+        let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+        assert_eq!(rec.sha256, fx.expected_sha, "{at}");
+        let mut said = Vec::new();
+        for event in sink.0.lock().unwrap().iter() {
+            match event {
+                Event::Progress { label, .. } => said.push(label.clone()),
+                Event::Log { message, .. } => said.push(message.clone()),
+                _ => {}
+            }
+        }
+        for text in [downloaded, unpacked] {
+            let is_said = said.iter().any(|s| s == text);
+            assert_eq!(is_said, found == Some(text), "{at}: {text}");
+        }
+        // The package is there every time.
+        let again = format!("Importing {PACKAGE}");
+        assert!(!said.contains(&again), "{at}");
+    }
+
+    // Getting a finished build ready is the same.
+    let job_dir = job::job_dir(&fx.dir.path().join("ws extract"), "testdev", "heavy");
+    let gone = Reporter::new(Arc::new(AppGoneAt("prepare")));
+    let r = flash::prepare(&fx.catalog, &job_dir, flash::Mode::Full, &gone);
+    PARENT_GONE.with(|g| g.set(false));
+    let code = crate::error::code_of(&r.unwrap_err()).0;
+    assert_eq!(code, Code::Cancelled);
+    let (rep, _) = quiet();
+    flash::prepare(&fx.catalog, &job_dir, flash::Mode::Full, &rep).unwrap();
+}
+
 /// What an earlier run left unpacked is another firmware (a newer catalog
 /// names a new one) or damaged: unpacked again, not built from.
 #[test]

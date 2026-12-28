@@ -4,7 +4,7 @@
 use crate::catalog::{Artifact, Package, Source};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
-use crate::util;
+use crate::{tools, util};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -576,6 +576,7 @@ impl Cache {
 
     /// Returns the path of a verified copy of `a`, fetching it if needed.
     pub fn get(&self, a: &Artifact, rep: &Reporter) -> Result<PathBuf> {
+        tools::app_still_there(DOWNLOAD_STOPS)?;
         let dest = self.dir.join(&a.file);
         if self.is_verified(a, &dest) {
             rep.info(format!("{} already downloaded", a.file));
@@ -866,6 +867,7 @@ impl Cache {
             let mut tries = 0u32;
             let mut restarted = false;
             loop {
+                tools::app_still_there(DOWNLOAD_STOPS)?;
                 tries += 1;
                 let before = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
                 match self.download(url, &partial, a, rep) {
@@ -907,6 +909,9 @@ impl Cache {
                         }
                     },
                     Err(e) if drive_full(&e) => return Err(self.no_room(&a.file)),
+                    // The app went away: not the server's fault, and nobody
+                    // is there for another try.
+                    Err(e) if crate::error::code_of(&e).0 == Code::Cancelled => return Err(e),
                     Err(e) => {
                         let missing = e.downcast_ref::<NotPublished>().is_some();
                         let after = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
@@ -1109,6 +1114,8 @@ impl Cache {
             file.write_all(&buf[..n])?;
             done += n as u64;
             rep.progress_for("Downloading {file}", &a.file, done, total);
+            // What is here stays, for the next build to go on from.
+            tools::app_still_there(DOWNLOAD_STOPS)?;
         }
         file.sync_all()?;
         if total > 0 && done != total {
@@ -1117,6 +1124,9 @@ impl Cache {
         Ok(resumed)
     }
 }
+
+/// Where a download ends once its app is gone.
+const DOWNLOAD_STOPS: &str = "stopped downloading; the next build goes on from here";
 
 /// `<file>.partial.json` next to `<file>.partial`.
 fn sidecar(partial: &Path) -> PathBuf {

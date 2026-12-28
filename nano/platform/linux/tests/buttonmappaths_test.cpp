@@ -23,8 +23,12 @@
 #include <linux/input.h>
 
 #include <algorithm>
+#include <set>
 #include <string>
 
+#include <cutils/properties.h>
+
+#include "NanoPadStandard.h"
 #include "compat_test_util.h"
 #include "platform/seams/ButtonMapPaths.h"
 
@@ -184,6 +188,9 @@ TEST(ButtonMapPaths, PlayerOnesNodeAmongThePlayers) {
                                               "event20 5448:0001 Thimsy Player 12"};
     EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001::Thimsy Gamepad", players));
     EXPECT_EQ("/dev/input/event10", bm::nodeForBmapDev("5448:0001::Thimsy Player 2", players));
+    // padd says which of player 1's pads pressed the chord: the node is the same.
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001:ext:Thimsy Gamepad", players));
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001:builtin:Thimsy Gamepad", players));
 }
 
 // bmap_dev names a padd device by its ids and name (CU-PARITY-11); one with no node, an unknown pad and no
@@ -210,6 +217,25 @@ TEST(ButtonMapPaths, AMalformedDeviceNamesNoPad) {
     EXPECT_EQ("", bm::nodeForBmapDev("0:12::Pad", players));         // the player's own ids are malformed
     EXPECT_EQ("", bm::nodeForBmapDev("0000:0011::", players));       // no name
     EXPECT_EQ("", bm::nodeForBmapDev("0000:0011:x", players));       // no name field
+}
+
+// The names printed on the handheld's buttons are device.json's, by button: the RG ARC's right stick click
+// is its C button. A code that is no pad button, and a button device.json does not name, have none.
+TEST(ButtonMapPaths, PrintedNamesOfTheHandheldsButtons) {
+    compat_test::ScratchDir store;
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(store, false), &err)) << err;
+    ASSERT_EQ(0, property_set("ro.thimsy.device.button_label.BTN_SOUTH", "B"));
+    ASSERT_EQ(0, property_set("ro.thimsy.device.button_label.BTN_THUMBR", "C"));
+    EXPECT_EQ("B", nanoseam::builtInButtonLabel(BTN_SOUTH));
+    EXPECT_EQ("C", nanoseam::builtInButtonLabel(BTN_THUMBR));
+    EXPECT_EQ("", nanoseam::builtInButtonLabel(BTN_EAST));
+    EXPECT_EQ("", nanoseam::builtInButtonLabel(KEY_VOLUMEUP));
+    // Every button of a standard pad has a key of its own.
+    std::set<std::string> keys;
+    for (const android::bmap::StandardButton& b : android::bmap::kStandardButtons) keys.insert(bm::buttonLabelKey(b.evdev));
+    EXPECT_EQ(13u, keys.size());
+    EXPECT_EQ(0u, keys.count(""));
 }
 
 // No trigger axes in the usual layout: the shipped devices have none (merge room).

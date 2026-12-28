@@ -503,6 +503,14 @@ void HotkeyRouter::run(const std::string& action, int64_t nowNs, std::vector<Hot
         if (quit) runPlain(action, HotkeyAction::Driver::Exit, out);
         return;
     }
+    if (quit && closing_ && it->second.hasThen && it->second.then == HotkeyAction::Driver::Exit) {
+        // The game was told to end, or has gone and a switch's next is to come: its own key adds nothing,
+        // and the exit cannot wait for its time. A switch may be all that is under way, and the player
+        // wants out of that too.
+        note(action + " " + p.id + ": the game is closing or gone, exit now", out);
+        runPlain(action, HotkeyAction::Driver::Exit, out);
+        return;
+    }
     if (!runAction(action, it->second, nowNs, out) && quit) {
         note(action + " " + p.id + ": closing the game instead", out);
         runPlain(action, HotkeyAction::Driver::Exit, out);
@@ -689,18 +697,22 @@ void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
         const Then t = *it;
         it = thens_.erase(it);
         if (t.launch.empty() || t.launch != launch_) continue;  // the app went: the fallback is moot
+        if (closing_ && t.driver == HotkeyAction::Driver::Exit) {
+            // The stage ends the game by itself, to its kill. A close now would only end a switch that waits
+            // for that: the game picked next would never start.
+            note(t.action + " " + profile().id + ": the game is closing, no exit", out);
+            continue;
+        }
         note(t.action + " " + profile().id + ": then " + driverName(t.driver), out);
         runPlain(t.action, t.driver, out);
     }
 }
 
 bool HotkeyRouter::thenDue(int64_t nowNs) const {
-    return std::any_of(thens_.begin(), thens_.end(), [nowNs](const Then& t) { return t.at <= nowNs; });
-}
-
-void HotkeyRouter::dropThen(int64_t nowNs) {
-    thens_.erase(std::remove_if(thens_.begin(), thens_.end(), [nowNs](const Then& t) { return t.at <= nowNs; }),
-                 thens_.end());
+    for (const Then& t : thens_) {
+        if (t.at <= nowNs) return true;
+    }
+    return false;
 }
 
 int64_t HotkeyRouter::nextDeadlineNs() const {

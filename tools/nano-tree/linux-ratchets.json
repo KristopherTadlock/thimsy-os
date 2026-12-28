@@ -46,14 +46,14 @@
     "system": 22
   },
   "android_tool_literals": {
-    "total": 74
+    "total": 73
   },
   "android_includes": {
     "total": 94
   },
   "android_paths": {
     "/config": 13,
-    "/data": 311,
+    "/data": 307,
     "/mnt": 56,
     "/sdcard": 22,
     "/storage": 147,

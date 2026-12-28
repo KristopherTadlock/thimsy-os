@@ -31,7 +31,7 @@
  *   5. Button to Trigger Axis (btn_axis): the button held sets the axis to the rule's value, and is
  *      kept from games unless the rule keeps it.
  *   6. Axis to Button (axis_btn): the axis past on percent presses the button until it falls below
- *      off percent; h (the default) rests the axis for games, b keeps it. One rule with h rests it
+ *      off percent; h rests the axis for games, b (the default) keeps it. One rule with h rests it
  *      for every rule.
  *   7. Button Combo Map (combo_map): two buttons pressed within padremap::kComboWindowMs of each
  *      other give the combo's button instead of the two, while both are held. The first button
@@ -91,7 +91,7 @@ inline constexpr const char* kCalAxisPrefix = "persist.gammaos.gamepad.cal_axis"
 inline constexpr int kCalAxes[] = {0, 1, 3, 4};
 // "1" while Nano's calibration wizard is open: the platform then shows the sticks without the user
 // calibration, so the wizard measures them as they are. Nano writes it on both builds while its wizard
-// is open (NanoMenu.cpp's calibratingKeyFollow, CU-MENU-A-6); gammapad honours it after the AOSP job.
+// is open (NanoMenu.cpp's calibratingKeyFollow, CU-MENU-A-6); gammapad leaves out only its Axis Remap then.
 inline constexpr const char* kCalibratingKey = "sys.gammaos.gamepad.calibrating";
 
 inline std::string calAxisKey(int absCode) { return std::string(kCalAxisPrefix) + std::to_string(absCode); }

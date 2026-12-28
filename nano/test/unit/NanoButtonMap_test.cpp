@@ -538,6 +538,29 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
     // No member line (padd is starting): the device's own.
     EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+    // The handheld's printed names (Linux: device.json's), for its own controls only: the RG ARC's C and Z
+    // are its stick clicks. A button they leave out keeps its name by position, and the codes stay.
+    const auto printed = [](int evdev) -> std::string {
+        switch (evdev) {
+            case 304: return "B";
+            case 305: return "A";
+            case 317: return "Z";
+            case 318: return "C";
+            default: return std::string();
+        }
+    };
+    const PadModel arc = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1), printed);
+    EXPECT_EQ("B", arc.labelOf(Phys::South));
+    EXPECT_EQ("A", arc.labelOf(Phys::East));
+    EXPECT_EQ("Z", arc.labelOf(Phys::L3));
+    EXPECT_EQ("C", arc.labelOf(Phys::R3));
+    EXPECT_EQ("Top", arc.labelOf(Phys::North));
+    EXPECT_EQ(buttonMapEvdev("FACE_SOUTH", plain), buttonMapEvdev("FACE_SOUTH", arc));
+    EXPECT_EQ("B", padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1, printed).labelOf(Phys::South));
+    EXPECT_EQ("A", padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2), printed).labelOf(Phys::South));   // the Xbox pad's own
+    DeviceId other = dev;
+    other.name = "Thimsy Player 2";   // no member yet: no handheld's buttons
+    EXPECT_EQ("Bottom", padModelForPadd(other, slots, {}, gp, -1, printed).labelOf(Phys::South));
     // A Bluetooth pad that tells no id (0000:0000): its own name and the names by position, not the RG
     // Cube's letters, the first of the handhelds' own pads.
     slots.members[1].vid = slots.members[1].pid = 0;
@@ -546,6 +569,36 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ("generic", noId.id);
     EXPECT_EQ("Bluetooth Gamepad", noId.name);
     EXPECT_EQ("Bottom", noId.labelOf(Phys::South));
+}
+
+// The Quick Menu's row on Linux: its key names no input device, and the map is for player 1's. An unknown
+// device is the first of pads.json, whose bottom button is 305: a game's B, bound to the bottom button (304),
+// was drawn on the right one.
+TEST(ButtonMapPad, PaddsPlayerOneIsNotTheFirstHandheld) {
+    const GamepadState gp;
+    const std::vector<PadSpec> specs = {cubeSpec()};
+    EXPECT_EQ(Phys::East, firstPhys(padModelFor(DeviceId(), specs, gp), Input::evKey(304)));
+    const DeviceId dev = paddPlayerOne();
+    EXPECT_EQ(1, paddPlayerOf(dev));
+    const PadModel m = padModelForPadd(dev, nanoslots::Slots(), specs, gp);
+    EXPECT_EQ(Phys::South, firstPhys(m, Input::evKey(304)));
+    EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
+}
+
+// bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
+// descriptor with the saved one.
+TEST(ButtonMapPad, PaddNamesThePadThatPressed) {
+    DeviceId dev;
+    ASSERT_TRUE(parseDeviceId("5448:0001:ext:Thimsy Gamepad", &dev));
+    EXPECT_EQ(2, takePaddTag(&dev));
+    EXPECT_EQ("", dev.descriptor);
+    EXPECT_EQ("Thimsy Gamepad", dev.name);
+    EXPECT_EQ(0, takePaddTag(&dev));
+    ASSERT_TRUE(parseDeviceId("5448:0001:builtin:Thimsy Gamepad", &dev));
+    EXPECT_EQ(1, takePaddTag(&dev));
+    ASSERT_TRUE(parseDeviceId("045e:0b13:ext:Thimsy Player 1", &dev));   // no padd device: its own descriptor
+    EXPECT_EQ(0, takePaddTag(&dev));
+    EXPECT_EQ("ext", dev.descriptor);
 }
 
 TEST(ButtonMapPad, SouthResolution) {
@@ -949,6 +1002,48 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
     EXPECT_FALSE(sameRomPath("/sdcard/Game #2.gb", "/sdcard/Game #3.gb"));   // no archive member
     EXPECT_FALSE(sameRomPath("/storage/ABCD-1234/a.gb", "/storage/emulated/0/a.gb"));
     EXPECT_FALSE(sameRomPath("", ""));
+}
+
+// A second system of a platform (Add System names it "psx_2") is drawn and read as the first; its labels keep
+// the key they were saved under.
+TEST(ButtonMapContext, ASecondSystemIsDrawnAsTheFirst) {
+    const std::string rom = "/storage/emulated/0/ROMs/PSX Hacks/Crash Hack.cue";
+    ReaderEnv env;
+    // From the list, in an app no profile names.
+    ContextInputs in = menus(ContextInputs::kFocusGame, "psx_2");
+    in.launchPkg = "com.example.playstation";
+    in.romPath = rom;
+    Context c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kGame, c.kind);
+    EXPECT_EQ("psx", c.systemId);
+    EXPECT_EQ("psx_2:crash hack", labels::gameKey(env, c, &catalog()));
+    // Over the same game.
+    in = over("com.example.playstation");
+    in.launchApp = in.fgPkg;
+    in.launchSystem = "psx_2";
+    in.launchGame = rom;
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("psx", c.systemId);
+    EXPECT_EQ("psx_2:crash hack", labels::gameKey(env, c, &catalog()));
+    // A core of several systems: the game's, not the core's first (genesis).
+    in = over("com.retroarch.aarch64");
+    in.launchCore = "/x/genesis_plus_gx_libretro_android.so";
+    in.launchSystem = "gamegear_2";
+    in.launchRom = in.launchGame = "/storage/emulated/0/ROMs/GG Hacks/Sonic.gg";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("gamegear", c.systemId);
+    EXPECT_EQ("gamegear_2:sonic", labels::gameKey(env, c, &catalog()));
+    // An emulator with a profile.
+    in = over("org.dolphinemu.dolphinemu");
+    in.launchApp = in.fgPkg;
+    in.launchSystem = "wii_2";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("wii", c.systemId);
+    EXPECT_EQ("wii_2", c.keySystem);
+    // No platform's name: as it was.
+    in = menus(ContextInputs::kFocusGame, "new_system_2");
+    in.launchPkg = "org.ppsspp.ppsspp";
+    EXPECT_EQ("new_system_2", resolveContext(in, catalog()).systemId);
 }
 
 // The Quick Menu's Button Map row (wiibmap53 review): over a game, an emulator or a browser, not over
@@ -1482,6 +1577,54 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     EXPECT_EQ(0, discRows());
 }
 
+// Button Combo Map: L3 + R3 = Select gives the game Select, so the map says so, by the names on the pad.
+TEST(ButtonMapHotkeys, EachButtonComboHasARow) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    const std::string fn = devkeys::builtin().functionPrompt();
+    // The rows a combo map adds to the ones without it, as "keys=action|...".
+    auto added = [&](const PadModel& pad, const std::string& map) {
+        props.erase("persist.gammaos.gamepad.combo_map");
+        const size_t before = chordRows({}, env, pad, fn).size();
+        props["persist.gammaos.gamepad.combo_map"] = map;
+        const std::vector<HotkeyRow> rows = chordRows({}, env, pad, fn);
+        std::string out;
+        for (size_t i = before; i < rows.size(); i++) out += (i > before ? "|" : "") + rows[i].keys + "=" + rows[i].action;
+        return out;
+    };
+    EXPECT_EQ("L3 + R3=Select", added(cube(true), "317+318=314"));
+    EXPECT_EQ("L3 + R3=Select|L1 + R1=Start", added(cube(true), "317+318=314,310+311=315"));
+    EXPECT_EQ("", added(cube(true), "317+317=314,317=314,x"));   // no combos: malformed
+    EXPECT_EQ("", added(cube(false), "317+318=314"));             // gammapad off: nothing carries it out
+    // The codes are the ones after ABXY Swap (304 what the game takes for the bottom button) and Button Remap.
+    EXPECT_EQ("L3 + B=X", added(cube(true), "317+304=308"));
+    EXPECT_EQ("L3 + A=Y", added(cube(true, true), "317+304=308"));
+    EXPECT_EQ("L3 + L1=Select", added(cube(true, false, "310:318,318:310"), "317+318=314"));
+    EXPECT_EQ("L3 + R3=Select", added(cube(true, false, "310:314"), "317+318=314"));   // Select, not the L1 that gives it too
+    // The virtual pad's L2 is an axis: a combo can pull it, and its switch starts none.
+    EXPECT_EQ("L3 + R3=L2", added(cube(true), "317+318=312"));
+    EXPECT_EQ("", added(cube(true), "312+318=314"));
+
+    // Linux: thimsy-padd's device, whose rules use the same codes; only player 1 has combos.
+    DeviceId padd;
+    padd.vendor = 0x5448;
+    padd.product = 0x0001;
+    padd.name = "Thimsy Gamepad";
+    GamepadState gp;
+    gp.axisHotkeys = true;
+    env.dev = padd;
+    EXPECT_EQ("L3 + R3=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
+    EXPECT_EQ("L3 + Bottom=Top", added(padModelFor(padd, {}, gp), "317+304=308"));
+    props["persist.gammaos.gamepad.remap_btn"] = "310:318,318:310";
+    EXPECT_EQ("L3 + L1=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
+    props.erase("persist.gammaos.gamepad.remap_btn");
+    gp.swap = true;
+    EXPECT_EQ("L3 + Right=Left", added(padModelFor(padd, {}, gp), "317+304=308"));
+    env.dev.name = "Thimsy Player 2";
+    EXPECT_EQ("", added(padModelFor(env.dev, {}, gp), "317+318=314"));
+}
+
 // L1 + R1 + Start + Select: a row where the profile's "menu" action is a key, named for the emulator, whatever
 // the hotkey combo is. None with Universal Hotkeys or Controller Bindings off, or for a program
 // with no menu; RetroArch's own setting has its row from its reader, not from here.
@@ -1917,8 +2060,15 @@ TEST(ButtonMapPadRules, AxisToButton) {
     m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:b"}});
     EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
     EXPECT_EQ("L2", m.hotkeys["Pause menu"]);
-    m = pspWith(false, specBehind(false), {{"axis_btn", "2:311:50:40:h"}});
+    for (const char* rule : {"2:311:50:40:h", "3:311:50:40:h"}) {   // Z (R-Stick X / LT), Right Stick X
+        SCOPED_TRACE(rule);
+        m = pspWith(false, specBehind(false), {{"axis_btn", rule}});
+        EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    }
+    // Both on one axis: gammapad takes the one with the axis's own code.
+    m = pspWith(false, specBehind(false), {{"axis_btn", "3:310:50:40:h,2:311:50:40:h"}});
     EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    EXPECT_TRUE(m.phys["btn-l"] == std::vector<Phys>{Phys::L1});
     // Behind padd the triggers are keys; a rule names one by either name of its axis.
     for (const char* rule : {"2:311:50:40:h", "10:311:50:40:h"}) {
         SCOPED_TRACE(rule);
@@ -1942,13 +2092,29 @@ TEST(ButtonMapPadRules, ButtonToAxis) {
         EXPECT_TRUE(m.phys["stick-l:right"] == right);
         EXPECT_TRUE(m.phys["btn-l"] == l1);
     }
+    // Right Stick X, which a PSP has not: L1 pushes it. Behind padd the push presses R1; gammapad's Axis to
+    // Button reads the stick only.
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:3"}, {"axis_btn", "3:311:50:40:h"}});
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        std::vector<Phys> r1 = {Phys::R1, Phys::RRight};
+        if (padd) r1.insert(r1.begin(), Phys::L1);
+        EXPECT_TRUE(m.phys["btn-r"] == r1);
+    }
+    // gammapad: L1 and the left stick's push to the right change places.
+    PspMap m = pspWith(false, specBehind(false), {{"btn_axis", "310:0"}, {"axis_btn", "0:310:50:40:h"}});
+    EXPECT_TRUE(m.phys["stick-l:right"] == l1);
+    EXPECT_TRUE(m.phys["btn-l"] == std::vector<Phys>{Phys::LRight});
 }
 
 TEST(ButtonMapPadRules, AxisRemapSwapsTheSticks) {
     EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1"}}).phys["stick-l"] == kRightPhys);
     EXPECT_TRUE(pspWith(true, specBehind(true), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
-    // gammapad's virtual pad has no ABS_RX: it ignores the rule.
-    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3"}}).phys["stick-l"] == kLeftPhys);
+    // The menu's Right Stick X and Y are gammapad's ABS_Z and ABS_RZ.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
+    // Of two rules on one axis the one with the axis's own code counts.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1,3:9,4:10"}}).phys["stick-l"] == kRightPhys);
 }
 
 TEST(ButtonMapPadRules, BlacklistedButtonsDoNothing) {

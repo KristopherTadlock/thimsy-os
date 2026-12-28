@@ -118,7 +118,7 @@ std::string throughMoveLinks(const ReaderEnv& env, const std::string& devicePath
 // readAppFile at throughMoveLinks(devicePath).
 bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
                       size_t maxBytes = appdef::kMaxSettingsFile);
-// RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
+// RetroArch-style "key = \"value\"" text: the value of the first line naming key ("" absent).
 std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 // An INI section's key ("" absent); section "" is before the first header.
 std::string iniValue(const std::string& text, const std::string& section, const std::string& key,

@@ -40,6 +40,22 @@ inline std::vector<std::string> subtags(const std::string& locale) {
     return out;
 }
 
+// The region of a locale, in capitals ("en-GB": GB, "zh-Hant-TW": TW, "es-419": 419), "" when it names
+// none. Android's Regional preferences (temperature, first day of the week) follow the region as an
+// extension, "en-GB-u-mu-celsius": what comes after a subtag of one letter is no region.
+inline std::string regionOf(const std::string& locale) {
+    const std::vector<std::string> tags = subtags(locale);
+    for (size_t i = 1; i < tags.size() && tags[i].size() > 1; i++) {
+        const bool letters = tags[i].find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos;
+        const bool digits = tags[i].find_first_not_of("0123456789") == std::string::npos;
+        if (!(letters && tags[i].size() == 2) && !(digits && tags[i].size() == 3)) continue;   // a script
+        std::string region = tags[i];
+        for (char& c : region) if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        return region;
+    }
+    return std::string();
+}
+
 // Whether Chinese with these subtags is the traditional script: the script subtag says so where there
 // is one, whatever the region ("zh-Hans-HK" is simplified), else the regions that write it.
 inline bool traditionalChinese(const std::vector<std::string>& tags) {
@@ -101,14 +117,16 @@ inline std::string localeListFor(const std::string& list, const std::string& pic
 
 // The locale as an ES-DE theme names its languages ("en_GB", "zh_TW"). ES-DE has two Chinese ones, told
 // apart by region alone, so every Chinese tag becomes the one Nano's own texts are in: "zh-Hant-TW" and
-// "zh-HK" match neither, and the theme would take the first Chinese it declares. Nothing stored is en_US.
+// "zh-HK" match neither, and the theme would take the first Chinese it declares. Language and region only,
+// or "en-GB-u-mu-celsius" would match no English and get the first one. Nothing stored is en_US.
 inline std::string themeLocale(const std::string& locale) {
     const std::string code = i18nCodeForLocale(locale);
     if (code == "zh-tw") return "zh_TW";
     if (code == "zh-cn") return "zh_CN";
-    std::string out = locale.empty() ? std::string("en_US") : locale;
-    std::replace(out.begin(), out.end(), '-', '_');
-    return out;
+    const std::vector<std::string> tags = subtags(locale);
+    if (tags.empty()) return "en_US";
+    const std::string region = regionOf(locale);
+    return region.empty() ? tags[0] : tags[0] + "_" + region;
 }
 
 }  // namespace nanolocale

@@ -11,8 +11,8 @@ docs/init.md). The scripts run against test_rcs.py's fake root and fake tools:
   * D15swap: the swap file sized to the request or to the room the partition can spare, kept when
     unchanged, removed for 0, the state published, errors for no space, no swap in the kernel and a
     data partition that is not ext4; stop turns it off;
-  * D40time: sync (one bounded exchange, its exit codes) and a start that does not make a second
-    ntpd.
+  * D40time: sync (one bounded exchange, its exit codes, a bound shorter than Nano's wait) and a start
+    that does not make a second ntpd.
 
 And device.json's fan block (schema/device.d/fan.schema.json), which the Fan module reads.
 
@@ -604,6 +604,24 @@ class TestD15Swap(WorldCase):
 
 
 # --- D40time ------------------------------------------------------------------------------------------
+
+class TestSyncWait(unittest.TestCase):
+    def test_nano_waits_longer_than_the_sync_may_take(self) -> None:
+        # Nano gave up after 15 s, the script after 20: with slow name lookups the page said that the clock
+        # could not be set, and it was set a moment later.
+        etc = LINUX / "board/common/rootfs-overlay"
+        script = (etc / INITD.lstrip("/") / "deferred/D40time").read_text(encoding="utf-8")
+        bounds = [int(s) for s in re.findall(r'^: "\$\{THIMSY_NTP_SYNC_S:=(\d+)\}"$', script, re.M)]
+        self.assertEqual(len(bounds), 1)
+        # init.conf, sourced before that line, would win over it.
+        conf = (etc / "etc/thimsy/init.conf").read_text(encoding="utf-8")
+        bounds += [int(s) for s in re.findall(r"^\s*THIMSY_NTP_SYNC_S=(\d+)", conf, re.M)]
+        header = (LINUX.parent / "nano/platform/seams/Clock.h").read_text(encoding="utf-8")
+        waits = re.findall(r"^constexpr int kSyncWaitMs = (\d+);$", header, re.M)
+        self.assertEqual(len(waits), 1)
+        # A second for the script's loop, which looks once a second, and its start.
+        self.assertGreater(int(waits[0]), (max(bounds) + 1) * 1000)
+
 
 @needs_sh
 class TestD40Time(WorldCase):

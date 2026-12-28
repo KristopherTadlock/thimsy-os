@@ -70,6 +70,7 @@ public:
 
     nanoraster::AlphaImage render(const std::string& utf8, int pxHeight) override;
     int measure(const std::string& utf8, int pxHeight) override;
+    bool covers(const std::string& utf8) override;
 
 private:
     struct Impl;

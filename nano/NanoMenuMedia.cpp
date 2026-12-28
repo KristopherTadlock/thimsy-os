@@ -21,7 +21,7 @@
 // to nano through system properties:
 //   - the bridge writes a one-shot transport command to sys.gammaos.nano.media
 //     on a headphone/car button press; nanoMediaDispatch() runs it on the active
-//     player (the consume + self-clear lives in pollInput(), mirroring the nav hook);
+//     player (mediaKeysTick() takes it and clears the property);
 //   - nano publishes its now-playing state (and metadata) via nanoPublishMediaState()
 //     so the bridge keeps the session active + carries the right PlaybackState (which
 //     is what makes AVRCP route to it) and shows the track on the headphone/car.
@@ -33,10 +33,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
+
+// Exported by libc but declared only in the internal <sys/_system_properties.h>.
+extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
@@ -56,6 +61,53 @@ inline void setPropIfChanged(std::string& cache, const char* name, const char* v
     }
 }
 }  // namespace
+
+// The remote's side of one pass: takes the button it left, runs it, and publishes the player's state.
+// Called by pollInput and by the loops that stand still before it while music can play: the sleep loop
+// (enterDrmSleep) and those parked behind an app. A press nobody took stayed in the property and was
+// carried out at the next pollInput, minutes later. `run` false only drops it. One serial compare when
+// idle, no GL. True: a button came; whether that is the player's activity is the caller's business.
+bool NanoMenu::mediaKeysTick(bool run) {
+    static const prop_info* sPi = nullptr;
+    static uint32_t sSerial = 0;
+    if (!sPi) sPi = __system_property_find("sys.gammaos.nano.media");
+    std::string cmd;
+    if (sPi) {
+        cmd = mediakeys::takeCommand(sSerial,
+            [] { return __system_property_serial(sPi); },
+            [] {
+                char buf[PROPERTY_VALUE_MAX];
+                property_get("sys.gammaos.nano.media", buf, "");
+                return std::string(buf);
+            },
+            [] { property_set("sys.gammaos.nano.media", ""); });
+    }
+    // As musicTick, which does not run behind an app: left set after a Next, it kept a Play from opening
+    // the stopped station again.
+    if (mMpOpening && mpOpenDone()) mMpOpening = false;
+    if (run && !cmd.empty()) nanoMediaDispatch(cmd.c_str());
+    nanoPublishMediaState();
+    return !cmd.empty();
+}
+
+// Whether the music keeps the device up where the framework put the screen off (threadLoop: the resident
+// overlay, and a home without a sleep loop of its own), as enterDrmSleep does: while something plays,
+// and after it as long as SleepHold says, so that the remote's Play still works after its Pause. Takes
+// and releases the nano_music kernel wakelock (CAP_BLOCK_SUSPEND); asked on every pass, screen on too.
+bool NanoMenu::musicKeepsAwake(bool screenOff) {
+    static bool sHeld = false;
+    static mediakeys::SleepHold sHold;
+    // Between two tracks (mMpAdvancing) nothing plays for a moment; paused at the queue's end is no such gap.
+    const bool playing = mMusicPlayer.isPlaying() || (mMpAdvancing && !mMusicPlayer.isPaused());
+    if (mMediaKeyMs > 0) sHold.button(mMediaKeyMs);
+    const bool keep = screenOff && (sHeld ? !sHold.over(android::uptimeMillis(), playing) : playing);
+    if (keep == sHeld) return keep;
+    sHeld = keep;
+    sHold = mediakeys::SleepHold();   // its quiet time starts anew
+    int wl = open(keep ? "/sys/power/wake_lock" : "/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
+    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
+    return keep;
+}
 
 // Run one AVRCP transport command on whichever player is the foreground transport.
 // Video takes priority over music; music is driven even when minimized (the
@@ -77,8 +129,7 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
     }
 
     // ---- Music / radio: active OR minimized-but-loaded ----
-    bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
-    if (musicLoaded) {
+    if (mpLoaded()) {
         if      (!strcmp(cmd, "play"))      { mpAudioCmd(MpAudioCmd::Play); }
         else if (!strcmp(cmd, "pause"))     { mpAudioCmd(MpAudioCmd::Pause); }
         else if (!strcmp(cmd, "playpause")) {
@@ -102,7 +153,7 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
     const std::string text = mediakeys::metaJson(title, artist, album, kind, dur);
 
     const char* path = "/data/system/nano_media_meta.json";
-    if (!atomicfile::writeFile(path, text)) {
+    if (!mediakeys::replaceMeta([&] { return atomicfile::writeFile(path, text); }, [&] { unlink(path); })) {
         ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
         return;
     }
@@ -115,7 +166,7 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
 // stream playing) plus memory pressure that rename stalled ~8s and tripped the render
 // watchdog, aborting nano. Here, off the render thread, the blocking write is safe.
 // Writes the file FIRST then bumps the generation prop, so the bridge (which reads the
-// file when the prop changes) never sees a stale/missing file.
+// file when the prop changes) never sees the last track's; none when it cannot be written.
 void NanoMenu::mediaMetaWriter() {
     for (;;) {
         MediaMetaReq req;
@@ -150,7 +201,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string& 
 }
 
 // Publish the now-playing state for NanoMediaBridge. Called once per frame from
-// pollInput(); change-gated so a steady or idle player writes nothing.
+// mediaKeysTick(); change-gated so a steady or idle player writes nothing.
 void NanoMenu::nanoPublishMediaState() {
     const char* state = "stopped";
     const char* kind  = "none";
@@ -171,8 +222,7 @@ void NanoMenu::nanoPublishMediaState() {
             if (vi >= 0 && vi < (int)mVideos.size()) title = mVideos[vi].name;
         }
     } else {
-        bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
-        if (musicLoaded) {
+        if (mpLoaded()) {
             state = mMusicPlayer.isPlaying() ? "playing"
                   : (mMusicPlayer.isStopped() ? "stopped" : "paused");
             kind  = mMpIsRadio ? "radio" : "music";

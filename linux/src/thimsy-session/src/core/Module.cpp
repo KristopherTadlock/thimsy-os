@@ -234,6 +234,7 @@ void Context::portRuns(bool on) { services().portRuns(on); }
 void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
 void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
 bool Context::screenKeptOff() const { return services().screenKeptOff(); }
+bool Context::powerPressed() { return services().powerPressed(); }
 
 // ---- ModuleHost --------------------------------------------------------------------------------
 

@@ -172,7 +172,7 @@ CompileOutcome compilePreset(const SourceFs& fs, SlangBackend& slang, const Comp
                 out_l.filter_linear = l.linear ? 1 : 0;
                 out_l.wrap = l.wrap;
                 out_l.mipmap = l.mipmap ? 1 : 0;
-                files.push_back(std::make_pair(std::string(out_l.file), images[i].rgba));
+                files.push_back(std::make_pair(std::string(out_l.file), std::move(images[i].rgba)));   // up to 64 MB: no second copy
             }
             m->lut_count = static_cast<int>(f.preset.luts.size());
             for (const PassBuild& b : builds) {

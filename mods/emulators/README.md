@@ -92,10 +92,11 @@ A user definition runs a program under its own folder
 (the session preloads the hook itself, `hook: preload`). `cwd` is the folder
 the program starts in, for one that reads and writes beside itself. Its
 `defaults` are never read (one in a shipped definition's place keeps the
-shipped `defaults`), so pick the emulator in Game Systems once. `packages` is
-the Android name it stands for in the library's files, and Game Systems offers
-it in that app's place: name an app its list has for the system (melonDS's
-`me.magnum.melonds` for `nds`), as the list has no row for any other name. A name a
+shipped `defaults`), so pick the emulator in Game Systems once: a standalone is
+listed there under its own `name` for each of its `systems`, after Nano has
+started again. `packages` may be left out: it is the Android app the program
+stands for in the library's files (melonDS's `me.magnum.melonds` for `nds`), and
+your row then takes that app's place. A name a
 shipped emulator already stands for stays that one's. The program keeps
 its settings and saves under its own `config.home`: a folder directly in
 `/storage/.config`, which is made at the first launch, or one in

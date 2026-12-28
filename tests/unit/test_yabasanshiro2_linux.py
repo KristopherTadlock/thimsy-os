@@ -127,6 +127,73 @@ int main() {
 '''
 
 
+# The frontend's reader and Nano's njson, which the Button Map reads the file with, over the same texts.
+KEYMAP_MAIN = r'''
+#include <cstdio>
+#include <string>
+#include "NanoJson.h"
+#include "yaba_linux_config.h"
+// The names as readYabaSanshiro2 (NanoButtonMapReaders.cpp) takes them.
+static bool nanoReads(const std::string& text, std::string names[kYabaPadSlots]) {
+    for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
+    android::njson::Value v;
+    if (!android::njson::parse(text, &v) || !v.isObject()) return false;
+    for (int s = 0; s < kYabaPadSlots; s++)
+        for (const auto& kv : v.obj)
+            if (kv.first == yabaPadKey(s) && kv.second.isString() && yabaPadName(kv.second.str)) names[s] = kv.second.str;
+    return true;
+}
+int main() {
+    // B on BUTTON_A in every one: played when the file is taken, the default a when it is refused.
+    const struct { bool taken; const char* text; } kTexts[] = {
+        {true, "{\"BUTTON_A\": \"b\", \"BUTTON_B\": \"a\"}"},
+        {true, "\r\n{\r\n\t\"BUTTON_A\" : \"b\"\r\n}\r\n"},
+        {true, "\xEF\xBB\xBF{\"BUTTON_A\": \"b\"}"},                 // saved by a Windows editor
+        {true, "{\"BUTTON_A\": \"b\", \"N\": -1.5e+3, \"T\": true, \"F\": false, \"Z\": null, \"O\": 0}"},
+        {true, "{\"BUTTON_\\u0041\": \"\\u0062\", \"\\u00e9\\n\\/\": \"\\ud83d\\ude00\"}"},
+        {false, "{\"BUTTON_A\": \"b\",}"},                             // the last line deleted
+        {false, "{\"BUTTON_A\": \"b\",,\"BUTTON_B\": \"a\"}"},
+        {false, "{,\"BUTTON_A\": \"b\"}"},
+        {false, "{\"BUTTON_A\": \"b\" \"BUTTON_B\": \"a\"}"},           // a comma forgotten
+        {false, "{\"BUTTON_A\": \"b\", \"BUTTON_B\": a}"},             // quotes forgotten
+        {false, "{\"BUTTON_A\": \"b\", BUTTON_B: \"a\"}"},
+        {false, "{\"BUTTON_A\": \"b\", \"BUTTON_B\": }"},
+        {false, "{\"BUTTON_A\": \"b\", \"BUTTON_B\" \"a\"}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": 01}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": 1.}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": +1}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": 1e}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": truely}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": \"\\q\"}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": \"\\u00g0\"}"},
+        {false, "{\"BUTTON_A\": \"b\", \"N\": \"\\u00"},
+        {false, "{\"BUTTON_A\": \"b\"}}"},                            // text after the end
+        {false, "{\"BUTTON_A\": \"b\"} // swapped"},
+        {false, "{\"BUTTON_A\": \"b\""},                              // broken off
+        {false, "{\"BUTTON_A\": \"b"},
+        {false, " \xEF\xBB\xBF{\"BUTTON_A\": \"b\"}"},
+        {false, "[\"BUTTON_A\", \"b\"]"},
+        {false, "\xEF\xBB\xBF"},
+        {false, ""},
+    };
+    int wrong = 0;
+    for (const auto& c : kTexts) {
+        std::string played[kYabaPadSlots], shown[kYabaPadSlots];
+        const bool taken = yabaParseKeymap(c.text, played);
+        bool same = taken == c.taken && nanoReads(c.text, shown) == c.taken && played[kYabaA] == (c.taken ? "b" : "a");
+        for (int s = 0; s < kYabaPadSlots; s++) same = same && played[s] == shown[s];
+        if (!same) {
+            std::fprintf(stderr, "not the same for: %s\n", c.text);
+            wrong++;
+        }
+    }
+    std::string names[kYabaPadSlots];
+    if (!yabaParseKeymap("{}", names) || !nanoReads("{}", names) || !nanoReads(yabaDefaultKeymapText(), names)) wrong++;
+    return wrong;
+}
+'''
+
+
 # Players follow their device (patch 0012's rule on Linux; build 8).
 PLAYERS_MAIN = r'''
 #include <cassert>
@@ -183,7 +250,7 @@ int main() {
 
 
 class YabaSanshiro2Linux(util.TestCase):
-    def compile_and_run(self, source):
+    def compile_and_run(self, source, *more):
         cxx = shutil.which("c++") or shutil.which("g++")
         if not cxx:
             self.skipTest("no C++ compiler")
@@ -193,7 +260,7 @@ class YabaSanshiro2Linux(util.TestCase):
                 f.write(source)
             exe = os.path.join(td, "cfg_test")
             built = subprocess.run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                                    "-I" + FRONTEND, src, "-o", exe],
+                                    "-I" + FRONTEND, *more, src, "-o", exe],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([exe], capture_output=True, text=True)
@@ -201,6 +268,10 @@ class YabaSanshiro2Linux(util.TestCase):
 
     def test_settings_parser(self):
         self.compile_and_run(MAIN)
+
+    def test_the_button_map_reads_the_keymap_alike(self):
+        nano = os.path.join(util.ROOT, "nano")
+        self.compile_and_run(KEYMAP_MAIN, "-I" + nano, os.path.join(nano, "NanoJson.cpp"))
 
     def test_players_follow_their_device(self):
         self.compile_and_run(PLAYERS_MAIN)

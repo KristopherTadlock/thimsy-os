@@ -24,6 +24,9 @@
 #include <cmath>
 #include <cstring>
 
+#include "NanoCjkFace.h"     // the CJK file's face for a language
+#include "NanoThaiMarks.h"   // where a Thai tone mark goes over a vowel
+
 extern "C" {
 #include "nanosvg.h"
 #include "nanosvgrast.h"
@@ -71,12 +74,14 @@ struct Font {
     FT_Library lib = nullptr;
     FT_Face face = nullptr;
     std::vector<FT_Face> fallbacks;
-    explicit Font(const std::string& path, const std::vector<std::string>& more = {}) {
+    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
         if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
         for (const auto& m : more) {
             FT_Face f = nullptr;
-            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) fallbacks.push_back(f);
+            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
+                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
+                fallbacks.push_back(f);
         }
     }
     ~Font() {
@@ -114,6 +119,7 @@ Glyphs shape(Font& font, const std::string& text, float px) {
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
     bool any = false;
+    android::nanothai::Marks thai;
     for (size_t i = 0; i < text.size();) {
         // UTF-8 to a code point
         uint32_t cp = (unsigned char)text[i];
@@ -143,10 +149,16 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
         if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
         Glyphs::G g;
-        g.x = (int)(pen >> 6) + s->bitmap_left;
-        g.y = -s->bitmap_top;
         g.w = (int)s->bitmap.width;
         g.h = (int)s->bitmap.rows;
+        const android::nanothai::Move move =
+            thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, (int)lroundf(px));
+        if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
+            out.g.back().y -= thai.before();
+            out.top = std::min(out.top, out.g.back().y);
+        }
+        g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
+        g.y = -s->bitmap_top - move.up;
         g.a.resize((size_t)g.w * g.h);
         for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
         if (g.w > 0 && g.h > 0) {
@@ -235,7 +247,7 @@ Line renderStatus(const Art& art, int w, int h, const std::string& text) {
     Line out;
     Layout L;
     if (text.empty() || !layout(art, w, h, &L)) return out;
-    Font font(art.fontPath, art.fallbackFonts);
+    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
     if (!font.face) return out;
     font.weight(400.0f);
     const Glyphs t = shape(font, text, L.statusPx);

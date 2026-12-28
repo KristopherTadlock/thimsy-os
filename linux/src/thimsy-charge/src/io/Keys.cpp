@@ -62,6 +62,11 @@ bool PowerKeys::open(const std::string& root, const std::string& name, std::stri
             // Read it all the same: the screen still works; the session may also see the key.
             fprintf(stderr, "thimsy-charge: %s (%s): EVIOCGRAB failed: %s\n", path.c_str(), devName, strerror(errno));
         }
+        // Once, after the grab and before the first read(): the kernel empties this descriptor's
+        // queue of key events here, so the state is the truth and only later events follow.
+        unsigned char state[kKeyBytes];
+        memset(state, 0, sizeof state);
+        if (ioctl(fd, EVIOCGKEY(sizeof state), state) >= 0 && testBit(state, KEY_POWER)) downAtOpen_ = true;
         fds_.push_back(fd);
     }
     if (fds_.empty()) {

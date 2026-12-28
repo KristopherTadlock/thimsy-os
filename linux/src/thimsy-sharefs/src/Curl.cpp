@@ -18,10 +18,12 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <strings.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 
 namespace thimsysharefs {
 
@@ -82,6 +84,11 @@ struct Source {
     int fd = -1;
     uint64_t off = 0;
     uint64_t size = 0;
+    // A big upload's, for onProgress.
+    std::chrono::seconds quiet{0};
+    std::chrono::steady_clock::time_point movedAt;
+    curl_off_t sent = 0;
+    bool stalled = false;
 };
 
 size_t onUpload(char* buf, size_t size, size_t nitems, void* ud) {
@@ -104,6 +111,44 @@ int onSeek(void* ud, curl_off_t offset, int origin) {
     if (origin != SEEK_SET || offset < 0) return CURL_SEEKFUNC_FAIL;
     s->off = static_cast<uint64_t>(offset);
     return CURL_SEEKFUNC_OK;
+}
+
+// Called about once a second, also while nothing moves. The longer wait of a big upload is for the
+// answer alone: a server that stops in the middle of the file is gone after the usual time.
+int onProgress(void* ud, curl_off_t, curl_off_t, curl_off_t, curl_off_t sent) {
+    Source* s = static_cast<Source*>(ud);
+    const auto now = std::chrono::steady_clock::now();
+    if (sent != s->sent || s->off >= s->size) {
+        s->sent = sent;
+        s->movedAt = now;
+        return 0;
+    }
+    if (now - s->movedAt < s->quiet) return 0;
+    s->stalled = true;
+    return 1;   // curl ends the transfer (CURLE_ABORTED_BY_CALLBACK, read as a time-out)
+}
+
+// "https://nas:443", with the port also where the URL leaves it out; "" for what is no URL. *service: the
+// same without the host.
+std::string originOf(const char* url, std::string* service) {
+    std::string out;
+    CURLU* u = curl_url();
+    if (u == nullptr) return out;
+    char* scheme = nullptr;
+    char* host = nullptr;
+    char* port = nullptr;
+    if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT) == CURLUE_OK) {
+        out = std::string(scheme) + "://" + host + ":" + port;
+        *service = std::string(scheme) + ":" + port;
+    }
+    curl_free(scheme);
+    curl_free(host);
+    curl_free(port);
+    curl_url_cleanup(u);
+    return out;
 }
 
 }  // namespace
@@ -136,16 +181,27 @@ Curl::Response Curl::perform(const Request& r) {
         res.error = "curl_easy_init failed";
         return res;
     }
+    const bool ftp = o_.protocol == Protocol::Ftp;
+    // FTP needs no more: its server writes the file as it comes, and curl waits a minute for the reply.
+    const uint64_t more = ftp || r.uploadFd < 0 ? 0 : r.uploadSize / o_.quietStep;
+    if (more > 0 && !own_) {
+        // On a connection of its own, for the keepalive below: curl sets that only on a new one, and an
+        // idle share must not send probes. CURLOPT_FRESH_CONNECT is not enough: with Digest the server
+        // refuses the first try, and curl sends the file over a connection it kept from before.
+        Curl own(o_);
+        own.auth_ = auth_;
+        own.own_ = true;
+        return own.perform(r);
+    }
     curl_easy_reset(h_);
     err_[0] = '\0';
-    const bool ftp = o_.protocol == Protocol::Ftp;
     curl_easy_setopt(h_, CURLOPT_URL, r.url.c_str());
     curl_easy_setopt(h_, CURLOPT_ERRORBUFFER, err_);
     curl_easy_setopt(h_, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h_, CURLOPT_USERAGENT, "thimsy-sharefs/1");
     curl_easy_setopt(h_, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     curl_easy_setopt(h_, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(h_, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(h_, CURLOPT_LOW_SPEED_TIME, static_cast<long>(o_.quietS) + static_cast<long>(more));
     if (r.timeoutMs > 0) curl_easy_setopt(h_, CURLOPT_TIMEOUT_MS, r.timeoutMs);
     // Only the share's own protocols, redirects included.
 #if LIBCURL_VERSION_NUM >= 0x075500
@@ -204,6 +260,19 @@ Curl::Response Curl::perform(const Request& r) {
         curl_easy_setopt(h_, CURLOPT_SEEKDATA, &src);
         curl_easy_setopt(h_, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(r.uploadSize));
     }
+    if (more > 0) {
+        src.quiet = std::chrono::seconds(o_.quietS);
+        src.movedAt = std::chrono::steady_clock::now();
+        curl_easy_setopt(h_, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(h_, CURLOPT_XFERINFOFUNCTION, onProgress);
+        curl_easy_setopt(h_, CURLOPT_XFERINFODATA, &src);
+        // While the answer is awaited the kernel asks the server's whether it is still there: one that
+        // was switched off, or Wi-Fi that went, ends the wait after about a minute (10 s, then the
+        // kernel's 9 probes 5 s apart).
+        curl_easy_setopt(h_, CURLOPT_TCP_KEEPALIVE, 1L);
+        curl_easy_setopt(h_, CURLOPT_TCP_KEEPIDLE, 10L);
+        curl_easy_setopt(h_, CURLOPT_TCP_KEEPINTVL, 5L);
+    }
     if (r.noBody) curl_easy_setopt(h_, CURLOPT_NOBODY, 1L);
     if (r.attributes) curl_easy_setopt(h_, CURLOPT_FILETIME, 1L);   // MDTM, beside the SIZE it asks anyway
     if (!r.range.empty()) curl_easy_setopt(h_, CURLOPT_RANGE, r.range.c_str());
@@ -218,7 +287,20 @@ Curl::Response Curl::perform(const Request& r) {
 
     res.code = curl_easy_perform(h_);
     if (res.code == CURLE_WRITE_ERROR && sink.full) res.code = CURLE_OK;
+    if (res.code == CURLE_ABORTED_BY_CALLBACK && src.stalled) res.code = CURLE_OPERATION_TIMEDOUT;
     curl_easy_getinfo(h_, CURLINFO_RESPONSE_CODE, &res.status);
+    char* last = nullptr;
+    if (!ftp && curl_easy_getinfo(h_, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last != nullptr &&
+        r.url != last) {
+        std::string service;
+        std::string endService;
+        const std::string start = originOf(r.url.c_str(), &service);
+        const std::string end = originOf(last, &endService);
+        if (strcasecmp(end.c_str(), start.c_str()) != 0) {
+            res.movedTo = end;
+            res.onlyHostMoved = strcasecmp(endService.c_str(), service.c_str()) == 0;
+        }
+    }
     if (r.attributes && res.code == CURLE_OK) {
         curl_off_t size = -1;
         curl_off_t mtime = -1;

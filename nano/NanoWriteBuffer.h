@@ -18,6 +18,9 @@ constexpr int64_t kRemovableStart = 4 * kMiB;    // an SD card, a USB drive, any
 constexpr int kGrowUtilPct = 80;      // busy less than this with the buffer over half full: it waited for data
 constexpr int kShrinkUtilPct = 90;    // busy at least this: down to kShrinkMs of what it writes
 constexpr int64_t kShrinkMs = 500;
+// Looks in a row with writes at the device and none completed that make a stall: no growth. One such look
+// is not enough: a slow card writing large requests has one now and then, and grows as at any other.
+constexpr int kStallLooks = 2;
 
 constexpr int64_t kLookMs = 100;          // looks while something is written
 constexpr int64_t kLightLookMs = 1000;    // looks otherwise
@@ -57,7 +60,8 @@ bool parseInflight(const char* text, DiskStat& out);
 // One storage device's controller. Each look measures how busy the device is (io_ticks over the
 // time between looks), what it writes (sectors written, averaged 0.7 old and 0.3 new) and, when
 // steered, moves the cap it wants:
-//   busy under kGrowUtilPct with Dirty+Writeback over half the cap: kStep more (it waited for data);
+//   busy under kGrowUtilPct with Dirty+Writeback over half the cap: kStep more (it waited for data),
+//   unless it is in a stall (kStallLooks);
 //   else busy kShrinkUtilPct or more: down to kShrinkMs of its rate at once (never up), rounded up
 //   to kStep; always kMinCap..kMaxCap.
 class Device {
@@ -90,6 +94,7 @@ private:
     DiskStat last_;
     bool have_ = false, fromParent_ = false, parentTicks_ = false, started_ = false;
     int silent_ = 0;   // looks in a row that wrote with the io_ticks still
+    int emptyLooks_ = 0;   // looks in a row with writes at the device and none completed
     int util_ = 0, utilAvg_ = 0;
     int64_t lastMs_ = 0, rate_ = 0, wroteMs_ = 0, busyMs_ = 0, inFlightMs_ = 0;
 };

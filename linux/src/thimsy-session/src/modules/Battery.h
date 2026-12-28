@@ -14,7 +14,9 @@
 //            "Discharging"; Android's BatteryService powers off at 0 % on one too): read again 10 s
 //            later; still so, the notice, and 3 s after it the orderly power-off (the session's
 //            poweroff verb: the game closed first). A plug-in in between stops it and the 10 s start
-//            again: RK817's driver takes up to 8 s to say that the battery charges.
+//            again: RK817's driver takes up to 8 s to say that the battery charges. A level that is no
+//            longer empty when the 3 s are over stops it as well: the device may have slept in them, and
+//            RK817's driver puts a drifted level right at the wake.
 //
 // The supplies are read from /sys/class/power_supply on each power_supply uevent and every 60 s
 // (drivers that send no uevent when the level moves), and after each wake. The 60 s timer is no
@@ -43,7 +45,8 @@ struct SupplyState {
     int percent = -1;           // capacity (else charge_now / charge_full), 0-100; -1 unknown
     std::string status;         // the battery's status: "Charging", "Discharging", "Full", ...
     long long voltageUv = -1;   // voltage_now in microvolts; -1 unknown
-    bool externalPower = false; // a supply that is not a battery is online, or the battery charges
+    // A supply that is not a battery is online; where none of them says, the battery charges or is full.
+    bool externalPower = false;
     std::vector<std::string> chargers;   // the supplies that are not batteries, by name
 };
 

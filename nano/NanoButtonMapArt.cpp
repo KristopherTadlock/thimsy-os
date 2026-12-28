@@ -27,7 +27,10 @@
 #include <memory>
 
 #include "NanoBidi.h"
+#include "NanoCjkFace.h"
 #include "NanoJson.h"
+#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
+#include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
 
 extern "C" {
 #include "nanosvg.h"
@@ -147,7 +150,7 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
         s.rows.push_back(sr);
     }
     for (const auto& h : r.hotkeys) s.hotkeys.push_back({h.keys, h.action});
-    const bmap::NavConfig nc = bmap::navConfigFor(pad);
+    const bmap::NavConfig nc = bmap::navNamesFor(pad);
     if (nc.back != bmap::Phys::kCount) s.footer.push_back(pad.labelOf(nc.back) + " Close");
     if (nc.toggle != bmap::Phys::kCount && !s.drawing.empty()) s.footer.push_back(pad.labelOf(nc.toggle) + " Table");
     if (nc.edit != bmap::Phys::kCount && r.labelsEditable) s.footer.push_back(pad.labelOf(nc.edit) + " Edit labels");
@@ -261,15 +264,15 @@ namespace {
 struct Font {
     FT_Library lib = nullptr;
     std::vector<FT_Face> faces;   // the first, then fallbacks
-    Font(const std::string& path, const std::vector<std::string>& more) {
+    Font(const std::string& path, const std::vector<std::string>& more, int cjkFace) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
         open(path);   // a theme's font that does not read leaves the others
-        for (const auto& m : more) open(m);
+        for (const auto& m : more) open(m, nanocjk::faceIn(m, cjkFace));
     }
     // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
-    void open(const std::string& path) {
+    void open(const std::string& path, int face = 0) {
         FT_Face f = nullptr;
-        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
+        if (!nanocjk::openFace(face, [&](int i) { return FT_New_Face(lib, path.c_str(), i, &f) == 0; })) return;
         if (FT_IS_SCALABLE(f)) faces.push_back(f);
         else FT_Done_Face(f);
     }
@@ -300,7 +303,7 @@ uint32_t nextCp(const std::string& t, size_t* i) {
     return cp;
 }
 
-struct Glyph { int x, y, w, h; std::vector<uint8_t> a; };
+struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool moved = false; };   // moved: a Thai mark
 struct Shaped { std::vector<Glyph> g; int advance = 0; };
 
 // One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
@@ -312,6 +315,7 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
     long pen = 0;
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
+    nanothai::Marks thai;
     for (size_t i = 0; i < text.size();) {
         const uint32_t cp = nextCp(text, &i);
         FT_Face face = f.faces[0];
@@ -335,10 +339,17 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         const FT_GlyphSlot s = face->glyph;
         if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
             Glyph g;
-            g.x = (int)(pen >> 6) + s->bitmap_left;
-            g.y = -s->bitmap_top;
             g.w = (int)s->bitmap.width;
             g.h = (int)s->bitmap.rows;
+            const nanothai::Move move =
+                thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, px);
+            if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
+                out.g.back().y -= thai.before();
+                out.g.back().moved = true;
+            }
+            g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
+            g.y = -s->bitmap_top - move.up;
+            g.moved = move.up > 0 || move.dx < 0;
             g.a.resize((size_t)g.w * g.h);
             for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
             out.g.push_back(std::move(g));
@@ -351,8 +362,36 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
 
 int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 
-// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
-// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
+// The end of the character at i with what stays with it: its marks, a Thai vowel.
+size_t clusterEnd(const std::string& s, size_t i) {
+    uint32_t prev = nextCp(s, &i);
+    while (i < s.size()) {
+        size_t next = i;
+        const uint32_t cp = nextCp(s, &next);
+        if (textwrap::clusterBreak(prev, cp)) break;
+        prev = cp;
+        i = next;
+    }
+    return i;
+}
+
+// The next place after i where a line may break inside a word without spaces (Chinese, Japanese), or its end.
+size_t breakEnd(const std::string& s, size_t i) {
+    uint32_t prev = nextCp(s, &i);
+    while (i < s.size()) {
+        size_t next = i;
+        const uint32_t cp = nextCp(s, &next);
+        if (textwrap::cjkBreak(prev, cp)) break;
+        prev = cp;
+        i = next;
+    }
+    return i;
+}
+
+// Greedy word wrap, by textwrap's rules for a script without spaces; a word wider than the line is split
+// between characters. Not textwrap::wrap itself: it makes one space of the footer's five. Splitting measures
+// every start of the word, so a text past any the panel is given (a page of it) is cut, not measured for
+// minutes.
 std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
     const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
     std::vector<std::string> lines;
@@ -362,24 +401,29 @@ std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int max
     while (i < text.size()) {
         size_t sp = text.find(' ', i);
         if (sp == std::string::npos) sp = text.size();
-        std::string word = text.substr(i, sp - i);
+        const std::string word = text.substr(i, sp - i);
         i = sp + 1;
-        const std::string trial = cur.empty() ? word : cur + " " + word;
-        if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
-        if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
-        while (measure(f, word, px) > maxW && word.size() > 1) {   // split a long word
-            size_t cut = 0, j = 0;
-            while (j < word.size()) {
-                size_t k = j;
-                nextCp(word, &k);
-                if (measure(f, word.substr(0, k), px) > maxW) break;
-                cut = j = k;
+        size_t a = 0;
+        do {   // each part of the word a line may break after: all of it, but for Chinese and Japanese
+            const size_t e = word.empty() ? 0 : breakEnd(word, a);
+            std::string part = word.substr(a, e - a);
+            const std::string trial = cur.empty() ? part : cur + (a == 0 ? " " : "") + part;
+            a = e;
+            if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
+            if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
+            while (measure(f, part, px) > maxW && part.size() > 1) {   // split a long word
+                size_t cut = 0, j = 0;
+                while (j < part.size()) {
+                    const size_t k = clusterEnd(part, j);
+                    if (measure(f, part.substr(0, k), px) > maxW) break;
+                    cut = j = k;
+                }
+                if (cut == 0) cut = clusterEnd(part, 0);
+                lines.push_back(part.substr(0, cut));
+                part = part.substr(cut);
             }
-            if (cut == 0) { size_t k = 0; nextCp(word, &k); cut = k; }
-            lines.push_back(word.substr(0, cut));
-            word = word.substr(cut);
-        }
-        cur = word;
+            cur = part;
+        } while (a < word.size());
     }
     if (!cur.empty()) lines.push_back(cur);
     return lines;
@@ -1423,7 +1467,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
 
 bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
     if (w <= 0 || h <= 0) return false;
-    Font f(as.fontPath, as.fallbackFonts);
+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
     if (!f.ok()) return false;
     const int base = bodyPxFor(w, h, sc.fontScale);
     // Shrink in 8 % steps while some body text needs a second line, never below 14 px. The header
@@ -1503,12 +1547,24 @@ struct Canvas {
         if (t.align == 1) x = t.r.x + (t.r.w - s.advance) / 2;
         else if (t.align == 2) x = t.r.r() - s.advance;
         const int base = t.r.y + dy + t.baseline;
-        for (const auto& g : s.g)
+        const Rect edge = clip;
+        for (const auto& g : s.g) {
+            // A line at the body's top or left edge keeps its moved marks, which stand outside the line's box.
+            if (g.moved && t.r.y + dy >= edge.y && base + g.y < edge.y) {
+                clip.y = base + g.y;
+                clip.h = edge.b() - clip.y;
+            }
+            if (g.moved && t.r.x >= edge.x && x + g.x < edge.x) {
+                clip.x = x + g.x;
+                clip.w = edge.r() - clip.x;
+            }
             for (int r = 0; r < g.h; r++)
                 for (int k = 0; k < g.w; k++) {
                     const int a = g.a[(size_t)r * g.w + k];
                     if (a) blend(x + g.x + k, base + g.y + r, c, a / 255.0f);
                 }
+            clip = edge;
+        }
     }
 };
 
@@ -1541,7 +1597,7 @@ Rgba roleColor(const Scene& sc, const TextBox& t) {
 }  // namespace
 
 bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, std::vector<uint8_t>* rgba, bool moving) {
-    Font f(as.fontPath, as.fallbackFonts);
+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
     if (!f.ok() || L.w <= 0 || L.h <= 0) return false;
     rgba->assign((size_t)L.w * L.h * 4, 0);
     for (size_t i = 0; i < rgba->size(); i += 4) {

@@ -112,6 +112,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
+#include "NanoEqUpdate.h"       // olderImageStateClear: the EQ settings of older builds
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
@@ -165,8 +166,6 @@ NanoMenu::NanoMenu()
       mScrollPause(0),
       mLastScrolledIdx(-1),
       mMenuScrollTop(0),
-      mStickYTriggered(false),
-      mStickXTriggered(false),
       mPowerPressTime(0),
       mBrightness(128), mMaxBrightness(255),
       mShowBrightnessBar(false), mBrightnessBarTimer(0),
@@ -329,6 +328,7 @@ NanoMenu::~NanoMenu() {
     vidPreviewStop();
     // Tear down the video decoder (joins its worker, frees codec/extractor/surface/texture).
     videoHardFree(true);   // dtor: synchronous (no render loop left to reap an async teardown)
+    libraryWriterFlush();   // the Resume position it saved
 
     // GammaOS: Clean up secondary display wallpaper resources.
     for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
@@ -1159,11 +1159,56 @@ void NanoMenu::nanoRestorePerfClock() {
 }
 
 // State only an older image can have left, put right once on the first start after the update; each key
-// is cleared, so nothing here runs again. Also with Quick Resume off: main.cpp's stray-instance check
-// reads qr_prepared too.
+// is cleared, or a marker set, so nothing here runs again. Also with Quick Resume off: main.cpp's
+// stray-instance check reads qr_prepared too.
 //  - A Quick Resume prime whose core is not a libretro core's file: its player is gone, nothing resumes it.
 //  - The performance mode a DS game's own setting had parked: the raised mode would stay for good.
+//  - EQ settings that made every sound quieter and do not any more: Preamp goes down instead
+//    (NanoEqUpdate.h), and the settings Android's fast mixer took differently are written as they were
+//    heard. The old keys stay, for whoever goes back to the older image.
 void NanoMenu::olderImageStateClear() {
+    static constexpr const char* kEqBands = "persist.gammaos.nano.eq_bands";
+    if (!android::base::GetBoolProperty(kEqBands, false)) {
+        const auto number = [](const std::string& key, double unset) {
+            const std::string v = android::base::GetProperty(key, "");
+            return v.empty() ? unset : strtod(v.c_str(), nullptr);
+        };
+        const auto filter = [&number](const std::string& key) {
+            nanoeq::OldFilter f;
+            f.b0 = number(key + ".b0", f.b0);
+            f.b1 = number(key + ".b1", f.b1);
+            f.b2 = number(key + ".b2", f.b2);
+            f.a1 = number(key + ".a1", f.a1);
+            f.a2 = number(key + ".a2", f.a2);
+            return f;
+        };
+        const bool fastMixer = nanoseam::deviceinfo::olderEqInFastMixer();
+        nanoeq::OldEq old;
+        old.limitersHeldAll = !fastMixer;
+        old.preampDb = number("persist.sys.gammaeq.preamp_db", old.preampDb);
+        old.peq = android::base::GetBoolProperty("persist.sys.spk.peq", false);
+        old.peq2 = android::base::GetBoolProperty("persist.sys.spk.peq2", false);
+        old.pregain = number("persist.sys.spk.peq.pregain", old.pregain);
+        old.filter = filter("persist.sys.spk.peq");
+        old.filter2 = filter("persist.sys.spk.peq2");
+        old.bass = android::base::GetBoolProperty("persist.sys.spk.lbp", false);
+        old.mid = android::base::GetBoolProperty("persist.sys.spk.mp", false);
+        old.bassThr = number("persist.sys.spk.lbp.thr", old.bassThr);
+        old.midThr = number("persist.sys.spk.mp.thr", old.midThr);
+        int preampDb = 0;
+        if (nanoeq::preampAfterUpdate(old, &preampDb)) {
+            ALOGI("NanoMenu: the EQ's Preamp is %d dB now, as quiet as its older settings made it", preampDb);
+            property_set("persist.sys.gammaeq.preamp_db", std::to_string(preampDb).c_str());
+        }
+        if (fastMixer) {
+            const auto get = [](const char* key) { return android::base::GetProperty(key, ""); };
+            for (const auto& setting : nanoeq::fastMixerSettings(get)) {
+                ALOGI("NanoMenu: %s is %s now, as the older EQ played it", setting.first, setting.second);
+                property_set(setting.first, setting.second);
+            }
+        }
+        property_set(kEqBands, "1");
+    }
     const std::string core = android::base::GetProperty("persist.gammaos.nano.qr_core", "");
     if (!core.empty() && !nanolaunch::resumableCore(core)) {
         ALOGW("Quick Resume: nothing resumes a prime for '%s', cleared", core.c_str());
@@ -1260,6 +1305,60 @@ int parkedWakeFd(const prop_info* showPi, bool global) {
     return sFd;
 }
 }  // namespace
+
+// Quick Resume's preview: the kernel dropped a device's events, or a device was opened or closed (gammapad
+// taking a pad over closes its own node). A release among what was lost would leave its button held in the
+// game, or a short Back press counting as a hold, so every port's controls and Back are set from what the
+// devices say now. Called once the queues were read: EVIOCGKEY throws away the key events still in them.
+void NanoMenu::quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, int64_t* backPressStartMs) {
+    runner.releaseInput();
+    const bool anySlot = anySlotFd();
+    bool backDown = false;
+    for (int fd : mInputFds) {
+        const int player = fdPlayer(fd);
+        const int port = nanoslots::runnerPort(player, anySlot);
+        const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
+        if (port < 0 && !backOk) continue;
+        unsigned char keys[KEY_MAX / 8 + 1] = {};
+        if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0) continue;   // gone
+        runner.setCurrentPort(port);
+        for (int code = 0; code <= KEY_MAX; code++) {
+            if (!(keys[code / 8] & (1 << (code % 8)))) continue;
+            struct input_event ev = {};
+            ev.type = EV_KEY;
+            ev.code = (uint16_t)code;
+            ev.value = 2;               // as a repeat: a face button keeps what its press was read as, and one
+            nanoabxy::unswap(fd, ev);   // whose press was lost is read now, so its release is the same button
+            if (backOk && (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) && fdHotkeys(fd)) {
+                backDown = true;
+                continue;
+            }
+            const int id = port < 0 ? -1 : nanoslots::retroPadButton(nanoabxy::gameCode(fd, ev.code));
+            if (id >= 0) runner.setButton(0, (unsigned)id, true);
+        }
+        if (port < 0) continue;
+        const auto absNow = [fd](int code, int* value) {
+            struct input_absinfo info = {};
+            if (ioctl(fd, EVIOCGABS(code), &info) < 0) return false;
+            *value = info.value;
+            return true;
+        };
+        nanotrig::resync(fd);
+        const nanotrig::Gate& gate = nanotrig::gateOf(fd);
+        for (int side = 0; side < 2; side++) {
+            const int axis = gate.config().side[side].axis;
+            int value = 0, trigSide = -1;
+            int16_t pull = 0;
+            if (axis < 0 || !absNow(axis, &value) || !gate.analog(axis, value, &trigSide, &pull)) continue;
+            const unsigned trigId = trigSide ? RETRO_DEVICE_ID_JOYPAD_R2 : RETRO_DEVICE_ID_JOYPAD_L2;
+            if (pull > 0) runner.setAnalogButton(0, trigId, pull);
+            if (gate.makesKey(trigSide) && gate.down(trigSide)) runner.setButton(0, trigId, true);
+        }
+        nanoslots::padAxesNow(stickRangesOf(fd), absNow, runner);
+    }
+    runner.setCurrentPort(-1);
+    nanoslots::backNow(backDown, elapsedRealtime(), backWasDown, backPressStartMs);
+}
 
 bool NanoMenu::threadLoop() {
     ALOGD("NanoMenu: entering main loop");
@@ -1955,6 +2054,7 @@ bool NanoMenu::threadLoop() {
                             float loadScale = 2.5f * textScale;
                             int hotplugCounter = 0;
                             bool handoffPaused = false;
+                            uint32_t inputGen = mInputGen;   // quickResumeReadInput when it moves
 
                             while (!exitPending() && !qrCancelled) {
                                 // Check for new/swapped input devices every
@@ -1982,9 +2082,27 @@ bool NanoMenu::threadLoop() {
                                     const int port = nanoslots::runnerPort(player, anySlot);
                                     const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
                                     runner.setCurrentPort(port);
+                                    bool lost = mInputResync.count(fd) != 0;
                                     // A pad with only trigger axes (gammapad's virtual pad) gets its
                                     // L2/R2 presses from them (NanoTriggerKeys.h).
                                     while (nanotrig::readEvent(fd, &ev)) {
+                                        // The kernel dropped this device's queue: skipped through the next
+                                        // SYN_REPORT, as pollInput does, then the devices are read below.
+                                        if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+                                            inputEventsLost(fd);
+                                            mInputResync.insert(fd);
+                                            lost = true;
+                                            continue;
+                                        }
+                                        if (lost) {
+                                            nanoabxy::observeTag(fd, ev);
+                                            if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                                                mInputResync.erase(fd);
+                                                mInputGen++;
+                                                lost = false;
+                                            }
+                                            continue;
+                                        }
                                         nanoabxy::unswap(fd, ev);
                                         ssReleaseTaken(ev);
                                         if (port < 0 &&
@@ -1998,7 +2116,8 @@ bool NanoMenu::threadLoop() {
                                             // overlay + handoff pause.
                                             // Long-press (3s) exits to XMB.
                                             if (backOk &&
-                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
+                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) &&
+                                                fdHotkeys(fd)) {
                                                 if (pressed && !backWasDown) {
                                                     backPressStartMs =
                                                             elapsedRealtime();
@@ -2021,24 +2140,8 @@ bool NanoMenu::threadLoop() {
                                                 continue;
                                             }
                                             // By position through ABXY Swap, as RetroArch gets them.
-                                            switch (nanoabxy::gameCode(fd, ev.code)) {
-                                            case BTN_A:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_A, pressed); break;
-                                            case BTN_B:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_B, pressed); break;
-                                            case BTN_X:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_X, pressed); break;
-                                            case BTN_Y:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_Y, pressed); break;
-                                            case BTN_TL:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L, pressed); break;
-                                            case BTN_TR:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R, pressed); break;
-                                            case BTN_TL2:    runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L2, pressed); break;
-                                            case BTN_TR2:    runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R2, pressed); break;
-                                            case BTN_START:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_START, pressed); break;
-                                            case BTN_SELECT: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_SELECT, pressed); break;
-                                            case BTN_THUMBL: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L3, pressed); break;
-                                            case BTN_THUMBR: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R3, pressed); break;
-                                            case KEY_UP:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, pressed); break;
-                                            case KEY_DOWN:   runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, pressed); break;
-                                            case KEY_LEFT:   runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_LEFT, pressed); break;
-                                            case KEY_RIGHT:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, pressed); break;
-                                            }
+                                            const int id = nanoslots::retroPadButton(nanoabxy::gameCode(fd, ev.code));
+                                            if (id >= 0) runner.setButton(0, (unsigned)id, pressed);
                                         } else if (ev.type == EV_ABS) {
                                             int trigSide = -1;
                                             int16_t trigPull = 0;
@@ -2059,10 +2162,14 @@ bool NanoMenu::threadLoop() {
                                             } else if (ev.code == ABS_HAT0Y) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, ev.value > 0);
-                                            } else if (nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)) {
+                                            } else {
                                                 // From the axis's own range, the right stick on ABS_Z/ABS_RZ
                                                 // where the pad's is bipolar (NR-5, nanoslots::stickEvent).
-                                                runner.setAnalog(0, stick.index, stick.id, stick.value);
+                                                nanoslots::StickRanges& ranges = stickRangesOf(fd);
+                                                if (nanoslots::stickEvent(ranges, ev.code, ev.value, &stick)) {
+                                                    ranges.sent |= (uint8_t)(1u << ev.code);
+                                                    runner.setAnalog(0, stick.index, stick.id, stick.value);
+                                                }
                                             }
                                         }
                                     }
@@ -2070,6 +2177,10 @@ bool NanoMenu::threadLoop() {
                                 }
                                 runner.setCurrentPort(-1);   // onInputState reads ports directly
                                 qrSlotsRescan();   // slot fds that came or went (section 15.2)
+                                if (inputGen != mInputGen) {   // events lost, or a device opened or closed
+                                    inputGen = mInputGen;
+                                    quickResumeReadInput(runner, &backWasDown, &backPressStartMs);
+                                }
                                 touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
 
                                 // Long-press BACK (3s) exits to XMB -- but only before the
@@ -2399,7 +2510,8 @@ bool NanoMenu::threadLoop() {
                                            (ssize_t)sizeof(iev)) {
                                         nanotrig::observe(fd, iev);
                                         if (iev.type != EV_KEY || iev.value == 2 ||
-                                            (iev.code != KEY_BACK && !devkeys::current().isBack(iev.code)))
+                                            (iev.code != KEY_BACK && !devkeys::current().isBack(iev.code)) ||
+                                            !fdHotkeys(fd))   // another player's neither holds nor ends it
                                             continue;
                                         backPressStartMs = iev.value ? elapsedRealtime() : 0;
                                     }
@@ -2408,8 +2520,11 @@ bool NanoMenu::threadLoop() {
                                 touchResync(-1, true);
                                 if (backPressStartMs > 0
                                         && elapsedRealtime() - backPressStartMs >= kBackHoldMs) {
-                                    qrCancelled = true;
-                                    break;
+                                    if (backPhysicallyDown()) {
+                                        qrCancelled = true;
+                                        break;
+                                    }
+                                    backPressStartMs = 0;   // let go, and its release was lost
                                 }
                                 drmFrameBegin();
                                 // Dark-blue loading backdrop (matches the exit
@@ -2597,6 +2712,10 @@ bool NanoMenu::threadLoop() {
                 // A playlist's file written after the menu was closed: recorded now, as this process ends
                 // without a last save (SIGTERM), and the next Nano would make the change a second time.
                 if (!musicWriterIdle()) musicWriterTick();
+                // Minimised music plays on over the app: the headphone's or car's buttons too. Here, before
+                // the Control Center's branches, which end the pass. Not with a video open: its buttons
+                // work on the player on the screen.
+                if (mpLoaded() && !mVidActive) mediaKeysTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -3260,6 +3379,9 @@ bool NanoMenu::threadLoop() {
                 // full-screen on the home, but never let a codec/worker/surface linger behind
                 // a foreground app). Idempotent.
                 videoHardFree();
+                // Music goes on behind the app: the remote's buttons too. A raised overlay reads them
+                // itself, for its own player.
+                if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
@@ -3519,29 +3641,13 @@ bool NanoMenu::threadLoop() {
             // Keep background music alive across screen-off, including a real
             // suspend on battery: the framework drives standby for the overlay, but
             // nothing holds the SoC up for the in-process decode/AAudio threads, so
-            // on battery they freeze when the device suspends. While audio is active
-            // hold the nano_music kernel wakelock (overlay has CAP_BLOCK_SUSPEND) and
-            // run the audio-only auto-advance so the album keeps flowing; release the
-            // lock the moment the screen returns or the queue ends, or the device
-            // would never sleep. "active" excludes the queue-end paused state but
-            // includes the brief async track-change gap (mMpAdvancing, not paused).
-            bool audioActive = mMusicPlayer.isPlaying() ||
-                               (mMpAdvancing && !mMusicPlayer.isPaused());
-            static bool sOvlAudioWake = false;
-            if (screenOff && audioActive) {
-                if (!sOvlAudioWake) {
-                    int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
-                    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                    sOvlAudioWake = true;
-                }
+            // on battery they freeze when the device suspends. musicKeepsAwake holds the
+            // device up meanwhile (NanoMenuMedia.cpp), and the audio-only auto-advance
+            // keeps the album flowing.
+            if (musicKeepsAwake(screenOff)) {
                 mpAutoAdvance();
-                usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
+                usleep(250000);   // the remote's buttons (pollInput above), and the next track
                 continue;
-            }
-            if (sOvlAudioWake) {   // screen back on, or audio stopped / queue ended -> release
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                sOvlAudioWake = false;
             }
             if (screenOff) {
                 esdeBgVideoStop();   // no theme or game video (or its sound) behind a dark panel
@@ -3558,9 +3664,9 @@ bool NanoMenu::threadLoop() {
         // rendering the carousel at full rate AND looping the DSi menu_ambiance BGM behind
         // a dark screen (user report: NDS music keeps playing while the screen is off),
         // pegging a core (~25% during sleep = battery drain). Mirror the overlay: stop the
-        // ambiance, drop to powersave, hold the music wakelock only while a track is
-        // actually playing, run the audio-only auto-advance, and idle-poll instead of
-        // rendering. pollInput() already ran above this point, so input stays live while
+        // ambiance, drop to powersave, hold the music wakelock while a track plays and for a
+        // while after a remote's button (musicKeepsAwake), run the audio-only auto-advance,
+        // and idle-poll instead of rendering. pollInput() already ran above this point, so input stays live while
         // parked; the framework owns wake and flips sys.screen.state back on. Only a
         // DRM-direct home that GRABS input drives its own sleep via enterDrmSleep (which
         // blocks the render thread itself), so this is gated off there.
@@ -3582,23 +3688,10 @@ bool NanoMenu::threadLoop() {
             // so suspend-to-RAM is not blocked; restored when the panel returns.
             static bool sSfBtLpm = false;
             nanoBtLpmSuspendGate(screenOff, sSfBtLpm);
-            bool audioActive = mMusicPlayer.isPlaying() ||
-                               (mMpAdvancing && !mMusicPlayer.isPaused());
-            static bool sSfAudioWake = false;
-            if (screenOff && audioActive) {
-                if (!sSfAudioWake) {
-                    int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
-                    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                    sSfAudioWake = true;
-                }
+            if (musicKeepsAwake(screenOff)) {
                 mpAutoAdvance();
-                usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
+                usleep(250000);   // the remote's buttons (pollInput above), and the next track
                 continue;
-            }
-            if (sSfAudioWake) {    // screen back on, or audio stopped / queue ended -> release
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                sSfAudioWake = false;
             }
             if (screenOff) {
                 // The screen stays on during a system update: wake it again (see otaScreenOffTick).
@@ -4459,6 +4552,7 @@ bool NanoMenu::threadLoop() {
                     && !mVidActive && !mMpActive && !mPvActive
                     && !mPs3DlgActive && !mOskActive && !mPs3WizActive
                     && !mPs3TzActive && !mSetupWizardActive
+                    && !mPs3OptActive && !mVidPlChooserActive   // both name what a player chose in these lists
                     && animSettledOrNonXmbTheme) {
                     // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                     // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
@@ -4474,7 +4568,7 @@ bool NanoMenu::threadLoop() {
                     // dropped: they are indexed against the pre-reload systems
                     // vector.
                     if (!mBgScanThreadRunning && !esdeGamelistBusy()
-                        && !mPs3OptActive && !mGSearchActive   // both hold places in the list
+                        && !mGSearchActive   // it holds places in the list
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                         gsReloadSystems();
@@ -4490,45 +4584,52 @@ bool NanoMenu::threadLoop() {
                     }
                     // Wi-Fi came or went (a USB stick, or the session now sure that there is none).
                     if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
-                    // Music library: swap in finished scan results, and reload
-                    // nano_music.json if the OTHER nano process edited it. Both set
-                    // mMusicCatsStale so the Music column rebuilds below.
+                    // Music library: reload nano_music.json if the OTHER nano process edited it
+                    // (musicWriterIdle: not our own write), and swap in finished scan results. Both
+                    // set mMusicCatsStale so the Music column rebuilds below. The reload is first: a
+                    // scan's result is merged into the library and saved, which must be the newest.
+                    // A scan begun from the older one is made once more.
+                    musicWriterTick();   // the home that draws no frame tells the outcomes here
+                    videoPosterTick(false);
+                    if (mMusicLoaded && musicWriterIdle() && mMusicFile->changed()) {
+                        if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
+                        loadMusicConfig();
+                        mMusicCatsStale = true;
+                    }
                     musicDrainScanResults();
                     // Boxart folder on the SD card: load it once the card mounts (boot or hotplug),
                     // hide the art while it is pulled, and follow a folder change made by the other
                     // nano process. Lives here, not in render(): the idle home draws no frames.
                     scraperStorageTick();
+                    mediaStorageTick();   // the songs, photos and videos of a card that has come
                     // Mouse mode must not survive an app's exit or crash into the home.
                     mouseModeHomeGuard();
                     // A scan deferred because external storage was not mounted yet
                     // retries here once the volume becomes reachable (not while a computer
-                    // writes to it over MTP: it waits for the copy, as the ROM rescan does).
-                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
+                    // writes to it over MTP: it waits for the copy, as the ROM rescan does; nor
+                    // during the File Explorer's own copy, move, delete or extract).
+                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow() && !mFeOp)
                         musicScanAsync();
-                    if (mMusicLoaded && !mMusicScanRunning && musicWriterIdle()   // not our own write
-                        && musicConfigStamp() != mMusicCfgStamp) {
-                        loadMusicConfig();
-                        mMusicCatsStale = true;
-                    }
-                    // Photo library: same drain / pending-retry / external-reload as music.
-                    photoDrainScanResults();
-                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
-                        photoScanAsync();
-                    if (mPhotoLoaded && !mPhotoScanRunning
-                        && photoConfigStamp() != mPhotoCfgStamp) {
+                    // Photo library: same external-reload / drain / pending-retry as music.
+                    if (mPhotoLoaded && libraryWriterIdle() && mPhotoFile->changed()) {
+                        if (mPhotoScanRunning || mPhotoScanReady) mPhotoScanPending = true;
                         loadPhotoConfig();
                         mPhotoCatsStale = true;
                     }
-                    // Video library: same drain / pending-retry / external-reload as music.
-                    videoDrainScanResults();
-                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
-                        videoScanAsync();
-                    if (mVideoLoaded && !mVideoScanRunning
-                        && videoConfigStamp() != mVideoCfgStamp) {
+                    photoDrainScanResults();
+                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow() && !mFeOp)
+                        photoScanAsync();
+                    // Video library: the same. Not while a video plays or fades out: the player's queue
+                    // holds places in mVideos.
+                    if (mVideoLoaded && !mVideoTest && libraryWriterIdle() && mVideoFile->changed()) {
+                        if (mVideoScanRunning || mVideoScanReady) mVideoScanPending = true;
                         loadVideoConfig();
                         videoSortApply();
                         mVideoCatsStale = true;
                     }
+                    videoDrainScanResults();
+                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow() && !mFeOp)
+                        videoScanAsync();
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
                         if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();
                         rebuildPs3CatsPreserveSel();
@@ -4699,11 +4800,13 @@ bool NanoMenu::threadLoop() {
     }
 
     fireHeldLaunchTrigger();   // review X1: an app start still waiting for gammapad's answer goes before the process does
+    firePanelStart();          // and an app for the second screen that is still being made ready
 
     // The gamelist edits handed over above, written before the process goes. A card a computer is copying
     // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the
     // plays it carried stay claimed for the next Nano to count) rather than keep the exiting home around.
     if (mExitRequested) esdeGamelistDrain(10000);
+    libraryWriterFlush();   // the media libraries too: the game's menu reads them
 
     // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
     // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing

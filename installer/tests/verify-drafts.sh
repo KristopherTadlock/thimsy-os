@@ -5,7 +5,8 @@
 # package alone, and check the result is byte-identical to the published PAC.
 #
 #   verify-drafts.sh WORKDIR SOURCE_PAC TAG...
-# WORKDIR/ws/cache may already hold the GammaOS download (reused).
+# WORKDIR/ws/cache may already hold the GammaOS download (reused). WORKDIR/ws/jobs
+# must not be there: this script deletes the jobs it makes, and only those.
 # WORKDIR/results.tsv gets one line per release (rewritten each run); exits
 # non-zero when any release FAILs or none PASSes.
 set -uo pipefail
@@ -14,6 +15,10 @@ ENGINE="${ENGINE:-$HERE/../engine/target/release/thimsy-installer}"
 SEVENZ="${SEVENZ:-7zz}"
 REPO="${REPO:-KristopherTadlock/thimsy-os}"
 WORK="$1"; SRC="$2"; shift 2
+if [ -e "$WORK/ws/jobs" ]; then
+  echo "$WORK/ws/jobs is already there and may hold a device's backups. Give another WORKDIR, or delete it yourself if a stopped run of this script left it." >&2
+  exit 2
+fi
 mkdir -p "$WORK"; RESULTS="$WORK/results.tsv"
 : > "$RESULTS"   # this run's results only
 for TAG in "$@"; do
@@ -71,7 +76,7 @@ for a in p["artifacts"]: print(a["file"])' "$D/pack/pack.json")
   fi
   WS="$WORK/ws"; rm -rf "$WS/jobs"
   if ! "$ENGINE" --json build --device anbernic-rg-cube --profile heavy --workspace "$WS" --import "$D/package.tar" > "$D/build.jsonl" 2>"$D/build.err"; then
-    echo -e "$TAG\tFAIL\tbuild: $(grep '"type":"error"' "$D/build.jsonl" | tail -1)" | tee -a "$RESULTS"; rm -rf "$D"; continue
+    echo -e "$TAG\tFAIL\tbuild: $(grep '"type":"error"' "$D/build.jsonl" | tail -1)" | tee -a "$RESULTS"; rm -rf "$D" "$WS/jobs"; continue
   fi
   OUT=$(ls "$WS"/jobs/*/out/*.pac)
   OUT_SHA=$(sha256sum "$OUT" | cut -d' ' -f1)

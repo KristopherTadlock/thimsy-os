@@ -1,0 +1,37 @@
+# Dual Screen, the game on the monitor and the handheld's panel the second screen
+# (sys.thimsy.host.second_screen): the Quick Menu and Applications are touch-only on the panel, the game
+# keeps running and the controller (no drop_input), so the menu feed is closed and qs_summon is the only
+# word of a chord (Linux: padd keeps the function button from Nano). The overlay's own chord closes it,
+# the other one's opens nothing. The overlay layer's events are the monitor's, which stays the game's.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.second_screen": "panel"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "within_ms": 10000}
+{"wait_ms": 500, "note": "the parked overlay sees the second screen"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect_prop": {"key": "sys.gammaos.nano.touch_only", "equals": "1"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.drop_input", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}, "note": "function + Start: nothing opens over the Quick Menu"}
+{"expect_prop": {"key": "sys.gammaos.nano.qs_summon", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.touch_only", "equals": "1"}, "within_ms": 10000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button again: the Quick Menu closes"}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.touch_only", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.qs_summon", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}, "note": "function + Start over the game: Applications"}
+{"expect_prop": {"key": "sys.gammaos.nano.touch_only", "equals": "1"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button: nothing"}
+{"expect_prop": {"key": "sys.gammaos.nano.qs_summon", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 10000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}, "note": "function + Start again: Applications closes"}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.touch_only", "equals": "0"}, "within_ms": 10000}
+{"expect_no_event": {"ev": "pause", "op": "pause"}, "note": "the game was never paused"}
+{"expect_no_event": {"ev": "input", "op": "silence", "on": true}, "note": "and kept its controller"}
+{"expect": {"exited": false}}
+{"quit": true}

@@ -146,6 +146,9 @@ struct NavConfig {
     float release = 0.35f;         // ...and stops below this
 };
 NavConfig navConfigFor(const PadModel& pad);
+// The same for the panel's hints ("B Close"): the buttons to name. They differ only where the pad's codes are
+// not the ones Nano reads (PadModel::readByPrint); the keys themselves go by navConfigFor.
+NavConfig navNamesFor(const PadModel& pad);
 
 class NavInput {
 public:

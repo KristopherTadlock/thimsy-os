@@ -1,5 +1,6 @@
 # The on-screen keyboard's text rules (NanoOskText.h) and its Japanese, Chinese and Korean input
-# (NanoOskInput.h), headers.
+# (NanoOskInput.h), and what a physical keyboard types into it (NanoKeyboardText.h), headers.
 [test-unit]
+test/unit/NanoKeyboardText_test.cpp
 test/unit/NanoOskInput_test.cpp
 test/unit/NanoOskText_test.cpp

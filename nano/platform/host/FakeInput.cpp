@@ -75,6 +75,9 @@ class FakeInput : public nanoplat::InputPolicy {
 
     // The host draws no panel of its own: no mounting, as the firmware.
     nanotouch::DigitizerMount digitizerMount() override { return nanotouch::DigitizerMount(); }
+
+    // A touchscreen, unless the scenario says the device has none (the RG ARC-S).
+    bool hasTouchscreen() override { return property_get_bool("sys.thimsy.host.touchscreen", true); }
 };
 
 }  // namespace
