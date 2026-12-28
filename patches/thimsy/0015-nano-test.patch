@@ -3496,10 +3496,10 @@ index 00000000000..60b7ccce594
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
 new file mode 100644
-index 00000000000..522e9a07125
+index 00000000000..28ddf9d52ac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,737 @@
 +// hakuX's games folders kept to Game Settings (NanoHakuxSetup): which folders the Xbox system's scan
 +// candidates make, what hakuX's settings become, and the whole sync on a scratch root.
 +
@@ -3607,8 +3607,10 @@ index 00000000000..522e9a07125
 +    ASSERT_TRUE(folderOf(p, &f)) << p;
 +    EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/Xbox"}), f) << p;
 +  }
++  ASSERT_TRUE(folderOf("/storage/0123456789ABCDEF/ROMs/xbox", &f));   // an NTFS drive
++  EXPECT_EQ((Folder{"0123456789ABCDEF", "ROMs/xbox"}), f);
 +  for (const char* p : {"/storage/1A2B-3C4D", "/data/media/0", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
-+                        "/storage/0123456789ABCDEF/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
++                        "/storage/0123456789ABCDE/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
 +                        "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
 +                        "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
 +                        "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
@@ -3995,17 +3997,25 @@ index 00000000000..522e9a07125
 +  EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
 +}
 +
-+// Android gives no folder of an NTFS drive (its name is sixteen hex digits): one more refusal at every try,
-+// and with it no folder at all, internal storage's included.
-+TEST_F(HakuxSync, AnNtfsDriveDoesNotHoldBackTheOthers) {
++// An NTFS drive's name is sixteen hex digits: hakuX gets its folder as it gets a card's.
++TEST_F(HakuxSync, AnNtfsDrivesFolderIsGiven) {
++  const std::string ntfs = std::string(kTree) + "0123456789ABCDEF%3AROMs%2Fxbox";
 +  Settings s = defaults(false);
 +  s.candidates.push_back("/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
 +  mkdirs(root + "/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
 +  env.mounted = [](const std::string&) { return true; };
-+  env.grant = [this](const Folder& f) {
-+    granted.push_back(folderUri(f));
-+    return f.volume != "0123456789ABCDEF";
-+  };
++  EXPECT_EQ(Outcome::kDone, sync(env, s));
++  EXPECT_EQ((std::vector<std::string>{kInternal, ntfs}), granted);
++  EXPECT_EQ((std::vector<std::string>{kInternal, ntfs}), prefsLines(get(prefs()), "gamesFolders"));
++}
++
++// A volume name in a form Android does not take is refused at every try, and one refusal takes every folder
++// back, internal storage's included: such a drive's is not asked for.
++TEST_F(HakuxSync, ADriveNeverGivenDoesNotHoldBackTheOthers) {
++  Settings s = defaults(false);
++  s.candidates.push_back("/mnt/media_rw/0123456789ABCDE/ROMs/xbox");
++  mkdirs(root + "/mnt/media_rw/0123456789ABCDE/ROMs/xbox");
++  env.mounted = [](const std::string&) { return true; };
 +  EXPECT_EQ(Outcome::kDone, sync(env, s));
 +  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
 +  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
@@ -17826,10 +17836,10 @@ index 00000000000..b0b63ed97d1
 +}  // namespace
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp
 new file mode 100644
-index 00000000000..9b92dda796f
+index 00000000000..c35110ed55e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,314 @@
 +// Player LEDs and lightbars (NanoPadLights.h) on the shared cases (test/fixtures/padlights/cases.json:
 +// each driver's LED names and the writes that show a player number; where a pad's LEDs are looked
 +// for), and the sysfs side on a fake /sys tree. Plain C++ and NanoJson: also built and run on the host.
@@ -18030,6 +18040,106 @@ index 00000000000..9b92dda796f
 +    EXPECT_EQ(failed, 1);
 +    EXPECT_EQ(err, hid2 + "/leds/0005:057E:2009.0003:green:player-3/brightness");
 +    EXPECT_EQ(readText(hid2 + "/leds/0005:057E:2009.0003:green:player-1/brightness"), "1");
++}
++
++TEST(PadLights, WhichRingIsThePads) {
++    using padlights::pickRing;
++    EXPECT_EQ(pickRing({}, "", {}), "");
++    EXPECT_EQ(pickRing({"xpad3"}, "", {}), "xpad3");
++    EXPECT_EQ(pickRing({"xpad0", "xpad1"}, "", {"xpad0"}), "xpad1");
++    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "", {"xpad2", "xpad0"}), "xpad1");
++    // Not certain: two rings nobody has.
++    EXPECT_EQ(pickRing({"xpad0", "xpad1"}, "", {}), "");
++    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "", {"xpad0"}), "");
++    // The only ring is another pad's.
++    EXPECT_EQ(pickRing({"xpad0"}, "", {"xpad0"}), "");
++    // Its own, whoever else has come; and never another once its own is gone (the pad is going).
++    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "xpad1", {}), "xpad1");
++    EXPECT_EQ(pickRing({"xpad0"}, "xpad1", {}), "");
++}
++
++namespace {
++
++// An Xbox 360 wireless receiver on a fake sysfs: every pad's ring on its one USB device, each pad's input
++// device on an interface of its own. A pad's ring is there before its input device, as xpad makes them.
++struct Receiver {
++    explicit Receiver(const std::string& root) : usb(root + "/devices/platform/fc800000.usb/usb1/1-1") {}
++    std::string usb;
++
++    std::string padOn(int interface, const std::string& ring) {
++        makeLed(usb + "/leds", ring);
++        const std::string n = std::to_string(interface);
++        const std::string event = usb + "/1-1:1." + n + "/input/input" + n + "/event" + n;
++        EXPECT_TRUE(makeDirs(event));
++        return event;
++    }
++    void padOff(const std::string& ring) {
++        EXPECT_EQ(remove((usb + "/leds/" + ring + "/brightness").c_str()), 0);
++        EXPECT_EQ(remove((usb + "/leds/" + ring).c_str()), 0);
++    }
++    std::string shows(const std::string& ring) const { return readText(usb + "/leds/" + ring + "/brightness"); }
++};
++
++}  // namespace
++
++// Two pads switched on one after the other are players 2 and 3 (Merge Controllers off, or another pad is
++// player 1): each shows its own number, not both 2.
++TEST(PadLights, ReceiverPadsShowTheirOwnNumbers) {
++    nanotest::TempDir t("padlights");
++    ASSERT_FALSE(t.path().empty());
++    Receiver r(t.path());
++    int failed = -1;
++    std::string err, ringA, ringB;
++    const std::string a = r.padOn(0, "xpad0");
++    EXPECT_EQ(fmt(padlights::showPlayer(a, 2, &failed, &err, &ringA, {})), "xpad0/brightness=7; ");
++    EXPECT_EQ(ringA, "xpad0");
++    const std::string b = r.padOn(2, "xpad1");
++    EXPECT_EQ(fmt(padlights::showPlayer(b, 3, &failed, &err, &ringB, {ringA})), "xpad1/brightness=8; ");
++    EXPECT_EQ(ringB, "xpad1");
++    EXPECT_EQ(r.shows("xpad0"), "7");
++    EXPECT_EQ(r.shows("xpad1"), "8");
++    // The first pad's number changes while both are on: its own ring, and only that.
++    EXPECT_EQ(fmt(padlights::showPlayer(a, 4, &failed, &err, &ringA, {ringB})), "xpad0/brightness=9; ");
++    EXPECT_EQ(r.shows("xpad1"), "8");
++    EXPECT_EQ(failed, 0) << err;
++}
++
++// Both were on before anybody looked: which ring is whose is not certain, and nothing is written.
++TEST(PadLights, ReceiverPadsFoundTogetherAreLeftAsTheyAre) {
++    nanotest::TempDir t("padlights");
++    ASSERT_FALSE(t.path().empty());
++    Receiver r(t.path());
++    const std::string a = r.padOn(0, "xpad0"), b = r.padOn(2, "xpad1");
++    int failed = -1;
++    std::string err, ringA, ringB;
++    EXPECT_TRUE(padlights::showPlayer(a, 2, &failed, &err, &ringA, {}).empty());
++    EXPECT_TRUE(padlights::showPlayer(b, 3, &failed, &err, &ringB, {}).empty());
++    EXPECT_EQ(failed, 0);
++    EXPECT_EQ(ringA, "");
++    EXPECT_EQ(ringB, "");
++    EXPECT_EQ(r.shows("xpad0"), "0\n");
++    EXPECT_EQ(r.shows("xpad1"), "0\n");
++}
++
++// The first pad goes and another takes its place: the driver gives the lowest free name again.
++TEST(PadLights, ReceiverRingOfAPadThatWentIsFree) {
++    nanotest::TempDir t("padlights");
++    ASSERT_FALSE(t.path().empty());
++    Receiver r(t.path());
++    int failed = -1;
++    std::string err, ringA, ringB, ringC;
++    const std::string a = r.padOn(0, "xpad0");
++    padlights::showPlayer(a, 2, &failed, &err, &ringA, {});
++    const std::string b = r.padOn(2, "xpad1");
++    padlights::showPlayer(b, 3, &failed, &err, &ringB, {ringA});
++    r.padOff("xpad0");
++    // A late write for the pad that went touches no other pad's ring.
++    EXPECT_TRUE(padlights::showPlayer(a, 4, &failed, &err, &ringA, {}).empty());
++    EXPECT_EQ(r.shows("xpad1"), "8");
++    const std::string c = r.padOn(4, "xpad0");
++    EXPECT_EQ(fmt(padlights::showPlayer(c, 2, &failed, &err, &ringC, {ringB})), "xpad0/brightness=7; ");
++    EXPECT_EQ(ringC, "xpad0");
++    EXPECT_EQ(r.shows("xpad1"), "8");
 +}
 +
 +TEST(PadLights, EventSysPathResolvesTheClassLink) {
@@ -25498,10 +25608,10 @@ index 00000000000..04533fb2df9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..a25bbfb63fe
+index 00000000000..0fdf8e80940
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,2197 @@
+@@ -0,0 +1,2211 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -26473,19 +26583,33 @@ index 00000000000..a25bbfb63fe
 +    EXPECT_EQ("[General]\nISOPaths = 2\nISOPath0 = " + kGc + "\nISOPath1 = " + kWii + "\n", d.files[kDolphinFile]);
 +}
 +
-+// Android gives no folder of an NTFS drive (its name is sixteen hex digits): the others are not held up by it.
-+TEST(RomSeedSync, AnNtfsDrivesFolderDoesNotHoldUpTheOthers) {
++// An NTFS drive's name is sixteen hex digits: its folder is given and listed as a card's is.
++TEST(RomSeedSync, AnNtfsDrivesFolderIsGivenAndListed) {
 +    const Folder ntfs = F("0123456789ABCDEF", "ROMs/gc");
++    const std::string uri = std::string(kTree) + "0123456789ABCDEF%3AROMs%2Fgc";
 +    Disk d;
 +    d.record = true;
 +    d.installed = {"org.dolphinemu.dolphinemu"};
 +    d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
-+    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + folderUri(ntfs)};
 +    std::vector<Report> r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube"), ntfs}}});
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(1u, d.granted.count("org.dolphinemu.dolphinemu|" + uri));
++    EXPECT_EQ("[General]\nISOPaths = 2\nISOPath0 = " + kGc + "\nISOPath1 = " + uri + "\n", d.files[kDolphinFile]);
++}
++
++// A volume name in a form Android does not take is refused every time: the other folders are not held up by it.
++TEST(RomSeedSync, AFolderNeverGivenDoesNotHoldUpTheOthers) {
++    const Folder odd = F("0123456789ABCDE", "ROMs/gc");
++    Disk d;
++    d.record = true;
++    d.installed = {"org.dolphinemu.dolphinemu"};
++    d.files[kDolphinFile] = "[General]\nISOPaths = 0\n";
++    d.refuseGrant = {"org.dolphinemu.dolphinemu|" + folderUri(odd)};
++    std::vector<Report> r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {F("primary", "Roms/Nintendo GameCube"), odd}}});
 +    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
 +    EXPECT_EQ("[General]\nISOPaths = 1\nISOPath0 = " + kGc + "\n", d.files[kDolphinFile]);
 +    EXPECT_EQ(1u, d.offeredKeys["org.dolphinemu.dolphinemu"].size());
-+    r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {ntfs}}});
++    r = sync(d.env(), {{"org.dolphinemu.dolphinemu", {odd}}});
 +    EXPECT_TRUE(allSettled(r));
 +}
 +
