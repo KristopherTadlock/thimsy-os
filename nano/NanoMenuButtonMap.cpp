@@ -1314,7 +1314,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         // Menu under the map and the keyboard. Its chords too (Anbernic + Start / Select / the Button Map
         // Button): the chord closes the keyboard and the map, as it closes the map; the rest do nothing.
         if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;
-        if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {
+        if (type == EV_KEY && value != 0 && mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {
             if (value != 1) return true;
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (setting != "NONE" && padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp))
@@ -1402,7 +1402,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
             }
         }
         // The chord again closes, as B and Start do, when its button is let go (bmapChordRun).
-        if (down && mAnbernicHeld && anbernicPhysicallyDown()) {
+        if (down && mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp)) {
                 mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});
@@ -1434,7 +1434,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
             return true;
         }
         // North: edit the labels (wiibmap53); with the function button held it is a chord, not this.
-        if (down && p == nc.edit && !(mAnbernicHeld && anbernicPhysicallyDown())) {
+        if (down && p == nc.edit && !(mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown())) {
             bmapEditBegin();
             return true;
         }

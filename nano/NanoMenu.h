@@ -102,6 +102,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
 #include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
@@ -1755,8 +1756,9 @@ private:
     std::vector<int> mInputFds;
     // padmerge56 (player_slots_plan.md section 8.2): which player each input fd is, read once
     // at open (nanoabxy::playerOfFd): 1..16 a slot device, -1 a raw gamepad node, 0 anything
-    // else. Menus and Thimsy's hotkeys take player 1 and 0, and -1 only while no slot device
-    // is open (Controller Enable off, Q18). Lazily filled by fdPlayer(), dropped on close.
+    // else. Menus take player 1 and 0, and -1 only while no slot device is open (Controller Enable
+    // off, Q18); Thimsy's hotkeys are player 1's then too (fdHotkeys). Lazily filled by fdPlayer(),
+    // dropped on close.
     std::map<int, int> mFdPlayer;
     int mAnySlotCache = -1;        // anySlotFd() cached: -1 unknown, else 0/1 (one lookup per event)
     int fdPlayer(int fd);          // mFdPlayer[fd], classifying on first sight
@@ -1770,6 +1772,12 @@ private:
     void quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, int64_t* backPressStartMs);
     bool anySlotFd();              // a slot device (player 1..16) is open now
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
+    // Whether fd's buttons are hotkeys: player 1's, with Controller Enable off too (NanoFirstPad.h). Asked for a
+    // key only where one is taken, never per frame; the devices are read again only once one came or went.
+    bool fdHotkeys(int fd);
+    nanofirstpad::FirstPad mFirstPad;
+    uint32_t mFirstPadGen = 0;     // the mInputGen it was read at
+    int mFirstPadMerge = -1;       // with this Merge Controllers; -1: not read yet
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
     // and the Quick Resume rescan. runnerSessionStart writes
     // "<seq>;runner:libretro" once; runnerSessionEnd

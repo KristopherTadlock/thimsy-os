@@ -136,9 +136,10 @@ inline int classifyPlayer(const char* phys, bool hasAbs, bool hasPadKey) {
     return hasAbs && hasPadKey ? -1 : 0;
 }
 
-// Whether an event from a node of this class may drive a menu or a Thimsy hotkey: player 1
+// Whether an event from a node of this class may drive a menu: player 1
 // and non-gamepad nodes always; slots 2..16 never; a raw pad only while no slot device
-// exists (Controller Enable off: every controller drives the menus, Q18).
+// exists (Controller Enable off: every controller drives the menus, Q18). Thimsy's hotkeys
+// need this too, and are player 1's also with Controller Enable off (NanoFirstPad.h).
 inline bool menuEventAllowed(int player, bool anySlot) {
     if (player >= 2) return false;
     if (player == -1) return !anySlot;

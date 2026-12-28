@@ -1329,7 +1329,7 @@ void NanoMenu::quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, i
             ev.code = (uint16_t)code;
             ev.value = 2;               // as a repeat: a face button keeps what its press was read as, and one
             nanoabxy::unswap(fd, ev);   // whose press was lost is read now, so its release is the same button
-            if (backOk && (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
+            if (backOk && (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) && fdHotkeys(fd)) {
                 backDown = true;
                 continue;
             }
@@ -2116,7 +2116,8 @@ bool NanoMenu::threadLoop() {
                                             // overlay + handoff pause.
                                             // Long-press (3s) exits to XMB.
                                             if (backOk &&
-                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
+                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) &&
+                                                fdHotkeys(fd)) {
                                                 if (pressed && !backWasDown) {
                                                     backPressStartMs =
                                                             elapsedRealtime();

@@ -1,0 +1,3 @@
+# Player 1's hotkeys with Controller Enable off (NanoFirstPad.h): the rule's host test.
+[test-unit]
+test/unit/NanoFirstPad_test.cpp

@@ -92,7 +92,9 @@
 #include "NanoAppSuspendClient.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDisplayTargetSf.h"
+#include "NanoFirstPad.h"
 #include "NanoOtaRules.h"
+#include "NanoPadMerge.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
@@ -685,7 +687,8 @@ public:
 
     // padmerge56 (player_slots_plan.md section 8.2): the CPU Quick Menu is player 1's.
     // Slots 2..16 are read and discarded; raw gamepad nodes too while a slot device exists.
-    // With no slot device (Controller Enable off) every controller drives it (Q18).
+    // With no slot device (Controller Enable off) every controller drives it (Q18); the function
+    // button, and its hold that opens it, are player 1's then too (settleGuests).
     bool menuAllowed(int fd) {
         auto it = mPlayer.find(fd);
         const int player = it == mPlayer.end() ? nanoabxy::playerOfFd(fd) : it->second;
@@ -695,6 +698,22 @@ public:
             for (const auto& kv : mPlayer)
                 if (kv.second >= 1) { anySlot = true; break; }
         return nanoabxy::menuEventAllowed(player, anySlot);
+    }
+
+    // Tells the decoder whose controllers are not player 1's (NanoFirstPad.h), again once a device came or
+    // went or Merge Controllers was switched. Asked before a key.
+    void settleGuests() {
+        const int merge = padmerge::mergeOn([](const std::string& key) { return GetProperty(key, ""); }) ? 1 : 0;
+        if (mSettledMerge == merge) return;
+        mSettledMerge = merge;
+        bool anySlot = false;
+        for (const auto& kv : mPlayer) anySlot = anySlot || kv.second >= 1;
+        if (!anySlot) {
+            std::vector<nanofirstpad::Node> nodes;
+            for (const auto& kv : mPlayer) nodes.push_back(nanofirstpad::readNode(kv.first, kv.second));
+            mFirstPad.update(std::move(nodes), merge != 0);
+        }
+        for (const auto& kv : mPlayer) mDecoder.setGuest(kv.first, !anySlot && mFirstPad.guest(kv.first));
     }
 
     void hotplug() {
@@ -732,6 +751,7 @@ private:
         mDecoder.forget(fd);
         mPlayer.erase(fd);
         mPlayer[fd] = nanoabxy::playerOfFd(fd);   // classify at open (player 1 filter)
+        mSettledMerge = -1;
         // Event times on the monotonic clock, comparable with when the menu opened.
         int clk = CLOCK_MONOTONIC;
         ioctl(fd, EVIOCSCLOCKID, &clk);
@@ -760,6 +780,7 @@ private:
         mDecoder.forget(it->second);
         nanoabxy::forget(it->second);
         mPlayer.erase(it->second);
+        mSettledMerge = -1;
         close(it->second);
         mByName.erase(it);
     }
@@ -769,6 +790,8 @@ private:
     int mInotify = -1;
     std::map<std::string, int> mByName;
     std::map<int, int> mPlayer;   // fd -> player (nanoabxy::playerOfFd), at open
+    nanofirstpad::FirstPad mFirstPad;
+    int mSettledMerge = -1;       // Merge Controllers at the last settleGuests; -1: to be done again
 };
 
 // Wakes the loop when a watched property changes (show_overlay, qs_summon, the setting, locale): the
@@ -898,6 +921,7 @@ int main() {
             for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
                 input_event e = ie[k];
                 nanoabxy::unswap(fd, e);
+                if (e.type == EV_KEY) devices.settleGuests();
                 // Not an event from before the menu opened, nor the release of the press (or hold)
                 // that opened it (nanorescueinput::menuKey, forMenu).
                 const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;

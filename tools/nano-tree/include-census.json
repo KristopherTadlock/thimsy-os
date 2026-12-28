@@ -847,6 +847,7 @@
     "nano:NanoEsdeTheme.h",
     "nano:NanoExtPads.h",
     "nano:NanoFileJob.h",
+    "nano:NanoFirstPad.h",
     "nano:NanoFocus.h",
     "nano:NanoFolderLister.h",
     "nano:NanoFrameFlag.h",
@@ -1085,6 +1086,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOskText.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoScreenCal.h",
@@ -5676,7 +5678,9 @@
     "nano:NanoAppSuspendClient.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoFirstPad.h",
     "nano:NanoOtaRules.h",
+    "nano:NanoPadMerge.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueCore.h",
     "nano:NanoRescueInput.h",
@@ -6789,6 +6793,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoFileExplorerRules.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoFirstPad_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFirstPad.h"
    ]
   },
   "test/unit/NanoFocus_test.cpp": {
@@ -11118,6 +11128,12 @@
    "needs": {}
   },
   "test/unit/NanoFileExplorerRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFirstPad_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
