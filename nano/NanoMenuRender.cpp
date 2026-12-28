@@ -6159,6 +6159,10 @@ int NanoMenu::touchVizWaitMs(bool& withTouch) {
         withTouch = false;
         return (int)(kTouchVizFrameMs - since);
     }
+    if (mTouchVizBlocked && mParkedRetry.holds(nowMs)) {   // no report can be drawn before then
+        withTouch = false;
+        return (int)mParkedRetry.leftMs(nowMs);
+    }
     return redraw ? 0 : 250;
 }
 
@@ -6220,7 +6224,7 @@ void NanoMenu::touchVizParkedTick() {
     if (!needDraw) return;
     // 30 draws a second over a game at most (overlay.md 7.3); the wait wakes when the frame is up.
     if (mTouchVizLayerShown && nowMs - mTouchVizDrawMs < kTouchVizFrameMs) return;
-    if (!nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
+    if (mParkedRetry.holds(nowMs) || !nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
     if (mUiOnPanel) uiToPanel(false);
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
@@ -6237,7 +6241,11 @@ void NanoMenu::touchVizParkedTick() {
     glEnable(GL_BLEND);
     drawTouchViz();
     glDisable(GL_BLEND);
-    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {   // it did not go out: all of it is still to draw
+        mParkedRetry.failed((int64_t)uptimeMillis());
+        mTouchVizBlocked = true;
+        return;
+    }
     // The whole layer (no crop): the dots go anywhere. Shown with its first frame; after that the
     // layer stays as it is, until something else takes it (a raise, the focus ring), which clears
     // mTouchVizLayerShown (bannerLayerRelease, overlayHide), so the next frame shows it again.
@@ -6285,7 +6293,8 @@ void NanoMenu::bannerParkedTick() {
         return;
     }
     if (show && !mUiOnPanel && mSurface != EGL_NO_SURFACE) {
-        if (!mBannerLayerShown || mBannerDrawnGen != mBanner.cur.gen) renderParkedBanner();
+        if ((!mBannerLayerShown || mBannerDrawnGen != mBanner.cur.gen) &&
+            !mParkedRetry.holds(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000)) renderParkedBanner();
     } else if (mBannerLayerShown) {
         bannerLayerRelease(true);
     }
@@ -6328,7 +6337,12 @@ void NanoMenu::renderParkedBanner() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows everywhere but the banner
     glClear(GL_COLOR_BUFFER_BIT);
     const nanoprompt::Rect box = drawBanner();
-    nanoseam::overlaylayer::present(mDisplay, mSurface);   // the overlay layer seam (CU-OVERLAY-SEAM)
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {   // the overlay layer seam (CU-OVERLAY-SEAM)
+        // A game still loading takes no frame yet: the banner is not noted as drawn, so
+        // bannerParkedTick draws it again while its time runs.
+        mParkedRetry.failed(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+        return;
+    }
     // The layer cropped to the banner: SurfaceFlinger blends that box over the app, not a whole
     // transparent screen, for the banner's 2 to 4 s. Only with the overlay drawn upright (no render
     // rotation or flip), where the surface's pixels are the layout's; otherwise the whole layer, as
@@ -6407,6 +6421,7 @@ void NanoMenu::hudParkedTick() {
         hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
         stepped = true;
     }
+    if (stepped) mParkedRetry.clear();
     // Show Touches / Pointer Location on (parity-13): the parked frame is touchVizParkedTick's, right
     // after this, with the banner, the bars and the dots in it. A bar to draw or one whose time is over
     // only asks for that frame; without anything left to show, that tick hides the layer.
@@ -6445,6 +6460,7 @@ void NanoMenu::hudParkedTick() {
             return;
         case android::hudpark::Action::RedrawBannerAlone:
             hudBarsOff();
+            mBannerDrawnGen = 0;   // the layer holds the bar too until this frame, or a later one, goes out
             // The banner's frame alone, cropped to it again (renderParkedBanner's own crop).
             if (mSurface != EGL_NO_SURFACE && nanoseam::overlaylayer::ready()) renderParkedBanner();
             return;
@@ -6452,14 +6468,16 @@ void NanoMenu::hudParkedTick() {
             break;
     }
     if (mTopRingShown || mSurface == EGL_NO_SURFACE || !mDisplayShown) return;   // drawn when it can be
+    if (mParkedRetry.holds(now)) return;
     // Asked last, as bannerParkedTick does: on Linux it binds the layer's next target.
     if (!nanoseam::overlaylayer::ready()) return;
     // mUiOnPanel follows only as Nano draws: parked after a menu on the bottom panel, it still says
     // the panel. The bar is the game's layer's: the UI's surface goes back to it, as for a banner.
     if (mUiOnPanel) uiToPanel(false);
     if (mUiOnPanel || mSurface == EGL_NO_SURFACE) return;
-    renderParkedHud();
+    if (!renderParkedHud()) return;   // still pending: tried again until the bar's time is over
     mHudPark.drawn(now, bannerNow, mBanner.cur.gen);
+    if (bannerNow) mBannerDrawnGen = mBanner.cur.gen;   // also one whose own frame did not go out before
 }
 
 // The bars in a parked frame (renderParkedHud's, or touchVizParkedTick's with the dots): the flat
@@ -6479,7 +6497,7 @@ void NanoMenu::drawParkedHudBars() {
 // the bars. Always shown, whole (the bar is not cropped): another owner
 // may have hidden the layer since the last frame (the Quick Menu's hide, the focus ring's), and
 // showing a shown layer is nothing on every platform.
-void NanoMenu::renderParkedHud() {
+bool NanoMenu::renderParkedHud() {
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
     {
@@ -6491,9 +6509,13 @@ void NanoMenu::renderParkedHud() {
     glClear(GL_COLOR_BUFFER_BIT);
     if (mBanner.up && mBannerLayerShown) drawBanner();
     drawParkedHudBars();
-    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {
+        mParkedRetry.failed(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+        return false;
+    }
     // Shown after its frame is drawn, never a stale one.
     nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Show);
+    return true;
 }
 
 // Present one focus-ring frame on the BOTTOM secondary surface. Reused over the CC dashboard (already

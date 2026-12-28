@@ -4290,14 +4290,15 @@ private:
     int  touchVizParkedFd();                 // the fd the parked wait also waits on, or -1
     void touchVizParkedClose();              // the parked reader goes (raise, settings off)
     int  touchVizWaitMs(bool& withTouch);    // the parked wait's timeout, and whether touch wakes it
-    void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
+    void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer, noted only if it went out
     // The volume/brightness bar over a game (parity-08, platform/seams/Hud.h): the parked overlay
     // draws Nano's flat slider on the layer, as the banner does, for 1.5 s after the last step the
     // session took. mHudPark decides when it draws and goes (NanoHudPark.h, unit-tested).
     android::hudpark::Park mHudPark;
+    android::hudpark::Retry mParkedRetry;    // a parked frame (banner, bar or dots) that did not go out
     bool mHudParkedDraw = false;             // drawing the parked frame: the flat slider, every theme
     void hudParkedTick();                    // NanoMenuRender.cpp, right after bannerParkedTick()
-    void renderParkedHud();                  // one parked frame: the banner (if up), then the bars
+    bool renderParkedHud();                  // one parked frame: the banner (if up), then the bars; false: it did not go out
     void drawParkedHudBars();                // the bars in it, or in touchVizParkedTick's frame
     void hudShownTick();                     // the shown overlay: a session step sets the bar (90 frames)
     void hudApplyStep(int kind, int value);  // 0 volume (0-100), 1 brightness (1-255): the bar's state

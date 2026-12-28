@@ -23,7 +23,8 @@
 // hide it asked for. Of the frames, only the first after create or a hide is an event, so a shown menu
 // does not write a line per frame; and destroy is an event only when there was a layer (every Nano's
 // teardown calls it). present() swaps the caller's surface as render() did before (the GL stub's
-// eglSwapBuffers). These rules are tested in test/host/headless/tests/fake_overlaylayer_test.cpp.
+// eglSwapBuffers); with sys.thimsy.host.overlay_no_hook 1 it answers false, as Linux's does while the
+// game has not set its screen up, and each such frame is an event with "applied": false. These rules are tested in test/host/headless/tests/fake_overlaylayer_test.cpp.
 //
 // The scenario overlay.md section 11 names for O2 is test/host/scenarios/overlay_quick_menu.jsonl
 // (W40-D3c, CU-W40-D3-6): `nano-headless --overlay` (main_headless.cpp) makes the layer at start, a
