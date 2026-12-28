@@ -375,8 +375,8 @@ bool NanoMenu::nanoRemovePath(const std::string& p) {
     return nanofilejob::treeRemove(p);
 }
 
-// The same for the files of the media menus' delete question. What is on a network share goes on a
-// worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
+// The same for the files of the media menus' and the players' delete question. What is on a network share
+// goes on a worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
 void NanoMenu::mediaRemove(const std::vector<std::string>& paths) {
     const std::vector<std::string> shares = mountedShareNames();
     for (const std::string& p : paths) {
@@ -392,7 +392,8 @@ void NanoMenu::feRemoteDelStart() {
     job->goneMs.store(uptimeMillis());
     mFeRemoteJob = job;
     std::thread([job]() {
-        fexp::runShareDelete(job.get(), nanofilejob::treeRemove, []() -> int64_t { return uptimeMillis(); });
+        fexp::runShareDelete(job.get(), [](const std::string& p) { return nanofilejob::treeRemove(p) || fexp::goneAlready(p); },
+                             []() -> int64_t { return uptimeMillis(); });
         FrameFlag::wake();   // feRemoteDelTick reaps it on the next frame
     }).detach();
 }
@@ -409,9 +410,13 @@ void NanoMenu::feRemoteDelTick() {
         if (!fexp::shareDeleteStuck(*mFeRemoteJob, uptimeMillis())) return;
         mFeRemoteJob->stop.store(true);   // the server is gone: games and the share's settings wait no longer
     }
-    const bool ok = done && mFeRemoteJob->ok;
+    const std::shared_ptr<fexp::ShareDelete> job = std::move(mFeRemoteJob);
     mFeRemoteJob.reset();
-    if (!ok) photoShowBanner(trDyn("Delete failed."));
+    if (!done || !job->ok) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);   // a banner, or in the music player
+    for (const std::string& p : job->paths) {   // one given up may still write job->gone
+        if (mMpShareDel.erase(p) > 0 && done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end())
+            mpDeletedFile(p);
+    }
     if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
     // The scan the delete asked for may have seen the files still there, or a failed one is back.
     if (mVideoLoaded) videoScanAsync();

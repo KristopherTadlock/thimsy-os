@@ -158,6 +158,15 @@ TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
     EXPECT_EQ(job.paths, tried);
     EXPECT_TRUE(job.done.load());
     EXPECT_FALSE(job.ok);
+    EXPECT_EQ((std::vector<std::string>{"a", "c"}), job.gone);   // the music player drops these and keeps b
+}
+
+TEST(FileExplorerRules, AFileThatIsGoneAlreadyIsDeleted) {
+    TempDir t("fexp");
+    makeFile(t / "there");
+    EXPECT_FALSE(fexp::goneAlready(t / "there"));
+    EXPECT_TRUE(fexp::goneAlready(t / "song.mp3"));
+    EXPECT_FALSE(fexp::goneAlready(t / "unmounted/song.mp3"));   // the share is not there
 }
 
 // A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.

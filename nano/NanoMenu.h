@@ -4892,6 +4892,7 @@ private:
     // waits in mFeRemoteDel.
     std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
+    std::set<std::string> mMpShareDel;   // of these, the music player's own: mpDeletedFile once one is gone
     void feRemoteDelStart();
     void feRemoteDelTick();
     bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
@@ -6532,7 +6533,8 @@ private:
     void mpDelConfirmMove(int dir);   // toggle Delete / Cancel
     void mpDelConfirmSelect();        // act on the highlighted choice
     void mpDelConfirmCancel();        // dismiss without deleting
-    void mpDeleteFile(const std::string& f);   // delete a track, drop it from the queue, go on if it was playing
+    void mpDeleteFile(const std::string& f);   // delete a track, then mpDeletedFile
+    void mpDeletedFile(const std::string& f);  // its file is gone: drop it from the queue, go on if it was playing
     void drawMpDelConfirm();          // render the confirm modal
 
     // ======================= Photo viewer (PS3 XMB port) =======================

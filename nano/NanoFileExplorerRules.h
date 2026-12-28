@@ -19,6 +19,7 @@
 // Android headers, so the host tests run them.
 #pragma once
 
+#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -167,17 +168,25 @@ struct ShareDelete {
     std::atomic<bool> stop{false};       // given up: the files not begun stay
     std::atomic<bool> done{false};
     bool ok = false;                     // every file went; written before done
+    std::vector<std::string> gone;       // the ones that went; the same
 };
 inline void runShareDelete(ShareDelete* job, const std::function<bool(const std::string&)>& remove,
                            const std::function<int64_t()>& nowMs) {
     bool ok = true;
     for (const std::string& p : job->paths) {
         if (job->stop.load()) { ok = false; break; }
-        if (remove(p)) job->goneMs.store(nowMs());
-        else ok = false;
+        if (!remove(p)) { ok = false; continue; }
+        job->goneMs.store(nowMs());
+        job->gone.push_back(p);
     }
     job->ok = ok;
     job->done.store(true, std::memory_order_release);
+}
+// A file to delete that is not there although its folder is (another computer was first): that is what the
+// player asked for. With the folder gone too the share is not there, and nothing was deleted.
+inline bool goneAlready(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) != 0 && errno == ENOENT && stat(parentDir(path).c_str(), &st) == 0;
 }
 inline bool shareDeleteStuck(const ShareDelete& job, int64_t nowMs) {
     return nowMs - job.goneMs.load() >= kShareDeleteStuckMs;

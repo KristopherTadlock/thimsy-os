@@ -1157,6 +1157,7 @@
   },
   "NanoMenuMusic.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
