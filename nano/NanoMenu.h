@@ -55,6 +55,7 @@
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
+#include "NanoKeyboardText.h"   // what a physical keyboard's keys type
 #include "NanoTouch.h"
 #include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
@@ -7540,7 +7541,10 @@ private:
     int     mTouchInputOff = -1;                // Touch Input set to Off (Nano ignores the touchscreen); -1 = not read yet
     bool    mKbdShiftHeld = false;              // physical-keyboard shift state (for OSK typing)
     void    drawPointerCursor();                // draw the mouse cursor overlay (NanoMenuRender.cpp)
-    int     kbdCodeToCp(int code, bool shift);  // USB-keyboard keycode -> printable codepoint (0 = none)
+    nanokbd::Locks mKbdLocks;                   // physical-keyboard Caps Lock and Num Lock (NanoKeyboardText.h)
+    // The connected keyboards' lamps, read into mKbdLocks. openedFd: a device just plugged in, and nothing is
+    // read when it has no such lamp (a pad); -1: read.
+    void    kbdLocksRead(int openedFd = -1);
     // Multi-touch slot tracking (Type-B), per touchscreen: the pinch-zoom and the two- and three-finger
     // taps. mTouchId/SX/SY are the contacts of the panel the gesture is on (mTouchPanelFd).
     static constexpr int kTouchSlots = 5;

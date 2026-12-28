@@ -1706,6 +1706,7 @@ void NanoMenu::overlayShow() {
             nanoabxy::forget(fd);
         }
         touchResync(-1, true);
+        kbdLocksRead();   // Caps Lock and Num Lock as the game left them
     }
     // Raised by Anbernic + Start: the button can still be down, for a following chord.
     mAnbernicHeld = anbernicPhysicallyDown(&mAnbernicFd);

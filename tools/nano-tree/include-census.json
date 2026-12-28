@@ -846,6 +846,7 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHudPark.h",
     "nano:NanoJson.h",
+    "nano:NanoKeyboardText.h",
     "nano:NanoLaunchGuard.h",
     "nano:NanoLibraryFile.h",
     "nano:NanoLibraryRead.h",
@@ -6817,6 +6818,12 @@
     "nano:NanoLaunchGuard.h"
    ]
   },
+  "test/unit/NanoKeyboardText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoKeyboardText.h"
+   ]
+  },
   "test/unit/NanoLaunchDisk_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11093,6 +11100,12 @@
    "needs": {}
   },
   "test/unit/NanoKeepRule_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoKeyboardText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
