@@ -42,8 +42,10 @@ on Back or Guide opens only for player 1, since those are system keys.
 - **Controller Enable is on by default** where it was never set, so
   players work out of the box. If you turned it off, it stays off; turn
   it on in Settings → Gamepad Settings to get players. With it off there
-  are no players and no Merge, and every controller can use the menus and
-  Thimsy's hotkeys, as before. Nothing is bound to a player while it is
+  are no player devices, and every controller can use Nano's menus, as
+  before. Thimsy's hotkeys and the Back hold are player 1's only: the
+  handheld's own controls and, with Merge Controllers on, the first external
+  controller. Nothing is bound to a player while it is
   off, and nothing is undone when you turn it off: a known limit is an
   emulator that was bound to a player device while it was on (Dolphin,
   ARMSX2, Flycast, hakuX, M64Plus FZ, Joey64), which may then see no pad
