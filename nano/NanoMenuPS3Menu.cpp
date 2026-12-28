@@ -5461,7 +5461,8 @@ void NanoMenu::buildSlideActionSubmenu(Ps3Level& out, bool up) {
 // --- Combo map + axis-to-button list editors --------------------------------
 // Add/remove lists built as a single Ps3Level whose contents depend on an add-flow
 // stage (rebuilt in place, no nested push/pop). Stage 0 = list of entries + "Add..".
-// Stages 1..3 = pick the parts; the final pick appends the entry and returns to stage 0.
+// Stages 1..3 = pick the parts; the final pick adds the entry, in place of one for the same
+// buttons or axis (NanoPadRemap.h's addCombo and addAxisButton), and returns to stage 0.
 
 // "Button Combo Map": entries "b1+b2=emit" (both held -> emit). mComboStage drives the
 // add flow: 1 pick first button, 2 pick second, 3 pick the emitted button.
@@ -8304,10 +8305,10 @@ void NanoMenu::ps3XmbSelect() {
                     }
                     else if (mComboStage == 2) { mComboB2 = it.b; mComboStage = 3; }
                     else if (mComboStage == 3) {
-                        std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
-                        std::vector<std::string> ents = gpSplit(cur, ',');
-                        ents.push_back(std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b));
-                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
+                        // In place of a combo the same two buttons had: that one would keep firing.
+                        const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", padremap::addCombo(cur,
+                            std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b)));
                         mComboStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildComboSubmenu(mPs3Stack.back());
@@ -8330,10 +8331,10 @@ void NanoMenu::ps3XmbSelect() {
                     if (mAxbStage == 1) { mAxbAxis = it.b; mAxbStage = 2; }
                     else if (mAxbStage == 2) { mAxbBtn = it.b; mAxbStage = 3; }
                     else if (mAxbStage == 3) {
-                        std::vector<std::string> ents = gpSplit(readSettingValue(SettingSource::kProp,
-                            "persist.gammaos.gamepad.axis_btn", ""), ',');
-                        ents.push_back(std::to_string(mAxbAxis) + ":" + std::to_string(mAxbBtn) + ":" + it.value);
-                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
+                        // In place of the rule this axis and button had: both would act at once.
+                        const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", padremap::addAxisButton(cur,
+                            std::to_string(mAxbAxis) + ":" + std::to_string(mAxbBtn) + ":" + it.value));
                         mAxbStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildAxisBtnSubmenu(mPs3Stack.back());
