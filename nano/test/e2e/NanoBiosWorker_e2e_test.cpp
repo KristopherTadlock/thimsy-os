@@ -754,6 +754,24 @@ TEST_F(GcXboxE2e, AKnownNameWithUnknownContentsIsSaid) {
   EXPECT_TRUE(other) << report;
 }
 
+// An arcade BIOS zip without the files its emulators need (an old set's, or one cut short) is said with its
+// system, once; another zip (a game's) is not spoken of.
+TEST_F(GcXboxE2e, AnArcadeBiosZipThatIsNotTheSetIsSaid) {
+  put(folder + "/NeoGeo.zip", zipOf({{"readme.txt", "an old set"}}));
+  put(folder + "/pgm.zip", "PK, and no more");
+  put(folder + "/some game.zip", zipOf({{"game.bin", "a game"}}));
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_TRUE(hasLine(p, "Neo Geo: NeoGeo.zip was not recognised (not a known dump)")) << report;
+  EXPECT_TRUE(hasLine(p, "pgm.zip was not recognised (not a known dump)")) << report;
+  EXPECT_FALSE(hasLine(p, "some game.zip")) << report;
+  EXPECT_EQ(2, p.unknown) << report;
+  EXPECT_FALSE(hasLine(p, "other files were not recognised")) << report;
+  std::vector<std::string> copied;
+  findNamed(media, "neogeo.zip", &copied);
+  EXPECT_TRUE(copied.empty()) << report;
+}
+
 // hakuX's dashboard, from a zip as its own install takes one: into C: (Partition2), names merged in
 // any case with what is there, the zip's other files left out; never again once C: has one.
 TEST_F(GcXboxE2e, DashboardZipGoesToHakuXsCDrive) {

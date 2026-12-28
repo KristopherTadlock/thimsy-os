@@ -558,13 +558,16 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             if (m.file < 0) {
                 // A file named and sized as one the catalogue knows by its hash, whose contents it does
-                // not know (another dump of it, or a damaged one): said with its system, never only
+                // not know (another dump of it, or a damaged one), or an arcade BIOS zip by its name (one
+                // that is incomplete, from an old set or broken): said with its system, never only
                 // counted among the others.
                 int named = -1;
                 for (size_t i = 0; i < cat.size() && named < 0; i++)
-                    if ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size
+                    if ((cat[i].match == MATCH_ZIPSET
+                         || ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size))
                         && strcasecmp(baseName(cat[i].name).c_str(), name.c_str()) == 0)
                         named = (int)i;
+                const bool zipSet = named >= 0 && cat[named].match == MATCH_ZIPSET;   // of any size: never hashed
                 // GameCube fonts: Dolphin reads them only from an IPL dump (or its own copies).
                 const bool font = lname == "font_western.bin" || lname == "font_japanese.bin";
                 if (font) {
@@ -573,7 +576,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     lines.push_back(tfmt("%s: %s was not recognised (not a known dump)", rowSystem(named).c_str(), name.c_str()));
                     ALOGW("bios: %s has the name and size of a known file, not its contents", f.path.c_str());
                 }
-                if (hashed && (font || named >= 0)) {
+                if (zipSet || (hashed && (font || named >= 0))) {
                     unknown++;
                     unknownSaid++;
                 } else if (hashed) {
