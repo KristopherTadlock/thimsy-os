@@ -109,7 +109,7 @@ hakux_gpu_driver() {
     [ -d \$data ] || e=\$data
     # The Android/data folders and zips get the owner and mode vold gives an app's own (app,
     # ext_data_rw, 2770 and 660), as Nano's BIOS installer does: setup's umask is 077.
-    if tar -xzf /system/etc/$DRIVER_PACK -C / && $2 && restorecon -R /$app/files && \\
+    if tar -xzf /system/etc/$DRIVER_PACK -C / && $2 && restorecon -RD /$app/files && \\
         mkdir -p \$store && cp $stored \$store/ && chown -R "\$u:ext_data_rw" \$data && \\
         chmod 2770 \$data \$data/files \$store && chmod 660 $listed && \\
         echo $PANVK_ZIP >\$mark && chown "\$u:\$g" \$mark && chmod 660 \$mark && restorecon \$mark; then
@@ -164,7 +164,7 @@ EOF
     step "Giving hakuX the Xbox games folder."
     mkdir -p /sdcard/ROMs/$folder && hakux_uri_grant primary ROMs/$folder && \\
         extract_archive /system/etc/$PACK && own_app_data $PKG && \\
-        restorecon -R /$app/shared_prefs
+        restorecon -RD /$app/shared_prefs
 }
 EOF
 else

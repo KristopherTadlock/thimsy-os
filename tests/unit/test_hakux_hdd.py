@@ -64,7 +64,7 @@ class HakuxHdd(util.TestCase):
         self.assertIn("opendir(linkTarget", swap)   # an unreadable card folder changes nothing
         self.assertIn("links.push_back(n)", swap)   # every other child stays reachable
         text2 = text
-        self.assertIn("hakuxRestoreLeftover(*split)", text2)
+        self.assertIn("hakuxRestoreLeftover(*split, &relabel)", text2)
         self.assertIn("{ ss.linkTargetThere = false; break; }", text2)   # a failed lstat is not no disk
         self.assertNotIn("treeRemove(cardFrom", text)
         self.assertIn("p.relocate = true;", text)
@@ -134,10 +134,16 @@ class HakuxHdd(util.TestCase):
         self.assertIn("p.removeFirst = {hakuxCopyName(n)};", block)
         self.assertIn("if (ss.folderLink && n == copyNames.front()) p.removeFirst.push_back(kHakuxSplit);", block)
         self.assertNotIn("treeRemove(", block)
-        self.assertIn("if (split) hakuxRelabel(*split);", block)
+        self.assertIn("hakuxRelabel(*split, &relabel);", block)
+        self.assertIn("hakuxRelabelAside(std::move(relabel));", block)
         relabel = text[text.index("static void hakuxRelabel("):text.index("static bool sdTreeSame(")]
         self.assertIn('lgetxattr(kHakuxNative, "security.selinux"', relabel)
-        self.assertIn("sdRelabel(p, true, 120000);", relabel)   # W39-SYNC035B: restorecon through FileOps
+        # What an earlier build labelled is only the folder: what is in it is looked at too.
+        self.assertIn("if (hakuxLabelled(p, want, wn)", relabel)
+        # A whole hard disk takes longer than the render thread may wait.
+        aside = relabel[relabel.index("static void hakuxRelabelAside("):]
+        self.assertIn("std::thread(", aside)
+        self.assertIn("sdRelabel(p, true, 120000);", aside)   # W39-SYNC035B: restorecon through FileOps
         self.assertIn("std::vector<std::string> removeFirst;", self.added(JOB_H))
         self.assertIn("for (const auto& r : pr.removeFirst) {", self.added(JOB_CPP))
 

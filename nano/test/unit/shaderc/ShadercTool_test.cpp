@@ -147,7 +147,7 @@ const char* const kSecondPass =
     "layout(set = 0, binding = 4) uniform sampler2D OriginalHistory1;\n"
     "void main() {\n"
     "  vec4 c = texture(First, vTexCoord) * texture(mask, vTexCoord) + texture(OriginalHistory1, vTexCoord);\n"
-    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * 0.0;\n"
+    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * global.OriginalHistorySize1.x;\n"
     "}\n";
 
 }  // namespace
@@ -159,6 +159,9 @@ TEST_F(ShadercTool, CompilesAPresetIntoABundle) {
     // K joins the pass's one push-constant block (slang allows one).
     std::string first = slangPass("#pragma parameter K \"Knob\" 0.5 0.0 1.0 0.1\n");
     first.replace(first.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float K; }");
+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
+    first.replace(first.find(plain), plain.size(),
+                  "void main() { FragColor = texture(Source, vTexCoord) * params.K * params.SourceSize.x; }");
     put("crt/a.slang", first);
     put("crt/b.slang", kSecondPass);
     put("crt/mask.tga", tga2x2());
@@ -187,6 +190,7 @@ TEST_F(ShadercTool, CompilesAPresetIntoABundle) {
     EXPECT_EQ(1, m->fragcoord_last);
     EXPECT_TRUE(hasBind(m, 0, "TUV.MVP", SB_BIND_MVP));
     EXPECT_TRUE(hasBind(m, 0, "TPF.SourceSize", SB_BIND_SOURCE_SIZE));
+    EXPECT_TRUE(hasBind(m, 0, "TPF.K", SB_BIND_PARAM));
     EXPECT_TRUE(hasBind(m, 0, "Source", SB_BIND_SOURCE));
     EXPECT_TRUE(hasBind(m, 1, "First", SB_BIND_PASS_OUTPUT, 0));
     EXPECT_TRUE(hasBind(m, 1, "mask", SB_BIND_LUT));
@@ -282,6 +286,9 @@ TEST_F(ShadercTool, FailuresNameTheUsersFiles) {
     put("unknown.slangp", "shaders = 1\nshader0 = unknown.slang\n");
     std::string mystery = slangPass();
     mystery.replace(mystery.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float Mystery; }");
+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
+    mystery.replace(mystery.find(plain), plain.size(),
+                    "void main() { FragColor = texture(Source, vTexCoord) * params.Mystery; }");
     put("unknown.slang", mystery);
     const CompileOutcome unk = compile("unknown.slangp");
     EXPECT_EQ(GS_STATUS_COMPILE_FAIL, unk.status);
@@ -311,6 +318,50 @@ TEST_F(ShadercTool, APresetTheRunnerWouldRefuseIsRefusedHere) {
     EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
     ASSERT_FALSE(out.messages.empty());
     EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
+}
+
+TEST_F(ShadercTool, OnlyTheMembersAStageReadsAreBound) {
+    // Twenty passes that each declare the preset's 200 parameters and read one, as the big bezel
+    // presets do: 8000 lines if every member were named, far over SB_MAX_BINDS.
+    const int passes = 20, count = 200;
+    std::string pragmas, block;
+    for (int i = 0; i < count; i++) {
+        const std::string id = "P" + std::to_string(i);
+        pragmas += "#pragma parameter " + id + " \"" + id + "\" 1.0 0.0 2.0 0.1\n";
+        block += " float " + id + ";";
+    }
+    std::string preset = "shaders = " + std::to_string(passes) + "\n";
+    for (int i = 0; i < passes; i++) {
+        const std::string n = std::to_string(i);
+        preset += "shader" + n + " = p" + n + ".slang\n";
+        std::string pass = slangPass(pragmas);
+        const std::string ubo = "uniform UBO { mat4 MVP; }";
+        // An unread member that maps to nothing (Leftover) does not refuse the pass: RetroArch looks
+        // only at the members that are read.
+        pass.replace(pass.find(ubo), ubo.size(), "uniform UBO { mat4 MVP;" + block + " float Leftover; }");
+        const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
+        pass.replace(pass.find(plain), plain.size(),
+                     "float level() { return global.P" + n + "; }\n"
+                     "void main() { FragColor = texture(Source, vTexCoord) * level(); }");
+        put("p" + n + ".slang", pass);
+    }
+    put("many.slangp", preset);
+    const CompileOutcome out = compile("many.slangp");
+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
+    std::vector<sb_param> params(SB_MAX_PARAMS);
+    std::vector<sb_bind> binds(SB_MAX_BINDS);
+    std::unique_ptr<sb_manifest> m(new sb_manifest);
+    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
+    const std::string text = readFile(mCache + "/" + out.key + "/manifest");
+    char err[256];
+    ASSERT_EQ(SB_PARSE_OK, sb_manifest_parse(text.data(), text.size(), m.get(), err, sizeof(err))) << err;
+    EXPECT_EQ(passes * 3, m->bind_count);  // MVP, the one parameter, Source
+    EXPECT_TRUE(hasBind(m.get(), 7, "TUV.MVP", SB_BIND_MVP));
+    EXPECT_TRUE(hasBind(m.get(), 7, "TUF.P7", SB_BIND_PARAM));
+    EXPECT_TRUE(hasBind(m.get(), 7, "Source", SB_BIND_SOURCE));
+    // The player still gets every parameter.
+    EXPECT_EQ(count, m->param_count);
+    EXPECT_NE(std::string::npos, readFile(mMeta).find("P199|P199|1|0|2|0.1\n"));
 }
 
 TEST_F(ShadercTool, LegacyGlslPreset) {

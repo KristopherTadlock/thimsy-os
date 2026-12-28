@@ -3118,6 +3118,7 @@ private:
     // rather than the default UI font. Loaded on demand and cached by absolute path.
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
+    void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -4254,6 +4255,7 @@ private:
     std::unordered_map<int, nanotouchviz::EvdevBatch> mTouchVizBatches;
     nanotouchviz::EvdevBatch mTouchVizParkedBatch;   // the parked reader's
     int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
+    nanotouch::TouchRange mTouchVizRange;    // its coordinates
     int64_t  mTouchVizScanMs = 0;            // the last failed search for it (retried every 5 s)
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
@@ -4271,9 +4273,9 @@ private:
     void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
     void touchVizGone(int fd);               // a removed device: its contacts are let go
     void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
-    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b (the parked fd only)
-    bool touchVizReadSlots(int fd, nanotouchviz::EvdevBatch& b, int slot, bool btn);   // the menu's fd: its own slot and BTN_TOUCH
-    bool touchVizMap(int rawX, int rawY, float& x, float& y);       // touchMapRaw, never the mouse's cursor
+    bool touchVizReadDevice(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b);   // the device's state into b (the parked fd only)
+    bool touchVizReadSlots(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b, int slot, bool btn);   // the menu's fd: its own slot and BTN_TOUCH
+    bool touchVizMap(const nanotouch::TouchRange& range, int rawX, int rawY, float& x, float& y);   // touchMapRaw, never the mouse's cursor
     void touchVizFrame();                    // draw over the current frame
     void drawTouchViz();                     // the discs / crosshairs / trails / bar
     void touchVizParkedTick();               // over a game, next to bannerParkedTick
@@ -7524,12 +7526,11 @@ private:
     long    mOskPasteNonce = 0;        // request id echoed back by the bridge in clip_ready
     int64_t mOskPasteReqMs = 0;        // when the request was sent (for timeout)
     // Touchscreen OSK input. The digitizer is read straight from the same evdev
-    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); ranges are read lazily via
-    // EVIOCGABS. Raw -> panel-normalized -> logical is corrected per device by
+    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); each touchscreen's range is read as it is
+    // first seen (touchPanel). Raw -> panel-normalized -> logical is corrected per device by
     // the osk_touch_swap/flipx/flipy props (DRM-rotated panels need them; SF and
     // upright panels use the defaults). Works on both DRM and SF back-ends.
-    int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
-    int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
+    nanotouch::TouchRange mTouchRange;      // of the panel the gesture is on, or was last (touchPanelsMirror)
     int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
     int   mTouchDevRot = -1;                 // digitizer mounting, quarter turns (-1 = not read yet)
     bool  mTouchDown = false, mTouchWasDown = false;
@@ -7556,6 +7557,7 @@ private:
         bool btn = false;                   // BTN_TOUCH
         bool ignored = false;               // down when another panel's gesture ended: ignored until it lifts
         int  slot = 0;                      // current ABS_MT_SLOT selector
+        nanotouch::TouchRange range;
         int  id[kTouchSlots] = { -1, -1, -1, -1, -1 };
         int  sx[kTouchSlots] = {}, sy[kTouchSlots] = {};
         int  contacts() const { int n = 0; for (int v : id) n += v >= 0; return n; }
@@ -7563,6 +7565,7 @@ private:
     std::unordered_map<int, TouchPanel> mTouchPanels;   // by fd
     int   mTouchPanelFd = -1;
     TouchPanel& touchPanel(int fd);
+    static nanotouch::TouchRange touchRangeOf(int fd);
     void  touchPanelsMirror();              // the gesture panel's contacts into mTouchId/SX/SY
     int   mTouchLead = 0;                   // the slot the single-finger path follows: the finger that landed first
     bool  touchLeadNext();                  // two thumbs on the keyboard: the followed one lifted, on to the other
@@ -7618,7 +7621,9 @@ private:
     void  touchGestureAbort();
     void  threeFingerTap();
     float mPvPinchStartDist = 0.0f, mPvPinchStartZoom = 1.0f;
-    bool  touchMapRaw(int rawX, int rawY, float& px, float& py);  // raw -> logical px
+    // raw -> logical px (the first: of the panel the gesture is on)
+    bool  touchMapRaw(int rawX, int rawY, float& px, float& py) { return touchMapRaw(mTouchRange, rawX, rawY, px, py); }
+    bool  touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py);
     void  touchTuneLoad();                  // the calibration and the platform's mounting, once
     bool  mOskTouchTuneRead = false;
     bool  mOskTouchSwap = false, mOskTouchFlipX = false, mOskTouchFlipY = false;
@@ -7636,14 +7641,15 @@ private:
 
     // FreeType font rendering. The array holds the ~10 system faces (Noto Latin/CJK/emoji/Arabic +
     // the DSi DSVec/DSVecNum faces) PLUS every ES-DE theme fontPath loaded on demand (esdeFontFace).
-    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3) and they accumulate
-    // across theme switches, so keep generous headroom - a too-small cap silently drops later theme
-    // fonts to the default face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one
-    // pointer; the glyph-cache key packs the face index into bits 41+, so 48 stays well within range.
+    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3); the last theme's go as
+    // another is loaded (esdeFreeFonts). A too-small cap silently drops a theme's fonts to the default
+    // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
+    // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
     FT_Library mFtLib;
     FT_Face mFtFaces[MAX_FT_FACES];
     int mFtNumFaces;
+    int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
