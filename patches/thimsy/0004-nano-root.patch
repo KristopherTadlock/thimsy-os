@@ -18056,7 +18056,7 @@ index d1b72700c49..47c147c1778 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..30d7cf7c5ef 100644
+index b3221c1d5d6..bbb2cf45a3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,49 @@
@@ -18827,7 +18827,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +863,533 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +863,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  
@@ -19061,6 +19061,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
 +    };
 +    h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
 +    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
++    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);   // the card the files go to, for sdMoveFinish's adoption
 +    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
 +    nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
 +    if (mFileJobKind == 3 && !r.committed)

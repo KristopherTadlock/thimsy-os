@@ -8748,10 +8748,10 @@ index 00000000000..f5ba3911f94
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..13e391fcb3f
+index 00000000000..e093fa6af32
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,896 @@
+@@ -0,0 +1,1006 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -8779,6 +8779,7 @@ index 00000000000..13e391fcb3f
 +// is taken as never synced, so what is left is copied back rather than deleted; an app copy another
 +// card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
 +// layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
++// A card is this one by its id and its own serial (cardKey): the RG Cube gives every card the same id.
 +// Settings that name the emulator_config folder of a card that is out (a copy of the card with
 +// another id, the card this one replaced) are pointed at this card when they come in.
 +// Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -9116,6 +9117,115 @@ index 00000000000..13e391fcb3f
 +        b[l.substr(0, t1)] = {state(a), state(c), h};
 +    }
 +    return b;
++}
++
++// ---------------------------------------------------------------------------
++// Which card is in (review 729)
++// ---------------------------------------------------------------------------
++
++std::string volumeSerial(const std::string& head) {
++    auto at = [&head](size_t i) { return (unsigned)(unsigned char)head[i]; };
++    auto le16 = [&at](size_t i) { return at(i) | at(i + 1) << 8; };
++    auto le32 = [&at](size_t i) { return at(i) | at(i + 1) << 8 | at(i + 2) << 16 | at(i + 3) << 24; };
++    // n bytes from i as hex, from the last byte when they are a little-endian number; "" when all are 0.
++    auto hex = [&at](size_t i, size_t n, bool last) {
++        static const char kDigits[] = "0123456789ABCDEF";
++        std::string out;
++        bool any = false;
++        for (size_t k = 0; k < n; k++) {
++            const unsigned c = at(last ? i + n - 1 - k : i + k);
++            any = any || c != 0;
++            out += kDigits[c >> 4];
++            out += kDigits[c & 15];
++        }
++        return any ? out : std::string();
++    };
++    auto dashed = [](const std::string& s) { return s.empty() ? s : s.substr(0, 4) + "-" + s.substr(4); };   // as Android writes it
++    if (head.size() >= 512 && at(510) == 0x55 && at(511) == 0xAA) {
++        if (head.compare(3, 8, "EXFAT   ") == 0) return dashed(hex(100, 4, true));
++        if (head.compare(3, 8, "NTFS    ") == 0) return hex(72, 8, true);
++        const unsigned sector = le16(11), fats = at(16);
++        if ((at(0) == 0xEB || at(0) == 0xE9) && (sector == 512 || sector == 1024 || sector == 2048 || sector == 4096)
++            && (fats == 1 || fats == 2)) {
++            const size_t ext = le16(22) == 0 ? 64 : 36;   // FAT32, or FAT12 and FAT16
++            const bool has = at(ext + 2) == 0x29 || at(ext + 2) == 0x28;
++            return has ? dashed(hex(ext + 3, 4, true)) : std::string();
++        }
++    }
++    if (head.size() >= 1024 + 124) {   // the superblock, 1 KB in
++        if (le16(1024 + 56) == 0xEF53) return hex(1024 + 104, 16, false);       // ext4
++        if (le32(1024) == 0xF2F52010u) return hex(1024 + 108, 16, false);       // f2fs
++    }
++    return std::string();
++}
++
++std::string cardKey(const std::string& id, const std::string& serial) {
++    return serial.empty() ? id : id + "#" + serial;
++}
++
++std::string cardKeyId(const std::string& key) { return key.substr(0, key.find('#')); }
++
++static std::string cardKeySerial(const std::string& key) {
++    const size_t at = key.find('#');
++    return at == std::string::npos ? std::string() : key.substr(at + 1);
++}
++
++bool sameCard(const std::string& a, const std::string& b) {
++    const std::string id = cardKeyId(a), sa = cardKeySerial(a), sb = cardKeySerial(b);
++    return !id.empty() && id == cardKeyId(b) && (sa.empty() || sb.empty() || sa == sb);
++}
++
++CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed) {
++    if (sameCard(card, skipped)) return CardStep::Leave;
++    if (sameCard(card, adopted)) return CardStep::Keep;
++    return sameCard(card, failed) ? CardStep::Leave : CardStep::New;
++}
++
++// Beside the app folders' records ("\x1e" for the emulator), under a name no folder has.
++static std::string markKey(const std::string& card) { return baseKey(cardKeyId(card), "\x1e", "serial"); }
++
++void markCard(Base* b, const std::string& card) {
++    const std::string serial = cardKeySerial(card);
++    if (!serial.empty()) (*b)[markKey(card)] = {-1, -1, hash(serial)};
++}
++
++bool cardMarked(const Base& b, const std::string& card) { return b.count(markKey(card)) != 0; }
++
++bool recordsOfOther(const Base& b, const std::string& card) {
++    const std::string serial = cardKeySerial(card);
++    const auto it = b.find(markKey(card));
++    return !serial.empty() && it != b.end() && it->second.hash != hash(serial);
++}
++
++void forgetCard(Base* b, const std::string& card) {
++    const std::string id = cardKeyId(card), prefix = id + "\x1f", folders = baseKey(id, "\x1e", "");
++    const uint64_t tag = hash(id), gone = hash(prefix);
++    for (auto it = b->begin(); it != b->end();) {
++        if (it->first.compare(0, folders.size(), folders) == 0) {   // the app folders' records, and the mark
++            it = b->erase(it);
++            continue;
++        }
++        // Blank, not erased: of the profiles RetroArch got in one go only the key says they are the player's.
++        if (it->first.compare(0, prefix.size(), prefix) == 0) it->second = State{};
++        if (it->first[0] == '\x1f' && it->second.hash == tag) it->second.hash = gone;   // an app's file and the card it came from
++        ++it;
++    }
++}
++
++Seen cardSeen(const Base& b, const std::string& card) {
++    const bool others = recordsOfOther(b, card);
++    bool any = false;
++    for (const auto& kv : b) {
++        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
++        if (id == cardKeyId(card) && !others) return Seen::This;
++        any = any || !id.empty();
++    }
++    return any ? Seen::Others : Seen::None;
++}
++
++CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt) {
++    if (!recordsOfOther(b, card)) return CardSync::Go;
++    return adopt || adopted == card ? CardSync::Forget : CardSync::Refuse;
 +}
 +
 +uint64_t hash(const std::string& data) {   // FNV-1a
@@ -9650,10 +9760,10 @@ index 00000000000..13e391fcb3f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..16a53c758c3
+index 00000000000..394dca73617
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,330 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -9805,6 +9915,48 @@ index 00000000000..16a53c758c3
 +// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
 +// Cube names its card: 00000000-0000-0000-0000-000000000001).
 +bool isVolumeId(const std::string& s);
++
++// Which card is in. The RG Cube's vold names a card by its place in the mount order: every Cube's first
++// card is ...0001, so the id alone takes another card for the one adopted, whose files then went over
++// the emulators' and whose missing files were deleted there (review 729). So a card is known by its id
++// and its own serial (nanoplat::Volumes::serial).
++//
++// The serial in the first bytes of a volume (2 KB hold all of them): exFAT's, FAT's, NTFS's, or the UUID
++// of ext4 and f2fs. "" when there is none, it is 0, or the filesystem is another one.
++std::string volumeSerial(const std::string& head);
++// A card as the properties hold it (the card adopted, left alone, failed, taking this device's files):
++// "<id>#<serial>", or the id alone when the serial is not known, as builds before wrote it.
++std::string cardKey(const std::string& id, const std::string& serial);
++std::string cardKeyId(const std::string& key);   // its id
++// The same card: the same id, and the same serial where both are known. One that is not known (a
++// property from a build before, a serial that cannot be read) leaves it to the id, as before. "" is no card.
++bool sameCard(const std::string& a, const std::string& b);
++
++// What the home does with the card that came in (card: its key), from the properties' cards.
++enum class CardStep {
++    Keep,    // adopted before: kept in step
++    Leave,   // left alone this boot (Not Now), or its adoption failed
++    New,     // adopted, or asked about first (cardSeen)
++};
++CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed);
++
++// The records of the last sync are kept by the card's id, with a mark of whose they are: its serial.
++void markCard(Base* b, const std::string& card);   // no serial known: nothing
++bool cardMarked(const Base& b, const std::string& card);   // the records of its id name a card
++// The records of card's id are another card's (their mark names another serial).
++bool recordsOfOther(const Base& b, const std::string& card);
++// The records of card's id count no more, and what they brought into the apps is told as another card's from
++// now on: card is as one never synced, so nothing counts as deleted on either side. The files' records are
++// blanked (recordCounts), so the player's files stay known and go to the new card too.
++void forgetCard(Base* b, const std::string& card);
++// Whom the records know: this card, only others, or none.
++enum class Seen { This, Others, None };
++Seen cardSeen(const Base& b, const std::string& card);
++// What a sync with card does about the records. Refuse: they are another card's and nobody chose this one,
++// so nothing is synced and the card is to be asked about. Forget: they are another card's, and this one
++// is being adopted (adopt), or was by name and serial (a move from the menu).
++enum class CardSync { Go, Forget, Refuse };
++CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt);
 +
 +// text with the emulator_config folder of a card that is out (absent(id)) named on the card with id
 +// instead: as a path (/storage/<id>/..., /mnt/media_rw/<id>/...) or in a content:// folder grant
@@ -35757,7 +35909,7 @@ index dcd7bbaf475..de1b739566a 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..c701fea4257 100644
+index 88e7cae6699..8c3caf3f6c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -41607,7 +41759,7 @@ index 88e7cae6699..c701fea4257 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7950,176 @@ private:
+@@ -5424,7 +7950,177 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -41754,6 +41906,7 @@ index 88e7cae6699..c701fea4257 100644
 +    int mEmuMoveLockFd = -1;       // a move of emulator files holds it (kEmuMoveLock) until it ends
 +    std::atomic<int> mEmuSyncRestored{0};   // files the syncs brought into apps (setup's page)
 +    std::string mEmuSdCard;   // the card this Nano looked at ("" none yet, or out)
++    std::string mEmuSdKey;    // that card by its id and serial (emusync::cardKey): another one has the same path
 +    int64_t mEmuSdCheckMs = 0, mEmuSdSyncMs = 0;
 +    bool mEmuSdAdoptPending = false;
 +    bool mEmuSdAppWins = false;   // the card being adopted takes this device's files
@@ -41761,7 +41914,7 @@ index 88e7cae6699..c701fea4257 100644
 +    bool mSdMoveQuiet = false;    // that check's notices only go to the log
 +    bool mSdMoveQuietJob = false; // the move it started: its notices too
 +    bool mEmuSdAdoptStalled = false;   // the adoption waits on a scrape, a BIOS install or setup
-+    std::string mEmuSdAdoptingId;      // the card the adoption's move is for (kEmuSdCardProp once done)
++    std::string mEmuSdAdoptingId;      // the card the adoption's move is for, by its key (kEmuSdCardProp once done)
 +    int mEmuSdLockFd = -1;
 +    // What waits while emulator files move (NanoMoveGate.h; NanoSdMove.cpp). An overlay launch waits
 +    // only for a move that touches it, a game for any; after a game's move (or for the card to
