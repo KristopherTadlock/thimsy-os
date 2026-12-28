@@ -71,3 +71,7 @@ CONFIG_RGXX3_BUZZ_IN_BACKGROUND=y
 # The data cache on before U-Boot relocates (CU-BOOT-1500; patch 0005, FlipBase's):
 # binding the drivers from the device tree without it takes about half a second.
 CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE=y
+
+# The power chip's bus at 375 instead of 100 kHz, in U-Boot only (CU-BOOT-1500; patch
+# 0902 has the file and the way back to 100 kHz when a transfer fails).
+CONFIG_DEVICE_TREE_INCLUDES="rk3566-anbernic-rgxx3-i2c0.dtsi"

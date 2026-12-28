@@ -66,7 +66,8 @@ class SeriesTest(unittest.TestCase):
                                                      "0005-rockchip-rk3568-dcache-before-relocation.patch",
                                                      "0007-zstd-build-at-O2.patch",
                                                      "0900-rockchip-export-the-boot-mode-and-power-on-source.patch",
-                                                     "0901-rgxx3-buzz-beside-the-card-read.patch"])
+                                                     "0901-rgxx3-buzz-beside-the-card-read.patch",
+                                                     "0902-rgxx3-i2c0-faster.patch"])
 
     def test_flipbase_patches_name_their_origin(self):
         # linux/gpl/README.md: a licence line first, then where the file is from. FlipBase is MIT, whose

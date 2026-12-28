@@ -47,7 +47,8 @@ DEV = (UBOOT / "uboot-dev.fragment").read_text(encoding="utf-8")
 class SwitchesTest(unittest.TestCase):
     # Each step's option, and its value with the step off.
     STEPS = {"CONFIG_RGXX3_BUZZ_IN_BACKGROUND": "n",
-             "CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE": "n"}
+             "CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE": "n",
+             "CONFIG_DEVICE_TREE_INCLUDES": '""'}
 
     def test_every_step_is_on_and_can_be_taken_off_a_test_card(self) -> None:
         off = options("\n".join(line[3:] for line in DEV.splitlines() if line.startswith("#: ")))
@@ -67,6 +68,24 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(ifs, ["+#if !defined(CONFIG_XPL_BUILD) && defined(CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE)"] * 2)
         # Tables larger than the room for them: the cache stays off until relocation, as before.
         self.assertIn("get_page_table_size() > EARLY_TLB_SIZE", text)
+
+
+class PowerChipBusTest(unittest.TestCase):
+    PATCH = "0902-rgxx3-i2c0-faster.patch"
+
+    def test_the_named_file_keeps_to_fast_mode(self) -> None:
+        name = RELEASE["CONFIG_DEVICE_TREE_INCLUDES"].strip('"')
+        dtsi = added(self.PATCH, "arch/arm/dts/" + name)
+        hz = [int(v) for v in re.findall(r"clock-frequency = <(\d+)>;", dtsi)]
+        self.assertEqual(hz, [375000])
+        self.assertIn("&i2c0 {", dtsi)
+        # U-Boot's driver gives SCL two equal halves; fast mode wants at least 1.3 us low.
+        self.assertGreaterEqual(1e9 / hz[0] / 2, 1300)
+
+    def test_a_failed_transfer_goes_back_to_100_khz(self) -> None:
+        code = added(self.PATCH, "drivers/i2c/rk_i2c.c")
+        self.assertIn("if (ret && i2c->speed > I2C_SPEED_STANDARD_RATE) {", code)
+        self.assertEqual(code.count("ret = rockchip_i2c_xfer_once(i2c, msg, nmsgs);"), 2)
 
 
 HARNESS = """
