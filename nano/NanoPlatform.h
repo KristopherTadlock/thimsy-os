@@ -267,7 +267,8 @@ class Volumes {
 
     // The card emulator files are kept on (NanoSdMove.cpp's sdDirectOk, sdRawMounted,
     // sdSlotVolumeThere and emuCardWaiting; W37-storage). `id` is a volume id the caller checked
-    // (no '/', not "." or ".."). None of these opens a block device (decision I40).
+    // (no '/', not "." or ".."). None of these but the firmware's serial() opens a block device
+    // (decision I40).
     //
     // The folder volume `id` itself is mounted on, under what apps see at /storage/<id>: the
     // firmware's /mnt/media_rw/<id> (MediaProvider's FUSE view sits on top of it); on Linux
@@ -285,6 +286,15 @@ class Volumes {
     // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
     // the drive's own mount already, with no FUSE layer.
     virtual bool directMountOk(const std::string& id) = 0;
+    // The mounted volume's own serial, in *out ("" when it has none or it cannot be read), where `id`
+    // does not say it: the RG Cube's vold names every first card ...0001. It is read from the card once
+    // for each time the card goes in, and only with mayRead; without it (the render thread) the card is
+    // never waited for, and false says that it was not read yet. Here: the id names the volume already
+    // (Linux's is the serial), so there is nothing more to say.
+    virtual bool serial(const std::string& /*id*/, bool /*mayRead*/, std::string* out) {
+        out->clear();
+        return true;
+    }
 };
 
 // --- Power (G7-power) ----------------------------------------------------------------------------

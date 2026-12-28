@@ -1074,3 +1074,209 @@ TEST(EmuSync, AFileStillToBeFilledAgainIsKnownButNeverSynced) {
     EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
     EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
 }
+
+// ---------------------------------------------------------------------------
+// Which card is in (review 729): every RG Cube names its first card ...0001
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const std::string kCube = "00000000-0000-0000-0000-000000000001", kCube2 = "00000000-0000-0000-0000-000000000002";
+const std::string kCardA = emusync::cardKey(kCube, "9602-C755"), kCardB = emusync::cardKey(kCube, "1A2B-3C4D");
+
+std::string fileKey(const std::string& id, const std::string& name = "a.xml") {
+    return emusync::baseKey(id, "ppsspp", "shared_prefs/" + name);
+}
+
+// Nano with a card's files synced: the properties, the records, and what follows when a card comes in.
+struct Device {
+    std::string adopted, skipped, failed;
+    emusync::Base base;
+
+    // A card synced here by a build before: the id alone, records without a mark.
+    static Device before() {
+        Device d;
+        d.adopted = kCube;
+        d.base[fileKey(kCube)] = {100, 200, 7};
+        d.base[emusync::baseKey(kCube, "\x1e", "/data/data/org.ppsspp.ppsspp")] = {55, -1, 0};
+        d.base[fileKey("")] = {100, -1, emusync::hash(kCube)};   // the app's copy came from the card
+        return d;
+    }
+    // The same one after its first sync with this build.
+    static Device withA() {
+        Device d = before();
+        EXPECT_TRUE(d.sync(kCardA));
+        return d;
+    }
+    emusync::CardStep in(const std::string& card) const { return emusync::cardStep(card, adopted, skipped, failed); }
+    // A sync with card, as emuSettingsSync begins it: false when nothing may be synced.
+    bool sync(const std::string& card, bool adopt = false) {
+        const emusync::CardSync what = emusync::cardSync(base, card, adopted, adopt);
+        if (what == emusync::CardSync::Refuse) {
+            if (emusync::sameCard(card, adopted)) adopted.clear();
+            return false;
+        }
+        if (what == emusync::CardSync::Forget) emusync::forgetCard(&base, card);
+        if (!emusync::cardMarked(base, card)) emusync::markCard(&base, card);
+        if (adopted == emusync::cardKeyId(card)) adopted = card;
+        base = emusync::baseLoad(emusync::baseSave(base));   // as the next sync finds it
+        return true;
+    }
+    bool asks(const std::string& card) const {
+        return in(card) == emusync::CardStep::New && emusync::cardSeen(base, card) == emusync::Seen::Others;
+    }
+};
+
+std::string sector(size_t size, std::initializer_list<std::pair<size_t, std::string>> parts) {
+    std::string s(size, '\0');
+    for (const auto& p : parts) s.replace(p.first, p.second.size(), p.second);
+    return s;
+}
+
+}  // namespace
+
+// The update: the card in is the one adopted, nothing is asked, its records count on, and it is known by
+// its serial from then on.
+TEST(EmuSyncCard, TheFirstRunAfterAnUpdateAsksNothing) {
+    Device d = Device::before();
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));
+    ASSERT_TRUE(d.sync(kCardA));
+    EXPECT_EQ(kCardA, d.adopted);
+    EXPECT_EQ((emusync::State{100, 200, 7}), d.base[fileKey(kCube)]);
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));
+    EXPECT_TRUE(d.sync(kCardA));
+}
+
+// The fault: another card under the same name was synced by the first one's records.
+TEST(EmuSyncCard, AnotherCardUnderTheSameNameIsAskedAboutAndNotSynced) {
+    Device d = Device::withA();
+    EXPECT_TRUE(d.asks(kCardB));
+    EXPECT_FALSE(emusync::sameCard(kCardB, d.adopted));   // so no sync before a game either
+    const emusync::Base records = d.base;
+    EXPECT_FALSE(d.sync(kCardB));   // one that was on its way when the cards were changed
+    EXPECT_EQ(records, d.base);
+    EXPECT_EQ(kCardA, d.adopted);
+}
+
+TEST(EmuSyncCard, NotNowLeavesThatCardAloneAndTheFirstOneGoesOn) {
+    Device d = Device::withA();
+    d.skipped = kCardB;
+    EXPECT_EQ(emusync::CardStep::Leave, d.in(kCardB));
+    EXPECT_FALSE(emusync::sameCard(kCardB, d.adopted));
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));   // back in the same boot: neither left alone nor asked about
+    EXPECT_TRUE(d.sync(kCardA));
+    EXPECT_EQ(1u, d.base.count(fileKey(kCube)));
+}
+
+// Adopted after the question: nothing the first card had counts as deleted on this one.
+TEST(EmuSyncCard, AnAdoptedCardIsAsOneNeverSynced) {
+    Device d = Device::withA();
+    d.adopted.clear();   // emuSdAdoptBegin
+    ASSERT_TRUE(d.sync(kCardB, true));
+    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+    EXPECT_EQ(0u, d.base.count(emusync::baseKey(kCube, "\x1e", "/data/data/org.ppsspp.ppsspp")));
+    ASSERT_EQ(1u, d.base.count(fileKey("")));   // what the first card brought is told as another card's
+    EXPECT_NE(emusync::hash(kCube), d.base[fileKey("")].hash);
+    d.base[fileKey(kCube, "b.xml")] = {1, 2, 3};
+    ASSERT_TRUE(d.sync(kCardB, true));   // run again (it stopped early): its own records stay
+    EXPECT_EQ(1u, d.base.count(fileKey(kCube, "b.xml")));
+}
+
+TEST(EmuSyncCard, TheFirstCardBackAfterAnotherWasAdoptedIsAskedAbout) {
+    Device d = Device::withA();
+    d.adopted.clear();
+    ASSERT_TRUE(d.sync(kCardB, true));
+    EXPECT_TRUE(d.asks(kCardA));   // also when the other's adoption did not finish
+    d.adopted = kCardB;
+    EXPECT_TRUE(d.asks(kCardA));
+    EXPECT_FALSE(d.sync(kCardA));
+}
+
+TEST(EmuSyncCard, TheFirstCardBackBeforeTheOthersSyncRanGoesOn) {
+    Device d = Device::withA();
+    d.adopted.clear();
+    EXPECT_FALSE(d.asks(kCardA));
+    EXPECT_EQ(emusync::Seen::This, emusync::cardSeen(d.base, kCardA));
+}
+
+// Its serial cannot be read, or is 0: known by the id, as before, and what is known stays.
+TEST(EmuSyncCard, AnUnreadableSerialIsAsBefore) {
+    Device d = Device::withA();
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCube));
+    ASSERT_TRUE(d.sync(kCube));
+    EXPECT_EQ(kCardA, d.adopted);
+    EXPECT_TRUE(d.asks(kCardB));
+    Device old = Device::before();   // never readable
+    ASSERT_TRUE(old.sync(kCube));
+    EXPECT_EQ(kCube, old.adopted);
+    EXPECT_FALSE(emusync::cardMarked(old.base, kCube));
+}
+
+// Formatted anew it has another serial: as a card never synced, so nothing is deleted for being gone.
+TEST(EmuSyncCard, AFormattedCardIsANewOne) {
+    Device d = Device::withA();
+    const std::string formatted = emusync::cardKey(kCube, "7777-0001");
+    EXPECT_EQ(emusync::CardStep::New, d.in(formatted));
+    ASSERT_TRUE(d.sync(formatted, true));
+    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+}
+
+// A copy made whole on a PC has the same serial: as before.
+TEST(EmuSyncCard, AClonedCardIsTheSameOne) {
+    const Device d = Device::withA();
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(emusync::cardKey(kCube, "9602-C755")));
+}
+
+// A USB drive mounted first takes ...0001 and the card is ...0002: asked about, as before.
+TEST(EmuSyncCard, TheCardUnderAnotherNameIsAskedAbout) {
+    const Device d = Device::withA();
+    EXPECT_TRUE(d.asks(emusync::cardKey(kCube2, "9602-C755")));
+    EXPECT_TRUE(Device::before().asks(kCube2));
+}
+
+// Power lost between the records' mark and the property: the property still has the id alone.
+TEST(EmuSyncCard, TheRecordsMarkAloneKeepsAnotherCardOut) {
+    Device d = Device::withA();
+    d.adopted = kCube;
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardB));
+    EXPECT_FALSE(d.sync(kCardB));
+    EXPECT_TRUE(d.adopted.empty());
+    EXPECT_TRUE(d.asks(kCardB));
+}
+
+// Move Emulator Files to microSD chose the other card: no question, but not by the first one's records.
+TEST(EmuSyncCard, ACardAdoptedByAMoveFromTheMenu) {
+    Device d = Device::withA();
+    d.adopted = kCardB;
+    ASSERT_TRUE(d.sync(kCardB));
+    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+    EXPECT_EQ(kCardB, d.adopted);
+}
+
+TEST(EmuSyncCard, AFailedAdoptionHoldsForThatCardOnly) {
+    Device d = Device::withA();
+    d.failed = kCardB;
+    EXPECT_EQ(emusync::CardStep::Leave, d.in(kCardB));
+    EXPECT_EQ(emusync::CardStep::New, d.in(emusync::cardKey(kCube, "7777-0001")));
+    d.failed = kCardA;
+    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));   // the one adopted is kept in step all the same
+    EXPECT_FALSE(emusync::sameCard("", kCardA));
+    EXPECT_FALSE(emusync::sameCard("", ""));
+}
+
+TEST(EmuSyncCard, SerialsOfTheFilesystemsACardCanHave) {
+    const std::string sig("\x55\xAA", 2), serial("\x55\xC7\x02\x96", 4), uuid("\x01\x23\x45\x67\x89\xAB\xCD\xEF\x01\x23\x45\x67\x89\xAB\xCD\xEF", 16);
+    const std::string jump("\xEB\x58\x90", 3), sector512("\x00\x02", 2), fats("\x02", 1), ext("\x29", 1), fatSize("\x10\x00", 2);
+    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{3, "EXFAT   "}, {100, serial}, {510, sig}})));
+    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {66, ext}, {67, serial}, {510, sig}})));   // FAT32
+    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {22, fatSize}, {38, ext}, {39, serial}, {510, sig}})));   // FAT16
+    EXPECT_EQ("000000009602C755", emusync::volumeSerial(sector(2048, {{3, "NTFS    "}, {72, serial}, {510, sig}})));
+    EXPECT_EQ("0123456789ABCDEF0123456789ABCDEF", emusync::volumeSerial(sector(2048, {{1080, "\x53\xEF"}, {1128, uuid}})));   // ext4
+    EXPECT_EQ("0123456789ABCDEF0123456789ABCDEF", emusync::volumeSerial(sector(2048, {{1024, "\x10\x20\xF5\xF2"}, {1132, uuid}})));   // f2fs
+    // None: 0, a FAT without the field, a short read, another filesystem.
+    EXPECT_EQ("", emusync::volumeSerial(sector(2048, {{3, "EXFAT   "}, {510, sig}})));
+    EXPECT_EQ("", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {67, serial}, {510, sig}})));
+    EXPECT_EQ("", emusync::volumeSerial(sector(100, {{3, "EXFAT   "}})));
+    EXPECT_EQ("", emusync::volumeSerial(std::string()));
+    EXPECT_EQ("", emusync::volumeSerial(std::string(2048, '\0')));
+}
