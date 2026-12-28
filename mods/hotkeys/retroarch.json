@@ -93,6 +93,14 @@
       "format": "retroarch_cfg",
       "mode": "onceIfDefault",
       "always": true,
+      "defaults": {"builtin_imageviewer_enable": ["true"]},
+      "values": {"builtin_imageviewer_enable": "false"}
+    },
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "onceIfDefault",
+      "always": true,
       "defaults": {
         "input_player1_reserved_device": [
           ""
