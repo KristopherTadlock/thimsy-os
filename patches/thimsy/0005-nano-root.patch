@@ -1,3 +1,766 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
+index 2a527c2ab64..444d0334dbf 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
+@@ -25,37 +25,31 @@
+ #include <cstring>
+ #include <dirent.h>
+ #include <fcntl.h>
+-#include <atomic>
+-#include <thread>
++#include <mutex>
+ #include <unistd.h>
+ #include <math.h>
+ #include <string>
+ 
+-#include <aidl/android/hardware/health/BatteryStatus.h>
+-#include <aidl/android/hardware/health/IHealth.h>
+-#include <aidl/android/hardware/light/ILights.h>
+-#include <aidl/android/hardware/light/HwLight.h>
+-#include <aidl/android/hardware/light/HwLightState.h>
+-#include <aidl/android/hardware/light/LightType.h>
+-#include <android/binder_manager.h>
+-#include <android/hardware/health/2.0/IHealth.h>   // HIDL fallback (Brick ships @2.0)
+-
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
+ #include <sys/stat.h>   // isLaunchReady FUSE-mount probe
+ 
+ #include "NanoBacklight.h"
++#include "NanoDisplayTarget.h"   // kArrangeWaitMs for the launch toast
++#include "NanoFileExplorerRules.h"   // kAndroidFolder
+ #include "NanoI18n.h"
+ #include "NanoMenu.h"
+ #include "NanoMenuShaders.h"
+-#include "NanoMenuUtils.h"   // setQrRomPath / readPathFile for the QR arming sync
++#include "NanoPlatform.h"
++#include "NanoPowerHold.h"   // shutdownExit, isRetroArchProcess
++#include "NanoSdMove.h"
+ #include "NanoSliderHud.h"
+ 
+ namespace android {
+ 
+ // Adapter that routes the shared NanoSliderHud spec through NanoMenu's private
+-// GL primitives, so the home menu's volume/brightness HUD is pixel-identical to
+-// the drastic-nano in-game overlay. Friended in NanoMenu.h.
++// GL primitives, so the home menu's volume/brightness HUD matches the shared
++// slider spec exactly. Friended in NanoMenu.h.
+ struct NanoMenuSliderBackend {
+     NanoMenu* m;
+     void rect(float x, float y, float w, float h,
+@@ -110,38 +104,7 @@ void NanoMenu::writeSysfsInt(const char* path, int value) {
+ // Set backlight brightness via the ILights AIDL HAL (portable across devices).
+ // Returns true if HAL call succeeded, false if HAL not available yet.
+ bool NanoMenu::setBrightnessViaHal(int brightness) {
+-    using aidl::android::hardware::light::ILights;
+-    using aidl::android::hardware::light::HwLight;
+-    using aidl::android::hardware::light::HwLightState;
+-    using aidl::android::hardware::light::LightType;
+-
+-    ndk::SpAIBinder binder(
+-            AServiceManager_checkService("android.hardware.light.ILights/default"));
+-    if (!binder.get()) {
+-        return false;
+-    }
+-    std::shared_ptr<ILights> hal = ILights::fromBinder(binder);
+-    if (!hal) {
+-        return false;
+-    }
+-
+-    std::vector<HwLight> lights;
+-    hal->getLights(&lights);
+-    // Drive EVERY backlight light, not just the first: dual-panel devices
+-    // (RG DS) can expose one HwLight per panel, and stopping at the first
+-    // left the second panel unblanked across sleep and untouched by the
+-    // brightness HUD.
+-    bool any = false;
+-    for (const auto& light : lights) {
+-        if (light.type == LightType::BACKLIGHT) {
+-            HwLightState state{};
+-            // Standard Android convention: brightness in alpha channel of ARGB
+-            state.color = 0xFF000000 | (brightness << 16) | (brightness << 8) | brightness;
+-            hal->setLightState(light.id, state);
+-            any = true;
+-        }
+-    }
+-    return any;
++    return nanoplat::get().power->setBrightnessViaHal(brightness);
+ }
+ 
+ void NanoMenu::adjustBrightness(int direction) {
+@@ -174,46 +137,17 @@ void NanoMenu::syncBrightnessToAndroid() {
+     char buf[16];
+     snprintf(buf, sizeof(buf), "%d", mBrightness);
+     property_set("persist.gammaos.nano.brightness", buf);
+-    static std::atomic<int> sPending{-1};      // latest level to push (-1 none)
+-    static std::atomic<int> sPushed{-1};       // last level handed to `settings put`
+-    static std::atomic<bool> sRunning{false};
+-    if (sPushed.load() == mBrightness && sPending.load() < 0) return;   // already mirrored
+-    sPending.store(mBrightness);
+-    if (sRunning.exchange(true)) return;       // the worker drains sPending before it exits
+-    std::thread([]() {
+-        nanoThreadNormalPriority();
+-        for (;;) {
+-            const int lvl = sPending.exchange(-1);
+-            if (lvl < 0) break;
+-            sPushed.store(lvl);
+-            char cmd[128];
+-            snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
+-            (void)system(cmd);
+-        }
+-        sRunning.store(false);
+-        // A level queued between the last exchange and the flag clear is picked up by the next
+-        // call (it sees sPending >= 0 and starts a new worker).
+-    }).detach();
++    nanoplat::get().power->mirrorBrightness(mBrightness);
+ }
+ 
+ int NanoMenu::readAndroidBrightness() {
+-    FILE* fp = popen("settings get system screen_brightness 2>/dev/null", "r");
+-    if (!fp) return -1;
+-    char buf[32] = {};
+-    if (fgets(buf, sizeof(buf), fp)) {
+-        pclose(fp);
+-        int val = atoi(buf);
+-        if (val >= 1 && val <= 255) return val;
+-    } else {
+-        pclose(fp);
+-    }
+-    return -1;
++    return nanoplat::get().power->savedBrightness();
+ }
+ 
+ // DSi / Minima themed slider HUD. Reuses the shared NanoSliderHud geometry + procedural icons so
+ // sizing/stacking match the XMB slider, but wraps them in the active theme's chrome: DSi = a light
+ // glossy rounded panel with a favColour-blue bar and dark icon/label; Minima = a flat dark rounded
+-// card with the Colour-accent bar and white icon/label. The XMB / in-app / drastic path keeps the
++// card with the Colour-accent bar and white icon/label. The XMB / in-app path keeps the
+ // shared flat system slider unchanged (user 2026-07-30).
+ void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
+     using namespace nano_slider;
+@@ -260,6 +194,30 @@ void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
+ 
+     const float textX = barX + barW + barGap, textY = bgY + (bgH - textPx) * 0.5f;
+     drawText(pctStr, textX, textY, tscale, inkR, inkG, inkB, 1.0f);
++    if (!isVolume && mPs3BrightSlider) brightSliderTouch({bgX, bgY, bgW, bgH}, {barX, barY, barW, barH});
++}
++
++// The Quick Menu brightness slider: a tap off it closes it (like Circle), a drag along it steps the
++// level, a tap on either half of it steps once down or up.
++void NanoMenu::brightSliderTouch(const TouchRect& panel, const TouchRect& bar) {
++    mTouch.block({0.0f, 0.0f, (float)mWidth, (float)mHeight}, [this]() {
++        if (!mPs3BrightSlider) return;
++        mPs3BrightSlider = false; mShowBrightnessBar = false; mBrightnessBarTimer = 0;
++        mDisplayDirty = true;
++    });
++    auto step = [this](int dir) {
++        if (!mPs3BrightSlider) return false;
++        const int before = mBrightness;
++        adjustBrightness(dir);
++        mDisplayDirty = true;
++        return mBrightness != before;
++    };
++    mTouch.scroll(panel, TouchZones::kAcross, fmaxf(1.0f, bar.w * 26.0f / 255.0f), [this, step](int dir) {
++        return mTouch.tracking() && step(-dir);   // a drag right brightens; let go: no fling
++    });
++    const float mid = bar.x + bar.w * 0.5f;
++    mTouch.tap({panel.x, panel.y, mid - panel.x, panel.h}, [step]() { step(-1); });
++    mTouch.tap({mid, panel.y, panel.x + panel.w - mid, panel.h}, [step]() { step(+1); });
+ }
+ 
+ // Cache the 12/24-hour clock preference. nano runs in the bootanim SELinux domain, which
+@@ -298,14 +256,16 @@ void NanoMenu::renderBrightnessBar() {
+     }
+ 
+     // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider (top slot).
+-    if (mNdsTheme || mMinimaTheme) {
++    if ((mNdsTheme || mMinimaTheme) && !mHudParkedDraw) {   // parked: the flat slider (parity-08)
+         renderThemedSliderHud(false, mBrightness * 100 / 255, 0);
+         return;
+     }
+     // Shared spec (see NanoSliderHud.h): brightness shows in the top slot.
+     NanoMenuSliderBackend be{this};
++    float r[8];
+     nano_slider::draw(be, (float)mWidth, (float)mHeight,
+-                      nano_slider::kBrightness, mBrightness * 100 / 255, 0);
++                      nano_slider::kBrightness, mBrightness * 100 / 255, 0, r);
++    if (mPs3BrightSlider) brightSliderTouch({r[0], r[1], r[2], r[3]}, {r[4], r[5], r[6], r[7]});
+ }
+ 
+ // ---------------------------------------------------------------------------
+@@ -360,7 +320,7 @@ void NanoMenu::renderVolumeBar() {
+     int pct = (mMaxVolume > 0) ? (mVolume * 100 / mMaxVolume) : 0;
+     int slot = mShowBrightnessBar ? 1 : 0;
+     // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider.
+-    if (mNdsTheme || mMinimaTheme) {
++    if ((mNdsTheme || mMinimaTheme) && !mHudParkedDraw) {   // parked: the flat slider (parity-08)
+         renderThemedSliderHud(true, pct, slot);
+         return;
+     }
+@@ -407,15 +367,103 @@ bool NanoMenu::isLaunchReady() const {
+     // could otherwise block launches indefinitely. Returns true the instant FUSE is
+     // up, so the launch fires as soon as it is genuinely safe.
+     struct stat st;
+-    if (stat("/storage/emulated/0/Android", &st) != 0 || !S_ISDIR(st.st_mode))
++    if (stat(fexp::kAndroidFolder, &st) != 0 || !S_ISDIR(st.st_mode))   // deleted in the File Explorer, it is made again
+         return false;
++    // Condition 3: no BIOS install running (a launch hand-off ends this process, and the worker with it).
++    if (mBios->running.load()) return false;
++    // Condition 4: no File Explorer operation running (the same: a half-written zip or file), and no media
++    // being deleted on a network share (what is left would stay, without a word).
++    if (mFeOp || mFeRemoteJob) return false;
++    // Condition 5: no microSD card being adopted (emulator files moving under the emulators).
++    if (emuSdAdopting()) return false;
++    // Condition 6: no emulator files moving, in this Nano or the other.
++    if (emuMoveRunning()) return false;
++    // Condition 7: the card emulator files are kept on has mounted (it mounts seconds after the
++    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).
++    if (emuCardWaiting()) return false;
++    // Condition 8: the screens are arranged as asked: a dock notice that just closed, or a mode switch,
++    // re-arranges them up to a second later (dockArrangeWaiting, 3 s at most).
++    if (dockArrangeWaiting()) return false;
+     return true;
+ }
+ 
++// What the highlight is on, by the game or app and not by its place: a list that is sorted again keeps its
++// answer, another row does not.
++std::string NanoMenu::launchFocus() {
++    if (!mPs3Xmb) return std::string();
++    if (mEsdeTheme && mEsdeMenuActive && mEsdeMenuPage == ESDE_PG_APPS)   // the ES-DE menu's apps, over the home
++        return mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size() ? mAppEntries[mEsdeMenuSel].packageName
++                                                                           : std::string();
++    if (mEsdeTheme && mPs3Stack.empty()) {
++        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
++        const int s = mEsdeSysList[mEsdeSysSel];
++        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
++        const auto& roms = mXmbSystems[s].roms;
++        return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
++    }
++    if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();
++    const std::vector<Ps3Item>& items = ps3CurItems();
++    const int sel = ps3CurSel();
++    if (sel < 0 || sel >= (int)items.size()) return std::string();
++    const Ps3Item& it = items[sel];
++    const std::string rom = rowRom(it);
++    return !rom.empty() ? rom : std::to_string((int)it.kind) + ":" + (it.payloadStr.empty() ? it.label : it.payloadStr);
++}
++
++bool NanoMenu::launchBehindModal() {
++    const bool modal = ndsInModal();
++    if (!modal) mLaunchFromModal = false;
++    return modal && !mLaunchFromModal;
++}
++
+ void NanoMenu::showLaunchBusyToast() {
++    if (mNdsButtonSelect && !mOverlayMode) return;   // DSi home: a button never launches (ndsNavSelect), so nothing waits
++    mLaunchFocus = launchFocus();
++    mLaunchFromModal = ndsInModal();
++    mGSearchWaits = false;   // the launch asked for now, not a search result's from before
+     mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
+     mShowLaunchBusy = true;
+     mLaunchBusyTimer = 180; // ~3s at 60fps
++    if (mBios->running.load()) {
++        // A BIOS install: only said, never queued (a later re-fire could land on another item).
++        mBusyLine1 = trDyn("A BIOS install is running. Try again when it finishes.");
++        mLaunchPending = false;
++        return;
++    }
++    if (mFeOp || mFeRemoteJob) {   // likewise only said: a copy or extract can take minutes
++        mBusyLine1 = trDyn("A file operation is running. Try again when it finishes.");
++        mLaunchPending = false;
++        return;
++    }
++    if (emuQuietMoveRunning()) {   // the look after a game moves new files: its progress, with Circle to stop it
++        emuMoveWaitShow();
++        return;
++    }
++    if (emuSdAdopting()) {   // seconds at most for the settings; the launch waits for it
++        mLaunchPending = mFileJobKind != 4;
++        mBusyLine1 = mLaunchPending ? trDyn("Getting emulator settings from the microSD card...")
++                                    : trDyn("Emulator files are moving to the microSD card. Try again when it finishes.");
++        return;
++    }
++    if (emuMoveRunning()) {   // only said, like a file operation
++        mBusyLine1 = trDyn("Emulator files are moving to the microSD card. Try again when it finishes.");
++        mLaunchPending = false;
++        return;
++    }
++    if (emuCardWaiting()) {   // seconds at most: the overlay's launch is queued (mLaunchQueued), the home's re-fires
++        mBusyLine1 = trDyn("Waiting for the microSD card...");
++        mBusyLine2 = trDyn("Your game will launch shortly");
++        mLaunchPending = !(mOverlayMode && !mLaunchQueued.pkg.empty());
++        if (!mLaunchPending) mLaunchBusyTimer = (int)(nanomovegate::kCardWaitMs / 1000) * 60;
++        return;
++    }
++    if (dockArrangeWaiting()) {   // a second or so: the screens being arranged again (a dock notice)
++        mBusyLine1 = trDyn("Please wait...");
++        mBusyLine2 = trDyn("Your game will launch shortly");
++        mLaunchPending = !(mOverlayMode && !mLaunchQueued.pkg.empty());
++        if (!mLaunchPending) mLaunchBusyTimer = (int)(nanodisplay::kArrangeWaitMs / 1000) * 60;
++        return;
++    }
+     mLaunchPending = true;
+ }
+ 
+@@ -433,7 +481,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+ }
+ 
+ void NanoMenu::cancelPendingLaunch() {
++    // An overlay launch queued for the card goes too; one waiting on a move whose progress is up
++    // stays (Circle stops the move there, and the launch then starts).
++    if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
+     mLaunchPending = false;
++    mGSearchWaits = false;
++    if (mDiscLaunch.chosen >= 0) { mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear(); }   // a disc chooser's answer waiting with it
+     mShowLaunchBusy = false;
+     mLaunchBusyTimer = 0;
+ }
+@@ -456,147 +509,46 @@ void NanoMenu::renderLaunchBusyToast() {
+     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
+     if (sf < 0.5f) sf = 0.5f;
+ 
+-    const char* line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1.c_str();
+-    const char* line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly")
+-                                           : mBusyLine2.c_str();
++    const std::string line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1;
++    const std::string line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly") : mBusyLine2;
+     float scale1 = 2.5f * sf;
+     float scale2 = 1.5f * sf;
+ 
+-    float w1 = measureText(line1, scale1);
+-    float w2 = measureText(line2, scale2);
+-    float wMax = fmaxf(w1, w2);
+-
+     float pad = 24.0f * sf;
+     float gap = 16.0f * sf;
++    // A long message goes on over more rows; the panel never runs off the screen's sides.
++    const float room = mWidth - pad * 2;
++    const std::vector<std::string> rows1 = wrapTextToWidth(line1, scale1, room);
++    const std::vector<std::string> rows2 = line2.empty() ? std::vector<std::string>()
++                                                         : wrapTextToWidth(line2, scale2, room);
++    float wMax = 0.0f;
++    for (const std::string& r : rows1) wMax = fmaxf(wMax, measureText(r.c_str(), scale1));
++    for (const std::string& r : rows2) wMax = fmaxf(wMax, measureText(r.c_str(), scale2));
++
+     float bgW = wMax + pad * 2;
+-    float bgH = FONT_CHAR_H * scale1 + gap + FONT_CHAR_H * scale2 + pad * 2;
++    float bgH = FONT_CHAR_H * scale1 * rows1.size() + pad * 2;
++    if (!rows2.empty()) bgH += gap + FONT_CHAR_H * scale2 * rows2.size();
+     float bgX = (mWidth - bgW) / 2.0f;
+     float bgY = (mHeight - bgH) / 2.0f;
+ 
+     drawQuad(bgX, bgY, bgW, bgH, 0.0f, 0.0f, 0.0f, 0.85f);
+ 
+     float y = bgY + pad;
+-    drawText(line1, (mWidth - w1) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
+-    y += FONT_CHAR_H * scale1 + gap;
+-    drawText(line2, (mWidth - w2) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
++    for (const std::string& r : rows1) {
++        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale1)) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
++        y += FONT_CHAR_H * scale1;
++    }
++    y += gap;
++    for (const std::string& r : rows2) {
++        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale2)) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
++        y += FONT_CHAR_H * scale2;
++    }
+ }
+ 
+ // ---------------------------------------------------------------------------
+ // Battery indicator
+ // ---------------------------------------------------------------------------
+ 
+-// Try the framework's IHealth AIDL HAL for battery state. This is the same
+-// source of truth BatteryService reads, so values stay in sync with the
+-// rest of Android (settings, system UI, apps). Returns true on success.
+-// The cached std::shared_ptr<IHealth> avoids re-resolving the binder every
+-// second; if the service restarts, isOk() will fail and we drop the handle.
+-static bool queryHealthHal(int* outPercent, bool* outCharging) {
+-    using aidl::android::hardware::health::BatteryStatus;
+-    using aidl::android::hardware::health::IHealth;
+-
+-    static std::shared_ptr<IHealth> sHal;
+-    if (!sHal) {
+-        ndk::SpAIBinder binder(AServiceManager_checkService(
+-                "android.hardware.health.IHealth/default"));
+-        if (!binder.get()) return false;
+-        sHal = IHealth::fromBinder(binder);
+-        if (!sHal) return false;
+-    }
+-
+-    int32_t cap = -1;
+-    auto s1 = sHal->getCapacity(&cap);
+-    if (!s1.isOk()) {
+-        sHal.reset();
+-        return false;
+-    }
+-    if (cap < 0) cap = 0;
+-    if (cap > 100) cap = 100;
+-    *outPercent = cap;
+-
+-    BatteryStatus status = BatteryStatus::UNKNOWN;
+-    auto s2 = sHal->getChargeStatus(&status);
+-    // If status query fails we still return a valid percent; charging stays
+-    // whatever it was. Better than dropping the whole reading.
+-    if (s2.isOk()) {
+-        *outCharging = (status == BatteryStatus::CHARGING
+-                        || status == BatteryStatus::FULL);
+-    }
+-    return true;
+-}
+-
+-// HIDL @2.0 fallback: the TrimUI Brick (and other A14 vendor stacks) register
+-// android.hardware.health@2.0::IHealth/default, not the newer AIDL HAL. This is
+-// still the framework health HAL (BatteryService's source), not raw sysfs.
+-static bool queryHealthHidl(int* outPercent, bool* outCharging) {
+-    namespace H2 = android::hardware::health::V2_0;
+-    namespace H1 = android::hardware::health::V1_0;   // BatteryStatus lives here
+-    static android::sp<H2::IHealth> sHidl;
+-    if (sHidl == nullptr) {
+-        sHidl = H2::IHealth::getService("default");
+-        if (sHidl == nullptr) return false;
+-    }
+-    int cap = -1;
+-    auto r1 = sHidl->getCapacity([&](H2::Result res, int32_t v) {
+-        if (res == H2::Result::SUCCESS) cap = v;
+-    });
+-    if (!r1.isOk()) { sHidl = nullptr; return false; }
+-    if (cap < 0) return false;
+-    if (cap > 100) cap = 100;
+-    *outPercent = cap;
+-    sHidl->getChargeStatus([&](H2::Result res, H1::BatteryStatus st) {
+-        if (res == H2::Result::SUCCESS)
+-            *outCharging = (st == H1::BatteryStatus::CHARGING
+-                            || st == H1::BatteryStatus::FULL);
+-    });
+-    return true;
+-}
+-
+-// Raw power_supply sysfs fallback. The IHealth HAL is the framework source of
+-// truth, but it is not always reachable from every process context (e.g. the
+-// resident nano overlay in the bootanim domain, or a minimal boot before the
+-// HAL registers). The kernel power_supply nodes are always present once the
+-// battery driver is up, so this keeps the indicator live when the binder path
+-// returns nothing. Scans /sys/class/power_supply/* for the first node that
+-// carries a capacity file and is of type "Battery".
+-static bool queryHealthSysfs(int* outPercent, bool* outCharging) {
+-    static const char* kBases[] = {
+-        "/sys/class/power_supply/battery",
+-        "/sys/class/power_supply/cw2015-battery",
+-        "/sys/class/power_supply/bat",
+-    };
+-    auto readInt = [](const char* path, int* out) -> bool {
+-        FILE* f = fopen(path, "r");
+-        if (!f) return false;
+-        int v = -1;
+-        int n = fscanf(f, "%d", &v);
+-        fclose(f);
+-        if (n != 1) return false;
+-        *out = v;
+-        return true;
+-    };
+-    char path[256];
+-    for (const char* base : kBases) {
+-        snprintf(path, sizeof(path), "%s/capacity", base);
+-        int cap = -1;
+-        if (!readInt(path, &cap)) continue;
+-        if (cap < 0) cap = 0;
+-        if (cap > 100) cap = 100;
+-        *outPercent = cap;
+-        // status: "Charging"/"Full"/"Discharging"/"Not charging"/"Unknown"
+-        snprintf(path, sizeof(path), "%s/status", base);
+-        FILE* f = fopen(path, "r");
+-        if (f) {
+-            char st[32] = {};
+-            if (fgets(st, sizeof(st), f))
+-                *outCharging = (strncmp(st, "Charging", 8) == 0
+-                                || strncmp(st, "Full", 4) == 0);
+-            fclose(f);
+-        }
+-        return true;
+-    }
+-    return false;
+-}
+-
+ // Read battery percentage and charging state. IHealth HAL is the primary
+ // source (matches what BatteryService exposes to the rest of the system);
+ // sysfs is the fallback if the HAL is not reachable (e.g. during early
+@@ -607,25 +559,7 @@ void NanoMenu::pollBattery() {
+     if (--mBatteryPollTicks > 0) return;
+     mBatteryPollTicks = 60; // ~1s at 60fps
+ 
+-    // Battery comes ONLY from the framework health HAL (BatteryService's source).
+-    // We deliberately do NOT read power_supply sysfs directly: in minimal boot the
+-    // HAL may not be registered yet, in which case the percentage stays unknown
+-    // (-1, indicator hidden) until the framework comes online and reports it.
+-    int pct = -1;
+-    bool charging = false;
+-    if (queryHealthHal(&pct, &charging) || queryHealthHidl(&pct, &charging)
+-        || queryHealthSysfs(&pct, &charging)) {
+-        mBatteryPercent = pct;
+-        mBatteryCharging = charging;
+-    }
+-    // Charging status: the IHealth getChargeStatus query is unreliable on this device (it
+-    // can leave the flag false while the charger is connected, so the DSi battery never
+-    // turns green). The power_supply sysfs "status" node is the kernel truth, so always
+-    // override the charging flag from it when it is readable (percentage still prefers the
+-    // HAL above). This makes plug/unplug reflect within the 1s poll.
+-    { int p2 = -1; bool c2 = false;
+-      if (queryHealthSysfs(&p2, &c2)) mBatteryCharging = c2; }
+-    // else: leave the last known value (or -1) until a source is reachable.
++    nanoplat::get().power->readBattery(mBatteryPercent, mBatteryCharging);
+ }
+ 
+ // Keep the DSi status-bar volume icon current with the REAL system volume. mVolume is only
+@@ -645,9 +579,9 @@ void NanoMenu::pollVolume() {
+     if (v[0]) { int vv = atoi(v); if (vv < 0) vv = 0; if (vv > mMaxVolume) vv = mMaxVolume; mVolume = vv; }
+ }
+ 
+-// Read the DSi top-screen status indicators (wifi / bluetooth / audio) from the
+-// kernel. These are permission-free reads (sysfs/procfs) so they work from both
+-// the primary service and the bootanim-domain overlay. Throttled like pollVolume
++// The DSi top-screen status indicators: wifi and bluetooth from the net poll, audio
++// from the kernel (a permission-free procfs read, so it works from both the primary
++// service and the bootanim-domain overlay). Throttled like pollVolume
+ // so the status bar reflects reality without hammering the filesystem every frame.
+ static bool readFirstLine(const char* path, char* out, size_t n) {
+     FILE* f = fopen(path, "r");
+@@ -665,39 +599,19 @@ void NanoMenu::pollNdsStatus() {
+     if (--mNdsStatusPollTicks > 0) return;
+     mNdsStatusPollTicks = 30; // ~0.5s at 60fps
+ 
+-    // --- radios via /sys/class/rfkill: read each entry's type + state. The
+-    // rfkill index for wlan vs bluetooth is not fixed, so key off the type name.
+-    bool wlanRadio = false, btRadio = false;
+-    char path[256], buf[64];
+-    for (int i = 0; i < 16; i++) {
+-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/type", i);
+-        if (!readFirstLine(path, buf, sizeof(buf))) {
+-            if (i == 0) continue;   // gap: keep scanning a few more before giving up
+-            if (i >= 8) break;      // no more entries
+-            continue;
+-        }
+-        bool isWlan = (strcmp(buf, "wlan") == 0);
+-        bool isBt   = (strcmp(buf, "bluetooth") == 0);
+-        if (!isWlan && !isBt) continue;
+-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/state", i);
+-        int st = 0;
+-        char sb[16];
+-        if (readFirstLine(path, sb, sizeof(sb))) st = atoi(sb);   // 1 = radio unblocked/on
+-        if (isWlan && st > 0) wlanRadio = true;
+-        if (isBt   && st > 0) btRadio  = true;
++    // --- radios: the net poll's levels, as every other theme's icons (rfkill's numbers grow each
++    // time a radio is registered again, and wlan0 is not every adapter's name).
++    {
++        std::lock_guard<std::mutex> lk(mNetStateMutex);
++        mNdsWifiState = mWifiLevel == kWifiLevel_Connected ? 2 : mWifiLevel == kWifiLevel_Disconnected ? 1 : 0;
++        mNdsBtOn = mBtLevel == kBtLevel_On || mBtLevel == kBtLevel_Connected;
+     }
+-    // wifi: on-but-not-associated (1) vs connected to an AP (2, operstate "up").
+-    int wifi = wlanRadio ? 1 : 0;
+-    if (wlanRadio && readFirstLine("/sys/class/net/wlan0/operstate", buf, sizeof(buf))
+-        && strcmp(buf, "up") == 0)
+-        wifi = 2;
+-    mNdsWifiState = wifi;
+-    mNdsBtOn = btRadio;
+ 
+     // --- audio: is sound actually coming out of the speaker right now? The
+     // ALSA playback substream status reads "state: RUNNING" while any process
+     // (nano's own players, a foreground game/app, ...) is feeding the DAC.
+     bool audio = false;
++    char path[256], buf[64];
+     for (int card = 0; card < 3 && !audio; card++) {
+         for (int dev = 0; dev < 4 && !audio; dev++) {
+             snprintf(path, sizeof(path),
+@@ -801,12 +715,12 @@ bool NanoMenu::isRetroArchRunning() {
+         if (*end != '\0' || pid <= 0) continue;
+         char cmdPath[64];
+         snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
+-        int fd = open(cmdPath, O_RDONLY);
++        int fd = open(cmdPath, O_RDONLY | O_CLOEXEC);
+         if (fd < 0) continue;
+         char cmdline[256] = {};
+-        read(fd, cmdline, sizeof(cmdline) - 1);
++        const ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
+         close(fd);
+-        if (strstr(cmdline, "retroarch")) {
++        if (n > 0 && powerhold::isRetroArchProcess(cmdline)) {
+             closedir(dir);
+             return true;
+         }
+@@ -815,32 +729,8 @@ bool NanoMenu::isRetroArchRunning() {
+     return false;
+ }
+ 
+-// True if any process has `needle` in its /proc/<pid>/cmdline. Used to detect a
+-// live RetroArch or drastic-nano session so shutdown can close it gracefully.
+-static bool procCmdlineContains(const char* needle) {
+-    DIR* dir = opendir("/proc");
+-    if (!dir) return false;
+-    struct dirent* entry;
+-    bool found = false;
+-    while ((entry = readdir(dir)) != nullptr) {
+-        if (entry->d_type != DT_DIR) continue;
+-        char* end;
+-        long pid = strtol(entry->d_name, &end, 10);
+-        if (*end != '\0' || pid <= 0) continue;
+-        char cmdPath[64];
+-        snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
+-        int fd = open(cmdPath, O_RDONLY);
+-        if (fd < 0) continue;
+-        char cmdline[256] = {};
+-        read(fd, cmdline, sizeof(cmdline) - 1);
+-        close(fd);
+-        if (strstr(cmdline, needle)) { found = true; break; }
+-    }
+-    closedir(dir);
+-    return found;
+-}
+-
+ void NanoMenu::prepareShutdown(const char* action) {
++    property_set("sys.gammaos.shutdown_started", "1");   // nano-powerwatch: a shutdown is under way
+     // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
+     // It sits over the running game as a non-focusable, input-GRABBING SF layer
+     // (overlayShow set drop_input=1), so an injected ESC is never delivered to the
+@@ -849,11 +739,22 @@ void NanoMenu::prepareShutdown(const char* action) {
+     // the app) gives the game focus so the graceful-exit ESC below actually lands.
+     // Only after that do we send the exit commands, wait for the save+quit, and
+     // finally fire the power action.
++    // Where the platform's power action closes the game itself (Linux: the session, by the stage's
++    // ladder), only the hide and the prime are Nano's: no exit key reaches a game there, so nothing is
++    // sent and nothing waited for.
++    const bool platformCloses = nanoplat::get().power->powerActionClosesGame();
++    // The game was held for the menu (PLAN.md 1.4; Android: frozen): it must run to save and quit on ESC.
++    if (mOverlayMode) overlayLetGameRun(1500);
+     if (mOverlayMode && mOverlayShown) {
+         ALOGI("NanoMenu: dismissing overlay before graceful shutdown so the game receives ESC");
++        // The game is closing, not resumed (OA-69 Q4): its pause lets the ESC through first and
++        // returns once the game can take it (the pause activity gone and the game back in front;
++        // Linux: the hook's gate open). It blocks this render thread, as the power-off already
++        // does for seconds below while the game saves (NanoPlatform.h allows it here).
++        overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
+         property_set("sys.gammaos.nano.show_overlay", "0");
+         overlayHide();
+-        usleep(300000);   // ~300ms for the layer removal + focus to settle
++        if (!platformCloses) usleep(300000);   // ~300ms for the layer removal + focus to settle
+     }
+ 
+     // Close RetroArch gracefully so it auto-saves state before the power action.
+@@ -869,83 +770,39 @@ void NanoMenu::prepareShutdown(const char* action) {
+     //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
+     //     foreground app exits unless this is set, which would wipe the Quick
+     //     Resume prime the game's launch armed.
+-    if (isRetroArchRunning()) {
++    // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2): no prime to re-affirm.
++    const powerhold::ShutdownExit closing = powerhold::shutdownExit(
++            isRetroArchRunning(), platformCloses, !strcmp(action, "reboot") || !strcmp(action, "shutdown"),
++            menurows::quickResumeOn(property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps));
++    if (closing.keepPrime) property_set("sys.gammaos.nano.shutting_down", "1");
++    // Re-affirm the running game's Quick Resume prime (armed at launch).
++    if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "1");
++    if (closing.sendKey) {
+         ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
+-        property_set("sys.gammaos.nano.shutting_down", "1");
+-        bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
+-        if (resumePower &&
+-            property_get_bool("persist.gammaos.nano.quick_resume", true)) {
+-            // Re-affirm the running game's Quick Resume prime (armed at launch).
+-            property_set("persist.gammaos.nano.qr_prepared", "1");
+-        }
+         property_set("sys.gammaos.nano.drop_input", "0");
+         property_set("sys.gammaos.nano.overlay_esc", "1");
+-        for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
++        for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
+             // Re-send a couple of times to beat quit_press_twice and any key
+             // dropped while focus settles after drop_input clears.
+             if (i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
+-            usleep(100000); // 100ms, up to ~5s for save+quit
++            usleep(100000); // 100ms, up to kEscWaitMs for save+quit
+         }
+         if (isRetroArchRunning()) {
+             ALOGW("NanoMenu: RetroArch did not exit after ESC, proceeding anyway");
++            // Its save did not finish: the next boot must not resume an older state than the player left
++            // (the session's rule on Linux too, CU-QUICK-RESUME-4).
++            if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "0");
+         }
+     }
+ 
+-    // Gracefully close a live in-process drastic-nano session (the SF path: in
+-    // DRM mode gammaos-nano is stopped and drastic-nano owns the power gesture
+-    // itself). ESC / moveTaskToFront cannot reach the DRM/evdev binary, so we use
+-    // the dedicated quit channel: set the prop, and it saves DraStic slot 9 then
+-    // exits. RetroArch and drastic-nano are never live together, so this wait does
+-    // not stack with the RetroArch wait above. Arm Quick Resume for a reboot /
+-    // power off so the next boot resumes the DS game (the ROM path file is already
+-    // current from launch, and drastic-nano is saving slot 9 right now).
+-    if (procCmdlineContains("drastic-nano")) {
+-        bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
+-        if (resumePower &&
+-            property_get_bool("persist.gammaos.nano.quick_resume", true)) {
+-            // Point Quick Resume at the game actually running: nano_qr_rom.txt can
+-            // be stale if this DS game was launched with QR off and the user then
+-            // toggled it on mid-game via the overlay. nano_drastic_nano_rom.txt is
+-            // always the current DS ROM (written at every launch), so sync from it.
+-            std::string dsRom = readPathFile("/data/system/nano_drastic_nano_rom.txt");
+-            if (!dsRom.empty()) setQrRomPath(dsRom);
+-            property_set("persist.gammaos.nano.qr_prepared", "1");
+-            property_set("persist.gammaos.nano.qr_core", "drastic");
+-            // Keep the boot preview pointing at THIS game. The preview shows
+-            // qr_game_name and, when storage is slow to mount, falls back to the
+-            // single .nds staged in the drastic cache. Some launch paths (the
+-            // overlay) set the ROM path but never refreshed either, so a resume
+-            // would preview the PREVIOUS game. Set the display name from the running
+-            // ROM and re-stage the cache now, BEFORE the quit wait below, so the
+-            // async ROM copy overlaps that wait and finishes before the power action.
+-            // populate_drastic reads nano_drastic_nano_rom.txt and evicts any
+-            // previously-cached ROM, so the cache ends up holding exactly this game.
+-            if (!dsRom.empty()) {
+-                std::string gameName = dsRom;
+-                size_t ls = gameName.rfind('/');
+-                if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
+-                size_t dot = gameName.rfind('.');
+-                if (dot != std::string::npos) gameName.erase(dot);
+-                property_set("persist.gammaos.nano.qr_game_name", gameName.c_str());
+-                property_set("sys.gammaos.nano.cache_ready", "0");
+-                property_set("sys.gammaos.nano.cache_op", "populate_drastic");
+-            }
+-            ALOGI("NanoMenu: armed Quick Resume for the running DS game");
+-        }
+-        ALOGI("NanoMenu: drastic-nano session live, requesting graceful save + quit");
+-        property_set("sys.gammaos.drastic_nano.quit", "1");
+-        // Wait for the graceful save + clean exit. drastic-nano waits for its
+-        // slot-9 write to settle at a stable size and then holds a 2s durability
+-        // grace before exiting, so this must comfortably exceed that (worst case
+-        // ~8s) or we would cut power mid-save. It breaks the instant drastic-nano
+-        // exits, so the normal case (a few seconds) adds no extra delay.
+-        for (int i = 0; i < 120 && procCmdlineContains("drastic-nano"); i++) {
+-            usleep(100000);   // up to ~12s for the slot-9 stable write + 2s grace + exit
+-        }
+-        if (procCmdlineContains("drastic-nano")) {
+-            ALOGW("NanoMenu: drastic-nano did not exit after quit, proceeding anyway");
+-        }
+-    }
++    // An app that writes the end of a save only as it ends (Android: Flycast) would lose it to the power
++    // action: it is closed, and waited for, first.
++    if (!platformCloses) nanoplat::get().power->closeBeforePowerAction();
++
++    // The place in a video still playing, and what was changed last in the media libraries.
++    vidCaptureResume();
++    if (mVidResumeDirty) { saveVideoConfig(); mVidResumeDirty = false; }
++    libraryWriterFlush();
+ 
+     // Quick Resume is primed at game launch time (handleSelect) and by
+     // ShutdownThread when the user reboots from within RetroArch via legacy
+@@ -953,8 +810,7 @@ void NanoMenu::prepareShutdown(const char* action) {
+     // the user has exited RetroArch, so priming here would cause a stale
+     // game to auto-launch on the next boot.
+ 
+-    // Proceed with the requested action
+-    property_set("service.bootanim.nano_action", action);
++    nanoplat::get().power->powerAction(action);
+ }
+ 
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h b/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h
 index 971fea80a7a..6952e68e9b3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h
@@ -60691,829 +61454,3 @@ index 49374e392a6..7151e3a5fa5 100644
 +    bool recreateExtractorCodec(int attempt);
 +    nanovideo::FedQueue mFedQ;                // bounded input queue (demuxer -> worker)
  };
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
-new file mode 100644
-index 00000000000..2a5422c903c
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
-@@ -0,0 +1,286 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
-+// decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
-+// followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-+// again, and how much of a decoded picture its memory really holds. Header only, host-tested
-+// (test/unit/NanoVideoGuard_test.cpp).
-+#pragma once
-+
-+#include <stdint.h>
-+
-+#include <algorithm>
-+
-+namespace nanovideo {
-+
-+constexpr int64_t kSecNs = 1000000000LL;
-+
-+// How often one clip's decoder may be built again. Each rebuild can cost a whole output pool until the
-+// clip is closed (Rockchip's codec2 service keeps the old one), so there are two limits:
-+//  - in a row, given back once pictures have come for kHealthyNs without a gap: one for a picture above
-+//    720p from the extractor, else four (the third and later try the software decoder);
-+//  - for the whole clip, never given back: the pools of three 1080p rebuilds, counted in pixels.
-+class RebuildBudget {
-+public:
-+    static constexpr int kInARow = 4;
-+    static constexpr int kHiResInARow = 1;
-+    static constexpr int64_t kMaxLostPixels = 3LL * 1920 * 1088;
-+    static constexpr int64_t kHealthyNs = 3 * kSecNs;
-+    static constexpr int64_t kGapNs = kSecNs;
-+
-+    // Takes one rebuild: its number in the row (from 1), or 0 when none is left.
-+    int take(bool fed, int width, int height) {
-+        const int64_t px = (int64_t)std::max(width, 1) * std::max(height, 1);
-+        const int inARow = (!fed && px > 1280 * 720) ? kHiResInARow : kInARow;
-+        if (inARow_ >= inARow) return 0;
-+        if (lostPixels_ > 0 && lostPixels_ + px > kMaxLostPixels) return 0;
-+        lostPixels_ += px;
-+        lastNs_ = -1;
-+        return ++inARow_;
-+    }
-+
-+    // A picture came out of the decoder.
-+    void picture(int64_t nowNs) {
-+        if (inARow_ == 0) return;
-+        if (lastNs_ < 0 || nowNs - lastNs_ >= kGapNs) runNs_ = nowNs;
-+        lastNs_ = nowNs;
-+        if (nowNs - runNs_ >= kHealthyNs) inARow_ = 0;
-+    }
-+
-+private:
-+    int inARow_ = 0;
-+    int64_t lostPixels_ = 0;
-+    int64_t lastNs_ = -1;   // the last picture since the rebuild; -1: none yet
-+    int64_t runNs_ = 0;     // where the pictures without a gap began
-+};
-+
-+// How long the decoder has been silent although it had work. Pauses, reads that wait for the network and
-+// a demuxer with nothing to give are not the decoder's fault and do not count.
-+class StallClock {
-+public:
-+    static constexpr int64_t kFedNs = 4 * kSecNs;
-+    static constexpr int64_t kExtractorNs = 7 * kSecNs;   // 1080p AVC can be slow to start after a boot
-+    static constexpr int64_t kDryNs = kSecNs;             // no input for this long: the demuxer has none
-+    static constexpr int64_t kSlowReadNs = kSecNs / 2;
-+
-+    explicit StallClock(int64_t nowNs) { emptied(nowNs); }
-+
-+    // A new or flushed decoder: it has the whole window for its first picture.
-+    void emptied(int64_t nowNs) { sinceNs_ = inputNs_ = nowNs; gave_ = false; }
-+    // Playback was paused until now.
-+    void paused(int64_t nowNs) { sinceNs_ = inputNs_ = nowNs; }
-+    // The decoder gave something.
-+    void output(int64_t nowNs) { sinceNs_ = nowNs; gave_ = true; }
-+    // It told its format.
-+    void alive(int64_t nowNs) { sinceNs_ = nowNs; }
-+    // Fed mode, once per round: whether there was input for it. Only a decoder that has given pictures is
-+    // excused when the input dries up; one that never gave any keeps its window.
-+    void input(bool have, int64_t nowNs) {
-+        if (have) inputNs_ = nowNs;
-+        else if (gave_ && nowNs - inputNs_ > kDryNs) sinceNs_ = nowNs;
-+    }
-+    // Reading one sample took this long.
-+    void read(int64_t tookNs) {
-+        if (tookNs > kSlowReadNs) sinceNs_ += tookNs;
-+    }
-+
-+    static constexpr int64_t windowNs(bool fed) { return fed ? kFedNs : kExtractorNs; }
-+    bool stalled(int64_t nowNs, bool fed) const { return nowNs - sinceNs_ > windowNs(fed); }
-+
-+private:
-+    int64_t sinceNs_ = 0;
-+    int64_t inputNs_ = 0;
-+    bool gave_ = false;
-+};
-+
-+// Whether the sound's clock can be followed: how far it came over about a second. One that stands or crawls
-+// belongs to sound that is starved, often because the picture holds up the thread that feeds both.
-+class SoundClock {
-+public:
-+    static constexpr int64_t kLookNs = kSecNs;
-+    static constexpr double kSlowest = 0.25;   // of the wall clock's speed
-+
-+    // A seek or a pause: the clock stood because it was told to.
-+    void restart() { at_ = -1.0; stalled_ = false; }
-+    // The clock says SEC now.
-+    bool stalled(double sec, int64_t nowNs) {
-+        if (at_ < 0.0) {
-+            at_ = sec; atNs_ = nowNs;
-+        } else if (nowNs - atNs_ > kLookNs) {
-+            stalled_ = (sec - at_) / ((double)(nowNs - atNs_) / 1e9) < kSlowest;
-+            at_ = sec; atNs_ = nowNs;
-+        }
-+        return stalled_;
-+    }
-+
-+private:
-+    double at_ = -1.0;   // the last look; below zero: none yet
-+    int64_t atNs_ = 0;
-+    bool stalled_ = false;
-+};
-+
-+// Whether a picture waits for its time or is shown at once. A broadcast's times can jump, and a clock can be
-+// the wrong one, so a jump and a long wait are not believed. In a file whose times are the film's own (.avi)
-+// a jump ahead is a still scene, stored as pictures that were left out: the next picture waits for the sound.
-+class PicturePace {
-+public:
-+    static constexpr double kJumpSec = 0.5;                  // from one picture to the next
-+    static constexpr int64_t kLateNs = kSecNs / 2;
-+    static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
-+    static constexpr int64_t kHeldSlackNs = kSecNs / 10;     // a shorter wait is not asked about again
-+
-+    enum Verdict { kWait = 0, kJump = 2, kLate = 3, kWildAhead = 4 };   // all but kWait: now
-+    enum Sound { kNoClock, kRuns, kStalled };
-+
-+    explicit PicturePace(bool filmTime) : filmTime_(filmTime), last_(filmTime ? 0.0 : -1.0) {}
-+
-+    // The next picture is the one for SEC.
-+    void seek(double sec) {
-+        if (filmTime_) { last_ = sec; gapSec_ = 0.0; shown_ = false; }
-+    }
-+    // A picture on the way of a paused seek, or its last one.
-+    void passed(double pts) { step(pts); }
-+    // A picture that is due in WAITNS. PATIENT: just after a seek the sound may take long to come.
-+    Verdict next(double pts, int64_t waitNs, Sound sound, bool patient) {
-+        const double by = step(pts);
-+        const bool gap = filmTime_ && by > kJumpSec;
-+        if (sound == kStalled) gapSec_ = 0.0;
-+        const int64_t longest = kLongestWaitNs + (int64_t)(gapSec_ * 1e9);
-+        // The picture after a gap can be shown before there is a clock (the film's first one): then the gap
-+        // is waited out by the first one that has a clock.
-+        if (!gap && sound == kRuns) gapSec_ = 0.0;
-+        if (by < -kJumpSec || (by > kJumpSec && !filmTime_)) return kJump;
-+        if (waitNs < -kLateNs) return kLate;
-+        if (waitNs > longest && !patient) return kWildAhead;
-+        return kWait;
-+    }
-+    // What is left of the wait for the picture for PTS, REMAINING until now, when the sound's clock says CLOCK
-+    // (below zero: there is none). A seek moves the picture first, so the wait may have been worked out with
-+    // the clock of the old place: a jump of a minute ahead held one picture for that minute. Only ever
-+    // shorter: a clock that stands would hold the picture for good.
-+    int64_t heldFor(double pts, int64_t remaining, double clock, bool justSought) const {
-+        if (clock < 0.0)
-+            return justSought && gapSec_ <= 0.0 && remaining > (int64_t)(kJumpSec * 1e9) ? 0 : remaining;
-+        const double bySound = (pts - clock) * 1e9;
-+        if ((double)remaining - bySound <= (double)kHeldSlackNs) return remaining;
-+        return bySound > 0.0 ? (int64_t)bySound : 0;
-+    }
-+    // A wait this long is a still scene: the film goes on in it, and it can be paused.
-+    bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }
-+    // The film's time at the moment the picture for PTS is the first one to be paced again (after a pause, a
-+    // seek or a new decoder). POS: the film's place. In a still scene that was paused, or sought while paused,
-+    // the picture is far ahead of it. Ask before next(). The first one after a seek is shown at once.
-+    double anchor(double pts, double pos) const { return filmTime_ && shown_ ? std::min(pts, pos) : pts; }
-+    double last() const { return last_; }   // the last picture's time; below zero: none yet
-+
-+private:
-+    double step(double pts) {
-+        const double by = last_ < 0.0 ? 0.0 : pts - last_;
-+        last_ = pts;
-+        shown_ = true;
-+        if (filmTime_ && by > kJumpSec) gapSec_ = by;
-+        return by;
-+    }
-+
-+    bool filmTime_;
-+    double last_;
-+    bool shown_ = false;    // a picture came since the start or the last seek
-+    double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
-+};
-+
-+// A video file can ask for its picture to be turned when it is shown: a phone held upright films on its side
-+// and says so in the track ("rotation-degrees", clockwise). A size and a corner below are the stored
-+// picture's; corners count clockwise from the top left.
-+
-+// The quarter turns clockwise for that number, 0 to 3. Other angles are not shown, as on Android.
-+inline int quarterTurns(int degrees) {
-+    return degrees % 90 == 0 ? ((degrees / 90) % 4 + 4) % 4 : 0;
-+}
-+
-+struct ShownSize {
-+    float w, h;
-+};
-+// What a stored picture of W x H takes up on the screen before it is scaled. DAR: its shape when its pixels
-+// are not square, else 0.
-+inline ShownSize shownSize(float w, float h, float dar, int turns) {
-+    if (dar > 0.0f) w = h * dar;
-+    return turns % 2 != 0 ? ShownSize{h, w} : ShownSize{w, h};
-+}
-+
-+// The stored picture's corner that is shown at CORNER.
-+inline int storedCorner(int corner, int turns) { return (corner + 4 - turns) % 4; }
-+
-+// A film (.avi) after its last picture: that one stays for its own time, a slide for as long as the others,
-+// and sound that is longer than the picture plays to its end.
-+class FilmEnd {
-+public:
-+    // POS: the film's place at the last picture. ENDSEC: the film's length.
-+    FilmEnd(double pos, double endSec) : place_(pos), endSec_(endSec) {}
-+
-+    // Whether the film is over. CLOCK: the sound's, below zero when there is none to follow (any longer);
-+    // then PASSEDSEC, the time since the last call, counts.
-+    bool over(double clock, double passedSec) {
-+        if (clock >= 0.0) {
-+            place_ = std::max(place_, clock);
-+            return false;
-+        }
-+        if (place_ < endSec_) place_ += passedSec;
-+        return place_ >= endSec_;
-+    }
-+    double place() const { return place_; }
-+
-+private:
-+    double place_;
-+    double endSec_;
-+};
-+
-+// Whether sound with a reader of its own (.mp4, .mkv) is fetched to the picture's place: it fell seconds
-+// behind after a slow seek, or it broke off in the middle, at a damaged part. PICTURE, SOUND: their places.
-+// LENGTH: the sound's own length, needed only once it ENDED. BROKEOFF: how often that was tried for this
-+// title; the file may have no more sound after all.
-+constexpr int kBrokenSoundTries = 3;
-+inline bool soundRejoins(double picture, double sound, bool ended, double length, int brokeOff) {
-+    constexpr double kApartSec = 3.0;
-+    if (sound <= 0.5 || picture - sound <= kApartSec) return false;
-+    return !ended || (brokeOff < kBrokenSoundTries && picture < length && sound + kApartSec < length);
-+}
-+
-+// The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane
-+// of LEN bytes. 0 x 0 when it holds none, or when a value makes no sense. A healthy frame gets all it
-+// asks for; a crop or stride that a damaged stream made up can never lead past the memory.
-+struct PlaneFit {
-+    int cols = 0;
-+    int rows = 0;
-+};
-+
-+inline PlaneFit planeFit(int64_t len, int64_t rowStride, int64_t pixelStride, int64_t ox, int64_t oy,
-+                         int64_t cols, int64_t rows) {
-+    PlaneFit fit;
-+    if (len <= 0 || rowStride <= 0 || pixelStride <= 0 || ox < 0 || oy < 0 || cols <= 0 || rows <= 0) return fit;
-+    const int64_t first = ox * pixelStride;
-+    if (first >= rowStride) return fit;
-+    cols = std::min(cols, (rowStride - 1 - first) / pixelStride + 1);
-+    const int64_t last = first + (cols - 1) * pixelStride;   // the row's last sample
-+    if (last >= len) return fit;
-+    rows = std::min(rows, (len - 1 - last) / rowStride + 1 - oy);
-+    if (rows <= 0) return fit;
-+    fit.cols = (int)cols;
-+    fit.rows = (int)rows;
-+    return fit;
-+}
-+
-+}  // namespace nanovideo
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h b/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h
-new file mode 100644
-index 00000000000..c03c1b511ee
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h
-@@ -0,0 +1,126 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The XMB wave's decisions that need no GL (NanoMenuPS3Bg.cpp): which files it takes, when a failed
-+// load is tried again, when the frozen picture behind the menu can be shown as it is, and when the
-+// glitter over it moves.
-+#pragma once
-+
-+#include <math.h>
-+#include <stddef.h>
-+#include <stdint.h>
-+#include <string.h>
-+
-+namespace android {
-+namespace waverules {
-+
-+// ---- the two files of nano_xmb/wave ----
-+constexpr uint32_t kGrid = 128;
-+constexpr size_t kVerts = (size_t)kGrid * kGrid;
-+constexpr size_t kGeoBytes = kVerts * 9 * sizeof(float);   // clip4, normal3, uv2; no header
-+constexpr size_t kSeqHeader = 24;                          // "WSQ2", frames, grid, stride, -, z/w ratio
-+constexpr uint32_t kSeqStride = 3;                         // X, Y, W as half floats
-+constexpr size_t kSeqFrameBytes = kVerts * kSeqStride * sizeof(uint16_t);
-+constexpr uint32_t kSeqMaxFrames = 256;                    // the shipped file has 85
-+constexpr size_t kMaxFileBytes = kSeqHeader + kSeqMaxFrames * kSeqFrameBytes;   // 24 MB
-+
-+inline bool geoOk(const uint8_t*, size_t size) { return size >= kGeoBytes; }
-+
-+inline bool seqOk(const uint8_t* raw, size_t size) {
-+    if (size < kSeqHeader || memcmp(raw, "WSQ2", 4) != 0) return false;
-+    uint32_t h[3];   // frames, grid, stride
-+    memcpy(h, raw + 4, sizeof(h));
-+    if (h[0] == 0 || h[0] > kSeqMaxFrames || h[1] != kGrid || h[2] != kSeqStride) return false;
-+    return size >= kSeqHeader + h[0] * kSeqFrameBytes;
-+}
-+
-+// ---- a load that failed ----
-+// Tried again after 2 s, then after twice as long each time, a minute at most: a missing file or a
-+// shader the driver refuses must not cost every frame, and a moment without memory must not cost the
-+// wave until the next start.
-+class Retry {
-+public:
-+    bool due(int64_t nowMs) const { return mWaitMs == 0 || nowMs >= mNextMs; }
-+    void failed(int64_t nowMs) {
-+        mWaitMs = mWaitMs == 0 ? 2000 : (mWaitMs >= 30000 ? 60000 : mWaitMs * 2);
-+        mNextMs = nowMs + mWaitMs;
-+    }
-+    void reset() { mWaitMs = 0; }
-+    int64_t waitMs() const { return mWaitMs; }
-+
-+private:
-+    int64_t mWaitMs = 0;   // 0: nothing failed
-+    int64_t mNextMs = 0;
-+};
-+
-+// ---- the frozen picture (setScrimWaveFreeze) ----
-+// The day/night blend moves the gradient in steps of 1/50.
-+inline float lightStep(float blend) { return floorf(blend * 50.0f) / 50.0f; }
-+
-+struct Scene {
-+    int epoch = 0;             // counts the changes of colour, size and wave settings
-+    int month = -1;            // the month's colour
-+    float light = -1.0f;       // lightStep of the day/night blend
-+};
-+
-+// Nothing the picture shows has changed since it was built, and nothing is on its way: no colour fade,
-+// and the music player's wave is where it is going (it takes a second to leave after the player closes).
-+inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, float musicAt, float musicTo) {
-+    return built.epoch == now.epoch && built.month == now.month && fabsf(built.light - now.light) <= 1e-4f &&
-+           !fading && musicAt == musicTo;
-+}
-+
-+// ---- one picture, two screens ----
-+// The part of the picture's width a screen shows, centred. The picture is built once a frame, for the
-+// first screen; a narrower screen (a smaller LAYOUT_FIT) shows the wave as wide as its own would be.
-+inline float shownWidth(float fitHere, float fitBuilt) {
-+    return (fitHere > 0.0f && fitHere < fitBuilt) ? fitHere / fitBuilt : 1.0f;
-+}
-+
-+// ---- the glitter over the wave (NanoMenuPS3Particles.cpp) ----
-+// When its points move, and when they are projected and uploaded again, which is most of its cost: every
-+// other frame, once for all screens. Counted by frame, not by draw: with two screens a frame the first
-+// one projected every time.
-+class GlitterClock {
-+public:
-+    // Once per frame, before it is drawn. False when no screen drew the glitter since the last one:
-+    // behind another wallpaper, or switched off, it stands still.
-+    bool newFrame() {
-+        mFrame++;
-+        const bool drawn = mDrawn;
-+        mDrawn = false;
-+        return drawn;
-+    }
-+    // A screen draws it; extra: with the music player's second field. True: project first.
-+    bool draw(bool extra) {
-+        mDrawn = true;
-+        if (mBuilt && extra == mExtra && mFrame - mBuiltFrame < 2u) return false;
-+        mBuilt = true;
-+        mBuiltFrame = mFrame;
-+        mExtra = extra;
-+        return true;
-+    }
-+
-+private:
-+    uint32_t mFrame = 0;
-+    uint32_t mBuiltFrame = 0;
-+    bool mBuilt = false;
-+    bool mDrawn = false;
-+    bool mExtra = false;
-+};
-+
-+} // namespace waverules
-+} // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWifiRadio.h b/frameworks/base/cmds/gammaos-nano/NanoWifiRadio.h
-new file mode 100644
-index 00000000000..29701dc7f36
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWifiRadio.h
-@@ -0,0 +1,108 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#ifndef GAMMAOS_NANO_WIFI_RADIO_H
-+#define GAMMAOS_NANO_WIFI_RADIO_H
-+
-+// The Wi-Fi radio just switched on, and the scan the player asked for. The radio takes seconds to
-+// follow its switch (Linux starts wpa_supplicant, Android's bridge answers before the radio is up),
-+// and a scan or a connect sent before that is lost. These rules say what the screens show meanwhile,
-+// when the scan is sent again and how long a connect waits. Pure (no Android, no Nano headers), the same on both builds; the
-+// wiring is in NanoMenuSettings.cpp (toggleWifiRadio, wifiScanThreadFunc, wifiConnectReady) and NanoMenuPS3Menu.cpp
-+// (the network wizard). Host test: test/unit/NanoWifiRadio_test.cpp.
-+
-+#include <cstdint>
-+
-+namespace nanowifi {
-+
-+// How long a switched radio is shown as asked before it has followed. Linux's D30net alone may wait
-+// 5 s for the interface. After it the screens show what the radio reports, so a device whose Wi-Fi
-+// never comes up says so.
-+constexpr int64_t kRadioHoldMs = 12000;
-+// The scan page ends after this long whatever happened: the network list says the rest.
-+constexpr int64_t kScanPageMaxMs = 15000;
-+
-+// The radio was asked to be WANT (1 on, 0 off, -1 never asked) and may still be on its way there.
-+inline bool radioPending(int want, int64_t nowMs, int64_t untilMs) {
-+    return want >= 0 && nowMs < untilMs;
-+}
-+
-+// The state the screens show for the REPORTED one.
-+inline bool radioShown(bool reported, int want, int64_t nowMs, int64_t untilMs) {
-+    return radioPending(want, nowMs, untilMs) ? want == 1 : reported;
-+}
-+
-+// A connect asked for while the radio is still coming on (a network entered by hand in the setup): its
-+// worker waits here until the radio is on, the hold has passed (AWAITED), or a newer attempt has taken
-+// over (CURRENT is false). True when it had to wait.
-+constexpr int kRadioStepMs = 500;
-+template <class Awaited, class IsOn, class Current, class SleepMs>
-+bool waitForRadio(Awaited awaited, IsOn isOn, Current current, SleepMs sleepMs) {
-+    bool waited = false;
-+    while (awaited() && current() && !isOn()) {
-+        sleepMs(kRadioStepMs);
-+        waited = true;
-+    }
-+    return waited;
-+}
-+
-+// The wizard's "Scanning..." page may go on to the network list. TURNEDON: this scan had to turn the
-+// radio on, so the page also waits for the first networks in range (NETWORKS); otherwise it only has its short dwell,
-+// and the list says that the search goes on.
-+inline bool scanPageDone(int64_t shownMs, int64_t dwellMs, bool turnedOn, int networks, bool scanning) {
-+    if (shownMs < dwellMs) return false;
-+    return !turnedOn || networks > 0 || !scanning || shownMs >= kScanPageMaxMs;
-+}
-+
-+// What the scan thread does between two looks at the list: a scan at once, then looks every 3 s,
-+// 30 more while nothing was found, with a new scan every fifth. A radio that comes on meanwhile
-+// starts this over, so that its first scan does not wait for the next fifth look.
-+class ScanPlan {
-+ public:
-+    struct Step {
-+        bool done;     // the scan is over
-+        bool scan;     // send a scan now
-+        int tenths;    // then wait this long (tenths of a second) and look again
-+    };
-+
-+    // RADIOON: what the look reported. AWAITED: the radio was switched on and has not followed yet.
-+    // NETWORKS: how many the list has now.
-+    Step next(bool radioOn, bool awaited, int networks) {
-+        // At most a few times, so a radio that comes and goes cannot keep the thread for ever.
-+        if (radioOn && !wasOn_ && step_ > 0 && restarts_ < 3) {
-+            step_ = 0;
-+            restarts_++;
-+        }
-+        wasOn_ = radioOn;
-+        const bool waiting = awaited && !radioOn;
-+        // Networks listed before the radio is on are only the saved ones: the scan is still to come.
-+        if (step_ > 30 || (step_ > 0 && networks > 0 && !waiting)) return {true, false, 0};
-+        // Only looks until the radio is on (the hold ends this).
-+        if (step_ > 0 && waiting) return {false, false, 10};
-+        const bool scan = step_ == 0 || (step_ - 1) % 5 == 0;
-+        step_++;
-+        return {false, scan, waiting ? 10 : 30};
-+    }
-+
-+ private:
-+    int step_ = 0;
-+    int restarts_ = 0;
-+    bool wasOn_ = false;
-+};
-+
-+}  // namespace nanowifi
-+
-+#endif  // GAMMAOS_NANO_WIFI_RADIO_H
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWifiResult.h b/frameworks/base/cmds/gammaos-nano/NanoWifiResult.h
-new file mode 100644
-index 00000000000..e15a19d4b13
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWifiResult.h
-@@ -0,0 +1,282 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#ifndef GAMMAOS_NANO_WIFI_RESULT_H
-+#define GAMMAOS_NANO_WIFI_RESULT_H
-+
-+// How a Wi-Fi connect attempt ended, and what Nano tells the user about it. Pure (no Android, no
-+// Nano headers), so the same file serves both builds and its host test
-+// (test/unit/NanoWifiResult_test.cpp) needs nothing else.
-+//
-+// Android build: Nano starts a connect with `cmd wifi connect-network`, which only says the
-+// attempt began. The outcome is read afterwards: `cmd wifi status` says whether the link came up,
-+// and `dumpsys wifi` carries, for each saved network, the reason Android disabled it
-+// ("mNetworkSelectionDisableReason NETWORK_SELECTION_DISABLED_BY_WRONG_PASSWORD" and the like) and
-+// whether it ever connected before. parseDump reads that one network's block, classify turns what
-+// was seen into a verdict, messageFor names it for the user, and the wiring in
-+// NanoMenuSettings.cpp (addAndConnectWifi, wifiAwaitOutcome) publishes it.
-+//
-+// Linux build (Thimsy Base): Wi-Fi runs on wpa_supplicant, which has no dump to read but reports
-+// the same causes as events; failFromWpaEvent maps those lines onto the same Fail values, so both
-+// builds show the same words. The Android-only parts are parseDump and the dumpsys wording.
-+//
-+// The rules the owner asked for (2026-12-08): a wrong password is said so, the password is asked
-+// for again with what was typed kept, a network that never connected is not left saved with a bad
-+// key, and nothing waits for ever when the system never reports.
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <string>
-+
-+namespace nanowifi {
-+
-+// Why an attempt failed. The order is kept (the wiring stores it in an int).
-+enum class Fail : int {
-+    None = 0,
-+    WrongPassword,    // the access point refused the key (authentication failed)
-+    BadPassword,      // the key cannot be one: a WPA2 key is 8 to 63 characters (or 64 hex digits)
-+    NotFound,         // the network is not in range / the system could not find it
-+    AssocRejected,    // the access point refused the device (full, filtered, band or security mismatch)
-+    Dhcp,             // joined, but no address was handed out
-+    Timeout,          // nothing reported in time
-+    Unknown,          // any other reason Android gave
-+};
-+
-+// The Android security numbers Nano uses (NanoMenu's WifiNetEntry::security).
-+constexpr int kSecOpen = 0, kSecWep = 1, kSecWpa2 = 2, kSecWpa3 = 3, kSecOwe = 4;
-+
-+// The security of a network from what a scan or the saved list calls it: Android's and wpa_supplicant's
-+// flags ("[WPA2-PSK-CCMP][ESS]"), `cmd wifi list-networks`' type ("wpa3-sae"). The strongest one named;
-+// a company network (EAP) counts as one with a password, never as open.
-+inline int securityOfFlags(const std::string& flags) {
-+    std::string f = flags;
-+    for (char& c : f) if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-+    auto has = [&](const char* s) { return f.find(s) != std::string::npos; };
-+    if (has("SAE") || has("WPA3")) return kSecWpa3;
-+    if (has("OWE")) return kSecOwe;
-+    if (has("WPA") || has("PSK") || has("EAP")) return kSecWpa2;
-+    if (has("WEP")) return kSecWep;
-+    return kSecOpen;
-+}
-+
-+// A signal in dBm as 0 to 4 bars, close to Android's own steps.
-+inline int barsOfRssi(int rssi) {
-+    if (rssi >= -55) return 4;
-+    if (rssi >= -66) return 3;
-+    if (rssi >= -77) return 2;
-+    if (rssi >= -88) return 1;
-+    return 0;
-+}
-+
-+// Whether Nano's start may switch the radio on (Android; Linux's boot script follows the switch): only
-+// when Android's own record of the switch says on and Airplane Mode is off. AIRPLANE and WIFION are what
-+// `settings get global airplane_mode_on` and `wifi_on` printed: wifi_on is 0 when the player turned it
-+// off, 1 to 3 when on (2 and 3: with Airplane Mode's say in it), "null" when never set. One that could
-+// not be read ("") leaves the radio alone.
-+inline bool mayStartRadio(const std::string& airplane, const std::string& wifiOn) {
-+    const bool airplaneOff = airplane.compare(0, 1, "0") == 0 || airplane.compare(0, 4, "null") == 0;
-+    return airplaneOff && !wifiOn.empty() && wifiOn[0] >= '1' && wifiOn[0] <= '3';
-+}
-+
-+// How long an attempt may take before the system is declared silent. A network that connected
-+// before is only disabled after three failed authentications (Android's
-+// config_wifiDisableReasonAuthenticationFailureThreshold), so it gets the longer wait; a new
-+// network is disabled at the first (config_wifiDisableReasonByWrongPasswordThreshold = 1).
-+constexpr int64_t kBudgetNewMs = 25000;
-+constexpr int64_t kBudgetKnownMs = 45000;
-+// The wizard's page never waits longer than this, whatever the watch does (a watch thread that
-+// never returns, a stuck shell command).
-+constexpr int64_t kPageHardLimitMs = 70000;
-+
-+inline int64_t budgetMs(bool everConnected) { return everConnected ? kBudgetKnownMs : kBudgetNewMs; }
-+inline bool pageExpired(int64_t elapsedMs) { return elapsedMs >= kPageHardLimitMs; }
-+
-+inline bool isHexDigit(char c) {
-+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-+}
-+
-+// A password that Android would refuse before it ever tried the network. WPA2: 8 to 63 characters,
-+// or exactly 64 hex digits (a raw key). WPA3 (SAE): 1 to 63 characters. Open, OWE and WEP take no
-+// check here (a WEP key is 5, 13, 16 or 29 characters or the hex forms, left to the system).
-+inline bool passwordRefused(int security, const std::string& pw) {
-+    if (security == kSecWpa2) {
-+        if (pw.size() >= 8 && pw.size() <= 63) return false;
-+        if (pw.size() == 64) {
-+            for (char c : pw) if (!isHexDigit(c)) return true;
-+            return false;
-+        }
-+        return true;
-+    }
-+    if (security == kSecWpa3) return pw.empty() || pw.size() > 63;
-+    return false;
-+}
-+
-+// What `dumpsys wifi` says about one saved network.
-+struct NetBlock {
-+    bool found = false;           // the network has an entry
-+    Fail reason = Fail::None;     // why Android has it disabled right now (None: enabled)
-+    bool everConnected = false;   // it connected at least once before
-+};
-+
-+inline Fail failFromReasonToken(const std::string& token) {
-+    auto has = [&](const char* s) { return token.find(s) != std::string::npos; };
-+    if (has("WRONG_PASSWORD") || has("WRONG_PSWD") || has("AUTHENTICATION_FAILURE")
-+        || has("AUTHENTICATION_NO_CREDENTIALS")) return Fail::WrongPassword;
-+    if (has("NETWORK_NOT_FOUND")) return Fail::NotFound;
-+    if (has("ASSOCIATION_REJECTION")) return Fail::AssocRejected;
-+    if (has("DHCP_FAILURE")) return Fail::Dhcp;
-+    return Fail::Unknown;
-+}
-+
-+// True when the SSID text at POS (the "S" of `SSID: "`) starts a saved-network entry: its line
-+// reads `... ID: <digits> SSID: "..."`. Scan results and status lines carry the name too, but not
-+// that "ID: <n> " before it.
-+inline bool isEntryStart(const std::string& dump, size_t pos) {
-+    size_t ls = dump.rfind('\n', pos);
-+    ls = ls == std::string::npos ? 0 : ls + 1;
-+    const std::string head = dump.substr(ls, pos - ls);
-+    const size_t idp = head.rfind("ID: ");
-+    if (idp == std::string::npos) return false;
-+    const size_t k = idp + 4;
-+    return k < head.size() && head[k] >= '0' && head[k] <= '9';
-+}
-+
-+// The block of the dump for network SSID: from `SSID: "name"` to the next network's `ID: n SSID:`.
-+// Only this network's own "mNetworkSelectionDisableReason" line counts. The per-reason counter
-+// rows ("NETWORK_SELECTION_DISABLED_X counter:1") are history, and the lines of the other networks
-+// are never read, so another network's failure cannot be taken for this one's. A dump lists a
-+// network more than once (the config store, the manager); the first copy with a reason wins, and
-+// a copy that says "hasEverConnected: true" marks the network as known.
-+inline NetBlock parseDump(const std::string& dump, const std::string& ssid) {
-+    NetBlock out;
-+    if (ssid.empty()) return out;
-+    const std::string q = "SSID: \"" + ssid + "\"";
-+    size_t p = dump.find(q);
-+    while (p != std::string::npos) {
-+        if (isEntryStart(dump, p)) {
-+            out.found = true;
-+            // The block ends where the next entry starts (at most 6000 characters on).
-+            size_t stop = dump.size();
-+            for (size_t n = dump.find("SSID: \"", p + q.size()); n != std::string::npos;
-+                 n = dump.find("SSID: \"", n + 1)) {
-+                if (isEntryStart(dump, n)) { stop = n; break; }
-+            }
-+            if (stop - p > 6000) stop = p + 6000;
-+            const std::string block = dump.substr(p, stop - p);
-+            if (block.find("hasEverConnected: true") != std::string::npos) out.everConnected = true;
-+            const std::string key = "mNetworkSelectionDisableReason ";
-+            size_t r = block.find(key);
-+            if (r != std::string::npos && out.reason == Fail::None) {
-+                r += key.size();
-+                size_t e = r;
-+                while (e < block.size() && block[e] != '\n' && block[e] != '\r' && block[e] != ' ') e++;
-+                const std::string token = block.substr(r, e - r);
-+                if (token.find("NETWORK_SELECTION_") != std::string::npos
-+                    && token.find("NETWORK_SELECTION_ENABLE") == std::string::npos) {
-+                    out.reason = failFromReasonToken(token);
-+                }
-+            }
-+        }
-+        p = dump.find(q, p + q.size());
-+    }
-+    return out;
-+}
-+
-+// Everything one look at the attempt found.
-+struct Observation {
-+    bool connected = false;          // `cmd wifi status` names this network as joined
-+    NetBlock block;                  // its dump entry
-+    bool connectCmdFailed = false;   // `cmd wifi connect-network` said "Connection failed"
-+    int visible = -1;                // in the scan results: 1 yes, 0 no, -1 not looked at
-+    int64_t elapsedMs = 0;           // since the attempt began
-+};
-+
-+struct Verdict {
-+    enum State { Waiting, Connected, Failed } state = Waiting;
-+    Fail fail = Fail::None;
-+};
-+
-+// What the watch should do with this look. Connected wins over any stale reason. A reason Android
-+// gives ends the wait at once. When time runs out: not in the scan results means not found, a
-+// refused connect command means "could not connect", anything else is a timeout.
-+inline Verdict classify(const Observation& o) {
-+    Verdict v;
-+    if (o.connected) { v.state = Verdict::Connected; return v; }
-+    if (o.block.reason != Fail::None) { v.state = Verdict::Failed; v.fail = o.block.reason; return v; }
-+    if (o.elapsedMs >= budgetMs(o.block.everConnected)) {
-+        v.state = Verdict::Failed;
-+        v.fail = o.visible == 0 ? Fail::NotFound : (o.connectCmdFailed ? Fail::Unknown : Fail::Timeout);
-+    }
-+    return v;
-+}
-+
-+// What to do with a network that failed. A network that never connected and was refused its key
-+// holds a key that is wrong for good: it is forgotten, so it is not left saved and disabled. One
-+// that connected before keeps its profile (only its key changed, and Android may take it back).
-+inline bool shouldForget(Fail f, bool everConnected) {
-+    return f == Fail::WrongPassword && !everConnected;
-+}
-+
-+// Ask for the password again?
-+inline bool shouldReprompt(Fail f) { return f == Fail::WrongPassword || f == Fail::BadPassword; }
-+
-+// The words (English; Nano passes them through trDyn). FORGOTTEN: the saved profile was removed.
-+inline const char* messageFor(Fail f, bool forgotten) {
-+    switch (f) {
-+        case Fail::None: return "Connected";
-+        case Fail::WrongPassword: return forgotten ? "Wrong password. The network was not saved." : "Wrong password";
-+        case Fail::BadPassword: return "The password must be 8 to 63 characters";
-+        case Fail::NotFound: return "Network not found";
-+        case Fail::AssocRejected: return "The network refused the connection";
-+        case Fail::Dhcp: return "The network gave no address";
-+        case Fail::Timeout: return "Connection timed out";
-+        case Fail::Unknown: return "Could not connect";
-+    }
-+    return "Could not connect";
-+}
-+
-+// The wizard's second line under a failure: what to do next.
-+inline const char* nextStepFor(Fail f) {
-+    return shouldReprompt(f) ? "Press OK to enter the password again." : "Press OK to try again.";
-+}
-+
-+// The Linux build: a wpa_supplicant control-interface event line to a Fail (None: not about a
-+// failure). wpa_supplicant disables a network temporarily after a failed key
-+// ("CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=".." auth_failures=1 duration=10 reason=WRONG_KEY");
-+// "CTRL-EVENT-AUTH-REJECT" and "CTRL-EVENT-ASSOC-REJECT status_code=N" come from the access point;
-+// "CTRL-EVENT-NETWORK-NOT-FOUND" when a scan finds no such network.
-+inline Fail failFromWpaEvent(const std::string& line) {
-+    auto has = [&](const char* s) { return line.find(s) != std::string::npos; };
-+    if (has("CTRL-EVENT-SSID-TEMP-DISABLED")) {
-+        if (has("reason=WRONG_KEY") || has("reason=AUTH_FAILED")) return Fail::WrongPassword;
-+        if (has("reason=NO_IP")) return Fail::Dhcp;
-+        return Fail::Unknown;
-+    }
-+    if (has("CTRL-EVENT-NETWORK-NOT-FOUND")) return Fail::NotFound;
-+    if (has("CTRL-EVENT-ASSOC-REJECT")) return Fail::AssocRejected;
-+    if (has("CTRL-EVENT-AUTH-REJECT")) return Fail::WrongPassword;
-+    return Fail::None;
-+}
-+
-+// Wireless Debugging (Developer Options): the switch may turn on only while a Wi-Fi network is
-+// joined, as Android's own switch does (WirelessDebuggingEnabler: no network, no write, a toast).
-+// Android's AdbDebuggingManager would write the setting back to 0 on its own otherwise, with no
-+// word. Turning it off is always allowed.
-+inline bool adbWifiToggleAllowed(bool turningOn, bool wifiConnected) { return !turningOn || wifiConnected; }
-+
-+}  // namespace nanowifi
-+
-+#endif  // GAMMAOS_NANO_WIFI_RESULT_H
