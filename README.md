@@ -2136,7 +2136,8 @@ On Linux with `curl`, 7-Zip (`7zz` or `7z`), `xz`, `zstd`, `unzip`, `e2fsck` and
 image), `debugfs`, erofs-utils' `fsck.erofs` and `mkfs.erofs` (1.7 or later),
 AOSP's `unpack_bootimg`, `lz4`, `avbtool` and `secilc` on `PATH`, `MKBOOTIMG`
 naming AOSP's `mkbootimg` (or `mkbootimg.py`), `AVB_KEY` naming AOSP's
-`external/avb/test/data/testkey_rsa4096.pem`, and about 40 GB free (or, on
+`external/avb/test/data/testkey_rsa4096.pem`, the libraries of the tests
+(`scripts/ci_host_libraries.sh` installs them on Ubuntu) and about 40 GB free (or, on
 any OS, with Docker: Building with Docker, below):
 
 ```sh
@@ -2148,7 +2149,7 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 (`..._v1.0a.pac` with `SYSTEM_IMG`, and `..._v1.0_ES-DE.pac` with `ESDE_APK`).
 The last line names the package, its version, release and commit.
 
-- First all of Android's tests run (Tests, below), about TIME_ANDROID minutes on four
+- First all of Android's tests run (Tests, below), about 20 minutes on four
   processors. When one fails, or a library they need is missing, the build stops
   there: it writes no package, and `out/` keeps what an earlier build left. They do
   not run again while no file changes. `SKIP_TESTS=1` builds without them.
@@ -2803,7 +2804,7 @@ image's, and `scripts/build_both.sh` once with both's:
 scripts/build_both.sh thimsy_v8_2 thimsy_rk3566_hw   # the Linux targets, then Android (build_144.sh); on Linux or in WSL
 ```
 
-On four processors Android's take about TIME_ANDROID minutes, the Linux image's TIME_LINUX and both's TIME_BOTH.
+On four processors Android's take about 20 minutes, and the Linux image's or both's about 50 (measured on GitHub).
 `out/.tests-passed` says on which files they passed, so a second build of the same files runs none again.
 Only `SKIP_TESTS=1` (Android's builds) leaves them out.
 

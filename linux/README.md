@@ -101,7 +101,7 @@ which refuses while the Android build may be running (the build lock
 `/mnt/wsl/thimsy-build.lock`, `MemAvailable` under 9 GB, a `thimsy-*build*`
 container, the `thimsy-aosp` distro running, or a load above 8) and holds the
 lock for the rest of the run. Then every test of the image runs
-(`tests/before_build.sh linux`, about TIME_LINUX minutes on four processors), and the
+(`tests/before_build.sh linux`, about 50 minutes on four processors), and the
 build stops there when one fails or when a library they need is missing
 (`scripts/ci_host_libraries.sh` installs them on Ubuntu; or, without them, `docker
 compose run --rm build tests/before_build.sh linux` runs them in the Android
