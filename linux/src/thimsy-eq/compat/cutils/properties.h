@@ -15,7 +15,7 @@
  */
 
 /*
- * thimsy-eq's <cutils/properties.h>: the three libcutils calls nano/GammaEqDsp.h makes. They read
+ * thimsy-eq's <cutils/properties.h>: the two libcutils calls nano/GammaEqDsp.h makes. They read
  * the snapshot the plugin is loading (src/EqProps.h, PropScope), never a file and never the
  * store, so GammaEqDsp.h's loaders cost no I/O on the audio thread. Outside a PropScope every key
  * reads as unset, so a loader gives its defaults.
@@ -25,9 +25,6 @@
  *     default (cut to the same length), or "" and 0 without one.
  *   - property_get_bool: "1", "y", "yes", "on", "true" are true; "0", "n", "no", "off", "false"
  *     are false (exact case); anything else gives the default.
- *   - property_get_int32: strtoimax with base 0 ("0x10" is 16, "010" is 8), leading space skipped
- *     and trailing text ignored ("12abc" is 12); no digits, overflow or a value outside int32_t
- *     give the default.
  */
 #ifndef THIMSYEQ_CUTILS_PROPERTIES_H
 #define THIMSYEQ_CUTILS_PROPERTIES_H
@@ -39,6 +36,5 @@
 
 int property_get(const char* key, char* value, const char* default_value);
 int8_t property_get_bool(const char* key, int8_t default_value);
-int32_t property_get_int32(const char* key, int32_t default_value);
 
 #endif /* THIMSYEQ_CUTILS_PROPERTIES_H */

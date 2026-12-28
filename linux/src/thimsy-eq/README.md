@@ -1,9 +1,8 @@
 # thimsy-eq: GammaEQ, the speaker EQ, on Linux
 
-Settings > EQ on Android runs GammaEQ: a parametric EQ, a crystalizer, a bass limiter, a mid
-protector and a stereo widener, tuned for the handheld's speaker. AudioFlinger runs the chain on
-its normal mixer. On Linux there is no AudioFlinger: thimsy-eq is the same chain
-(`nano/GammaEqDsp.h`) as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
+Settings > EQ is GammaEQ: five bands, a crystalizer, a bass limiter, a mid protector and a stereo
+widener. The chain is `nano/GammaEqDsp.h`, for both builds. On Android AudioFlinger's mixer is to run
+it (see "Not done yet"). On Linux there is no AudioFlinger: thimsy-eq runs it as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
 ("type thimsyeq"), in "default" for every program the
 session starts (FEATURE-GAPS S-15; `docs/linux/DECISIONS.md` CU-EQ).
 
@@ -38,14 +37,31 @@ only: a capture stream is copied.
 ## What it does each period
 
 1. It reads the store watch's generation: one atomic load. When the generation moved, it takes the
-   new snapshot with a try-lock (never a wait), works out the gate and, when on, loads the chain.
-2. EQ off, nothing on in the chain, or not stereo S16: a plain copy (`snd_pcm_areas_copy`).
-3. Else the chain, 256 frames at a time, in place:
-   S16 to float, preamp, speaker PEQ, CrystalizerLite, Low Band Protector, Mid Protector,
-   StereoWidenerHB, postgain, float to S16. The same order as Android's sink (`aaApplyGammaEq`).
+   new snapshot with a try-lock (never a wait), works out the gate and hands both to the chain.
+2. EQ off, nothing set in it, or not stereo S16: a plain copy (`snd_pcm_areas_copy`).
+3. Else the chain, 256 frames at a time, in place, between S16 to float and float to S16.
 
 No key or file is read on the audio thread, and nothing runs per video frame. With Enable EQ off
 (the default) a period costs one atomic load and a copy.
+
+## The chain (nano/GammaEqDsp.h)
+
+In this order; a stage that is off, and a band at 0 dB, leave every sample as it was.
+
+| Stage | What it does |
+|---|---|
+| Headroom and Preamp | lowers the input by what the raised bands add to pink noise (Bass at +12: 5.1 dB; all five: 13.6 dB), so a raised band changes the tone and hardly the volume; then Preamp |
+| Five bands, -12 to +12 dB | Bass: a low shelf at 180 Hz. Low Mids, Mids, High Mids: peaks at 500, 1200 and 3000 Hz. Treble: a high shelf at 7000 Hz. A shelf gives half its value at its frequency and all of it beyond |
+| Crystalizer | adds a softly bent copy of what lies above its frequency |
+| Bass Limiter | when what lies below Bass Frequency passes the threshold, it goes down to about the threshold; what lies above stays |
+| Mid Protector | the same between Mid High-Pass and Mid Low-Pass, on what both channels share |
+| Stereo Widener | makes louder what differs between the channels above its frequency |
+| Postgain | |
+| Last limiter | full scale is the ceiling; lets go over 200 ms; below full scale it changes nothing |
+
+A change (a slider, a switch, the gate) loads a second copy of the chain and fades to it over 20 ms.
+A value outside a slider's range counts as the nearest end. Android and Linux must run the same
+bytes: a change to the header belongs in Android's copy too.
 
 ## The gate (src/EqGate.h)
 
@@ -65,14 +81,14 @@ on = enable && (force || !speakerOnly || (speakerRouted && !headphones))
 
 ## The keys (src/EqProps.h, src/EqWatch.h)
 
-`kEqKeys` lists every key the plugin reads: the 51 persist keys of `nano/GammaEqDsp.h` and the
-Settings > EQ pages, and the session's `sys.thimsy.audio.card` and `sys.thimsy.audio.headphones`.
-One watch per process: libthimsy's store reader with its watcher thread, asleep in inotify. It
-starts with the first open stream and stops with the last. Its observers on those keys build a new
-snapshot and bump the generation. The chain's loaders are GammaEqDsp.h's own
-(`loadSpeakerPEQFromProps`, `crystLoad`, `lbpLoad`, `mpLoad`, `wideLoad`). Their property calls
-are `compat/cutils/properties.h`'s, which read the snapshot with Android's parsing rules. Android
-polls them once a second; here they load when a key changes, which gives the same values sooner.
+`kEqKeys` lists every key the plugin reads: the 34 persist keys of `nano/GammaEqDsp.h`, the gate and
+the Settings > EQ pages, and the session's `sys.thimsy.audio.card` and
+`sys.thimsy.audio.headphones`. One watch per process: libthimsy's store reader with its watcher
+thread, asleep in inotify. It starts with the first open stream and stops with the last. Its
+observers on those keys build a new snapshot and bump the generation. The settings are read by
+GammaEqDsp.h's own `loadParams()`. Its property calls are `compat/cutils/properties.h`'s, which read
+the snapshot with Android's parsing rules. Older builds' Parametric EQ, Cryst Limit and Widener
+Centre keys may still be in a store: nothing reads them.
 
 Without a store (none on the system, or no permission to read it) the snapshot is empty and the EQ
 stays off. Without inotify the first snapshot stays: a change applies from the next stream.
@@ -82,15 +98,15 @@ stays off. Without inotify the first snapshot stays: a change applies from the n
 | Path | What |
 |---|---|
 | `src/pcm_thimsyeq.cpp` | the extplug: open, hw_params, transfer, close |
-| `src/EqChain.{h,cpp}` | the chain on GammaEqDsp.h's stages; the only file that includes it |
+| `src/EqChain.{h,cpp}` | S16 to float and back around GammaEqDsp.h's chain; the only file in `src/` that includes it |
 | `src/EqGate.{h,cpp}` | the gate |
 | `src/EqProps.{h,cpp}` | the snapshot, `kEqKeys`, the property calls GammaEqDsp.h makes |
 | `src/EqWatch.{h,cpp}` | the store watch |
-| `compat/` | `cutils/properties.h`, `log/log.h`: what GammaEqDsp.h includes |
-| `tests/eq_test.cpp` | the property rules, the gate, the chain against the golden vectors, the watch |
+| `compat/` | `cutils/properties.h`, which GammaEqDsp.h includes |
+| `tests/eq_test.cpp` | the property rules, the gate, the chain against the golden vectors, what each setting does to a tone, the watch |
 | `tests/extplug_test.cpp` | the plugin loaded by alsa-lib over a file PCM and the null PCM |
 | `tests/gen_golden.py`, `tests/golden/gammaeq-48k.txt` | the golden vectors: the chain worked out again in Python with single-precision rounding |
-| `tests/test_golden.py`, `tests/test_eq_conf.py` | the vectors are current, the model follows GammaEqDsp.h, the key lists agree, 30-eq.conf's shape |
+| `tests/test_golden.py`, `tests/test_eq_conf.py` | the vectors are current, the model has GammaEqDsp.h's keys, defaults and ranges, the menu's sliders have them too, the key lists agree, 30-eq.conf's shape |
 | `tests/bench.cpp` | the chain's cost per 512-frame period (`make bench`) |
 
 ## Building and testing
@@ -114,10 +130,12 @@ libtool gives alsa-plugins: alsa-lib's `SND_PCM_PLUGIN_SYMBOL` needs it in a sha
 
 - **Phase 0 measurements (TODO.md, EQ):** `make bench` on an A55 (RK3566) and on the H700; the
   plugin's added latency and CPU at 48 kHz; the speaker by ear against Android's on the same unit.
+- **Android's half:** AudioFlinger (`patches/thimsy/0001-frameworks-av.patch`) still has the older
+  chain with the two Parametric EQs. It must take `nano/GammaEqDsp.h` as it is before a build has this
+  menu.
 - **Android's output:** the golden vectors come from a second working of the same chain, not from a
-  capture of Android. Android's build may fuse multiply-adds (clang), so its samples may differ by
-  one step of rounding. A capture of Android's output on the Cube, with the same keys and the
-  same input, would settle it (TODO.md, EQ).
+  capture of Android. A capture on the Cube, with the same keys and the same input, would settle it
+  (TODO.md, EQ).
 - **armhf:** no 32-bit copy yet (`/usr/lib32/alsa-lib`, a guessed path). An armhf game gets
   `plain`.
 - **Audio Preview** (S-15/preview): Nano plays the preview through `nanoplat::Audio` (MENU-A,

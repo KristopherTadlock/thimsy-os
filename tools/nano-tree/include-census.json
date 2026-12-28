@@ -12,8 +12,7 @@
  "files": {
   "GammaEqDsp.h": {
    "includes": [
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "LibretroRunner.cpp": {

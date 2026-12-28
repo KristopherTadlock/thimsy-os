@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """The GammaEQ golden vectors (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-7).
 
-A second, independent working of Android's GammaEQ chain: nano/GammaEqDsp.h's stages in the order
-AudioFlinger runs them, written again here in Python with every
-float step rounded to IEEE single precision, as the C++ does it without fused multiply-adds. The
-C++ chain (src/EqChain.cpp, which compiles GammaEqDsp.h itself) must give the same samples
-(tests/eq_test.cpp, within one step of rounding for the library's expf and powf). So a slip in
-either working, or a change to GammaEqDsp.h that this file does not follow, fails the test.
+A second, independent working of nano/GammaEqDsp.h, written again here in Python with every float step
+rounded to IEEE single precision, as the C++ does it without fused multiply-adds. The C++ chain
+(src/EqChain.cpp, which compiles GammaEqDsp.h itself) must give the same samples (tests/eq_test.cpp,
+within one step of rounding for the C library's functions). So a slip in either working, or a change to
+GammaEqDsp.h that this file does not follow, fails the test.
 
     python3 -B gen_golden.py           writes golden/gammaeq-48k.txt
     python3 -B gen_golden.py --check   exits 1 when the file differs from what it would write
@@ -25,7 +24,7 @@ import os
 import re
 import struct
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "golden", "gammaeq-48k.txt")
@@ -41,8 +40,7 @@ def f32(x: float) -> float:
     return _F.unpack(_F.pack(x))[0]
 
 
-PI_F = f32(math.pi)            # (float)M_PI
-EPS = f32(1e-6)                # 1e-6f
+PI_F = f32(math.pi)            # static_cast<float>(kPi)
 C001 = f32(0.001)              # 0.001f
 C045 = f32(0.45)               # 0.45f
 C20TH = f32(1.0 / 20.0)        # 1.f / 20.f, folded by the compiler
@@ -66,30 +64,6 @@ def atof(s: str) -> float:
     """C's atof for the decimal forms (leading space skipped, trailing text ignored, 0 when none)."""
     m = _FLOAT_RE.match(s)
     return float(m.group(1)) if m else 0.0
-
-
-def strtoimax0(s: str) -> Optional[int]:
-    """strtoimax(s, &end, 0); None when no digits were read."""
-    i = 0
-    while i < len(s) and s[i] in " \t\n\v\f\r":
-        i += 1
-    neg = False
-    if i < len(s) and s[i] in "+-":
-        neg = s[i] == "-"
-        i += 1
-    base = 10
-    if s[i:i + 2].lower() == "0x" and i + 2 < len(s) and s[i + 2] in "0123456789abcdefABCDEF":
-        base, i = 16, i + 2
-    elif s[i:i + 1] == "0":
-        base = 8
-    digits = "0123456789abcdef"[:base]
-    j = i
-    while j < len(s) and s[j].lower() in digits:
-        j += 1
-    if j == i:
-        return None
-    v = int(s[i:j], base)
-    return -v if neg else v
 
 
 class Props:
@@ -118,268 +92,314 @@ class Props:
         return d
 
     def float(self, key: str, d: float) -> float:
-        """propFloat and the loaders' rf lambda: (float)atof(v), else the default (a float)."""
+        """propFloat: (float)atof(v), else the default (a float)."""
         x = self.get(key)
         return f32(atof(x)) if x is not None else f32(d)
-
-    def int32(self, key: str, d: int) -> int:
-        x = self.get(key)
-        if x is None:
-            return d
-        r = strtoimax0(x)
-        if r is None or r < -(1 << 31) or r > (1 << 31) - 1:
-            return d
-        return r
 
 
 def db2lin(db: float) -> float:
     return powf(10.0, f32(db * C20TH))
 
 
-# ---- The stages ---------------------------------------------------------------------------------
+# ---- The settings -------------------------------------------------------------------------------
 
-class BQ:
-    def __init__(self) -> None:
-        self.b0, self.b1, self.b2, self.a1, self.a2 = 1.0, 0.0, 0.0, 0.0, 0.0
-        self.z1L = self.z2L = self.z1R = self.z2R = 0.0
+class Params:
+    """loadParams(): every setting of the sound, in the range the menu's slider has."""
 
-    def process(self, x: List[float], frames: int) -> None:
-        b0, b1, b2, a1, a2 = self.b0, self.b1, self.b2, self.a1, self.a2
-        for i in range(frames):
-            xl, xr = x[2 * i], x[2 * i + 1]
-            yl = f32(f32(b0 * xl) + self.z1L)
-            yr = f32(f32(b0 * xr) + self.z1R)
-            self.z1L = f32(f32(f32(b1 * xl) - f32(a1 * yl)) + self.z2L)
-            self.z1R = f32(f32(f32(b1 * xr) - f32(a1 * yr)) + self.z2R)
-            self.z2L = f32(f32(b2 * xl) - f32(a2 * yl))
-            self.z2R = f32(f32(b2 * xr) - f32(a2 * yr))
-            x[2 * i], x[2 * i + 1] = yl, yr
-
-
-class SpeakerPEQ:
     def __init__(self, p: Props) -> None:
-        self.enabled = p.bool("persist.sys.spk.peq", False)
-        self.s2enabled = p.bool("persist.sys.spk.peq2", False)
-        self.pregain = p.float("persist.sys.spk.peq.pregain", 1.0)
-        self.keep_headroom = p.bool("persist.sys.spk.peq.keepheadroom", True)
-        self.limiter = p.float("persist.sys.spk.peq.limit", 0.0)
-        self.s1, self.s2 = BQ(), BQ()
-        self.s1.b0 = p.float("persist.sys.spk.peq.b0", 1.0)
-        self.s1.b1 = p.float("persist.sys.spk.peq.b1", 0.0)
-        self.s1.b2 = p.float("persist.sys.spk.peq.b2", 0.0)
-        self.s1.a1 = p.float("persist.sys.spk.peq.a1", 0.0)
-        self.s1.a2 = p.float("persist.sys.spk.peq.a2", 0.0)
-        self.s2.b0 = p.float("persist.sys.spk.peq2.b0", 1.0)
-        self.s2.b1 = p.float("persist.sys.spk.peq2.b1", 0.0)
-        self.s2.b2 = p.float("persist.sys.spk.peq2.b2", 0.0)
-        self.s2.a1 = p.float("persist.sys.spk.peq2.a1", 0.0)
-        self.s2.a2 = p.float("persist.sys.spk.peq2.a2", 0.0)
+        def ranged(v: float, lo: float, hi: float) -> float:
+            return min(max(v, f32(lo)), f32(hi))
 
-    def process(self, x: List[float], frames: int) -> None:
-        if not self.enabled:
+        self.preamp_db = ranged(p.float("persist.sys.gammaeq.preamp_db", 0.0), -24.0, 6.0)
+        self.postgain_db = ranged(p.float("persist.sys.gammaeq.postgain_db", 0.0), -12.0, 12.0)
+        self.band = [
+            ranged(p.float("persist.sys.spk.eq.bass", 0.0), -12.0, 12.0),
+            ranged(p.float("persist.sys.spk.eq.low_mid", 0.0), -12.0, 12.0),
+            ranged(p.float("persist.sys.spk.eq.mid", 0.0), -12.0, 12.0),
+            ranged(p.float("persist.sys.spk.eq.high_mid", 0.0), -12.0, 12.0),
+            ranged(p.float("persist.sys.spk.eq.treble", 0.0), -12.0, 12.0),
+        ]
+        self.cryst = p.bool("persist.sys.spk.cryst", False)
+        self.cryst_amount = ranged(p.float("persist.sys.spk.cryst.amount", 4.0), 0.0, 4.0)
+        self.cryst_mix = ranged(p.float("persist.sys.spk.cryst.mix", 0.95), 0.0, 1.0)
+        self.cryst_hz = ranged(p.float("persist.sys.spk.cryst.hz", 9000.0), 2000.0, 20000.0)
+        self.cryst_pre_db = ranged(p.float("persist.sys.spk.cryst.pregain_db", -8.0), -24.0, 6.0)
+        self.cryst_post_db = ranged(p.float("persist.sys.spk.cryst.postgain_db", 0.0), -12.0, 12.0)
+        self.bass = p.bool("persist.sys.spk.lbp", False)
+        self.bass_thr = ranged(p.float("persist.sys.spk.lbp.thr", 0.50), 0.05, 1.0)
+        self.bass_atk = ranged(p.float("persist.sys.spk.lbp.atk", 4.0), 1.0, 50.0)
+        self.bass_rel = ranged(p.float("persist.sys.spk.lbp.rel", 100.0), 10.0, 500.0)
+        self.bass_hz = ranged(p.float("persist.sys.spk.lbp.fc", 200.0), 40.0, 400.0)
+        self.mid = p.bool("persist.sys.spk.mp", False)
+        self.mid_thr = ranged(p.float("persist.sys.spk.mp.thr", 0.60), 0.05, 1.0)
+        self.mid_atk = ranged(p.float("persist.sys.spk.mp.atk", 3.0), 1.0, 50.0)
+        self.mid_rel = ranged(p.float("persist.sys.spk.mp.rel", 80.0), 10.0, 500.0)
+        self.mid_low = ranged(p.float("persist.sys.spk.mp.hpf", 200.0), 100.0, 1000.0)
+        self.mid_high = ranged(p.float("persist.sys.spk.mp.lpf", 6000.0), 2000.0, 16000.0)
+        self.wide = p.bool("persist.sys.spk.wide", False)
+        self.wide_amount = ranged(p.float("persist.sys.spk.wide.amount", 1.0), 0.0, 2.0)
+        self.wide_mix = ranged(p.float("persist.sys.spk.wide.mix", 0.35), 0.0, 1.0)
+        self.wide_pre = ranged(p.float("persist.sys.spk.wide.pre", 1.0), 0.1, 2.0)
+        self.wide_limit = ranged(p.float("persist.sys.spk.wide.limit", 1.0), 0.0, 1.0)
+        self.wide_hz = ranged(p.float("persist.sys.spk.wide.hpf", 2500.0), 500.0, 16000.0)
+
+
+# ---- The coefficients ---------------------------------------------------------------------------
+
+BAND_HZ = (180.0, 500.0, 1200.0, 3000.0, 7000.0)
+TOP_SHARE = 0.45
+PINK = (63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+        1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500)
+Shape = Tuple[float, float, float, float, float]
+
+
+def band_shape(i: int, db: float, rate: float) -> Shape:
+    """b0, b1, b2, a1, a2 of band i: the Audio EQ Cookbook's low shelf, peak or high shelf."""
+    A = math.pow(10.0, db / 40.0)
+    w = 2.0 * math.pi * BAND_HZ[i] / rate
+    c = math.cos(w)
+    if 0 < i < 4:
+        al = math.sin(w) / (2.0 * 0.9)
+        b = (1.0 + al * A, -2.0 * c, 1.0 - al * A)
+        a = (1.0 + al / A, -2.0 * c, 1.0 - al / A)
+    else:
+        al = math.sin(w) / (2.0 * 0.7071)
+        r = 2.0 * math.sqrt(A) * al
+        if i == 0:
+            b = (A * ((A + 1.0) - (A - 1.0) * c + r), 2.0 * A * ((A - 1.0) - (A + 1.0) * c),
+                 A * ((A + 1.0) - (A - 1.0) * c - r))
+            a = ((A + 1.0) + (A - 1.0) * c + r, -2.0 * ((A - 1.0) + (A + 1.0) * c), (A + 1.0) + (A - 1.0) * c - r)
+        else:
+            b = (A * ((A + 1.0) + (A - 1.0) * c + r), -2.0 * A * ((A - 1.0) + (A + 1.0) * c),
+                 A * ((A + 1.0) + (A - 1.0) * c - r))
+            a = ((A + 1.0) - (A - 1.0) * c + r, 2.0 * ((A - 1.0) - (A + 1.0) * c), (A + 1.0) - (A - 1.0) * c - r)
+    return b[0] / a[0], b[1] / a[0], b[2] / a[0], a[1] / a[0], a[2] / a[0]
+
+
+def shapes_of(band: Sequence[float], rate: float) -> List[Optional[Shape]]:
+    """Each band's filter; None for one at 0 dB or out of the rate's reach."""
+    return [band_shape(i, db, rate) if db != 0.0 and BAND_HZ[i] < TOP_SHARE * rate else None
+            for i, db in enumerate(band)]
+
+
+def headroom_db(shapes: Sequence[Optional[Shape]], rate: float) -> float:
+    """How many dB louder the bands make pink noise; 0 when they make it quieter."""
+    on = [q for q in shapes if q is not None]
+    points = [f for f in PINK if f < TOP_SHARE * rate]
+    if not on:
+        return 0.0
+    total = 0.0
+    for f in points:
+        power = 1.0
+        for b0, b1, b2, a1, a2 in on:
+            z = complex(math.cos(2.0 * math.pi * f / rate), -math.sin(2.0 * math.pi * f / rate))
+            power *= abs((b0 + b1 * z + b2 * z * z) / (1.0 + a1 * z + a2 * z * z)) ** 2
+        total += power
+    return max(0.0, 10.0 * math.log10(total / len(points)))
+
+
+def _onepole(hz: float, rate: float) -> Tuple[float, float]:
+    a = expf(f32(f32(f32(-2.0 * PI_F) * min(hz, f32(rate * C045))) / rate))
+    return a, f32(1.0 - a)
+
+
+def _split(g: float, k: float) -> Tuple[float, float, float, float]:
+    a1 = 1.0 / (1.0 + g * (g + k))
+    return f32(k), f32(a1), f32(g * a1), f32(g * (g * a1))
+
+
+def _decay(ms: float, rate: float) -> float:
+    return expf(f32(-1.0 / f32(f32(ms * C001) * rate)))
+
+
+# ---- One copy of the chain ----------------------------------------------------------------------
+
+class Copy:
+    """The chain at one set of settings. A filter that `old`, the copy that plays now, has too goes on from
+    its memory; the others start from silence."""
+
+    def __init__(self, p: Params, rate: float, old: Optional["Copy"] = None) -> None:
+        self.p = p
+        shapes = shapes_of(p.band, rate)
+        head = headroom_db(shapes, rate)
+        self.in_gain = db2lin(p.preamp_db)
+        if head > 0.0:
+            self.in_gain = f32(self.in_gain * f32(math.pow(10.0, -head / 20.0)))
+        self.out_gain = db2lin(p.postgain_db)
+        self.bands = [None if q is None else tuple(f32(v) for v in q) for q in shapes]
+        self.on = (self.in_gain != 1.0 or self.out_gain != 1.0 or any(self.bands)
+                   or p.cryst or p.bass or p.mid or p.wide)
+        self.cryst_pole = _onepole(p.cryst_hz, rate)
+        self.bass_split = _split(math.tan(math.pi * p.bass_hz / rate), math.sqrt(2.0))
+        lo = math.tan(math.pi * p.mid_low / rate)
+        hi = math.tan(math.pi * min(p.mid_high, TOP_SHARE * rate) / rate)
+        g = math.sqrt(lo * hi)
+        self.mid_split = _split(g, (hi - lo) / g)
+        self.bass_level = _decay(p.bass_atk, rate), _decay(p.bass_rel, rate)
+        self.mid_level = _decay(p.mid_atk, rate), _decay(p.mid_rel, rate)
+        self.wide_pole = _onepole(p.wide_hz, rate)
+        self.last_rel = _decay(200.0, rate)
+
+        self.z_band = [[0.0] * 4 for _ in BAND_HZ]
+        self.z_cryst, self.z_bass, self.z_mid = [0.0] * 2, [0.0] * 6, [0.0] * 4
+        self.z_wide, self.z_last = [0.0], [0.0]
+        if old is None or not old.on:
             return
-        n = frames * 2
-        if self.pregain != 1.0:
-            for i in range(n):
-                x[i] = f32(x[i] * self.pregain)
-        self.s1.process(x, frames)
-        if self.s2enabled:
-            self.s2.process(x, frames)
-        if not self.keep_headroom and self.limiter > 0.0:
-            t = self.limiter
-            for i in range(n):
-                v = x[i]
-                if v > t:
-                    v = f32(t + f32(f32(v - t) * 0.25))
-                if v < -t:
-                    v = f32(-t + f32(f32(v + t) * 0.25))
-                x[i] = v
+        q = old.p
+        for i in range(5):
+            if self.bands[i] is not None and q.band[i] == p.band[i]:
+                self.z_band[i] = list(old.z_band[i])
+        if p.cryst and q.cryst and q.cryst_hz == p.cryst_hz:
+            self.z_cryst = list(old.z_cryst)
+        if p.bass and q.bass and q.bass_hz == p.bass_hz:
+            self.z_bass = list(old.z_bass)
+        if p.mid and q.mid and (q.mid_low, q.mid_high) == (p.mid_low, p.mid_high):
+            self.z_mid = list(old.z_mid)
+        if p.wide and q.wide and q.wide_hz == p.wide_hz:
+            self.z_wide = list(old.z_wide)
+        if self.on:
+            self.z_last = list(old.z_last)
 
+    def run(self, x: List[float]) -> List[float]:
+        """The stages in the header's order, over x (left, right, left, ...)."""
+        if not self.on:
+            return x
+        if self.in_gain != 1.0:
+            x = [f32(v * self.in_gain) for v in x]
+        left, right = x[0::2], x[1::2]
+        for i, q in enumerate(self.bands):
+            if q is not None:
+                self._biquad(q, self.z_band[i], left, right)
+        if self.p.cryst:
+            self._crystalizer(left, right)
+        if self.p.bass:
+            self._bass_limiter(left, right)
+        if self.p.mid:
+            self._mid_protector(left, right)
+        if self.p.wide:
+            self._widener(left, right)
+        if self.out_gain != 1.0:
+            left, right = [f32(v * self.out_gain) for v in left], [f32(v * self.out_gain) for v in right]
+        self._last_limiter(left, right)
+        return [v for pair in zip(left, right) for v in pair]
 
-def _envelope_coefs(atk_ms: float, rel_ms: float, sr: float) -> Tuple[float, float]:
-    atk = max(atk_ms, 1.0)
-    rel = max(rel_ms, 10.0)
-    a_atk = expf(f32(-1.0 / f32(f32(atk * C001) * sr)))
-    a_rel = expf(f32(-1.0 / f32(f32(rel * C001) * sr)))
-    return a_atk, a_rel
+    @staticmethod
+    def _biquad(q: Sequence[float], z: List[float], left: List[float], right: List[float]) -> None:
+        b0, b1, b2, a1, a2 = q
+        for at, x in ((0, left), (2, right)):
+            z1, z2 = z[at], z[at + 1]
+            for i, v in enumerate(x):
+                y = f32(f32(b0 * v) + z1)
+                z1 = f32(f32(f32(b1 * v) - f32(a1 * y)) + z2)
+                z2 = f32(f32(b2 * v) - f32(a2 * y))
+                x[i] = y
+            z[at], z[at + 1] = z1, z2
 
+    def _crystalizer(self, left: List[float], right: List[float]) -> None:
+        a, b = self.cryst_pole
+        amount, mix = self.p.cryst_amount, self.p.cryst_mix
+        pre, post, dry = db2lin(self.p.cryst_pre_db), db2lin(self.p.cryst_post_db), f32(1.0 - mix)
+        for at, x in ((0, left), (1, right)):
+            lp = self.z_cryst[at]
+            for i, v in enumerate(x):
+                v = f32(v * pre)
+                lp = f32(f32(b * v) + f32(a * lp))
+                e = f32(f32(v - lp) * amount)
+                bent = f32(e / f32(1.0 + abs(e)))
+                x[i] = f32(f32(f32(dry * v) + f32(mix * f32(v + bent))) * post)
+            self.z_cryst[at] = lp
 
-class LowBandProtector:
-    def __init__(self, p: Props, sr: int) -> None:
-        self.enabled = p.bool("persist.sys.spk.lbp", False)
-        self.fc = p.float("persist.sys.spk.lbp.fc", 120.0)   # kept; updateCoef's use of it changes nothing
-        self.thr = p.float("persist.sys.spk.lbp.thr", 0.85)
-        atk = p.float("persist.sys.spk.lbp.atk", 4.0)
-        rel = p.float("persist.sys.spk.lbp.rel", 60.0)
-        self.zL = self.zR = self.envL = self.envR = 0.0
-        self.a_atk, self.a_rel = _envelope_coefs(atk, rel, f32(max(sr, 8000)))
+    @staticmethod
+    def _svf(split: Sequence[float], x: float, s1: float, s2: float) -> Tuple[float, float, float, float]:
+        """The band part v1, the low part v2, and the two memories."""
+        _, a1, a2, a3 = split
+        v3 = f32(x - s2)
+        v1 = f32(f32(a1 * s1) + f32(a2 * v3))
+        v2 = f32(f32(s2 + f32(a2 * s1)) + f32(a3 * v3))
+        return v1, v2, f32(f32(2.0 * v1) - s1), f32(f32(2.0 * v2) - s2)
 
-    def process(self, x: List[float], frames: int) -> None:
-        if not self.enabled:
-            return
-        t, atk, rel = self.thr, self.a_atk, self.a_rel
-        one_atk, one_rel = f32(1.0 - atk), f32(1.0 - rel)
-        lpL, lpR, eL, eR = self.zL, self.zR, self.envL, self.envR
-        for i in range(frames):
-            L, R = x[2 * i], x[2 * i + 1]
-            lpL = f32(lpL + f32(f32(L - lpL) * one_atk))
-            lpR = f32(lpR + f32(f32(R - lpR) * one_atk))
-            hL = f32(L - lpL)
-            hR = f32(R - lpR)
-            aL, aR = abs(hL), abs(hR)
-            eL = f32(f32(atk * eL) + f32(one_atk * aL)) if aL > eL else f32(f32(rel * eL) + f32(one_rel * aL))
-            eR = f32(f32(atk * eR) + f32(one_atk * aR)) if aR > eR else f32(f32(rel * eR) + f32(one_rel * aR))
-            gL = f32(t / f32(eL + EPS)) if eL > t else 1.0
-            gR = f32(t / f32(eR + EPS)) if eR > t else 1.0
-            x[2 * i] = f32(f32(hL * gL) + lpL)
-            x[2 * i + 1] = f32(f32(hR * gR) + lpR)
-        self.zL, self.zR, self.envL, self.envR = lpL, lpR, eL, eR
+    @staticmethod
+    def _follow(level: Sequence[float], now: float, peak: float, e: float) -> Tuple[float, float]:
+        atk, rel = level
+        peak = max(now, f32(rel * peak))
+        return peak, f32(f32(atk * e) + f32(f32(1.0 - atk) * peak))
 
+    def _bass_limiter(self, left: List[float], right: List[float]) -> None:
+        k, thr = self.bass_split[0], self.p.bass_thr
+        s1l, s2l, s1r, s2r, peak, e = self.z_bass
+        for i, (xl, xr) in enumerate(zip(left, right)):
+            v1l, v2l, s1l, s2l = self._svf(self.bass_split, xl, s1l, s2l)
+            v1r, v2r, s1r, s2r = self._svf(self.bass_split, xr, s1r, s2r)
+            peak, e = self._follow(self.bass_level, max(abs(v2l), abs(v2r)), peak, e)
+            if e > thr:
+                g = f32(thr / e)
+                band, low = f32(k * f32(f32(math.sqrt(g)) - 1.0)), f32(g - 1.0)
+                left[i] = f32(xl + f32(f32(band * v1l) + f32(low * v2l)))
+                right[i] = f32(xr + f32(f32(band * v1r) + f32(low * v2r)))
+        self.z_bass = [s1l, s2l, s1r, s2r, peak, e]
 
-class MidProtector:
-    def __init__(self, p: Props, sr: int) -> None:
-        self.enabled = p.bool("persist.sys.spk.mp", False)
-        # Read and kept by mpLoad, used by no step of the process (as in GammaEqDsp.h).
-        self.hpf = p.float("persist.sys.spk.mp.hpf", 200.0)
-        self.lpf = p.float("persist.sys.spk.mp.lpf", 6000.0)
-        self.thr = p.float("persist.sys.spk.mp.thr", 0.90)
-        atk = p.float("persist.sys.spk.mp.atk", 3.0)
-        rel = p.float("persist.sys.spk.mp.rel", 80.0)
-        self.zLpL = 0.0
-        self.env = 0.0
-        self.a_atk, self.a_rel = _envelope_coefs(atk, rel, f32(max(sr, 8000)))
+    def _mid_protector(self, left: List[float], right: List[float]) -> None:
+        k, thr = self.mid_split[0], self.p.mid_thr
+        s1, s2, peak, e = self.z_mid
+        for i, (xl, xr) in enumerate(zip(left, right)):
+            v1, _, s1, s2 = self._svf(self.mid_split, f32(0.5 * f32(xl + xr)), s1, s2)
+            band = f32(k * v1)
+            peak, e = self._follow(self.mid_level, abs(band), peak, e)
+            if e > thr:
+                d = f32(f32(f32(thr / e) - 1.0) * band)
+                left[i], right[i] = f32(xl + d), f32(xr + d)
+        self.z_mid = [s1, s2, peak, e]
 
-    def process(self, x: List[float], frames: int) -> None:
-        if not self.enabled:
-            return
-        t, atk, rel = self.thr, self.a_atk, self.a_rel
-        one_atk, one_rel = f32(1.0 - atk), f32(1.0 - rel)
-        lpL, e = self.zLpL, self.env
-        for i in range(frames):
-            L, R = x[2 * i], x[2 * i + 1]
-            M = f32(0.5 * f32(L + R))
-            S = f32(0.5 * f32(L - R))
-            lpL = f32(lpL + f32(f32(M - lpL) * one_atk))
-            band = f32(M - lpL)
-            a = abs(band)
-            e = f32(f32(atk * e) + f32(one_atk * a)) if a > e else f32(f32(rel * e) + f32(one_rel * a))
-            g = f32(t / f32(e + EPS)) if e > t else 1.0
-            M = f32(f32(band * g) + lpL)
-            x[2 * i] = f32(M + S)
-            x[2 * i + 1] = f32(M - S)
-        self.zLpL, self.env = lpL, e
+    def _widener(self, left: List[float], right: List[float]) -> None:
+        _, b = self.wide_pole
+        p = self.p
+        wet, dry, limit = p.wide_mix, f32(1.0 - p.wide_mix), p.wide_limit
+        lp = self.z_wide[0]
+        for i, (xl, xr) in enumerate(zip(left, right)):
+            L, R = f32(xl * p.wide_pre), f32(xr * p.wide_pre)
+            M, S = f32(0.5 * f32(L + R)), f32(0.5 * f32(L - R))
+            lp = f32(lp + f32(f32(S - lp) * b))
+            side = f32(f32(S - lp) * p.wide_amount)
+            if limit < 1.0:
+                side = min(max(side, -limit), limit)
+            left[i] = f32(f32(dry * L) + f32(wet * f32(M + side)))
+            right[i] = f32(f32(dry * R) + f32(wet * f32(M - side)))
+        self.z_wide[0] = lp
 
-
-def _onepole(corner: float, lo: float, sr: int) -> Tuple[float, float]:
-    srf = f32(max(sr, 8000))
-    f = min(max(corner, lo), f32(srf * C045))
-    x = expf(f32(f32(f32(-2.0 * PI_F) * f) / srf))
-    return f32(1.0 - x), x   # b, a
-
-
-class CrystalizerLite:
-    def __init__(self, p: Props, sr: int) -> None:
-        self.enabled = p.bool("persist.sys.spk.cryst", False)
-        self.amount = p.float("persist.sys.spk.cryst.amount", 4.0)
-        self.mix = p.float("persist.sys.spk.cryst.mix", 0.95)
-        self.pregain_db = p.float("persist.sys.spk.cryst.pregain_db", -8.0)
-        self.postgain_db = p.float("persist.sys.spk.cryst.postgain_db", 0.0)
-        corner = p.float("persist.sys.spk.cryst.hz", 9000.0)
-        self.zL = self.zR = 0.0
-        self.b, self.a = _onepole(corner, 2000.0, sr)
-
-    def process(self, x: List[float], frames: int) -> None:
-        if not self.enabled:
-            return
-        amt, mx = self.amount, self.mix
-        pre, post = db2lin(self.pregain_db), db2lin(self.postgain_db)
-        one_mx = f32(1.0 - mx)
-        a, b = self.a, self.b
-        hpL, hpR = self.zL, self.zR
-        for i in range(frames):
-            L = f32(x[2 * i] * pre)
-            R = f32(x[2 * i + 1] * pre)
-            hpL = f32(f32(b * L) + f32(a * hpL))
-            hpR = f32(f32(b * R) + f32(a * hpR))
-            hL = f32(L - hpL)
-            hR = f32(R - hpR)
-            eL = f32(hL * amt)
-            eR = f32(hR * amt)
-            nL = f32(eL / f32(1.0 + abs(eL)))
-            nR = f32(eR / f32(1.0 + abs(eR)))
-            outL = f32(f32(one_mx * L) + f32(mx * f32(L + nL)))
-            outR = f32(f32(one_mx * R) + f32(mx * f32(R + nR)))
-            x[2 * i] = f32(outL * post)
-            x[2 * i + 1] = f32(outR * post)
-        self.zL, self.zR = hpL, hpR
-
-
-class StereoWidenerHB:
-    def __init__(self, p: Props, sr: int) -> None:
-        self.enabled = p.bool("persist.sys.spk.wide", False)
-        self.amount = p.float("persist.sys.spk.wide.amount", 1.0)
-        self.mix = p.float("persist.sys.spk.wide.mix", 0.35)
-        self.pregain = p.float("persist.sys.spk.wide.pre", 1.0)
-        self.limit = p.float("persist.sys.spk.wide.limit", 1.0)
-        fc = p.float("persist.sys.spk.wide.hpf", 2500.0)
-        self.sLP = 0.0
-        self.b, self.a = _onepole(fc, 20.0, sr)
-
-    def process(self, x: List[float], frames: int) -> None:
-        if not self.enabled:
-            return
-        wet = self.mix
-        dry = f32(1.0 - wet)
-        pre, lim, b, amount = self.pregain, self.limit, self.b, self.amount
-        lpS = self.sLP
-        for i in range(frames):
-            L = f32(x[2 * i] * pre)
-            R = f32(x[2 * i + 1] * pre)
-            M = f32(0.5 * f32(L + R))
-            S = f32(0.5 * f32(L - R))
-            lpS = f32(lpS + f32(f32(S - lpS) * b))
-            Sh = f32(S - lpS)
-            Sw = f32(Sh * amount)
-            if lim < 1.0:
-                aL = abs(Sw)
-                if aL > lim and aL > EPS:
-                    Sw = f32(Sw * f32(lim / aL))
-            Lw = f32(M + Sw)
-            Rw = f32(M - Sw)
-            x[2 * i] = f32(f32(dry * L) + f32(wet * Lw))
-            x[2 * i + 1] = f32(f32(dry * R) + f32(wet * Rw))
-        self.sLP = lpS
+    def _last_limiter(self, left: List[float], right: List[float]) -> None:
+        e = self.z_last[0]
+        for i, (xl, xr) in enumerate(zip(left, right)):
+            e = max(abs(xl), abs(xr), f32(e * self.last_rel))
+            if e > 1.0:
+                g = f32(1.0 / e)
+                left[i], right[i] = f32(xl * g), f32(xr * g)
+        self.z_last[0] = e
 
 
 def lrintf(v: float) -> int:
     return int(round(v))   # round half to even, as lrintf in the default rounding mode
 
 
-def chain(props: Dict[str, str], pcm: List[int], sr: int = RATE) -> List[int]:
-    """aaApplyGammaEq's body after its gate, over the whole input at once."""
-    p = Props(props)
-    peq = SpeakerPEQ(p)
-    cryst = CrystalizerLite(p, sr)
-    lbp = LowBandProtector(p, sr)
-    mp = MidProtector(p, sr)
-    wide = StereoWidenerHB(p, sr)
-    pre = db2lin(p.float("persist.sys.gammaeq.preamp_db", 0.0))
-    post = db2lin(p.float("persist.sys.gammaeq.postgain_db", 0.0))
-    if not (peq.enabled or wide.enabled or cryst.enabled or lbp.enabled or mp.enabled) and pre == 1.0 and post == 1.0:
-        return list(pcm)
-    frames = len(pcm) // 2
+def chain(props: Dict[str, str], pcm: List[int], sr: int = RATE, at: int = 0,
+          then: Optional[Dict[str, str]] = None) -> List[int]:
+    """The chain with its gate open, over the whole input at once. With `then`, those are the settings from
+    frame `at` on (None there: the gate closes), faded in over 20 ms."""
+    rate = max(sr, 8000)
     x = [f32(s * INV32768) for s in pcm]
-    if pre != 1.0:
-        x = [f32(v * pre) for v in x]
-    peq.process(x, frames)
-    cryst.process(x, frames)
-    lbp.process(x, frames)
-    mp.process(x, frames)
-    wide.process(x, frames)
-    if post != 1.0:
-        x = [f32(v * post) for v in x]
+    copy = Copy(Params(Props(props)), rate)
+    if at == 0:
+        y = copy.run(x)
+    else:
+        fade = rate // 50
+        a, b = 2 * at, 2 * (at + fade)
+        y = copy.run(x[:a])
+        fresh = Copy(Params(Props(then or {})), rate, copy)
+        old, new = copy.run(x[a:b]), fresh.run(x[a:b])
+        step = f32(1.0 / fade)
+        y = y + [f32(o + f32(f32(n - o) * f32((i // 2 + 1) * step))) for i, (o, n) in enumerate(zip(old, new))]
+        y = y + fresh.run(x[b:])
     out = []
-    for v in x:
+    for v in y:
         v = f32(v * 32768.0)
         v = 32767.0 if v > 32767.0 else (-32768.0 if v < -32768.0 else v)
         out.append(lrintf(v))
@@ -416,25 +436,26 @@ def make_input() -> List[int]:
 
 EN = {"persist.sys.gammaeq.enable": "1"}
 
+
+def bands(*db: int) -> Dict[str, str]:
+    """Bass, Low Mids, Mids, High Mids, Treble."""
+    names = ("bass", "low_mid", "mid", "high_mid", "treble")
+    return {"persist.sys.spk.eq." + n: str(v) for n, v in zip(names, db)}
+
+
 CASES: List[Tuple[str, Dict[str, str]]] = [
-    ("all-stages", dict(EN, **{
+    ("all-stages", dict(EN, **bands(5, -3, 2, -4, 6), **{
         "persist.sys.gammaeq.preamp_db": "-3",
         "persist.sys.gammaeq.postgain_db": "2",
-        "persist.sys.spk.peq": "1", "persist.sys.spk.peq.pregain": "0.9",
-        "persist.sys.spk.peq.b0": "1.1", "persist.sys.spk.peq.b1": "-0.2", "persist.sys.spk.peq.b2": "0.05",
-        "persist.sys.spk.peq.a1": "-0.3", "persist.sys.spk.peq.a2": "0.1",
-        "persist.sys.spk.peq2": "1",
-        "persist.sys.spk.peq2.b0": "0.95", "persist.sys.spk.peq2.b1": "0.1", "persist.sys.spk.peq2.a1": "0.05",
         "persist.sys.spk.cryst": "1",
-        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.3",
-        "persist.sys.spk.mp": "1", "persist.sys.spk.mp.thr": "0.4",
+        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.15",
+        "persist.sys.spk.mp": "1", "persist.sys.spk.mp.thr": "0.2",
         "persist.sys.spk.wide": "1", "persist.sys.spk.wide.limit": "0.5",
     })),
-    ("peq-soft-limit", dict(EN, **{
-        "persist.sys.spk.peq": "1", "persist.sys.spk.peq.keepheadroom": "0", "persist.sys.spk.peq.limit": "0.4",
-        "persist.sys.spk.peq.pregain": "1.6",
-        "persist.sys.spk.peq.b0": "1.2", "persist.sys.spk.peq.b1": "0.3", "persist.sys.spk.peq.b2": "0.1",
-        "persist.sys.spk.peq.a1": "-0.5", "persist.sys.spk.peq.a2": "0.2",
+    ("bands-up", dict(EN, **bands(12, 6, 3, 9, 12))),
+    ("bands-down", dict(EN, **bands(-12, -6, -3, -9, -12))),
+    ("gains-into-the-last-limiter", dict(EN, **{
+        "persist.sys.gammaeq.preamp_db": "6", "persist.sys.gammaeq.postgain_db": "12",
     })),
     ("crystalizer-menu", dict(EN, **{
         "persist.sys.spk.cryst": "1", "persist.sys.spk.cryst.amount": "0.5", "persist.sys.spk.cryst.mix": "1.0",
@@ -443,7 +464,7 @@ CASES: List[Tuple[str, Dict[str, str]]] = [
     })),
     ("crystalizer-defaults", dict(EN, **{"persist.sys.spk.cryst": "1"})),
     ("bass-limiter", dict(EN, **{
-        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.2", "persist.sys.spk.lbp.atk": "4",
+        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.05", "persist.sys.spk.lbp.atk": "4",
         "persist.sys.spk.lbp.rel": "110", "persist.sys.spk.lbp.fc": "160",
     })),
     ("mid-protector", dict(EN, **{
@@ -457,14 +478,20 @@ CASES: List[Tuple[str, Dict[str, str]]] = [
     ("gains-only", dict(EN, **{
         "persist.sys.gammaeq.preamp_db": "-6", "persist.sys.gammaeq.postgain_db": "4.5",
     })),
-    # libcutils' and libc's parsing: "on" and "yes" are true, atof stops at the first other
-    # character and skips leading space, a value with no number is 0.
+    # libcutils' and libc's parsing: "on" and "yes" are true, atof stops at the first other character and
+    # skips leading space, a value with no number is 0; then the range (0 is below Bass Release's 10).
     ("value-parsing", {
         "persist.sys.gammaeq.enable": "on",
-        "persist.sys.spk.lbp": "yes", "persist.sys.spk.lbp.thr": "0.3x", "persist.sys.spk.lbp.atk": " 6",
+        "persist.sys.spk.lbp": "yes", "persist.sys.spk.lbp.thr": "0.1x", "persist.sys.spk.lbp.atk": " 6",
         "persist.sys.spk.lbp.rel": "abc",
         "persist.sys.spk.wide": "true", "persist.sys.spk.wide.mix": ".5", "persist.sys.spk.wide.hpf": "2.5e3",
     }),
+]
+
+# Sliders moved while the sound plays: (name, the settings, the frame, the settings from there on).
+CHANGES: List[Tuple[str, Dict[str, str], int, Dict[str, str]]] = [
+    ("bands-moved-while-playing", dict(EN, **bands(-6, 0, 4, 0, 0), **{"persist.sys.spk.wide": "1"}), 30,
+     dict(EN, **bands(6, 0, 4, 0, -5), **{"persist.sys.spk.wide": "1"})),
 ]
 
 
@@ -477,7 +504,8 @@ def render() -> str:
     lines = [
         "# GammaEQ golden vectors: tests/gen_golden.py writes this file; do not edit it.",
         "# Interleaved stereo S16 as 4-digit hex (two's complement), 16 samples a line.",
-        "# A case lists its store keys (\"prop KEY VALUE\": VALUE is the rest of the line) and the",
+        "# A case lists its store keys (\"prop KEY VALUE\": VALUE is the rest of the line), for a change while",
+        "# the sound plays its frame and the keys from there on (\"at FRAME\", \"then KEY VALUE\"), and the",
         "# chain's output for the input (src/EqChain.h; DECISIONS.md CU-EQ-7).",
         "rate %d" % RATE,
         "frames %d" % FRAMES,
@@ -486,11 +514,16 @@ def render() -> str:
     for i in range(0, len(pcm), 16):
         lines.append(hexline(pcm[i:i + 16]))
     lines.append("end")
-    for name, props in CASES:
+    changes = [(name, props, 0, {}) for name, props in CASES] + CHANGES
+    for name, props, at, then in changes:
         lines.append("case " + name)
         for k in sorted(props):
             lines.append("prop %s %s" % (k, props[k]))
-        out = chain(props, pcm)
+        if at > 0:
+            lines.append("at %d" % at)
+            for k in sorted(then):
+                lines.append("then %s %s" % (k, then[k]))
+        out = chain(props, pcm, RATE, at, then)
         lines.append("output")
         for i in range(0, len(out), 16):
             lines.append(hexline(out[i:i + 16]))

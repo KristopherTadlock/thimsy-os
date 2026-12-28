@@ -1,387 +1,615 @@
-// The GammaEQ chain as a header, for the Linux build's thimsy-eq (linux/src/thimsy-eq), its only user.
+// GammaEQ's sound chain (Settings > EQ): five bands, Crystalizer, Bass Limiter, Mid Protector and Stereo
+// Widener, on interleaved stereo float samples.
 //
-// The chain below is a verbatim copy of the GammaEQ modules in
-// frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid
-// protector, CrystalizerLite, StereoWidenerHB and their loaders). The gate, the global gains and
-// the reloads are thimsy-eq's own (EqGate, EqChain, EqWatch).
-// AudioFlinger applies them on its normal mixer write; Linux has no AudioFlinger, so thimsy-eq
-// applies the same chain itself, in the same order and at the same 48 kHz, driven by the same
-// persist.sys.spk.* / persist.sys.gammaeq.* properties.
-// Keep the two copies identical: a change to the AudioFlinger chain belongs here too.
+// This file is the source of the chain for both builds. Linux compiles it in thimsy-eq (linux/src/thimsy-eq).
+// Android's AudioFlinger must run the same bytes, as frameworks/av/services/audioflinger/ThimsyEqDsp.h: a
+// change here belongs in that copy too. The gate (Enable EQ, Speaker Only, the route, the jack) and the moment
+// to load the settings are the caller's. linux/src/thimsy-eq/tests/gen_golden.py works the same steps out in
+// Python; the tests compare the two.
+//
+// The order, once for all of them:
+//     headroom and Preamp, the five bands, Crystalizer, Bass Limiter, Mid Protector, Stereo Widener, Postgain,
+//     the last limiter; then, while a change fades in, the mix of the old and the new sound.
+//
+// Rules the chain keeps:
+//   - A stage that is off, a band at 0 dB, and a limiter with nothing to hold leave every sample as it was.
+//   - Coefficients never move inside a running filter. A change loads a second copy of the chain, and 20 ms of
+//     fade lead from the old copy to the new one: no click, for a slider, a switch, or the whole EQ.
+//   - Nothing here waits, allocates or reads a file. Settings are read only in loadParams().
 #pragma once
 #include <cutils/properties.h>
-#include <log/log.h>
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
 
 namespace gammaeq {
-using std::min; using std::max;
 
-// ---- Simple 2-stage stereo PEQ with soft limiter (properties-driven) --------
-struct SpeakerPEQ {
-    struct BQ {
-        float b0{1.f}, b1{0.f}, b2{0.f}, a1{0.f}, a2{0.f};
-        float z1L{0.f}, z2L{0.f}, z1R{0.f}, z2R{0.f};
-        inline void reset() { z1L = z2L = z1R = z2R = 0.f; }
-        inline void process(float* x, size_t frames) {
-            for (size_t i = 0; i < frames; ++i) {
-                const float xl = x[2 * i + 0], xr = x[2 * i + 1];
-                const float yl = b0 * xl + z1L;
-                const float yr = b0 * xr + z1R;
-                z1L = b1 * xl - a1 * yl + z2L; z1R = b1 * xr - a1 * yr + z2R;
-                z2L = b2 * xl - a2 * yl;       z2R = b2 * xr - a2 * yr;
-                x[2 * i + 0] = yl; x[2 * i + 1] = yr;
-            }
-        }
-    };
-    bool enabled{false};
-    bool s2enabled{false};
-    float pregain{1.0f};
-    bool  keepHeadroom{true};
-    float limiter{0.0f}; // 0 = off
-    int   seq{0};
-    BQ s1, s2;
+// ---- The settings -----------------------------------------------------------------------------------
 
-    inline void softLimit(float* x, size_t n) const {
-        if (limiter <= 0.f) return;
-        const float t = limiter;
-        for (size_t i = 0; i < n; ++i) {
-            float v = x[i];
-            if (v > t)  v = t + (v - t) * 0.25f;
-            if (v < -t) v = -t + (v + t) * 0.25f;
-            x[i] = v;
-        }
-    }
+constexpr int kBands = 5;
 
-    inline void process(float* interleaved, size_t frames, int channels) {
-        if (!enabled || channels < 2) return;
-        const size_t n = frames * (size_t)channels;
-        if (pregain != 1.0f) {
-            for (size_t i = 0; i < n; ++i) interleaved[i] *= pregain;
-        }
-        s1.process(interleaved, frames);
-        if (s2enabled) {
-            s2.process(interleaved, frames);
-        }
-        if (!keepHeadroom) softLimit(interleaved, n);
-    }
+// Every setting the sound depends on. Floats only, the switches too (0 or 1), so two of them compare as a
+// whole. All 0 is the plain input.
+struct Params {
+    float preampDb = 0.f, postgainDb = 0.f;
+    float band[kBands] = {};   // dB: Bass, Low Mids, Mids, High Mids, Treble
+    float cryst = 0.f, crystAmount = 0.f, crystMix = 0.f, crystHz = 0.f, crystPreDb = 0.f, crystPostDb = 0.f;
+    float bass = 0.f, bassThr = 0.f, bassAtkMs = 0.f, bassRelMs = 0.f, bassHz = 0.f;
+    float mid = 0.f, midThr = 0.f, midAtkMs = 0.f, midRelMs = 0.f, midLowHz = 0.f, midHighHz = 0.f;
+    float wide = 0.f, wideAmount = 0.f, wideMix = 0.f, widePre = 0.f, wideLimit = 0.f, wideHz = 0.f;
+};
+static_assert(sizeof(Params) == 30 * sizeof(float), "Params is compared byte for byte");
+
+inline bool sameParams(const Params& a, const Params& b) { return memcmp(&a, &b, sizeof(Params)) == 0; }
+
+inline float propFloat(const char* key, float d) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    if (property_get(key, v, nullptr) <= 0) return d;
+    const float f = static_cast<float>(atof(v));
+    return std::isnan(f) ? d : f;   // "nan" is a number to atof
+}
+
+inline float propSwitch(const char* key) { return property_get_bool(key, false) ? 1.f : 0.f; }
+
+// The nearest value the menu's slider has.
+inline float inRange(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// Reads the 30 keys of the sound. Each default is the menu's (NanoMenuPS3Menu.cpp), and so is each range:
+// Android's GammaEQ app writes some of these keys too, and older builds had wider sliders.
+inline Params loadParams() {
+    Params p;
+    p.preampDb = inRange(propFloat("persist.sys.gammaeq.preamp_db", 0.f), -24.f, 6.f);
+    p.postgainDb = inRange(propFloat("persist.sys.gammaeq.postgain_db", 0.f), -12.f, 12.f);
+
+    p.band[0] = inRange(propFloat("persist.sys.spk.eq.bass", 0.f), -12.f, 12.f);
+    p.band[1] = inRange(propFloat("persist.sys.spk.eq.low_mid", 0.f), -12.f, 12.f);
+    p.band[2] = inRange(propFloat("persist.sys.spk.eq.mid", 0.f), -12.f, 12.f);
+    p.band[3] = inRange(propFloat("persist.sys.spk.eq.high_mid", 0.f), -12.f, 12.f);
+    p.band[4] = inRange(propFloat("persist.sys.spk.eq.treble", 0.f), -12.f, 12.f);
+
+    p.cryst = propSwitch("persist.sys.spk.cryst");
+    p.crystAmount = inRange(propFloat("persist.sys.spk.cryst.amount", 4.0f), 0.f, 4.f);
+    p.crystMix = inRange(propFloat("persist.sys.spk.cryst.mix", 0.95f), 0.f, 1.f);
+    p.crystHz = inRange(propFloat("persist.sys.spk.cryst.hz", 9000.f), 2000.f, 20000.f);
+    p.crystPreDb = inRange(propFloat("persist.sys.spk.cryst.pregain_db", -8.f), -24.f, 6.f);
+    p.crystPostDb = inRange(propFloat("persist.sys.spk.cryst.postgain_db", 0.f), -12.f, 12.f);
+
+    p.bass = propSwitch("persist.sys.spk.lbp");
+    p.bassThr = inRange(propFloat("persist.sys.spk.lbp.thr", 0.50f), 0.05f, 1.f);
+    p.bassAtkMs = inRange(propFloat("persist.sys.spk.lbp.atk", 4.f), 1.f, 50.f);
+    p.bassRelMs = inRange(propFloat("persist.sys.spk.lbp.rel", 100.f), 10.f, 500.f);
+    p.bassHz = inRange(propFloat("persist.sys.spk.lbp.fc", 200.f), 40.f, 400.f);
+
+    p.mid = propSwitch("persist.sys.spk.mp");
+    p.midThr = inRange(propFloat("persist.sys.spk.mp.thr", 0.60f), 0.05f, 1.f);
+    p.midAtkMs = inRange(propFloat("persist.sys.spk.mp.atk", 3.f), 1.f, 50.f);
+    p.midRelMs = inRange(propFloat("persist.sys.spk.mp.rel", 80.f), 10.f, 500.f);
+    p.midLowHz = inRange(propFloat("persist.sys.spk.mp.hpf", 200.f), 100.f, 1000.f);
+    p.midHighHz = inRange(propFloat("persist.sys.spk.mp.lpf", 6000.f), 2000.f, 16000.f);
+
+    p.wide = propSwitch("persist.sys.spk.wide");
+    p.wideAmount = inRange(propFloat("persist.sys.spk.wide.amount", 1.0f), 0.f, 2.f);
+    p.wideMix = inRange(propFloat("persist.sys.spk.wide.mix", 0.35f), 0.f, 1.f);
+    p.widePre = inRange(propFloat("persist.sys.spk.wide.pre", 1.00f), 0.1f, 2.f);
+    p.wideLimit = inRange(propFloat("persist.sys.spk.wide.limit", 1.00f), 0.f, 1.f);
+    p.wideHz = inRange(propFloat("persist.sys.spk.wide.hpf", 2500.f), 500.f, 16000.f);
+    return p;
+}
+
+// ---- The coefficients -------------------------------------------------------------------------------
+
+constexpr double kPi = 3.14159265358979323846;
+
+// A corner or centre at or above this share of the rate is out of reach of the filters here.
+constexpr double kTopShare = 0.45;
+
+inline float db2lin(float db) { return powf(10.f, db * (1.f / 20.f)); }
+
+struct Shape {
+    double b0, b1, b2, a1, a2;
 };
 
-// --- GammaEQ property helpers ------------------------------------------------
-static inline float propFloat(const char* k, float d) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
-}
+// The five bands. A handheld's speaker plays little under about 300 Hz, so the lowest band is a shelf that
+// starts well above the usual 60 Hz, and Treble starts where older consoles still have sound.
+constexpr double kBandHz[kBands] = {180.0, 500.0, 1200.0, 3000.0, 7000.0};
 
-static inline int propInt(const char* k, int d) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    return property_get(k, v, nullptr) > 0 ? atoi(v) : d;
-}
-
-// dB to linear helper (CrystalizerLite)
-static inline float db2lin(float db) {
-    return powf(10.f, db * (1.f / 20.f));
-}
-
-// Fills coefficients and switches from the properties. The biquad state is
-// deliberately left alone: this runs once a second from the mixer thread, and
-// zeroing the delay lines each time put a discontinuity (an audible tick,
-// measured with a microphone on the RG DS Plus speaker) into the output every
-// second. A coefficient change with the state kept is a smooth transition; the
-// state is reset only when the stage is switched on from off.
-static inline void loadSpeakerPEQFromProps(SpeakerPEQ& s) {
-    const bool wasEnabled = s.enabled;
-    s.enabled   = property_get_bool("persist.sys.spk.peq", false);
-    s.s2enabled = property_get_bool("persist.sys.spk.peq2", false);
-    s.pregain   = propFloat("persist.sys.spk.peq.pregain", 1.f);
-    s.keepHeadroom = property_get_bool("persist.sys.spk.peq.keepheadroom", true);
-    s.limiter   = propFloat("persist.sys.spk.peq.limit",   0.f);
-    s.seq       = propInt  ("persist.sys.spk.peq.seq",     0);
-
-    s.s1.b0 = propFloat("persist.sys.spk.peq.b0", 1.f);
-    s.s1.b1 = propFloat("persist.sys.spk.peq.b1", 0.f);
-    s.s1.b2 = propFloat("persist.sys.spk.peq.b2", 0.f);
-    s.s1.a1 = propFloat("persist.sys.spk.peq.a1", 0.f);
-    s.s1.a2 = propFloat("persist.sys.spk.peq.a2", 0.f);
-
-    s.s2.b0 = propFloat("persist.sys.spk.peq2.b0", 1.f);
-    s.s2.b1 = propFloat("persist.sys.spk.peq2.b1", 0.f);
-    s.s2.b2 = propFloat("persist.sys.spk.peq2.b2", 0.f);
-    s.s2.a1 = propFloat("persist.sys.spk.peq2.a1", 0.f);
-    s.s2.a2 = propFloat("persist.sys.spk.peq2.a2", 0.f);
-    if (s.enabled && !wasEnabled) { s.s1.reset(); s.s2.reset(); }
-}
-
-// ---- Low-Band Protector (LBP): tame bass peaks without dulling mids/highs ----
-struct LowBandProtector {
-    std::atomic<bool>  enabled{false};
-    std::atomic<float> fc{120.f};
-    std::atomic<float> thr{0.85f};
-    std::atomic<float> atk_ms{4.f}, rel_ms{60.f};
-    int seq{0};
-    float zL{0}, zR{0};
-    float envL{0}, envR{0};
-    float aAtk{0}, aRel{0};
-
-    void updateCoef(uint32_t sampleRate) {
-        const float sr = (float)((sampleRate < 8000u) ? 8000u : sampleRate);
-        const float f  = min(max(fc.load(), 20.f), 400.f);
-        const float x  = expf(-2.f * (float)M_PI * f / sr);
-        const float b  = 1.f - x;
-        // Simple one-pole HP: y[n] = x[n] - lp(x[n])
-        // We'll use zL/zR as lp(x) state with coef b/x.
-        // Attack/release envelope coefficients.
-        const float atk  = max(atk_ms.load(),  1.f);
-        const float rel  = max(rel_ms.load(), 10.f);
-        aAtk = expf(-1.f / (atk * 0.001f * sr));
-        aRel = expf(-1.f / (rel * 0.001f * sr));
-        // reuse zL/zR for HPF state, envL/envR for envelope.
-        (void)b; // b used implicitly in process.
+// Band i at db decibels: a low shelf, three peaks, a high shelf (Robert Bristow-Johnson's Audio EQ Cookbook).
+// A shelf gives half of db at its frequency and all of it beyond.
+inline Shape bandShape(int i, double db, double rate) {
+    const bool peak = i > 0 && i < kBands - 1;
+    const double A = pow(10.0, db / 40.0);
+    const double w = 2.0 * kPi * kBandHz[i] / rate;
+    const double c = cos(w);
+    const double al = sin(w) / (2.0 * (peak ? 0.9 : 0.7071));
+    double b0, b1, b2, a0, a1, a2;
+    if (peak) {
+        b0 = 1.0 + al * A;
+        b1 = -2.0 * c;
+        b2 = 1.0 - al * A;
+        a0 = 1.0 + al / A;
+        a1 = -2.0 * c;
+        a2 = 1.0 - al / A;
+    } else {
+        const double r = 2.0 * sqrt(A) * al;
+        const double m = i == 0 ? 1.0 : -1.0;   // the high shelf is the low one mirrored
+        const double s = m * c;
+        b0 = A * ((A + 1.0) - (A - 1.0) * s + r);
+        b1 = m * 2.0 * A * ((A - 1.0) - (A + 1.0) * s);
+        b2 = A * ((A + 1.0) - (A - 1.0) * s - r);
+        a0 = (A + 1.0) + (A - 1.0) * s + r;
+        a1 = m * -2.0 * ((A - 1.0) + (A + 1.0) * s);
+        a2 = (A + 1.0) + (A - 1.0) * s - r;
     }
+    return Shape{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+}
 
-    inline void process(float* x, size_t frames, int ch) {
-        if (!enabled || ch < 2) return;
-        const float t = thr.load();
-        const float atk = aAtk;
-        const float rel = aRel;
-        float lpL = zL, lpR = zR;
-        float eL = envL, eR = envR;
-        for (size_t i = 0; i < frames; ++i) {
-            float L = x[2 * i + 0];
-            float R = x[2 * i + 1];
-            // crude HP on L/R via subtracting LP
-            lpL += (L - lpL) * (1.f - atk); // reuse atk as LP coef
-            lpR += (R - lpR) * (1.f - atk);
-            const float hL = L - lpL;
-            const float hR = R - lpR;
-            const float aL = fabsf(hL);
-            const float aR = fabsf(hR);
-            eL = (aL > eL) ? (atk * eL + (1.f - atk) * aL)
-                           : (rel * eL + (1.f - rel) * aL);
-            eR = (aR > eR) ? (atk * eR + (1.f - atk) * aR)
-                           : (rel * eR + (1.f - rel) * aR);
-            const float gL = eL > t ? t / (eL + 1e-6f) : 1.f;
-            const float gR = eR > t ? t / (eR + 1e-6f) : 1.f;
-            x[2 * i + 0] = hL * gL + lpL;
-            x[2 * i + 1] = hR * gR + lpR;
+inline bool bandRuns(int i, float db, double rate) { return db != 0.f && kBandHz[i] < kTopShare * rate; }
+
+// How many dB louder the bands make pink noise (24 third-octave points, 63 Hz to 12.5 kHz); 0 when they make
+// it quieter. The chain lowers its input by this much, so a raised band changes the tone and hardly the volume,
+// and the last limiter has little to do.
+inline double headroomDb(const Params& p, double rate) {
+    static constexpr double kPoints[] = {63,   80,   100,  125,  160,  200,  250,  315,  400,  500,  630,   800,
+                                         1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500};
+    Shape shapes[kBands] = {};
+    int n = 0;
+    for (int i = 0; i < kBands; i++) {
+        if (bandRuns(i, p.band[i], rate)) shapes[n++] = bandShape(i, p.band[i], rate);
+    }
+    if (n == 0) return 0.0;
+    double sum = 0.0;
+    int points = 0;
+    for (const double f : kPoints) {
+        if (f >= kTopShare * rate) break;
+        const double c1 = cos(2.0 * kPi * f / rate);
+        const double c2 = cos(4.0 * kPi * f / rate);
+        double power = 1.0;
+        for (int i = 0; i < n; i++) {
+            const Shape& q = shapes[i];
+            const double top = q.b0 * q.b0 + q.b1 * q.b1 + q.b2 * q.b2 + 2.0 * (q.b0 * q.b1 + q.b1 * q.b2) * c1 +
+                               2.0 * q.b0 * q.b2 * c2;
+            const double bottom =
+                    1.0 + q.a1 * q.a1 + q.a2 * q.a2 + 2.0 * (q.a1 + q.a1 * q.a2) * c1 + 2.0 * q.a2 * c2;
+            power *= top / bottom;
         }
-        zL = lpL; zR = lpR;
-        envL = eL; envR = eR;
+        sum += power;
+        points++;
     }
+    return std::max(0.0, 10.0 * log10(sum / points));
+}
+
+struct Biquad {
+    float b0 = 1.f, b1 = 0.f, b2 = 0.f, a1 = 0.f, a2 = 0.f;
 };
 
-static inline void lbpLoad(LowBandProtector& c) {
-    c.enabled.store(property_get_bool("persist.sys.spk.lbp", false));
-    char v[PROPERTY_VALUE_MAX] = {};
-    auto rf = [&](const char* k, float d)->float {
-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
-    };
-    c.fc.store     (rf("persist.sys.spk.lbp.fc",   120.f));
-    c.thr.store    (rf("persist.sys.spk.lbp.thr",  0.85f));
-    c.atk_ms.store (rf("persist.sys.spk.lbp.atk",  4.f));
-    c.rel_ms.store (rf("persist.sys.spk.lbp.rel", 60.f));
-    c.seq = property_get_int32("persist.sys.spk.lbp.seq", 0);
-}
-
-// ---- Mid Protector (MP): limit *center* (Mid L+R) but keep side spacious ----
-struct MidProtector {
-    std::atomic<bool>  enabled{false};
-    std::atomic<float> hpf{120.f}, lpf{6000.f};
-    std::atomic<float> thr{0.90f};
-    std::atomic<float> atk_ms{3.f}, rel_ms{80.f};
-    int seq{0};
-    float zLpL{0}, zLpR{0};
-    float env{0};
-    float aAtk{0}, aRel{0};
-
-    void updateCoef(uint32_t sampleRate) {
-        const float sr = (float)((sampleRate < 8000u) ? 8000u : sampleRate);
-        // LPF coef
-        const float fL  = min(max(lpf.load(), 300.f), 10000.f);
-        const float xL  = expf(-2.f * (float)M_PI * fL / sr);
-        const float bL  = 1.f - xL;
-        (void)bL; // used implicitly in process via (1 - xL)
-        // HPF coef (for mid)
-        const float fH  = min(max(hpf.load(), 20.f), 2000.f);
-        const float xH  = expf(-2.f * (float)M_PI * fH / sr);
-        (void)xH;
-
-        const float atk  = max(atk_ms.load(),  1.f);
-        const float rel  = max(rel_ms.load(), 10.f);
-        aAtk = expf(-1.f / (atk * 0.001f * sr));
-        aRel = expf(-1.f / (rel * 0.001f * sr));
-    }
-
-    inline void process(float* x, size_t frames, int ch) {
-        if (!enabled || ch < 2) return;
-        const float t   = thr.load();
-        const float atk = aAtk;
-        const float rel = aRel;
-        float lpL = zLpL, lpR = zLpR;
-        float e = env;
-        for (size_t i = 0; i < frames; ++i) {
-            float L = x[2 * i + 0];
-            float R = x[2 * i + 1];
-            // mid/side
-            float M = 0.5f * (L + R);
-            float S = 0.5f * (L - R);
-            // bandpass mid via HPF/LPF style; here simplified.
-            lpL += (M - lpL) * (1.f - atk);
-            const float bandM = M - lpL;
-            const float a = fabsf(bandM);
-            e = (a > e) ? (atk * e + (1.f - atk) * a)
-                        : (rel * e + (1.f - rel) * a);
-            const float g = e > t ? t / (e + 1e-6f) : 1.f;
-            M = bandM * g + lpL;
-            // back to L/R
-            L = M + S;
-            R = M - S;
-            x[2 * i + 0] = L;
-            x[2 * i + 1] = R;
-        }
-        zLpL = lpL; zLpR = lpR;
-        env = e;
-    }
+// One pole at hz: b is the input's share, a the memory's.
+struct OnePole {
+    float a = 0.f, b = 0.f;
 };
 
-static inline void mpLoad(MidProtector& c) {
-    c.enabled.store(property_get_bool("persist.sys.spk.mp", false));
-    char v[PROPERTY_VALUE_MAX] = {};
-    auto rf = [&](const char* k, float d)->float {
-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
-    };
-    c.hpf.store (rf("persist.sys.spk.mp.hpf",  200.f));
-    c.lpf.store (rf("persist.sys.spk.mp.lpf", 6000.f));
-    c.thr.store (rf("persist.sys.spk.mp.thr",  0.90f));
-    c.atk_ms.store(rf("persist.sys.spk.mp.atk",  3.f));
-    c.rel_ms.store(rf("persist.sys.spk.mp.rel", 80.f));
-    c.seq = property_get_int32("persist.sys.spk.mp.seq", 0);
+inline OnePole onePole(float hz, float rate) {
+    const float f = std::min(hz, rate * 0.45f);
+    OnePole o;
+    o.a = expf(-2.f * static_cast<float>(kPi) * f / rate);
+    o.b = 1.f - o.a;
+    return o;
 }
 
-// ---- CrystalizerLite (A13 parity): high-band enhancer with pre/post gain & HPF corner ----
-struct CrystalizerLite {
-    std::atomic<bool>  enabled{false};
-    std::atomic<float> amount{3.f}, mix{0.9f};
-    std::atomic<float> pregain_db{-6.f}, postgain_db{0.f};
-    std::atomic<float> cornerHz{9000.f};
-    int seq{0};
-    float zL{0}, zR{0};
-    float a{0}, b{0};
-
-    void updateCoef(uint32_t sr) {
-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
-        const float f   = min(max(cornerHz.load(), 2000.0f), srf * 0.45f);
-        const float x   = expf(-2.f * (float)M_PI * f / srf);
-        b = 1.f - x;
-        a = x;
-    }
-
-    inline void process(float* interleaved, size_t frames, int ch) {
-        if (!enabled || ch < 2) return;
-        const float amt = amount.load();
-        const float mx  = mix.load();
-        const float pre = db2lin(pregain_db.load());
-        const float post = db2lin(postgain_db.load());
-        float hpL = zL, hpR = zR;
-        for (size_t i = 0; i < frames; ++i) {
-            float L = interleaved[2 * i + 0] * pre;
-            float R = interleaved[2 * i + 1] * pre;
-            // high-pass via y = x - lp(x)
-            hpL = b * L + a * hpL;
-            hpR = b * R + a * hpR;
-            const float hL = L - hpL;
-            const float hR = R - hpR;
-            // soft nonlinearity
-            const float eL = hL * amt;
-            const float eR = hR * amt;
-            const float nL = eL / (1.f + fabsf(eL));
-            const float nR = eR / (1.f + fabsf(eR));
-            // wet/dry mix
-            const float outL = (1.f - mx) * L + mx * (L + nL);
-            const float outR = (1.f - mx) * R + mx * (R + nR);
-            interleaved[2 * i + 0] = outL * post;
-            interleaved[2 * i + 1] = outR * post;
-        }
-        zL = hpL; zR = hpR;
-    }
+// A state-variable filter (Andrew Simper's trapezoidal form). Its low part v2, k times its band part v1, and
+// the rest always add up to the input.
+struct Split {
+    float k = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
 };
 
-static inline void crystLoad(CrystalizerLite& c) {
-    c.enabled.store(property_get_bool("persist.sys.spk.cryst", false));
-    char v[PROPERTY_VALUE_MAX] = {};
-    auto rf = [&](const char* k, float d)->float {
-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
-    };
-    c.amount.store   (rf("persist.sys.spk.cryst.amount", 4.0f));
-    c.mix.store      (rf("persist.sys.spk.cryst.mix",    0.95f));
-    c.pregain_db.store(rf("persist.sys.spk.cryst.pregain_db", -8.f));
-    c.postgain_db.store(rf("persist.sys.spk.cryst.postgain_db",  0.f));
-    c.cornerHz.store (rf("persist.sys.spk.cryst.hz",     9000.f));
-    c.seq = property_get_int32("persist.sys.spk.cryst.seq", 0);
+inline Split splitOf(double g, double k) {
+    const double a1 = 1.0 / (1.0 + g * (g + k));
+    const double a2 = g * a1;
+    Split s;
+    s.k = static_cast<float>(k);
+    s.a1 = static_cast<float>(a1);
+    s.a2 = static_cast<float>(a2);
+    s.a3 = static_cast<float>(g * a2);
+    return s;
 }
 
-// ---- Stereo widener: M/S with side HPF, wet/dry mix, no pregain/limiter ----
-struct StereoWidenerHB {
-    std::atomic<bool>  enabled{false};
-    std::atomic<float> amount{1.0f}, mix{0.35f}, pregain{1.0f}, limit{1.0f}, fc{2500.0f};
-    int seq{0};
-    float zL{0}, zR{0}, a{0}, b{0};
-    float sLP{0};
-    void updateCoef(uint32_t sr) {
-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
-        const float f   = min(max(fc.load(), 20.0f), srf * 0.45f);
-        const float x   = expf(-2.f * (float)M_PI * f / srf);
-        b = 1.f - x;
-        a = x;
+// v2 is the bass below hz, 3 dB down there.
+inline Split bassSplit(double hz, double rate) { return splitOf(tan(kPi * hz / rate), sqrt(2.0)); }
+
+// k * v1 is the band from low to high: whole in the middle, 3 dB down at both ends.
+inline Split midSplit(double low, double high, double rate) {
+    const double l = tan(kPi * low / rate);
+    const double h = tan(kPi * std::min(high, kTopShare * rate) / rate);
+    const double g = sqrt(l * h);
+    return splitOf(g, (h - l) / g);
+}
+
+// How a limiter follows the level: the peak is held and falls with the release time, and the level moves
+// towards it with the attack time. So a wave's own ups and downs hardly count, and the two sliders decide
+// when the limiter acts, not how much.
+struct Follower {
+    float atk = 0.f, oneAtk = 0.f, rel = 0.f;
+};
+
+inline float msDecay(float ms, float rate) { return expf(-1.f / (ms * 0.001f * rate)); }
+
+inline Follower followerOf(float atkMs, float relMs, float rate) {
+    Follower f;
+    f.atk = msDecay(atkMs, rate);
+    f.oneAtk = 1.f - f.atk;
+    f.rel = msDecay(relMs, rate);
+    return f;
+}
+
+// ---- The stages -------------------------------------------------------------------------------------
+//
+// Each works in place and keeps its memory in z. No fused multiply-adds (clang makes them by itself on
+// Android): the samples are then the ones the golden vectors have.
+
+inline void runGain(float g, float* x, size_t frames) {
+    if (g == 1.f) return;
+    for (size_t i = 0; i < 2 * frames; i++) x[i] *= g;
+}
+
+inline void runBiquad(const Biquad& q, float* z, float* x, size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    const float b0 = q.b0, b1 = q.b1, b2 = q.b2, a1 = q.a1, a2 = q.a2;
+    float z1L = z[0], z2L = z[1], z1R = z[2], z2R = z[3];
+    for (size_t i = 0; i < frames; i++) {
+        const float xl = x[2 * i], xr = x[2 * i + 1];
+        const float yl = b0 * xl + z1L;
+        const float yr = b0 * xr + z1R;
+        z1L = b1 * xl - a1 * yl + z2L;
+        z1R = b1 * xr - a1 * yr + z2R;
+        z2L = b2 * xl - a2 * yl;
+        z2R = b2 * xr - a2 * yr;
+        x[2 * i] = yl;
+        x[2 * i + 1] = yr;
+    }
+    z[0] = z1L;
+    z[1] = z2L;
+    z[2] = z1R;
+    z[3] = z2R;
+}
+
+// Crystalizer: adds a softly bent copy of what lies above the corner.
+inline void runCrystalizer(const OnePole& pole, float amount, float mix, float pre, float post, float* z, float* x,
+                           size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    const float a = pole.a, b = pole.b, dry = 1.f - mix;
+    float lpL = z[0], lpR = z[1];
+    for (size_t i = 0; i < frames; i++) {
+        const float L = x[2 * i] * pre;
+        const float R = x[2 * i + 1] * pre;
+        lpL = b * L + a * lpL;
+        lpR = b * R + a * lpR;
+        const float eL = (L - lpL) * amount;
+        const float eR = (R - lpR) * amount;
+        const float nL = eL / (1.f + fabsf(eL));
+        const float nR = eR / (1.f + fabsf(eR));
+        x[2 * i] = (dry * L + mix * (L + nL)) * post;
+        x[2 * i + 1] = (dry * R + mix * (R + nR)) * post;
+    }
+    z[0] = lpL;
+    z[1] = lpR;
+}
+
+// Bass Limiter: when the bass of the louder channel passes thr, both channels' bass goes down by the same
+// amount, as a low shelf would take it down; what lies above stays.
+inline void runBassLimiter(const Split& s, const Follower& fo, float thr, float* z, float* level, float* x,
+                           size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    const float k = s.k, a1 = s.a1, a2 = s.a2, a3 = s.a3;
+    const float atk = fo.atk, oneAtk = fo.oneAtk, rel = fo.rel;
+    float s1L = z[0], s2L = z[1], s1R = z[2], s2R = z[3];
+    float peak = level[0], e = level[1];
+    for (size_t i = 0; i < frames; i++) {
+        const float xl = x[2 * i], xr = x[2 * i + 1];
+        const float v3L = xl - s2L;
+        const float v3R = xr - s2R;
+        const float v1L = a1 * s1L + a2 * v3L;
+        const float v1R = a1 * s1R + a2 * v3R;
+        const float v2L = s2L + a2 * s1L + a3 * v3L;
+        const float v2R = s2R + a2 * s1R + a3 * v3R;
+        s1L = 2.f * v1L - s1L;
+        s1R = 2.f * v1R - s1R;
+        s2L = 2.f * v2L - s2L;
+        s2R = 2.f * v2R - s2R;
+        peak = std::max(std::max(fabsf(v2L), fabsf(v2R)), rel * peak);
+        e = atk * e + oneAtk * peak;
+        if (e > thr) {
+            const float g = thr / e;
+            const float band = k * (sqrtf(g) - 1.f);
+            const float low = g - 1.f;
+            x[2 * i] = xl + (band * v1L + low * v2L);
+            x[2 * i + 1] = xr + (band * v1R + low * v2R);
+        }
+    }
+    z[0] = s1L;
+    z[1] = s2L;
+    z[2] = s1R;
+    z[3] = s2R;
+    level[0] = peak;
+    level[1] = e;
+}
+
+// Mid Protector: the same between two corners, on what both channels share. What differs between them stays.
+inline void runMidProtector(const Split& s, const Follower& fo, float thr, float* z, float* level, float* x,
+                            size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    const float k = s.k, a1 = s.a1, a2 = s.a2, a3 = s.a3;
+    const float atk = fo.atk, oneAtk = fo.oneAtk, rel = fo.rel;
+    float s1 = z[0], s2 = z[1];
+    float peak = level[0], e = level[1];
+    for (size_t i = 0; i < frames; i++) {
+        const float v3 = 0.5f * (x[2 * i] + x[2 * i + 1]) - s2;
+        const float v1 = a1 * s1 + a2 * v3;
+        const float v2 = s2 + a2 * s1 + a3 * v3;
+        s1 = 2.f * v1 - s1;
+        s2 = 2.f * v2 - s2;
+        const float band = k * v1;
+        peak = std::max(fabsf(band), rel * peak);
+        e = atk * e + oneAtk * peak;
+        if (e > thr) {
+            const float d = (thr / e - 1.f) * band;
+            x[2 * i] += d;
+            x[2 * i + 1] += d;
+        }
+    }
+    z[0] = s1;
+    z[1] = s2;
+    level[0] = peak;
+    level[1] = e;
+}
+
+// Stereo Widener: what differs between the channels, above the corner, made louder and blended in.
+inline void runWidener(const OnePole& pole, const Params& p, float* z, float* x, size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+    const float b = pole.b, pre = p.widePre, amount = p.wideAmount, limit = p.wideLimit;
+    const float wet = p.wideMix, dry = 1.f - wet;
+    float lp = z[0];
+    for (size_t i = 0; i < frames; i++) {
+        const float L = x[2 * i] * pre;
+        const float R = x[2 * i + 1] * pre;
+        const float M = 0.5f * (L + R);
+        const float S = 0.5f * (L - R);
+        lp += (S - lp) * b;
+        float side = (S - lp) * amount;
+        if (limit < 1.f) side = std::min(std::max(side, -limit), limit);
+        x[2 * i] = dry * L + wet * (M + side);
+        x[2 * i + 1] = dry * R + wet * (M - side);
+    }
+    z[0] = lp;
+}
+
+// The last limiter: full scale is the ceiling, for both channels together so the image stays put. No delay;
+// it lets go over 200 ms. Up to full scale it changes nothing.
+inline void runLastLimiter(float rel, float* z, float* x, size_t frames) {
+    float e = z[0];
+    for (size_t i = 0; i < frames; i++) {
+        e = std::max(std::max(fabsf(x[2 * i]), fabsf(x[2 * i + 1])), e * rel);
+        if (e > 1.f) {
+            const float g = 1.f / e;
+            x[2 * i] *= g;
+            x[2 * i + 1] *= g;
+        }
+    }
+    z[0] = e;
+}
+
+// ---- One copy of the chain --------------------------------------------------------------------------
+
+inline bool allFinite(const float* v, size_t n) {
+    uint32_t top = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t bits = 0;
+        memcpy(&bits, &v[i], sizeof(bits));
+        top = std::max(top, bits & 0x7fffffffu);
+    }
+    return top < 0x7f800000u;
+}
+
+class Copy {
+ public:
+    // Works out everything p needs at this rate. The filters start from the memory of `from`, the copy that
+    // plays now, where they are the same filters, and from silence elsewhere; nullptr: all from silence.
+    void load(const Params& p, uint32_t sampleRate, const Copy* from) {
+        const float rate = static_cast<float>(sampleRate);
+        p_ = p;
+        std::fill(z_, z_ + kMemory, 0.f);
+        const bool keep = from != nullptr && from->on_;
+
+        const double headroom = headroomDb(p, rate);
+        inGain_ = db2lin(p.preampDb);
+        if (headroom > 0.0) inGain_ *= static_cast<float>(pow(10.0, -headroom / 20.0));
+        outGain_ = db2lin(p.postgainDb);
+        on_ = inGain_ != 1.f || outGain_ != 1.f;
+
+        for (int i = 0; i < kBands; i++) {
+            bandOn_[i] = bandRuns(i, p.band[i], rate);
+            if (!bandOn_[i]) continue;
+            on_ = true;
+            const Shape s = bandShape(i, p.band[i], rate);
+            band_[i].b0 = static_cast<float>(s.b0);
+            band_[i].b1 = static_cast<float>(s.b1);
+            band_[i].b2 = static_cast<float>(s.b2);
+            band_[i].a1 = static_cast<float>(s.a1);
+            band_[i].a2 = static_cast<float>(s.a2);
+            if (keep && from->p_.band[i] == p.band[i]) take(*from, kBand + 4 * i, 4);
+        }
+        if (p.cryst != 0.f) {
+            on_ = true;
+            crystPole_ = onePole(p.crystHz, rate);
+            crystPre_ = db2lin(p.crystPreDb);
+            crystPost_ = db2lin(p.crystPostDb);
+            if (keep && from->p_.cryst != 0.f && from->p_.crystHz == p.crystHz) take(*from, kCryst, 2);
+        }
+        if (p.bass != 0.f) {
+            on_ = true;
+            bassSplit_ = bassSplit(p.bassHz, rate);
+            bassLevel_ = followerOf(p.bassAtkMs, p.bassRelMs, rate);
+            if (keep && from->p_.bass != 0.f && from->p_.bassHz == p.bassHz) take(*from, kBass, 6);
+        }
+        if (p.mid != 0.f) {
+            on_ = true;
+            midSplit_ = midSplit(p.midLowHz, p.midHighHz, rate);
+            midLevel_ = followerOf(p.midAtkMs, p.midRelMs, rate);
+            if (keep && from->p_.mid != 0.f && from->p_.midLowHz == p.midLowHz && from->p_.midHighHz == p.midHighHz)
+                take(*from, kMid, 4);
+        }
+        if (p.wide != 0.f) {
+            on_ = true;
+            widePole_ = onePole(p.wideHz, rate);
+            if (keep && from->p_.wide != 0.f && from->p_.wideHz == p.wideHz) take(*from, kWide, 1);
+        }
+        lastRel_ = msDecay(200.f, rate);
+        if (keep && on_) take(*from, kLast, 1);
     }
 
-    inline void process(float* interleaved, size_t frames, int ch) {
-        if (!enabled || ch < 2) return;
-        const float wet   = mix.load();
-        const float dry   = 1.f - wet;
-        const float pre   = pregain.load();
-        const float limitVal = limit.load();
-        float lpS  = sLP;
-        for (size_t i = 0; i < frames; ++i) {
-            float L = interleaved[2 * i + 0] * pre;
-            float R = interleaved[2 * i + 1] * pre;
-            float M = 0.5f * (L + R);
-            float S = 0.5f * (L - R);
-            // HPF-ish on S: remove some low-mid.
-            lpS += (S - lpS) * b;
-            const float Sh = S - lpS;
-            // widen by boosting side with soft limit
-            float Sw = Sh * amount.load();
-            if (limitVal < 1.f) {
-                const float aL = fabsf(Sw);
-                if (aL > limitVal && aL > 1e-6f) {
-                    Sw = Sw * (limitVal / aL);
+    const Params& params() const { return p_; }
+    // False: run() leaves the samples as they are.
+    bool on() const { return on_; }
+
+    void run(float* x, size_t frames) {
+        if (!on_) return;
+        runGain(inGain_, x, frames);
+        for (int i = 0; i < kBands; i++) {
+            if (bandOn_[i]) runBiquad(band_[i], z_ + kBand + 4 * i, x, frames);
+        }
+        if (p_.cryst != 0.f)
+            runCrystalizer(crystPole_, p_.crystAmount, p_.crystMix, crystPre_, crystPost_, z_ + kCryst, x, frames);
+        if (p_.bass != 0.f) runBassLimiter(bassSplit_, bassLevel_, p_.bassThr, z_ + kBass, z_ + kBass + 4, x, frames);
+        if (p_.mid != 0.f) runMidProtector(midSplit_, midLevel_, p_.midThr, z_ + kMid, z_ + kMid + 2, x, frames);
+        if (p_.wide != 0.f) runWidener(widePole_, p_, z_ + kWide, x, frames);
+        runGain(outGain_, x, frames);
+        runLastLimiter(lastRel_, z_ + kLast, x, frames);
+        // An app on Android may send a sample that is no number. It would stay in the filters for good: this
+        // piece becomes silence instead, and the filters start again.
+        if (!allFinite(x, 2 * frames) || !allFinite(z_, kMemory)) {
+            std::fill(x, x + 2 * frames, 0.f);
+            std::fill(z_, z_ + kMemory, 0.f);
+        }
+        // After the sound stops, the memories fade towards numbers some processors are slow with.
+        for (float& z : z_) {
+            if (fabsf(z) < 1e-15f) z = 0.f;
+        }
+    }
+
+ private:
+    // Where each stage's memory lies in z_.
+    enum { kBand = 0, kCryst = 4 * kBands, kBass = kCryst + 2, kMid = kBass + 6, kWide = kMid + 4, kLast, kMemory };
+
+    void take(const Copy& from, int at, int n) { std::copy(from.z_ + at, from.z_ + at + n, z_ + at); }
+
+    Params p_;
+    bool on_ = false;
+    float inGain_ = 1.f, outGain_ = 1.f;
+    bool bandOn_[kBands] = {};
+    Biquad band_[kBands];
+    OnePole crystPole_, widePole_;
+    float crystPre_ = 1.f, crystPost_ = 1.f;
+    Split bassSplit_, midSplit_;
+    Follower bassLevel_, midLevel_;
+    float lastRel_ = 0.f;
+    float z_[kMemory] = {};
+};
+
+// ---- The chain --------------------------------------------------------------------------------------
+
+// One per stream or mixer thread, with every call from that thread.
+class Chain {
+ public:
+    // A stream opened, or its rate changed: p from the first sample on, no fade.
+    void start(const Params& p, uint32_t rate) {
+        rate_ = std::max<uint32_t>(rate, 8000);
+        now_ = 0;
+        left_ = 0;
+        waiting_ = false;
+        copy_[0].load(p, rate_, nullptr);
+    }
+
+    // The settings now. The same ones again: nothing happens. Others fade in over 20 ms; during a fade the
+    // newest ones wait for its end.
+    void set(const Params& p) {
+        if (left_ > 0) {
+            next_ = p;
+            waiting_ = true;
+        } else {
+            change(p);
+        }
+    }
+
+    // The gate closed: fades to the plain input.
+    void bypass() { set(Params()); }
+
+    // False: process() would leave the samples as they are, so the caller need not call it.
+    bool busy() const { return left_ > 0 || copy_[now_].on(); }
+
+    void process(float* x, size_t frames) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
+        while (frames > 0) {
+            size_t n = std::min(frames, kPiece);
+            if (left_ == 0) {
+                if (!copy_[now_].on()) return;
+                copy_[now_].run(x, n);
+            } else {
+                n = std::min(n, left_);
+                std::copy(x, x + 2 * n, fresh_);
+                copy_[1 - now_].run(x, n);
+                copy_[now_].run(fresh_, n);
+                const size_t length = fadeFrames();
+                const float step = 1.f / static_cast<float>(length);
+                for (size_t i = 0; i < n; i++) {
+                    const float w = static_cast<float>(length - left_ + i + 1) * step;
+                    x[2 * i] += (fresh_[2 * i] - x[2 * i]) * w;
+                    x[2 * i + 1] += (fresh_[2 * i + 1] - x[2 * i + 1]) * w;
+                }
+                left_ -= n;
+                if (left_ == 0 && waiting_) {
+                    waiting_ = false;
+                    change(next_);
                 }
             }
-            const float Lw = M + Sw;
-            const float Rw = M - Sw;
-            interleaved[2 * i + 0] = dry * L + wet * Lw;
-            interleaved[2 * i + 1] = dry * R + wet * Rw;
+            x += 2 * n;
+            frames -= n;
         }
-        sLP = lpS;
     }
-};
 
-static inline void wideLoad(StereoWidenerHB& w) {
-    w.enabled.store(property_get_bool("persist.sys.spk.wide", false));
-    char v[PROPERTY_VALUE_MAX] = {};
-    auto rf = [&](const char* k, float d)->float {
-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
-    };
-    w.amount.store(rf("persist.sys.spk.wide.amount", 1.0f));  // not used by A13 algo
-    w.mix.store   (rf("persist.sys.spk.wide.mix",    0.35f));
-    w.pregain.store(rf("persist.sys.spk.wide.pre",   1.00f));
-    w.limit.store (rf("persist.sys.spk.wide.limit",  1.00f));
-    w.fc.store    (rf("persist.sys.spk.wide.hpf",  2500.f));
-    w.seq = property_get_int32("persist.sys.spk.wide.seq", 0);
-}
+    size_t fadeFrames() const { return rate_ / 50; }
+
+ private:
+    static constexpr size_t kPiece = 256;
+
+    void change(const Params& p) {
+        const Copy& old = copy_[now_];
+        if (sameParams(old.params(), p)) return;
+        Copy& fresh = copy_[1 - now_];
+        fresh.load(p, rate_, &old);
+        if (old.on() || fresh.on()) left_ = fadeFrames();
+        now_ = 1 - now_;
+    }
+
+    uint32_t rate_ = 48000;
+    Copy copy_[2];
+    int now_ = 0;          // the copy the sound comes from, or fades to
+    size_t left_ = 0;      // frames of the fade still to play
+    bool waiting_ = false;
+    Params next_;
+    float fresh_[2 * kPiece];
+};
 
 }  // namespace gammaeq
