@@ -3119,6 +3119,7 @@ private:
     // rather than the default UI font. Loaded on demand and cached by absolute path.
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
+    void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -7632,10 +7633,10 @@ private:
 
     // FreeType font rendering. The array holds the ~10 system faces (Noto Latin/CJK/emoji/Arabic +
     // the DSi DSVec/DSVecNum faces) PLUS every ES-DE theme fontPath loaded on demand (esdeFontFace).
-    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3) and they accumulate
-    // across theme switches, so keep generous headroom - a too-small cap silently drops later theme
-    // fonts to the default face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one
-    // pointer; the glyph-cache key packs the face index into bits 41+, so 48 stays well within range.
+    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3); the last theme's go as
+    // another is loaded (esdeFreeFonts). A too-small cap silently drops a theme's fonts to the default
+    // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
+    // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
     FT_Library mFtLib;
     FT_Face mFtFaces[MAX_FT_FACES];
@@ -7644,6 +7645,7 @@ private:
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
     int mAtlasCurX, mAtlasCurY, mAtlasRowH;
+    int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
     // Guards against re-resetting the glyph atlas more than once per frame: the
     // atlas is recycled (cache cleared, cursor rewound) the first time it fills
     // mid-frame so glyphs keep rasterizing instead of re-reading the compressed

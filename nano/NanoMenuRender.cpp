@@ -4869,6 +4869,7 @@ void NanoMenu::initFonts() {
         openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mNdsFontIdx, &mNdsNumIdx,
                       &mEsdeDefaultFace);
     }
+    mFtOwnFaces = mFtNumFaces;
     // Base atlas render size. Higher = sharper LARGE text (the setup-wizard
     // welcome greeting is drawn at ~57-85px and was upscaling/blurring from a
     // 48px atlas). Displayed text size is FONT_CHAR_H*scale (independent of
@@ -5013,6 +5014,19 @@ int NanoMenu::esdeFontFace(const std::string& path) {
     }
     mEsdeFontFaces[path] = idx;
     return idx;
+}
+
+// Frees the theme's faces, and with them every cached glyph and width: those are kept by face number, and the
+// next theme's faces get the same numbers. Render thread, between two themes (ensureEsdeTheme).
+void NanoMenu::esdeFreeFonts() {
+    mEsdeFontFaces.clear();   // the paths that failed too
+    if (mFtNumFaces <= mFtOwnFaces) return;
+    while (mFtNumFaces > mFtOwnFaces) {
+        mFtNumFaces--;
+        FT_Done_Face(mFtFaces[mFtNumFaces]);
+        mFtFaces[mFtNumFaces] = nullptr;
+    }
+    resetGlyphAtlas();
 }
 
 const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm) {

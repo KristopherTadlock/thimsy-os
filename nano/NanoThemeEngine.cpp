@@ -709,6 +709,7 @@ void NanoMenu::ensureEsdeTheme() {
     for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
     mEsdeAnimCache.clear();
     mEsdePngDims.clear();
+    esdeFreeFonts();
     esdeBgVideoStop();     // stop any theme background video; the new set re-starts it if it has one
     mEsdeVidWantPath.clear(); mEsdeVidWantPrio = -1; mEsdeVidLastWantMs = 0;   // nothing the old theme asked for
     mEsdeCamCursor = -1;   // snap the carousel to the new set instead of sliding into it
