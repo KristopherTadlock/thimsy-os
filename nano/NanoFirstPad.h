@@ -17,9 +17,10 @@
 // Who player 1 is while gammapad makes no players (Controller Enable off): only player 1 has Thimsy's
 // hotkeys (the owner, 2026-12-28), the handheld's own controls and, with Merge Controllers on, the first
 // external controller. Nano's half of the rule, where it takes a hotkey itself; PhoneWindowManager's is
-// ThimsyDeviceKeys.playerOneDevices, which goes by Android's controller numbers. Nano reads the event
-// nodes, so it goes by the order they came in. Every controller still moves in the menus
-// (nanoabxy::menuEventAllowed).
+// ThimsyDeviceKeys.playerOneDevices and FirstPad, which go by Android's controller numbers. Nano reads the
+// event nodes, so it goes by the order they came in. The two agree on controllers that connect one after
+// another; of several there at power-on Android may number a later node first (EventHub opens them in the
+// order the folder lists them). Every controller still moves in the menus (nanoabxy::menuEventAllowed).
 #pragma once
 
 #include <linux/input.h>
