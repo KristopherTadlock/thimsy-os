@@ -160,6 +160,8 @@ class KeyDrivers(util.TestCase):
         gone = {"at": 1500, "pkg": "com.example.home"}
         self.assertEqual(self.quit_with_then(gone), [])
         self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"}), [])
+        # Picked in Nano's menu while the old game still runs: the package is in front all along.
+        self.assertEqual(self.quit_with_then({"at": 4000, "launch": "2"}), [])
         # The new game's own quit still falls back, once, at its own time.
         spec = {"driver": "key", "key": "Q", "then": "exit", "timeout_ms": 10000}
         self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"},
