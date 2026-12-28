@@ -70,7 +70,6 @@ libglib2.0-dev           pc:glib-2.0
 libsdl2-dev              pc:sdl2
 apache2-bin              file:/usr/sbin/apache2
 proftpd-core             file:/usr/sbin/proftpd
-github:attr              cmd:setfattr
 github:curl              cmd:curl
 github:e2fsprogs         cmd:mke2fs
 github:fdisk             cmd:sfdisk

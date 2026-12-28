@@ -88,12 +88,12 @@ class RunCxx(util.TestCase):
                     self.write("root/nano/build/unit-closure.txt", ""))
         self.log = self.path("log")
 
-    def cxx(self, refuse="", github="", pkgs="", jobs="", part="", image=""):
+    def cxx(self, refuse="", github="", pkgs="", jobs="", part="", image="", need_all=""):
         self.write("log", "")
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "cxx"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs,
-                             "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part, "THIMSY_IMAGE": image})
+                             "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part, "THIMSY_IMAGE": image, "THIMSY_NEED_ALL": need_all})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
@@ -266,6 +266,8 @@ class RunCxx(util.TestCase):
         self.assertFalse([line for line in log if " check-unit " in line and line.startswith("make")], log)
 
     def test_check_unit_held_back_fails_under_github_actions(self):
+        # So does one image's whole run, on which a build rests (tests/image.sh).
+        self.assertFails(self.cxx(refuse="check-unit", need_all="1")[0], "FAILED: nano-unit(refused)")
         proc, log = self.cxx(refuse="check-unit", github="true")
         self.assertFails(proc, "FAILED:", "nano-unit(refused)")
         self.assertNotIn("every suite passed", proc.stdout)
