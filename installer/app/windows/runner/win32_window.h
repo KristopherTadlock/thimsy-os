@@ -92,6 +92,13 @@ class Win32Window {
 
   bool quit_on_close_ = false;
 
+  // The user is moving or resizing the window.
+  bool in_size_move_ = false;
+
+  // The size the window was cut to when it came to a screen with another
+  // scaling during that move; zero if it was not cut.
+  SIZE cut_in_drag_{};
+
   // window handle for top level window.
   HWND window_handle_ = nullptr;
 

@@ -55,6 +55,27 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
   FreeLibrary(user32_module);
 }
 
+// |rect| made no larger than the room beside the taskbar on |monitor|, and
+// moved into it unless |keep_position|. 1280x720 at 150 % is all of a
+// 1920x1080 screen, and Back and Next would be behind the taskbar.
+RECT FitToWorkArea(HMONITOR monitor, const RECT& rect, bool keep_position) {
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetMonitorInfo(monitor, &info)) {
+    return rect;
+  }
+  const RECT& work = info.rcWork;
+  const LONG width = std::min(rect.right - rect.left, work.right - work.left);
+  const LONG height = std::min(rect.bottom - rect.top, work.bottom - work.top);
+  LONG x = rect.left;
+  LONG y = rect.top;
+  if (!keep_position) {
+    x = std::max(work.left, std::min(x, work.right - width));
+    y = std::max(work.top, std::min(y, work.bottom - height));
+  }
+  return RECT{x, y, x + width, y + height};
+}
+
 }  // namespace
 
 // Manages the Win32Window's window class registration.
@@ -136,25 +157,17 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  LONG x = Scale(origin.x, scale_factor);
-  LONG y = Scale(origin.y, scale_factor);
-  LONG width = Scale(size.width, scale_factor);
-  LONG height = Scale(size.height, scale_factor);
-
-  // No larger than the room beside the taskbar: 1280x720 at 150 % is all of a
-  // 1920x1080 screen, and Back and Next would open behind the taskbar.
-  MONITORINFO info{};
-  info.cbSize = sizeof(info);
-  if (GetMonitorInfo(monitor, &info)) {
-    const RECT& work = info.rcWork;
-    width = std::min(width, work.right - work.left);
-    height = std::min(height, work.bottom - work.top);
-    x = std::max(work.left, std::min(x, work.right - width));
-    y = std::max(work.top, std::min(y, work.bottom - height));
-  }
+  const LONG x = Scale(origin.x, scale_factor);
+  const LONG y = Scale(origin.y, scale_factor);
+  const RECT frame = FitToWorkArea(
+      monitor,
+      RECT{x, y, x + Scale(size.width, scale_factor),
+           y + Scale(size.height, scale_factor)},
+      false);
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, width, height,
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW, frame.left, frame.top,
+      frame.right - frame.left, frame.bottom - frame.top,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -205,15 +218,59 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DPICHANGED: {
-      auto newRectSize = reinterpret_cast<RECT*>(lparam);
-      LONG newWidth = newRectSize->right - newRectSize->left;
-      LONG newHeight = newRectSize->bottom - newRectSize->top;
+      const RECT suggested = *reinterpret_cast<RECT*>(lparam);
+      RECT frame = suggested;
+      // A maximised window overhangs the work area on purpose, and a minimised
+      // one is parked outside the screens.
+      if (!IsZoomed(hwnd) && !IsIconic(hwnd)) {
+        // Dragged by the right half of its title bar, the grown window can lie
+        // mostly on the screen it came from: then the screen it is on now.
+        const UINT dpi = LOWORD(wparam);
+        HMONITOR monitor =
+            MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST);
+        if (FlutterDesktopGetDpiForMonitor(monitor) != dpi) {
+          monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        }
+        // Moved during a drag, the window would leave the pointer and could go
+        // back to the other screen: WM_EXITSIZEMOVE does that part.
+        frame = FitToWorkArea(monitor, suggested, in_size_move_);
+      }
+      const LONG width = frame.right - frame.left;
+      const LONG height = frame.bottom - frame.top;
+      const bool cut = width < suggested.right - suggested.left ||
+                       height < suggested.bottom - suggested.top;
+      cut_in_drag_ = in_size_move_ && cut ? SIZE{width, height} : SIZE{};
 
-      SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
-                   newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+      SetWindowPos(hwnd, nullptr, frame.left, frame.top, width, height,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
 
       return 0;
     }
+
+    case WM_ENTERSIZEMOVE:
+      in_size_move_ = true;
+      break;
+
+    case WM_EXITSIZEMOVE: {
+      in_size_move_ = false;
+      const SIZE cut = cut_in_drag_;
+      cut_in_drag_ = SIZE{};
+      // As high or wide as the room there is, the window has to lie exactly in
+      // it. Another size now is one Windows gave it at the edge of the screen
+      // (snapped, maximised), which stays.
+      RECT rect;
+      if (cut.cx != 0 && GetWindowRect(hwnd, &rect) &&
+          rect.right - rect.left == cut.cx &&
+          rect.bottom - rect.top == cut.cy) {
+        const RECT frame = FitToWorkArea(
+            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), rect, false);
+        SetWindowPos(hwnd, nullptr, frame.left, frame.top,
+                     frame.right - frame.left, frame.bottom - frame.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      break;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
