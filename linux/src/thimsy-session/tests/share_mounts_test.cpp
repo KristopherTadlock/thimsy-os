@@ -625,6 +625,35 @@ TEST(ShareSystem, Network) {
     EXPECT_EQ(networkFrom(nullptr, &v6global, down), NetState::Down);
 }
 
+// With USB Debugging on and the cable in a computer, the shares missed Wi-Fi's going and coming back.
+TEST(ShareSystem, TheUsbDebuggingLinkIsNoNetwork) {
+    const std::string header = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
+    const std::string debugLink = "\t0000490A\t00000000\t0001\t0\t0\t0\tFCFFFFFF\t0\t0\t0      \n";
+    const std::string wlan = "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
+    const auto up = [](const std::string&) { return std::string("up"); };
+    const auto wlanDown = [](const std::string& iface) { return std::string(iface == "wlan0" ? "down" : "up"); };
+    const std::string cable = header + "usb0" + debugLink;
+    EXPECT_EQ(networkFrom(&cable, nullptr, up), NetState::Down);
+    const std::string renamed = header + "usb1" + debugLink;   // an adapter had the name usb0
+    EXPECT_EQ(networkFrom(&renamed, nullptr, up), NetState::Down);
+    const std::string both = header + "usb0" + debugLink + wlan;
+    EXPECT_EQ(networkFrom(&both, nullptr, up), NetState::Up);
+    EXPECT_EQ(networkFrom(&both, nullptr, wlanDown), NetState::Down);
+    // The link's own IPv6 address is a link-local one.
+    const std::string v6 = "fe800000000000000000000000000001 05 40 20 80     usb0\n";
+    EXPECT_EQ(networkFrom(&cable, &v6, up), NetState::Down);
+}
+
+TEST(ShareSystem, APhoneOrAnAdapterOnUsbIsANetwork) {
+    const std::string header = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
+    const auto up = [](const std::string&) { return std::string("up"); };
+    const std::string phone = header + "usb0\t002AA8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n";
+    EXPECT_EQ(networkFrom(&phone, nullptr, up), NetState::Up);
+    // A home network that begins as the debug link's does, but is larger.
+    const std::string lan = header + "eth0\t0000490A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n";
+    EXPECT_EQ(networkFrom(&lan, nullptr, up), NetState::Up);
+}
+
 // ---- The planner -----------------------------------------------------------------------------------
 
 TEST(SharePlanner, MountsAfterTheKeysSettleAndClearsTheError) {
