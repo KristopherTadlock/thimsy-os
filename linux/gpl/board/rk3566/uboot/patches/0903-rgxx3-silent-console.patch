@@ -1,0 +1,63 @@
+SPDX-License-Identifier: GPL-2.0+
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1500, boot plan step 11, 2026-12-28) against U-Boot 2026.10; switched by CONFIG_SILENT_CONSOLE in linux/board/rk3566/uboot/uboot.fragment, which a test card's uboot-dev.fragment turns off
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] board: rgxx3: a silent console when it is built in
+
+U-Boot is silent only when the variable "silent" is set as well as
+CONFIG_SILENT_CONSOLE, and this board keeps no environment of its own.
+Its default environment now sets the variable whenever the option is
+built in. "setenv silent", typed on the serial port, brings the text back.
+
+The SPL never sets the flag that puts(), putc() and flush() look at, yet it
+carried the check. They now ask for the SPL's own option, SPL_SILENT_CONSOLE:
+with that one off, the SPL is the same bytes as without this change.
+
+---
+diff --git a/common/console.c b/common/console.c
+--- a/common/console.c
++++ b/common/console.c
+@@ -687,7 +687,7 @@
+ 	char buf_out[CONFIG_VAL(PRE_CON_BUF_SZ) + 1];
+ 	char *buf_in;
+ 
+-	if (IS_ENABLED(CONFIG_SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT))
++	if (CONFIG_IS_ENABLED(SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT))
+ 		return;
+ 
+ 	buf_in = map_sysmem(CONFIG_VAL(PRE_CON_BUF_ADDR), CONFIG_VAL(PRE_CON_BUF_SZ));
+@@ -736,7 +736,7 @@
+ 		return;
+ 	}
+ 
+-	if (IS_ENABLED(CONFIG_SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT)) {
++	if (CONFIG_IS_ENABLED(SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT)) {
+ 		if (!(gd->flags & GD_FLG_DEVINIT))
+ 			pre_console_putc(c);
+ 		return;
+@@ -776,7 +776,7 @@
+ 		return;
+ 	}
+ 
+-	if (IS_ENABLED(CONFIG_SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT)) {
++	if (CONFIG_IS_ENABLED(SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT)) {
+ 		if (!(gd->flags & GD_FLG_DEVINIT))
+ 			pre_console_puts(s);
+ 		return;
+@@ -813,7 +813,7 @@
+ 	if (IS_ENABLED(CONFIG_DEBUG_UART) && !(gd->flags & GD_FLG_SERIAL_READY))
+ 		return;
+ 
+-	if (IS_ENABLED(CONFIG_SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT))
++	if (CONFIG_IS_ENABLED(SILENT_CONSOLE) && (gd->flags & GD_FLG_SILENT))
+ 		return;
+ 
+ 	if (IS_ENABLED(CONFIG_DISABLE_CONSOLE) && (gd->flags & GD_FLG_DISABLE_CONSOLE))
+diff --git a/board/anbernic/rgxx3_rk3566/rgxx3_rk3566.env b/board/anbernic/rgxx3_rk3566/rgxx3_rk3566.env
+new file mode 100644
+--- /dev/null
++++ b/board/anbernic/rgxx3_rk3566/rgxx3_rk3566.env
+@@ -0,0 +1,4 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifdef CONFIG_SILENT_CONSOLE
++silent=1
++#endif

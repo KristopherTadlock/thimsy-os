@@ -88,6 +88,19 @@ class PowerChipBusTest(unittest.TestCase):
         self.assertEqual(code.count("ret = rockchip_i2c_xfer_once(i2c, msg, nmsgs);"), 2)
 
 
+class SilentTest(unittest.TestCase):
+    def test_a_release_card_prints_nothing_and_a_test_card_prints(self) -> None:
+        self.assertEqual((RELEASE["CONFIG_SILENT_CONSOLE"], RELEASE["CONFIG_SILENT_U_BOOT_ONLY"]), ("y", "y"))
+        self.assertEqual(options(DEV)["CONFIG_SILENT_CONSOLE"], "n")
+        self.assertIn("#ifdef CONFIG_SILENT_CONSOLE\nsilent=1\n#endif",
+                      added("0903-rgxx3-silent-console.patch", "board/anbernic/rgxx3_rk3566/rgxx3_rk3566.env"))
+
+    def test_the_spl_stays_as_it_is(self) -> None:
+        self.assertEqual(RELEASE["CONFIG_SPL_SILENT_CONSOLE"], "n")
+        code = added("0903-rgxx3-silent-console.patch", "common/console.c")
+        self.assertEqual(code.count("CONFIG_IS_ENABLED(SILENT_CONSOLE)"), 4)
+
+
 HARNESS = """
 #include <assert.h>
 #include <stddef.h>
