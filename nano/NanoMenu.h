@@ -44,6 +44,7 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoListMove.h"   // listmove::DeletedFiles
 #include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
@@ -3327,8 +3328,8 @@ private:
     float   mPs3OptMarquee = 0.0f;       // current scroll offset (device px)
     int     mPs3OptMarqueeSel = -1;      // the row the offset belongs to (reset on selection change)
     int64_t mPs3OptMarqueeStart = 0;     // uptimeMillis when the current row got focus (read pause)
-    // Snapshot of the item the menu was opened on (the column may not change while
-    // the modal is up, but snapshotting keeps the action self-contained).
+    // Snapshot of the item the menu was opened on. The lists may change under it: xmbOptFollow, at each
+    // action, finds a media item's place (CtxA) again by its path or name.
     int    mPs3OptCtxKind = 0;
     int    mPs3OptCtxA = 0, mPs3OptCtxB = 0;
     std::string mPs3OptCtxLabel, mPs3OptCtxPayload, mPs3OptCtxDesc;
@@ -3366,6 +3367,8 @@ private:
     void   xmbOptCloseSub();      // close the open submenu back to the parent list (Left / Circle)
     void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
     void   xmbOptAction(const std::string& act);
+    void   xmbOptFollow();       // the menu's song, photo, video, album or folder: where it is in its list now
+    void   mediaRowsFollow(int kind);   // songs or videos left the library: the open lists and menu follow
     void   renderXmbOpt();
     // GammaEQ audio preview: a looping PCM clip played through a nanoplat::Audio stream (AAudio on
     // the firmware; CU-MENU-A-7) so the equalizer
@@ -4903,6 +4906,7 @@ private:
     std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
     std::set<std::string> mMpShareDel;   // of these, the music player's own: mpDeletedFile once one is gone
+    bool mFeRemoteScan = false;          // others were among them: photos and videos are scanned after the last
     void feRemoteDelStart();
     void feRemoteDelTick();
     bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
@@ -4933,10 +4937,13 @@ private:
     void feAction(const std::string& act);      // dispatch a side-menu action (fecopy/femove/...)
     void feStartOp(int kind, const std::string& src, const std::string& dst);  // spawn the async worker
     bool nanoRemovePath(const std::string& p);  // real recursive delete; true: it is gone
+    listmove::DeletedFiles mMediaGone;          // songs, photos and videos deleted while a media scan runs or waits
+    void mediaFileGone(const std::string& p);   // one was deleted: such a scan's result does not bring it back
     void mediaRemove(const std::vector<std::string>& paths);  // the same for the media menus; on a share by a worker
     void mediaDeleteConfirm(const std::string& title, const std::string& body);  // Cancel/Delete confirm (dialog themeKey 43)
     void mediaCopyToClipboard(const std::string& name);  // stash to the FE clipboard, open the File Explorer, tell the user
     void feTick();                              // per-frame: reap a finished worker, refresh, result dialog
+    void feScansAgain();                        // an op begins: the media scans it overlaps are made once more
     void feShowInfo(const std::string& path, bool isDir);   // open the Information page for a file/folder
     void feInfoDialog(const std::string& title, const std::string& body);  // generic XMB info dialog (kind 0)
 
@@ -5110,6 +5117,7 @@ private:
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
+    uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
     std::map<std::string, uint64_t> mMusicDeleted;   // .m3u playlists deleted since: a scan may have read them
     std::vector<MusicPlaylist> mMusicDeleting;       // whose file is being deleted: out of the menu, but in
                                                      // nano_music.json until the file is gone
@@ -5732,7 +5740,8 @@ private:
     void musicScanAsync();                 // detached worker over mMusicFolders
     using MusicM3uEdits = std::map<std::string, std::vector<nanom3u::Edit>>;   // by the .m3u's path
     void musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                             const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe);   // the worker body, on copies
+                             const MusicM3uEdits& unsaved, uint64_t editSeq, uint64_t gone,
+                             bool forceReprobe);   // the worker body, on copies
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
     static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
@@ -5854,6 +5863,7 @@ private:
     int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
     std::mutex mVideoScanMutex;
     std::vector<VideoItem> mVideoScanResults;
+    uint64_t mVideoScanGone = 0;            // mMediaGone.count() when their scan began
     std::atomic<bool> mVideoScanReady{false};
     std::atomic<bool> mVideoScanRunning{false};
     std::atomic<bool> mVideoScanPending{false};
@@ -5866,7 +5876,7 @@ private:
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
     void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                             int cfgVersion);
+                             int cfgVersion, uint64_t gone);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)
@@ -6539,7 +6549,7 @@ private:
     bool mMpPlChooserActive = false;
     std::vector<std::string> mMpPlChooserOpts;   // "New Playlist..." + existing names
     int   mMpPlChooserSel = 0;
-    int   mMpPlChooserTrack = -1;                // track index being added
+    std::string mMpPlChooserFile;                // the track being added
     float mMpPlChooserAnim = 0.0f;               // open fade
     void mpOpenAddChooser(int trackIdx = -1);   // build + open the add-to-playlist chooser (trackIdx <0 = the now-playing track)
     void mpPlChooserMove(int dir);    // up/down through the options
@@ -6739,6 +6749,7 @@ private:
     // scan worker
     std::mutex mPhotoScanMutex;
     std::vector<PhotoItem> mPhotoScanResults;
+    uint64_t mPhotoScanGone = 0;           // mMediaGone.count() when their scan began
     std::atomic<bool> mPhotoScanReady{false};
     std::atomic<bool> mPhotoScanRunning{false};
     std::atomic<bool> mPhotoScanPending{false};   // scan again: storage was not mounted yet, or folders changed during one
@@ -6755,7 +6766,7 @@ private:
     // scan
     void photoScanAsync();
     void photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
-                             bool forceReprobe);
+                             bool forceReprobe, uint64_t gone);
     void photoDrainScanResults();
     // image decode (AImageDecoder scaled-on-decode; NanoMenuPhotos.cpp)
     static bool photoProbeDims(const std::string& path, int* w, int* h, int64_t* sz);

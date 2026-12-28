@@ -371,8 +371,18 @@ void NanoMenu::feArcLoadTick() {
 // a directory tree, on the FUSE /storage mount or a raw /data/media path (nano runs as root).
 // True only when it is gone: the music player takes the track out of the playlists on that.
 bool NanoMenu::nanoRemovePath(const std::string& p) {
-    if (p.empty()) return false;
-    return nanofilejob::treeRemove(p);
+    if (p.empty() || !nanofilejob::treeRemove(p)) return false;
+    mediaFileGone(p);
+    return true;
+}
+
+// The scan asked for after a delete may have to wait for one that runs, minutes on a share. That one's result,
+// or one that waits to be taken in, may still have the file.
+void NanoMenu::mediaFileGone(const std::string& p) {
+    if (mMusicScanRunning || mMusicScanReady || mPhotoScanRunning || mPhotoScanReady || mVideoScanRunning || mVideoScanReady)
+        mMediaGone.add(p);
+    else
+        mMediaGone.forget();
 }
 
 // The same for the files of the media menus' and the players' delete question. What is on a network share
@@ -413,11 +423,14 @@ void NanoMenu::feRemoteDelTick() {
     const std::shared_ptr<fexp::ShareDelete> job = std::move(mFeRemoteJob);
     mFeRemoteJob.reset();
     if (!done || !job->ok) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);   // a banner, or in the music player
+    if (done) for (const std::string& p : job->gone) mediaFileGone(p);
     for (const std::string& p : job->paths) {   // one given up may still write job->gone
-        if (mMpShareDel.erase(p) > 0 && done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end())
-            mpDeletedFile(p);
+        if (mMpShareDel.erase(p) == 0) mFeRemoteScan = true;
+        else if (done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end()) mpDeletedFile(p);
     }
     if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
+    if (!mFeRemoteScan) return;   // only songs, which mpDeletedFile took out
+    mFeRemoteScan = false;
     // The scan the delete asked for may have seen the files still there, or a failed one is back.
     if (mVideoLoaded) videoScanAsync();
     if (mPhotoLoaded) photoScanAsync();
@@ -555,6 +568,14 @@ void NanoMenu::feInfoTick() {
     mDisplayDirty = true;
 }
 
+// A media scan under way, or one whose result waits, saw the files as they were before this operation: once
+// more after it (the pending scans wait for its end).
+void NanoMenu::feScansAgain() {
+    if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
+    if (mPhotoScanRunning || mPhotoScanReady) mPhotoScanPending = true;
+    if (mVideoScanRunning || mVideoScanReady) mVideoScanPending = true;
+}
+
 // Copy / Move: dst is the folder to paste into. Rename: the new path.
 void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& dst) {
     if (mFeOp) return;   // one op at a time
@@ -565,6 +586,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
     op->onShare = sdOnShare(src, shares) || sdOnShare(dst, shares);
     op->startedMs = uptimeMillis();   // feTick opens the progress dialog, if it takes long enough
     mFeOp = op;
+    feScansAgain();
     std::string s = src, dt = dst;
     // Worker captures only the shared result block + value strings (no `this`).
     std::thread([op, s, dt, kind]() {
@@ -634,6 +656,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
     op->src = src; op->dst = dest;
     op->prog.notify = []() { FrameFlag::wakeThrottled(); };   // feTick redraws the progress, ~4 a second
     mFeOp = op;
+    feScansAgain();
     std::thread([op, kind, src, inner, dest, newFolder]() {
         if (kind == FE_OP_COMPRESS) {
             const nanoarc::CompressResult r = nanoarc::compressToZip(src, op->prog);

@@ -4460,6 +4460,7 @@ bool NanoMenu::threadLoop() {
                     && !mVidActive && !mMpActive && !mPvActive
                     && !mPs3DlgActive && !mOskActive && !mPs3WizActive
                     && !mPs3TzActive && !mSetupWizardActive
+                    && !mPs3OptActive && !mVidPlChooserActive   // both name what a player chose in these lists
                     && animSettledOrNonXmbTheme) {
                     // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                     // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
@@ -4475,7 +4476,7 @@ bool NanoMenu::threadLoop() {
                     // dropped: they are indexed against the pre-reload systems
                     // vector.
                     if (!mBgScanThreadRunning && !esdeGamelistBusy()
-                        && !mPs3OptActive && !mGSearchActive   // both hold places in the list
+                        && !mGSearchActive   // it holds places in the list
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                         gsReloadSystems();
@@ -4513,8 +4514,9 @@ bool NanoMenu::threadLoop() {
                     mouseModeHomeGuard();
                     // A scan deferred because external storage was not mounted yet
                     // retries here once the volume becomes reachable (not while a computer
-                    // writes to it over MTP: it waits for the copy, as the ROM rescan does).
-                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
+                    // writes to it over MTP: it waits for the copy, as the ROM rescan does; nor
+                    // during the File Explorer's own copy, move, delete or extract).
+                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow() && !mFeOp)
                         musicScanAsync();
                     // Photo library: same external-reload / drain / pending-retry as music.
                     if (mPhotoLoaded && libraryWriterIdle() && mPhotoFile->changed()) {
@@ -4523,7 +4525,7 @@ bool NanoMenu::threadLoop() {
                         mPhotoCatsStale = true;
                     }
                     photoDrainScanResults();
-                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
+                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow() && !mFeOp)
                         photoScanAsync();
                     // Video library: the same. Not while a video plays or fades out: the player's queue
                     // holds places in mVideos.
@@ -4534,7 +4536,7 @@ bool NanoMenu::threadLoop() {
                         mVideoCatsStale = true;
                     }
                     videoDrainScanResults();
-                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
+                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow() && !mFeOp)
                         videoScanAsync();
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
                         if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();

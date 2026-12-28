@@ -671,17 +671,17 @@ static std::string photoDateFromMtime(int64_t mtimeNs) {
 void NanoMenu::photoScanAsync() {
     if (mPhotoScanRunning) { mPhotoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!photoStorageReady()) { mPhotoScanPending = true; return; }
-    mPhotoScanPending = false;
+    mPhotoScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mPhotoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(0, mPhotoFolders),
-                 known = mPhotos, reprobe = mPhotoCfgVersion < kPhotoMetaVersion] {
-        photoScanThreadFunc(folders, known, reprobe);
+                 known = mPhotos, reprobe = mPhotoCfgVersion < kPhotoMetaVersion, gone = mMediaGone.count()] {
+        photoScanThreadFunc(folders, known, reprobe, gone);
     }).detach();
 }
 
 void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
-                                   bool forceReprobe) {
+                                   bool forceReprobe, uint64_t gone) {
     std::map<std::string, const PhotoItem*> cache;
     if (!forceReprobe) for (const auto& it : cacheVec) cache[it.file] = &it;
 
@@ -741,6 +741,7 @@ void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, cons
     {
         std::lock_guard<std::mutex> lk(mPhotoScanMutex);
         mPhotoScanResults = std::move(results);
+        mPhotoScanGone = gone;
         mPhotoScanReady = true;
     }
     mPhotoScanRunning = false;
@@ -767,6 +768,7 @@ void NanoMenu::photoDrainScanResults() {
     {
         std::lock_guard<std::mutex> lk(mPhotoScanMutex);
         found.swap(mPhotoScanResults);
+        mMediaGone.takeOut(&found, mPhotoScanGone);
         mPhotoScanReady = false;
     }
     const bool same = mPhotoCfgVersion == kPhotoMetaVersion &&

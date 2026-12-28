@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -720,7 +721,14 @@ TEST_F(FileJob, ExplorerMoveToAFolderOfAnotherGroupCopies) {
   mkdirs(root + "/shared");
   struct stat st;
   ASSERT_EQ(0, stat((root + "/shared").c_str(), &st));
-  if (chown((root + "/shared").c_str(), (uid_t)-1, st.st_gid + 1) != 0) GTEST_SKIP() << "only root may";
+  // Root may give it to any group, a user to the groups it is in.
+  std::vector<gid_t> groups(geteuid() == 0 ? 0 : (size_t)std::max(0, getgroups(0, nullptr)));
+  if (!groups.empty()) groups.resize((size_t)std::max(0, getgroups((int)groups.size(), groups.data())));
+  if (geteuid() == 0) groups.push_back(st.st_gid + 1);
+  bool given = false;
+  for (const gid_t g : groups)
+    given = given || (g != st.st_gid && chown((root + "/shared").c_str(), (uid_t)-1, g) == 0);
+  if (!given) GTEST_SKIP() << "needs a second group (or root)";
   const ino_t was = inodeOf(src + "/a.sav");
   ASSERT_TRUE(treeMove(src + "/a.sav", root + "/shared/a.sav"));
   EXPECT_NE(was, inodeOf(root + "/shared/a.sav"));
