@@ -72,6 +72,7 @@ struct FakeGl {
     int draws = 0;
     int dmaBufs = 0;                   // dma-buf imports asked for
     bool refuseDmaBufs = false;
+    int transfers = 0;                 // hardware frames copied to memory
 } gGl;
 
 std::unique_ptr<media::HwDecodePolicy> gPolicy;   // a new one for each test
@@ -224,6 +225,7 @@ void glViewport(GLint, GLint, GLsizei, GLsizei) {}
 // FFmpeg's copy of a hardware frame to memory, which needs the decoder's device: the whole picture as NV12,
 // of the hardware frame's own size, as FFmpeg gives it. This definition comes before the library's.
 int av_hwframe_transfer_data(AVFrame* dst, const AVFrame* src, int) {
+    gGl.transfers++;
     dst->format = AV_PIX_FMT_NV12;
     dst->width = src->width;
     dst->height = src->height;
@@ -307,13 +309,18 @@ class YuvCopyTest : public ::testing::Test {
     }
 
     // A picture from the hardware decoder, and the frame of Nano's that draws it. The texture must hold
-    // a picture of the size the codec tells Nano (visibleSizeOf), or it is drawn stretched.
+    // a picture of the size the codec tells Nano (visibleSizeOf), or it is drawn stretched. A cropped one is
+    // copied by the queue, on the decoder's thread, and never while Nano draws.
     void showHardware(int width, int height, size_t cropLeft, size_t cropTop) {
         AVFrame* f = hardwareFrame(width, height, cropLeft, cropTop);
         ASSERT_TRUE(f != nullptr);
         const media::ff::FrameSize told = media::ff::visibleSizeOf(f);
         sink_->queueFrame(f);
+        const int queued = gGl.transfers;
         EXPECT_EQ(texture_->updateTexImage(), android::OK);
+        if (cropLeft != 0 || cropTop != 0) {
+            EXPECT_EQ(gGl.transfers, queued);
+        }
         EXPECT_EQ(gGl.shown.w, told.width);
         EXPECT_EQ(gGl.shown.h, told.height);
     }

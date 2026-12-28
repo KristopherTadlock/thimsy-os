@@ -29,7 +29,8 @@
 //   with no copy (PrimeImport.h); a frame in memory is drawn into an RGBA texture whose EGLImage
 //   becomes the texture's image (YuvCopy.h). When the GPU refuses a dma-buf import, the policy
 //   hears of it (Failure::kImport) and every later frame of every video arrives copied. A video
-//   whose frames cannot be offered to it (cropped at the left or top) is copied alone.
+//   cropped at the left or top cannot be offered to it: the queue copies that one's frames, on the
+//   decoder's thread, and the other videos are not copied.
 // The texture's image rows run from the top in both paths, so the transform is Android's usual
 // vertical flip, which NanoVideo's texture coordinates expect, and the turn a file asks for with it.
 //
@@ -82,6 +83,11 @@ class GlQueue : public VideoSink {
 
     void queueFrame(AVFrame* frame) override {
         const bool hardware = ff::isHardwareFrame(frame);
+        // The import has no offset for a left or top crop (primeFrameOf), so this video is copied from here on.
+        if (hardware && (frame->crop_left != 0 || frame->crop_top != 0) && !memory_.exchange(true)) {
+            ALOGI("video: frames with a left crop of %d and a top crop of %d are not imported: this video is copied",
+                  (int)frame->crop_left, (int)frame->crop_top);
+        }
         if ((hardware && memory_.load()) || (!hardware && layoutOf(frame->format) == YuvLayout::kNone)) {
             AVFrame* m;
             {
@@ -234,8 +240,7 @@ status_t GLConsumer::updateTexImage() {
         if (offered) {
             nl::policy().report(nl::Codec::kOther, nl::Failure::kImport);
         } else {
-            ALOGI("video: frames with a left crop of %d and a top crop of %d are not imported: this video is copied",
-                  (int)f->crop_left, (int)f->crop_top);
+            ALOGI("video: the decoder's frames cannot be offered to the GPU: this video is copied");
         }
         s->queue->useMemoryFrames();
         nl::SwsCache once;
