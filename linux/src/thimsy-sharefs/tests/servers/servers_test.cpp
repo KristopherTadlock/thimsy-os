@@ -24,7 +24,8 @@
 // skipped; with THIMSY_NEED_SHARE_SERVERS=1, as on GitHub, they fail instead.
 //
 // What these two never answer (a proxy between, a DELETE done in part) comes from a WebDAV server of the
-// test's own that says what the case wrote down for it: ScriptedDav.
+// test's own that says what the case wrote down for it: ScriptedDav. The two together, Apache over https,
+// show what a redirect between http and https comes to (its certificate: the openssl program).
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -73,6 +74,7 @@ namespace {
 
 enum class Kind {
     Dav,
+    DavTls,    // over https, with a self-signed certificate; /to/<port>/ leads to http on that port
     Ftp,       // MLSD listings
     OldFtp,    // refuses MLSD: LIST listings
 };
@@ -180,6 +182,10 @@ class Share {
         dir_ = fs::canonical(buf.data()).string();
         fs::create_directories(root());
         fs::create_directories(dir_ + "/spool");
+        if (kind_ == Kind::DavTls && !makeCertificate()) {
+            *why = "no certificate:\n" + get(dir_ + "/output.log");
+            return false;
+        }
         for (int attempt = 0; attempt < 3; attempt++) {   // another program may take the port first
             port_ = freePort();
             configure();
@@ -206,7 +212,7 @@ class Share {
     }
 
     Kind kind() const { return kind_; }
-    bool dav() const { return kind_ == Kind::Dav; }
+    bool dav() const { return kind_ == Kind::Dav || kind_ == Kind::DavTls; }
     // The folder the share shows, which is one folder below the server's own.
     std::string root() const { return dir_ + "/served/My share"; }
     // A folder of the same user that the share does not hold.
@@ -221,6 +227,7 @@ class Share {
         o.path = "My share";
         o.user = kUser;
         o.password = kPassword;
+        o.tls = kind_ == Kind::DavTls;
         return o;
     }
 
@@ -235,6 +242,12 @@ class Share {
     // Apache: the user may do anything but this.
     static std::string allBut(const std::string& method) {
         return "<RequireAll>\nRequire valid-user\nRequire not method " + method + "\n</RequireAll>\n";
+    }
+
+    bool makeCertificate() const {
+        const std::string at = "'" + dir_;
+        return system(("openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout " + at +
+                       "/key.pem' -out " + at + "/cert.pem' >" + at + "/output.log' 2>&1").c_str()) == 0;
     }
 
     void configure() {
@@ -262,6 +275,11 @@ class Share {
                  "</Files>\n</Directory>\n" +
                  "<Directory \"" + root() + "/slow moves\">\nOptions FollowSymLinks\nRewriteEngine On\n" +
                  "RewriteCond %{REQUEST_METHOD} =MOVE\nRewriteRule ^ - [R=504]\n</Directory>\n";
+            if (kind_ == Kind::DavTls) {
+                c += "LoadModule ssl_module " + std::string(kApacheModules) + "/mod_ssl.so\nSSLEngine on\n" +
+                     "SSLCertificateFile \"" + dir_ + "/cert.pem\"\nSSLCertificateKeyFile \"" + dir_ + "/key.pem\"\n" +
+                     "RewriteEngine On\nRewriteRule ^/to/([0-9]+)/ http://127.0.0.1:$1/dav/ [R=307,L]\n";
+            }
             put(dir_ + "/config", c);
             return;
         }
@@ -389,10 +407,15 @@ const Entry* find(const std::vector<Entry>& l, const std::string& name) {
 
 std::string whatIsMissing(Kind kind) {
     if (geteuid() == 0) return "the servers run as the test's own user, which must not be root";
-    if (kind == Kind::Dav) {
+    if (kind == Kind::Dav || kind == Kind::DavTls) {
         if (access(kApache, X_OK) != 0) return "no Apache (Ubuntu: apache2-bin)";
         const std::string davFs = std::string(kApacheModules) + "/mod_dav_fs.so";
         if (access(davFs.c_str(), R_OK) != 0) return "Apache has no mod_dav_fs";
+        if (kind == Kind::DavTls) {
+            const std::string ssl = std::string(kApacheModules) + "/mod_ssl.so";
+            if (access(ssl.c_str(), R_OK) != 0) return "Apache has no mod_ssl";
+            if (system("command -v openssl >/dev/null 2>&1") != 0) return "no openssl program";
+        }
         return "";
     }
     if (access(kProftpd, X_OK) != 0) return "no ProFTPD (Ubuntu: proftpd-core)";
@@ -839,14 +862,19 @@ class ScriptedDav {
         const std::string xml = body.empty() ? body : "<multistatus xmlns=\"DAV:\">" + body + "</multistatus>";
         set(request, status + "\r\nContent-Type: application/xml", xml);
     }
+    void redirectTo(const std::string& request, const std::string& url) {
+        set(request, "301 Moved Permanently\r\nLocation: " + url, "");
+    }
     void redirect(const std::string& request, const std::string& path) {
-        set(request, "301 Moved Permanently\r\nLocation: http://127.0.0.1:" + std::to_string(port_) + path, "");
+        redirectTo(request, "http://127.0.0.1:" + std::to_string(port_) + path);
     }
 
     int asked(const std::string& request) {
         const std::lock_guard<std::mutex> hold(lock_);
         return static_cast<int>(std::count(asked_.begin(), asked_.end(), request));
     }
+    // How many requests brought a user name and password.
+    int signIns() const { return signIns_; }
 
  private:
     void set(const std::string& request, const std::string& head, const std::string& body) {
@@ -867,8 +895,16 @@ class ScriptedDav {
         return in.substr(from, in.find("\r\n", from) - from);
     }
 
+    // "" until the request's first line is there.
+    static std::string nameOf(const std::string& in) {
+        const size_t path = in.find(' ');
+        if (path == std::string::npos) return "";
+        const std::string depth = header(in, "Depth");
+        return in.substr(0, in.find(' ', path + 1)) + (depth.empty() ? "" : " " + depth);
+    }
+
     // Reads one request to its end, body and all: a connection closed on unread bytes is reset.
-    static std::string requestOn(int c) {
+    std::string requestOn(int c) {
         std::string in;
         size_t need = std::string::npos;
         char buf[4096];
@@ -879,12 +915,10 @@ class ScriptedDav {
             const size_t end = in.find("\r\n\r\n");
             if (need == std::string::npos && end != std::string::npos) {
                 need = end + 4 + strtoul(header(in, "Content-Length").c_str(), nullptr, 10);
+                if (!header(in, "Authorization").empty()) signIns_++;
             }
         }
-        const size_t path = in.find(' ');
-        if (path == std::string::npos) return "";
-        const std::string depth = header(in, "Depth");
-        return in.substr(0, in.find(' ', path + 1)) + (depth.empty() ? "" : " " + depth);
+        return nameOf(in);
     }
 
     std::string answerTo(const std::string& request) {
@@ -921,6 +955,7 @@ class ScriptedDav {
     int fd_ = -1;
     int port_ = 0;
     std::atomic<bool> stop_{false};
+    std::atomic<int> signIns_{0};
     std::mutex lock_;
     std::map<std::string, std::string> answers_;
     std::vector<std::string> asked_;
@@ -945,6 +980,46 @@ void behindAProxy(ScriptedDav& s) {
     s.say("PROPFIND /dav/new/ 1", kMulti, folderAt("/new/"));
     s.redirect("PROPFIND /dav/new 0", "/new/");
     s.say("DELETE /dav/new/", "200 OK");
+}
+
+// ---- Redirects between http and https ------------------------------------------------------------
+
+std::string probed(const Options& o) {
+    Client c(o);
+    return c.probe();
+}
+
+// The certificate is refused behind the redirect of a share without HTTPS, where the menu has no row to
+// allow it; with HTTPS on, it has.
+void certificateBehindARedirect(Share& s) {
+    ScriptedDav plain;
+    ASSERT_TRUE(plain.ok());
+    plain.redirectTo("PROPFIND /dav/ 0", "https://127.0.0.1:" + std::to_string(s.options().port) + "/My%20share/");
+    Options o = plain.options();
+    EXPECT_EQ(probed(o), "protocol");
+    o.user = kUser;
+    o.password = kPassword;
+    EXPECT_EQ(probed(o), "protocol");
+    o = s.options();
+    EXPECT_EQ(probed(o), "certificate");
+    o.insecure = true;
+    EXPECT_EQ(probed(o), "");
+}
+
+// The sign-in stays behind at the redirect, so the 401 there does not mean that it is wrong. Where none is
+// asked for, the share works.
+void signInBehindARedirect(Share& s) {
+    ScriptedDav plain;
+    ASSERT_TRUE(plain.ok());
+    Options o = s.options();
+    o.insecure = true;
+    o.path = "to/" + std::to_string(plain.options().port);
+    plain.say("PROPFIND /dav/ 0", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"");
+    EXPECT_EQ(probed(o), "protocol");
+    plain.say("PROPFIND /dav/ 0", kMulti, folderAt("/dav/"));
+    EXPECT_EQ(probed(o), "");
+    EXPECT_EQ(plain.asked("PROPFIND /dav/ 0"), 2);
+    EXPECT_EQ(plain.signIns(), 0);
 }
 
 }  // namespace
@@ -1032,6 +1107,23 @@ TEST(ShareServersScripted, NothingIsMissingWhileTheShareIs) {
     s.say("PROPFIND /dav/ 0", kMulti, folderAt("/"));
     EXPECT_EQ(c->stat("/a.sav", &e), -ENOENT);
     EXPECT_EQ(c->list("/new", &l), -ENOENT);
+}
+
+TEST(ShareServersDavTls, ACertificateBehindARedirectIsNotToBeAllowed) { on(Kind::DavTls, certificateBehindARedirect); }
+TEST(ShareServersDavTls, ASignInBehindARedirectIsNotCalledWrong) { on(Kind::DavTls, signInBehindARedirect); }
+
+// From http to http the answer is taken as it is.
+TEST(ShareServersScripted, ARedirectToTheSameSchemeIsFollowed) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    s.redirect("PROPFIND /dav/ 0", "/moved/");
+    s.say("PROPFIND /moved/ 0", kMulti, folderAt("/moved/"));
+    Options o = s.options();
+    o.user = kUser;
+    o.password = kPassword;
+    EXPECT_EQ(probed(o), "");
+    s.say("PROPFIND /moved/ 0", "401 Unauthorized");
+    EXPECT_EQ(probed(o), "signin");
 }
 
 TEST(ShareServersOldFtp, ListsWithList) {

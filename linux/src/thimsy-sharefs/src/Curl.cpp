@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <strings.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -219,6 +220,10 @@ Curl::Response Curl::perform(const Request& r) {
     res.code = curl_easy_perform(h_);
     if (res.code == CURLE_WRITE_ERROR && sink.full) res.code = CURLE_OK;
     curl_easy_getinfo(h_, CURLINFO_RESPONSE_CODE, &res.status);
+    char* last = nullptr;
+    if (!ftp && curl_easy_getinfo(h_, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last != nullptr) {
+        res.otherScheme = o_.tls ? strncasecmp(last, "https:", 6) != 0 : strncasecmp(last, "http:", 5) != 0;
+    }
     if (r.attributes && res.code == CURLE_OK) {
         curl_off_t size = -1;
         curl_off_t mtime = -1;

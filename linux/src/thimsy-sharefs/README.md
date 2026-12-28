@@ -61,12 +61,12 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 | Code | Name | When |
 |---|---|---|
 | 21 | `unreachable` | The name does not resolve, nothing answers, or the connection times out |
-| 22 | `signin` | HTTP 401, FTP 530 |
+| 22 | `signin` | HTTP 401 (but see 27), FTP 530 |
 | 23 | `notfound` | HTTP 404, 409 or 410; FTP cannot enter the folder; the path is a file |
 | 24 | `denied` | HTTP 403 |
 | 25 | `certificate` | The certificate is self-signed or for another name (and Allow Self-Signed is off) |
 | 26 | `tls` | The TLS connection cannot be set up (no HTTPS on that port, AUTH TLS refused) |
-| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP |
+| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 or an untrusted certificate behind a redirect from http to https, or back: curl leaves the sign-in out there, and Nano's text for this error names the encryption setting |
 | 28 | `failed` | Anything else |
 
 ## What the mount does
@@ -158,7 +158,8 @@ UBSan. Where libcurl's and libfuse3's headers are installed it also builds the p
 requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
 and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
-own for what those two never answer (a proxy that rewrites paths, a DELETE done in part). The mount itself
+own for what those two never answer (a proxy that rewrites paths, a DELETE done in part). The redirects between http and https need the `openssl` program too, for a
+certificate. The mount itself
 (`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

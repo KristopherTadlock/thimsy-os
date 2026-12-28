@@ -91,7 +91,11 @@ class DavBackend : public Backend, private StoreSteps {
         const Error e = classifyCurl(r.code, r.status);
         if (e != Error::None) {
             *detail = describe(r) + " from " + urlOf(ep_, "/", true);
-            return e;
+            if (!r.otherScheme) return e;
+            *detail += ", redirected to " + std::string(ep_.scheme == "http" ? "https" : "http");
+            // curl does not take the sign-in along to there, so a 401 says nothing about it; and Allow
+            // Self-Signed is offered only with HTTPS on. What is wrong is the encryption setting.
+            return e == Error::SignIn || e == Error::Certificate ? Error::Protocol : e;
         }
         std::vector<DavEntry> entries;
         if (r.status != kMultiStatus || !parseMultistatus(r.body, &entries, nullptr) || entries.empty()) {
