@@ -211,7 +211,8 @@ class RunnerCode(unittest.TestCase):
 
     def test_the_loop_scales_sticks_from_the_axis_range(self):
         self.assertNotIn("(ev.value - 128) * 256", self.menu_cpp)
-        self.assertIn("nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)", self.menu_cpp)
+        self.assertIn("nanoslots::StickRanges& ranges = stickRangesOf(fd);", self.menu_cpp)
+        self.assertIn("nanoslots::stickEvent(ranges, ev.code, ev.value, &stick)", self.menu_cpp)
 
     def test_core_options_are_read_before_retro_init_and_served_for_the_multitap_keys(self):
         init = self.runner.split("bool LibretroRunner::init(", 1)[1]

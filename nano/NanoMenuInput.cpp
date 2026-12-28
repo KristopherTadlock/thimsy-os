@@ -2110,6 +2110,7 @@ void NanoMenu::ssReleaseTaken(const struct input_event& ev) {
 // may never be read. A held Start, Select, Back or Anbernic button from it is dropped, and a button
 // still held elsewhere does nothing when let go; a held direction from it stops repeating.
 void NanoMenu::inputEventsLost(int fd) {
+    mInputGen++;
     mInputResync.erase(fd);
     nanoabxy::forget(fd);
     mPromptSwallowUp.clear();   // a release a closed pop-up waited for may be among those lost
@@ -3319,6 +3320,7 @@ int NanoMenu::fdPlayer(int fd) {
     if (it != mFdPlayer.end()) return it->second;
     const int player = nanoabxy::playerOfFd(fd);
     mFdPlayer[fd] = player;
+    mInputGen++;
     if (player >= 1) mAnySlotCache = 1;
     return player;
 }
@@ -3469,6 +3471,18 @@ bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
         for (int code : codes) {
             if (state[code / 8] & (1 << (code % 8))) { if (fdOut) *fdOut = fd; return true; }
         }
+    }
+    return false;
+}
+
+// Back is down on a device, whichever player's: the Quick Resume splash asks before a hold counts, since
+// the release may be among lost events.
+bool NanoMenu::backPhysicallyDown() {
+    for (int fd : mInputFds) {
+        unsigned char state[KEY_MAX / 8 + 1] = {};
+        if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
+        for (int code = 0; code <= KEY_MAX; code++)
+            if ((state[code / 8] & (1 << (code % 8))) && (code == KEY_BACK || devkeys::current().isBack(code))) return true;
     }
     return false;
 }

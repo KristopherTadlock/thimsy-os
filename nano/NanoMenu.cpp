@@ -1306,6 +1306,60 @@ int parkedWakeFd(const prop_info* showPi, bool global) {
 }
 }  // namespace
 
+// Quick Resume's preview: the kernel dropped a device's events, or a device was opened or closed (gammapad
+// taking a pad over closes its own node). A release among what was lost would leave its button held in the
+// game, or a short Back press counting as a hold, so every port's controls and Back are set from what the
+// devices say now. Called once the queues were read: EVIOCGKEY throws away the key events still in them.
+void NanoMenu::quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, int64_t* backPressStartMs) {
+    runner.releaseInput();
+    const bool anySlot = anySlotFd();
+    bool backDown = false;
+    for (int fd : mInputFds) {
+        const int player = fdPlayer(fd);
+        const int port = nanoslots::runnerPort(player, anySlot);
+        const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
+        if (port < 0 && !backOk) continue;
+        unsigned char keys[KEY_MAX / 8 + 1] = {};
+        if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0) continue;   // gone
+        runner.setCurrentPort(port);
+        for (int code = 0; code <= KEY_MAX; code++) {
+            if (!(keys[code / 8] & (1 << (code % 8)))) continue;
+            struct input_event ev = {};
+            ev.type = EV_KEY;
+            ev.code = (uint16_t)code;
+            ev.value = 2;               // as a repeat: a face button keeps what its press was read as, and one
+            nanoabxy::unswap(fd, ev);   // whose press was lost is read now, so its release is the same button
+            if (backOk && (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
+                backDown = true;
+                continue;
+            }
+            const int id = port < 0 ? -1 : nanoslots::retroPadButton(nanoabxy::gameCode(fd, ev.code));
+            if (id >= 0) runner.setButton(0, (unsigned)id, true);
+        }
+        if (port < 0) continue;
+        const auto absNow = [fd](int code, int* value) {
+            struct input_absinfo info = {};
+            if (ioctl(fd, EVIOCGABS(code), &info) < 0) return false;
+            *value = info.value;
+            return true;
+        };
+        nanotrig::resync(fd);
+        const nanotrig::Gate& gate = nanotrig::gateOf(fd);
+        for (int side = 0; side < 2; side++) {
+            const int axis = gate.config().side[side].axis;
+            int value = 0, trigSide = -1;
+            int16_t pull = 0;
+            if (axis < 0 || !absNow(axis, &value) || !gate.analog(axis, value, &trigSide, &pull)) continue;
+            const unsigned trigId = trigSide ? RETRO_DEVICE_ID_JOYPAD_R2 : RETRO_DEVICE_ID_JOYPAD_L2;
+            if (pull > 0) runner.setAnalogButton(0, trigId, pull);
+            if (gate.makesKey(trigSide) && gate.down(trigSide)) runner.setButton(0, trigId, true);
+        }
+        nanoslots::padAxesNow(stickRangesOf(fd), absNow, runner);
+    }
+    runner.setCurrentPort(-1);
+    nanoslots::backNow(backDown, elapsedRealtime(), backWasDown, backPressStartMs);
+}
+
 bool NanoMenu::threadLoop() {
     ALOGD("NanoMenu: entering main loop");
     calibratingKeyClearStale();
@@ -2000,6 +2054,7 @@ bool NanoMenu::threadLoop() {
                             float loadScale = 2.5f * textScale;
                             int hotplugCounter = 0;
                             bool handoffPaused = false;
+                            uint32_t inputGen = mInputGen;   // quickResumeReadInput when it moves
 
                             while (!exitPending() && !qrCancelled) {
                                 // Check for new/swapped input devices every
@@ -2027,9 +2082,27 @@ bool NanoMenu::threadLoop() {
                                     const int port = nanoslots::runnerPort(player, anySlot);
                                     const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
                                     runner.setCurrentPort(port);
+                                    bool lost = mInputResync.count(fd) != 0;
                                     // A pad with only trigger axes (gammapad's virtual pad) gets its
                                     // L2/R2 presses from them (NanoTriggerKeys.h).
                                     while (nanotrig::readEvent(fd, &ev)) {
+                                        // The kernel dropped this device's queue: skipped through the next
+                                        // SYN_REPORT, as pollInput does, then the devices are read below.
+                                        if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+                                            inputEventsLost(fd);
+                                            mInputResync.insert(fd);
+                                            lost = true;
+                                            continue;
+                                        }
+                                        if (lost) {
+                                            nanoabxy::observeTag(fd, ev);
+                                            if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                                                mInputResync.erase(fd);
+                                                mInputGen++;
+                                                lost = false;
+                                            }
+                                            continue;
+                                        }
                                         nanoabxy::unswap(fd, ev);
                                         ssReleaseTaken(ev);
                                         if (port < 0 &&
@@ -2066,24 +2139,8 @@ bool NanoMenu::threadLoop() {
                                                 continue;
                                             }
                                             // By position through ABXY Swap, as RetroArch gets them.
-                                            switch (nanoabxy::gameCode(fd, ev.code)) {
-                                            case BTN_A:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_A, pressed); break;
-                                            case BTN_B:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_B, pressed); break;
-                                            case BTN_X:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_X, pressed); break;
-                                            case BTN_Y:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_Y, pressed); break;
-                                            case BTN_TL:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L, pressed); break;
-                                            case BTN_TR:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R, pressed); break;
-                                            case BTN_TL2:    runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L2, pressed); break;
-                                            case BTN_TR2:    runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R2, pressed); break;
-                                            case BTN_START:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_START, pressed); break;
-                                            case BTN_SELECT: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_SELECT, pressed); break;
-                                            case BTN_THUMBL: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_L3, pressed); break;
-                                            case BTN_THUMBR: runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_R3, pressed); break;
-                                            case KEY_UP:     runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, pressed); break;
-                                            case KEY_DOWN:   runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, pressed); break;
-                                            case KEY_LEFT:   runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_LEFT, pressed); break;
-                                            case KEY_RIGHT:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, pressed); break;
-                                            }
+                                            const int id = nanoslots::retroPadButton(nanoabxy::gameCode(fd, ev.code));
+                                            if (id >= 0) runner.setButton(0, (unsigned)id, pressed);
                                         } else if (ev.type == EV_ABS) {
                                             int trigSide = -1;
                                             int16_t trigPull = 0;
@@ -2104,10 +2161,14 @@ bool NanoMenu::threadLoop() {
                                             } else if (ev.code == ABS_HAT0Y) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, ev.value > 0);
-                                            } else if (nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)) {
+                                            } else {
                                                 // From the axis's own range, the right stick on ABS_Z/ABS_RZ
                                                 // where the pad's is bipolar (NR-5, nanoslots::stickEvent).
-                                                runner.setAnalog(0, stick.index, stick.id, stick.value);
+                                                nanoslots::StickRanges& ranges = stickRangesOf(fd);
+                                                if (nanoslots::stickEvent(ranges, ev.code, ev.value, &stick)) {
+                                                    ranges.sent |= (uint8_t)(1u << ev.code);
+                                                    runner.setAnalog(0, stick.index, stick.id, stick.value);
+                                                }
                                             }
                                         }
                                     }
@@ -2115,6 +2176,10 @@ bool NanoMenu::threadLoop() {
                                 }
                                 runner.setCurrentPort(-1);   // onInputState reads ports directly
                                 qrSlotsRescan();   // slot fds that came or went (section 15.2)
+                                if (inputGen != mInputGen) {   // events lost, or a device opened or closed
+                                    inputGen = mInputGen;
+                                    quickResumeReadInput(runner, &backWasDown, &backPressStartMs);
+                                }
                                 touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
 
                                 // Long-press BACK (3s) exits to XMB -- but only before the
@@ -2453,8 +2518,11 @@ bool NanoMenu::threadLoop() {
                                 touchResync(-1, true);
                                 if (backPressStartMs > 0
                                         && elapsedRealtime() - backPressStartMs >= kBackHoldMs) {
-                                    qrCancelled = true;
-                                    break;
+                                    if (backPhysicallyDown()) {
+                                        qrCancelled = true;
+                                        break;
+                                    }
+                                    backPressStartMs = 0;   // let go, and its release was lost
                                 }
                                 drmFrameBegin();
                                 // Dark-blue loading backdrop (matches the exit

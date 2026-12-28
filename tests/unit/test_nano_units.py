@@ -1176,6 +1176,11 @@ class HostTests(util.TestCase):
         for name in ("NanoSlots.ParsesTheSlotsFile", "NanoSlots.RunnerPorts", "NanoSlots.RunnerInputWritesGoToTheDrainedPort",
                      "NanoSlots.RunnerInputReadsAreNeverRedirected", "NanoSlots.RunnerInputPortOneIsItself",
                      "NanoSlots.RunnerInputRangesAndReleases", "NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState",
+                     "NanoSlots.ALostReleaseIsLetGoWhenTheDevicesAreReadAgain",
+                     "NanoSlots.AStickLetGoOrHeldDuringLostEventsReadsAsItIsNow",
+                     "NanoSlots.AnAxisThatNeverSentAnEventIsNotFullLeft",
+                     "NanoSlots.APadAtRestLetsGoOfNothingAnotherPadHolds",
+                     "NanoSlots.ALostBackReleaseIsNoHold",
                      "NanoSlots.DeviceTypesAreAppliedOnlyWhereTheyDiffer",
                      "NanoSlots.ChainFindsTheFoldersByTheLibraryNameNotTheSoName",
                      "NanoSlots.ChainPrefersGameThenFolderThenCoreRemapAndStacksOverrides",
@@ -3582,6 +3587,15 @@ class TriggerKeysWiring(util.TestCase):
         self.assertIn("if (index == kIndexAnalogButton) return analogButton(port, id);", slots)
         self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
                       self.side(f"{NANO}/LibretroRunner.h"))
+
+    def test_the_quick_resume_runner_reads_the_devices_again_after_lost_events(self):
+        """The rules are run by NanoSlots_test; here only that the loop asks: a drop is seen before an fd without a
+        port is dropped (Back can be on one), and the devices are read before the Back hold is judged."""
+        menu = self.side(f"{NANO}/NanoMenu.cpp")
+        loop = menu[menu.index("uint32_t inputGen = mInputGen;"):]
+        self.assertLess(loop.index("ev.code == SYN_DROPPED"), loop.index("if (port < 0 &&"))
+        self.assertLess(loop.index("quickResumeReadInput(runner, &backWasDown, &backPressStartMs);"),
+                        loop.index("if (backPressStartMs > 0 && !handoffFired) {"))
 
     def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
         """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
