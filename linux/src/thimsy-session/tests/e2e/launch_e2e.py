@@ -124,6 +124,12 @@ class LaunchCase(SessionCase):
         self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
         return int(self.prop("sys.thimsy.game.pid"))
 
+    def joined_the_games_cgroup(self, game: int) -> None:
+        """The game writes "0" there itself and the session its pid. The kernel takes each write for itself; this
+        root's file is a plain one, which both may have open at once: the "0" then lies over the pid's first digit."""
+        pid = str(game)
+        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", pid, "0" + pid[1:]))
+
 
 class ALaunchThroughTheStage(LaunchCase):
     """overlay.md 4.4 with a stage: Nano held, the cgroups, the stage as fd 3's peer, the game at its
@@ -152,7 +158,7 @@ class ALaunchThroughTheStage(LaunchCase):
         # Each joined its own cgroup before exec ("0" into cgroup.procs).
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
         # The game is put there by the session too, before the stage hears of it: whichever wrote last.
-        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
+        self.joined_the_games_cgroup(game)
         wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before its exec
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
@@ -322,7 +328,7 @@ class ALaunchWithNoStage(LaunchCase):
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
-        self.assertIn(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), ("0", str(game)))
+        self.joined_the_games_cgroup(game)
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
         os.killpg(game, signal.SIGTERM)
