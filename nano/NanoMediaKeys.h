@@ -114,5 +114,15 @@ inline std::string metaJson(const std::string& title, const std::string& artist,
     return njson::serialize(meta, false);
 }
 
+// Puts a new song's file in place of the last one's. Where that fails (the storage is full), the last
+// song's file goes: it was read as the new song's, whose length alone was right. What it held is free
+// then, so the write is tried once more. False: there is no file, and the remote shows no title.
+template <class Write, class Remove>
+bool replaceMeta(Write write, Remove remove) {
+    if (write()) return true;
+    remove();
+    return write();
+}
+
 }  // namespace mediakeys
 }  // namespace android

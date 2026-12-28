@@ -130,7 +130,7 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
     const std::string text = mediakeys::metaJson(title, artist, album, kind, dur);
 
     const char* path = "/data/system/nano_media_meta.json";
-    if (!atomicfile::writeFile(path, text)) {
+    if (!mediakeys::replaceMeta([&] { return atomicfile::writeFile(path, text); }, [&] { unlink(path); })) {
         ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
         return;
     }
@@ -143,7 +143,7 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
 // stream playing) plus memory pressure that rename stalled ~8s and tripped the render
 // watchdog, aborting nano. Here, off the render thread, the blocking write is safe.
 // Writes the file FIRST then bumps the generation prop, so the bridge (which reads the
-// file when the prop changes) never sees a stale/missing file.
+// file when the prop changes) never sees the last track's; none when it cannot be written.
 void NanoMenu::mediaMetaWriter() {
     for (;;) {
         MediaMetaReq req;

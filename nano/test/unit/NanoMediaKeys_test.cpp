@@ -214,6 +214,54 @@ TEST(MediaKeys, AStationHasItsNameAndNoLength) {
     EXPECT_EQ(t.dur, 0.0);
 }
 
+// The storage the metadata file is on, with `space` for that many files: a new one is written beside
+// the old one, which goes only when the new one is whole (NanoAtomicFile.h).
+namespace {
+struct Storage {
+    int space = 2;
+    std::string file;
+    int writes = 0;
+    bool put(const std::string& text) {
+        return mediakeys::replaceMeta(
+            [&] {
+                writes++;
+                if (space < (file.empty() ? 1 : 2)) return false;
+                file = text;
+                return true;
+            },
+            [&] { file.clear(); });
+    }
+};
+}  // namespace
+
+TEST(MediaKeys, ASongsFileIsWrittenOnceWhereThereIsRoom) {
+    Storage s;
+    EXPECT_TRUE(s.put("one"));
+    EXPECT_TRUE(s.put("two"));
+    EXPECT_EQ(s.file, "two");
+    EXPECT_EQ(s.writes, 2);
+}
+
+TEST(MediaKeys, OnAFullStorageTheNewSongTakesTheLastOnesPlace) {
+    Storage s;
+    EXPECT_TRUE(s.put("one"));
+    s.space = 1;
+    EXPECT_TRUE(s.put("two"));
+    EXPECT_EQ(s.file, "two");
+}
+
+// The last song's file stayed, and the remote showed its title for every song after it.
+TEST(MediaKeys, ASongWhoseFileCannotBeWrittenLeavesNoneOfTheLastOne) {
+    Storage s;
+    EXPECT_TRUE(s.put("one"));
+    s.space = 0;
+    EXPECT_FALSE(s.put("two"));
+    EXPECT_EQ(s.file, "");
+    s.space = 2;
+    EXPECT_TRUE(s.put("three"));
+    EXPECT_EQ(s.file, "three");
+}
+
 TEST(MediaKeys, TheMetadataFileIsValidWhateverATagHolds) {
     const std::string text = mediakeys::metaJson("A \"B\" \\ C\x01", "Beyonc\xe9", "Line\none", "music", 61.4);
     njson::Value v;

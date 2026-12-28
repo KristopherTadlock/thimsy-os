@@ -52,5 +52,15 @@ class TheRemotesButtons(unittest.TestCase):
         self.assertEqual(["NanoMenuMedia.cpp"], readers)
 
 
+class TheSongsFile(unittest.TestCase):
+    def test_a_failed_write_leaves_no_old_file_for_the_new_number(self):
+        media = code("NanoMenuMedia.cpp")
+        write = between(media, "void NanoMenu::writeMediaMetaJson(", "\n}\n")
+        self.assertRegex(write, r"replaceMeta\(\[&\] \{ return atomicfile::writeFile\(path, text\); \}, "
+                                r"\[&\] \{ unlink\(path\); \}\)")
+        worker = between(media, "void NanoMenu::mediaMetaWriter() {", "\n}\n")
+        self.assertLess(worker.index("writeMediaMetaJson("), worker.index('"sys.gammaos.nano.media.meta"'))
+
+
 if __name__ == "__main__":
     unittest.main()

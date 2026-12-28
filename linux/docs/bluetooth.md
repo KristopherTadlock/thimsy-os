@@ -271,7 +271,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   Nano tells neither while it opens a song: until then its player has the last song's tags and length.
   A radio station is told at once, with no length.
 - The title is what Now Playing shows: a song without tags has its file's name, a radio station its
-  own (`nano/NanoMediaKeys.h`, Android too).
+  own (`nano/NanoMediaKeys.h`, Android too). Where a song's file cannot be written (a full data
+  partition), Nano removes the last song's and tries once more; without a file the remote shows no title.
 - The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game
   launch. The file of the first track after "nothing loaded" (`kind` `none`) is read whatever its
   number: at once when the number has moved, after the same 1 s when it has not.
