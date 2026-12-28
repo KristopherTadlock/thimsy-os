@@ -506,6 +506,52 @@ TEST_F(HlsFetchTest, ALiveChannelGivesUpASegmentThatNeverComes) {
     EXPECT_GE(s.hits("/l1.ts"), 2);
 }
 
+// Two neighbours that never come (an ad's pieces on a blocked server): passed together, not a minute each,
+// which would be longer than the channel waits for something new.
+TEST_F(HlsFetchTest, ALiveChannelPassesNeighboursThatNeverComeTogether) {
+    NanoHls::setRetryTimes(std::chrono::seconds(2), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n#EXTINF:2,\nl2.ts\n"
+                     "#EXTINF:2,\nl3.ts\n";
+            if (s.hits("/l3.ts") > 0) r.body += "#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/l1.ts" || path == "/l2.ts";
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l3.ts");
+    EXPECT_EQ(s.hits("/l2.ts"), 1);   // in the round that gave l1 up
+    EXPECT_EQ(s.hits("/l3.ts"), 1);
+}
+
+// Nothing behind the lost segment comes either: it is not given up, and plays in its place when it comes.
+TEST_F(HlsFetchTest, ALiveChannelKeepsALostSegmentWhileNoneBehindItComes) {
+    NanoHls::setRetryTimes(std::chrono::seconds(2), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n#EXTINF:2,\nl2.ts\n";
+            if (s.hits("/l2.ts") > 1) r.body += "#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path != "/l0.ts" && s.hits("/l1.ts") <= 2;
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l1.ts/l2.ts");
+    EXPECT_EQ(s.hits("/l1.ts"), 3);
+    EXPECT_EQ(s.hits("/l2.ts"), 2);
+}
+
 // Closing the player while the network is away: at once, not after the pause or the two minutes.
 TEST_F(HlsFetchTest, ClosingDoesNotWaitForTheNetwork) {
     NanoHls::setRetryTimes(std::chrono::minutes(2), std::chrono::seconds(20));

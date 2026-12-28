@@ -65,8 +65,8 @@ static const int64_t kRoomFloor  = 16LL * 1024 * 1024;    // never taken: the se
 static const int kStationTries = 6;   // for a station that never sent anything, or that refuses
 
 // How long a stream that played is asked for again while the network is away, and the first pause between
-// two tries (it grows to five of them). A live channel whose list comes while one segment does not gives
-// that segment up after half the time, before the channel itself would end (emptyPolls, about 80 s).
+// two tries (it grows to five of them). A live channel whose list comes while a segment does not looks for
+// a later one after half the time, before the channel itself would end (emptyPolls, about 80 s).
 struct RetryTimes {
     std::chrono::milliseconds limit{120000};
     std::chrono::milliseconds pause{1000};
@@ -400,6 +400,7 @@ void NanoHls::fetchThread() {
         if (lastSeq < 0) lastSeq = pl.mediaSeq + (int64_t)mediafetch::firstSegment(pl) - 1;
 
         bool fetchedAny = false;
+        bool lookingOn = false;   // behind lost segments of a live list, for one that comes
         double upTo = 0.0;   // the list's seconds up to this segment's end: about as long as a server keeps it
         for (size_t i = 0; i < pl.segments.size(); i++) {
             const mediafetch::Segment& seg = pl.segments[i];
@@ -412,10 +413,11 @@ void NanoHls::fetchThread() {
                                      : listAt + std::chrono::seconds((int64_t)std::min(std::max(upTo, 0.0), 1e6)));
             if (mStop.load()) break;
             Fetched got = fetchOne(seg);
-            if (got == Fetched::kLost) {
+            if (got == Fetched::kLost && !lookingOn) {
                 if (seq != lostSeq) { lostSeq = seq; lostAt = Clock::now(); }
                 // A film's segments stay on the server: the same one again until it comes. When the network
-                // stays away the film ends here; it does not go on somewhere later in the story.
+                // stays away the film ends here; it does not go on somewhere later in the story. Known limit: it
+                // ends too when only this segment never comes.
                 for (int tries = 1; pl.endList && got == Fetched::kLost &&
                                     Clock::now() - lostAt < retryTimes().limit; tries++) {
                     pauseBeforeTry(tries);
@@ -427,9 +429,14 @@ void NanoHls::fetchThread() {
                     if (pl.endList && !mStop.load()) HLOGW("NanoHls: the network stays away, the film ends here");
                     break;
                 }
+                // For a minute the list came and this segment did not. Its neighbours may be as dead (an ad's
+                // pieces on a blocked server), so they get no minute each.
+                lookingOn = got == Fetched::kLost;
             }
-            if (got == Fetched::kCame) fetchedAny = true;
-            lastSeq = seq;
+            if (got == Fetched::kCame) { fetchedAny = true; lookingOn = false; }
+            // Lost ones are given up when one behind them comes. When none does, the next round begins at the
+            // first of them again, and emptyPolls ends a channel that brings nothing at all.
+            if (!lookingOn) lastSeq = seq;
             if (full()) break;
         }
 
