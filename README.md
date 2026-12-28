@@ -2138,7 +2138,8 @@ On Linux with `curl`, 7-Zip (`7zz` or `7z`), `xz`, `zstd`, `unzip`, `e2fsck` and
 image), `debugfs`, erofs-utils' `fsck.erofs` and `mkfs.erofs` (1.7 or later),
 AOSP's `unpack_bootimg`, `lz4`, `avbtool` and `secilc` on `PATH`, `MKBOOTIMG`
 naming AOSP's `mkbootimg` (or `mkbootimg.py`), `AVB_KEY` naming AOSP's
-`external/avb/test/data/testkey_rsa4096.pem`, and about 40 GB free (or, on
+`external/avb/test/data/testkey_rsa4096.pem`, the libraries of the tests
+(`scripts/ci_host_libraries.sh` installs them on Ubuntu) and about 40 GB free (or, on
 any OS, with Docker: Building with Docker, below):
 
 ```sh
@@ -2150,6 +2151,10 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 (`..._v1.0a.pac` with `SYSTEM_IMG`, and `..._v1.0_ES-DE.pac` with `ESDE_APK`).
 The last line names the package, its version, release and commit.
 
+- First all of Android's tests run (Tests, below), about 20 minutes on four
+  processors. When one fails, or a library they need is missing, the build stops
+  there: it writes no package, and `out/` keeps what an earlier build left. They do
+  not run again while no file changes. `SKIP_TESTS=1` builds without them.
 - `THIMSY_RELEASE` names the build within its version, for example
   `THIMSY_RELEASE="test 40"` (with Docker, `-e THIMSY_RELEASE="test 40"`). It
   is stored as `ro.thimsy.release`, and with `SYSTEM_IMG` (1.4.4) Nano shows
@@ -2437,6 +2442,9 @@ apps. `scripts/build_144.sh` makes a 1.4.4 build in one command:
 THIMSY_RELEASE="test 41" scripts/build_144.sh
 ```
 
+It runs all of Android's tests first, before the compile that takes hours, and
+stops when one fails.
+
 1. `scripts/aosp/system.sh` fetches GammaOS's source at the 1.4.4 base
    commit (`0bc531e2d`, BACKPORTS.md) if it isn't there yet, resets it there,
    applies the patch and builds `lineage_arm64_bgN` the way GammaOS builds a
@@ -2458,7 +2466,8 @@ THIMSY_RELEASE="test 41" scripts/build_144.sh
    pass through
    (`ESDE_APK` is for the 1.2 base only).
 
-`--system-only` stops after step 2 and `--pac-only` starts at step 3. The
+`--system-only` stops after step 2, and runs no test: it makes no package.
+`--pac-only` starts at step 3, which then runs them. The
 first compile downloads about 20 GB, checks out about 120 GB, writes about
 150 GB more and takes hours; later ones rebuild only what the patch changed.
 `THIMSY_AOSP_JOBS` lowers the compile's parallel jobs (one per physical core
@@ -2768,7 +2777,7 @@ version from git, and the tarball has no `.git`. It carries
 ### Tests
 
 ```sh
-tests/run.sh          # quick: build.sh runs these first (SKIP_TESTS=1 skips them)
+tests/run.sh          # quick
 tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache,
                       # the heavy padmerge56 builds and parses, the per-event benchmark)
 tests/run.sh all      # run this once before publishing a build that changes player slots
@@ -2779,13 +2788,27 @@ tests/run.sh image-linux     # every test the Linux image needs, none that is on
 tests/run.sh image-both      # every test, each once: a release of both
 ```
 
-The last three are the whole of an image's tests, minutes to an hour: on Linux or in WSL, with the
-libraries of `scripts/ci_host_libraries.sh`. `THIMSY_TEST_JOBS=4 THIMSY_CXX_JOBS=4` runs four at a time where no
+The last three are the whole of an image's tests: on Linux or in WSL, with the libraries of
+`scripts/ci_host_libraries.sh`, or in the build's container (Building with Docker), which has them all. A library
+that is missing fails them, and so does a test skipped for a reason that is not in `tests/skips.txt`: none passes
+for one that ran. `THIMSY_TEST_JOBS=4 THIMSY_CXX_JOBS=4` runs four at a time where no
 Android build shares the machine. They run everything even when a part fails, and name what failed last. A test
 is both images' unless `tests/images.txt` gives it to one: name a new test there only when the code it tests is
 in one image alone. GitHub runs `image-both` on each pull request into `linux-next` and each push to it, in
 jobs side by side; Actions, Host tests, Run workflow runs one image's (`gh workflow run host-tests.yml --ref
-<branch> -f image=android`). `scripts/build.sh` still runs quick alone first, and `linux/build.sh` none.
+<branch> -f image=android`).
+
+Every build starts with its image's (`tests/before_build.sh`), and one that fails stops it before it makes or
+replaces anything: `scripts/build.sh` and `scripts/build_144.sh` with Android's, `linux/build.sh` with the Linux
+image's, and `scripts/build_both.sh` once with both's:
+
+```sh
+scripts/build_both.sh thimsy_v8_2 thimsy_rk3566_hw   # the Linux targets, then Android (build_144.sh); on Linux or in WSL
+```
+
+On four processors Android's take about 20 minutes, and the Linux image's or both's 45 to 65 (measured on GitHub).
+`out/.tests-passed` says on which files they passed, so a second build of the same files runs none again.
+Only `SKIP_TESTS=1` (Android's builds) leaves them out.
 
 The tests use only Python's standard library (`python3 -I -m unittest discover
 -s tests -t .` runs the quick ones). `tests/unit` covers the scripts in
