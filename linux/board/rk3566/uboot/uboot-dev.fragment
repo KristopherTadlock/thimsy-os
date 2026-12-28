@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# board/rk3566/uboot/uboot-dev.fragment: the RK3566 test card's U-Boot options
+# (thimsy_rk3566_hw_dev, configs/fragments/hw-rk3566-dev.fragment), merged after
+# uboot.fragment: the last value counts.
+#
+# A test card without one of the faster start's steps (docs/linux/DECISIONS.md,
+# CU-BOOT-1500): take the "#: " off its line here, commit, and build and write a new
+# card. The U-Boot of a card that is already written changes only when the card is
+# written again (card.conf, CARD_UPDATE_LOADER).
+#: # CONFIG_RGXX3_BUZZ_IN_BACKGROUND is not set

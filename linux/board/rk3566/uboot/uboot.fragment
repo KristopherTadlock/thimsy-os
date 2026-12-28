@@ -62,3 +62,8 @@ CONFIG_SYS_BOOTM_LEN=0x4000000
 # rgxx3 defconfig sets this, and the PMIC then switches the device off at once
 # on a charger's power-on, so no charge screen could show.
 # CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is not set
+
+# The start buzz does not wait (docs/linux/DECISIONS.md, CU-BOOT-1500; patch 0901):
+# U-Boot reads the card while the motor runs, and stops it after 200 ms, or earlier
+# when bootm starts, Linux takes over or U-Boot gives up. Off: it waits, as mainline.
+CONFIG_RGXX3_BUZZ_IN_BACKGROUND=y
