@@ -215,6 +215,7 @@ struct PadSlot {
     bool hidden = false;  // padd unlinked it (or an earlier padd had)
     int player = 0;       // the player it feeds, 0 while it waits for a number
     std::string sysPath;  // its node's real sysfs path, from which its LEDs are found
+    std::string ring;     // an Xbox 360 pad's own ring LED ("xpad0"), once it is certain which; "" none
     int lit = 0;          // the player its LEDs show (Router's lights), 0 before
     int64_t ledAgainAt = 0;  // when its LEDs are written once more (kLedAgainNs), 0 none
     bool ledFailed = false;  // a failed LED write was reported (once per pad)
@@ -415,6 +416,10 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // Writes a pad's LEDs for the player it is (nano/NanoPadLights.h through its sysfs path), and the
     // timer that writes them once more.
     void showLights(PadSlot& m);
+    // The rings of the other pads that are still there (nano/NanoPadLights.h's pickRing): the pads of one
+    // Xbox 360 wireless receiver have theirs in one directory. A pad that is gone but not closed yet has
+    // none: the driver gives its name to the next pad.
+    std::vector<std::string> ringsTaken(const PadSlot& m) const;
     // The LEDs' second write and Vibrate's end.
     void armPadTimer();
     void padTimer();
@@ -749,6 +754,9 @@ void Daemon::openPad(const NodeEntry& n, const EvdevSource::Paths& paths) {
         p.hidden = p.src->hide();
         if (!p.hidden) say("%s: can't hide: %s", p.src->path().c_str(), strerror(errno));
     }
+    // Its ring as it comes, not when it is lit: it may wait for its number while the receiver's next pad
+    // comes, and then nobody could tell the two rings apart.
+    p.ring = android::padlights::findLeds(p.sysPath, nullptr, "", ringsTaken(p)).ring;
     NodeInfo info = p.src->info();
     info.usbInterface = usbInterfaceOf(opt_.sysDir, n.event);
     router_.padArrived(static_cast<int>(i), info, p.src->caps(), nowNs());
@@ -826,14 +834,23 @@ void Daemon::lights(int id, int player) {
     armPadTimer();
 }
 
+std::vector<std::string> Daemon::ringsTaken(const PadSlot& m) const {
+    std::vector<std::string> out;
+    for (const auto& p : pads_) {
+        if (p && p.get() != &m && !p->ring.empty() && p->src->connected()) out.push_back(p->ring);
+    }
+    return out;
+}
+
 void Daemon::showLights(PadSlot& m) {
-    if (m.sysPath.empty() || m.lit <= 0) return;
+    // A pad that is gone has no ring: the one left on its receiver is another pad's.
+    if (m.sysPath.empty() || m.lit <= 0 || !m.src->connected()) return;
     int failed = 0;
     std::string where;
     const std::vector<android::padlights::LedWrite> w =
-            android::padlights::showPlayer(m.sysPath, m.lit, &failed, &where);
+            android::padlights::showPlayer(m.sysPath, m.lit, &failed, &where, &m.ring, ringsTaken(m));
     if (w.empty()) {
-        if (opt_.verbose) say("%s: no player LEDs padd knows", m.event.c_str());
+        if (opt_.verbose) say("%s: no player LEDs that are surely its own", m.event.c_str());
         return;
     }
     if (failed > 0) {
