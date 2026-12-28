@@ -1243,9 +1243,13 @@ class HostTests(util.TestCase):
         # A launch of the app waits while Nano installs it (pm freezes the package meanwhile).
         patch = util.thimsy_patch(text=True)   # the series (CU-SYNC54-18)
         launch = arrangement.shipped_text(patch, f"{NANO}/NanoSdMove.cpp")
-        self.assertIn("    if (pkg.empty()) return;\n    // owner54-7", launch)
+        start = launch.index("void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {")
+        sync = launch[start:launch.index("\n}\n", start)]
         # Through the Apps seam (CU-SYNC56-5): the firmware waits in NanoMenuAppRefresh, Linux never does.
-        self.assertIn("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n", launch)
+        # Before anything is prepared in the app's files.
+        wait = sync.index("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n")
+        for prepares in ("emuSettingsSync(card", "nanohotkeys::provisionBeforeLaunch(", "nanodsl::beforeLaunch("):
+            self.assertLess(wait, sync.index(prepares), prepares)
         apps = arrangement.shipped_text(patch, f"{NANO}/platform/firmware/Apps.cpp")
         self.assertIn("void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }", apps)
         self.assertIn("void waitWhileAppRefreshes(const std::string& package) "
