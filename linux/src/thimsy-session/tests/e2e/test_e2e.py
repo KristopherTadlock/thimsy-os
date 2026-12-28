@@ -1579,6 +1579,78 @@ class DockedDozeWake(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
 
 
+class DockedDozeKeys(SessionCase):
+    """The keys while the device dozes, as it also does for a running scrape: a volume key pressed in a
+    bag changes nothing, and Power held long enough for a menu wakes it like a tap."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def light(self) -> str:
+        return self.r.read("/sys/class/backlight/backlight/brightness").strip()
+
+    def doze(self) -> None:
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        if self.prop("sys.thimsy.dock.idle") != "1":
+            self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+            wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.light(), "0")
+
+    def test_01_the_volume_and_brightness_keys_change_nothing(self):
+        self.doze()
+        steps = self.prop("sys.thimsy.hud.volume.n")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 2\nKEY_VOLUMEUP 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.hud.volume.n"), steps)
+        # Function held since before the doze, over a game: the brightness chord.
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.set_prop("sys.thimsy.padd.fn", "1")
+            self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+            self.sync()
+            self.assertIn("key: brightness-up", self.log())
+            self.assertEqual(self.light(), "0")
+        finally:
+            self.set_prop("sys.thimsy.padd.fn", "0")
+            self.set_prop("sys.thimsy.game.pid", "")
+            game.kill()
+            game.wait()
+
+    def test_02_music_that_plays_on_keeps_its_volume_keys(self):
+        self.doze()
+        steps = self.prop("sys.thimsy.hud.volume.n")
+        self.set_prop("sys.gammaos.nano.media.state", "playing")
+        self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
+        wait_for(lambda: self.prop("sys.thimsy.hud.volume.n") != steps, what="the volume step")
+        self.set_prop("sys.gammaos.nano.media.state", "stopped")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.light(), "0")
+
+    def test_03_a_long_press_wakes_it_and_asks_for_no_menu(self):
+        self.doze()
+        menus = self.prop("sys.thimsy.key.power_long")
+        self.keys("event0", "KEY_POWER 1\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")   # the key still down
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")   # the release is no new sleep
+        self.assertEqual(self.light(), "100")
+        self.assertEqual(self.prop("sys.thimsy.key.power_long"), menus)
+        # The next hold is Nano's again.
+        self.keys("event0", "KEY_POWER 1\n")
+        wait_for(lambda: self.prop("sys.thimsy.key.power_long") != menus, what="the Power menu")
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+
+
 class DockedDozeUnplugged(SessionCase):
     """The power pulled while the device dozes docked: Doze lets the doze go and PlugWake, which hears
     the same uevent after it, holds it for 10 s and then lights the screen (OWNER_DECISIONS_43
