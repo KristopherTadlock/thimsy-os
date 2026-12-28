@@ -238,6 +238,8 @@
      "note": "Written by the framework's NanoRetroArchConfig; read by Nano."},
     {"match": "sys.gammaos.shader.custom.target_now", "disposition": "not-reached",
      "note": "SurfaceFlinger's resolved target of a custom shader preset; read by Nano's shader menu, which shows Just Games until it is set (nano-144, W34)."},
+    {"match": "sys.gammaos.shader.preset_files", "disposition": "not-reached",
+     "note": "SurfaceFlinger's word that its custom shader follows a preset whose path is in a .path file; read by Nano's shader menu, which on Linux asks its own shader runner (REFACTORING-441)."},
     {"match": "sys.gammaos.shutdown_started", "disposition": "store-only",
      "note": "State Nano writes and reads back; the shutdown itself is service.bootanim.nano_action=shutdown (or reboot), a session request. thimsy-session's long Power hold reads it as a shutdown under way (OA-17, SESSION-POWER), as nano-powerwatch does on Android."},
     {"match": "persist.*", "disposition": "store-only",

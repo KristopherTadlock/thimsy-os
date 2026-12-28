@@ -62,7 +62,8 @@ static ssize_t write(int fd, const struct input_event* ev, size_t size) {
 }
 static int socket(int, int, int) { return ++gNextFd; }
 static int connect(int, struct sockaddr*, socklen_t) { return 0; }
-static ssize_t send(int, const void* data, size_t size, int) {
+// MSG_NOSIGNAL is an enum in glibc, so libc's own send() is found too: this one has to fit better.
+static ssize_t send(int, const void* data, size_t size, decltype(MSG_NOSIGNAL)) {
     if (size == sizeof(VibrationMessage)) {
         VibrationMessage msg;
         std::memcpy(&msg, data, sizeof(msg));
