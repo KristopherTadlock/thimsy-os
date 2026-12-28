@@ -15,8 +15,8 @@
   ],
   "axis_btn": [
     {"in": "2:312:80:60:h,5:313:50:40:b,1:544:-50:40,0:545,9:313:150:200:h,3:310:x:1,4:311:50:40:q",
-     "want": [[2, 312, 80, 60, "h"], [5, 313, 50, 40, "b"], [1, 544, -50, 40, "h"], [0, 545, 50, 40, "h"], [9, 313, 100, 100, "h"]],
-     "out": "2:312:80:60:h,5:313:50:40:b,1:544:-50:40:h,0:545:50:40:h,9:313:100:100:h"}
+     "want": [[2, 312, 80, 60, "h"], [5, 313, 50, 40, "b"], [1, 544, -50, 40, "b"], [0, 545, 50, 40, "b"], [9, 313, 100, 100, "h"]],
+     "out": "2:312:80:60:h,5:313:50:40:b,1:544:-50:40:b,0:545:50:40:b,9:313:100:100:h"}
   ],
   "btn_axis": [
     {"in": "312:10,313:9:16384:1,314:2:-40000,315:5:100:2,abc:1",
@@ -159,12 +159,34 @@
        {"t": 20, "keys": [], "axes": [[5, 19660]], "want_keys": [], "want_axes": []}
      ]},
     {"name": "Axis to Button keeping the axis, and towards the minimum",
-     "settings": {"persist.gammaos.gamepad.axis_btn": "2:312:50:40:b,1:544:-50:40"},
+     "settings": {"persist.gammaos.gamepad.axis_btn": "2:312:50:40:b,1:544:-50:40:h"},
      "caps": {"keys": [312, 544], "axes": [0, 1, 2]},
      "steps": [
        {"t": 0, "keys": [], "axes": [[2, 20000]], "want_keys": [312], "want_axes": [[2, 20000]]},
        {"t": 10, "keys": [], "axes": [[1, -16384]], "want_keys": [544], "want_axes": []},
        {"t": 20, "keys": [], "axes": [[1, -13107]], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis to Button on a stick: the travel from rest, a rule for each direction (gammapad's InputTransformer_test has the same values)",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "0:304:50:40:h,0:305:-80:-60:h"},
+     "caps": {"keys": [304, 305], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 0]], "want_keys": [], "want_axes": []},
+       {"t": 10, "keys": [], "axes": [[0, 16000]], "want_keys": [], "want_axes": []},
+       {"t": 20, "keys": [], "axes": [[0, 16384]], "want_keys": [304], "want_axes": []},
+       {"t": 30, "keys": [], "axes": [[0, 13200]], "want_keys": [304], "want_axes": []},
+       {"t": 40, "keys": [], "axes": [[0, 13106]], "want_keys": [], "want_axes": []},
+       {"t": 50, "keys": [], "axes": [[0, -26000]], "want_keys": [], "want_axes": []},
+       {"t": 60, "keys": [], "axes": [[0, -26215]], "want_keys": [305], "want_axes": []},
+       {"t": 70, "keys": [], "axes": [[0, -19700]], "want_keys": [305], "want_axes": []},
+       {"t": 80, "keys": [], "axes": [[0, 32767]], "want_keys": [304], "want_axes": []}
+     ]},
+    {"name": "Axis to Button on the d-pad: pushed is full travel, and a rule without a mode keeps it",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "16:304:80:60"},
+     "caps": {"keys": [304], "axes": [16, 17]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[16, 32767]], "want_keys": [304], "want_axes": [[16, 32767]]},
+       {"t": 10, "keys": [], "axes": [[16, 0]], "want_keys": [], "want_axes": []},
+       {"t": 20, "keys": [], "axes": [[16, -32768]], "want_keys": [], "want_axes": [[16, -32768]]}
      ]},
     {"name": "Axis to Button names the trigger by its other name",
      "settings": {"persist.gammaos.gamepad.axis_btn": "9:304:80:60:h"},

@@ -23,7 +23,8 @@
  *   combo_map               "B1+B2=EMIT,..."             both held: EMIT instead of the two
  *   axis_btn                "AXIS:BTN:ON:OFF[:h|b],..."  the button down at ON percent of the axis's
  *                                                        travel, up below OFF; h hides the axis from
- *                                                        games, b keeps it ("2:312:80:60:h")
+ *                                                        games, b (the default) keeps it
+ *                                                        ("9:311:80:60:h")
  *   btn_axis                "BTN:AXIS[:VALUE[:KEEP]],..." the button held sets the axis to VALUE
  *                                                        (32767 by default, full travel); KEEP 1 also
  *                                                        keeps the button ("312:10,313:9")
@@ -203,10 +204,10 @@ struct AxisButton {
     int button = 0;
     // Percent of the axis's travel from rest: the button goes down at on and up below off. A negative
     // on measures the travel towards the axis's minimum (a stick pushed left or up); off is then read
-    // as a distance the same way. Guess: gammapad's README shows only positive values (triggers).
+    // as a distance the same way. gammapad's processAxisButton does the same.
     int on = 50;
     int off = 40;
-    bool keepAxis = false;  // b: games still get the axis; h (the default): it rests for games
+    bool keepAxis = true;  // b (the default): games still get the axis; h: it rests for games
     bool operator==(const AxisButton& o) const {
         return axis == o.axis && button == o.button && on == o.on && off == o.off && keepAxis == o.keepAxis;
     }
@@ -214,7 +215,7 @@ struct AxisButton {
 
 // "axis:btn:on:off[:h|b]". The thresholds default to 50 and 40 when left out (guess: Nano's editor
 // always writes them); on is clamped to -100..100 and off to 0..|on| in on's direction. The mode
-// defaults to h, the README example's (guess for a value written without it).
+// defaults to b, as gammapad reads a value written without it (its README, Axis-to-Button Triggers).
 inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
     std::vector<AxisButton> out;
     for (const std::string& e : splitList(s)) {
@@ -234,8 +235,8 @@ inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
         if (offMag > mag) offMag = mag;
         r.off = static_cast<int>(offMag);
         if (f.size() == 5) {
-            if (f[4] == "b") r.keepAxis = true;
-            else if (f[4] != "h") continue;
+            if (f[4] == "h") r.keepAxis = false;
+            else if (f[4] != "b") continue;
         }
         out.push_back(r);
     }

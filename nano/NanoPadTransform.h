@@ -31,7 +31,7 @@
  *   5. Button to Trigger Axis (btn_axis): the button held sets the axis to the rule's value, and is
  *      kept from games unless the rule keeps it.
  *   6. Axis to Button (axis_btn): the axis past on percent presses the button until it falls below
- *      off percent; h (the default) rests the axis for games, b keeps it. One rule with h rests it
+ *      off percent; h rests the axis for games, b (the default) keeps it. One rule with h rests it
  *      for every rule.
  *   7. Button Combo Map (combo_map): two buttons pressed within padremap::kComboWindowMs of each
  *      other give the combo's button instead of the two, while both are held. The first button
