@@ -41955,10 +41955,10 @@ index 00000000000..89a349b1eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..12a2cecf6ed
+index 00000000000..fdcd9504818
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1668 @@
+@@ -0,0 +1,1672 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42161,9 +42161,13 @@ index 00000000000..12a2cecf6ed
 +}
 +
 +// The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
-+// model for a slot device, whichever member pressed, because that is how modelCode names the buttons.
++// model for a slot device, whichever member pressed, because that is how modelCode names the buttons (bottom
++// 305, right 304). thimsy-padd's device (Linux) sends codes of its own, bottom 304 and right 305, after Button
++// Remap.
 +int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-+    return bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
++    const bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
++    if (bmap::paddPlayerOf(dev) == 0) return bmap::buttonMapEvdev(setting, m);
++    return nanoabxy::swappedAB(bmap::paddButtonEvdev(setting, m, gp));
 +}
 +
 +const char* trUi(const char* s) { return trDyn(s); }
