@@ -2063,11 +2063,12 @@ class UsbDockWiring(util.TestCase):
         # Since build 44 (item docknotice2) the notice on screen goes once it is no longer true, the
         # dock gone among those reasons.
         self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
-        # The periodic ROM rescan and the library scans that wait for storage.
+        # The periodic ROM rescan and the library scans that wait for storage; those wait for the
+        # File Explorer's own copy too, whose files have their names from the first byte.
         self.assertIn("(now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {\n"
                       "                        forceRescanAllSystems();\n", menu)
         for kind in ("music", "photo", "video"):
-            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow() && !mFeOp)\n", menu)
         # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)

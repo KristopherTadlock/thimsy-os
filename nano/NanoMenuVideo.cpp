@@ -423,7 +423,7 @@ bool NanoMenu::videoStorageReady() const {
 void NanoMenu::videoScanAsync() {
     if (mVideoScanRunning) { mVideoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!videoStorageReady()) { mVideoScanPending = true; return; }
-    mVideoScanPending = false;
+    mVideoScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mVideoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),

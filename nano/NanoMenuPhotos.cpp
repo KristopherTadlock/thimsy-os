@@ -671,7 +671,7 @@ static std::string photoDateFromMtime(int64_t mtimeNs) {
 void NanoMenu::photoScanAsync() {
     if (mPhotoScanRunning) { mPhotoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!photoStorageReady()) { mPhotoScanPending = true; return; }
-    mPhotoScanPending = false;
+    mPhotoScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mPhotoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(0, mPhotoFolders),

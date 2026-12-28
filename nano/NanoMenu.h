@@ -4937,6 +4937,7 @@ private:
     void mediaDeleteConfirm(const std::string& title, const std::string& body);  // Cancel/Delete confirm (dialog themeKey 43)
     void mediaCopyToClipboard(const std::string& name);  // stash to the FE clipboard, open the File Explorer, tell the user
     void feTick();                              // per-frame: reap a finished worker, refresh, result dialog
+    void feScansAgain();                        // an op begins: the media scans it overlaps are made once more
     void feShowInfo(const std::string& path, bool isDir);   // open the Information page for a file/folder
     void feInfoDialog(const std::string& title, const std::string& body);  // generic XMB info dialog (kind 0)
 

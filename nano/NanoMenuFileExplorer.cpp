@@ -555,6 +555,14 @@ void NanoMenu::feInfoTick() {
     mDisplayDirty = true;
 }
 
+// A media scan under way, or one whose result waits, saw the files as they were before this operation: once
+// more after it (the pending scans wait for its end).
+void NanoMenu::feScansAgain() {
+    if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
+    if (mPhotoScanRunning || mPhotoScanReady) mPhotoScanPending = true;
+    if (mVideoScanRunning || mVideoScanReady) mVideoScanPending = true;
+}
+
 // Copy / Move: dst is the folder to paste into. Rename: the new path.
 void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& dst) {
     if (mFeOp) return;   // one op at a time
@@ -565,6 +573,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
     op->onShare = sdOnShare(src, shares) || sdOnShare(dst, shares);
     op->startedMs = uptimeMillis();   // feTick opens the progress dialog, if it takes long enough
     mFeOp = op;
+    feScansAgain();
     std::string s = src, dt = dst;
     // Worker captures only the shared result block + value strings (no `this`).
     std::thread([op, s, dt, kind]() {
@@ -634,6 +643,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
     op->src = src; op->dst = dest;
     op->prog.notify = []() { FrameFlag::wakeThrottled(); };   // feTick redraws the progress, ~4 a second
     mFeOp = op;
+    feScansAgain();
     std::thread([op, kind, src, inner, dest, newFolder]() {
         if (kind == FE_OP_COMPRESS) {
             const nanoarc::CompressResult r = nanoarc::compressToZip(src, op->prog);

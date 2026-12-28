@@ -507,7 +507,7 @@ void NanoMenu::musicScanAsync() {
         ALOGI("NanoMenu: music scan deferred (storage not ready yet)");
         return;
     }
-    mMusicScanPending = false;
+    mMusicScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mMusicScanRunning = true;
     MusicM3uEdits unsaved;
     for (const auto& p : mMusicPlaylists) if (!p.unsaved.empty()) unsaved[p.m3uPath] = p.unsaved;
