@@ -2710,6 +2710,10 @@ bool NanoMenu::threadLoop() {
                 // A playlist's file written after the menu was closed: recorded now, as this process ends
                 // without a last save (SIGTERM), and the next Nano would make the change a second time.
                 if (!musicWriterIdle()) musicWriterTick();
+                // Minimised music plays on over the app: the headphone's or car's buttons too. Here, before
+                // the Control Center's branches, which end the pass. Not with a video open: its buttons
+                // work on the player on the screen.
+                if (mpLoaded() && !mVidActive) mediaKeysTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -3373,6 +3377,9 @@ bool NanoMenu::threadLoop() {
                 // full-screen on the home, but never let a codec/worker/surface linger behind
                 // a foreground app). Idempotent.
                 videoHardFree();
+                // Music goes on behind the app: the remote's buttons too. A raised overlay reads them
+                // itself, for its own player.
+                if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
@@ -3632,29 +3639,13 @@ bool NanoMenu::threadLoop() {
             // Keep background music alive across screen-off, including a real
             // suspend on battery: the framework drives standby for the overlay, but
             // nothing holds the SoC up for the in-process decode/AAudio threads, so
-            // on battery they freeze when the device suspends. While audio is active
-            // hold the nano_music kernel wakelock (overlay has CAP_BLOCK_SUSPEND) and
-            // run the audio-only auto-advance so the album keeps flowing; release the
-            // lock the moment the screen returns or the queue ends, or the device
-            // would never sleep. "active" excludes the queue-end paused state but
-            // includes the brief async track-change gap (mMpAdvancing, not paused).
-            bool audioActive = mMusicPlayer.isPlaying() ||
-                               (mMpAdvancing && !mMusicPlayer.isPaused());
-            static bool sOvlAudioWake = false;
-            if (screenOff && audioActive) {
-                if (!sOvlAudioWake) {
-                    int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
-                    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                    sOvlAudioWake = true;
-                }
+            // on battery they freeze when the device suspends. musicKeepsAwake holds the
+            // device up meanwhile (NanoMenuMedia.cpp), and the audio-only auto-advance
+            // keeps the album flowing.
+            if (musicKeepsAwake(screenOff)) {
                 mpAutoAdvance();
-                usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
+                usleep(250000);   // the remote's buttons (pollInput above), and the next track
                 continue;
-            }
-            if (sOvlAudioWake) {   // screen back on, or audio stopped / queue ended -> release
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                sOvlAudioWake = false;
             }
             if (screenOff) {
                 esdeBgVideoStop();   // no theme or game video (or its sound) behind a dark panel
@@ -3671,9 +3662,9 @@ bool NanoMenu::threadLoop() {
         // rendering the carousel at full rate AND looping the DSi menu_ambiance BGM behind
         // a dark screen (user report: NDS music keeps playing while the screen is off),
         // pegging a core (~25% during sleep = battery drain). Mirror the overlay: stop the
-        // ambiance, drop to powersave, hold the music wakelock only while a track is
-        // actually playing, run the audio-only auto-advance, and idle-poll instead of
-        // rendering. pollInput() already ran above this point, so input stays live while
+        // ambiance, drop to powersave, hold the music wakelock while a track plays and for a
+        // while after a remote's button (musicKeepsAwake), run the audio-only auto-advance,
+        // and idle-poll instead of rendering. pollInput() already ran above this point, so input stays live while
         // parked; the framework owns wake and flips sys.screen.state back on. Only a
         // DRM-direct home that GRABS input drives its own sleep via enterDrmSleep (which
         // blocks the render thread itself), so this is gated off there.
@@ -3695,23 +3686,10 @@ bool NanoMenu::threadLoop() {
             // so suspend-to-RAM is not blocked; restored when the panel returns.
             static bool sSfBtLpm = false;
             nanoBtLpmSuspendGate(screenOff, sSfBtLpm);
-            bool audioActive = mMusicPlayer.isPlaying() ||
-                               (mMpAdvancing && !mMusicPlayer.isPaused());
-            static bool sSfAudioWake = false;
-            if (screenOff && audioActive) {
-                if (!sSfAudioWake) {
-                    int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
-                    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                    sSfAudioWake = true;
-                }
+            if (musicKeepsAwake(screenOff)) {
                 mpAutoAdvance();
-                usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
+                usleep(250000);   // the remote's buttons (pollInput above), and the next track
                 continue;
-            }
-            if (sSfAudioWake) {    // screen back on, or audio stopped / queue ended -> release
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                sSfAudioWake = false;
             }
             if (screenOff) {
                 // The screen stays on during a system update: wake it again (see otaScreenOffTick).

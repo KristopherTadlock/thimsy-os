@@ -254,7 +254,9 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 - BlueZ's AVRCP target calls the player's `Play`, `Pause`, `Stop`, `Next` and `Previous` for the
   remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
   Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
-  nothing loaded (`kind` `none`), nothing is sent.
+  nothing loaded (`kind` `none`), nothing is sent. The buttons work with music minimised behind a game
+  and in Nano's own sleep loop while a song or a station plays there (`NanoMenu::mediaKeysTick`); after
+  a Pause in it, Play works for two minutes. A button nobody took in the sleep is dropped at the wake.
 - Nano's `sys.gammaos.nano.media.*` keys and `/data/system/nano_media_meta.json` become the
   player's `PlaybackStatus`, `Metadata` (title, artist, album, length) and `Position`, sent to BlueZ
   as `PropertiesChanged`: the status and track on every change, the position with them and on a
@@ -269,7 +271,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   Nano tells neither while it opens a song: until then its player has the last song's tags and length.
   A radio station is told at once, with no length.
 - The title is what Now Playing shows: a song without tags has its file's name, a radio station its
-  own (`nano/NanoMediaKeys.h`, Android too).
+  own (`nano/NanoMediaKeys.h`, Android too). Where a song's file cannot be written (a full data
+  partition), Nano removes the last song's and tries once more; without a file the remote shows no title.
 - The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game
   launch. The file of the first track after "nothing loaded" (`kind` `none`) is read whatever its
   number: at once when the number has moved, after the same 1 s when it has not.

@@ -67,7 +67,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
-#include "NanoMediaKeys.h"   // takeCommand: a Bluetooth remote's buttons
+#include "NanoMediaKeys.h"   // SleepHold: a Bluetooth remote's pause with the screen off
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
@@ -1385,8 +1385,9 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     // If music is actively playing, keep it playing with the screen off: blank the
     // panel but do NOT drive a full system suspend (which would freeze the decoder
     // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The
-    // user pressed power expecting the track to keep going, like any music player.
-    bool keepAudio = !mMpQueue.empty() && mMusicPlayer.isPlaying();
+    // user pressed power expecting the track to keep going, like any music player. A
+    // station too: on Android its open stream keeps the device up anyway.
+    bool keepAudio = mpLoaded() && mMusicPlayer.isPlaying();
     // Set when we have disabled BT LPM for this suspend so we can restore it on wake.
     bool btLpmDisabled = false;
     const bool btLpmFix = property_get_bool("persist.gammaos.nano.btlpmsleep", true);
@@ -1420,7 +1421,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     setBrightnessViaHal(0);
     libraryWriterFlush();   // the Resume position from above: the battery may run out in the sleep
     // Drop to the powersave governor (lowest clocks) while the screen is off - audio
-    // decode + the 1Hz poll run comfortably there. Restored on wake. Publish the
+    // decode + the poll run comfortably there. Restored on wake. Publish the
     // screen-off state so the BT stability monitor reverts to powersave (not the
     // user's perf mode) if A2DP audio stops while the screen is off. Not while a
     // computer copies files over MTP (nanoScreenOffClock).
@@ -1458,7 +1459,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
 
     bool asleep = true;
     int64_t sleepStart = android::uptimeMillis();
-    int mpDoneTicks = 0;   // consecutive polls with the queue finished (debounce)
+    mediakeys::SleepHold musicHold;   // since when nothing plays
     // Held the moment a wake is detected and released only after the panel is
     // relit, so the SoC cannot re-suspend in the gap between the power-button
     // wake and the framework taking over the display. Without this the device
@@ -1567,7 +1568,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         // the remaining 60s budget.
         int timeoutMs = -1;
         if (keepAudio) {
-            timeoutMs = 1000;   // wake periodically to auto-advance the track
+            timeoutMs = 250;   // the remote's buttons, and the next track
         } else if (!pmSleep) {
             int64_t left = 60000 - (android::uptimeMillis() - sleepStart);
             if (left <= 0) {
@@ -1672,30 +1673,34 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         // wake handling below relights the panel and the framework takes over.
         if (!asleep) holdWakeWakelock();
         // Keep the album playing through track changes while the screen is off
-        // (audio-only, no GL touched), as musicTick does.
-        if (keepAudio) mpAutoAdvance();
+        // (audio-only, no GL touched), as musicTick does. The remote's buttons work on; they
+        // neither wake the screen nor count as input.
+        if (keepAudio) {
+            if (mediaKeysTick()) musicHold.button(android::uptimeMillis());
+            mpAutoAdvance();
+        }
         // No more audio to play: at the end of the queue (repeat off) mpStep issues a
-        // Pause, so the player settles into isPaused() (it is never paused during a
-        // track-to-track advance, which calls mpPlayCurrent). When that holds for a
-        // couple of polls, release the music wakelock and hand off to a real low-power
+        // Pause, so the player no longer plays (during a track-to-track advance, which calls
+        // mpPlayCurrent, it does not for a moment only). When that holds for a couple of
+        // seconds, or for a while after the remote's last button (its Pause or Stop: Play must
+        // still find the device up), release the music wakelock and hand off to a real low-power
         // system sleep, like normal Android when a playlist finishes.
-        if (keepAudio && mMusicPlayer.isPaused() && !mMpQueue.empty()) {
-            if (++mpDoneTicks >= 2) {
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
-                keepAudio = false;
-                pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
-                if (pmSleep) {
-                    if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
-                    releaseBtLpm();
-                }
-                sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
+        if (keepAudio && musicHold.over(android::uptimeMillis(), mMusicPlayer.isPlaying())) {
+            int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
+            if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
+            ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
+            keepAudio = false;
+            pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
+            if (pmSleep) {
+                if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
+                releaseBtLpm();
             }
-        } else {
-            mpDoneTicks = 0;
+            sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
         }
     }
+    // With no music kept, nothing read the remote's buttons: one pressed in the sleep is not
+    // carried out now.
+    if (!keepAudio) mediaKeysTick(/*run=*/false);
     // Drop the EPOLLWAKEUP source now that we own the wake (holdWakeWakelock took
     // an explicit nano_wake wakelock above to bridge the relight below).
     if (wakeEpoll >= 0) { close(wakeEpoll); wakeEpoll = -1; }
@@ -3798,31 +3803,8 @@ void NanoMenu::pollInput() {
         sNavSerial = __system_property_serial(sNavPi);
         }
     }
-    // Bluetooth AVRCP media-control hook. NanoMediaBridge (system_server) owns an
-    // AVRCP-eligible MediaSession and writes a one-shot transport command here on a
-    // headphone/car button press; we dispatch it to the active player and self-clear,
-    // mirroring the nav hook (one cheap serial compare per frame when idle).
-    {
-        static const prop_info* sMedPi = nullptr;
-        static uint32_t sMedSerial = 0;
-        if (!sMedPi) sMedPi = __system_property_find("sys.gammaos.nano.media");
-        if (sMedPi) {
-            const std::string cmd = mediakeys::takeCommand(sMedSerial,
-                [] { return __system_property_serial(sMedPi); },
-                [] {
-                    char mbuf[PROPERTY_VALUE_MAX];
-                    property_get("sys.gammaos.nano.media", mbuf, "");
-                    return std::string(mbuf);
-                },
-                [] { property_set("sys.gammaos.nano.media", ""); });
-            if (!cmd.empty()) {
-                mLastInputMs = android::uptimeMillis();   // AVRCP press counts as activity
-                nanoMediaDispatch(cmd.c_str());
-            }
-        }
-    }
-    // Publish now-playing state + metadata for the bridge (change-gated, zero writes when idle).
-    nanoPublishMediaState();
+    // A Bluetooth headphone's or car's button, and what it is told of the player (NanoMenuMedia.cpp).
+    if (mediaKeysTick()) mLastInputMs = mMediaKeyMs = android::uptimeMillis();   // AVRCP press counts as activity
 
     // Live controller Test / Calibration screens: keep redrawing so the analog
     // sticks/triggers animate, and exit on a ~1s Select hold (checked each frame

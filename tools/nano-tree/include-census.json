@@ -1125,7 +1125,9 @@
     "nano:NanoMenu.h",
     "nano:NanoVideo.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/sys/system_properties.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuMinima.cpp": {
@@ -1179,6 +1181,7 @@
     "nano:NanoJson.h",
     "nano:NanoListMove.h",
     "nano:NanoM3uFile.h",
+    "nano:NanoMediaKeys.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuMusicCanyon.h",

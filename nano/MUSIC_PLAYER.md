@@ -106,8 +106,9 @@ normal phone music player:
   service injects KEYCODE_SLEEP -> PowerManager.goToSleep). The held wakelock blocks
   suspend-to-RAM, so the framework dozes (display off, low power the proper way - the
   lights HAL stops re-asserting the backlight) while the SoC stays up and the decode /
-  AAudio threads keep running. It polls every 1s and auto-advances the queue (audio-only,
-  no GL). On wake it injects KEYCODE_WAKEUP, recommits the panels, then releases the
+  AAudio threads keep running. It polls every 250 ms, takes a Bluetooth remote's button
+  (`mediaKeysTick`; it neither wakes the screen nor counts as input) and auto-advances the
+  queue (audio-only, no GL). On wake it injects KEYCODE_WAKEUP, recommits the panels, then releases the
   wakelock LAST (so the SoC cannot suspend in the gap before the wake lands).
 - Holding the wakelock needs CAP_BLOCK_SUSPEND, granted in `gammaos-nano.rc` (both the
   home and overlay services). Without it the write returns EPERM and, with USB
@@ -119,11 +120,19 @@ normal phone music player:
 - CPU clocks: on screen-off nano switches to the powersave governor
   (`/vendor/bin/setclock_powersave.sh`, ~408MHz) and re-applies the user's persisted
   performance mode on wake (`nanoApplyPerfClock`/`nanoRestorePerfClock`, NanoMenu.cpp;
-  mode validated to stock/max/powersave). Audio decode + the 1Hz poll run fine at
+  mode validated to stock/max/powersave). Audio decode + the poll run fine at
   408MHz, so playback continues in a genuinely low-power state with no processes killed.
-- When the queue ends (repeat off -> `mpStep` Pauses -> `isPaused()`), nano releases the
-  wakelock and lets the device take a real sleep, so it is not left awake screen-off
-  with nothing playing.
+- When the queue ends (repeat off -> `mpStep` Pauses), nano releases the wakelock after 2 s
+  and lets the device take a real sleep, so it is not left awake screen-off with nothing
+  playing. After a remote's button it waits until 2 minutes have passed since the last one, so
+  that Play still works after a Pause or Stop (`NanoMediaKeys.h` `SleepHold`). A button pressed
+  after that is dropped at the wake, not carried out.
+- Where the framework puts the screen off (the raised overlay, Android's home once an app has run; a
+  home that is not DRM-direct or does not grab input), `musicKeepsAwake` (NanoMenuMedia.cpp) holds the
+  same wakelock by the same rule, and the loop reads the buttons every 250 ms. Not behind a running app:
+  music minimised there holds no wakelock of Nano's, so after a Pause with the screen off the device may
+  sleep at once.
+- An Internet Radio station is kept on as a song is.
 
 ## Watchdog liveness (do not let sleep/park abort the process)
 The render watchdog (`startRenderWatchdog`, NanoMenuRender.cpp) aborts the process if
@@ -335,12 +344,13 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   playback continues. Auto-advance + the resume-item trigger were moved ahead of the
   !mMpActive early-out in musicTick so they run while minimized (note: while the overlay
   is fully dismissed the render thread parks, so the current track finishes and
-  auto-advance resumes on the next overlay open). closeMusicPlayer (full release + clear
+  auto-advance resumes on the next overlay open; a Bluetooth remote's buttons work there,
+  mediaKeysTick). closeMusicPlayer (full release + clear
   queue) is now only for an explicit teardown.
 - Screen-off keeps the music playing (power button): pressing power during playback blanks
   the panel but does NOT drive the full system suspend (which would freeze the decoder /
-  AAudio threads). enterDrmSleep takes a keepAudio path (mMpQueue non-empty && isPlaying)
-  that holds /sys/power/wake_lock, polls at 1s, and runs the auto-advance, so the album
+  AAudio threads). enterDrmSleep takes a keepAudio path (mpLoaded && isPlaying: a song or a station)
+  that holds /sys/power/wake_lock, polls at 250 ms, and runs the auto-advance, so the album
   keeps playing with the screen off and relights on the next press. The render watchdog is
   suppressed (mInDrmSleep) while the render thread is parked in the sleep loop, so it does
   not abort the oneshot home process mid-sleep - that abort previously killed the panel and

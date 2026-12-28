@@ -6389,13 +6389,18 @@ private:
     int  mMpBadRow = 0;                // tracks in a row that did not play
     float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
     bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-                                       // Latch: set in mpPlayCurrent, cleared in musicTick once the
-                                       // player starts or fails (mpOpenDone).
+                                       // Latch: set in mpPlayCurrent, cleared in musicTick and
+                                       // mediaKeysTick once the player starts or fails (mpOpenDone),
+                                       // and by a station's Pause or Stop.
     // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
     void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
 
     // Bluetooth AVRCP media control (NanoMediaBridge in system_server owns an
     // AVRCP-eligible MediaSession and bridges to these via system properties).
+    bool mediaKeysTick(bool run = true);       // the remote's button and the player's state; true: a button came
+    int64_t mMediaKeyMs = 0;                   // uptimeMillis() of the remote's last button pollInput took
+    bool musicKeepsAwake(bool screenOff);      // screen off by the framework: the music holds the device up
+    bool mpLoaded() const { return mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty(); }   // music or radio
     void nanoMediaDispatch(const char* cmd);   // one-shot transport command -> active player
     void nanoPublishMediaState();              // publish now-playing state + metadata for the bridge
     void writeMediaMetaJson(const std::string& title, const std::string& artist,
