@@ -93,6 +93,8 @@ pub struct EngineError {
     pub code: Code,
     pub message: String,
     pub hint: Option<String>,
+    /// A second hint, shown on a line of its own under the first.
+    pub more: Option<String>,
     /// A placeholder in the hint (`{partition}`), and what goes there once
     /// the hint is translated.
     pub fill: Option<(&'static str, String)>,
@@ -106,12 +108,18 @@ impl EngineError {
             code,
             message: message.into(),
             hint: None,
+            more: None,
             fill: None,
             newer_installer: false,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+    /// Adds a second hint, translated on its own.
+    pub fn and_hint(mut self, hint: impl Into<String>) -> Self {
+        self.more = Some(hint.into());
         self
     }
     /// Puts `value` where the hint says `placeholder`.
@@ -138,14 +146,17 @@ macro_rules! bail_code {
 }
 
 /// The hint of an `anyhow::Error` as the user reads it: translated, with
-/// its placeholder filled in.
+/// its placeholder filled in, and the second one, if any, on the next line.
 pub fn shown_hint(err: &anyhow::Error) -> Option<String> {
     let e = err.chain().find_map(|c| c.downcast_ref::<EngineError>())?;
-    let hint = crate::i18n::tr(e.hint.as_deref()?);
-    Some(match &e.fill {
-        Some((placeholder, value)) => hint.replace(placeholder, value),
-        None => hint,
-    })
+    let mut hint = crate::i18n::tr(e.hint.as_deref()?);
+    if let Some((placeholder, value)) = &e.fill {
+        hint = hint.replace(placeholder, value);
+    }
+    if let Some(more) = &e.more {
+        hint = format!("{hint}\n{}", crate::i18n::tr(more));
+    }
+    Some(hint)
 }
 
 /// Finds the code of an `anyhow::Error`, or `Internal`.
