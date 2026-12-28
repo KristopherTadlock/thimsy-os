@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..c256249bf1b 100644
+index 0f747c9a45c..a74e4a57691 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -536,7 +536,7 @@ index 0f747c9a45c..c256249bf1b 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +733,439 @@ prebuilt_etc {
+@@ -558,20 +733,441 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -827,6 +827,7 @@ index 0f747c9a45c..c256249bf1b 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoTextWrap.cpp",
 +        "NanoBidi.cpp",
 +        "NanoJson.cpp",
 +        "NanoAppFiles.cpp",
@@ -868,6 +869,7 @@ index 0f747c9a45c..c256249bf1b 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoTextWrap.cpp",
 +        "NanoI18n.cpp",   // --i18n: the panel in another language
 +        "NanoBidi.cpp",
 +        "NanoJson.cpp",
@@ -34336,10 +34338,10 @@ index 00000000000..b8c271e0088
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..4f3778daf67
+index 00000000000..520194d82bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1565 @@
+@@ -0,0 +1,1608 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34464,6 +34466,23 @@ index 00000000000..4f3778daf67
 +    }
 +    closedir(d);
 +    return total;
++}
++
++// Removes a folder and what is in it, links not followed.
++void removeTree(const std::string& path, int depth = 0) {
++    struct stat st;
++    if (depth > 16 || lstat(path.c_str(), &st) != 0) return;
++    if (!S_ISDIR(st.st_mode)) {
++        removeAt(path, 0);
++        return;
++    }
++    std::vector<std::string> names;
++    if (DIR* d = opendir(path.c_str())) {
++        while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
++        closedir(d);
++    }
++    for (const auto& n : names) removeTree(path + "/" + n, depth + 1);
++    removeAt(path, AT_REMOVEDIR);
 +}
 +
 +// Lines of the log since an epoch second that hold any of the needles: the index of the first found, or -1.
@@ -34900,13 +34919,16 @@ index 00000000000..4f3778daf67
 +            }
 +            if (m.file < 0) {
 +                // A file named and sized as one the catalogue knows by its hash, whose contents it does
-+                // not know (another dump of it, or a damaged one): said with its system, never only
++                // not know (another dump of it, or a damaged one), or an arcade BIOS zip by its name (one
++                // that is incomplete, from an old set or broken): said with its system, never only
 +                // counted among the others.
 +                int named = -1;
 +                for (size_t i = 0; i < cat.size() && named < 0; i++)
-+                    if ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size
++                    if ((cat[i].match == MATCH_ZIPSET
++                         || ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size))
 +                        && strcasecmp(baseName(cat[i].name).c_str(), name.c_str()) == 0)
 +                        named = (int)i;
++                const bool zipSet = named >= 0 && cat[named].match == MATCH_ZIPSET;   // of any size: never hashed
 +                // GameCube fonts: Dolphin reads them only from an IPL dump (or its own copies).
 +                const bool font = lname == "font_western.bin" || lname == "font_japanese.bin";
 +                if (font) {
@@ -34915,7 +34937,7 @@ index 00000000000..4f3778daf67
 +                    lines.push_back(tfmt("%s: %s was not recognised (not a known dump)", rowSystem(named).c_str(), name.c_str()));
 +                    ALOGW("bios: %s has the name and size of a known file, not its contents", f.path.c_str());
 +                }
-+                if (hashed && (font || named >= 0)) {
++                if (zipSet || (hashed && (font || named >= 0))) {
 +                    unknown++;
 +                    unknownSaid++;
 +                } else if (hashed) {
@@ -35602,11 +35624,24 @@ index 00000000000..4f3778daf67
 +        auto present = [&](bool font) {
 +            return pathExists(pref + (font ? "/sa0/data/font/pvf/ltn0.pvf" : "/vs0/vsh/shell/shell.self"));
 +        };
++        // Vita3K extracts into PUP_DEC and removes it as the last step: while it is there an install was cut
++        // off (the device went off, Vita3K was closed), whatever files it had written by then.
++        const std::string work = cpref + "/PUP_DEC";
++        // PUP_DEC does not say which package it was, and the next install of either one replaces it. So each has
++        // a mark of Nano's own, from before Vita3K is asked to install it until it is in.
++        auto markOf = [&](bool font) { return cpref + (font ? "/.nano-font-unfinished" : "/.nano-system-unfinished"); };
++        auto mark = [&](bool font) {
++            if (!pathExists(markOf(font)) && !appFileWrite(markOf(font), "1\n", env.run, R))
++                ALOGW("bios: %s could not be written", markOf(font).c_str());
++        };
++        // Left with no mark (by an install made in Vita3K itself, say): it may be either.
++        const bool eitherCut = prefOk && pathExists(work) && !pathExists(markOf(false)) && !pathExists(markOf(true));
++        auto whole = [&](bool font) { return present(font) && !eitherCut && !pathExists(markOf(font)); };
 +        std::vector<size_t> todo;
 +        std::set<bool> kinds;
 +        for (size_t mi : pups) {
 +            BiosMatch& m = matches[mi];
-+            if (present(m.font)) { m.already++; continue; }
++            if (whole(m.font)) { m.already++; continue; }
 +            // Vita3K does not notice a package cut short (its pup.cpp): it would install a broken firmware, whose
 +            // files then keep a whole one out.
 +            if (m.cutShort) {
@@ -35664,6 +35699,7 @@ index 00000000000..4f3778daf67
 +                removeAt(P(kVita3kStage), AT_REMOVEDIR);
 +            };
 +            size_t tried = 0;   // staged ones Vita3K was asked to install; the rest failed (skipped)
++            bool complete = false;   // the last one it was asked to install is done
 +            if (!staged.empty() && !cancelled()) {
 +                // Each log window starts in a second after everything before it (bounded: the
 +                // wall clock may jump).
@@ -35678,6 +35714,8 @@ index 00000000000..4f3778daf67
 +                    const size_t e = out.find_first_not_of("0123456789");
 +                    return out.substr(0, e);
 +                };
++                // The one not installed now stays unfinished when PUP_DEC is gone.
++                for (const bool font : {false, true}) if (eitherCut && present(font)) mark(font);
 +                const time_t t0 = nextSecond();
 +                run({"/system/bin/am", "start", "-W", "-n", "org.vita3k.emulator/.MainActivity"}, nullptr, 30000);
 +                std::string pid = vitaPid();
@@ -35701,25 +35739,28 @@ index 00000000000..4f3778daf67
 +                    const bool font = m.font;
 +                    progress([&](InstallProgress& p) { p.current = "Vita3K: " + std::string(cat[m.file].name); });
 +                    const time_t t1 = nextSecond();
++                    complete = false;
++                    mark(font);
 +                    run({"/system/bin/am", "start-foreground-service", "-n", "org.vita3k.emulator/.InstallForegroundService",
 +                             "--el", "operation_id", std::to_string(++opId), "--es", "operation_type", "FIRMWARE",
 +                             "--es", "path", shown(st.second)}, nullptr, 15000);
 +                    int result = -1;   // 0 done, 1 failed; a timeout stays -1 (a failure)
 +                    bool sawDec = false;   // PUP_DEC made by this install (a leftover is older than t1)
-+                    // 5 minutes; longer while the extraction still grows (checked every 5 s), up to 15
-+                    // minutes, and given up after 60 s without growth.
++                    // 5 minutes; longer while the extraction still goes on (checked every 5 s), up to 15 minutes,
++                    // and given up after 60 s without a change. Any change counts, not only growth: a try before
++                    // this one may have left more than this one has written yet.
 +                    const int64_t start = monoMs(), soft = start + 300000, hard = start + 900000;
-+                    int64_t lastGrowth = start;
++                    int64_t lastChange = start;
 +                    uint64_t measure = 0;
-+                    bool grew = false;   // since the first look (a partial vs0/sa0 may be there before)
++                    bool changed = false;   // since the first look (a partial vs0/sa0 may be there before)
 +                    for (int s = 0; s < 1200 && result < 0; s++) {
 +                        const int64_t now = monoMs();
-+                        if (now >= hard || (now >= soft && now - lastGrowth > 60000)) break;
++                        if (now >= hard || (now >= soft && now - lastChange > 60000)) break;
 +                        if (s % 5 == 0) {
 +                            const uint64_t m2 = treeMeasure(pref + "/PUP_DEC") + treeMeasure(pref + (font ? "/sa0" : "/vs0"));
-+                            if (m2 > measure) { grew = s > 0; measure = m2; lastGrowth = now; }
++                            if (m2 != measure) { changed = s > 0; measure = m2; lastChange = now; }
 +                        }
-+                        if (!sawDec && !grew && cancelled()) { aborted = true; break; }   // nothing extracted yet
++                        if (!sawDec && !changed && cancelled()) { aborted = true; break; }   // nothing extracted yet
 +                        sleep(1);
 +                        if (pid.empty()) pid = vitaPid();
 +                        const int f = logcatFind(run, t1, {"installed successfully", "installation failed"}, pid);
@@ -35731,7 +35772,9 @@ index 00000000000..4f3778daf67
 +                    }
 +                    if (aborted) break;
 +                    tried++;
-+                    if (result == 0) {
++                    complete = result == 0;
++                    if (complete) {
++                        removeAt(markOf(font), 0);
 +                        vitaInstalled = true;
 +                        m.installed++;
 +                        m.targets.push_back(pref + (font ? "/sa0" : "/vs0"));
@@ -35746,6 +35789,8 @@ index 00000000000..4f3778daf67
 +                }
 +                unstage();
 +                forceStop(kVita3kPkg);
++                // Stopped before it could, or it failed to: left there, a whole install would count as cut off.
++                if (complete) removeTree(work);
 +                // Nano's home kept the panel meanwhile (DRM) or is the overlay above the apps: nothing
 +                // to bring back.
 +            } else {
@@ -41481,10 +41526,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..1558cc4b6c4
+index 00000000000..72f71e12256
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2240 @@
+@@ -0,0 +1,2279 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42770,7 +42815,7 @@ index 00000000000..1558cc4b6c4
 +// D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 +// Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
 +// sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
-+// of its buttons as it is, and an inverted or scaled stick is still that stick.
++// of its buttons as it is (chordRows has a row for each combo), and an inverted or scaled stick is still that stick.
 +PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
 +    padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
 +    c.invertLeft = c.invertRight = false;
@@ -43066,6 +43111,37 @@ index 00000000000..1558cc4b6c4
 +    return out;
 +}
 +
++namespace {
++
++// Button Combo Map (persist.gammaos.gamepad.combo_map): two buttons held together give the game a third.
++// A row for each combo the pad in hand can press, "L3 + R3" and the button the game gets, by the names on
++// the pad. Its codes are the pad rules' (XInput's), after ABXY Swap and Button Remap. Where a pad service
++// is at work, and for player 1, as both services carry it out.
++void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>* rows) {
++    if ((!pad.viaGammapad && !pad.axisHotkeys) || slotFromDeviceName(env.dev.name) >= 2) return;
++    const std::vector<padremap::Combo> combos = padremap::parseCombos(env.prop_(padxform::kComboMapKey));
++    if (combos.empty()) return;
++    const PadModel sent = pad.viaGammapad ? pad : asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"));
++    // The button that gives code: its own one before one that Button Remap turned into it.
++    auto buttonOf = [&](int code) {
++        const std::vector<Phys> ps = sent.physFor(Input::key(genericKl(code)));
++        const Phys own = standardPhysOf(toStandard(PadCodes::XInput, code));
++        if (ps.empty()) return Phys::kCount;
++        return std::find(ps.begin(), ps.end(), own) != ps.end() ? own : ps[0];
++    };
++    for (const padremap::Combo& c : combos) {
++        const Phys a = buttonOf(c.first), b = buttonOf(c.second);
++        if (a == Phys::kCount || b == Phys::kCount) continue;
++        // The game gets the third button whether or not the pad has it (a trigger that is an axis, Home).
++        Phys gives = buttonOf(c.emit);
++        if (gives == Phys::kCount) gives = standardPhysOf(toStandard(PadCodes::XInput, c.emit));
++        if (gives == Phys::kCount) continue;
++        rows->push_back({pad.labelOf(a) + " + " + pad.labelOf(b), pad.labelOf(gives)});
++    }
++}
++
++}  // namespace
++
 +std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions, const ReaderEnv& env,
 +                                 const PadModel& pad, const std::string& fn, bool tapIsBack) {
 +    std::vector<HotkeyRow> rows;
@@ -43131,6 +43207,7 @@ index 00000000000..1558cc4b6c4
 +    rows.push_back({fn + " + Volume", "Brightness"});
 +    const Phys bm = settingButton(prop("persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH"), pad);
 +    if (bm != Phys::kCount) rows.push_back({fn + " + " + pad.labelOf(bm), "Button map"});
++    comboRows(env, pad, &rows);
 +    return rows;
 +}
 +
@@ -43268,7 +43345,7 @@ index 00000000000..1558cc4b6c4
 +
 +PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
 +                         const std::vector<PadSpec>& specs, const GamepadState& gp,
-+                         int lastMemberId) {
++                         int lastMemberId, const std::function<std::string(int)>& printed) {
 +    PadModel m = padModelFor(dev, specs, gp);
 +    const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
 +    const nanoslots::Member* pick = nullptr;
@@ -43277,7 +43354,14 @@ index 00000000000..1558cc4b6c4
 +    if (!pick)
 +        for (const auto& it : members)
 +            if (!it.builtin) { pick = &it; break; }
-+    if (!pick || pick->builtin) return m;
++    if (!pick || pick->builtin) {
++        if (!printed || (!pick && paddPlayerOf(dev) != 1)) return m;   // another player's device is no handheld's
++        for (const StandardButton& b : kStandardButtons) {
++            const std::string name = printed(b.evdev);
++            if (!name.empty()) m.label[(int)b.phys] = name;
++        }
++        return m;
++    }
 +    const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
 +    m.id = own.id;
 +    m.name = own.name;
@@ -43727,10 +43811,10 @@ index 00000000000..1558cc4b6c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..2478d200485
+index 00000000000..70c2df7b454
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,730 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44319,7 +44403,8 @@ index 00000000000..2478d200485
 +};
 +MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 +
-+// The universal and fixed chords for the hotkeys section. actions: the profile's action -> driver
++// The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
++// action is the button the game gets). actions: the profile's action -> driver
 +// ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 +// button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 +// Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
@@ -44370,10 +44455,12 @@ index 00000000000..2478d200485
 +int paddPlayerOf(const DeviceId& dev);
 +// Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
 +// names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
-+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
++// picks it (lastMemberId; slotMemberByTag). The built-in controls, or player 1's device with no external
++// pad: padModelFor's, with the names printed gives (the handheld's button that sends a gamepad.rst code ->
++// what is printed on it, "" for one it does not know; nanoseam::builtInButtonLabel).
 +PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
 +                         const std::vector<PadSpec>& specs, const GamepadState& gp,
-+                         int lastMemberId = -1);
++                         int lastMemberId = -1, const std::function<std::string(int)>& printed = nullptr);
 +
 +// Players with a member connected (standby/idle slots and waiting pads do
 +// not count), from the slots file.
@@ -45458,10 +45545,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..6358508d346
+index 00000000000..9d8c2869265
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1670 @@
+@@ -0,0 +1,1704 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45492,6 +45579,7 @@ index 00000000000..6358508d346
 +
 +#include "NanoBidi.h"
 +#include "NanoJson.h"
++#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 +
 +extern "C" {
 +#include "nanosvg.h"
@@ -45815,8 +45903,36 @@ index 00000000000..6358508d346
 +
 +int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 +
-+// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
-+// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
++// The end of the character at i with what stays with it: its marks, a Thai vowel.
++size_t clusterEnd(const std::string& s, size_t i) {
++    uint32_t prev = nextCp(s, &i);
++    while (i < s.size()) {
++        size_t next = i;
++        const uint32_t cp = nextCp(s, &next);
++        if (textwrap::clusterBreak(prev, cp)) break;
++        prev = cp;
++        i = next;
++    }
++    return i;
++}
++
++// The next place after i where a line may break inside a word without spaces (Chinese, Japanese), or its end.
++size_t breakEnd(const std::string& s, size_t i) {
++    uint32_t prev = nextCp(s, &i);
++    while (i < s.size()) {
++        size_t next = i;
++        const uint32_t cp = nextCp(s, &next);
++        if (textwrap::cjkBreak(prev, cp)) break;
++        prev = cp;
++        i = next;
++    }
++    return i;
++}
++
++// Greedy word wrap, by textwrap's rules for a script without spaces; a word wider than the line is split
++// between characters. Not textwrap::wrap itself: it makes one space of the footer's five. Splitting measures
++// every start of the word, so a text past any the panel is given (a page of it) is cut, not measured for
++// minutes.
 +std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
 +    const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
 +    std::vector<std::string> lines;
@@ -45826,24 +45942,29 @@ index 00000000000..6358508d346
 +    while (i < text.size()) {
 +        size_t sp = text.find(' ', i);
 +        if (sp == std::string::npos) sp = text.size();
-+        std::string word = text.substr(i, sp - i);
++        const std::string word = text.substr(i, sp - i);
 +        i = sp + 1;
-+        const std::string trial = cur.empty() ? word : cur + " " + word;
-+        if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
-+        if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
-+        while (measure(f, word, px) > maxW && word.size() > 1) {   // split a long word
-+            size_t cut = 0, j = 0;
-+            while (j < word.size()) {
-+                size_t k = j;
-+                nextCp(word, &k);
-+                if (measure(f, word.substr(0, k), px) > maxW) break;
-+                cut = j = k;
++        size_t a = 0;
++        do {   // each part of the word a line may break after: all of it, but for Chinese and Japanese
++            const size_t e = word.empty() ? 0 : breakEnd(word, a);
++            std::string part = word.substr(a, e - a);
++            const std::string trial = cur.empty() ? part : cur + (a == 0 ? " " : "") + part;
++            a = e;
++            if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
++            if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
++            while (measure(f, part, px) > maxW && part.size() > 1) {   // split a long word
++                size_t cut = 0, j = 0;
++                while (j < part.size()) {
++                    const size_t k = clusterEnd(part, j);
++                    if (measure(f, part.substr(0, k), px) > maxW) break;
++                    cut = j = k;
++                }
++                if (cut == 0) cut = clusterEnd(part, 0);
++                lines.push_back(part.substr(0, cut));
++                part = part.substr(cut);
 +            }
-+            if (cut == 0) { size_t k = 0; nextCp(word, &k); cut = k; }
-+            lines.push_back(word.substr(0, cut));
-+            word = word.substr(cut);
-+        }
-+        cur = word;
++            cur = part;
++        } while (a < word.size());
 +    }
 +    if (!cur.empty()) lines.push_back(cur);
 +    return lines;
@@ -47990,10 +48111,10 @@ index 00000000000..ad374c95611
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..eccb9575aa2
+index 00000000000..4450519699a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4545 @@
+@@ -0,0 +1,4589 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48254,6 +48375,8 @@ index 00000000000..eccb9575aa2
 +
 +// ---- RetroArch-style key = "value" ----
 +
++// Of two lines with one key RetroArch keeps the first, as NanoRaConfig.cpp and NanoArcadeRemap.cpp read it.
++
 +std::map<std::string, std::string> parseCfg(const std::string& text) {
 +    std::map<std::string, std::string> out;
 +    size_t n = 0;
@@ -48269,7 +48392,7 @@ index 00000000000..eccb9575aa2
 +            const size_t q = v.find('"', 1);
 +            v = q == std::string::npos ? v.substr(1) : v.substr(1, q - 1);
 +        }
-+        if (!k.empty()) out[k] = v;
++        if (!k.empty()) out.emplace(k, v);
 +    }
 +    return out;
 +}
@@ -51398,20 +51521,50 @@ index 00000000000..eccb9575aa2
 +    return nullptr;
 +}
 +
-+std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
++// The MD5 the app keeps a game's settings under, in capitals: of its bytes in big-endian (.z64) order,
++// whatever order the file has them in (NanoM64Library.h). "" for a file that can't be read and for an
++// archive (the app hashes the game inside). The last answer is kept by path, size and time: reading a 64 MB
++// game from a card holds the menu, and the map is built again each time it opens. The menu's thread only.
++std::string romMd5(const ReaderEnv& env, const std::string& devicePath) {
++    static std::string lastRom, lastMd5;
 +    const std::string full = fullPath(env, devicePath);
 +    if (!nanobios::safePath(full)) return std::string();
 +    const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 +    if (fd < 0) return std::string();
 +    struct stat st;
 +    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (128 << 20)) { close(fd); return std::string(); }
++    const std::string rom = full + "|" + std::to_string((long long)st.st_size) + "|" +
++                            std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long long)st.st_mtim.tv_nsec);
++    if (rom == lastRom) { close(fd); return lastMd5; }
 +    nanodigest::Digest c(EVP_md5());
-+    char buf[65536];
-+    ssize_t n;
-+    while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
++    char buf[65536];   // whole 4-byte words
++    char first = 0;
++    bool start = true;
++    ssize_t n = 0;
++    do {
++        size_t got = 0;   // filled whole: a short read must not split a word
++        while (got < sizeof(buf) && (n = read(fd, buf + got, sizeof(buf) - got)) > 0) got += (size_t)n;
++        if (n < 0 || got == 0) break;
++        if (start) {
++            start = false;
++            first = buf[0];
++            if (got >= 2 && ((buf[0] == 'P' && buf[1] == 'K') || (buf[0] == '7' && buf[1] == 'z'))) {
++                close(fd);
++                return std::string();
++            }
++        }
++        if (first == 0x37) {          // .v64: byte-swapped
++            for (size_t i = 0; i + 1 < got; i += 2) std::swap(buf[i], buf[i + 1]);
++        } else if (first == 0x40) {   // .n64: word-swapped
++            for (size_t i = 0; i + 3 < got; i += 4) { std::swap(buf[i], buf[i + 3]); std::swap(buf[i + 1], buf[i + 2]); }
++        }
++        c.update(buf, got);
++    } while (n > 0);
 +    close(fd);
 +    if (n < 0) return std::string();   // part of the game: another game's settings
-+    return nanodigest::toHex(c.finish());
++    lastMd5 = nanodigest::toHex(c.finish(), /*upper=*/true);
++    lastRom = rom;
++    return lastMd5;
 +}
 +
 +// ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
@@ -51646,6 +51799,18 @@ index 00000000000..eccb9575aa2
 +    return res;
 +}
 +
++// The file in M64Plus FZ's shared_prefs with the game's own settings, "<MD5>_preferences.xml", which may
++// not be there. "" when no game has settings of its own: then the game is not read for its MD5.
++std::string m64GamePrefs(const ReaderEnv& env, const std::string& prefsDir, const std::string& romPath) {
++    static const std::string kEnd = "_preferences.xml";
++    bool any = false;
++    for (const std::string& n : filesIn(env, prefsDir, kEnd))
++        any = any || (n.size() == 32 + kEnd.size() && n.find_first_not_of("0123456789ABCDEF") == 32);
++    if (!any) return std::string();
++    const std::string md5 = romMd5(env, romPath);
++    return md5.empty() ? md5 : md5 + kEnd;
++}
++
 +}  // namespace
 +
 +ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
@@ -51653,7 +51818,7 @@ index 00000000000..eccb9575aa2
 +    ReadResult res;
 +    res.emulatorName = "M64Plus FZ";
 +    res.console = "n64";
-+    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
++    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs";
 +    std::string profile = "Android Gamepad";
 +    std::string xml;
 +    if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
@@ -51663,9 +51828,9 @@ index 00000000000..eccb9575aa2
 +        return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
 +    }
 +    if (!ctx.romPath.empty()) {
-+        const std::string md5 = fileMd5(env, ctx.romPath);
++        const std::string own = m64GamePrefs(env, prefsDir, ctx.romPath);
 +        std::string gx;
-+        if (!md5.empty() && readAppFile(env, prefsDir + md5 + "_preferences.xml", &gx, 1u << 20)) {
++        if (!own.empty() && readAppFile(env, prefsDir + "/" + own, &gx, 1u << 20)) {
 +            const Prefs gp = parsePrefs(gx);
 +            if (gp.values.count("controllerProfile1Game")) {
 +                profile = gp.get("controllerProfile1Game");
@@ -52541,7 +52706,7 @@ index 00000000000..eccb9575aa2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..dad9fb9f4ec
+index 00000000000..7677f99c957
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 @@ -0,0 +1,158 @@
@@ -52665,7 +52830,7 @@ index 00000000000..dad9fb9f4ec
 +// readAppFile at throughMoveLinks(devicePath).
 +bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
 +                      size_t maxBytes = appdef::kMaxSettingsFile);
-+// RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
++// RetroArch-style "key = \"value\"" text: the value of the first line naming key ("" absent).
 +std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 +// An INI section's key ("" absent); section "" is before the first header.
 +std::string iniValue(const std::string& text, const std::string& section, const std::string& key,

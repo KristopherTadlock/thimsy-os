@@ -1,3 +1,892 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
+index 6ea9728fdc3..0f6e1ba996f 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
+@@ -1,7 +1,7 @@
+ # Architecture
+ 
+ GammaOS Nano is one native process that owns the screen and renders the home UI,
+-media players, and boot animation with OpenGL ES 2.0. There is no Java/Views layer in
++and media players with OpenGL ES 2.0. There is no Java/Views layer in
+ the hot path: the launcher talks to DRM/KMS (or SurfaceFlinger as a fallback), EGL,
+ FreeType, libpng, and the media NDK directly. This keeps it fast and small enough for
+ Allwinner A133 / 1 GB devices.
+@@ -59,7 +59,7 @@ up EGL/DRM; `threadLoop()` is the application.
+    secondary panel dimensions around each theme helper (those helpers project via
+    `mWidth`/`mHeight`); the save/restore must be exact or text mis-projects on rotated
+    single-display devices.
+-3. **Primary pass** — the main menu panel: drastic quick-resume split, setup wizard,
++3. **Primary pass** — the main menu panel: setup wizard,
+    OSK-over-app, then the theme dispatch (XMB / DSi / Minima / ES-DE), then the shared
+    overlays (color picker, gamepad test, scrape progress, OSK, launch fades).
+ 
+@@ -81,6 +81,60 @@ whatever FBO/viewport is bound and never touch backend code.
+ The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
+ shader once per frame (upload-on-change) so all geometry comes out panel-native.
+ 
++## Displays: one screen at a time
++
++Every screen is independent and draws at its own native mode; nothing is mirrored or scaled.
++Only one is on at a time. While a monitor (HDMI or DisplayPort) is plugged in, system_server
++makes it display 0 and switches the panel off (`LogicalDisplayMapper.gammaosArrangeLocked`, the
++decisions in `services/.../display/GammaosScreenArrangement.java`); unplugged, the panel is
++display 0 again. Apps, IME, dialogs and games follow display 0 by themselves.
++
++Nano draws on the display showing layer stack 0 (`NanoDisplayTarget.h`; `NanoDisplayTargetSf.h`
++reads SurfaceFlinger's displays). `followDisplay0()` runs every 500 ms
++from the frame loop: it moves Nano's layer and token to that display, and the home re-creates its
++surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize).
++A monitor's projection belongs to WindowManager, so Nano sets the projection only on a panel.
++While a monitor is the screen (`mTargetMonitor`) the touchscreen is ignored, no second-panel
++surfaces are made. There is no mirror of Nano's layer. Nano assumes no resolution: everything
++sizes from the active mode.
++
++system_server holds each monitor at one of its modes, so frame rate votes and apps can't move it
++(`GammaosScreenArrangement.monitorMode`): a running trial, else the mode stored for that monitor,
++else Auto (`autoMode`). Auto first takes the monitor's native size: the first detailed timing of
++its EDID (`GammaosEdid`, read from `/sys/class/drm/card0-DP-1/edid` when the monitor connects,
++and used only when its maker and product code are the display's). A panel wider than 16:9 is
++cropped to 16:9 at its own height (3440 x 1440 to 2560 x 1440), and native 4K (3840 or 4096 x
++2160) gets 1920 x 1080. At that size Auto takes the offered rate nearest 60 Hz, 50 Hz or more.
++Without one, or with no EDID, it takes the offered mode nearest 1080p at 60 Hz: 1080p nearest
++60 Hz, else 1080p at 50 Hz, then at 120 Hz, then at another rate of 50 Hz or more, then the next
++lower resolution at about 60 Hz (720p), then the next higher at 60 or 50 Hz, nearest first
++(1440p, then 4K60), then any other mode at 50 Hz or more (lower before higher), and only then one
++under 50 Hz: 1080p, then lower, then higher, so 4K30 comes last. Stored modes are kept per monitor model (a
++hash of its product info, `monitorKey`) in `/data/system/gammaos_monitor_modes.txt`, with an
++applying marker while a stored mode, or a mode Auto's native step picked, is being set: a monitor
++that doesn't get through it loses its stored mode at its next connect, and its Auto skips the
++native step from then on (`nonative`). Nano's Settings > Display Settings >
++External Display (Output Resolution, Forget Monitor Resolutions; also in the Quick Menu;
++`NanoMenuMonitorMode.cpp`) picks modes through `cmd display gammaos-monitor-mode` (`try`
++runs a mode as a 15 s trial that system_server reverts unless Nano sends `keep`) and reads the
++mode held and why from `sys.gammaos.display.monitor_mode`. Output Resolution is one list, each
++entry a size at one rate: Auto, then those of 4K60 (4:2:0), 4K30, 2560 x 1440, 1080p 120Hz,
++1920 x 1080 and 1280 x 720 (all three at 60 Hz) that the monitor offers, in that order
++(`monmode::entryChoices` in `NanoMonitorMode.cpp`), plus a kept mode that is none of them (from
++an earlier build's Refresh Rate) in its place, so the cursor starts on what the monitor runs at,
++and the monitor's own mode while Auto skips it after a crash (`nativeauto off`);
++there is no separate refresh rate chooser. Auto's row names the mode Auto picks, and the entry at
++the native size (the `native` line of `list`; at 4K the one nearest 60 Hz) says "(native)". Which modes the driver offers is Thimsy's
++`scripts/sprd_drm.py`.
++
++External Display > Audio Output (`persist.gammaos.display.audio`: `monitor`, the default, or
++`speakers`) is for monitors without speakers. The monitor's audio device is registered by
++AudioDeviceBroker's vendor HDMI paths (UniSoc, Allwinner, Rockchip: sysfs evidence on each display
++event, then `DEVICE_OUT_HDMI` preferred for every strategy). With `speakers` those paths leave it
++unregistered (`GammaosMonitorAudio`), so the audio policy keeps sound on the speakers, or on
++headphones or Bluetooth. AudioDeviceBroker reads the setting at each toggle, and each second while
++a monitor's audio is there, so a change in Nano moves the sound within a second.
++
+ ## Adaptive layout
+ 
+ `NanoMenuPS3Layout.cpp` (`ps3::layoutComputeNative`, the `LAYOUT_*` model) maps a virtual
+@@ -103,6 +157,25 @@ notes):
+   selection, so nav code works the same at any depth.
+ - `mXmbSystems` (`XmbSystem`) — the game systems (id, rom dir, launch routing, icon,
+   scan sources, ROM paths + display names). This is the ES-DE "system".
++- **ScummVM is the exception.** Every other system lists the files its scan folders hold. A
++  ScummVM game is a folder of data files (disc images, `.bin`/`.cue`, resources, sub-folders) that a
++  file scan cannot tell from games, and the ScummVM app starts only a game in its own game list
++  (`scummvm.ini`, one `[target]` per game), never a folder or a file. So while a system's player is
++  the ScummVM app (`nanoscummvm::isScummvmPkg`), its games are that list (`NanoScummvmList.cpp`):
++  - before each scan, `syncScummvmList` reads the ini and keeps one file per game in
++    `/data/system/nano_scummvm/<pkg>/scummvm/`: `<title>.scummvm` holding the target and the game
++    ID. The title is the ini `description` without its `(CD/DOS/English)`, or all of it where two
++    games would share a name;
++  - `buildScanCandidates` returns only that folder, so the scan, the `.list` cache, favourites,
++    recents, collections and ES-DE store mode (the folder is named `scummvm`) work unchanged, and
++    `{file.content}` launches the target;
++  - the scraper sends ScreenScraper the game ID as `romnom` (`nanoscummvm::mirrorGameId`);
++  - games are added and removed in ScummVM (Add Game, Mass Add, Remove Game), never in Nano:
++    Delete Game says so, the system's Scan Folders screen has no folders, and the ROM folder
++    auto-add leaves the system alone. New games appear, and removed ones leave, with the next
++    periodic rescan.
++  With another player (RetroArch's ScummVM core reads `.scummvm` files), the system scans its
++  folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
+ - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
+   for a ROM, resolved by path with storage-alias normalization. Art decode is async and
+   the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
+@@ -113,8 +186,8 @@ delegate into them.
+ 
+ ## Subsystem map
+ 
+-The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
+-players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, boot/chime, settings,
++The source files group into 15 subsystems (core + render, XMB visuals, media
++players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, hardware audio, settings,
+ file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
+ file-by-file index and per-subsystem docs.
+ 
+@@ -133,8 +206,8 @@ file-by-file index and per-subsystem docs.
+   (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
+ 
+ `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
+-`-ffast-math` for the render hot path), the vendored static libs (`liba52_nano`,
+-`librcheevos_nano`), and the prebuilt asset packages.
++`-ffast-math` for the render hot path), the vendored static lib
++(`liba52_nano`), and the prebuilt asset packages.
+ 
+ ## Performance invariants (non-negotiable on low-end SoCs)
+ 
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/README.md b/frameworks/base/cmds/gammaos-nano/docs/README.md
+index 6cf1e0b845d..2b15e9d26fd 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/README.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/README.md
+@@ -5,10 +5,14 @@ single-process C++ application that renders directly to the display (DRM/KMS or
+ SurfaceFlinger) using OpenGL ES 2.0, targeting low-end ARM64 handhelds (Allwinner
+ A133 class, 1 GB RAM, Mali / Adreno / PowerVR GPUs).
+ 
+-It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima), a full media
++These documents describe the Android build. The same sources build Thimsy OS on Linux, through
++the seams in `nano/platform/`: see [docs/linux/IMPLEMENTATION.md](../../docs/linux/IMPLEMENTATION.md)
++and [docs/linux/DECISIONS.md](../../docs/linux/DECISIONS.md).
++
++It provides three built-in home "themes" (PS3 XMB, DSi Menu, Minima) and an engine for ES-DE
++themes, a full media
+ suite (music, video, photos, internet radio, IPTV), game-system management with a
+-box-art scraper, emulator launching, an on-screen keyboard, network/share/OTA tools,
+-and a from-scratch cold-boot sequence.
++box-art scraper, emulator launching, an on-screen keyboard, network/share/OTA tools.
+ 
+ ## Documentation map
+ 
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
+index 040ddf286f1..75818eb8276 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
+@@ -1,6 +1,6 @@
+ # Subsystems
+ 
+-The ~120 source files group into 15 subsystems. Each file has a single clear role.
++The source files group into 15 subsystems. Each file has a single clear role.
+ Deep-dive docs for individual subsystems live under `docs/` and are linked as they land.
+ 
+ ## Core menu + rendering infrastructure
+@@ -17,6 +17,12 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
+ - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
+ - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
++- `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano draws on:
++  one screen at a time, display 0 (see ARCHITECTURE.md).
++- `NanoScreenCal.cpp` / `.h`, `NanoBaseparam.h` — the RG DS's Screen Calibration, and its records in
++  Rockchip's baseparameter partition.
++- `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
++  player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
+ - `NanoMenuShaders.cpp` / `.h` — GLES2 program sources + compilation.
+ - `NanoMenuEffects.cpp` — procedural/particle wallpaper effects.
+ - `NanoMenuOverlay.cpp` — in-game overlay lifecycle (blur capture, Z-order, translucency).
+@@ -27,14 +33,15 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ - `NanoMenuPS3Layout.cpp` — the adaptive `LAYOUT_*` model (virtual space -> any panel).
+ - `NanoMenuPS3Bg.cpp` / `.h` — per-month gradient + cloth wave (cached FBO, tonemap).
+ - `NanoMenuPS3Particles.cpp` / `.h`, `NanoMenuPS3ParticleCloud.h` — glitter particle field.
+-- `NanoMenuPS3Icons.cpp`, `NanoMenuSbIcons.h` — glass icon relight (normal map, fresnel).
+-- `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
++- `NanoMenuPS3Icons.cpp` — glass icon relight (normal map, fresnel).
++- `NanoMenuSbIcons.h` — the DSi status bar's five pictures, embedded.
++- `NanoMenuPS3IconGrid.cpp` — the icon picker of a game system, its pictures decoded as they are shown; `NanoIconGrid.h` its cells, rows and highlight.
+ - `NanoMenuPS3Globe.cpp` / `.h` — 3D Earth for the timezone screen.
+ - `NanoMenuPS3Menu.cpp` — the XMB home render, the shared model builders, the nav verbs,
+   the settings-binding table, the per-item Options menu. The largest file; the model heart.
+ - `NanoMenuPS3Data.h` — the static PS3 XMB category/item tree.
+ - `NanoMenuPS3Clock.cpp`, `NanoMenuPS3ClockGlyphs.h` — the PSP-style clock + timezone globe.
+-- `NanoMenuPS3Boot.cpp` — cold-boot sequence + per-theme boot overlays + sfx dispatchers.
++- `NanoMenuPS3Boot.cpp` — per-theme sfx dispatchers, DSi ambiance, early-boot audio hold/hand-off.
+ - `NanoMenuPS3EmuCatalog.cpp` — Daijishou platform catalog parser (emulator resolution).
+ - `NanoMenuPS3Folder.cpp` — folder picker (mounts, SMB, USB) for ROM/media import.
+ 
+@@ -50,8 +57,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ ## Media library + playback
+ 
+ - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
++- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp` and `NanoMenuInput.cpp`).
++- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
+ - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
+   `NanoMenuMusicGlobeScenes.h` — music visualizers.
++- `NanoCanyonGround.h` — how wide Canyon's ground is and how it moves while landscapes fade.
+ - `NanoMenuAudioBands.cpp` / `.h` — FFT band tap for visualizers.
+ - `NanoMenuPhotos.cpp` — photo library + full-screen viewer.
+ - `NanoMenuVideo.cpp` — video library UI + playback screen.
+@@ -61,12 +71,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ ## Audio + video engines
+ 
+ - `NanoAudio.cpp` / `.h` — standalone audio decode (AMediaCodec worker + AAudio, FFT).
++- `NanoAudioCore.h` — its plain parts: sample ring, position clock, callback gate, menu sound voices, WAV (host-tested).
+ - `NanoVideo.cpp` / `.h` — hardware video decode (AMediaCodec -> GLConsumer surface).
+ 
+ ## Demuxers + codecs
+ 
+-- `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
+-- `NanoAviDemux.cpp` / `.h` — RIFF/AVI container parser.
++- `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
++- `NanoAviFile.cpp` / `.h` — RIFF/AVI container parser (host-tested); `NanoAviDemux.cpp` / `.h` — plays from it.
+ - `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
+ - `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
+ - `NanoAc3.cpp` / `.h` (over vendored `liba52`), `NanoAacDec.cpp` / `.h` — audio codecs.
+@@ -81,8 +92,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ ## Game runners
+ 
+ - `LibretroRunner.cpp` / `.h`, `libretro.h` — libretro core driver.
+-- `DrasticRunner.cpp` / `.h`, `FakeJNI.cpp` / `.h` — DS emulator runner + JNI shim.
+-- `rcheevos/` — vendored RetroAchievements client (static `librcheevos_nano`).
++- `NanoPreviewRules.h` — what Quick Resume's preview may load, and when it may write over the player's state and battery save (`LibretroRunner`).
+ 
+ ## Content scraper
+ 
+@@ -93,8 +103,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ ## Network, shares, OTA
+ 
+ - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
++- `NanoWizText.h` — where the texts of the Wi-Fi and Bluetooth setup pages go: wrapping, row heights, scrolling (its painters are in `NanoMenuPS3Menu.cpp`).
+ - `NanoMenuShares.cpp` — network shares editor (delegates to gammaos-sharefs).
+-- `NanoMenuOta.cpp`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
++- `NanoMenuOta.cpp`, `NanoOtaRules.h`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
+ 
+ ## Settings
+ 
+@@ -104,7 +115,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ 
+ ## File management + setup
+ 
+-- `NanoMenuFileExplorer.cpp` — generic file browser.
++- `NanoMenuFileExplorer.cpp`, `NanoFileExplorerRules.h` — the File Explorer, and its rules for what is never deleted and where a paste goes (host-tested).
+ - `NanoMenuSetupWizard.cpp` — first-boot wizard.
+ 
+ ## Strings + i18n
+@@ -112,10 +123,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ - `NanoMenuStrings.cpp` / `.h` — UI string table.
+ - `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON).
+ 
+-## Boot + hardware audio
++## Hardware audio
+ 
+-- `NanoBootChime.cpp` / `.h` — RG-DS direct-ALSA boot chime.
+-- `NanoHalChime.cpp` / `.h` — SPRD vendor audio-HAL boot chime.
++- `NanoBootChime.cpp` / `.h` — direct-ALSA early menu audio (before boot completes).
++- `NanoEarlyAudio.h` — when that audio may have the sound card (on the ES-DE home only until the audio service is up, never in the overlay) and how loud it is.
++- `NanoMenuSounds.h` — when the DSi home's Menu Music opens and closes, and when an ES-DE theme's sound is loaded.
+ - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
+ - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
+ 
+@@ -129,8 +141,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ ## Build
+ 
+ `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
+-`-ffast-math`), the vendored static libs, the `drastic_nano_shared_srcs` filegroup, and
+-~20 `prebuilt_etc` asset packages (fonts, wave/gradient/boot/icon/normalmap/glass
++`-ffast-math`), the vendored static libs and
++~20 `prebuilt_etc` asset packages (fonts, wave/gradient/icon/normalmap/glass
+ textures, globe maps, RetroArch + UI icons, DSi assets, Daijishou catalogs, i18n JSON,
+ player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
+ `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
+index 91b9957dbc6..5db843a0f39 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
+@@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
+ its contain-fit size in the box. The decode chain is picked per extension, with a universal
+ fallback so a theme never silently draws nothing:
+ 
+-- `.svg` -> nanosvg, rasterized at the box size (vector, aspect-fit, cached).
++- `.svg` -> nanosvg, rasterized on a decode worker at the box size, or at the size it rests at while it
++  grows or shrinks (`esdeart::restingScale`): vector, aspect-fit, cached.
+ - `.png` -> libpng (`loadColorIconTexAbs`).
+ - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
+ - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
+@@ -355,9 +356,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
+   screen fractions (ES-DE MenuComponent) so it scales to any panel.
+ - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
+   by downloading its repo zip archive, unzipping it and placing it under the data theme root
+-  (then it appears in the THEME picker). The native home has no network of its own, so the fetch
+-  and install downloads are routed through the `gammaos-net` framework helper (a `download` verb
+-  that `requestNetwork()`s an internet network and fetches over `Network.openConnection()`).
++  (then it appears in the THEME picker). The steps are shared (`NanoEsdeThemeDownload.h`) and run
++  on the platform seams: `nanoseam::http::download`, `nanoarc::extract` and `nanoseam::fileops`
++  (catch-up ESDE-THEMES). On Android the native home has no network of its own, so the firmware
++  Http routes the downloads through the `gammaos-net` framework helper (a `download` verb that
++  `requestNetwork()`s an internet network and fetches over `Network.openConnection()`), and the
++  firmware FileOps runs `mkdir`, `rm`, `mv`, `chown` and `restorecon`; on Linux they are libcurl
++  and system calls.
+ - **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
+   (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
+   `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
+@@ -381,16 +386,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+ 
+ ## Module layout
+ 
+-New files under `frameworks/base/cmds/gammaos-nano/` (self-contained; the built-ins are
+-untouched):
++Self-contained in `nano/` (the built-ins are untouched):
+ 
+-- `NanoThemeEngine.h` / `NanoThemeEngine.cpp` - the engine object: load a theme set,
+-  hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
+-  the texture/rasterization caches. Exposes `renderEsde*` entry points the `render()`
+-  dispatch calls for the `mEsdeTheme` branch.
+-- `NanoThemeParser.cpp` - `theme.xml` + `capabilities.xml` parsing into the element model
+-  (tinyxml2), includes, variables, the element/property type tables (mirrored from ES-DE
+-  `sElementMap`), and validation.
++- `NanoThemeEngine.cpp` - the engine, as members of `NanoMenu` (declared in `NanoMenu.h`): load a
++  theme set, hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
++  the texture/rasterization caches. Has the `renderEsde*` entry points the `render()` dispatch
++  calls for the `mEsdeTheme` branch.
++- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - `theme.xml` + `capabilities.xml` parsing into the
++  element model (tinyxml2), includes, variables, the element/property type tables (mirrored from
++  ES-DE `sElementMap`), and validation.
+ - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
+   status, the coordinate model, and the theme-set install layout.
+ 
+@@ -398,7 +402,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+ 
+ - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
+   libinput, apexd, libvintf). Linked via `static_libs`.
+-- **`nanosvg`** (vendored single-header, MIT) - rasterizes SVG logos/controller art to a
++- **`nanosvg`** (vendored single-header, zlib) - rasterizes SVG logos/controller art to a
+   bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
+   so this is required for real-theme compatibility. Pairs with the existing `stb_image`
+   for raster art.
+@@ -434,7 +438,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+   The per-frame path only walks the resolved element list and draws.
+ - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
+   and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
+-  that changes the target size. Bound the cache and evict LRU.
++  that changes the target size. Past 128 MB the ones not drawn for the longest go (`NanoEsdeArt.h`),
++  never one drawn in this frame or the last; animations go after the pictures, as they are decoded on the
++  render thread.
+ - **Reuse the shared art path.** Game covers/fan-art use the existing async
+   `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
+   decode a whole gamelist on the render thread.
+@@ -511,7 +517,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+ - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
+   child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
+   system exactly like `ViewController`: a system whose games have none of the listed media types
+-  renders with the override variant (`noMedia` beats `noVideos`). nano keeps one scraped image per
++  renders with the override variant (`noMedia` beats `noVideos`); with no variant chosen it is the
++  override of the theme's first variant (`nanoesde::variantForMedia`). nano keeps one scraped image per
+   game (the box, reused for the video element), so every image/video mediaType maps onto "has a box".
+   Art Book Next's `gamelist-list-metadata-cover` falls back to `gamelist-list-basic` for a coverless
+   system; slate's `withVideos` falls back to the centred `noGameMedia` carousel. Gated by
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
+index 7482c3c0a69..490daed4edf 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
+@@ -18,7 +18,7 @@ model"):
+ The XMB theme (`renderPs3Xmb`) is the canonical implementation: it owns the model logic,
+ the special screens (Wi-Fi/BT setup, photo/icon grid, media players, global search,
+ timezone globe), and the shared per-frame lifecycle ticks. DSi and Minima **reuse all of
+-that** and only swap the home look, navigation feel, sounds, and boot intro.
++that** and only swap the home look, navigation feel and sounds.
+ 
+ ## Theme selection
+ 
+@@ -48,7 +48,7 @@ not corrupt the other themes' shared state.
+ 
+ ## The theme surface (what a theme owns)
+ 
+-Each theme provides the same ~11 responsibilities. Today these are expressed as
++Each theme provides the same ~10 responsibilities. Today these are expressed as
+ `if (mNdsTheme) ... else if (mMinimaTheme) ... else <XMB>` chains in `render()`
+ (NanoMenuRender.cpp) and the input handlers (NanoMenuInput.cpp, NanoMenuXmb.cpp). A new
+ theme adds one branch to each; the ES-DE engine follows this exactly.
+@@ -57,18 +57,16 @@ theme adds one branch to each; the ES-DE engine follows this exactly.
+ | --- | --- | --- | --- | --- |
+ | 1 | Home render (primary) | `renderPs3Xmb` | `renderNds` (`renderNdsTop`+`renderNdsCarousel`) | `renderMinima` (`renderMinimaList`) |
+ | 2 | Secondary (bottom) render | shared wave/clock else-branch | `renderNdsCarousel` (interactive) | `renderMinimaSecondary` (passive) |
+-| 3 | Boot/intro overlay | `renderPs3BootOverlay` | `renderNdsBootOverlay` | `renderMinimaBootOverlay` (DSi render, inverted palette) |
+-| 4 | Option menu / side panel | `renderXmbOpt` | `renderNdsSidePanel` | `renderMinimaSidePanel` |
+-| 5 | Dialog / message box | `renderPs3Dialog` | `renderNdsDialog` | `renderMinimaDialog` |
+-| 6 | Info page (game/app) | XMB dialog game-info path | `renderNdsInfoPage` | `renderMinimaInfoPage` |
+-| 7 | Picker list (timezone/language) | native list / globe | `renderNdsPickerList` | falls back to XMB |
+-| 8 | Nav Up/Down/Left/Right/A/B/L/R | `ps3Xmb*` | `ndsNav*` (D-pad navigates, touch launches) | `ndsNavHoriz` (A launches, L/R page by 6) |
+-| 9 | Touch hit-testing | `xmbTouchFrame` | `ndsTouchFrame`/`ndsSubmenuTouch`+modal touch | `minimaListTouch`+modal touch |
+-| 10 | SFX | `ps3Sfx` (per nav callsite) | `ndsSfxTick` (per-frame state diff) | `minimaSfxTick` (per-frame state diff) |
+-| 11 | Ambiance / BGM | `ps3EarlyAudioTick` | `ndsAmbianceTick` (opt-in) | none |
+-
+-The boot **clock** (`ps3BootUpdate`) is shared and stays in the base; only the boot
+-**render** is per-theme. Classification helpers used by both non-XMB themes
++| 3 | Option menu / side panel | `renderXmbOpt` | `renderNdsSidePanel` | `renderMinimaSidePanel` |
++| 4 | Dialog / message box | `renderPs3Dialog` | `renderNdsDialog` | `renderMinimaDialog` |
++| 5 | Info page (game/app) | XMB dialog game-info path | `renderNdsInfoPage` | `renderMinimaInfoPage` |
++| 6 | Picker list (timezone/language) | native list / globe | `renderNdsPickerList` | falls back to XMB |
++| 7 | Nav Up/Down/Left/Right/A/B/L/R | `ps3Xmb*` | `ndsNav*` (D-pad navigates, touch launches) | `ndsNavHoriz` (A launches, L/R page by 6) |
++| 8 | Touch hit-testing | `xmbTouchFrame` | `ndsTouchFrame`/`ndsSubmenuTouch`+modal touch | `minimaListTouch`+modal touch |
++| 9 | SFX | `ps3Sfx` (per nav callsite) | `ndsSfxTick` (per-frame state diff) | `minimaSfxTick` (per-frame state diff) |
++| 10 | Ambiance / BGM | `ps3EarlyAudioTick` | `ndsAmbianceTick` (opt-in) | none |
++
++Classification helpers used by both non-XMB themes
+ (`ndsInModal`, `ndsDlgIsSidePanel`, `ndsCurLevelIsList`, `ndsGameInfoActive`,
+ `ndsFocusSel/Count/Depth`) are shared and belong in the base, not in a theme.
+ 
+@@ -115,12 +113,10 @@ untouched (byte-identical) while the new theme is a self-contained module.
+ 
+ ## Regression traps (from mapping the built-ins)
+ 
+-- Do not remove the `mPs3Xmb = true` force for non-XMB themes; their boot/OSK/modals
++- Do not remove the `mPs3Xmb = true` force for non-XMB themes; their OSK/modals
+   break without it.
+ - Nav semantics differ per theme (DSi buttons never launch; Minima A launches; DSi vs
+   Minima axis remap; per-theme hold-repeat cadence). Keep them distinct.
+-- `renderMinimaBootOverlay` is `renderNdsBootOverlay` with a palette-inversion flag; the
+-  two boot animations are meant to stay identical except color.
+ - The Home-Theme switch must fully reset the incoming theme's private state.
+ - Theme is latched at startup for asset/model coherence; live switching is only safe
+   through the settings hook that re-ensures assets and resets to root.
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
+index 81743a56a85..0764996f53e 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
+@@ -116,7 +116,8 @@ video.
+ 
+ - Parse once (on set change), never per frame.
+ - Texture cache (`mEsdeTexCache`, path -> GL texture) caches decodes, including misses (0),
+-  and is freed on reload. Game covers reuse the shared bounded async art path.
++  gives up the ones not drawn for the longest past 128 MB (`NanoEsdeArt.h`, with the SVGs and the
++  animations) and is freed on reload. Game covers reuse the shared bounded async art path.
+ - `mEsdeSysList` is a reused vector; the per-frame path only walks the resolved element
+   list and draws. GLES2 only; no new shaders.
+ 
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
+index c0625220226..4d4423fcb98 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
+@@ -4,9 +4,8 @@ An ES-DE theme is not one flat document: a base layer is overlaid by the selecte
+ `colorScheme`, `fontSize` and `aspectRatio` blocks, plus `${variables}` that any layer can define and
+ later layers override. Getting this layering right is what lets ONE theme adapt to every
+ option/panel; getting the precedence wrong silently corrupts colours, sizes and which layout file
+-loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::walk()` (a recursive descent over the XML,
+-following `<include>`s); this document records the model and where it matches - and where it does not
+-yet match - the ES-DE source (`es-core/src/ThemeData.cpp`).
++loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::parseFile()`; this document records the model,
++which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
+ 
+ ## Selection (which block of each kind is active)
+ 
+@@ -14,57 +13,35 @@ Resolved once at load in `Theme::load()`, each against the theme's declared capa
+ 
+ | kind | nano member | selection rule (matches ThemeData) |
+ |------|-------------|-------------------------------------|
+-| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it (and it is `selectable`), else the first declared variant. A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
++| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
+ | colorScheme | `mSelColorScheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
+-| fontSize | `mSelFontSize` | the setting if declared, else the first. Applies on a `name`-list match **or `all`**. |
+-| aspectRatio | `mSelAspect` | the setting if declared, else the first; `automatic` resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
+-| language | - | only `en_US` / `en_GB` (and unnamed) blocks apply; nano is single-language here. |
+-
+-A block whose condition fails is walked with `active = false`, so its `<variables>`/`<view>`/`<include>`
+-contribute nothing - exactly as if it were absent.
+-
+-## The two passes
+-
+-`walk()` runs in two phases so a variable defined anywhere is known before any view that references it:
+-
+-- **Phase 0 - variables.** Descends the whole active tree and records every active `<variables>`
+-  child into `mVars[name] = value`. Used by `subst()` for `${name}` expansion in later property values
+-  and `<include>` paths (so `./${system.theme}/colors.xml` and `${scaledimagetype}` resolve). Because
+-  `<include>`s are resolved *during* this descent, each node's own `<variables>` are gathered in a
+-  short pre-pass **before** its sibling `<include>`s - mirroring ES-DE's `parseVariables`-before-
+-  `parseIncludes` order - so an include resolves with the file's variables set even when the
+-  `<variables>` block is written after it (artflix declares `<rootpath>` below the
+-  `${rootpath}/${system.theme}` metadata includes; without the pre-pass those loaded with an empty path
+-  and every `${systemDescription}` / `${systemReleaseYear}` came out blank).
+-- **Phase 1 - views, layered.** Run once per layer `L = 0,1,2` (base, variant, aspectRatio); a
+-  `<view>` is collected only when its enclosing layer equals `L`, so later layers **override** earlier
+-  ones element-by-element (a union, last-wins). `variant` bumps the layer to >=1, `aspectRatio` to >=2;
+-  `colorScheme`/`fontSize`/`language` keep the current layer (they contribute variables and includes,
+-  not their own view layer). This yields **base < variant < aspectRatio** for view/property overrides,
+-  matching ThemeData's parse order for those three.
+-
+-## Variable precedence (known gap vs ES-DE)
+-
+-ThemeData applies the layers by a **fixed call sequence** - `parseVariables` (base), then
+-`parseFontSizes`, then `parseVariants`, then `parseAspectRatios` - at the top level and inside every
+-include and every selected block, with `mVariables[key] = value` overwriting. So the guaranteed
+-precedence is **base < fontSize < variant < aspectRatio**, *regardless of the order the blocks appear
+-in the XML*.
+-
+-nano's phase-0 collection is a single **document-order** walk: whichever active `<variables>` block is
+-encountered later overwrites earlier ones. For the conventional theme (which writes base, then
+-fontSize, then variant, then aspectRatio) document order already equals the layer order, so the result
+-is identical. It diverges only for a theme that (a) redefines the **same** variable in two different
+-layers **and** (b) orders those blocks against the convention (e.g. an `<aspectRatio>` block before a
+-`<variant>` block that set the same variable) - then nano takes the later-in-file value while ES-DE
+-takes the higher-layer value.
+-
+-Fixing this generically means tagging each `<variables>` assignment with its layer (0 base, 1 fontSize,
+-2 variant, 3 aspectRatio) and applying them in ascending layer order rather than document order. It is
+-deferred because it is a parser restructure (it also needs fontSize promoted to its own numbered layer
+-between base and variant, without disturbing the phase-1 base/variant/aspectRatio view layering) for a
+-low-frequency case; no reference theme has been observed to trigger it. Verify a fix by A/B-ing a theme
+-that deliberately cross-defines a variable out of order, at the affected option, against the control.
++| fontSize | `mSelFontSize` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
++| aspectRatio | `mSelAspect` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
++| language | `mSelLanguage` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
++
++A block whose condition fails is not read at all.
++
++## The parse order
++
++`Theme::parseFile()` is a port of ThemeData's order. There is one pass: a variable is resolved when it
++is defined and a property when its view is read, with the variables as they are at that moment. For the
++root file, and again for every included file, the order is
++
++1. `<transitions>` (a profile name), `<variables>`
++2. the selected `<colorScheme>`, `<fontSize>` and `<language>` blocks (variables and includes)
++3. `<include>`s, each read whole in this same order
++4. `<view>`s
++5. the selected `<variant>` blocks: 1 to 4 again inside each, then its `<aspectRatio>` blocks
++6. the selected `<aspectRatio>` blocks: `<variables>`, 2, 3 and 4 inside each
++
++A later value replaces an earlier one, so views layer as **base < variant < aspectRatio**, whatever order
++the blocks have in the file, and a variable redefined in an included file holds for the views read after
++it. A view's elements are kept by type and name; `finalize()` merges several primaries of one type in
++that key order, as ES-DE's views do.
++
++`${system.*}` stays raw in paths and variables (the renderer fills it in per system).
++`${system.X.noCollections}` is `${system.X}`, and a property with `${system.X.autoCollections}` or
++`${system.X.customCollections}` is left out: Nano's systems are never ES-DE collections.
+ 
+ ## fontSize as a layer
+ 
+@@ -80,9 +57,7 @@ walks its variables/includes; the medium default and the min(W,H) normalization
+ 
+ - selection: `NanoEsdeTheme.cpp` `Theme::load()` (`resolveOne` for variant/colorScheme, the
+   16:9-seeded automatic aspect loop, fontSize fallback).
+-- layering walk: `NanoEsdeTheme.cpp` `Theme::walk()` - the `variant`/`colorScheme`/`fontSize`/
+-  `aspectRatio`/`language` cases set `active && sel` and bump `layer`; phase 0 collects variables,
+-  phase 1 collects views per `targetLayer`.
++- parse order: `Theme::parseFile()` and the `parse*()` functions it calls.
+ - `${var}` expansion: `Theme::subst()`.
+ 
+ ## Verifying a change
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md
+index cacf3cf02a3..6167fbf2ccb 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md
+@@ -22,8 +22,9 @@ slide, fade dims through black, instant/other themes cut unchanged, rapid enter/
+ `NanoEsdeTheme` parses every `<transitions name="...">` profile (per-view-change animation:
+ `systemToSystem` / `systemToGamelist` / `gamelistToGamelist` / `gamelistToSystem`, each `instant` /
+ `slide` / `fade`) into `Capabilities::transitions`, and `Theme::load()` resolves the active profile
+-exactly like ES-DE's `ThemeData::setThemeTransitions` under the default `ThemeTransitions=automatic`:
+-the **first declared profile** (INSTANT when the theme declares none). The resolved enter/leave
++like ES-DE's `ThemeData::setThemeTransitions` under the default `ThemeTransitions=automatic`: the
++profile the active variant names (`<transitions>name</transitions>` in its block), else the **first
++declared profile** (INSTANT when the theme declares none). The resolved enter/leave
+ animations are exposed as `Theme::xsSystemToGamelist()` and `Theme::xsGamelistToSystem()` and logged
+ on the `esde: loaded` line (`xsSysToGl=` / `xsGlToSys=`).
+ 
+@@ -31,9 +32,8 @@ Resolution is verified against the ES-DE source for the bundled themes: slate an
+ `slide`, while adroit / carbon / art-book-next / modern / gameos / catppuccin resolve to `instant`
+ (so nano's current cut already matches those six; only the slide themes diverge).
+ 
+-Not yet modelled (follow-ups, all rare): `ThemeTransitions` set to an explicit profile name or
+-`builtin-slide` / `builtin-fade`, and a variant-defined transition override
+-(`sVariantDefinedTransitions`). The renderer should also read an optional
++Not yet modelled (a follow-up, rare): `ThemeTransitions` set to an explicit profile name or
++`builtin-slide` / `builtin-fade`. The renderer should also read an optional
+ `persist.gammaos.nano.esde.transition` override (`automatic` / `instant` / `slide` / `fade`).
+ 
+ ## The ES-DE model (reverse-engineered from es-app/src/views/ViewController.cpp)
+diff --git a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
+index 41e93d385af..c00c879ba4b 100644
+--- a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
++++ b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
+@@ -65,10 +65,10 @@ service gammaos-nano /system/bin/gammaos-nano
+ # context (SurfaceFlinger + WindowManager up) as a translucent, background-
+ # blurred layer over the running app, created hidden and toggled by
+ # sys.gammaos.nano.show_overlay (set by PhoneWindowManager on a power-hold).
+-# Opt-in via persist.gammaos.nano.overlay=1, and only meaningful once the system
+-# is fully up (SF must exist before readyToRun creates the layer), so it is
+-# gated on sys.boot_completed. It is NOT oneshot: it stays alive, hidden, ready
+-# to be summoned instantly. Same caps/groups/domain as the home service.
++# On unless persist.gammaos.nano.overlay=0, and only meaningful once the system
++# is fully up (SF must exist before readyToRun creates the layer): the first app
++# launch starts it (below). It is NOT oneshot: it stays alive, hidden, ready
++# to be summoned instantly. The home's groups and domain, and its caps plus KILL.
+ service gammaos-nano-overlay /system/bin/gammaos-nano --overlay
+     class core animation
+     user root
+@@ -132,7 +132,10 @@ on property:sys.gammaos.nano.app_launched=1 && property:init.svc.gammaos-nano=st
+ # re-acquires the CRTC and the flasher's OtaMenu OFF->ON power transition presents the flash UI with
+ # no black gap. We do NOT restart surfaceflinger (that cascaded a zygote/system_server restart via
+ # surfaceflinger.rc onrestart, relaunching the nano home over the flasher). prestage is a volatile
+-# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot.
++# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot. An overlay that was the
++# home and exited for the flasher is restarted by init (it is not oneshot): main.cpp ends each such
++# start while the flasher has the screen, so the home comes back only if the flasher ends without a
++# reboot. prestage stays 1: setting it again fires this again, and NanoOtaCheck.cpp reads it.
+ on property:sys.gammaos.ota.prestage=1
+     start gammaos-ota
+ 
+@@ -180,8 +183,8 @@ service nano-ce-unlock /system/bin/nano-ce-unlock.sh
+     seclabel u:r:su:s0
+ 
+ # GammaOS Nano: raise the codec DAPM speaker power-down delay (pmdown_time) early, before
+-# the boot chime's amp would power down (default ~5000 ms). On a first boot the setup wizard
+-# idles far longer than that after the chime, so the external speaker amp powers off and the
++# the early-boot audio's amp would power down (default ~5000 ms). On a first boot the setup wizard
++# idles far longer than that after the first sound, so the external speaker amp powers off and the
+ # vendor audio HAL never re-powers it -> the whole system is silent after setup (a reboot
+ # "fixes" it). Keeping the amp warm through the setup idle fixes it without holding card0.
+ # init-side (not nano-side) so it runs regardless of nano's render mode; device-agnostic glob
+@@ -252,11 +255,121 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
+ on property:init.svc.gammaos-nano=running
+     start joypad_uevent_fixup
+ 
++# Thimsy: a Nano instance that stops (an exit, a crash, the watchdog) leaves no screen hold
++# behind: PowerManagerService keeps the panel lit while sys.gammaos.nano.screen_hold (the home)
++# or sys.gammaos.nano.overlay.screen_hold (the resident overlay) is 1 (GammaosNanoScreenPin;
++# NanoIdlePolicy.h holdScreen). Each instance also clears its own when it starts. The same for the
++# home's sys.gammaos.nano.own_timeout, set while it runs the screen timeout itself, and for
++# sys.gammaos.nano.adb_usb_pause (adbd's USB side waits while it is 1), which only the instance
++# holding the USB-C lock sets: either may hold it, and the other one's stop clearing it is said again
++# by the holder within a tick (NanoMenuMtp.cpp adbUsbTick). The same for the kernel's write buffer,
++# which only the holder scales: the idle 32 MB again (as at post-fs-data below), so a cap scaled
++# down for a slow card is not left for a whole game when no Nano takes the lock over; a live holder
++# sees its cap changed at its next look and writes it again (NanoMenuMtp.cpp writeBufferLoop). And
++# a touch-only menu's hold on the panel's touches and the function button (dualfocus48;
++# NanoMenuOverlay.cpp panelTouchSync): a Nano that stopped with one up must not leave the panel's
++# app without touch or the game without the function button. (A crashed overlay is restarted, not
++# stopped: the new instance writes both again at its first look, and drop_input at its start.)
++on property:init.svc.gammaos-nano=stopped
++    setprop sys.gammaos.nano.screen_hold 0
++    setprop sys.gammaos.nano.own_timeout 0
++    setprop sys.gammaos.nano.adb_usb_pause 0
++    write /proc/sys/vm/dirty_bytes 33554432
++    write /proc/sys/vm/dirty_background_bytes 16777216
++    setprop sys.gammaos.nano.touch_hold -1
++    setprop sys.gammaos.nano.touch_only 0
++    setprop sys.gammaos.nano.mouse_hold 0
++
++# A crashed overlay is restarted, not stopped: its holds go with it so the game keeps its touches and mouse
++# until the new process writes them (review51).
++on property:init.svc.gammaos-nano-overlay=restarting
++    setprop sys.gammaos.nano.touch_hold -1
++    setprop sys.gammaos.nano.touch_only 0
++    setprop sys.gammaos.nano.mouse_hold 0
++
++on property:init.svc.gammaos-nano-overlay=stopped
++    setprop sys.gammaos.nano.overlay.screen_hold 0
++    setprop sys.gammaos.nano.adb_usb_pause 0
++    write /proc/sys/vm/dirty_bytes 33554432
++    write /proc/sys/vm/dirty_background_bytes 16777216
++    setprop sys.gammaos.nano.touch_hold -1
++    setprop sys.gammaos.nano.touch_only 0
++    setprop sys.gammaos.nano.mouse_hold 0
++
+ on property:apexd.status=ready
+     start joypad_uevent_fixup
+ 
+ on property:sys.boot_completed=1
++    start nano-seedrng-save
+     start joypad_uevent_fixup
++    start thimsy-dexopt
++
++# The kernel's write buffer: 32 MB before writes wait, 16 MB before it writes back, instead of
++# Android's 20 % and 10 % of RAM (about 1.2 GB on the RG Cube). A computer's copy to a slow SD card
++# filled that much, and every other write to the card waited behind it: saves took 19 s on average
++# and up to 75 s, and Nano froze (test 48). Set here so it holds before Nano runs and while no Nano
++# holds the USB-C lock; that Nano scales it while something is written and sets 32 MB again when
++# writing ends and at its start (NanoWriteBuffer.h, NanoMenuMtp.cpp writeBufferLoop). Writing the
++# *_bytes files sets the *_ratio ones to 0. post-fs-data: once /data is up, before the boot's own
++# large writes (an update's dexopt, the first boot's app installs). On a low-RAM device init.rc's
++# "on boot" sets dirty_background_ratio again; the kernel then writes back at half of dirty_bytes,
++# the same 16 MB, until Nano sets it.
++on post-fs-data
++    write /proc/sys/vm/dirty_bytes 33554432
++    write /proc/sys/vm/dirty_background_bytes 16777216
++
++# The CPU Quick Menu (nano-rescue, thimsy-os PLAN.md section 4): it watches the overlay's heartbeat
++# in /dev/nano and, when the overlay's GPU work is stuck (a game holding the GPU), the overlay is dead
++# or System Settings > CPU Quick Menu is on, shows the Quick Menu drawn by the CPU and gets past the
++# stuck app. Resident from boot in Nano mode, restarted if it dies (not oneshot). The default mount
++# namespace (not Nano's), so /proc lists every process for the direct close; SCHED_FIFO with locked
++# memory, so a stalled system cannot starve it.
++on early-init
++    mkdir /dev/nano 0755 root graphics
++
++on property:sys.boot_completed=1 && property:sys.gammaos.minimal_boot=1 && property:persist.gammaos.nano.overlay=1
++    start nano-rescue
++
++# One that dies with its menu up leaves the two keys it set: the game would get no controller, and the
++# function button and the overlay would go on leaving the Quick Menu to it. The pads stay Nano's when
++# the overlay is up (or asked for: it takes the raise now): given back first and then taken again, as
++# show_overlay is unset, not 0, until the overlay is first up. What it froze, system_server lets go.
++on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1
++    setprop sys.gammaos.nano.drop_input 0
++
++on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && property:sys.gammaos.nano.show_overlay=1
++    setprop sys.gammaos.nano.drop_input 1
++
++on property:init.svc.nano-rescue=restarting
++    setprop sys.gammaos.nano.rescue_active 0
++
++service nano-rescue /system/bin/nano-rescue
++    user root
++    group root graphics input readproc package_info system
++    capabilities SYS_NICE IPC_LOCK KILL
++    ioprio rt 0
++    rlimit rtprio 99 99
++    rlimit memlock 134217728 134217728
++    task_profiles MaxPerformance
++    disabled
++    seclabel u:r:su:s0
++
++# Puts the USB-C port back to dual role if Nano's monitor fix leaves it one-role (nano-typec-guard.sh).
++# Nano restarts it (ctl.restart) with each try; outside Nano's process group, a Nano crash leaves it running.
++service nano-typec-guard /system/bin/nano-typec-guard.sh
++    user root
++    group root
++    seclabel u:r:su:s0
++    disabled
++    oneshot
++
++# Compiles the apps setup installed without dexopt, once (thimsy-dexopt.sh).
++service thimsy-dexopt /system/bin/thimsy-dexopt.sh
++    user root
++    group root
++    seclabel u:r:su:s0
++    disabled
++    oneshot
+ 
+ # GammaOS Nano: universal FIXED_PERFORMANCE power-mode hint while the overlay UI
+ # is up, released when an app takes the foreground. nano flips
+@@ -290,8 +403,7 @@ on property:sys.gammaos.nano.fixedperf=0
+ # default namespace) to inject KEYCODE_SLEEP / KEYCODE_WAKEUP. That drives
+ # PowerManager's normal goToSleep -> doze -> suspend and wakeUp, giving a true
+ # low-power sleep instead of a blanked busy-poll. dosleep/dowake are set ONLY by the
+-# home nano (NanoMenuInput.cpp) and by drastic-nano's in-game power handler
+-# (drastic-nano/main.cpp doSleep), so these never fire in normal Android. Each
++# home nano (NanoMenuInput.cpp), so these never fire in normal Android. Each
+ # trigger resets its prop so the next sleep/wake is a fresh edge.
+ service nano-dosleep /system/bin/sh -c "/system/bin/input keyevent 223"
+     user root
+@@ -315,8 +427,84 @@ on property:sys.gammaos.nano.dowake=1
+     start nano-dowake
+     setprop sys.gammaos.nano.dowake 0
+ 
+-# Parked-home fallback: the resident home could not take the panel back after a
+-# drastic-nano session (NanoMenu::drasticParkSession); restart it cold.
+-on property:sys.gammaos.nano.park_restart=1
+-    setprop sys.gammaos.nano.park_restart 0
+-    restart gammaos-nano
++# The background scrape service (NanoScrapeQueue.h): a home writes the queue and sets
++# sys.gammaos.nano.scrape_run to a new token. It is its own process so a scrape outlives the home,
++# which exits when it starts a game. Low CPU and I/O priority on the little cores, so it does not
++# slow a game down. Its file label puts it in the homes' domain, whose network and storage access
++# it needs. BLOCK_SUSPEND lets it hold the nano_scrape wakelock (/sys/power/wake_lock) while it
++# runs, so a scrape goes on with the screen off; without it the write fails with EPERM.
++service gammaos-nano-scrape /system/bin/gammaos-nano-scrape
++    class core
++    user root
++    group root inet media_rw sdcard_rw everybody external_storage
++    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND
++    disabled
++    oneshot
++    priority 10
++    ioprio be 7
++    task_profiles ServiceCapacityLow LowIoPriority
++    # Killed before a running game when memory runs short (init's default makes it unkillable);
++    # the home then reports the scrape as stopped.
++    oom_score_adjust 800
++
++on property:sys.gammaos.nano.scrape_run=*
++    start gammaos-nano-scrape
++
++# The kernel's random generator, credited at early-init with the seed the last boot saved when it is
++# not ready yet (a device whose hardware generator does not feed it, like the RG Cube): otherwise
++# the vendor's BoringSSL self tests block early-init for about two seconds waiting for it. This file
++# is parsed before /vendor's, so this runs first. Nothing happens on a device whose generator is ready.
++# Not in off-mode charging: there those two seconds are what let the RG Cube's battery driver (a vendor
++# module) register before the charger looks for it. ro.bootmode is set before early-init; "unknown" is
++# init's value when the bootloader names no mode.
++on early-init && property:ro.bootmode=normal
++    exec_start nano-seedrng-load
++
++on early-init && property:ro.bootmode=unknown
++    exec_start nano-seedrng-load
++
++service nano-seedrng-load /system/bin/nano-seedrng load
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
++service nano-seedrng-save /system/bin/nano-seedrng save
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
++# The power button held: a shutdown even when system_server or Nano is stuck (nano-powerwatch). Not in
++# charger mode, which triggers "charger" instead of late-init.
++on late-init
++    start nano-powerwatch
++
++service nano-powerwatch /system/bin/nano-powerwatch
++    user root
++    group root input
++    capabilities SYS_BOOT
++    shutdown critical
++    seclabel u:r:su:s0
++
++# Shutdown and restart: init gives services 3 s to exit after SIGTERM and waits the whole 3 s for
++# any that don't. wificond and the RG Cube vendor's GNSS daemon (gpsd, which ignores SIGTERM) held
++# up every restart that way; stop kills them outright first.
++on shutdown
++    stop wificond
++    stop gpsd
++    # The hardware clock as the restart begins: the next boot logs how long it was from here to its
++    # kernel starting (nano-seedrng load).
++    exec u:r:su:s0 root root -- /system/bin/nano-seedrng shutdown
++
++# adbd's USB side waits while the USB-C port has no gadget (docked: the Cube is the USB host). Nano
++# sets sys.gammaos.nano.adb_usb_pause (NanoMenuMtp.cpp, adbUsbTick). adbd waits at its next open of
++# its USB function while sys.usb.adb.disabled is 1, and its network side runs on. Without it, adbd
++# opened the function every second while docked, and init set the whole gadget up again each time.
++on property:sys.gammaos.nano.adb_usb_pause=1
++    setprop sys.usb.adb.disabled 1
++
++on property:sys.gammaos.nano.adb_usb_pause=0
++    setprop sys.usb.adb.disabled 0
+diff --git a/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py b/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
+index 64560a1f16f..52702c2f53a 100644
+--- a/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
++++ b/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
+@@ -23,7 +23,9 @@ def read_creds(path):
+     if not os.path.exists(path):
+         sys.exit("error: %s not found. Copy the values into it first." % path)
+     vals = {}
+-    with open(path, "r", encoding="utf-8") as f:
++    # -sig: Windows editors and PowerShell may start the file with a byte order mark,
++    # which would become part of the first line's name.
++    with open(path, "r", encoding="utf-8-sig") as f:
+         for line in f:
+             line = line.strip()
+             if not line or line.startswith("#") or "=" not in line:
+@@ -78,14 +80,18 @@ def main():
+         f.write("\n".join(lines))
+     os.chmod(OUT, 0o600)
+ 
+-    # Force a recompile of the translation unit that consumes the credentials.
++    # Force a recompile of the translation units that consume the credentials.
+     # The generated header is pulled in via __has_include, which the build's
+     # dependency tracker does not record when the file was previously absent, so
+     # without this touch a rebuild would keep the stale object and ignore the
+     # (re)generated credentials.
+-    consumer = os.path.join(HERE, "NanoMenuScraper.cpp")
+-    if os.path.exists(consumer):
+-        os.utime(consumer, None)
++    for name in sorted(os.listdir(HERE)):
++        if not name.endswith(".cpp"):
++            continue
++        consumer = os.path.join(HERE, name)
++        with open(consumer, "rb") as f:
++            if b'#include "NanoScraperDevCreds.h"' in f.read():
++                os.utime(consumer, None)
+ 
+     print("wrote %s (softname=%s, devid %d bytes, devpassword %d bytes)"
+           % (OUT, softname, len(devid), len(devpw)))
 diff --git a/frameworks/base/cmds/gammaos-nano/liba52/README.md b/frameworks/base/cmds/gammaos-nano/liba52/README.md
 new file mode 100644
 index 00000000000..1e926f12945
@@ -2944,10 +3833,10 @@ index 00000000000..ad0f9a01acf
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
 new file mode 100644
-index 00000000000..e573eb0b74e
+index 00000000000..21b4017ae6d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2975,6 +3864,7 @@ index 00000000000..e573eb0b74e
 +
 +void buttonMapPaths(android::bmap::ReaderPaths* /*out*/) {}
 +bool axisTriggerHotkeys() { return false; }
++std::string builtInButtonLabel(int /*evdev*/) { return std::string(); }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
@@ -10222,10 +11112,10 @@ index 00000000000..745a199be6e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..8e0312d852d
+index 00000000000..bf2be6ca6d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,68 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10248,6 +11138,8 @@ index 00000000000..8e0312d852d
 +// they take the answer as data (bmap::ReaderPaths in NanoButtonMap.h); NanoMenuButtonMap.cpp asks
 +// this seam for it each time the map opens.
 +#pragma once
++
++#include <string>
 +
 +namespace android {
 +namespace bmap {
@@ -10281,6 +11173,15 @@ index 00000000000..8e0312d852d
 +//   - Host: the firmware's.
 +// A constant: no read, no file.
 +bool axisTriggerHotkeys();
++
++// The name printed on the handheld's own button that sends evdev (a gamepad.rst code: BTN_SOUTH the
++// bottom one), for the pad service's device while its built-in controls are in hand
++// (bmap::padModelForPadd); "" when it is not known, and the button keeps its name by position.
++//   - Firmware: "": the built-in pad's names come from the button map's pads.json.
++//   - Linux: device.json's pad.labels (ro.thimsy.device.button_label.<button>, thimsy-prop boot).
++//   - Host: the firmware's.
++// One key read, on the menu thread when a pad's model is made; never per frame.
++std::string builtInButtonLabel(int evdev);
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h

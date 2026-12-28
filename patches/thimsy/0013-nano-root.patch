@@ -2617,7 +2617,7 @@ index 00000000000..80bb573a04c
 +#endif  // THIMSY_SHADERC_PREPROCESS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp
 new file mode 100644
-index 00000000000..5f5839cb41f
+index 00000000000..1641d7f04e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp
 @@ -0,0 +1,398 @@
@@ -2784,7 +2784,7 @@ index 00000000000..5f5839cb41f
 +        v.value = value;
 +        v.file = file;
 +        v.line = line;
-+        conf.keys[key] = v;  // a later line of the same key wins
++        conf.keys.emplace(key, v);  // of two lines with one key RetroArch keeps the first
 +    }
 +    return conf;
 +}
@@ -3909,7 +3909,7 @@ index 00000000000..31671f402ae
 +#endif  // THIMSY_SHADERC_SOURCEFS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Version.h b/frameworks/base/cmds/gammaos-nano/shaderc/Version.h
 new file mode 100644
-index 00000000000..89de92136ec
+index 00000000000..577e654039c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Version.h
 @@ -0,0 +1,20 @@
@@ -3923,7 +3923,7 @@ index 00000000000..89de92136ec
 +#ifndef THIMSY_SHADERC_VERSION_H
 +#define THIMSY_SHADERC_VERSION_H
 +
-+#define THIMSY_SHADERC_VERSION "1.0.0"
++#define THIMSY_SHADERC_VERSION "1.0.1"
 +
 +#ifndef THIMSY_GLSLANG_VERSION
 +#define THIMSY_GLSLANG_VERSION "unknown"
