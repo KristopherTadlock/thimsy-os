@@ -13,7 +13,7 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
-#include "NanoEsdeFiles.h"     // folderHolds
+#include "NanoEsdeFiles.h"     // folderHolds, FolderNames
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
@@ -237,12 +237,11 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
     }
     scraperEnsureLoaded();
     const XmbSystem& s = mXmbSystems[sysIdx];
-    // Whether the media folders of a game's folder hold anything of these types, each looked at once: a
-    // system without any must not look for a file per game, type and file type on the render thread.
+    // The media folders for a game's folder that hold anything of these types, each looked at once.
     std::unordered_map<std::string, bool> holds;
-    auto foldersHold = [&](const std::string& rom) {
-        std::vector<std::string> sysDirs, names;
-        if (!esdeMediaLayout(rom, -1, &sysDirs, &names, nullptr)) return false;
+    auto mediaDirs = [&](const std::string& rom) {
+        std::vector<std::string> out, sysDirs, stems;
+        if (!esdeMediaLayout(rom, -1, &sysDirs, &stems, nullptr)) return out;
         for (const auto& t : mediaTypes) {
             const char* sub = esdeMediaSubdir(t);
             if (!sub) continue;
@@ -251,34 +250,54 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
                     const std::string dir = root + sd + "/" + sub;
                     auto it = holds.find(dir);
                     if (it == holds.end()) it = holds.emplace(dir, esdefiles::folderHolds(dir)).first;
-                    if (it->second) return true;
+                    if (it->second) out.push_back(dir);
                 }
         }
+        return out;
+    };
+    esdefiles::FolderNames names;
+    auto named = [&](const std::string& rom, const std::vector<std::string>& dirs) {
+        std::vector<std::string> sysDirs, stems;
+        if (dirs.empty() || !esdeMediaLayout(rom, -1, &sysDirs, &stems, nullptr)) return false;
+        for (const auto& dir : dirs)
+            for (const auto& stem : stems)
+                if (names.has(dir, stem)) return true;
         return false;
     };
-    std::string folder = "?";   // of the last game, and whether its media folders hold anything
-    bool held = false;
-    for (const auto& rom : s.roms) {
+    // Real ES-DE downloaded_media of the exact requested type. The DISPLAY path (esdeGameMediaTex
+    // -> esdeGameMediaPath) reads downloaded_media FIRST, so the trigger MUST scan it too, or a
+    // game whose only cover lives in ES-DE downloaded_media shows that cover while the layout
+    // stays on the no-media fallback variant (Art Book Next's gamelist-list-metadata-cover would
+    // stay on gamelist-list-basic even with a cover present). That looks for a file per type, name and
+    // file type, so only for a game that has one by the folders' names (mayHaveFile).
+    auto gameHas = [&](const std::string& rom, bool mayHaveFile) {
+        const bool app = nanoscraper::appFile(rom);
+        for (const auto& t : mediaTypes)
+            if ((mayHaveFile && !esdeGameMediaPath(rom, t).empty()) || (app && !androidGameIcon(rom, t).empty()))
+                return true;
+        // nano's own scrape store: a single per-game box (also used for the video element) plus an
+        // optional fanart, so a box/cover/screenshot/... type maps onto "has a box".
+        const ScrapeEntry* se = scrapeEntryFor(rom);
+        return se && ((wantBox && !se->box.empty()) || (wantFan && !se->fan.empty()));
+    };
+    // The game that had some the last time (at first the first one) nearly always answers, without the
+    // names of a folder of thousands of pictures.
+    size_t& at = mEsdeMediaAt[{sysIdx, mediaTypes}];
+    if (at < s.roms.size() && gameHas(s.roms[at], !mediaDirs(s.roms[at]).empty())) return true;
+    std::string folder = "?";   // of the last game, and the media folders for it
+    std::vector<std::string> dirs;
+    for (size_t i = 0; i < s.roms.size(); i++) {
+        const std::string& rom = s.roms[i];
         const size_t sl = rom.find_last_of('/');
         const size_t len = sl == std::string::npos ? 0 : sl;
         if (len != folder.size() || rom.compare(0, len, folder) != 0) {
             folder.assign(rom, 0, len);
-            held = foldersHold(rom);
+            dirs = mediaDirs(rom);
         }
-        // Real ES-DE downloaded_media of the exact requested type. The DISPLAY path (esdeGameMediaTex
-        // -> esdeGameMediaPath) reads downloaded_media FIRST, so the trigger MUST scan it too, or a
-        // game whose only cover lives in ES-DE downloaded_media shows that cover while the layout
-        // stays on the no-media fallback variant (Art Book Next's gamelist-list-metadata-cover would
-        // stay on gamelist-list-basic even with a cover present). Cached per rom+type.
-        if (held || nanoscraper::appFile(rom))
-            for (const auto& t : mediaTypes)
-                if (!esdeGameMediaPath(rom, t).empty() || !androidGameIcon(rom, t).empty()) return true;
-        // nano's own scrape store: a single per-game box (also used for the video element) plus an
-        // optional fanart, so a box/cover/screenshot/... type maps onto "has a box".
-        const ScrapeEntry* se = scrapeEntryFor(rom);
-        if (!se) continue;
-        if (wantBox && !se->box.empty()) return true;
-        if (wantFan && !se->fan.empty()) return true;
+        if (gameHas(rom, named(rom, dirs))) {
+            at = i;
+            return true;
+        }
     }
     return false;
 }

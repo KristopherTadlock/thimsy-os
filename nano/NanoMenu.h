@@ -2831,6 +2831,7 @@ private:
     // every image/video mediaType maps onto "has a scraped box". esdeSystemHasMedia scans a
     // system's roms for that; esdeEffectiveVariant resolves the per-system variant name.
     bool esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& mediaTypes);
+    std::map<std::pair<int, std::vector<std::string>>, size_t> mEsdeMediaAt;   // the game it found some at last
     std::string esdeEffectiveVariant(const std::string& selectedVariant, int sysIdx);
     // Shared ES-DE chrome: rounded background plate, help-icon path lookup, and the
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).

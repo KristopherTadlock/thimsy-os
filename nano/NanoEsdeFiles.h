@@ -27,6 +27,8 @@
 #include <unistd.h>
 
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace android {
 namespace esdefiles {
@@ -71,6 +73,45 @@ inline bool folderHolds(const std::string& path) {
     closedir(d);
     return any;
 }
+
+// The names in the media folders that a search over many games goes through. Each folder is read once, when
+// it is first asked for, so a game costs a look in memory and not one on the card per file type. Upper and
+// lower case are the same (ASCII), as on a card: what is found here is still to be looked for by its path.
+class FolderNames {
+public:
+    // Whether dir holds a file of this name with an extension. The name can have folders ("Game/EBOOT").
+    bool has(const std::string& dir, const std::string& name) {
+        const size_t sl = name.find('/');
+        if (sl == std::string::npos) return at(dir).count(fold(name)) != 0;
+        // A folder below is opened only when it is there: a system can have one for each game.
+        const std::string sub = name.substr(0, sl);
+        return at(dir).count(fold(sub) + "/") != 0 && has(dir + "/" + sub, name.substr(sl + 1));
+    }
+
+private:
+    static std::string fold(std::string s) {
+        for (char& c : s)
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        return s;
+    }
+    // A folder's files without their extension, and its folders with a '/' after them.
+    const std::unordered_set<std::string>& at(const std::string& dir) {
+        const auto [it, fresh] = mRead.try_emplace(dir);
+        std::unordered_set<std::string>& names = it->second;
+        DIR* d = fresh ? opendir(dir.c_str()) : nullptr;
+        if (!d) return names;
+        while (const struct dirent* e = readdir(d)) {
+            const std::string n = fold(e->d_name);
+            const size_t dot = n.find_last_of('.');
+            if (e->d_type != DT_REG) names.insert(n + "/");   // or a file system that does not tell
+            if (e->d_type != DT_DIR && dot != std::string::npos) names.insert(n.substr(0, dot));
+        }
+        closedir(d);
+        return names;
+    }
+
+    std::unordered_map<std::string, std::unordered_set<std::string>> mRead;
+};
 
 // A game's path as a gamelist or collection gives it (below its ROM folder): it names something, and no
 // folder of it is "..".
