@@ -130,11 +130,12 @@ public:
     // PTS domain so both clocks agree. Discarding the sound instead started it ahead of the picture by
     // the picture's whole cold start (the bbb desync).
     // One worker that reads pictures and sound must not wait for good on a full ring: the .avi one feeds
-    // pictures meanwhile, and the .ts one calls drainPreroll() when the first picture can only come after
-    // more sound. What goes then is counted in armOrigin(), so the clock tells what is heard.
+    // pictures meanwhile, and the .ts one calls drainPreroll(), again and again, while the first picture can
+    // only come after more sound. What goes then is counted in armOrigin(), so the clock tells what is heard.
+    // `pictureSec`: sound from before this time is not played (below zero: all of it is).
     void   setPrerollMute(bool m) { if (m) mPreroll.mute(); else mPreroll.unmute(); }
     void   drainPreroll() { mPreroll.drain(); }
-    void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
+    void   armOrigin(double originPtsSec, double pictureSec = -1.0);   // un-mute + set the shared PTS origin
     bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
 
     Meta meta() const;                          // thread-safe copy of the current track's tags

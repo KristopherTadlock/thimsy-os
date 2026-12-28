@@ -205,8 +205,8 @@ class PlayClock {
 // ---- the wait for a video's first picture ----
 
 // A video's sound is silent until its first picture. It waits in the ring, so both start at the same place;
-// where the pictures can only come after sound that has no room any more, drain() lets it go. What went is
-// counted: the sound that plays first lies that much later in the title, and its clock must say so.
+// where the pictures can only come after sound that has no room any more, drain() lets some of it go. What
+// went is counted: the sound that plays first lies that much later in the title, and its clock must say so.
 class Preroll {
  public:
     void mute() {
@@ -214,28 +214,56 @@ class Preroll {
         mMuted.store(true);
     }
     void unmute() { mMuted.store(false); }
-    void drain() { mDrain.store(true); }   // until the next mute(); nothing without one
+    // Once: what the callback would play next goes. Sound that goes after its picture is on the way would be
+    // missing behind it.
+    void drain() { mDrain.store(true); }
     bool muted() const { return mMuted.load(std::memory_order_relaxed); }
 
     // The callback's, while muted: `samples` would have been played (whole frames of `channels`, at most
     // readable()).
     void pass(PcmRing& ring, size_t samples, int channels) {
-        if (channels <= 0 || !mDrain.load(std::memory_order_relaxed)) return;
+        if (channels <= 0 || !mDrain.exchange(false)) return;
         ring.skip(samples);
         mGone.fetch_add((int64_t)(samples / (size_t)channels), std::memory_order_relaxed);
     }
 
-    // The seconds that went since the last call or forget(). For when no callback counts, as forget().
-    double takeGone(int rate) {
-        const int64_t frames = mGone.exchange(0);
-        return rate > 0 ? (double)frames / (double)rate : 0.0;
+    // Ends the wait. SOUND: the time of the first sound there was; PICTURE: of the first picture. Sound from
+    // before the picture is not played, whether it is in the ring already or still to come: a recording can
+    // start seconds before its first key picture. Returns the time of the first sound that is heard. For when
+    // no callback counts, as forget().
+    double arm(double sound, double picture, int rate) {
+        const int64_t gone = mGone.exchange(0);
+        int64_t early = 0;
+        if (rate > 0) {
+            sound += (double)gone / (double)rate;
+            if (picture > sound) early = (int64_t)((picture - sound) * (double)rate);
+            sound += (double)early / (double)rate;
+        }
+        mEarly.store(early);
+        mMuted.store(false);
+        return sound;
     }
-    void forget() { mGone.store(0); }
+    void forget() {
+        mGone.store(0);
+        mEarly.store(0);
+    }
+
+    // The callback's, once armed: takes the sound from before the picture out of the ring. False while there
+    // is more of it to come; nothing may be played then.
+    bool skipEarly(PcmRing& ring, int channels) {
+        const int64_t early = mEarly.load(std::memory_order_relaxed);
+        if (early <= 0 || channels <= 0) return true;
+        const int64_t frames = std::min(early, (int64_t)(ring.readable() / (size_t)channels));
+        ring.skip((size_t)frames * (size_t)channels);
+        mEarly.store(early - frames, std::memory_order_relaxed);
+        return frames == early;
+    }
 
  private:
     std::atomic<bool> mMuted{false};
     std::atomic<bool> mDrain{false};
-    std::atomic<int64_t> mGone{0};
+    std::atomic<int64_t> mGone{0};    // frames that went during the wait
+    std::atomic<int64_t> mEarly{0};   // frames still to go before the first that is heard
 };
 
 // ---- the menu sounds' voices ----

@@ -534,11 +534,11 @@ void NanoAudioPlayer::resumeOutput() {
 // path with a seek already applied (mp4/mov resume, .ts normalized) the raw position already
 // equals the media time, so the offset is ~0; for live (raw MPEG-TS PTS, no seek) it is the raw
 // first PTS. Sound that was let go during the mute (drainPreroll) had its time too: what is heard first
-// lies behind it. No callback counts meanwhile, so nothing goes between the two.
-void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
+// lies behind it, and so it does when the sound starts before `pictureSec`. No callback counts meanwhile,
+// so nothing goes between the two.
+void NanoAudioPlayer::armOrigin(double videoFirstPtsSec, double pictureSec) {
     nanoaudio::CallbackGate::Hold hold(mGate);
-    mOriginPts.store(videoFirstPtsSec + mPreroll.takeGone(mClock.rate()) - mClock.seconds());
-    mPreroll.unmute();
+    mOriginPts.store(mPreroll.arm(videoFirstPtsSec, pictureSec, mClock.rate()) - mClock.seconds());
 }
 
 void NanoAudioPlayer::togglePause() {
@@ -707,7 +707,9 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
 void NanoAudioPlayer::fillFromRing(int16_t* dst, int32_t numFrames, int ch) {
     if (ch <= 0) return;
     const int32_t want = numFrames * ch;
-    int32_t toRead = (int32_t)std::min((size_t)want, mRing.readable());
+    // Not begun: all the sound there is lies before the first picture.
+    const bool begun = mPreroll.muted() || mPreroll.skipEarly(mRing, ch);
+    int32_t toRead = begun ? (int32_t)std::min((size_t)want, mRing.readable()) : 0;
     toRead -= toRead % ch;   // whole frames only: half a one would swap the sides from then on
 
     // Step 1 start-together preroll: emit SILENCE and FREEZE the clock until the host arms the

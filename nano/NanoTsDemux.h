@@ -126,6 +126,7 @@ public:
     // read pointer and flushing BOTH sinks so video + audio resume together (in sync) at
     // the new position.
     void seek(double targetSec);
+    bool sought() const { return mVidFeedGen.load() != 0; }   // since start()
 
     // CEA-608 captions: enable extraction from the video PES user_data and decode the
     // given line-21 channel (0=CC1..3=CC4). Disabled by default (zero cost when off).

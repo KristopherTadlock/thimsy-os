@@ -224,13 +224,15 @@ TEST(Preroll, TheSoundWaitsForThePicture) {
     EXPECT_TRUE(wait.muted());
     wait.pass(ring, 4, 2);
     EXPECT_EQ(ring.readable(), (size_t)4);
-    wait.unmute();
+    EXPECT_EQ(wait.arm(0.0, 0.0, 2), 0.0);
     EXPECT_FALSE(wait.muted());
-    EXPECT_EQ(wait.takeGone(2), 0.0);
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    EXPECT_EQ(ring.readable(), (size_t)4);
 }
 
 // The first key picture lies behind more sound than the ring holds: what is let go is counted, or the sound
-// would be that far ahead of the picture for the rest of the title.
+// would be that far ahead of the picture for the rest of the title. Each time makes room once: a decoder that
+// is slow to start after that costs no more sound.
 TEST(Preroll, SoundThatWasLetGoIsCountedOnce) {
     PcmRing ring;
     ring.reserve(16);
@@ -240,10 +242,65 @@ TEST(Preroll, SoundThatWasLetGoIsCountedOnce) {
     wait.mute();
     wait.drain();
     wait.pass(ring, 4, 2);
+    wait.drain();
     wait.pass(ring, 4, 2);
+    wait.pass(ring, 4, 2);   // not asked for
     EXPECT_EQ(ring.readable(), (size_t)4);
-    EXPECT_NEAR(wait.takeGone(2), 2.0, 1e-9);   // four frames of two samples, two a second
-    EXPECT_EQ(wait.takeGone(2), 0.0);
+    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 2.5, 1e-9);   // four frames of two samples, two a second
+    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 0.5, 1e-9);
+}
+
+// A recording that starts in the middle of a group: its first key picture is at 2 s, its sound at 0.
+TEST(Preroll, SoundFromBeforeTheFirstPictureIsNotPlayed) {
+    PcmRing ring;
+    ring.reserve(16);
+    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    ring.write(s, 12);
+    Preroll wait;
+    wait.mute();
+    EXPECT_NEAR(wait.arm(0.0, 2.0, 2), 2.0, 1e-9);
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    int16_t first = 0;
+    ring.read(&first, 1, 1.0f);
+    EXPECT_EQ(first, 9);   // the fifth frame, two seconds in
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    EXPECT_EQ(ring.readable(), (size_t)3);
+}
+
+// Its first key picture is at 4 s, behind more than the ring holds: one second had to go, one is in the ring
+// and two are still to be read when the picture comes.
+TEST(Preroll, EarlySoundThatIsStillToComeIsNotPlayedEither) {
+    PcmRing ring;
+    ring.reserve(16);
+    const int16_t s[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    ring.write(s, 8);
+    Preroll wait;
+    wait.mute();
+    wait.drain();
+    wait.pass(ring, 4, 2);
+    EXPECT_NEAR(wait.arm(0.0, 4.0, 2), 4.0, 1e-9);
+    EXPECT_FALSE(wait.skipEarly(ring, 2));
+    EXPECT_EQ(ring.readable(), (size_t)0);
+    ring.write(s, 6);
+    EXPECT_FALSE(wait.skipEarly(ring, 2));
+    ring.write(s, 6);
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    int16_t first = 0;
+    ring.read(&first, 1, 1.0f);
+    EXPECT_EQ(first, 3);
+}
+
+// Sound that begins after the first picture plays from its own start.
+TEST(Preroll, SoundThatBeginsAfterThePictureLosesNothing) {
+    PcmRing ring;
+    ring.reserve(8);
+    const int16_t s[] = {1, 2, 3, 4};
+    ring.write(s, 4);
+    Preroll wait;
+    wait.mute();
+    EXPECT_NEAR(wait.arm(1.5, 1.0, 2), 1.5, 1e-9);
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    EXPECT_EQ(ring.readable(), (size_t)4);
 }
 
 TEST(Preroll, ASeekForgetsWhatWentAndWaitsAgain) {
@@ -259,7 +316,10 @@ TEST(Preroll, ASeekForgetsWhatWentAndWaitsAgain) {
     wait.forget();
     wait.pass(ring, 2, 2);
     EXPECT_EQ(ring.readable(), (size_t)2);
-    EXPECT_EQ(wait.takeGone(2), 0.0);
+    EXPECT_EQ(wait.arm(0.0, 9.0, 2), 9.0);
+    wait.forget();   // sought before all of the early sound had come
+    EXPECT_TRUE(wait.skipEarly(ring, 2));
+    EXPECT_EQ(ring.readable(), (size_t)2);
 }
 
 // ---- the gate ----

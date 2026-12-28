@@ -3914,6 +3914,10 @@ void NanoMenu::videoTick() {
                 // .avi: the audio's clock is the time in the film already, also after a Resume, where the
                 // first frame can still be the one from the start.
                 if (mVidAviMode) { org = 0.0; mVidAudio.setPrerollMute(false); }
+                // A recording or channel can start seconds before its first key picture. That sound is left
+                // out: a picture so far ahead of the sound is not made to wait for it (PicturePace), and
+                // would stay ahead. After a seek the picture does wait, and the first frame is an old one.
+                else if (mVidTsAudio && !mVidTsDemux.sought()) mVidAudio.armOrigin(org, mVideoTest->firstFramePts());
                 else mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
                 mVidAudioStarted = true;
                 VLOGI("vidStartTogether: armed audio origin=%.3f (tsAudio=%d) at t=%.3f",
