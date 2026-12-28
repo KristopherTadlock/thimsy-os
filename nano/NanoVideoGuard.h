@@ -17,7 +17,8 @@
 // NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 // followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-// again, and how much of a decoded picture its memory really holds. Header only, host-tested
+// again, when the next video may take the decoder, and how much of a decoded picture its memory really
+// holds. Header only, host-tested
 // (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
@@ -257,6 +258,20 @@ inline bool soundRejoins(double picture, double sound, bool ended, double length
     constexpr double kApartSec = 3.0;
     if (sound <= 0.5 || picture - sound <= kApartSec) return false;
     return !ended || (brokeOff < kBrokenSoundTries && picture < length && sound + kApartSec < length);
+}
+
+// Whether the next video may make its decoder. Some devices have one at a time: a decoder made while the
+// last one still closes hangs or fails there. FREE: no other is open or closing. SINCE (0: not waiting) is
+// the caller's, and is set back when the video may start. A decoder that never finishes closing holds the
+// next one up for kDecoderWaitMs only.
+constexpr int64_t kDecoderWaitMs = 6000;
+inline bool decoderTurn(bool free, int64_t nowMs, int64_t* sinceMs) {
+    if (!free) {
+        if (*sinceMs == 0) *sinceMs = nowMs;
+        if (nowMs - *sinceMs < kDecoderWaitMs) return false;
+    }
+    *sinceMs = 0;
+    return true;
 }
 
 // The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane

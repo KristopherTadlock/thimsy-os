@@ -1053,23 +1053,15 @@ void NanoMenu::drawPhotoBanner() {
     if (remain < outMs) vis = fminf(vis, clamp01(remain / outMs));
     const float alpha = vis;
 
-    // Compact RA-card sizing. CRUCIAL: ps3::fontScale() returns a drawText *scale
-    // multiplier* (~2-4), NOT a pixel height. Card geometry must be in PIXELS, so derive the on-screen
-    // pixel height (basePx, incl. the user Font Size uf) and size the card from that; fs is used only for
-    // measureText/drawText. (The old code used the scale as pixels, so the card collapsed to a ~7px sliver
-    // that looked like a stray underline under full-height text.)
-    const float uf     = ps3::gFontScale;                     // user Font Size (drawText/measureText apply it)
-    const float basePx = fmaxf(mn * 0.030f, 20.0f);           // pre-user-scale text height in device px
-    const float fs     = ps3::fontScale(basePx);              // scale for that pixel height
-    const float fpx    = basePx * uf;                         // actual rendered text pixel height
-    const float padX   = fpx * 0.80f;
-    const float padY   = fpx * 0.52f;
-    const float margin = fmaxf(mn * 0.03f, 16.0f);            // keep clear of any overscan edge
-
-    // Text column caps the card at ~44% of the width; anything longer marquees inside the card.
-    const float textColW = fmaxf(fpx * 3.0f, W * 0.44f - padX * 2.0f);
-    const float fullTw = measureText(txt, fs);
-    const float colW = fminf(fullTw, textColW);
+    // Compact RA-card sizing, in device pixels (nanophoto::bannerCard, host-tested). Not ps3::fontScale():
+    // that takes virtual 1080-line pixels, so on a small panel the text came out at half the card's size.
+    const nanophoto::BannerCard card = nanophoto::bannerCard(W, H, ps3::gFontScale);
+    const float fs     = card.scale;                          // for measureText/drawText only
+    const float fpx    = card.textPx;                         // the text's height on the panel
+    const float padX   = card.padX;
+    const float padY   = card.padY;
+    const float margin = card.margin;                         // keep clear of any overscan edge
+    const float colW = nanophoto::bannerColumn(card, W, measureText(txt, fs));   // longer text marquees in it
     const float cardW = padX + colW + padX;
     const float cardH = fpx + padY * 2.0f;
 
@@ -1111,7 +1103,7 @@ void NanoMenu::drawPhotoBanner() {
                                && mPs3ClockBarStamp >= 0.0f && nanophoto::sinceS(mEffectTime, mPs3ClockBarStamp) < 0.5f
                                && (mPs3ClockBarR - mPs3ClockBarL) > mn * 0.10f
                                && (mPs3ClockBarBot - mPs3ClockBarTop) > 4.0f;
-    float bx, by, bW, bH, bRad, tPadX, bFs, tColW, baseY;
+    float bx, by, bW, bH, bRad, tPadX, bFs, tColW, textY;
     if (clockBarFresh) {
         // COVER the clock bar at its exact rect; slide in from the right. Text uses the clock's own font
         // size and baseline so it lines up perfectly (vertically centred) with where the clock time sits.
@@ -1123,13 +1115,13 @@ void NanoMenu::drawPhotoBanner() {
         bFs   = ps3::fontScale(ps3::CLOCK_SIZE);
         tPadX = bH * 0.42f;
         tColW = bW - tPadX * 2.0f;
-        baseY = mPs3ClockBarBaseY;
+        textY = ps3::baselineToTopY(mPs3ClockBarBaseY, bFs);
     } else {
         bW = cardW; bH = cardH; bRad = fpx * 0.42f;
         bx = (W - cardW - margin) + (1.0f - vis) * (cardW + margin);
         by = fmaxf(mn * 0.130f, 64.0f);
         bFs = fs; tPadX = padX; tColW = colW;
-        baseY = by + bH * 0.5f + fpx * 0.34f;
+        textY = nanophoto::bannerTextY(card, by, bH);
     }
 
     // Frosted-glass body: an accent-tinted rounded frame at the OUTER extent (== the clock rect when
@@ -1168,7 +1160,7 @@ void NanoMenu::drawPhotoBanner() {
         shown = vs;
     }
     const float tx = bx + tPadX;
-    drawText(shown.c_str(), tx, ps3::baselineToTopY(baseY, bFs), bFs, iR, iG, iB, alpha);
+    drawText(shown.c_str(), tx, textY, bFs, iR, iG, iB, alpha);
 
     mNdsFontPref = prevFont;
     mTextOutlineMode = prevOutline;
@@ -2745,13 +2737,13 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
                 mPs3BindCache.erase("XMB Wave"); }   // this flips the wave outside the chooser: drop the cached row so it re-reads
     // A video file on the TOP panel drives the single video decoder instead of a still.
     if (video) {
-        if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; } mWpTopW = 0; mWpTopH = 0; mWpPathTop = file;
-        mWpTopIsVideo = true;
-        wpVideoStart(file);
+        if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; } mWpTopW = 0; mWpTopH = 0;
+        if (mWpVideoRefused == file) mWpVideoRefused.clear();   // chosen by hand: tried again
+        wpVideoWant(file);   // opens once the picker's preview has let go of the decoder
         mDisplayDirty = true;
         return true;
     }
-    if (tgt == 0 && mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+    if (tgt == 0 && mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
     // The chosen still goes straight into the target slot. Do NOT go through loadWallpaperTextures(): it
     // re-reads the prop we just set, and property_set may not have propagated to this process's read cache
     // yet (a socket round-trip to property_service), so it would read the stale value and the live apply
@@ -2782,7 +2774,7 @@ void NanoMenu::openWallpaperPicker(int target) {
 
 // Theme Settings -> open the same album grid but listing the VIDEO library, to pick a video wallpaper for
 // the TOP screen (single HW decoder -> top only). Cells are film badges (no offline video thumbnails);
-// selecting one short-circuits straight into wallpaperApplyPick -> wpVideoStart (no crop/still viewer).
+// selecting one short-circuits straight into wallpaperApplyPick -> wpVideoWant (no crop/still viewer).
 void NanoMenu::openVideoWallpaperPicker() {
     videoEnsureLoaded();
     videoDrainScanResults();   // publish any already-finished video scan (see openWallpaperPicker)
@@ -2803,7 +2795,7 @@ void NanoMenu::clearWallpaper() {
                 mPs3BindCache.erase("XMB Wave"); }   // wave restored outside the chooser: drop the cached row so it re-reads
     // Free the textures directly (the just-cleared props may not have propagated to this process's read
     // cache yet, so re-reading them could keep the old wallpaper alive).
-    if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+    if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
     if (mWpTexTop)    { glDeleteTextures(1, &mWpTexTop);    mWpTexTop = 0; }    mWpTopW = 0; mWpTopH = 0; mWpPathTop.clear();
     if (mWpTexBottom) { glDeleteTextures(1, &mWpTexBottom); mWpTexBottom = 0; } mWpBottomW = 0; mWpBottomH = 0; mWpPathBottom.clear();
     mDisplayDirty = true;
