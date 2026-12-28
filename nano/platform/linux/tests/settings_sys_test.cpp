@@ -450,6 +450,23 @@ TEST_F(SysTest, SetFromInternetGivesUpWithoutAnAnswer) {
     EXPECT_LE(total, nanoseam::sysclock::kSyncWaitMs + 100);
 }
 
+// Slow name lookups: the session's one try ends well only as its 20 s (D40time sync) run out. The clock is
+// set, so the answer still counts; Nano gave up after 15 s and said that it could not be set.
+TEST_F(SysTest, SetFromInternetTakesALateAnswer) {
+    answerWith("");
+    int total = 0;
+    sysseams::Hooks h = sysseams::hooks();
+    h.sleepMs = [&total](int ms) {
+        const bool before = total < 20500;
+        total += ms;
+        if (before && total >= 20500) property_set("sys.thimsy.session.done", "1:ok");
+    };
+    sysseams::setHooksForTest(h);
+    EXPECT_TRUE(nanoseam::sysclock::setFromInternet());
+    EXPECT_EQ(written, (std::vector<std::string>{"1:sync-time"}));
+    EXPECT_EQ(total, 20500);
+}
+
 // A replaced request cannot be seen, so nothing is waited for.
 TEST_F(SysTest, ACapturedRequestIsUnanswered) {
     captureRequests();

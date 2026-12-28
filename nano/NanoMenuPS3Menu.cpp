@@ -18116,7 +18116,7 @@ void NanoMenu::wizEnter(int id, int dir) {
     }
     // Date and Time: Set via Internet -> enable Android automatic time + time zone
     // (NTP) and set the clock on a background thread. The page shows for 2.6 s at least, and until
-    // the clock was set or could not be (8 s on Android, 15 s on Linux at most).
+    // the clock was set or could not be (8 s on Android, kSyncWaitMs on Linux at most); Back leaves it.
     if (id == WS_DT_SVI_PROGRESS) {
         // Daylight Saving Off left a fixed Etc/GMT zone, which nothing here replaces (no telephony
         // or location zone provider): go back to the real zone.
