@@ -15,7 +15,8 @@
  * bottom, 305 the right, 307 the left, 308 the top: "X (West)" is 0x133), its other buttons
  * gamepad.rst's (310 L1 to 318 R3, 312 and 313 L2 and R2 as keys), its axes ABS_X and ABS_Y (left
  * stick), ABS_RX and ABS_RY (right stick), ABS_Z and ABS_RZ (the triggers), ABS_GAS and ABS_BRAKE
- * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). padd turns its own
+ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). gammapad's own pad has
+ * its right stick on ABS_Z and ABS_RZ: there these two and ABS_RX and ABS_RY both mean it. padd turns its own
  * gamepad.rst codes into this space before it applies a rule (NanoPadTransform.h's ruleFromStandard).
  *
  * The formats are the ones Nano's editors write and gammapad's README names:

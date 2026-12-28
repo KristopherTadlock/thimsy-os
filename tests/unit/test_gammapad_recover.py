@@ -6,7 +6,7 @@ slot and gate functions run in a stand-in class over the real InputTransformer, 
 nodes that queue, drop and answer EVIOCGKEY and EVIOCGABS as drivers/input/evdev.c does: a button let go in the gap
 comes up, a stick goes home, one still held is not pressed twice. The same class for syncSources: ABXY Swap, a
 remap or a conversion changed while controls are held: what goes out as something else now is let go of, the rest
-stays down."""
+stays down. Seeded random sequences of all of it last."""
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r6_native as r6
 from tests.unit.test_gammapad import texts_or_skip
@@ -15,7 +15,7 @@ CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "boo
        "void GamepadManager::flushTriggerKeys() {", "void GamepadManager::readState(",
        "void GamepadManager::letGoOfChanged(", "void GamepadManager::axesHeldOver(",
        "void GamepadManager::handleInputEvent(int fd) {", "bool GamepadManager::slotWrite(",
-       "void GamepadManager::syncSources() {")
+       "void GamepadManager::syncSources() {", "void GamepadManager::followCalibrating() {")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
                  "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
 
@@ -31,12 +31,16 @@ RECOVER = r'''
 #include <array>
 #include <chrono>
 #include <climits>
+#include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -197,6 +201,7 @@ public:
     std::unique_ptr<ForceFeedback> mForceFeedback = std::make_unique<ForceFeedback>();
     std::unique_ptr<Mode> mBrowserMode, mMouseMode = std::make_unique<Mode>(), mScreenMapMode;
     VirtualGamepad* mVirtualGamepad = &mPads[1];
+    android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
     bool mIdentifyActive = false, mF9Function = false;
     int mMapsGen = 1;
 
@@ -235,6 +240,7 @@ public:
     void handleInputEvent(int fd);
     bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
     void syncSources();
+    void followCalibrating();
 
     // A pad playing SLOT, as grabDevice leaves it: two sticks' worth of axes, a trigger, a D-pad hat, an axis it
     // never moves (0 of 0..65535) and a touch axis. UNSIGNEDSTICK: the left stick is 0..65535 and reads 0, its left
@@ -447,6 +453,38 @@ static void aButtonThatPullsATriggerKeepsItThroughTheGap() {
     EXPECT(pad.axes[ABS_GAS] == pulled);
 }
 
+static void aButtonOnAStickKeepsItAgainstTheStick() {
+    Prop push("btn_axis", "310:0");   // TL -> the left stick to the right
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_TL, 1}});
+    frame(fd, {{EV_ABS, ABS_X, 20000}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    Prop other("remap_btn", "304:307");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767);
+    frame(fd, {{EV_KEY, BTN_TL, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 20000);
+}
+
+static void aButtonOnAStickKeepsItAsTheStickGoesElsewhere() {
+    Prop push("btn_axis", "310:0");
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_TL, 1}, {EV_ABS, ABS_X, 128}});   // where a stick of 0..255 rests
+    m.handleInputEvent(fd);
+    Prop dpad("analog_to_dpad", "1");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_HAT0X] == 0);
+    frame(fd, {{EV_KEY, BTN_TL, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0);
+}
+
 static void swapWhileHeld() {
     GamepadManager m;
     const int one = m.add(1), two = m.add(2);
@@ -547,6 +585,72 @@ static void anAxisButtonWhileItsRuleChanges() {
     EXPECT(pad.down.empty());
 }
 
+static void anAxisRemapWhileItsRuleChanges() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 32767}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    {
+        Prop remap("remap_axis", "0:3");   // the left stick's X moves the right one's
+        m.changeRules();
+        EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    }
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
+}
+
+static void theDpadSwapUnderAnAxisRemapThatStays() {
+    Prop remap("remap_axis", "4:0");   // the right stick's Y moves the left stick's X too
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_RZ, 32896}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    Prop dpad("analog_to_dpad", "1");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_HAT0X] == 1);
+    frame(fd, {{EV_ABS, ABS_X, 0}, {EV_ABS, ABS_RZ, 32768}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_HAT0X] == 0);
+}
+
+static void aStickTheNewRulesReadAsZeroIsLetGoOf() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 14000}});   // under half travel: no press of the D-pad
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 14000);
+    Prop dpad("analog_to_dpad", "1");
+    Prop back("remap_axis", "16:0");       // and the D-pad's axis moves the stick
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 0);
+}
+
+static void noAxisRemapWhileTheSticksAreCalibrated() {
+    Prop remap("remap_axis", "0:3");
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    auto wizard = [&](const char* open) {
+        android::base::SetProperty("sys.gammaos.gamepad.calibrating", open);
+        m.followCalibrating();   // as run() does before a pad's events
+    };
+    frame(fd, {{EV_ABS, ABS_X, 32767}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    wizard("1");   // opened and closed with the stick pushed
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
+    wizard("0");
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    frame(fd, {{EV_ABS, ABS_X, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 0);
+}
+
 static void theDpadSwapWhileControlsAreHeld() {
     GamepadManager m;
     for (int slot : {1, 2}) {
@@ -608,6 +712,262 @@ static void aNodeThatIsGoneTakesItsMemberWithIt() {
     EXPECT(m.mPads[2].down.empty());
 }
 
+// ---- random sequences ----
+// Rules of every kind change while controls are held, the stick wizard opens and closes, events wait unread or are
+// lost. At the end everything is let go: no button is down then and no axis is pushed. With no rules the pad's own
+// state goes out, after every step. mt19937 and %, no library distribution: the same sequences on every machine.
+struct Step {
+    char what = 'e';   // e: an event; q: one not read yet; l: one that is lost; w: the stick wizard; r: other rules
+    int pad = 0;       // the slot of the pad
+    gammapad::Ev ev = {0, 0, 0};
+    std::map<std::string, std::string> rules;
+};
+struct Sequence {
+    bool axesOnly = false;   // the virtual pad has trigger axes only: L2 is a full pull
+    std::vector<int> slots;
+    std::vector<Step> steps;
+};
+static const char* const kRuleNames[] = {"remap_btn",      "remap_axis",     "btn_axis",       "axis_btn", "combo_map",
+                                         "blacklist_pass", "analog_to_dpad", "dpad_to_analog", "abxy_swap"};
+static const std::vector<int> kPadKeys = {BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TL2};
+static const std::vector<int> kPadAxes = {ABS_X, ABS_Y, ABS_RZ, ABS_GAS, ABS_HAT0X};
+
+struct Dice {
+    std::mt19937 engine;
+    explicit Dice(unsigned seed) : engine(seed) {}
+    int roll(int sides) { return static_cast<int>(engine() % static_cast<unsigned>(sides)); }
+    int of(const std::vector<int>& list) { return list[static_cast<size_t>(roll(static_cast<int>(list.size())))]; }
+};
+
+// One statement per throw: the order in which an expression's parts are worked out is the compiler's.
+static std::string aRule(Dice& dice, const std::string& name, const std::vector<int>& keys,
+                         const std::vector<int>& axes) {
+    if (name == "remap_axis") {
+        const int from = dice.of(axes);
+        const int to = dice.of(axes);
+        return std::to_string(from) + ":" + std::to_string(to);
+    }
+    if (name == "axis_btn") {
+        const int axis = dice.of(axes);
+        const int key = dice.of(keys);
+        const char* const percent = dice.roll(3) == 0 ? ":-50:40:" : ":50:40:";
+        const char* const mode = dice.roll(2) == 0 ? "h" : "b";
+        return std::to_string(axis) + ":" + std::to_string(key) + percent + mode;
+    }
+    if (name == "combo_map") {
+        const size_t first = static_cast<size_t>(dice.roll(static_cast<int>(keys.size())));
+        return std::to_string(keys[first]) + "+" + std::to_string(keys[(first + 1) % keys.size()]) + "=" +
+               std::to_string(keys[(first + 2) % keys.size()]);
+    }
+    if (name == "btn_axis") {   // one button, or two that ABXY Swap or a remap may exchange, on one axis
+        const int axis = dice.of(axes);
+        const char* const full = dice.roll(4) == 0 ? ":20000" : ":32767";
+        const char* const keep = dice.roll(4) == 0 ? ":1" : "";
+        const std::string to = ":" + std::to_string(axis) + (axis == ABS_HAT0X ? ":1" : full) + keep;
+        const std::string one = std::to_string(keys[0]) + to;
+        return dice.roll(2) == 0 ? one + "," + std::to_string(keys[1]) + to : one;
+    }
+    const int key = dice.of(keys);
+    if (name == "remap_btn") return std::to_string(key) + ":" + std::to_string(dice.of(keys));
+    return name == "blacklist_pass" ? std::to_string(key) : "1";
+}
+
+static Sequence aSequence(Dice& dice, bool withRules) {
+    static const std::vector<std::vector<int>> keySets = {
+            {BTN_A, BTN_B, BTN_TL2}, {BTN_A, BTN_B, BTN_TL}, {BTN_X, BTN_Y, BTN_TL2}, {BTN_A, BTN_TL, BTN_TL2}};
+    static const std::vector<std::vector<int>> axisSets = {
+            {ABS_X, ABS_HAT0X}, {ABS_X, ABS_HAT0X}, {ABS_X, ABS_RY}, {ABS_GAS, ABS_BRAKE}, {ABS_X}};
+    const std::vector<int>& keys = keySets[static_cast<size_t>(dice.roll(static_cast<int>(keySets.size())))];
+    const std::vector<int>& axes = axisSets[static_cast<size_t>(dice.roll(static_cast<int>(axisSets.size())))];
+    Sequence sequence;
+    sequence.axesOnly = dice.roll(4) != 0;
+    const int pads = dice.roll(6);
+    sequence.slots = pads == 0 ? std::vector<int>{1, 2} : pads == 1 ? std::vector<int>{2} : std::vector<int>{1};
+    std::vector<std::string> names;   // the kinds of rules it uses
+    for (int i = 0; i < 3; ++i) names.push_back(kRuleNames[dice.roll(static_cast<int>(std::size(kRuleNames)))]);
+    std::map<std::string, std::string> rules;
+    const int length = 6 + dice.roll(10);
+    for (int i = 0; i < length; ++i) {
+        Step step;
+        step.pad = dice.of(sequence.slots);
+        const int kind = dice.roll(12);
+        if (withRules && (i == 0 || kind < 4)) {   // the same rules but for one kind of them, or none
+            step.what = 'r';
+            const std::string& name = names[static_cast<size_t>(dice.roll(static_cast<int>(names.size())))];
+            if (dice.roll(6) == 0) {
+                rules.clear();
+            } else if (rules.count(name) != 0 && dice.roll(2) == 0) {
+                rules.erase(name);
+            } else {
+                rules[name] = aRule(dice, name, keys, axes);
+                const bool list = name == "remap_btn" || name == "remap_axis" || name == "axis_btn";
+                if (list && dice.roll(2) == 0) rules[name] += "," + aRule(dice, name, keys, axes);
+            }
+            step.rules = rules;
+        } else if (kind == 4) {
+            step.what = 'w';
+            step.ev.value = dice.roll(2);
+        } else {
+            step.what = kind == 5 ? 'l' : kind == 6 ? 'q' : 'e';
+            if (dice.roll(2) == 0) {
+                step.ev = {EV_KEY, dice.of(keys), 0};
+                step.ev.value = dice.roll(3) != 0 ? 1 : 0;
+            } else {
+                int axis = dice.of(axes);
+                if (axis == ABS_RY) axis = ABS_RZ;                              // the right stick, as the rules name it
+                if (axis == ABS_BRAKE) axis = ABS_GAS;                          // L2 is a key here
+                const int push = dice.roll(3);                                  // 0: at rest
+                const int stick = push == 0 ? 0 : push == 1 ? 32767 : -15000;   // the second under half travel
+                step.ev = {EV_ABS, axis, stick};
+                if (axis == ABS_RZ) step.ev.value = stick + 32768;
+                if (axis == ABS_GAS) step.ev.value = push == 0 ? 0 : push == 1 ? 255 : 90;
+                if (axis == ABS_HAT0X) step.ev.value = push == 0 ? 0 : push == 1 ? 1 : -1;
+            }
+        }
+        sequence.steps.push_back(step);
+    }
+    return sequence;
+}
+
+static void setRules(const std::map<std::string, std::string>& rules) {
+    for (const char* name : kRuleNames) {
+        const auto rule = rules.find(name);
+        const std::string value = rule == rules.end() ? "" : rule->second;
+        android::base::SetProperty(std::string("persist.gammaos.gamepad.") + name, value);
+    }
+}
+
+// What a pad with no rules must show and does not: "" when it is the pad's own state.
+static std::string notItsOwn(const gammapad::Node& node, const gammapad::VirtualGamepad& pad, bool axesOnly) {
+    std::set<int> keys = node.keys;
+    std::map<int, int> axes;
+    if (axesOnly) axes[ABS_BRAKE] = keys.erase(BTN_TL2) != 0 ? 32767 : 0;
+    for (const auto& [code, info] : node.abs) {
+        if (code == ABS_RZ && info.value == 0) continue;   // it has not moved yet
+        axes[code] = code == ABS_RZ ? info.value - 32768 : code == ABS_GAS ? info.value * 32767 / 255 : info.value;
+    }
+    if (pad.down != keys) return "other buttons than the pad's";
+    for (const auto& [code, value] : axes) {
+        const auto shown = pad.axes.find(code);
+        const int now = shown == pad.axes.end() ? 0 : shown->second;
+        if (now != value) return "axis " + std::to_string(code) + " reads " + std::to_string(now);
+    }
+    return "";
+}
+
+// What is wrong after SEQUENCE: "" when nothing is.
+static std::string wrongAfter(const Sequence& sequence) {
+    setRules({});
+    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+    GamepadManager m;
+    if (sequence.axesOnly) m.mTransformer->setAnalogTriggers(true, ABS_BRAKE, ABS_GAS);
+    std::map<int, int> fds;   // by slot
+    for (int slot : sequence.slots) {
+        const int fd = m.add(slot);
+        m.mDevices.at(fd).discoveredKeys.insert(BTN_TL2);
+        m.mDevices.at(fd).keyMap[BTN_TL2] = BTN_TL2;
+        fds[slot] = fd;
+    }
+    auto readPad = [&m](int fd) {   // as run() does
+        m.followCalibrating();
+        m.handleInputEvent(fd);
+    };
+    bool ruled = false;
+    for (const Step& step : sequence.steps) {
+        const int fd = fds.at(step.pad);
+        if (step.what == 'r') {
+            ruled = true;
+            setRules(step.rules);
+            m.changeRules();
+            continue;
+        }
+        if (step.what == 'w') {
+            android::base::SetProperty("sys.gammaos.gamepad.calibrating", step.ev.value != 0 ? "1" : "0");
+            continue;
+        }
+        frame(fd, {step.ev});
+        if (step.what == 'q') continue;
+        if (step.what == 'l') {   // the whole queue goes, as when it runs over
+            auto& queue = gNodes[fd].queue;
+            queue.assign(2, input_event{});
+            queue[0].type = EV_SYN;
+            queue[0].code = SYN_DROPPED;
+            queue[1].type = EV_SYN;
+            queue[1].code = SYN_REPORT;
+        }
+        readPad(fd);
+        if (ruled) continue;
+        const std::string other = notItsOwn(gNodes[fd], m.mPads[static_cast<size_t>(step.pad)], sequence.axesOnly);
+        if (!other.empty()) return "with no rules " + other;
+    }
+    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+    for (const auto& [slot, fd] : fds) {
+        for (int key : kPadKeys) frame(fd, {{EV_KEY, key, 0}});
+        for (int axis : kPadAxes) {
+            int rest = axis == ABS_RZ ? 32768 : 0;
+            const bool stick = axis == ABS_X || axis == ABS_Y || axis == ABS_RZ;
+            if (stick && gNodes[fd].abs[axis].value == rest) ++rest;   // a stick at rest sends events too
+            frame(fd, {{EV_ABS, axis, rest}});
+        }
+        readPad(fd);
+    }
+    for (const auto& [slot, fd] : fds) {
+        const auto& pad = m.mPads[static_cast<size_t>(slot)];
+        const std::string where = " in slot " + std::to_string(slot);
+        if (!pad.down.empty()) return "button " + std::to_string(*pad.down.begin()) + " stays down" + where;
+        for (const auto& [axis, value] : pad.axes) {
+            if (std::abs(value) > (axis == ABS_HAT0X || axis == ABS_HAT0Y ? 0 : 500)) {
+                return "axis " + std::to_string(axis) + " stays at " + std::to_string(value) + where;
+            }
+        }
+    }
+    return m.mTriggerKeys->down.empty() ? "" : "a policy key stays down";
+}
+
+// SEQUENCE without the steps and rules that are not needed for something to be wrong.
+static Sequence shortened(Sequence sequence) {
+    for (bool shorter = true; shorter;) {
+        shorter = false;
+        for (size_t i = sequence.steps.size(); i-- > 0;) {
+            Sequence without = sequence;
+            without.steps.erase(without.steps.begin() + static_cast<std::ptrdiff_t>(i));
+            if (!wrongAfter(without).empty()) {
+                sequence = without;
+                shorter = true;
+                continue;
+            }
+            for (const char* name : kRuleNames) {
+                without = sequence;
+                if (without.steps[i].rules.erase(name) == 0 || wrongAfter(without).empty()) continue;
+                sequence = without;
+                shorter = true;
+            }
+        }
+    }
+    return sequence;
+}
+
+static void nothingStaysPushedWhateverTheRulesDo() {
+    Dice dice(9);
+    int wrong = 0;
+    for (int run = 0; run < 4000 && wrong < 3; ++run) {
+        const Sequence sequence = aSequence(dice, run % 8 != 0);   // one in eight has no rules
+        if (wrongAfter(sequence).empty()) continue;
+        ++wrong;
+        ++failed;
+        const Sequence least = shortened(sequence);
+        std::printf("FAILED random sequence %d: %s%s\n", run, wrongAfter(least).c_str(),
+                    least.axesOnly ? " (trigger axes only)" : "");
+        for (const Step& step : least.steps) {
+            std::printf("  pad %d %c type %d code %d value %d", step.pad, step.what, step.ev.type, step.ev.code,
+                        step.ev.value);
+            for (const auto& [name, rule] : step.rules) std::printf(" %s=%s", name.c_str(), rule.c_str());
+            std::printf("\n");
+        }
+    }
+    setRules({});
+}
+
 int main() {
     whatWasLetGoInTheGapComesUp();
     whatIsHeldThroughTheGapStaysHeld();
@@ -617,16 +977,23 @@ int main() {
     aStickAtTheEndItReadAtOpenIsHeldOver();
     aStickFirstMovedInTheGapAndLostAgain();
     aButtonThatPullsATriggerKeepsItThroughTheGap();
+    aButtonOnAStickKeepsItAgainstTheStick();
+    aButtonOnAStickKeepsItAsTheStickGoesElsewhere();
     swapWhileHeld();
     remapWhileHeld();
     aPressStillQueuedGoesOutByTheNewRules();
     aHeldComboAndChangesOfRules("");
     aHeldComboAndChangesOfRules("304,305");   // A and B are for the combo only
     anAxisButtonWhileItsRuleChanges();
+    anAxisRemapWhileItsRuleChanges();
+    theDpadSwapUnderAnAxisRemapThatStays();
+    aStickTheNewRulesReadAsZeroIsLetGoOf();
+    noAxisRemapWhileTheSticksAreCalibrated();
     theDpadSwapWhileControlsAreHeld();
     aHeldStickIsNotUndoneByTheDpadOnIt();
     aChangeOfNoRuleLeavesHeldButtonsAlone();
     aNodeThatIsGoneTakesItsMemberWithIt();
+    nothingStaysPushedWhateverTheRulesDo();
     std::printf("done, %d failed\n", failed);
     return failed ? 1 : 0;
 }
@@ -651,3 +1018,5 @@ class Wiring(dual.Sections):
         # The buttons down at open are read before the clock is set, which throws the queue away.
         self.assertLess(added.index("keysDownOn(fd, &downAtOpen);"), added.index("ioctl(fd, EVIOCSCLOCKID, &clockId)"))
         self.assertIn("dev.keysDown = downAtOpen;", added)
+        # Nano's stick wizard opening or closing is seen before a pad's events are read (run).
+        self.assertIn("                followCalibrating();\n", added)

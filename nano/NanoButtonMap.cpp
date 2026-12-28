@@ -1277,17 +1277,22 @@ const RuleAxis kRuleAxes[] = {
 };
 
 // The axis a rule names on gammapad's virtual pad, in that space: its right stick is ABS_Z and ABS_RZ and
-// its triggers ABS_BRAKE and ABS_GAS. It has no ABS_RX and ABS_RY, and gammapad ignores them: -1.
+// its triggers ABS_BRAKE and ABS_GAS. ABS_RX and ABS_RY, the menu's Right Stick X and Y, are the right stick
+// too (gammapad PadAxes.h ruleAxis).
 int gammapadRuleAxis(int code) {
     switch (code) {
         case padxform::kAbsZ: return padxform::kAbsRX;
         case padxform::kAbsRZ: return padxform::kAbsRY;
         case padxform::kAbsBrake: return padxform::kAbsZ;
         case padxform::kAbsGas: return padxform::kAbsRZ;
-        case padxform::kAbsRX:
-        case padxform::kAbsRY: return -1;
     }
     return code;
+}
+
+// The right stick's own code on that pad, for a rule that names it ABS_RX or ABS_RY; -1 for any other. Of
+// two Axis Remap or Axis to Button rules on the axis gammapad takes only the one with this code.
+int gammapadOwnAxis(int code) {
+    return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 }
 
 // The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
@@ -1303,18 +1308,29 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
     c.combos.clear();
     if (pad.viaGammapad) {
         std::map<int, int> axes;
-        for (const auto& r : c.remapAxes) {
-            const int from = gammapadRuleAxis(r.first), to = gammapadRuleAxis(r.second);
-            if (from >= 0 && to >= 0) axes[from] = to;
-        }
+        for (const auto& r : c.remapAxes)
+            if (!c.remapAxes.count(gammapadOwnAxis(r.first)))
+                axes[gammapadRuleAxis(r.first)] = gammapadRuleAxis(r.second);
         c.remapAxes = axes;
         for (auto& r : c.buttonAxes) r.axis = gammapadRuleAxis(r.axis);
-        for (auto& r : c.axisButtons) r.axis = gammapadRuleAxis(r.axis);
+        std::set<int> named;
+        for (const auto& r : c.axisButtons) named.insert(r.axis);
+        std::vector<padremap::AxisButton> buttons;
+        for (auto r : c.axisButtons) {
+            if (named.count(gammapadOwnAxis(r.axis))) continue;
+            r.axis = gammapadRuleAxis(r.axis);
+            buttons.push_back(r);
+        }
+        c.axisButtons = buttons;
     }
     if (c.identity()) return pad;
+    // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
+    // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
+    padxform::Config forButtons = c;
+    if (pad.viaGammapad) forButtons.axisButtons.clear();
     // A button that Button Remap made L2 or R2 is no trigger to the rules: it goes in as a stand-in for the key
     // (the code below 0) and becomes the key in the rules' own Button Remap step.
-    c.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
+    c.remapButtons = forButtons.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
     // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
     padxform::Caps caps;
     for (int code = BTN_A; code <= BTN_THUMBR; code++)
@@ -1354,7 +1370,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             continue;
         }
         padxform::Pipeline rules;
-        rules.setConfig(c);
+        rules.setConfig(in.axes.empty() ? forButtons : c);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
             const bool own = in.keys.count(code) || in.keys.count(-code);
