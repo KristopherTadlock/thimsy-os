@@ -26285,7 +26285,7 @@ index 00000000000..7b9b3b928d0
 +}  // namespace atomicfile
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
-index e989710f4fa..4bd2ce9131e 100644
+index e989710f4fa..77507215dff 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 @@ -20,9 +20,10 @@
@@ -26536,7 +26536,7 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  void NanoAudioPlayer::stopDecoder() {
-@@ -320,33 +366,71 @@ void NanoAudioPlayer::stopDecoder() {
+@@ -320,176 +366,181 @@ void NanoAudioPlayer::stopDecoder() {
      mDecodeStop = false;
  }
  
@@ -26598,6 +26598,7 @@ index e989710f4fa..4bd2ce9131e 100644
      // over a streaming source (0 tracks). Route those to NanoIcyDemux (custom demux -> AMediaCodec
      // -> fed PCM). MP3 / HLS / unknown fall through to the extractor below (which handles them).
 +    std::string from = path;       // the station's own address, when `path` is a pointer to it
++    bool list = false;             // the station is an HLS list, whatever its address ends in
      if (radioStream) {
 -        NanoIcyDemux::Codec c = NanoIcyDemux::probe(path);
 +        NanoIcyDemux::Codec c = NanoIcyDemux::probe(path, [this] { return mShutdown.load(); }, &from);
@@ -26617,13 +26618,19 @@ index e989710f4fa..4bd2ce9131e 100644
              if (mIcy->start()) return true;   // worker calls openFed + play + feedPcm; sets openFailed on error
              delete mIcy; mIcy = nullptr;
              mOpenFailed.store(true);
-@@ -358,138 +442,103 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
+             return false;
+         }
+-        // c == kUnknown: fall through to the extractor (MP3 etc.)
++        list = c == NanoIcyDemux::kHls;
++        // kHls, kUnknown: fall through to the extractor (MP3 etc.)
+     }
+ 
      // Parse the container + select the track ONCE here (fills the meta) and cache the
      // demuxer; the decode thread and every later seek reuse it without re-parsing.
      Meta m;
 -    if (!setupExtractor(path, audioTrackIndex, m)) {
 -        ALOGW("NanoAudio: open failed %s", path.c_str());
-+    if (!setupExtractor(from, audioTrackIndex, m)) {
++    if (!setupExtractor(from, audioTrackIndex, m, list)) {
 +        ALOGW("NanoAudio: open failed %s", logUrl(from).c_str());
          mOpenFailed.store(true);
          freeExtractor();
@@ -26802,7 +26809,7 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  void NanoAudioPlayer::togglePause() {
-@@ -498,38 +547,46 @@ void NanoAudioPlayer::togglePause() {
+@@ -498,38 +549,46 @@ void NanoAudioPlayer::togglePause() {
  
  void NanoAudioPlayer::stop() {
      pause();
@@ -26860,7 +26867,7 @@ index e989710f4fa..4bd2ce9131e 100644
      // joining the decode thread - that join can exceed the 8s render watchdog on a slow source (SIGABRT),
      // and made scrubbing wait for each seek. COALESCE: keep at most ONE worker alive; it drains to the
      // LATEST target, skipping intermediate scrub positions. Rapid scrubbing previously spawned a worker
-@@ -538,25 +595,40 @@ void NanoAudioPlayer::seek(double sec) {
+@@ -538,25 +597,40 @@ void NanoAudioPlayer::seek(double sec) {
      // the actual seekSync vs stop()/release(); mSeekReqMx is a small lock over the request state only.
      {
          std::lock_guard<std::mutex> rq(mSeekReqMx);
@@ -26914,7 +26921,7 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  bool NanoAudioPlayer::isPlaying() const { return mStarted.load() && !mStopped.load(); }
-@@ -564,13 +636,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
+@@ -564,13 +638,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
  bool NanoAudioPlayer::isStopped() const { return mStopped.load(); }
  
  bool NanoAudioPlayer::ended() {
@@ -26930,7 +26937,7 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  double NanoAudioPlayer::duration() const {
-@@ -590,66 +660,69 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
+@@ -590,66 +662,69 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
  
  void NanoAudioPlayer::release() {
      mShutdown.store(true);   // block any new route-change recovery / queued async seek
@@ -27047,7 +27054,7 @@ index e989710f4fa..4bd2ce9131e 100644
      // Presentation clock. Once real audio has flowed since the last seek/open, silence
      // emitted on a mid-stream underrun is still played time, so advance by the FULL request
      // (counting only real frames would freeze the clock on underrun). But BEFORE the first
-@@ -657,21 +730,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -657,21 +732,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
      // stream has not actually started: advancing on that startup silence races the clock
      // seconds ahead of the picture and makes the video A/V resync reseek forever. So hold the
      // clock until real audio appears, then arm it.
@@ -27079,7 +27086,7 @@ index e989710f4fa..4bd2ce9131e 100644
      for (int f = 0; f < frames; f++) {
          float s = 0.0f;
          for (int c = 0; c < ch; c++) s += (float)dst[f * ch + c];
-@@ -685,7 +756,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -685,7 +758,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
          for (int i = 0; i < kFftN; i++) { mFftPublish[w][i] = mFftRoll[p]; if (++p >= kFftN) p = 0; }
          mFftWhich.store(w, std::memory_order_release);
      }
@@ -27087,13 +27094,23 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  void NanoAudioPlayer::getBands(Bands& out) {
-@@ -732,30 +802,32 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
+@@ -723,7 +795,7 @@ void NanoAudioPlayer::getBands(Bands& out) {
+ 
+ // Parse the container + select the audio track once, caching the demuxer so seeks (which
+ // restart the decode thread) never re-parse. Must run with the decode thread stopped.
+-bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta) {
++bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList) {
+     freeExtractor();                                  // drop any previous cache
+     // Network stream (http/https, incl. HLS .m3u8): point the extractor at the URL; the
+     // platform fetches the manifest/segments. No fd, no descramble (IPTV is clear).
+@@ -732,30 +804,33 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
          // Native AMediaExtractor cannot fetch http(s) (UNSUPPORTED). Fetch in-process via
          // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
          // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
 -        mExHls = new NanoHls(path, mRadioStream);
 -        if (!mExHls->start()) { delete mExHls; mExHls = nullptr; return false; }
 +        NanoHls* hls = new NanoHls(path, mRadioStream, /*sound=*/true);
++        if (hlsList) hls->takeAsList();
 +        if (!hls->start()) { delete hls; return false; }
 +        { std::lock_guard<std::mutex> lk(mHlsMx); mExHls = hls; }
 +        if (mShutdown.load()) { dropHls(); return false; }   // release() came just before
@@ -27130,7 +27147,7 @@ index e989710f4fa..4bd2ce9131e 100644
          }
          AMediaExtractor_selectTrack(ex, track);
          const char* mime = nullptr;
-@@ -802,7 +874,7 @@ void NanoAudioPlayer::freeExtractor() {
+@@ -802,7 +877,7 @@ void NanoAudioPlayer::freeExtractor() {
      if (mExtractor) { AMediaExtractor_delete(static_cast<AMediaExtractor*>(mExtractor)); mExtractor = nullptr; }
      tsFreeDataSource(static_cast<AMediaDataSource*>(mExTsDs), mExTsUd);   // null-safe
      mExTsDs = nullptr; mExTsUd = nullptr;
@@ -27139,7 +27156,7 @@ index e989710f4fa..4bd2ce9131e 100644
      if (mExFd >= 0) { ::close(mExFd); mExFd = -1; }
      mExPath.clear(); mExTrack = -1; mExUseAc3 = false;
  }
-@@ -822,8 +894,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -822,8 +897,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
      bool rawPcm = false;
      if (!useAc3 && (!codec || AMediaCodec_configure(codec, tf, nullptr, nullptr, 0) != AMEDIA_OK ||
          AMediaCodec_start(codec) != AMEDIA_OK)) {
@@ -27151,7 +27168,7 @@ index e989710f4fa..4bd2ce9131e 100644
          rawPcm = true;
      }
  
-@@ -834,25 +908,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -834,25 +911,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          if (codec) AMediaCodec_flush(codec);
      }
  
@@ -27220,7 +27237,7 @@ index e989710f4fa..4bd2ce9131e 100644
      };
  
      if (useAc3) {
-@@ -861,98 +963,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -861,98 +966,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          const size_t kBuf = 8192;
          std::vector<uint8_t> buf(kBuf);
          std::vector<int16_t> pcm;
@@ -27356,7 +27373,7 @@ index e989710f4fa..4bd2ce9131e 100644
          }
      }
  
-@@ -967,153 +1063,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -967,153 +1066,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
  bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
      FILE* f = fopen(wavPath.c_str(), "rb");
      if (!f) { ALOGW("NanoSfx: cannot open %s", wavPath.c_str()); return false; }
@@ -27687,7 +27704,7 @@ index e989710f4fa..4bd2ce9131e 100644
  }
  
  // Park: the game must find AudioFlinger's mixer in standby before its exclusive stream opens, so
-@@ -1122,19 +1282,12 @@ void NanoSfxPlayer::trigger() {
+@@ -1122,19 +1285,12 @@ void NanoSfxPlayer::trigger() {
  void NanoSfxPlayer::release() {
      // A trigger opens the stream on its own thread, so an open started just before this call (the
      // launch sound, most of the time) would otherwise land after the close and leave the mixer
@@ -27713,7 +27730,7 @@ index e989710f4fa..4bd2ce9131e 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.h b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-index b07b02c0759..50ad679e40c 100644
+index b07b02c0759..3d5fe90348d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 @@ -43,6 +43,8 @@
@@ -27788,7 +27805,7 @@ index b07b02c0759..50ad679e40c 100644
      bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
  
      Meta meta() const;                          // thread-safe copy of the current track's tags
-@@ -146,21 +153,35 @@ public:
+@@ -146,21 +153,36 @@ public:
      int32_t fillAudio(void* audioData, int32_t numFrames);
  
  private:
@@ -27802,7 +27819,9 @@ index b07b02c0759..50ad679e40c 100644
      // Parse the container + select the audio track ONCE (fills outMeta), caching the
      // extractor/format/datasource/fd below so seek() (decode-thread restart) reuses them
      // instead of re-parsing. Must be called with the decode thread stopped.
-     bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta);
+-    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta);
++    // hlsList: `path` is a station that answered with an HLS list (NanoHls::takeAsList).
++    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList);
      void freeExtractor();                        // tear the cached demuxer down (thread stopped)
  
 -    // ---- AAudio output ----
@@ -27831,7 +27850,7 @@ index b07b02c0759..50ad679e40c 100644
      std::mutex mSeekMx;                          // serialises the async seek worker vs stop()/release()
      // Seek coalescing: rapid scrubbing (hold-right) used to spawn one detached seek() worker PER input,
      // each running a full slow cue-less-MKV seekSync serialized on mSeekMx - a pile-up that desynced A/V
-@@ -170,31 +191,35 @@ private:
+@@ -170,31 +192,35 @@ private:
      double mSeekTarget = 0.0;                     // latest requested seek position (s)
      bool mSeekPending = false;                    // a newer target is waiting for the worker
      bool mSeekWorkerActive = false;              // a coalescing worker is currently draining
@@ -27880,7 +27899,7 @@ index b07b02c0759..50ad679e40c 100644
      bool mRadioStream = false;                    // open() flagged this as a continuous Internet Radio URL (NanoHls directHint)
  
      // ---- cached demuxer (parsed once in open(), reused across seek() restarts) ----
-@@ -208,6 +233,9 @@ private:
+@@ -208,6 +234,9 @@ private:
      void* mExTsUd = nullptr;                     // descramble userdata
      int   mExFd = -1;                            // fd backing the extractor
      NanoHls* mExHls = nullptr;                    // in-process HTTP/HLS fetcher (http URL); freed after the extractor
@@ -27890,7 +27909,7 @@ index b07b02c0759..50ad679e40c 100644
      NanoIcyDemux* mIcy = nullptr;                 // radio Ogg/FLAC/AAC custom demuxer (fed mode); null otherwise
      void icyFree();                               // stop + join + delete the radio demuxer (idempotent)
      std::string mExPath;                         // path the cached extractor was built for
-@@ -218,11 +246,9 @@ private:
+@@ -218,11 +247,9 @@ private:
      std::string mCurrentPath;                   // path of the open track (for re-seek respawn)
  
      // ---- position / metadata ----
@@ -27904,7 +27923,7 @@ index b07b02c0759..50ad679e40c 100644
      std::atomic<bool> mClockArmed{false};       // real audio has flowed since the last seek/open;
                                                  // before that, underrun silence must NOT advance the
                                                  // clock (else it races ahead during a slow re-prime)
-@@ -243,30 +269,37 @@ private:
+@@ -243,30 +270,37 @@ private:
  // Fully decoupled from the render thread: trigger() only flips an atomic voice flag (microseconds);
  // a persistent AAudio data callback mixes the pre-decoded PCM voices on the audio thread. Handles
  // rapid retrigger (holding a nav direction) and overlap, and idle-stops the stream to save power.
