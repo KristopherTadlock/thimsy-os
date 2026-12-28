@@ -141,6 +141,7 @@ public:
     static constexpr double kJumpSec = 0.5;                  // from one picture to the next
     static constexpr int64_t kLateNs = kSecNs / 2;
     static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
+    static constexpr int64_t kHeldSlackNs = kSecNs / 10;     // a shorter wait is not asked about again
 
     enum Verdict { kWait = 0, kJump = 2, kLate = 3, kWildAhead = 4 };   // all but kWait: now
     enum Sound { kNoClock, kRuns, kStalled };
@@ -166,6 +167,17 @@ public:
         if (waitNs < -kLateNs) return kLate;
         if (waitNs > longest && !patient) return kWildAhead;
         return kWait;
+    }
+    // What is left of the wait for the picture for PTS, REMAINING until now, when the sound's clock says CLOCK
+    // (below zero: there is none). A seek moves the picture first, so the wait may have been worked out with
+    // the clock of the old place: a jump of a minute ahead held one picture for that minute. Only ever
+    // shorter: a clock that stands would hold the picture for good.
+    int64_t heldFor(double pts, int64_t remaining, double clock, bool justSought) const {
+        if (clock < 0.0)
+            return justSought && gapSec_ <= 0.0 && remaining > (int64_t)(kJumpSec * 1e9) ? 0 : remaining;
+        const double bySound = (pts - clock) * 1e9;
+        if ((double)remaining - bySound <= (double)kHeldSlackNs) return remaining;
+        return bySound > 0.0 ? (int64_t)bySound : 0;
     }
     // A wait this long is a still scene: the film goes on in it, and it can be paused.
     bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }

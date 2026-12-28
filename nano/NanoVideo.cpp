@@ -850,6 +850,17 @@ void NanoVideo::decodeLoop() {
                     int64_t step = waitNs > 30000000LL ? 30000000LL : waitNs;
                     usleep((useconds_t)(step / 1000));
                     waitNs -= step;
+                    if (waitNs > nanovideo::PicturePace::kHeldSlackNs) {   // the sound may have moved meanwhile
+                        std::lock_guard<std::mutex> lk(mClockMx);
+                        double clock = mClockFn ? mClockFn() : -1.0;
+                        if (clock >= 0.0 && mFed) clock += mMpeg2AvOffsetSec;
+                        const int64_t t = monoNs();
+                        const int64_t left = pace.heldFor(pts, waitNs, clock, t <= seekGraceUntilNs);
+                        if (left != waitNs) {
+                            waitNs = left;
+                            mClockBaseNs = t; mClockBasePts = pts - (double)left / 1e9;
+                        }
+                    }
                     if (gapWait) mPosSec = pts - (double)waitNs / 1e9;   // the film goes on: subtitles, no spinner
                 }
                 // A seek (or the end) cut the wait short: this picture is from before it. Showing it would
