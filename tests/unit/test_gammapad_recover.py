@@ -5,15 +5,16 @@ kernel queue runs over meanwhile and the kernel throws its events away (SYN_DROP
 slot and gate functions run in a stand-in class over the real InputTransformer, PadSlots.h and TriggerGate.h, with
 nodes that queue, drop and answer EVIOCGKEY and EVIOCGABS as drivers/input/evdev.c does: a button let go in the gap
 comes up, a stick goes home, one still held is not pressed twice. The same class for syncSources: ABXY Swap, a
-remap or a conversion changed while a control is held."""
+remap or a conversion changed while controls are held: what goes out as something else now is let go of, the rest
+stays down."""
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r6_native as r6
 from tests.unit.test_gammapad import texts_or_skip
 
-CUT = ("static bool keysDownOn(", "bool GamepadManager::gateEvent(", "void GamepadManager::flushTriggerKeys() {",
-       "void GamepadManager::resetTriggerGate() {", "void GamepadManager::playerOneInputLost(",
-       "void GamepadManager::readState(", "void GamepadManager::handleInputEvent(int fd) {",
-       "void GamepadManager::releaseMemberSlot(", "bool GamepadManager::slotWrite(",
+CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "bool GamepadManager::gateEvent(",
+       "void GamepadManager::flushTriggerKeys() {", "void GamepadManager::readState(",
+       "void GamepadManager::letGoOfChanged(", "void GamepadManager::axesHeldOver(",
+       "void GamepadManager::handleInputEvent(int fd) {", "bool GamepadManager::slotWrite(",
        "void GamepadManager::syncSources() {")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
                  "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
@@ -29,6 +30,7 @@ RECOVER = r'''
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -153,24 +155,24 @@ struct VirtualKeyboard {
     void emitKey(int code, bool d) { if (d) down.insert(code); else down.erase(code); }
 };
 struct Mode {
-    int lost = 0;
     bool isActive() const { return false; }
     bool processEvent(const struct input_event&) { return false; }
-    void inputLost() { ++lost; }
 };
 struct PhysicalDevice {
     std::string path;
     uint16_t vendor = 0x045e, product = 0x0b13;
-    bool pad = true, triggerL = false, triggerR = true, nodeHidden = false, resendAxes = false;
+    bool pad = true, triggerL = false, triggerR = true, nodeHidden = false;
     std::set<int> discoveredAxes, discoveredKeys;
     std::unordered_map<int, AxisInfo> absInfo;
     std::unordered_map<int, int> absMap, keyMap;
     int memberId = 0;
+    static constexpr int kAxisUntold = INT_MIN;
     android::padslots::KeyBits keysDown;
+    std::vector<int> axisTold = std::vector<int>(ABS_CNT, kAxisUntold);
+    bool letGo = false, resendAxes = false;
 };
 struct ForceFeedback {
     void setLastPad(int, const PhysicalDevice&) {}
-    void clearDeviceEffects(int, PhysicalDevice&, bool) {}
 };
 
 class GamepadManager {
@@ -226,24 +228,24 @@ public:
 
     bool gateEvent(struct input_event& ev);
     void flushTriggerKeys();
-    void resetTriggerGate();
-    void playerOneInputLost(bool droveTrigger);
-    void readState(int fd, PhysicalDevice& dev, const InputTransformer& source, bool keys,
-                   std::vector<struct input_event>* out);
+    void readState(int fd, PhysicalDevice& dev, const InputTransformer& source, std::vector<struct input_event>* out);
+    void letGoOfChanged(const PhysicalDevice& dev, InputTransformer& source, std::vector<struct input_event>* out,
+                        std::vector<struct input_event>* outputs);
+    void axesHeldOver(const PhysicalDevice& dev, const InputTransformer& source, std::vector<struct input_event>* out);
     void handleInputEvent(int fd);
-    void releaseMemberSlot(int slot, int memberId);
     bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
     void syncSources();
 
     // A pad playing SLOT, as grabDevice leaves it: two sticks' worth of axes, a trigger, a D-pad hat, an axis it
-    // never moves (0 of 0..65535) and a touch axis.
-    int add(int slot, std::set<int> heldAtOpen = {});
+    // never moves (0 of 0..65535) and a touch axis. UNSIGNEDSTICK: the left stick is 0..65535 and reads 0, its left
+    // and upper end, until its first report.
+    int add(int slot, std::set<int> heldAtOpen = {}, bool unsignedStick = false);
     void changeRules() { mTransformer->loadConfig(); syncSources(); }
 };
 
 @CUT@
 
-int GamepadManager::add(int slot, std::set<int> heldAtOpen) {
+int GamepadManager::add(int slot, std::set<int> heldAtOpen, bool unsignedStick) {
     const int fd = 100000 + slot;   // never a real descriptor
     Node& node = gNodes[fd];
     node.keys = heldAtOpen;
@@ -259,8 +261,7 @@ int GamepadManager::add(int slot, std::set<int> heldAtOpen) {
         node.abs[code].minimum = dev.absInfo[code].min = min;
         node.abs[code].maximum = dev.absInfo[code].max = max;
     };
-    axis(ABS_X, -32768, 32767);
-    axis(ABS_Y, -32768, 32767);
+    for (int code : {ABS_X, ABS_Y}) axis(code, unsignedStick ? 0 : -32768, unsignedStick ? 65535 : 32767);
     axis(ABS_RZ, 0, 65535);
     axis(ABS_GAS, 0, 255);
     axis(ABS_HAT0X, -1, 1);
@@ -387,61 +388,189 @@ static void aWaitingPadStaysSilent() {
     for (const auto& pad : m.mPads) EXPECT(pad.written == 0);
 }
 
+static void aStickAtTheEndItReadAtOpenIsHeldOver() {
+    for (int slot : {1, 2}) {
+        GamepadManager m;
+        const int fd = m.add(slot, {}, /*unsignedStick=*/true);
+        auto& pad = m.mPads[slot];
+        frame(fd, {{EV_ABS, ABS_X, 32768}});
+        frame(fd, {{EV_ABS, ABS_X, 65535}});
+        m.handleInputEvent(fd);
+        EXPECT(pad.axes[ABS_X] == 32767);
+        frame(fd, {{EV_ABS, ABS_X, 0}});   // swung to full left in the gap, and held there
+        moveAbout(fd);
+        EXPECT(gammapad::gDropped > 0);
+        m.handleInputEvent(fd);
+        EXPECT(pad.axes[ABS_X] == -32768);
+        EXPECT(pad.axes.count(ABS_RZ) == 0);
+        {
+            Prop other("remap_btn", "304:307");
+            m.changeRules();
+            EXPECT(pad.axes[ABS_X] == -32768);
+            Prop swap("analog_to_dpad", "1");
+            m.changeRules();
+            EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_HAT0X] == -1);
+        }
+        m.changeRules();
+        EXPECT(pad.axes[ABS_X] == -32768 && pad.axes[ABS_HAT0X] == 0);
+        EXPECT(pad.axes.count(ABS_RZ) == 0);
+    }
+}
+
+static void aStickFirstMovedInTheGapAndLostAgain() {
+    GamepadManager m;
+    const int fd = m.add(1, {}, /*unsignedStick=*/true);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 65535}});   // no event of it ever arrives
+    moveAbout(fd);
+    m.handleInputEvent(fd);
+    EXPECT(gammapad::gDropped > 0 && pad.axes[ABS_X] == 32767);
+    gammapad::gDropped = 0;
+    frame(fd, {{EV_ABS, ABS_X, 0}});
+    moveAbout(fd);
+    m.handleInputEvent(fd);
+    EXPECT(gammapad::gDropped > 0 && pad.axes[ABS_X] == -32768);
+}
+
+static void aButtonThatPullsATriggerKeepsItThroughTheGap() {
+    Prop pull("btn_axis", "310:9");   // TL -> the right trigger, whose own axis is at rest
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_TL, 1}});
+    m.handleInputEvent(fd);
+    const int pulled = pad.axes[ABS_GAS];
+    EXPECT(pulled > 0);
+    moveAbout(fd);
+    EXPECT(gammapad::gDropped > 0);
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_GAS] == pulled);
+}
+
 static void swapWhileHeld() {
     GamepadManager m;
     const int one = m.add(1), two = m.add(2);
     for (int fd : {one, two}) {
-        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_GAS, 255}});
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_KEY, BTN_TL, 1}, {EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_GAS, 255}});
         m.handleInputEvent(fd);
     }
+    auto& pad = m.mPads[1];
     const int written = m.mPads[2].written;
     Prop swap("abxy_swap", "1");
     m.changeRules();
-    EXPECT(m.mPads[1].down.empty() && m.mMouseMode->lost == 1);
-    EXPECT(m.mPads[1].axes[ABS_X] == 32767 && m.mPads[1].axes[ABS_GAS] == 32767);   // no event would come of them
+    EXPECT((pad.down == std::set<int>{BTN_TL}) && pad.releases[BTN_A] == 1 && pad.releases[BTN_TL] == 0);
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_GAS] == 32767 && m.mTriggerKeys->down.size() == 1);
     EXPECT(m.mPads[2].down.count(BTN_A) == 1 && m.mPads[2].written == written);    // player 1's setting
     frame(one, {{EV_KEY, BTN_A, 0}});
     m.handleInputEvent(one);
-    EXPECT(m.mPads[1].down.empty());
+    EXPECT((pad.down == std::set<int>{BTN_TL}));
     frame(one, {{EV_KEY, BTN_A, 1}});
     m.handleInputEvent(one);
-    EXPECT((m.mPads[1].down == std::set<int>{BTN_B}));
-    frame(one, {{EV_KEY, BTN_A, 0}, {EV_ABS, ABS_X, 0}});
+    EXPECT((pad.down == std::set<int>{BTN_B, BTN_TL}));
+    frame(one, {{EV_KEY, BTN_A, 0}, {EV_KEY, BTN_TL, 0}, {EV_ABS, ABS_X, 0}});
     m.handleInputEvent(one);
-    EXPECT(m.mPads[1].down.empty() && m.mPads[1].axes[ABS_X] == 0);
+    EXPECT(pad.down.empty() && pad.axes[ABS_X] == 0);
 }
 
 static void remapWhileHeld() {
     GamepadManager m;
     const int one = m.add(1), two = m.add(2);
     for (int fd : {one, two}) {
-        frame(fd, {{EV_KEY, BTN_A, 1}});
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_KEY, BTN_TR, 1}});
         m.handleInputEvent(fd);
     }
     Prop remap("remap_btn", "304:307");
     m.changeRules();
-    for (int slot : {1, 2}) EXPECT(m.mPads[slot].down.empty());
+    for (int slot : {1, 2}) EXPECT((m.mPads[slot].down == std::set<int>{BTN_TR}) && m.mPads[slot].releases[BTN_TR] == 0);
     for (int value : {0, 1}) {
         for (int fd : {one, two}) {
             frame(fd, {{EV_KEY, BTN_A, value}});
             m.handleInputEvent(fd);
         }
     }
-    for (int slot : {1, 2}) EXPECT((m.mPads[slot].down == std::set<int>{BTN_X}));
+    for (int slot : {1, 2}) EXPECT((m.mPads[slot].down == std::set<int>{BTN_X, BTN_TR}));
 }
 
-static void theDpadSwapWhileTheDpadIsHeld() {
+static void aPressStillQueuedGoesOutByTheNewRules() {
     GamepadManager m;
     const int fd = m.add(1);
-    frame(fd, {{EV_ABS, ABS_HAT0X, -1}});
-    m.handleInputEvent(fd);
-    EXPECT(m.mPads[1].axes[ABS_HAT0X] == -1);
-    Prop swap("dpad_to_analog", "1");
+    frame(fd, {{EV_KEY, BTN_A, 1}});
+    Prop remap("remap_btn", "304:307");
     m.changeRules();
-    EXPECT(m.mPads[1].axes[ABS_HAT0X] == 0 && m.mPads[1].axes[ABS_X] == -32767);
-    frame(fd, {{EV_ABS, ABS_HAT0X, 0}});
+    EXPECT((m.mPads[1].down == std::set<int>{BTN_X}));
+    frame(fd, {{EV_KEY, BTN_A, 0}});
     m.handleInputEvent(fd);
-    EXPECT(m.mPads[1].axes[ABS_HAT0X] == 0 && m.mPads[1].axes[ABS_X] == 0);
+    EXPECT(m.mPads[1].down.empty());
+}
+
+static void aHeldComboAndChangesOfRules(const char* keptBack) {
+    Prop combo("combo_map", "304+305=310");   // A+B -> TL
+    Prop blacklist("blacklist_pass", keptBack);
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    auto hold = [&](int value) {
+        frame(fd, {{EV_KEY, BTN_A, value}});
+        frame(fd, {{EV_KEY, BTN_B, value}});
+        m.handleInputEvent(fd);
+    };
+    hold(1);
+    EXPECT((pad.down == std::set<int>{BTN_TL}));
+    Prop other("remap_btn", "307:308");       // X: not one of the combo's
+    m.changeRules();
+    EXPECT((pad.down == std::set<int>{BTN_TL}) && pad.releases[BTN_TL] == 0);
+    hold(0);
+    EXPECT(pad.down.empty());
+    hold(1);
+    EXPECT((pad.down == std::set<int>{BTN_TL}));
+    Prop another("combo_map", "304+305=311");
+    m.changeRules();
+    EXPECT(pad.down.empty());
+    hold(0);
+    hold(1);
+    EXPECT((pad.down == std::set<int>{BTN_TR}));
+}
+
+static void anAxisButtonWhileItsRuleChanges() {
+    Prop first("axis_btn", "0:311:80:60:b");   // the stick to the right presses TR too
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 32767}});
+    m.handleInputEvent(fd);
+    EXPECT((pad.down == std::set<int>{BTN_TR}) && pad.axes[ABS_X] == 32767);
+    Prop second("axis_btn", "0:310:80:60:h");  // it presses TL, and is no stick
+    m.changeRules();
+    EXPECT((pad.down == std::set<int>{BTN_TL}) && pad.axes[ABS_X] == 0);
+    frame(fd, {{EV_ABS, ABS_X, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.down.empty());
+}
+
+static void theDpadSwapWhileControlsAreHeld() {
+    GamepadManager m;
+    for (int slot : {1, 2}) {
+        const int fd = m.add(slot);
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_HAT0X, -1}, {EV_ABS, ABS_GAS, 255}});
+        m.handleInputEvent(fd);
+        EXPECT(m.mPads[slot].axes[ABS_HAT0X] == -1);
+    }
+    auto theRestStays = [&] {   // no other button and no trigger comes up
+        for (int slot : {1, 2}) {
+            EXPECT(m.mPads[slot].down.count(BTN_A) == 1 && m.mPads[slot].releases[BTN_A] == 0);
+            EXPECT(m.mPads[slot].presses[BTN_A] == 1 && m.mPads[slot].axes[ABS_GAS] == 32767);
+        }
+        EXPECT(m.mTriggerKeys->down.size() == 1);
+    };
+    {
+        Prop swap("dpad_to_analog", "1");
+        m.changeRules();
+        for (int slot : {1, 2}) EXPECT(m.mPads[slot].axes[ABS_HAT0X] == 0 && m.mPads[slot].axes[ABS_X] == -32767);
+        theRestStays();
+    }
+    m.changeRules();
+    for (int slot : {1, 2}) EXPECT(m.mPads[slot].axes[ABS_HAT0X] == -1 && m.mPads[slot].axes[ABS_X] == 0);
+    theRestStays();
 }
 
 static void aHeldStickIsNotUndoneByTheDpadOnIt() {
@@ -464,7 +593,7 @@ static void aChangeOfNoRuleLeavesHeldButtonsAlone() {
     const int written = m.mPads[1].written;
     Prop slower("global_sensitivity", "-1");
     m.changeRules();
-    EXPECT(m.mPads[1].down.count(BTN_A) == 1 && m.mPads[1].written == written && m.mMouseMode->lost == 0);
+    EXPECT(m.mPads[1].down.count(BTN_A) == 1 && m.mPads[1].written == written);
 }
 
 static void aNodeThatIsGoneTakesItsMemberWithIt() {
@@ -485,9 +614,16 @@ int main() {
     aButtonLetGoMakesNoChordWithOnePressed();
     aButtonDownAtOpenIsNoPress();
     aWaitingPadStaysSilent();
+    aStickAtTheEndItReadAtOpenIsHeldOver();
+    aStickFirstMovedInTheGapAndLostAgain();
+    aButtonThatPullsATriggerKeepsItThroughTheGap();
     swapWhileHeld();
     remapWhileHeld();
-    theDpadSwapWhileTheDpadIsHeld();
+    aPressStillQueuedGoesOutByTheNewRules();
+    aHeldComboAndChangesOfRules("");
+    aHeldComboAndChangesOfRules("304,305");   // A and B are for the combo only
+    anAxisButtonWhileItsRuleChanges();
+    theDpadSwapWhileControlsAreHeld();
     aHeldStickIsNotUndoneByTheDpadOnIt();
     aChangeOfNoRuleLeavesHeldButtonsAlone();
     aNodeThatIsGoneTakesItsMemberWithIt();
