@@ -26,6 +26,7 @@
 #include "NanoAppFiles.h"     // sdOnShare
 #include "NanoListMove.h"     // where a row's song is now
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
+#include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
@@ -1256,11 +1257,13 @@ void NanoMenu::resumeMusicPlayer() {
 // non-blocking: the worker runs the (possibly blocking) NanoAudio op so the render
 // loop never stalls on the audio server / codec. Lazy-starts the worker.
 void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, bool radio) {
-    // Play with nothing left to play: a track that ended or did not open starts again, and a paused
-    // station is live again rather than going on with what it had stored.
-    if (cmd == MpAudioCmd::Play && mpOpened()
-        && (mMpIsRadio ? !mMpOpening && !mMusicPlayer.isPlaying()
-                       : mMusicPlayer.ended() || mMusicPlayer.openFailed())) {
+    // A station paused or stopped while it connects is not opening any more: it will not play by itself,
+    // so nothing else would clear the latch, and Play has to open it.
+    if (mMpIsRadio && (cmd == MpAudioCmd::Pause || cmd == MpAudioCmd::Stop)) mMpOpening = false;
+    const bool opened = mpOpened();   // before the player is asked
+    if (cmd == MpAudioCmd::Play
+        && mediakeys::playOpensAgain(mMpIsRadio, mMpOpening, opened, mMusicPlayer.isPlaying(),
+                                     opened && (mMusicPlayer.ended() || mMusicPlayer.openFailed()))) {
         mMpBadRow = 0;
         mpPlayCurrent();
         return;
@@ -1335,7 +1338,7 @@ void NanoMenu::mpPlayCurrent() {
     mMpSeekPending = false;   // drop any in-flight scrub so it can't apply to the new track
     mMpAdvancing = true;      // a track is loading (async); no auto-advance until it is open
     mMpAtEnd = false;
-    mMpOpening = true;        // loading latch for the spinner (cleared in musicTick on play/fail)
+    mMpOpening = true;        // loading latch (cleared in musicTick and mediaKeysTick on play/fail)
     mMpOpenId++;
     mMpOpenStartT = mEffectTime;  // for the loading spinner's delay-before-show + spin
     mMpRadioErrShown = false; // re-arm the radio open-error message for this station

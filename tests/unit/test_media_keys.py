@@ -52,6 +52,21 @@ class TheRemotesButtons(unittest.TestCase):
         self.assertEqual(["NanoMenuMedia.cpp"], readers)
 
 
+class AStationIsOpening(unittest.TestCase):
+    """Play opens a stopped station again unless it is still opening (NanoMediaKeys.h playOpensAgain), so
+    that mark must go where musicTick, a part of the XMB's render, does not run."""
+
+    def test_the_tick_takes_the_mark_away_before_it_runs_the_button(self):
+        tick = between(code("NanoMenuMedia.cpp"), "bool NanoMenu::mediaKeysTick(bool run) {", "\n}\n")
+        self.assertLess(tick.index("if (mMpOpening && mpOpenDone()) mMpOpening = false;"),
+                        tick.index("nanoMediaDispatch("))
+
+    def test_a_pause_or_a_stop_while_it_connects_does_too(self):
+        cmd = between(code("NanoMenuMusic.cpp"), "void NanoMenu::mpAudioCmd(", "\n}\n")
+        drop = cmd.index("if (mMpIsRadio && (cmd == MpAudioCmd::Pause || cmd == MpAudioCmd::Stop)) mMpOpening = false;")
+        self.assertLess(drop, cmd.index("playOpensAgain(mMpIsRadio, mMpOpening, opened,"))
+
+
 class TheSongsFile(unittest.TestCase):
     def test_a_failed_write_leaves_no_old_file_for_the_new_number(self):
         media = code("NanoMenuMedia.cpp")

@@ -1178,6 +1178,7 @@
     "nano:NanoJson.h",
     "nano:NanoListMove.h",
     "nano:NanoM3uFile.h",
+    "nano:NanoMediaKeys.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuMusicCanyon.h",

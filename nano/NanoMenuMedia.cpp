@@ -81,6 +81,9 @@ bool NanoMenu::mediaKeysTick(bool run) {
             },
             [] { property_set("sys.gammaos.nano.media", ""); });
     }
+    // As musicTick, which does not run behind an app: left set after a Next, it kept a Play from opening
+    // the stopped station again.
+    if (mMpOpening && mpOpenDone()) mMpOpening = false;
     if (run && !cmd.empty()) nanoMediaDispatch(cmd.c_str());
     nanoPublishMediaState();
     return !cmd.empty();

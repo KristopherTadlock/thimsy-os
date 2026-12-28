@@ -60,6 +60,17 @@ private:
     int64_t mQuietSinceMs = 0, mButtonMs = 0;
 };
 
+// Whether Play has to open the station or the song again (NanoMenuMusic.cpp mpAudioCmd): with nothing left
+// to play the output starts all the same, and the remote reads "playing" over silence. A station that is
+// not playing always does: Stop let it go, and after a Pause it is live again rather than going on with
+// what it had stored. Not while it still connects (`opening`), or every press would start that anew.
+// `opened`: the player's answers are about this one, no longer about the last. `over`: it is, and the
+// song ended or did not open.
+inline bool playOpensAgain(bool radio, bool opening, bool opened, bool playing, bool over) {
+    if (radio) return !opening && !(opened && playing);
+    return over;
+}
+
 // A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.
 inline std::string songTitle(const std::string& tag, const std::string& library, const std::string& file) {
     if (!tag.empty()) return tag;

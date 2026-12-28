@@ -1,5 +1,6 @@
 // The Bluetooth remote's side of Nano's player (NanoMediaKeys.h): a button's command is taken once and
-// none is lost, a pause with the screen off can be taken back, a song without tags has a title, and the metadata file is valid JSON whatever a tag holds.
+// none is lost, a pause with the screen off can be taken back, Play opens a stopped station again, a song
+// without tags has a title, and the metadata file is valid JSON whatever a tag holds.
 
 #include <gtest/gtest.h>
 
@@ -134,6 +135,26 @@ TEST(MediaKeys, WithTheScreenOffAGapBetweenTracksIsNoEnd) {
     s.playing = false;
     s.run(60 * 1000);
     EXPECT_EQ(s.asleepAt, ended + mediakeys::SleepHold::kQuietMs);
+}
+
+// Next, Stop, Play on a station: Play started an output with nothing to play.
+TEST(MediaKeys, PlayOpensAStationAgainOnceItWasStoppedOrPaused) {
+    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, true, false, false));
+    // Stopped while it connects: the output still runs for the station before it.
+    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, false, true, false));
+    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, false, false, false));
+}
+
+TEST(MediaKeys, PlayLeavesAStationAloneThatPlaysOrConnects) {
+    EXPECT_FALSE(mediakeys::playOpensAgain(true, false, true, true, false));
+    EXPECT_FALSE(mediakeys::playOpensAgain(true, true, false, false, false));
+    EXPECT_FALSE(mediakeys::playOpensAgain(true, true, true, false, false));   // connects on its own thread
+}
+
+TEST(MediaKeys, PlayOpensASongAgainOnlyOnceItIsOver) {
+    EXPECT_TRUE(mediakeys::playOpensAgain(false, false, true, false, true));
+    EXPECT_FALSE(mediakeys::playOpensAgain(false, false, true, false, false));   // paused: it goes on
+    EXPECT_FALSE(mediakeys::playOpensAgain(false, true, false, false, false));   // it still opens
 }
 
 TEST(MediaKeys, ASongWithoutTagsHasATitle) {

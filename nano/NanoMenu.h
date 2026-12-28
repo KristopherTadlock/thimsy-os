@@ -6389,8 +6389,9 @@ private:
     int  mMpBadRow = 0;                // tracks in a row that did not play
     float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
     bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-                                       // Latch: set in mpPlayCurrent, cleared in musicTick once the
-                                       // player starts or fails (mpOpenDone).
+                                       // Latch: set in mpPlayCurrent, cleared in musicTick and
+                                       // mediaKeysTick once the player starts or fails (mpOpenDone),
+                                       // and by a station's Pause or Stop.
     // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
     void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
 
