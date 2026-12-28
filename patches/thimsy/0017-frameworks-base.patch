@@ -419,6 +419,85 @@ index 00000000000..562a1ff685f
 +    { "name": "gammaos_sharecfg_tests", "host": true }
 +  ]
 +}
+diff --git a/frameworks/base/cmds/gammaos-sharefs/curl_backend.cpp b/frameworks/base/cmds/gammaos-sharefs/curl_backend.cpp
+index 38f5cca0946..51009b1f76a 100644
+--- a/frameworks/base/cmds/gammaos-sharefs/curl_backend.cpp
++++ b/frameworks/base/cmds/gammaos-sharefs/curl_backend.cpp
+@@ -23,6 +23,7 @@
+ #include <errno.h>
+ #include <log/log.h>
+ #include <string.h>
++#include <strings.h>
+ #include <time.h>
+ 
+ #include <algorithm>
+@@ -178,6 +179,29 @@ std::string hrefPath(const std::string& href) {
+     return slash == std::string::npos ? std::string("/") : href.substr(slash);
+ }
+ 
++// "https:443" for a URL, with the port also where the URL leaves it out, and its host in *host; ""
++// for what is no URL.
++std::string serviceOf(const char* url, std::string* host) {
++    std::string out;
++    CURLU* u = curl_url();
++    if (!u) return out;
++    char* s = nullptr;
++    char* h = nullptr;
++    char* p = nullptr;
++    if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
++        curl_url_get(u, CURLUPART_SCHEME, &s, 0) == CURLUE_OK &&
++        curl_url_get(u, CURLUPART_HOST, &h, 0) == CURLUE_OK &&
++        curl_url_get(u, CURLUPART_PORT, &p, CURLU_DEFAULT_PORT) == CURLUE_OK) {
++        out = std::string(s) + ":" + p;
++        *host = h;
++    }
++    curl_free(s);
++    curl_free(h);
++    curl_free(p);
++    curl_url_cleanup(u);
++    return out;
++}
++
+ std::string stripTrailingSlashes(std::string s) {
+     while (s.size() > 1 && s.back() == '/') s.pop_back();
+     return s;
+@@ -901,11 +925,36 @@ static time_t dosListTime(const std::string& date, const std::string& tm) {
+         return true;
+     }
+ 
++    // What a 401, or a certificate that is not trusted, means where a redirect led to another
++    // scheme, port or host; kNone when none did. As thimsy-sharefs on Linux (DavBackend.cpp).
++    ShareError classifyRedirected() const {
++        char* last = nullptr;
++        if (curl_easy_getinfo(mCurl, CURLINFO_EFFECTIVE_URL, &last) != CURLE_OK || !last)
++            return ShareError::kNone;
++        std::string host, lastHost;
++        const std::string service = serviceOf(base().c_str(), &host);
++        const bool sameService = strcasecmp(service.c_str(), serviceOf(last, &lastHost).c_str()) == 0;
++        // curl does not take the sign-in along to there, so a 401 says nothing about it: the
++        // share's port or encryption setting is wrong, which the hint for kProtocol names, or only
++        // its server address, which the hint for kFailed names.
++        if (mLastReply == 401) {
++            if (!sameService) return ShareError::kProtocol;
++            return strcasecmp(host.c_str(), lastHost.c_str()) != 0 ? ShareError::kFailed
++                                                                   : ShareError::kNone;
++        }
++        // The editor offers to allow a self-signed certificate only with HTTPS on.
++        return !sameService && !mCfg.useTls ? ShareError::kProtocol : ShareError::kNone;
++    }
++
+     // What a failed first listing means for the user, from the request that failed (recorded by
+     // mapError). A failure with no curl error behind it is a listing that came back but was not
+     // one: the address answered as some other kind of web server.
+     ShareError classifyConnectFailure() const {
+         if (mLastCode == CURLE_OK && mLastReply < 400) return ShareError::kProtocol;
++        if (mWebdav && (mLastReply == 401 || mLastCode == CURLE_PEER_FAILED_VERIFICATION)) {
++            const ShareError moved = classifyRedirected();
++            if (moved != ShareError::kNone) return moved;
++        }
+         if (mWebdav && mLastReply >= 400) {
+             if (mLastReply == 401) return ShareError::kSignIn;
+             if (mLastReply == 403) return ShareError::kDenied;
 diff --git a/frameworks/base/cmds/gammaos-sharefs/share_config.cpp b/frameworks/base/cmds/gammaos-sharefs/share_config.cpp
 index 5a322961810..11d0cbfc3b8 100644
 --- a/frameworks/base/cmds/gammaos-sharefs/share_config.cpp
