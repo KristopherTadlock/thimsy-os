@@ -189,7 +189,7 @@ inline bool yabaPadName(const std::string& name) {
 }
 
 /* A JSON string literal at text[*pos] (the opening quote), its value unescaped; false when there
- * is none. Only what a keymap holds needs reading: \" \\ \/ and the one-letter escapes. */
+ * is none. A \u escape past ASCII becomes a '?': no key or value of a keymap has one. */
 inline bool yabaJsonString(const std::string& text, size_t* pos, std::string* out) {
   if (*pos >= text.size() || text[*pos] != '"') return false;
   out->clear();
@@ -199,52 +199,109 @@ inline bool yabaJsonString(const std::string& text, size_t* pos, std::string* ou
       *pos = i + 1;
       return true;
     }
-    if (c == '\\') {
-      if (++i >= text.size()) return false;
-      char e = text[i];
-      *out += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+    if (c != '\\') {
+      *out += c;
       continue;
     }
-    *out += c;
+    if (++i >= text.size()) return false;
+    switch (text[i]) {
+      case '"': case '\\': case '/': *out += text[i]; break;
+      case 'b': *out += '\b'; break;
+      case 'f': *out += '\f'; break;
+      case 'n': *out += '\n'; break;
+      case 'r': *out += '\r'; break;
+      case 't': *out += '\t'; break;
+      case 'u': {
+        const std::string hex = text.substr(i + 1, 4);
+        if (hex.size() != 4 || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+          return false;
+        const unsigned long code = std::strtoul(hex.c_str(), nullptr, 16);
+        *out += code < 0x80 ? static_cast<char>(code) : '?';
+        i += 4;
+        break;
+      }
+      default: return false;
+    }
   }
   return false;
 }
 
-/* yabaParseKeymap's reading: names as read so far when it stops at text that is no JSON object. */
-inline bool yabaReadKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
-  for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
-  size_t pos = text.find_first_not_of(" \t\r\n");
-  if (pos == std::string::npos || text[pos] != '{') return false;
-  pos++;
-  for (;;) {
-    pos = text.find_first_not_of(" \t\r\n,", pos);
-    if (pos == std::string::npos) return false;
-    if (text[pos] == '}') return true;
-    std::string key, value;
-    if (!yabaJsonString(text, &pos, &key)) return false;
-    pos = text.find_first_not_of(" \t\r\n", pos);
-    if (pos == std::string::npos || text[pos] != ':') return false;
-    pos = text.find_first_not_of(" \t\r\n", pos + 1);
-    if (pos == std::string::npos) return false;
-    if (text[pos] == '"') {
-      if (!yabaJsonString(text, &pos, &value)) return false;
-      for (int s = 0; s < kYabaPadSlots; s++)
-        if (key == yabaPadKey(s) && yabaPadName(value)) names[s] = value;
-    } else {
-      /* A number, true/false/null: not a pad name; skip to the next member. */
-      size_t end = text.find_first_of(",}", pos);
-      if (end == std::string::npos) return false;
-      pos = end;
+/* Past the JSON number, true, false or null at text[*pos]; false when there is none. */
+inline bool yabaJsonSkipPlain(const std::string& text, size_t* pos) {
+  for (const char* w : {"true", "false", "null"}) {
+    const std::string word = w;
+    if (text.compare(*pos, word.size(), word) == 0) {
+      *pos += word.size();
+      return true;
     }
   }
+  size_t p = *pos;
+  auto at = [&](char c) { return p < text.size() && text[p] == c; };
+  auto digits = [&] {
+    const size_t from = p;
+    while (p < text.size() && text[p] >= '0' && text[p] <= '9') p++;
+    return p > from;
+  };
+  if (at('-')) p++;
+  if (at('0')) p++;
+  else if (!digits()) return false;
+  if (at('.')) {
+    p++;
+    if (!digits()) return false;
+  }
+  if (at('e') || at('E')) {
+    p++;
+    if (at('+') || at('-')) p++;
+    if (!digits()) return false;
+  }
+  *pos = p;
+  return true;
+}
+
+/* yabaParseKeymap's reading: names as read so far when it stops at text that is no keymap. It takes
+ * and refuses what Nano's njson does (nano/NanoJson.cpp), since Nano's Button Map shows this file: a
+ * comma too many or too few, a value without its quotes or text after the '}' refuses the whole file,
+ * and a byte order mark in front is skipped. Only a list or an object as a value is refused here
+ * alone: a keymap is flat. */
+inline bool yabaReadKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
+  for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
+  size_t pos = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+  auto blanks = [&] {
+    pos = text.find_first_not_of(" \t\r\n", pos);
+    if (pos == std::string::npos) pos = text.size();
+  };
+  auto take = [&](char c) {
+    blanks();
+    if (pos >= text.size() || text[pos] != c) return false;
+    pos++;
+    return true;
+  };
+  if (!take('{')) return false;
+  if (!take('}')) {
+    do {
+      std::string key, value;
+      blanks();
+      if (!yabaJsonString(text, &pos, &key) || !take(':')) return false;
+      blanks();
+      if (pos < text.size() && text[pos] == '"') {
+        if (!yabaJsonString(text, &pos, &value)) return false;
+        for (int s = 0; s < kYabaPadSlots; s++)
+          if (key == yabaPadKey(s) && yabaPadName(value)) names[s] = value;
+      } else if (!yabaJsonSkipPlain(text, &pos)) {
+        return false;
+      }
+    } while (take(','));
+    if (!take('}')) return false;
+  }
+  blanks();
+  return pos == text.size();
 }
 
 /* The frontend's pad map from keymap_v2.json's text: names[slot] is the SDL name the slot reads.
  * Every slot starts at its default; a key whose value is a known SDL name replaces it (the last
  * such value of a repeated key wins, as org.json keeps); anything else -- an unknown name, a
- * number, a key the frontend does not play (MENU), text that is not a JSON object -- keeps the
- * default. Returns false, every slot at its default, when the text is not a
- * JSON object, one that breaks off partway included. */
+ * number, a key the frontend does not play (MENU) -- keeps the default. Returns false, every slot at
+ * its default, when the text is not a JSON object from its first to its last character. */
 inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
   if (yabaReadKeymap(text, names)) return true;
   for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
