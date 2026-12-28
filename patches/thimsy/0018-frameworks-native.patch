@@ -27853,10 +27853,10 @@ index 00000000000..13bc550bd8e
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 new file mode 100644
-index 00000000000..ac77060317c
+index 00000000000..cbab186bfbf
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,582 @@
 +// The face buttons through gammapad's virtual pad: every pad by position (the bottom button is A, as
 +// on an Xbox pad), and ABXY Swap swapping every pad's A/B and X/Y (the test 37 rule).
 +#include <gtest/gtest.h>
@@ -28311,9 +28311,12 @@ index 00000000000..ac77060317c
 +TEST(InputTransformerButtonToAxis, InMouseModeAndAfterAReset) {
 +    AxisHeld p("304:0");
 +    p.key(BTN_A, 1);
-+    p.t.setMouseMode(true);
-+    EXPECT_EQ((Outs{{EV_ABS, ABS_X, 32767}}), p.axis(ABS_X, 10));
-+    p.t.setMouseMode(false);
++    for (const bool on : {true, false}) {   // held across either end of the mode, it is nothing until pressed again
++        p.t.setMouseMode(on);
++        EXPECT_EQ((Outs{{EV_ABS, ABS_X, 10}}), p.axis(ABS_X, 10));
++    }
++    p.key(BTN_A, 0);
++    p.key(BTN_A, 1);
 +    EXPECT_EQ((Outs{{EV_ABS, ABS_X, 32767}}), p.axis(ABS_X, 10));
 +    p.t.resetHeldState(true);   // the pad went to another player
 +    EXPECT_EQ((Outs{{EV_ABS, ABS_X, 10}}), p.axis(ABS_X, 10));
