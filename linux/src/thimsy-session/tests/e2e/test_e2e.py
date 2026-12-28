@@ -1804,6 +1804,12 @@ class UnplugCheckedInTheDark(ChargerWakes):
         self.assertEqual(self.level(), "0")
         self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
         self.wait_lit()
+        # Seen: the look is over, and the next tap suspends at once instead of dozing for it.
+        self.logs("PlugWake: the screen came on: the unplug is not checked any more")
+        self.sleep()
+        self.count(3)   # something else woke it: Power
+        self.wait_lit()
+        self.assertEqual(self.log().count("doze: PlugWake: an unplug is being checked"), 1)
         self.assertNotIn("the power is still out 10 s after the unplug", self.log())
 
     def test_02_a_tap_as_the_cable_goes_back_in_lights_the_screen(self):

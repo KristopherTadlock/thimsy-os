@@ -7,7 +7,7 @@
 // module over a sleep: the charger made a wakeup source and put back, a plug change while asleep
 // lighting the screen or keeping the wake dark, the unplug check holding a doze, a wake for
 // something else or with no wakeup_active_count to tell, Power pressed with a plug change, a blip that is
-// over before the wake, and plug changes while dozing.
+// over before the wake, plug changes while dozing, and a screen lit during the check.
 #include <memory>
 #include <string>
 
@@ -57,6 +57,19 @@ TEST(PlugWakeRule, ABlipNeverWakes) {
     EXPECT_EQ(r.change(true, 34000, true, 60), PlugVerdict::StayOff);   // back within 10 s
     EXPECT_FALSE(r.checkPending());
     EXPECT_EQ(r.checkAt(), kNever);
+}
+
+TEST(PlugWakeRule, ACancelledCheckNeverWakesAndTheNextUnplugIsCheckedAgain) {
+    PlugWakeRule r;
+    r.start(true, 0);
+    EXPECT_EQ(r.change(false, 30000, true, 60), PlugVerdict::CheckLater);
+    r.cancelCheck();
+    EXPECT_FALSE(r.checkPending());
+    EXPECT_EQ(r.checkAt(), kNever);
+    EXPECT_EQ(r.check(false, 40000), PlugVerdict::None);
+    EXPECT_EQ(r.change(true, 60000, true, 60), PlugVerdict::Wake);   // out 30 s: the window still counts
+    EXPECT_EQ(r.change(false, 90000, true, 60), PlugVerdict::CheckLater);
+    EXPECT_EQ(r.check(false, 100000), PlugVerdict::Wake);
 }
 
 TEST(PlugWakeRule, NoUnplugWakeAtNinetyFiveOrInsideTheWindow) {
@@ -226,6 +239,48 @@ TEST(PlugWakeModule, AnUnplugIsCheckedInADozeAndWakesIfThePowerStaysOut) {
     EXPECT_TRUE(r.services.wakes.empty());
     r.advance(1);
     ASSERT_EQ(r.services.wakes.size(), 1u);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+// The cable pulled in a doze, Power tapped to look at the screen, and tapped again to sleep, all within
+// the 10 s: the unplug was seen, so nothing lights the screen against the second tap.
+TEST(PlugWakeModule, AScreenLitDuringTheCheckEndsIt) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 60);
+    r.start();
+    r.setKey("sys.thimsy.power.state", "sleeping");
+    r.services.clock += 600000;
+    power(&r, false);
+    r.uevent();
+    EXPECT_EQ(r.host->dozeReason(), "PlugWake: an unplug is being checked");
+    r.advance(3000);
+    const int changes = r.services.dozeChanges;
+    r.setKey("sys.thimsy.power.state", "awake");
+    EXPECT_EQ(r.host->dozeReason(), "");   // the second tap suspends at once
+    EXPECT_GT(r.services.dozeChanges, changes);
+    r.advance(2000);
+    r.setKey("sys.thimsy.power.state", "sleeping");
+    r.advance(20000);
+    EXPECT_TRUE(r.services.wakes.empty());
+}
+
+// The dark wake that began the check says "awake" as well before the device dozes: nobody saw that.
+TEST(PlugWakeModule, AWakeKeptDarkDoesNotEndTheCheck) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 60);
+    r.start();
+    r.services.clock += 600000;
+    r.setKey("sys.thimsy.power.state", "sleeping");
+    r.sleepSteps(SleepPhase::PreSuspend);
+    power(&r, false);
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
+    r.sleepSteps(SleepPhase::PostWake);
+    ASSERT_TRUE(r.services.screenKeptOff());
+    r.setKey("sys.thimsy.power.state", "awake");
+    EXPECT_EQ(r.host->dozeReason(), "PlugWake: an unplug is being checked");
+    r.setKey("sys.thimsy.power.state", "sleeping");
+    r.advance(10000);
+    EXPECT_EQ(r.services.wakes.size(), 1u);
     EXPECT_EQ(r.host->dozeReason(), "");
 }
 
