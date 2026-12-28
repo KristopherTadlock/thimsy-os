@@ -2451,6 +2451,7 @@
   },
   "NanoTsDescramble.h": {
    "includes": [
+    "nano:NanoTsRead.h",
     "stub:compat/stubs/include/media/NdkMediaDataSource.h"
    ]
   },

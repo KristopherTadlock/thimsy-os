@@ -443,10 +443,14 @@ void NanoMenu::videoRefresh() {
 
 void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
                                    int cfgVersion, uint64_t gone) {
-    // What an older version found is read again: every file before 5, then only .avi (see kVideoMetaVersion).
+    // What an older version found is read again: every file before 5, .avi before 6, what is labelled
+    // "SCRAMBLED" before 7 (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
-    for (const auto& v : cacheVec)
-        if (cfgVersion >= 6 || (cfgVersion == 5 && !vidFileIsAvi(v.file))) cache[v.file] = &v;
+    for (const auto& v : cacheVec) {
+        const bool stale = cfgVersion < 5 || (cfgVersion < 6 && vidFileIsAvi(v.file)) ||
+                           (cfgVersion < 7 && v.vcodec == "SCRAMBLED");
+        if (!stale) cache[v.file] = &v;
+    }
     // Resume positions must survive a re-probe / metaVersion bump (the file is not in
     // the cache then), so carry them by path unconditionally.
     std::map<std::string, double> resumeCarry;
@@ -495,7 +499,7 @@ void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, cons
         VideoItem v;
         v.file = path; v.mtime = mt; v.sz = sz;
         NanoVideo::Meta meta;
-        if (NanoVideo::probe(path, meta)) {
+        if (NanoVideo::probe(path, meta, /*longLook=*/true)) {
             v.durationSec = meta.durationSec;
             v.w = meta.width; v.h = meta.height;
             v.vcodec = meta.vcodec; v.acodec = meta.acodec;
@@ -2307,10 +2311,10 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
             // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data
             // source. Strip audio (the demuxer enumerates + decodes the .ts audio; the
             // system extractor's AC-3 parser can crash on these captures). Freed after.
-            AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; int tsPmt = -1;
+            AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
             media_status_t dst;
-            if (tsNeedsDescramble(fd, tsPmt)) {
-                tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, tsPmt, &tsUd, /*stripAudio=*/true);
+            if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {
+                tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd, /*stripAudio=*/true);
                 dst = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
             } else {
                 dst = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
@@ -3179,6 +3183,22 @@ void NanoMenu::wpVideoWant(const std::string& path) {
     wpVideoTick();
 }
 
+// A wallpaper runs BEHIND games on this device. The hardware decoder sizes its output
+// pool from the clip's level (a level-5 1080p clip means 22 buffers of 1920x1088, about
+// 90 MB, held for the whole session), which a 1 GB device cannot spare next to a running
+// emulator. Refuse anything above 720p there and fall back to the still wallpaper; the
+// panels are 1024x768, so a 720p clip loses nothing visible.
+static bool wpVideoTooLarge(const std::string& path, int w, int h) {
+    if ((int64_t)w * h <= 1280 * 720) return false;
+    FILE* f = fopen("/proc/meminfo", "r");
+    long totalKb = 0;
+    if (f) { if (fscanf(f, "MemTotal: %ld kB", &totalKb) != 1) totalKb = 0; fclose(f); }
+    if (totalKb <= 0 || totalKb >= 1536L * 1024L) return false;
+    ALOGW("NanoMenu: video wallpaper %s is %dx%d; above 720p on a %ld MB device, using the still wallpaper",
+          path.c_str(), w, h, totalKb / 1024);
+    return true;
+}
+
 // Begin an async open of a video wallpaper (render thread, EGL current; from wpVideoTick, when its turn has
 // come). GL allocation happens now (openBegin); the blocking codec/extractor build runs on a worker so the
 // render thread never stalls.
@@ -3189,22 +3209,10 @@ void NanoMenu::wpVideoStart(const std::string& path) {
     NanoVideo::Meta m;
     int wHint = 0, hHint = 0;
     if (NanoVideo::probe(path, m)) { wHint = m.width; hHint = m.height; }
-    // A wallpaper runs BEHIND games on this device. The hardware decoder sizes its output
-    // pool from the clip's level (a level-5 1080p clip means 22 buffers of 1920x1088, about
-    // 90 MB, held for the whole session), which a 1 GB device cannot spare next to a running
-    // emulator. Refuse anything above 720p there and fall back to the still wallpaper; the
-    // panels are 1024x768, so a 720p clip loses nothing visible.
-    if ((int64_t)wHint * hHint > 1280 * 720) {
-        FILE* f = fopen("/proc/meminfo", "r");
-        long totalKb = 0;
-        if (f) { if (fscanf(f, "MemTotal: %ld kB", &totalKb) != 1) totalKb = 0; fclose(f); }
-        if (totalKb > 0 && totalKb < 1536L * 1024L) {
-            ALOGW("NanoMenu: video wallpaper %s is %dx%d; above 720p on a %ld MB device, using the still wallpaper",
-                  path.c_str(), wHint, hHint, totalKb / 1024);
-            mWpVideoRefused = path;
-            mWpTopIsVideo = false;
-            return;
-        }
+    if (wpVideoTooLarge(path, wHint, hHint)) {
+        mWpVideoRefused = path;
+        mWpTopIsVideo = false;
+        return;
     }
     NanoVideo* v = new NanoVideo();
     if (!v->openBegin(wHint, hHint)) {   // GL alloc failed: give up on the video (avoid a per-frame retry
@@ -3215,8 +3223,13 @@ void NanoMenu::wpVideoStart(const std::string& path) {
     mWpVideoAdopted = false;
     mWpVideoOpenDone.store(false, std::memory_order_relaxed);
     mWpVideoOpenOk.store(false, std::memory_order_relaxed);
-    mWpVideoThread = std::thread([this, v, path] {
-        bool ok = v->openAsyncRun(path);   // blocking; muted (no NanoAudioPlayer is created)
+    const bool sized = wHint > 0 && hHint > 0;
+    mWpVideoThread = std::thread([this, v, path, sized] {
+        // A recording whose size only the longer look finds: asked here, off the render thread.
+        NanoVideo::Meta late;
+        const bool large = !sized && NanoVideo::probe(path, late, /*longLook=*/true) &&
+                           wpVideoTooLarge(path, late.width, late.height);
+        bool ok = !large && v->openAsyncRun(path);   // blocking; muted (no NanoAudioPlayer is created)
         mWpVideoOpenOk.store(ok, std::memory_order_relaxed);
         mWpVideoOpenDone.store(true, std::memory_order_release);
     });

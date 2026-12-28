@@ -227,10 +227,10 @@ bool NanoAudioPlayer::probe(const std::string& path, Meta& out, int wantTrack) {
     // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data source
     // so the audio track (e.g. AC-3) is visible to the extractor. Without this the probe
     // fails on a scrambled .ts and open() bails before the decode thread starts.
-    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; int tsPmt = -1;
+    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
     media_status_t ms;
-    if (tsNeedsDescramble(fd, tsPmt)) {
-        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, tsPmt, &tsUd);
+    if (tsNeedsDescramble(fd, marked)) {
+        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd);
         ms = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
     } else {
         ms = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
@@ -847,10 +847,10 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
     AMediaExtractor* ex = AMediaExtractor_new();
     // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data source so
     // the audio track (e.g. AC-3) is extractable, the same source the video path uses.
-    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; int tsPmt = -1;
+    AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
     media_status_t dst;
-    if (tsNeedsDescramble(fd, tsPmt)) {
-        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, tsPmt, &tsUd);
+    if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {   // open() is a worker's
+        tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd);
         dst = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
     } else {
         dst = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);

@@ -82,7 +82,7 @@ static std::string codecShortName(const char* mime) {
     return s;
 }
 
-bool NanoVideo::probe(const std::string& path, Meta& out) {
+bool NanoVideo::probe(const std::string& path, Meta& out, bool longLook) {
     int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     off_t len = lseek(fd, 0, SEEK_END);
@@ -91,10 +91,10 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
     // Scrambled-TS files (CA descriptor in the PMT) need the descramble data source or
     // the extractor reports the tracks as "...scrambled". Use it for the probe too so
     // the library shows the real codec/size, not SCRAMBLED.
-    AMediaDataSource* ds = nullptr; void* ud = nullptr; int pmtPid = -1;
+    AMediaDataSource* ds = nullptr; void* ud = nullptr; nanots::MarkedProgram marked;
     media_status_t st;
-    if (tsNeedsDescramble(fd, pmtPid)) {
-        ds = tsMakeDataSource(fd, (off64_t)len, pmtPid, &ud);
+    if (tsNeedsDescramble(fd, marked, longLook)) {
+        ds = tsMakeDataSource(fd, (off64_t)len, marked, &ud);
         st = ds ? AMediaExtractor_setDataSourceCustom(ex, ds) : AMEDIA_ERROR_UNKNOWN;
     } else {
         st = AMediaExtractor_setDataSourceFd(ex, fd, 0, len);
@@ -240,12 +240,12 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     lseek(fd, 0, SEEK_SET);
 
     mEx = AMediaExtractor_new();
-    int pmtPid = -1;
+    nanots::MarkedProgram marked;
     media_status_t st;
-    if (tsNeedsDescramble(fd, pmtPid)) {
-        mDataSource = tsMakeDataSource(fd, (off64_t)len, pmtPid, &mTsPatch, /*stripAudio=*/true);
+    if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {
+        mDataSource = tsMakeDataSource(fd, (off64_t)len, marked, &mTsPatch, /*stripAudio=*/true);
         st = mDataSource ? AMediaExtractor_setDataSourceCustom(mEx, mDataSource) : AMEDIA_ERROR_UNKNOWN;
-        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", pmtPid, path.c_str());
+        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", marked.pmtPid, path.c_str());
     } else {
         st = AMediaExtractor_setDataSourceFd(mEx, fd, 0, len);
     }
