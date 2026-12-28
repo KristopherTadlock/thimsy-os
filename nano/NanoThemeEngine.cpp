@@ -576,6 +576,7 @@ bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
     }
     mEsdeDoc.swap(*doc);
     mEsdeDocKey = k;
+    mEsdeDocSerial++;
     mEsdeGamelistGrid = -1;   // a system without pictures can have a list where another has a grid
     ALOGI("esde: adopted %s theme (sys='%s' variant='%s') at %lld ms: %s, render thread waited %lld ms, parse %lld ms",
           why, k.sysTheme.c_str(), k.variant.c_str(), (long long)uptimeMillis(),

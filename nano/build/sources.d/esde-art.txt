@@ -1,3 +1,5 @@
-# The ES-DE theme engine's pictures in graphics memory (NanoEsdeArt.h).
+# The ES-DE theme engine's pictures in graphics memory (NanoEsdeArt.h) and the blurred home behind its menu
+# (NanoMenuBackdrop.h).
 [test-unit]
 test/unit/NanoEsdeArt_test.cpp
+test/unit/NanoMenuBackdrop_test.cpp

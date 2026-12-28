@@ -4432,6 +4432,27 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/) 
     return true;
 }
 
+bool NanoMenu::copyGlassBlur(GLuint* tex, int* w, int* h) {
+    if (mGlassBlurTex == 0 || mGlassBlurTex != mGlassGaussTex[1] || mGlassGaussFbo[1] == 0) return false;
+    glActiveTexture(GL_TEXTURE0);
+    if (*tex == 0) { glGenTextures(1, tex); *w = *h = 0; }
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    if (*w != mGlassBlurW || *h != mGlassBlurH) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mGlassBlurW, mGlassBlurH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        *w = mGlassBlurW; *h = mGlassBlurH;
+    }
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, mGlassGaussFbo[1]);   // blurGlassChain's last target
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, mGlassBlurW, mGlassBlurH);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    return true;
+}
+
 // Blur the PS3 XMB live wave/gradient scene (ps3bg::workTex) WITHOUT a full
 // framebuffer capture. workTex is already rendered into its own FBO each frame
 // (the gradient + additive wave), so reading it costs no mid-frame tile flush -
@@ -7441,6 +7462,7 @@ void NanoMenu::render() {
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
         musicWriterTick();       // the music library and playlists: what became of a save (same reason)
         videoPosterTick(true);   // the video rows' posters
+        mEsdeUnderMoves = true;  // until the ES-DE home below says otherwise
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7604,6 +7626,7 @@ void NanoMenu::render() {
                 nsTick();
                 mEsdeWantsFastFrame = false;
                 renderEsde();
+                mEsdeUnderMoves = mEsdeWantsFastFrame;
                 renderEsdeMenu();
             } else {
                 // The native Quick Menu (power-hold -> openQuickPowerMenu) and any drilled-in XMB
@@ -7637,6 +7660,7 @@ void NanoMenu::render() {
                     // renderEsde() plus any active system<->gamelist transition; on a cold boot,
                     // once the boot screen has shown (the first draw loads the theme, a stall).
                     if (!bootScreenDefersHome()) renderEsdeHome();
+                    mEsdeUnderMoves = mEsdeWantsFastFrame || mEsdeXsActive;
                     if (esdeDiscList) renderEsdeDiscList();
                 }
             }
@@ -7659,6 +7683,7 @@ void NanoMenu::render() {
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme
         renderEsdeInfo();         // ES-DE game information panel (Game Options > Information)
         renderEsdeViewer();       // ES-DE media viewer (X in a game list), full screen
+        esdeBackdropFrameEnd();
         renderPdf();              // a game's manual, opened from the media viewer
         // Dual-screen: the home OSK (search / Wi-Fi password / System Name) draws on the BOTTOM touch
         // panel via the secondary pass (oskOnSecondary hoisted above the setup-wizard branch); a

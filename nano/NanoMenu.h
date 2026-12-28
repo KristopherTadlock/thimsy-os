@@ -69,6 +69,7 @@
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
 #include "NanoEsdeArt.h"      // which of the theme engine's pictures stay in graphics memory
+#include "NanoMenuBackdrop.h" // when the blurred home behind the ES-DE menu is taken again
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
@@ -2378,6 +2379,7 @@ private:
     void esdeSwapViewAnim();
     bool mEsdePrebuildOpen = false;               // startup builds may still be adopted
     bool mEsdeEverLoaded = false;                 // ensureEsdeTheme has loaded once
+    unsigned mEsdeDocSerial = 0;                  // counts the themes parsed into mEsdeDoc
     int  mEsdeMediaSig = -1;                      // storage/ES-DE folder state the variants were chosen with
     std::vector<std::pair<std::string, EsdeBuildKey>> mEsdePredict;   // kEsdePrebuildFile records
     void esdePrebuildStart();
@@ -2507,6 +2509,14 @@ private:
     void esdeMenuExitAll();
     void esdeMenuReopen();
     void esdeDrawMenuBackdrop(float a);   // the menu's blurred, dimmed copy of the screen behind it
+    // That copy, kept while the menu or the information panel is up: 1/8 of the screen each way.
+    void esdeBackdropFrameEnd();          // gives it back in the first frame without them
+    void esdeBackdropFree();
+    menubackdrop::Keep mEsdeBackKeep;
+    GLuint mEsdeBackTex = 0;
+    int  mEsdeBackW = 0, mEsdeBackH = 0;
+    bool mEsdeBackDrawn = false;          // in this frame
+    bool mEsdeUnderMoves = true;          // what this frame drew below them is not at rest
     // X in an ES-DE game list: the media viewer, ES-DE's full-screen browser of a game's images.
     bool mEsdeViewerActive = false;
     std::vector<std::string> mEsdeViewerFiles;   // the game's images, in viewing order
@@ -7784,6 +7794,9 @@ private:
     // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
     // Returns false if capture is unavailable (e.g. active DRM GL rotation).
     bool captureGlass(float x, float y, float w, float h);
+    // The last captureGlass's blur in a texture of the caller's own (made or resized here), as the next
+    // blur of anything overwrites it. False when the blur did not run in full.
+    bool copyGlassBlur(GLuint* tex, int* w, int* h);
     void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
     // Draw a frosted-glass panel over the captured region (call captureGlass
     // first with the same rect). tint rgb darkens; tintA = panel opacity.

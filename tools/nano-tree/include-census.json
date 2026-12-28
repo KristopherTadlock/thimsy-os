@@ -851,6 +851,7 @@
     "nano:NanoListMove.h",
     "nano:NanoM3u.h",
     "nano:NanoManual.h",
+    "nano:NanoMenuBackdrop.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuSounds.h",
@@ -1016,6 +1017,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoOskText.h",
     "nano:NanoPlatform.h",
@@ -6914,6 +6916,12 @@
     "nano:NanoMediaKeys.h"
    ]
   },
+  "test/unit/NanoMenuBackdrop_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuBackdrop.h"
+   ]
+  },
   "test/unit/NanoMenuSounds_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8541,15 +8549,22 @@
    ],
    "needs": {
     "lib:egl": [
-     "EGL/egl.h"
+     "EGL/egl.h",
+     "EGL/eglext.h"
     ],
     "lib:freetype": [
      "ft2build.h"
     ],
     "lib:gles": [
-     "GLES2/gl2.h"
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
     ],
     "stub": [
+     "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
      "binder/IBinder.h",
@@ -11170,6 +11185,12 @@
    "needs": {}
   },
   "test/unit/NanoMediaKeys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMenuBackdrop_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
