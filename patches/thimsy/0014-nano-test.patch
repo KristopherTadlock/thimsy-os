@@ -11289,10 +11289,10 @@ index 00000000000..7b92d82fb5a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..88f566ef546
+index 00000000000..0b60e986206
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1785 @@
+@@ -0,0 +1,1898 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -11355,7 +11355,10 @@ index 00000000000..88f566ef546
 +        posts++;
 +        if (presenting) presented++;
 +    }
-+    void show(bool on) override { shown = on; }
++    void show(bool on) override {
++        shown = on;
++        if (on) postsAtShow = posts;
++    }
 +    uint64_t presentedFrames() override { return presented; }
 +    void logicalSize(int* lw, int* lh) override {
 +        const nanoraster::Canvas c{px.data(), w, h, w, rot};
@@ -11369,6 +11372,7 @@ index 00000000000..88f566ef546
 +    std::vector<nanoraster::Pixel> px;
 +    uint64_t changes = 0;   // the displays seen changing
 +    int locks = 0, posts = 0;
++    int postsAtShow = -1;   // the frames posted when the layer was last shown
 +    uint64_t presented = 0;
 +    bool presenting = true;   // false: SurfaceFlinger is stuck too (no present fence)
 +    bool lockOk = true;       // false: no buffer to paint into at all
@@ -11376,7 +11380,8 @@ index 00000000000..88f566ef546
 +};
 +
 +// SurfaceFlinger behind AsyncSurface (the device's SfBackend), which can get stuck inside a buffer
-+// call (dequeue, post) until released, as a stuck display does.
++// call (dequeue, post) until released, as a stuck display does. As the device's layer, it keeps the last
++// frame posted while hidden and comes up with it. It writes down what the render thread does, in order.
 +enum class Stuck { Never, InLock, InPost };
 +
 +class StuckBackend : public nanorescuecore::SurfaceBackend {
@@ -11384,17 +11389,30 @@ index 00000000000..88f566ef546
 +    StuckBackend(int w, int h, int rot, Stuck where) : w(w), h(h), rot(rot), where(where), px((size_t)w * h, 0) {}
 +    bool lock(nanoraster::Canvas* out) override {
 +        maybeStick(Stuck::InLock);
++        if (!gives) return false;
 +        *out = nanoraster::Canvas{px.data(), w, h, w, rot};
 +        return true;
 +    }
 +    void post() override {
 +        maybeStick(Stuck::InPost);
++        did("frame");
 +        presented++;
 +        posts++;
 +    }
-+    void show(bool on) override { shown = on; }
++    void show(bool on) override {
++        if (on) atShow = px;
++        did(on ? "show" : "hide");
++        shown = on;
++    }
 +    uint64_t presentedFrames() override { return presented.load(); }
-+    nanorescuecore::DisplayCheck follow(bool) override { return nanorescuecore::DisplayCheck(); }
++    nanorescuecore::DisplayCheck follow(bool) override {
++        did("look");
++        return nanorescuecore::DisplayCheck();
++    }
++    std::vector<std::string> done() {
++        std::lock_guard<std::mutex> lk(m);
++        return steps;
++    }
 +
 +    // Waits (real time) until the render thread is stuck in the call.
 +    bool waitStuck(int ms) {
@@ -11413,10 +11431,16 @@ index 00000000000..88f566ef546
 +    const int w, h, rot;
 +    const Stuck where;
 +    std::vector<nanoraster::Pixel> px;
++    std::vector<nanoraster::Pixel> atShow;   // the layer's picture as it last came up (read it once shown)
 +    std::atomic<uint64_t> presented{0}, posts{0};
 +    std::atomic<bool> shown{false};
++    std::atomic<bool> gives{true};   // false: no buffer to be had (lock fails at once)
 +
 +private:
++    void did(const char* step) {
++        std::lock_guard<std::mutex> lk(m);
++        steps.push_back(step);
++    }
 +    void maybeStick(Stuck at) {
 +        if (where != at) return;
 +        std::unique_lock<std::mutex> lk(m);
@@ -11427,6 +11451,7 @@ index 00000000000..88f566ef546
 +    std::mutex m;
 +    std::condition_variable cv;
 +    bool stuck = false, released = false;
++    std::vector<std::string> steps;   // under m
 +};
 +
 +// SurfaceFlinger with the screens switching under the menu (a monitor taking the main screen): the
@@ -12687,6 +12712,94 @@ index 00000000000..88f566ef546
 +    rig.core.key(Key::A);   // Resume
 +    EXPECT_FALSE(rig.core.shown());
 +    EXPECT_TRUE(eventually([&] { return !rig.backend.shown.load(); }));
++}
++
++TEST(RescueE2E, AMenuOpenedAgainComesUpWithItsOwnPicture) {
++    // The CPU Quick Menu setting: a game closed from the menu leaves its Close dialog as the layer's last
++    // frame. The next menu's first frame goes before the show, or that dialog would come up in its place.
++    AsyncRig rig(Stuck::Never);
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_TRUE(rig.backend.atShow == rig.backend.px);
++    rig.core.key(Key::A);
++    rig.core.key(Key::Right);
++    rig.core.key(Key::A);
++    ASSERT_FALSE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return !rig.backend.shown.load(); }));
++    rig.env.in.qsSummon = 0;
++    rig.env.in.showOverlay = false;
++    rig.overlay.drawFrames(1);
++    rig.run(100);
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_TRUE(rig.backend.atShow == rig.backend.px);
++    const nanoraster::Layout& l = rig.core.layout();
++    EXPECT_TRUE(showsText(rig.backend.canvas(), l.rows[0], l.margin / 2, "Close Game", l.textH,
++                          nanoraster::Theme().selected));
++    // Each show came straight after a frame, the looks at the displays apart.
++    int shows = 0;
++    std::string last;
++    for (const std::string& step : rig.backend.done()) {
++        if (step == "look") continue;
++        if (step == "show") {
++            shows++;
++            EXPECT_EQ(last, "frame") << "show " << shows;
++        }
++        last = step;
++    }
++    EXPECT_EQ(shows, 2);
++}
++
++TEST(RescueE2E, TheCorePaintsBeforeItShowsAtEveryOpen) {
++    Rig rig;
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_EQ(rig.surface.postsAtShow, 1);
++    rig.core.key(Key::B);
++    ASSERT_FALSE(rig.core.shown());
++    rig.env.in.showOverlay = false;
++    rig.run(100);
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_EQ(rig.surface.postsAtShow, 2);
++}
++
++TEST(RescueE2E, AMenuWithNoBufferToPaintIntoIsStillShown) {
++    // The buffer call fails at once: the frame is lost, the show is not, and the keys work.
++    AsyncRig rig(Stuck::Never);
++    rig.backend.gives = false;
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_EQ(rig.backend.posts.load(), 0u);
++    rig.core.key(Key::A);
++    rig.core.key(Key::Right);
++    rig.core.key(Key::A);
++    EXPECT_EQ(rig.actions.terminated.size(), 1u);
++}
++
++TEST(RescueE2E, AShowAskedForWhileTheBufferIsSlowGoesBeforeTheLook) {
++    // The first frame's buffer takes longer than the look at the displays is due in: the show goes out
++    // with the frame, not after the look, which a slow SurfaceFlinger can hold for long.
++    AsyncRig rig(Stuck::InLock);
++    nanoraster::Canvas c;
++    ASSERT_TRUE(rig.surface.lock(&c, {}));
++    rig.surface.post();
++    ASSERT_TRUE(rig.backend.waitStuck(2000));
++    rig.surface.show(true);
++    std::this_thread::sleep_for(std::chrono::milliseconds(nanorescuecore::AsyncSurface::kIdlePollMs + 100));
++    rig.backend.release();
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    const std::vector<std::string> steps = rig.backend.done();
++    size_t at = 0;
++    while (at < steps.size() && steps[at] != "frame") at++;
++    ASSERT_LT(at + 1, steps.size());
++    EXPECT_EQ(steps[at + 1], "show");
 +}
 +
 +TEST(RescueE2E, NoBufferAtAllStillGoesBlind) {

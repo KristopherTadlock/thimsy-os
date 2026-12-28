@@ -31884,10 +31884,10 @@ index 00000000000..ddbaa632372
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h b/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h
 new file mode 100644
-index 00000000000..b1d74a3b30a
+index 00000000000..a283f210190
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,259 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31919,7 +31919,8 @@ index 00000000000..b1d74a3b30a
 +// The same thread follows the screen (follow): every second while hidden, four times a second while
 +// shown, and at once when the layer shows, so the menu is always on the screen that shows now (a
 +// monitor that took the main screen, a panel that went off) and moves with it while it is up. The
-+// look comes after the show, so a SurfaceFlinger slow to answer it never holds the menu back.
++// menu's first frame goes before the show, or the layer would come up with the last menu's picture;
++// the look comes after both, so a SurfaceFlinger slow to answer it holds neither back.
 +#pragma once
 +
 +#include <stdint.h>
@@ -32063,7 +32064,7 @@ index 00000000000..b1d74a3b30a
 +        auto lastFollow = std::chrono::steady_clock::now();
 +        std::vector<nanoraster::Pixel> work;
 +        for (;;) {
-+            bool frame = false, want = false;
++            bool frame = false;
 +            Geometry fg;
 +            {
 +                std::unique_lock<std::mutex> lk(mMutex);
@@ -32076,9 +32077,15 @@ index 00000000000..b1d74a3b30a
 +                    mHavePending = false;
 +                    frame = true;
 +                }
-+                want = mWantShown;
 +            }
 +            if (frame) send(work, fg);
++            // Read after the frame, whose buffer can take a while: a show asked for meanwhile goes out
++            // now, not behind a look at the displays.
++            bool want;
++            {
++                std::lock_guard<std::mutex> lk(mMutex);
++                want = mWantShown;
++            }
 +            const bool showing = want && !shown;
 +            if (want != shown) {
 +                mBackend.show(want);
@@ -32142,10 +32149,10 @@ index 00000000000..b1d74a3b30a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..aef4a94d29d
+index 00000000000..9227799713a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,494 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32377,8 +32384,10 @@ index 00000000000..aef4a94d29d
 +    mOverlayPid = in.overlayAlive ? mEnv.heartbeat().pid : 0;
 +    if (!in.overlayAlive && mSuspended) mSuspendAgainMs = mOpenedMs + kOverlayGoneMs;
 +    layoutAndTexts();
-+    mSurface.show(true);
++    // The frame first: the layer comes up with the last one it was given, which is the menu before this
++    // one (often its Close dialog, for another game). Shown even when nothing could be painted.
 +    paint(true, -1);
++    mSurface.show(true);
 +}
 +
 +// Freezes the app the menu is for. One that froze nothing is asked again while the menu is up, on the
