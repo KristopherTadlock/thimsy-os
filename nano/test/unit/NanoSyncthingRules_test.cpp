@@ -74,6 +74,24 @@ TEST(NanoSyncthingRules, TheWebInterfacesPortIsKept) {
     EXPECT_EQ(8384, guiPort("127.0.0.1:123456"));
 }
 
+// The rows of /proc/net/fib_trie for `ips`, each with a network above it as the kernel writes it.
+static std::string fibTrieWith(const std::vector<std::string>& ips) {
+    std::string t = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n";
+    for (const std::string& ip : ips)
+        t += "     |-- " + ip + "\n        /32 host LOCAL\n     |-- 192.168.1.255\n        /32 link BROADCAST\n";
+    return t;
+}
+
+// The Web Interface row told the player to open the USB cable's address "from a browser on your network".
+TEST(NanoSyncthingRules, TheWebInterfaceIsShownAtTheNetworksAddress) {
+    EXPECT_EQ("192.168.1.5", deviceIp(fibTrieWith({"10.73.0.1", "127.0.0.1", "192.168.1.5"})));
+    EXPECT_EQ("10.0.0.7", deviceIp(fibTrieWith({"10.0.0.7", "10.73.0.1", "127.0.0.1"})));
+    EXPECT_EQ("10.73.0.1", deviceIp(fibTrieWith({"10.73.0.1", "127.0.0.1"})));   // the computer on the cable can open it
+    EXPECT_EQ("10.73.0.12", deviceIp(fibTrieWith({"10.73.0.12", "127.0.0.1", "192.168.1.5"})));
+    EXPECT_EQ("", deviceIp(fibTrieWith({"127.0.0.1"})));
+    EXPECT_EQ("", deviceIp(""));
+}
+
 // The daemon's config.xml: the devices come before the web interface, each with an <address>.
 static std::string configWith(const std::string& tls, const std::string& address) {
     return "<configuration version=\"51\">\n"

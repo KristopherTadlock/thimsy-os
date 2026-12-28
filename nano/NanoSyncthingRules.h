@@ -74,6 +74,30 @@ inline int guiPort(const std::string& address) {
     return port >= 1 && port <= 65535 ? port : 8384;
 }
 
+// The device's address for the web interface's row, from /proc/net/fib_trie's text: the first that is
+// not loopback, "" when there is none. The table is in the addresses' order, so Linux's USB Debugging
+// link (thimsy-session's UsbGadget.h kDebugAddress) comes before a 192.168 network: only the computer
+// on the cable can open that one, and it is named only when there is no other.
+inline std::string deviceIp(const std::string& fibTrie) {
+    static const char kDebugLink[] = "10.73.0.1";
+    std::string prev;
+    bool debugLink = false;
+    for (size_t at = 0; at < fibTrie.size();) {
+        size_t end = fibTrie.find('\n', at);
+        if (end == std::string::npos) end = fibTrie.size();
+        const std::string line = fibTrie.substr(at, end - at);
+        at = end + 1;
+        if (line.find("/32 host LOCAL") != std::string::npos) {
+            std::string ip = prev.substr(0, prev.find_last_not_of(' ') + 1);
+            ip = ip.substr(ip.find_last_of(' ') + 1);
+            if (ip == kDebugLink) debugLink = true;
+            else if (!ip.empty() && ip.rfind("127.", 0) != 0) return ip;
+        }
+        prev = line;
+    }
+    return debugLink ? kDebugLink : "";
+}
+
 // How the client reaches the daemon, from its config.xml. The web interface can move it to another
 // port, which is followed. Set to HTTPS, or to one address of the network, it does not answer plain
 // HTTP on 127.0.0.1, and the client goes nowhere else: its key would go along.

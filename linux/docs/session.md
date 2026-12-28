@@ -1650,7 +1650,8 @@ kernel's answers, never the password, are in `/run/thimsy/log/shares.log`.
 **The network and sleep.** While a share is switched on the module reads `/proc/net/route`,
 `/proc/net/if_inet6` and each interface's `operstate` every 5 s. With no route through a working
 interface every share is taken down (lazily, `MNT_DETACH`: the session does not wait on the server) and reports
-`unreachable`; when a route is back they are mounted again. Before Wi-Fi stops at a sleep (rank
+`unreachable`; when a route is back they are mounted again. USB Debugging's own link (`10.73.0.0/30`)
+is no such route: it leads to the computer on the cable only. Before Wi-Fi stops at a sleep (rank
 `kWifi - 50`) every share is taken down; after Wi-Fi starts at the wake (`kWakeWifi + 50`) they are
 mounted again. With no share switched on the module does nothing at all.
 
