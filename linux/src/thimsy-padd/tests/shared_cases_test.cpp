@@ -17,12 +17,13 @@
 //   combo_step         key sequences through the combo over a game; start_hold is the hold to quit
 //                      pending 3 s on, stop_hold a hold cancelled, wait a press kept from the game,
 //                      hotkey its hotkey run as it is let go, give the other shoulder button's kept
-//                      press the game gets after all
+//                      press the game gets after all, menu the emulator's own menu opened
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in PhoneWindowManager and ThimsyHotkeyController, by
 //                     position; to_game: the keys the game gets; a step's acts: its own actions, and
-//                     given: the kept presses the game gets with it
+//                     given: the kept presses the game gets with it, and
+//                     let_go: the buttons let go in the game with it though still held
 //   back_release      Back let go after held (devkeys::backRelease, nano/NanoDeviceKeysRules.h,
 //                     the one copy Android's Nano and padd compile): the rule, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
@@ -279,7 +280,7 @@ TEST(SharedCases, ComboStep) {
     int run = 0, androidOnly = 0;
     for (const Value& seq : cases()["combo_step"].elements()) {
         const std::string name = seq["name"].asString();
-        EXPECT_EQ(misfit(seq, {"name", "combo", "steps"}), "") << name;
+        EXPECT_EQ(misfit(seq, {"name", "combo", "steps"}, {"menu", "menu_button"}), "") << name;
         bool skip = false;
         for (const Value& st : seq["steps"].elements()) {
             EXPECT_EQ(misfit(st, {"key", "down", "t", "want", "armed"},
@@ -289,7 +290,7 @@ TEST(SharedCases, ComboStep) {
             for (const Value& w : st["want"].elements()) {
                 const std::string& word = w.asString();
                 EXPECT_TRUE(word == "start_hold" || word == "stop_hold" || word == "hotkey" || word == "wait" ||
-                            word == "give")
+                            word == "give" || word == "menu")
                     << name << ": " << word;
             }
             if (st.find("held") || (st.find("fresh") && !st["fresh"].asBool())) skip = true;
@@ -322,6 +323,7 @@ TEST(SharedCases, ComboStep) {
         }
         Chords chords(cfg);
         chords.setGameRunning(true);
+        chords.setOwnMenu(seq["menu"].asBool(), seq.find("menu_button") ? codeOf(seq["menu_button"].asString()) : -1);
         int64_t quitAt = -1;                // when the hold to quit the steps left running ends
         int n = 0;
         for (const Value& st : seq["steps"].elements()) {
@@ -348,6 +350,7 @@ TEST(SharedCases, ComboStep) {
             EXPECT_EQ(chords.comboArmed(), st["armed"].asBool());
             std::set<uint16_t> kept;
             if (contains(want, "hotkey")) all.push_back(runs[st["key"].asString()]);
+            if (contains(want, "menu")) all.push_back("hotkey menu");
             if (contains(want, "wait")) kept.insert(static_cast<uint16_t>(code));
             std::set<uint16_t> given;
             if (contains(want, "give")) given.insert(static_cast<uint16_t>(code == BTN_TL ? BTN_TR : BTN_TL));
@@ -364,7 +367,7 @@ TEST(SharedCases, ComboStep) {
         }
         ++run;
     }
-    EXPECT_GE(run, 27);
+    EXPECT_GE(run, 48);
     EXPECT_GE(androidOnly, 1);
 }
 
@@ -460,7 +463,7 @@ TEST(SharedCases, Chords) {
         SCOPED_TRACE(c["name"].asString());
         EXPECT_EQ(misfit(c, {"name", "steps", "want"},
                          {"hotkeys", "quithold", "swap", "save", "load", "fastforward", "rewind", "quit", "buttonmap",
-                          "disc", "game", "menu", "to_game"}),
+                          "disc", "combo", "game", "menu", "own_menu", "own_menu_button", "to_game"}),
                   "");
         std::map<std::string, std::string> p;
         auto flag = [&](const char* field, const char* key) {
@@ -479,6 +482,7 @@ TEST(SharedCases, Chords) {
         value("quit", thimsy::padd::kHotkeyQuitKey);
         value("buttonmap", thimsy::padd::kHotkeyButtonMapKey);
         value("disc", thimsy::padd::kHotkeyDiscKey);
+        value("combo", thimsy::padd::kHotkeyComboKey);
         p[thimsy::padd::kOverlayPathKey] = "a";  // Android's world: Nano's menu over every game
         auto prop = [&](const std::string& k) {
             auto it = p.find(k);
@@ -488,11 +492,13 @@ TEST(SharedCases, Chords) {
         Chords chords(chordConfigFrom(prop, BTN_MODE, true, KEY_BACK));
         chords.setGameRunning(c["game"].asBool(true));
         chords.setMenuShown(c["menu"].asBool(false));
+        chords.setOwnMenu(c["own_menu"].asBool(false),
+                          c.find("own_menu_button") ? codeOf(c["own_menu_button"].asString()) : -1);
         std::vector<ChordAction> out;
         Strings toGame;
         for (const Value& st : c["steps"].elements()) {
             EXPECT_EQ(st.find("tick") ? misfit(st, {"t", "tick"}, {"acts"})
-                                      : misfit(st, {"t", "key", "down"}, {"acts", "given"}),
+                                      : misfit(st, {"t", "key", "down"}, {"acts", "given", "let_go"}),
                       "");
             const int64_t t = st["t"].asInt();
             SCOPED_TRACE("t " + std::to_string(t));
@@ -520,6 +526,9 @@ TEST(SharedCases, Chords) {
                 toGame.push_back(v.asString());
             }
             EXPECT_EQ(chords.takeGiven(kPad), given);
+            std::set<uint16_t> letGo;
+            for (const Value& v : st["let_go"].elements()) letGo.insert(static_cast<uint16_t>(codeOf(v.asString())));
+            EXPECT_EQ(chords.takeLetGo(kPad), letGo);
             if (st["down"].asBool() && keep.empty()) toGame.push_back(st["key"].asString());
         }
         auto texts = [](const Value& list) {
@@ -533,7 +542,7 @@ TEST(SharedCases, Chords) {
         }
         ++run;
     }
-    EXPECT_GE(run, 48);
+    EXPECT_GE(run, 68);
 }
 
 // Back's release: devkeys::backRelease (nano/NanoDeviceKeysRules.h, the copy Nano compiles too, since

@@ -450,6 +450,14 @@ TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
     EXPECT_EQ(catalogExts("", ""), "");
 }
 
+// Infocom's ZORK1.DAT is a game; a .dat beside arcade games is not, though their emulators open one.
+TEST(NanoSystemsHeal, DatFilesAreGamesForInfocomOnly) {
+    EXPECT_TRUE(datFilesAreGames({".dat", ".z1", ".z3"}));
+    EXPECT_FALSE(datFilesAreGames({".bin", ".chd", ".dat", ".lst", ".zip"}));   // Atomiswave, NAOMI
+    EXPECT_FALSE(datFilesAreGames({".z1", ".z3"}));                             // the player took .dat out
+    EXPECT_FALSE(datFilesAreGames({}));
+}
+
 namespace {
 
 SeededLaunch coreLaunch(const std::string& so) {
@@ -469,6 +477,97 @@ SeededLaunch appLaunch(const std::string& package, const std::string& intent) {
 }  // namespace
 
 // A system's extra arguments stay when its emulator is picked again, and go with another one.
+// ---- the user's own emulators in the emulator catalog ----
+
+namespace {
+
+std::vector<CatalogEntry> smallCatalog() {
+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";
+    return {
+        {"Nintendo DS", "nds", "RetroArch 64 - melondsds",
+         "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e LIBRETRO melondsds",
+         "^(.*)\\.(?:nds|dsi)$", any},
+        {"Nintendo DS", "nds", "melonDS", "-n me.magnum.melonds/.ui.emulator.EmulatorActivity -a LAUNCH --es uri {file.uri}",
+         "^(.*)\\.(?:nds|zip)$", any},
+        {"Nintendo DS", "nds", "melonDS (nightly)", "-n me.magnum.melonds/.Nightly", "^(.*)\\.(?:nds)$", any},
+        {"Sega Genesis", "genesis", "RetroArch 64 - picodrive", "-n com.retroarch.aarch64/x -e LIBRETRO picodrive",
+         "^(.*)\\.(?:md|bin)$", any},
+        {"Sony PlayStation", "psx", "DuckStation", "-n com.github.stenzek.duckstation/.EmulationActivity",
+         "^(.*)\\.(?:bin|cue|chd)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"},
+    };
+}
+
+std::vector<std::string> rowsOf(const std::vector<CatalogEntry>& catalog, const std::string& platformId) {
+    std::vector<std::string> out;
+    for (const CatalogEntry& e : catalog)
+        if (e.platformId == platformId) out.push_back(e.player);
+    return out;
+}
+
+}  // namespace
+
+// The owner, 2026-12-27: an emulator the user added is listed under its own name.
+TEST(OwnEmulator, HasARowOfItsOwn) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", ".nds,.srl");
+    EXPECT_EQ(rowsOf(c, "nds"),
+              (std::vector<std::string>{"RetroArch 64 - melondsds", "melonDS", "melonDS (nightly)", "My DS"}));
+    EXPECT_EQ(c.back().amArgs, "-n emu:myds");   // what systems and games keep of the choice
+    EXPECT_EQ(c.back().platform, "Nintendo DS");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.srl");
+    // The same system by another folder name is not a second row.
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "ds", ".nds,.srl");
+    EXPECT_EQ(rowsOf(c, "nds").size(), 4u);
+    EXPECT_EQ(c.size(), smallCatalog().size() + 1);
+}
+
+// One that stands for an app of the list takes that app's row and name; the launch text stays, so what had
+// it picked still has.
+TEST(OwnEmulator, TakesTheRowOfAnAppItStandsFor) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {"org.example.myds", "me.magnum.melonds"}, "nds", ".nds");
+    EXPECT_EQ(rowsOf(c, "nds"), (std::vector<std::string>{"RetroArch 64 - melondsds", "My DS"}));
+    EXPECT_EQ(c[1].amArgs, smallCatalog()[1].amArgs);
+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds");
+    // Only for the systems it plays.
+    c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {"com.github.stenzek.duckstation"}, "nds", ".nds");
+    EXPECT_EQ(rowsOf(c, "psx"), (std::vector<std::string>{"DuckStation"}));
+}
+
+// ES-DE's folder name for a console the catalog calls something else, and a handheld card's.
+TEST(OwnEmulator, GoesToTheConsoleItsFolderNames) {
+    for (const char* folder : {"genesis", "megadrive", "md", "megadrivejp"}) {
+        std::vector<CatalogEntry> c = smallCatalog();
+        addOwnEmulator(&c, "My MD", "emu:mymd", {}, folder, ".md");
+        EXPECT_EQ(rowsOf(c, "genesis"), (std::vector<std::string>{"RetroArch 64 - picodrive", "My MD"})) << folder;
+    }
+}
+
+TEST(OwnEmulator, OpensThePlatformsFilesWhenItDoesNotSayWhich) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", "");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.dsi,.zip");
+    addOwnEmulator(&c, "melonDS mine", "emu:mymelon", {"me.magnum.melonds"}, "nds", "");
+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds,.zip");   // that app's
+    // A disc's .bin tracks stay out of the list, as with every emulator of the platform.
+    addOwnEmulator(&c, "My PS", "emu:myps", {}, "psx", ".bin,.cue");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".cue");
+}
+
+// A system the catalog has no emulator for: a platform of its own, named as ES-DE names it.
+TEST(OwnEmulator, MakesAPlatformTheCatalogDoesNotKnow) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My 3DO", "emu:my3do", {}, "3do", ".iso");
+    EXPECT_EQ(c.back().platformId, "3do");
+    EXPECT_EQ(c.back().platform, "3DO Interactive Multiplayer");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".iso");
+    addOwnEmulator(&c, "Mine", "emu:mine", {}, "mysystem", "");
+    EXPECT_EQ(c.back().platform, "mysystem");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), "");
+    EXPECT_EQ(c.size(), smallCatalog().size() + 2);
+}
+
 TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
     const SeededLaunch duck = appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.uri}");
     EXPECT_TRUE(sameEmulator(duck, appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.path}")));

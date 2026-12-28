@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <exception>
+#include <set>
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
@@ -139,9 +140,14 @@ void reflectStage(const PassJob& job, const Words& words, bool vertex, PassBuild
         if (c.get_declared_struct_size(c.get_type(res.base_type_id)) > kMaxPushBytes)
             compileFail(label + ": the push-constant block is over 128 bytes");
 
+    // Only the members the stage reads, as RetroArch does (add_active_buffer_ranges,
+    // slang_reflection.cpp): each pass of a big preset declares all of its parameters, and dozens of
+    // those passes would go over SB_MAX_BINDS. The runner leaves a member with no line alone.
     auto members = [&](const spirv_cross::Resource& res, const std::string& prefix) {
         const spirv_cross::SPIRType& type = c.get_type(res.base_type_id);
-        for (uint32_t i = 0; i < static_cast<uint32_t>(type.member_types.size()); i++) {
+        std::set<uint32_t> used;  // in the block's order, whatever order the code reads them in
+        for (const spirv_cross::BufferRange& range : c.get_active_buffer_ranges(res.id)) used.insert(range.index);
+        for (const uint32_t i : used) {
             const std::string& m = c.get_member_name(type.self, i);
             Semantic s;
             if (!classifySlang(m, false, job.ctx, &s)) compileFail(label + ": unknown uniform " + m);

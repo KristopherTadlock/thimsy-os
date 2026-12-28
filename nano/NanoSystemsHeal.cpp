@@ -535,6 +535,88 @@ std::string catalogExts(const std::string& playerRegex, const std::string& platf
     return out.empty() ? all : out;
 }
 
+bool datFilesAreGames(const std::set<std::string>& exts) {
+    return exts.count(".dat") > 0 && (exts.count(".z1") > 0 || exts.count(".z3") > 0);
+}
+
+namespace {
+
+// The package a catalog entry starts: what follows "-n ", up to its component's '/'.
+std::string entryPackage(const CatalogEntry& e) {
+    const size_t n = e.amArgs.find("-n ");
+    if (n == std::string::npos) return std::string();
+    const size_t end = e.amArgs.find_first_of(" /", n + 3);
+    return e.amArgs.substr(n + 3, end == std::string::npos ? end : end - (n + 3));
+}
+
+// ".nds,.zip" as the catalog writes a player's file types ("" for none).
+std::string playerRegexOf(const std::string& exts) {
+    std::string names;
+    for (size_t pos = 0; pos < exts.size();) {
+        const size_t end = std::min(exts.find(',', pos), exts.size());
+        const size_t from = pos < end && exts[pos] == '.' ? pos + 1 : pos;
+        if (from < end) names += (names.empty() ? "" : "|") + exts.substr(from, end - from);
+        pos = end + 1;
+    }
+    return names.empty() ? names : "^(.*)\\.(?:" + names + ")$";
+}
+
+}  // namespace
+
+void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
+                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts) {
+    std::vector<std::string> ids;
+    for (const CatalogEntry& e : *catalog) ids.push_back(lowerAscii(e.platformId));
+    // The platform a system of that folder plays (NanoMenu::emuPlatformFor), else the auto-add's.
+    const std::string low = lowerAscii(system);
+    auto known = [&ids](const std::string& id) {
+        const auto it = std::find(ids.begin(), ids.end(), id);
+        return id.empty() || it == ids.end() ? -1 : (int)(it - ids.begin());
+    };
+    int first = known(low);
+    if (first < 0) first = known(esdesys::emuCatalogAlias(low));
+    if (first < 0) first = autoAddPlatform(low, ids);
+
+    CatalogEntry own;
+    own.player = name;
+    own.amArgs = "-n " + package;
+    own.playerRegex = playerRegexOf(exts);
+    if (first < 0) {
+        own.platformId = low;
+        own.platform = esdesys::esdeSystemFullName(low);
+        if (own.platform.empty()) own.platform = low;
+        catalog->push_back(std::move(own));
+        return;
+    }
+    const std::string id = ids[first];
+    own.platform = (*catalog)[first].platform;
+    own.platformId = (*catalog)[first].platformId;
+    own.platformRegex = (*catalog)[first].platformRegex;
+
+    std::string all;   // the platform's file types
+    bool listed = false;
+    std::vector<CatalogEntry> out;
+    for (size_t i = 0; i < catalog->size(); i++) {
+        CatalogEntry& e = (*catalog)[i];
+        if (ids[i] == id) {
+            all = mergeExts(all, catalogExts(e.playerRegex, e.platformRegex));
+            const std::string pkg = entryPackage(e);
+            if (pkg == package || std::find(packages.begin(), packages.end(), pkg) != packages.end()) {
+                if (listed) continue;   // the same app started another way: one program here
+                listed = true;
+                e.player = name;
+                if (!own.playerRegex.empty()) e.playerRegex = own.playerRegex;
+            }
+        }
+        out.push_back(std::move(e));
+    }
+    if (!listed) {
+        if (own.playerRegex.empty()) own.playerRegex = playerRegexOf(all);
+        out.push_back(std::move(own));
+    }
+    catalog->swap(out);
+}
+
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
     return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
 }

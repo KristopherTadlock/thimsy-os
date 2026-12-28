@@ -21,7 +21,6 @@
 #include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <sys/stat.h>
 
@@ -37,7 +36,9 @@ namespace android {
 namespace trigpins {
 namespace {
 
-constexpr size_t kMaxListed = 4096;   // files taken from one folder
+using nanora::raListed;
+using nanora::raOnAbsentVolume;
+
 const char* const kBom = "\xEF\xBB\xBF";
 
 struct Line {
@@ -233,50 +234,10 @@ int readText(const std::string& path, std::string* out) {
     });
 }
 
-// The names in dir (never through a link) that are folders (dirs) or plain files ending in suffix.
-// *complete turns false when dir is there but could not be read to its end.
-std::vector<std::string> listed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete) {
-    std::vector<std::string> out;
-    DIR* d = opendir(dir.c_str());
-    if (!d) {
-        if (!absent(errno)) *complete = false;
-        return out;
-    }
-    for (;;) {
-        errno = 0;
-        const dirent* e = readdir(d);
-        if (!e) {
-            if (errno) *complete = false;
-            break;
-        }
-        const std::string n = e->d_name;
-        if (n == "." || n == "..") continue;
-        if (!dirs && (n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0)) continue;
-        struct stat st;
-        if (lstat((dir + "/" + n).c_str(), &st) != 0) continue;
-        if (dirs ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) continue;
-        out.push_back(dir + "/" + n);
-        if (out.size() >= kMaxListed) break;
-    }
-    closedir(d);
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
 bool anyRunning(const Places& p, std::initializer_list<const char*> pkgs) {
     for (const char* pkg : pkgs)
         if (p.running.count(pkg)) return true;
     return false;
-}
-
-// Whether dir, as root reaches it, is on a card or drive that is not mounted now. Nothing is mounted on a
-// folder of kRaVolumes that is on the same file system as kRaVolumes itself.
-bool onAbsentVolume(const std::string& dir) {
-    static const std::string kVolumes = nanora::kRaVolumes;
-    if (dir.compare(0, kVolumes.size(), kVolumes) != 0) return false;
-    const std::string volume = dir.substr(0, dir.find('/', kVolumes.size()));
-    struct stat st, above;
-    return lstat(volume.c_str(), &st) != 0 || lstat(kVolumes.c_str(), &above) != 0 || st.st_dev == above.st_dev;
 }
 
 // One emulator's one-time step over files: edit gets each file's text (and the file's path, for
@@ -742,14 +703,14 @@ Result run(const Places& p) {
                                  if (dir.empty()) return ra;
                                  // The config is internal, its overrides on a card that is out (or not
                                  // mounted yet): the config now, the step again for them.
-                                 if (onAbsentVolume(dir)) {
+                                 if (raOnAbsentVolume(dir)) {
                                      *complete = false;
                                      return ra;
                                  }
                                  r.looked++;
-                                 for (const auto& core : listed(dir, true, std::string(), complete)) {
+                                 for (const auto& core : raListed(dir, true, std::string(), complete)) {
                                      r.looked++;
-                                     for (const auto& f : listed(core, false, ".cfg", complete)) ra.push_back(f);
+                                     for (const auto& f : raListed(core, false, ".cfg", complete)) ra.push_back(f);
                                  }
                                  return ra;
                              },
@@ -781,7 +742,7 @@ Result run(const Places& p) {
                                  dol.push_back(dir + "/WiimoteNew.ini");
                                  for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
                                      r.looked++;
-                                     for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
+                                     for (const auto& f : raListed(dir + sub, false, ".ini", complete)) dol.push_back(f);
                                  }
                                  return dol;
                              },
@@ -796,7 +757,7 @@ Result run(const Places& p) {
                         if (!p.ppssppSystemDir.empty()) {
                             r.looked++;
                             psp.push_back(p.ppssppSystemDir + "/controls.ini");
-                            for (const auto& f : listed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
+                            for (const auto& f : raListed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
                         }
                         return psp;
                     },
@@ -866,7 +827,7 @@ Result run(const Places& p) {
             // Not counted in looked (the one-time steps' reads): like the preferences, read at every run.
             std::vector<std::string> inis{p.azaharConfigDir + "/config.ini"};
             bool complete = true;   // not asked: this runs every time
-            for (const auto& f : listed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
+            for (const auto& f : raListed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
             for (const auto& f : inis) r.azahar = worse(r.azahar, one(f, azaharIniPins));
         }
     }

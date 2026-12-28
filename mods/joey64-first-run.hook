@@ -172,7 +172,7 @@ joey64_first_run() {
             chown "$u:$g" "$prefs/data_folder.xml" 2>/dev/null
             chmod 660 "$prefs/data_folder.xml"
         fi
-        restorecon -R "$prefs" 2>/dev/null
+        restorecon -RD "$prefs" 2>/dev/null
     fi
     if [ -d "$files/controls" ]; then
         chown -hR "$u:$g" "$files/controls" 2>/dev/null
@@ -187,7 +187,7 @@ joey64_first_run() {
     if [ -d "$files" ]; then
         chown "$u:$g" "$files" 2>/dev/null
         chmod 771 "$files"
-        restorecon -R "$files" 2>/dev/null
+        restorecon -RD "$files" 2>/dev/null
     fi
     if [ -n "$ok" ] && [ -f "$ds.answers" ]; then mv -f "$ds.answers" "$ds" || ok=; fi
     [ -n "$ok" ] && return 0

@@ -749,6 +749,14 @@ on-device confirmation). For `guided` devices it returns
   came, `tool_failed` when it was declined or Windows refused. The other
   package isn't removed. Windows may keep the choice for that USB port only,
   so the app says to use the same one. Other hosts have nothing to replace.
+- Windows on a PC with an ARM processor (asked of Windows itself: the engine
+  runs emulated there): Unisoc's driver has no ARM version. `ok` when a
+  published package with an ARM driver (`NTarm64`) covers each ID, or Windows
+  gave the device WinUSB when it was connected; `--install` then has nothing
+  to do. Otherwise `missing`, with a `detail` that says so, and `--install`,
+  `--replace` and `flash` fail with `unsupported_host` before anything is
+  asked or written. `catalog` and `resolve` give the device `none` for this
+  host and a `host_message`, so the app says it before the build.
 - Linux: `ok` when the engine runs as root, or a udev rule in
   `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
@@ -805,7 +813,8 @@ A failed `drivers` ends with the current state:
   failure but a question; the hint says how large the download is. Ask, then
   `build --package newest` or `build --package cached`.
 - `busy`: another build, flash or clean is using the workspace (its
-  `.thimsy.lock`); nothing was done. Wait, or use another workspace.
+  `.thimsy.lock`), or another `storage` run the card; nothing was done. Wait,
+  or use another workspace.
 - `not_enough_space`: the workspace drive is too full, or (`storage`) the
   card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
@@ -925,6 +934,12 @@ reported in `kept_changed`. The pack-ins about to be written are recorded
 before the first copy, so a run that is stopped never turns one into the
 user's; the next run also removes the temporary copies a stopped run left
 beside the files it was writing (LIBRARY-FORMAT.md 4.28). Links are never followed on either side.
+A second run on the same card is `busy` before it reads or changes anything:
+the first holds a lock on an empty `thimsy-storage-….lock` in this computer's
+temporary folder, which ends with that engine, however it ends (a preview
+takes none; where the lock can't be had at all, a `log` says so and the run
+goes on). Once the app is gone, a run stops before its next file
+(`cancelled`), with what it copied recorded.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
 links, unusable names and folders that can't be read). A drive's own

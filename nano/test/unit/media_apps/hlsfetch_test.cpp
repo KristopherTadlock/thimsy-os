@@ -24,9 +24,9 @@
 // far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 // IPTV and radio list downloads (mediafetch::fetchList).
 //
-// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
+// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the six calls
 // NanoHls makes are defined below (the bytes are read with NanoHls::readAt, as NanoTsDemux and
-// NanoIcyDemux read them). Written, not compiled yet (decision OA-36).
+// NanoIcyDemux read them).
 
 #include "NanoHls.h"
 

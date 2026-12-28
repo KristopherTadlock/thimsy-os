@@ -1283,7 +1283,7 @@ int gammapadRuleAxis(int code) {
 // D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 // Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
 // sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
-// of its buttons as it is, and an inverted or scaled stick is still that stick.
+// of its buttons as it is (chordRows has a row for each combo), and an inverted or scaled stick is still that stick.
 PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
     padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
     c.invertLeft = c.invertRight = false;
@@ -1579,8 +1579,44 @@ std::map<std::string, std::string> profileActions(const std::string& profileJson
     return out;
 }
 
+namespace {
+
+// Button Combo Map (persist.gammaos.gamepad.combo_map): two buttons held together give the game a third.
+// A row for each combo the pad in hand can press, "L3 + R3" and the button the game gets, by the names on
+// the pad. Its codes are the pad rules' (XInput's), after ABXY Swap and Button Remap. Where a pad service
+// is at work, and for player 1, as both services carry it out.
+void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>* rows) {
+    if ((!pad.viaGammapad && !pad.axisHotkeys) || slotFromDeviceName(env.dev.name) >= 2) return;
+    const std::vector<padremap::Combo> combos = padremap::parseCombos(env.prop_(padxform::kComboMapKey));
+    if (combos.empty()) return;
+    const PadModel sent = pad.viaGammapad ? pad : asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"));
+    // The button that gives code: its own one before one that Button Remap turned into it.
+    auto buttonOf = [&](int code) {
+        const std::vector<Phys> ps = sent.physFor(Input::key(genericKl(code)));
+        const Phys own = standardPhysOf(toStandard(PadCodes::XInput, code));
+        if (ps.empty()) return Phys::kCount;
+        return std::find(ps.begin(), ps.end(), own) != ps.end() ? own : ps[0];
+    };
+    for (const padremap::Combo& c : combos) {
+        const Phys a = buttonOf(c.first), b = buttonOf(c.second);
+        if (a == Phys::kCount || b == Phys::kCount) continue;
+        // The game gets the third button whether or not the pad has it (a trigger that is an axis, Home).
+        Phys gives = buttonOf(c.emit);
+        if (gives == Phys::kCount) gives = standardPhysOf(toStandard(PadCodes::XInput, c.emit));
+        if (gives == Phys::kCount) continue;
+        rows->push_back({pad.labelOf(a) + " + " + pad.labelOf(b), pad.labelOf(gives)});
+    }
+}
+
+}  // namespace
+
+bool menuDriverIsKey(const std::string& driver) {
+    return driver.compare(0, 3, "key") == 0;   // key, key_toggle, key_hold, key_sequence
+}
+
 std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions, const ReaderEnv& env,
-                                 const PadModel& pad, const std::string& fn, bool tapIsBack) {
+                                 const PadModel& pad, const std::string& fn, bool tapIsBack,
+                                 const std::string& emulatorName) {
     std::vector<HotkeyRow> rows;
     auto prop = [&](const char* k, const char* def) {
         const std::string v = env.prop_(k);
@@ -1631,6 +1667,21 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             if (a != Phys::kCount && b != Phys::kCount)
                 rows.push_back({pad.labelOf(a) + " + " + pad.labelOf(b), "Works in place of the function button for these"});
         }
+        // L1 + R1 + Start + Select: the emulator's own menu, whatever the hotkey combo is.
+        const auto menu = actions.find("menu");
+        if (menu != actions.end() && menuDriverIsKey(menu->second) && !emulatorName.empty()
+                && on("sys.gammaos.bindings.enabled")) {
+            std::string keys;
+            for (const char* b : {"BUTTON_L1", "BUTTON_R1", "BUTTON_START", "BUTTON_SELECT"}) {
+                const Phys p = settingButton(b, pad);
+                if (p == Phys::kCount) {   // the pad lacks one of them
+                    keys.clear();
+                    break;
+                }
+                keys += (keys.empty() ? "" : " + ") + pad.labelOf(p);
+            }
+            if (!keys.empty()) rows.push_back({keys, emulatorName + " Menu"});
+        }
     }
     if (tapIsBack) {
         char buf[160];
@@ -1644,6 +1695,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     rows.push_back({fn + " + Volume", "Brightness"});
     const Phys bm = settingButton(prop("persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH"), pad);
     if (bm != Phys::kCount) rows.push_back({fn + " + " + pad.labelOf(bm), "Button map"});
+    comboRows(env, pad, &rows);
     return rows;
 }
 
@@ -1781,7 +1833,7 @@ int paddPlayerOf(const DeviceId& dev) {
 
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
-                         int lastMemberId) {
+                         int lastMemberId, const std::function<std::string(int)>& printed) {
     PadModel m = padModelFor(dev, specs, gp);
     const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
     const nanoslots::Member* pick = nullptr;
@@ -1790,7 +1842,14 @@ PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
     if (!pick)
         for (const auto& it : members)
             if (!it.builtin) { pick = &it; break; }
-    if (!pick || pick->builtin) return m;
+    if (!pick || pick->builtin) {
+        if (!printed || (!pick && paddPlayerOf(dev) != 1)) return m;   // another player's device is no handheld's
+        for (const StandardButton& b : kStandardButtons) {
+            const std::string name = printed(b.evdev);
+            if (!name.empty()) m.label[(int)b.phys] = name;
+        }
+        return m;
+    }
     const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
     m.id = own.id;
     m.name = own.name;
@@ -2133,7 +2192,7 @@ const std::vector<const char*>& uiStrings() {
         // hotkeys
         "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
         "Works in place of the function button for these", "Quick Menu", "Applications", "Shader on/off",
-        "Brightness", "Button map",
+        "Brightness", "Button map", "%s Menu",
         // the badge's notes, from the readers
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",

@@ -51,9 +51,10 @@ bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* 
 // not known), is the one the table has under that number. The images start the kernel with `gpt`, so it
 // takes a GPT an earlier use left at the card's end for the card's table, whatever the MBR says: its
 // partitions then lie anywhere in today's, or start where today's starts and end inside its filesystem.
-// A logical partition (5 and up on an MBR) must lie in an extended one.
+// A logical partition (5 and up on an MBR) must lie in an extended one, and partUuid, the kernel's PARTUUID
+// for it (empty: not known), must not be a GPT's: that is an old partition inside today's extended one.
 bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint64_t sectors,
-                            uint32_t sectorSize);
+                            uint32_t sectorSize, const std::string& partUuid = std::string());
 
 // Whether something holds the block device: a mount, one that was detached but still has files open
 // included, or a program that opened it for itself alone. Free also when the device is not there.

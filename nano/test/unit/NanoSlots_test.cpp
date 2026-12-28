@@ -587,6 +587,69 @@ TEST(NanoSlots, TheRightStickOfASlotDeviceIsOnZAndRz) {
     EXPECT_FALSE(stickEvent(builtin, ABS_RZ, 200, &t));
 }
 
+// The menus' steps from a left stick at VALUE on axis CODE of a device with ranges R.
+static StickStep menuStep(StickRanges& r, int code, int value) {
+    StickTarget t;
+    if (!stickEvent(r, code, value, &t)) return StickStep::None;
+    return menuStickStep(t.value, code == ABS_X ? &r.pushedX : &r.pushedY);
+}
+
+// Controller Enable off: a pad read directly reports its own range, which never reached the 29490 of the
+// virtual pad's.
+TEST(NanoSlots, AStickOf0To255MovesTheMenusAt90Percent) {
+    StickRanges pad;
+    pad.x = pad.y = {0, 255};
+    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_X, 242), StickStep::None);    // 89%
+    EXPECT_EQ(menuStep(pad, ABS_X, 243), StickStep::Plus);    // 90%
+    EXPECT_EQ(menuStep(pad, ABS_X, 255), StickStep::None);    // still held: the repeat is the menu's
+    EXPECT_EQ(menuStep(pad, ABS_X, 130), StickStep::LetGo);
+    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_X, 0), StickStep::Minus);
+    EXPECT_EQ(menuStep(pad, ABS_Y, 0), StickStep::Minus);     // up, beside the held left
+    EXPECT_EQ(menuStep(pad, ABS_Y, 128), StickStep::LetGo);
+}
+
+// An Xbox pad over Bluetooth, 0..65535: its rest, 32768, read as a push to the right and down.
+TEST(NanoSlots, AStickOf0To65535RestsInTheMiddle) {
+    StickRanges pad;
+    pad.x = pad.y = {0, 65535};
+    EXPECT_EQ(menuStep(pad, ABS_X, 32768), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_Y, 32768), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_X, 65535), StickStep::Plus);
+}
+
+// The virtual pad steps where it always did: past 29490, let go under it.
+TEST(NanoSlots, TheVirtualPadsStickMovesTheMenusAsBefore) {
+    StickRanges pad;
+    pad.x = pad.y = {-32768, 32767};
+    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_Y, 29491), StickStep::Plus);
+    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
+    EXPECT_EQ(menuStep(pad, ABS_Y, 29489), StickStep::LetGo);
+    EXPECT_EQ(menuStep(pad, ABS_Y, -29491), StickStep::Minus);
+}
+
+// Two pads, both allowed with Controller Enable off: the one lying still sends its noise all the time.
+TEST(NanoSlots, APadAtRestDoesNotEndAnothersPush) {
+    StickRanges a, b;
+    EXPECT_EQ(menuStep(a, ABS_X, 255), StickStep::Plus);
+    EXPECT_EQ(menuStep(b, ABS_X, 129), StickStep::None);
+    EXPECT_EQ(menuStep(a, ABS_X, 254), StickStep::None);
+    EXPECT_EQ(menuStep(a, ABS_X, 128), StickStep::LetGo);
+}
+
+// A finger on the right edge of a 0..719 panel, scaled, would be a full push.
+TEST(NanoSlots, ATouchPanelsPositionIsNoStick) {
+    StickRanges panel;
+    panel.x = {0, 719};
+    panel.stick = false;
+    EXPECT_EQ(menuStep(panel, ABS_X, 719), StickStep::None);
+    EXPECT_EQ(menuStep(panel, ABS_X, 0), StickStep::None);
+    StickTarget t;
+    EXPECT_FALSE(stickEvent(panel, ABS_X, 719, &t));   // nor the Quick Resume preview's left stick
+}
+
 // NR-6: a core asking with the type its port was set to means the RetroPad underneath.
 TEST(NanoSlots, AnInputStateWithASubclassDeviceReadsTheUnderlyingDevice) {
     RunnerInput in;

@@ -120,8 +120,11 @@ NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoEarlyAudio_test	-	-
+NanoEffectSteps_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 NanoEqUpdate_test	-	-
+NanoEsdeArt_test	-	-
+NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
@@ -147,6 +150,7 @@ NanoSvg_test	-	-
 NanoNetLists_test	-	-
 NanoNetPoll_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
+NanoKeyboardText_test	-	-
 NanoOskInput_test	NanoBidi.cpp	-
 NanoOskText_test	-	-
 OverlayLayer_test	-	-

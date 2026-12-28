@@ -45,6 +45,19 @@ struct MameMigration {
 enum class MameMigrated : uint8_t { kDone, kAlreadyDone, kRetroArchRuns, kNoFile, kFailed };
 inline MameMigrated migrateMameProfiles(const MameMigration&, std::vector<std::string>*) { return MameMigrated::kNoFile; }
 
+// RetroArch's menu on L1 + R1 + Start + Select, once: its test is NanoRaConfig_test. Here it only notes the
+// configs it is asked for.
+enum class RaMenu : uint8_t { kSet, kKept, kAlreadyDone, kNoFile, kWaits };
+inline std::vector<std::string>& testMenuCombo() {
+    static std::vector<std::string> v;
+    return v;
+}
+inline RaMenu raMenuComboOnce(const std::string& cfg, const std::string&,
+                              const std::function<std::string(const std::string&)>&, bool nanosSeven) {
+    testMenuCombo().push_back(cfg + (nanosSeven ? " 7" : ""));
+    return RaMenu::kNoFile;
+}
+
 struct CoreOptions {
     std::string library;
     std::vector<std::pair<std::string, std::string>> options;

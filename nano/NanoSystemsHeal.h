@@ -230,12 +230,36 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
+// One player of one platform in Nano's emulator catalog (the Daijishou platform files), as they have it.
+struct CatalogEntry {
+    std::string platform;       // platform display name ("Sony - PlayStation 2")
+    std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
+    std::string player;         // player display name ("Aethersx2")
+    std::string amArgs;         // amStartArguments (whitespace-normalized)
+    std::string playerRegex;    // player acceptedFilenameRegex
+    std::string platformRegex;  // platform acceptedFilenameRegex
+};
+
+// Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
+// own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
+// for, the system's ES-DE folder name and the file types it opens (".nds,.zip", "" when it does not say:
+// the platform's then). The catalog's own row of an app it stands for is that program here, so it takes the
+// name and keeps its launch, which systems and games hold; else it gets a row. A system the catalog does
+// not know is a new platform.
+void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
+                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts);
+
 // The file types of a catalog player's games (".cue,.chd"), from the two acceptedFilenameRegex: the
 // player's first (?:a|b) group, without the types the platform's closing (?<!a|b) leaves out. Daijisho
 // lists a file only when both allow it: a PlayStation game's .bin tracks are not games beside its .cue,
 // though DuckStation opens a .bin. The player's own when that leaves none; "" when it names none.
 // scripts/nano_systems.py does the same.
 std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex);
+
+// Whether the .dat files in a system's folders are games: those of a system that opens Infocom's story
+// files (.dat, .z1, .z3). Elsewhere a .dat is a list or saved data beside the games (Atomiswave's and
+// NAOMI's emulators open one too), and the ROM scan passes it over. exts: the system's types (".dat").
+bool datFilesAreGames(const std::set<std::string>& exts);
 
 // Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);

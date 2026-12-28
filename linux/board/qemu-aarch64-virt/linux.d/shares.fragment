@@ -36,4 +36,5 @@ CONFIG_CRYPTO_GHASH_ARM64_CE=y
 CONFIG_NFS_FS=y
 CONFIG_NFS_V3=y
 CONFIG_NFS_V4=y
+# This kernel (6.12) has 4.1 as an option of its own; RK3566's newer one does not.
 CONFIG_NFS_V4_1=y

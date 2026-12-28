@@ -161,7 +161,7 @@ ConfFile parseConf(const std::string& text, const std::string& file, const std::
         v.value = value;
         v.file = file;
         v.line = line;
-        conf.keys[key] = v;  // a later line of the same key wins
+        conf.keys.emplace(key, v);  // of two lines with one key RetroArch keeps the first
     }
     return conf;
 }

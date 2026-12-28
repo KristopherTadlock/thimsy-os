@@ -247,6 +247,10 @@ class Merger {
     void giveBack(const std::set<uint16_t>& codes) {
         for (uint16_t c : codes) withheld_.erase(c);
     }
+    // Pad keys the game has that it is let go of now, though they are still held (Chords::takeLetGo: L1, R1,
+    // Start and Select over an emulator with a menu), called from inside the hook: their release goes out in
+    // the same batch, and nothing when they are really let go.
+    void letGo(const std::set<uint16_t>& codes) { withheld_.insert(codes.begin(), codes.end()); }
     // The pad keys withheld now (tests; a resync keeps them out).
     const std::set<uint16_t>& withheld() const { return withheld_; }
 
@@ -279,6 +283,10 @@ class Merger {
     };
     using Input = std::pair<int, uint16_t>;  // source, code
 
+    struct Dpad {
+        int32_t dir = 0;     // -1, 0 or 1 across or down, from its buttons or else its hat
+        uint64_t moved = 0;  // when it last changed, in moves_
+    };
     struct TriggerKey {
         uint16_t abs = 0;  // the member's ABS_ trigger
         AxisRange range;
@@ -289,6 +297,7 @@ class Merger {
         int tag = 0;
         bool hatRouted = false;
         std::map<uint16_t, int32_t> hat;    // its ABS_HAT0X/Y
+        Dpad dpad[2];                       // the d-pad it shows: across, down
         std::vector<TriggerKey> triggers;   // its analog triggers played as keys
         std::vector<std::pair<uint16_t, uint16_t>> triggerAxes;  // its trigger keys played on an axis too
     };
@@ -316,6 +325,7 @@ class Merger {
     void rebuildAxisRoutes();
     int32_t axisOut(const Axis& a) const;    // a.raw in the output's range, calibrated
     void moveAxis(Axis* a, int32_t raw);
+    void noteDpads();                        // each pad's Dpad, from what is held now
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
     // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
@@ -352,6 +362,7 @@ class Merger {
     std::set<Input> suppressed_;
     std::set<Input> adopted_;  // held when their source was adopted (syncSource's adopt): unseen by the hook
     std::map<uint16_t, int32_t> passHat_;  // ABS_HAT0X/Y passed through from passSource_
+    Dpad dpad_[2];                         // the built-in controls' d-pad: across, down
 
     std::vector<std::vector<SourceEvent>> pending_;
     std::vector<bool> dropping_;

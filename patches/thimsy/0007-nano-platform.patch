@@ -152,7 +152,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..75818eb8276 100644
+index 040ddf286f1..89b146c3d16 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -163,7 +163,7 @@ index 040ddf286f1..75818eb8276 100644
  Deep-dive docs for individual subsystems live under `docs/` and are linked as they land.
  
  ## Core menu + rendering infrastructure
-@@ -17,6 +17,12 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -17,8 +17,14 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
  - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
  - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
@@ -174,8 +174,11 @@ index 040ddf286f1..75818eb8276 100644
 +- `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
 +  player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
  - `NanoMenuShaders.cpp` / `.h` — GLES2 program sources + compilation.
- - `NanoMenuEffects.cpp` — procedural/particle wallpaper effects.
+-- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects.
++- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects; `NanoEffectSteps.h`: how far the particles move in a frame.
  - `NanoMenuOverlay.cpp` — in-game overlay lifecycle (blur capture, Z-order, translucency).
+ - `NanoMenuUtils.h` — path/storage inline helpers.
+ 
 @@ -27,14 +33,15 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuPS3Layout.cpp` — the adaptive `LAYOUT_*` model (virtual space -> any panel).
  - `NanoMenuPS3Bg.cpp` / `.h` — per-month gradient + cloth wave (cached FBO, tonemap).
@@ -280,10 +283,20 @@ index 040ddf286f1..75818eb8276 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..2956dc3108d 100644
+index 91b9957dbc6..5db843a0f39 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-@@ -355,9 +355,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
+@@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
+ its contain-fit size in the box. The decode chain is picked per extension, with a universal
+ fallback so a theme never silently draws nothing:
+ 
+-- `.svg` -> nanosvg, rasterized at the box size (vector, aspect-fit, cached).
++- `.svg` -> nanosvg, rasterized on a decode worker at the box size, or at the size it rests at while it
++  grows or shrinks (`esdeart::restingScale`): vector, aspect-fit, cached.
+ - `.png` -> libpng (`loadColorIconTexAbs`).
+ - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
+ - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
+@@ -355,9 +356,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
    screen fractions (ES-DE MenuComponent) so it scales to any panel.
  - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
    by downloading its repo zip archive, unzipping it and placing it under the data theme root
@@ -300,7 +313,7 @@ index 91b9957dbc6..2956dc3108d 100644
  - **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
    (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
    `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
-@@ -381,16 +385,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+@@ -381,16 +386,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
  
  ## Module layout
  
@@ -325,7 +338,7 @@ index 91b9957dbc6..2956dc3108d 100644
  - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
    status, the coordinate model, and the theme-set install layout.
  
-@@ -398,7 +401,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -398,7 +402,7 @@ Dependencies (both already suitable for a system binary / low-end target):
  
  - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
    libinput, apexd, libvintf). Linked via `static_libs`.
@@ -334,6 +347,27 @@ index 91b9957dbc6..2956dc3108d 100644
    bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
    so this is required for real-theme compatibility. Pairs with the existing `stb_image`
    for raster art.
+@@ -434,7 +438,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+   The per-frame path only walks the resolved element list and draws.
+ - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
+   and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
+-  that changes the target size. Bound the cache and evict LRU.
++  that changes the target size. Past 128 MB the ones not drawn for the longest go (`NanoEsdeArt.h`),
++  never one drawn in this frame or the last; animations go after the pictures, as they are decoded on the
++  render thread.
+ - **Reuse the shared art path.** Game covers/fan-art use the existing async
+   `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
+   decode a whole gamelist on the render thread.
+@@ -511,7 +517,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+ - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
+   child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
+   system exactly like `ViewController`: a system whose games have none of the listed media types
+-  renders with the override variant (`noMedia` beats `noVideos`). nano keeps one scraped image per
++  renders with the override variant (`noMedia` beats `noVideos`); with no variant chosen it is the
++  override of the theme's first variant (`nanoesde::variantForMedia`). nano keeps one scraped image per
+   game (the box, reused for the video element), so every image/video mediaType maps onto "has a box".
+   Art Book Next's `gamelist-list-metadata-cover` falls back to `gamelist-list-basic` for a coverless
+   system; slate's `withVideos` falls back to the centred `noGameMedia` carousel. Gated by
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
 index 7482c3c0a69..490daed4edf 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
@@ -399,6 +433,20 @@ index 7482c3c0a69..490daed4edf 100644
  - The Home-Theme switch must fully reset the incoming theme's private state.
  - Theme is latched at startup for asset/model coherence; live switching is only safe
    through the settings hook that re-ensures assets and resets to root.
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
+index 81743a56a85..0764996f53e 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
+@@ -116,7 +116,8 @@ video.
+ 
+ - Parse once (on set change), never per frame.
+ - Texture cache (`mEsdeTexCache`, path -> GL texture) caches decodes, including misses (0),
+-  and is freed on reload. Game covers reuse the shared bounded async art path.
++  gives up the ones not drawn for the longest past 128 MB (`NanoEsdeArt.h`, with the SVGs and the
++  animations) and is freed on reload. Game covers reuse the shared bounded async art path.
+ - `mEsdeSysList` is a reused vector; the per-frame path only walks the resolved element
+   list and draws. GLES2 only; no new shaders.
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
 index c0625220226..4d4423fcb98 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
@@ -3788,10 +3836,10 @@ index 00000000000..ad0f9a01acf
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
 new file mode 100644
-index 00000000000..e573eb0b74e
+index 00000000000..21b4017ae6d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ButtonMapPaths.cpp
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3819,6 +3867,7 @@ index 00000000000..e573eb0b74e
 +
 +void buttonMapPaths(android::bmap::ReaderPaths* /*out*/) {}
 +bool axisTriggerHotkeys() { return false; }
++std::string builtInButtonLabel(int /*evdev*/) { return std::string(); }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
@@ -5479,7 +5528,7 @@ index 00000000000..b162074abf6
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 new file mode 100644
-index 00000000000..542ca11f152
+index 00000000000..1d2b3c01375
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 @@ -0,0 +1,150 @@
@@ -5626,7 +5675,7 @@ index 00000000000..542ca11f152
 +        ok = run(chown, opt.diagLog) == 0;
 +    }
 +    std::vector<std::string> label = {"/system/bin/restorecon"};
-+    if (recursive) label.push_back("-R");
++    if (recursive) label.push_back(inAppData(path) ? "-RD" : "-R");
 +    label.push_back(path);
 +    return run(label, opt.diagLog, opt.timeoutMs) == 0 && ok;
 +}
@@ -11066,10 +11115,10 @@ index 00000000000..745a199be6e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..8e0312d852d
+index 00000000000..bf2be6ca6d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,68 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11092,6 +11141,8 @@ index 00000000000..8e0312d852d
 +// they take the answer as data (bmap::ReaderPaths in NanoButtonMap.h); NanoMenuButtonMap.cpp asks
 +// this seam for it each time the map opens.
 +#pragma once
++
++#include <string>
 +
 +namespace android {
 +namespace bmap {
@@ -11125,6 +11176,15 @@ index 00000000000..8e0312d852d
 +//   - Host: the firmware's.
 +// A constant: no read, no file.
 +bool axisTriggerHotkeys();
++
++// The name printed on the handheld's own button that sends evdev (a gamepad.rst code: BTN_SOUTH the
++// bottom one), for the pad service's device while its built-in controls are in hand
++// (bmap::padModelForPadd); "" when it is not known, and the button keeps its name by position.
++//   - Firmware: "": the built-in pad's names come from the button map's pads.json.
++//   - Linux: device.json's pad.labels (ro.thimsy.device.button_label.<button>, thimsy-prop boot).
++//   - Host: the firmware's.
++// One key read, on the menu thread when a pad's model is made; never per frame.
++std::string builtInButtonLabel(int evdev);
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h
@@ -11750,10 +11810,10 @@ index 00000000000..7fa5d13cb5d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
 new file mode 100644
-index 00000000000..461ab9d0c61
+index 00000000000..7acbe981028
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11818,7 +11878,8 @@ index 00000000000..461ab9d0c61
 +bool moveTo(const std::string& from, const std::string& to, const Options& opt = {});
 +
 +// Gives `path` (and, with recursive, everything under it) the owner and label of the platform's
-+// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R].
++// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R],
++// with -D too for a folder in an app's private data (inAppData).
 +// Linux and the host: nothing, true.
 +bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Options& opt = {});
 +
@@ -11840,6 +11901,16 @@ index 00000000000..461ab9d0c61
 +        i = j;
 +    }
 +    return named;
++}
++
++// Something in an app's private data. Android's restorecon -R labels only the path it is given there
++// and goes no deeper without -D. Shared storage and the cards never need it.
++inline bool inAppData(const std::string& path) {
++    for (const char* root : {"/data/data/", "/data/user/"}) {
++        const std::string r = root;
++        if (path.size() > r.size() && path.compare(0, r.size(), r) == 0) return true;
++    }
++    return false;
 +}
 +
 +}  // namespace fileops

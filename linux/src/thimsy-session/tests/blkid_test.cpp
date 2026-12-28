@@ -407,6 +407,34 @@ TEST(Blkid, WhereATablesPartitionsAre) {
     EXPECT_FALSE(partitionIsWhereListed(t, 5, 104096, 2953, 512));     // an old one that goes on past it
 }
 
+TEST(Blkid, AnOldPartitionInsideTodaysExtendedOneIsToldByTheKernelsPartUuid) {
+    // A smaller MBR image written raw over a Thimsy card, its extended partition then grown to the card's
+    // end: the kernel takes the old GPT there, and its info (5) and games (6) lie inside the extended one.
+    Image img(4096);
+    img.u16(510, 0xAA55);
+    img.u8(446 + 4, 0x0C);
+    img.u32(446 + 8, 2048);
+    img.u32(446 + 12, 100000);
+    img.u8(446 + 16 + 4, 0x05);
+    img.u32(446 + 16 + 8, 102048);
+    img.u32(446 + 16 + 12, 60000000);
+    PartTable t;
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t));
+    const std::string gptUuid = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 32768, 512, gptUuid));      // the old info
+    EXPECT_FALSE(partitionIsWhereListed(t, 6, 5066752, 50000000, 512, gptUuid));   // the old games
+    // The card's own logical partitions, with the PARTUUID an MBR's have, and with none.
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 4000000, 512, "1a2b3c4d-05"));
+    EXPECT_TRUE(partitionIsWhereListed(t, 6, 5066752, 50000000, 512, "00000000-06"));
+    EXPECT_TRUE(partitionIsWhereListed(t, 6, 5066752, 50000000, 512, ""));
+    // A primary partition that today's table has at that very place and length stays the card's own,
+    // whichever table the kernel read it from.
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 2048, 100000, 512, gptUuid));
+    // And on a GPT card every partition has a GUID.
+    ASSERT_TRUE(readPartTable(gpt(kTypeBasicData).reader(), 512, &t));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584, 0, 512, gptUuid));
+}
+
 TEST(Blkid, AnIsoImagesPartitionWithNoTypeIsInItsTable) {
     // A Linux installer written to a stick: the whole image is a partition of type 00 from sector 0, which
     // the kernel shows, and its EFI files are a second one inside it.

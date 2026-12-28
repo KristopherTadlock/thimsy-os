@@ -1033,6 +1033,10 @@ static const char kF2Probe[] = F2_VERTEX
     "    if (i == 21) c = vec4(float(FrameTimeDelta) / 100000.0, float(FrameTimeDelta) / 1000000.0, 0.0, 1.0);\n"
     "    FragColor = c;\n"
     "}\n#endif\n";
+/* A .slang pass's block as shaderc writes it: plain uniforms in a struct, one with no bind line. */
+static const char kF2Member[] = F2_VERTEX "struct TPFBlock { highp float Level; highp float Unread; };\n"
+                                          "uniform TPFBlock TPF;\n"
+                                          "void main() { FragColor = vec4(TPF.Level, TPF.Unread, 0.0, 1.0); }\n#endif\n";
 /* A uniform block, which thimsy-shaderc never writes and the bind table cannot name. */
 static const char kF2Block[] = F2_VERTEX "layout(std140) uniform Settings { float Amount; };\n"
                                          "void main() { FragColor = vec4(Amount); }\n#endif\n";
@@ -1333,7 +1337,8 @@ static void test_chain_life(const ts_gl_caps* caps) {
 }
 
 /* The bind table: a param's live value and its default, FrameCount with its pass's mod, OutputSize of
- * an original scale, a legacy pass's COLOR; and a uniform the table does not name is refused. */
+ * an original scale, a legacy pass's COLOR; a uniform the table does not name is refused, unless it is
+ * a member of a .slang pass's block. */
 static void test_f2_binds(const ts_gl_caps* caps) {
     unsigned char p[4];
     char err[512] = "";
@@ -1405,6 +1410,21 @@ static void test_f2_binds(const ts_gl_caps* caps) {
         CHECK(c == NULL && st == GS_STATUS_COMPILE_FAIL && strstr(err, "unbound uniform Mystery") != NULL,
               "a uniform the bind table does not name is compile_fail (%s)", err);
         if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    {
+        /* The shader reads Unread, so that every driver reports it, as some report members no pass reads. */
+        const char* text[1] = {kF2Member};
+        ts_bundle* b = f2_bundle(F2_PASS0 "param Level file:Level 1 0 1 0.1\n"
+                                          "bind 0 MVP mvp\nbind 0 TPF.Level param:Level\n",
+                                 text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "a block member with no bind line does not refuse the pass: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 64, 48, NULL, 0, 5, 5, p) == TS_RUN_OK && p[0] > 250 && p[1] == 0,
+                  "the member with a line is set, the other stays at 0 (%d %d)", p[0], p[1]);
+            ts_chain_destroy(c);
+        }
         ts_bundle_free(b);
     }
     glDeleteTextures(1, &src);

@@ -1173,6 +1173,65 @@ fn root_allowed(canon_root: &Path, system: Option<&[PathBuf]>) -> bool {
     system.is_some_and(|places| !places.iter().any(|p| p.starts_with(canon_root)))
 }
 
+/// Keeps two runs off one card, or fails with `busy` while another run has
+/// it: each would take the other's temporary copies for a stopped run's
+/// leftovers, and the last to end would write its own record over the
+/// other's. The lock is on an empty file in this computer's temporary
+/// folder, named after the card (nothing is added to the card itself, and a
+/// lock there may not work), and ends with the engine, however that ends.
+/// `None`: it can't be had here (the file is another user's, say). That is
+/// no reason to keep the user from the card: the run goes on without.
+fn lock_card(root: &Path, id: Option<&str>, rep: &Reporter) -> Result<Option<std::fs::File>> {
+    let card = match id {
+        // Device and inode: the card, whatever path it was given by.
+        Some(id) if cfg!(unix) => id.to_string(),
+        // A Windows volume's serial says nothing about the folder, and may
+        // not be there.
+        id => format!(
+            "{} {}",
+            id.unwrap_or_default(),
+            std::fs::canonicalize(root)?.display()
+        ),
+    };
+    let name = format!(
+        "thimsy-storage-{}.lock",
+        &crate::util::sha256_hex(card.as_bytes())[..16]
+    );
+    match crate::job::lock_file(&std::env::temp_dir().join(name)) {
+        Ok(Some(file)) => Ok(Some(file)),
+        Ok(None) => Err(EngineError::new(
+            Code::Busy,
+            format!(
+                "another Thimsy Installer task is preparing {}",
+                root.display()
+            ),
+        )
+        .hint("Another Thimsy Installer task is still copying to this card. Wait for it to finish, then try again.")
+        .into()),
+        Err(e) => {
+            rep.info(format!(
+                "couldn't make sure that no other run uses this card ({e:#}); going on"
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// Fails once the app that started this run is gone. A run nobody sees any
+/// more would keep the card from the next one, for hours with a large ROM
+/// folder; that one goes on from where this stopped. (Asked before each
+/// file: the one being copied is finished.)
+fn app_still_there() -> Result<()> {
+    if crate::tools::parent_is_gone() {
+        return Err(EngineError::new(
+            Code::Cancelled,
+            "the installer app went away; stopped before the next file",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Runs the Prepare-storage job on a mounted card root.
 pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
     let places = system_places();
@@ -1218,6 +1277,13 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         Ok(id)
     };
     let root_id = check_root_id(opts)?;
+    // Before the record and the card's files are read. A preview changes
+    // nothing, and needs no lock.
+    let _lock = if opts.dry_run {
+        None
+    } else {
+        lock_card(&opts.root, root_id.as_deref(), rep)?
+    };
     // And before each file: a card unmounted mid-run leaves its empty mount
     // folder, where the rest would land on this computer's own disk. In a
     // preview too: its report and its `root_id` are of one card.
@@ -1402,6 +1468,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             }
             for (i, ((src, rel), hash)) in files.iter().zip(hashes).enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+                app_still_there()?;
                 // Only the pack-in layout crosses: ROMs/ and ES-DE/.
                 // Anything else is reported, not silently dropped.
                 if !in_packin_layout(rel) {
@@ -1432,6 +1499,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             report.unplaced.extend(skipped.iter().cloned());
             for (i, (src, rel)) in files.iter().enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+                app_still_there()?;
                 match rom_dest(cat, rel) {
                     Some(dest_rel) => {
                         same_card()?;
@@ -1459,6 +1527,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             report.unplaced.extend(skipped.iter().cloned());
             for (i, (src, rel)) in files.iter().enumerate() {
                 rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+                app_still_there()?;
                 let dest_rel = bios_dest(rel);
                 same_card()?;
                 let outcome = copy_recorded(
@@ -2081,6 +2150,70 @@ mod tests {
                 *text = Some(std::fs::read_to_string(&self.record).unwrap_or_default());
             }
         }
+    }
+
+    #[test]
+    fn a_card_another_run_prepares_is_busy() {
+        let (d, cat) = fixture();
+        let (root, _, o) = with_packin(d.path(), b"v1");
+        // The other run's: its half-written copy is no leftover.
+        let other = lock_card(&root, root_id(&root).as_deref(), &reporter()).unwrap();
+        assert!(other.is_some());
+        let theirs = root.join(format!("{GAME}.tmp.1"));
+        write(&theirs, b"half");
+        let err = prepare(&cat, &o, &reporter()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::Busy, "{err:#}");
+        assert!(theirs.exists());
+        assert!(!root.join(GAME).exists());
+        assert!(!root.join(RECORD).exists());
+        // A preview changes nothing, and another card is free.
+        let preview = StorageOptions {
+            dry_run: true,
+            ..opts(&root)
+        };
+        prepare(&cat, &preview, &reporter()).unwrap();
+        let second = d.path().join("second card");
+        std::fs::create_dir_all(&second).unwrap();
+        prepare(&cat, &opts(&second), &reporter()).unwrap();
+        // The other run ended: its lock is gone with it, though its file in
+        // the temporary folder stays.
+        drop(other);
+        prepare(&cat, &o, &reporter()).unwrap();
+        assert!(!theirs.exists());
+        assert_eq!(std::fs::read(root.join(GAME)).unwrap(), b"v1");
+    }
+
+    /// The app goes away when the second file's turn comes.
+    struct AppGoneAtSecondFile;
+    impl crate::events::Sink for AppGoneAtSecondFile {
+        fn emit(&self, event: &crate::events::Event) {
+            if matches!(event, crate::events::Event::Progress { done: 2, .. }) {
+                crate::tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_whose_app_is_gone_stops_and_the_next_goes_on() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("nes/a.nes"), b"A");
+        write(&roms.join("nes/b.nes"), b"B");
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let rep = Reporter::new(std::sync::Arc::new(AppGoneAtSecondFile));
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        crate::tools::test::PARENT_GONE.with(|g| g.set(false));
+        assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+        assert!(root.join("ROMs/nes/a.nes").exists());
+        assert!(!root.join("ROMs/nes/b.nes").exists());
+        // What was copied is in the record, and the card is free again.
+        let record = load_record(&root).unwrap();
+        assert!(record.files.contains_key("ROMs/nes/a.nes"));
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["ROMs/nes/b.nes"]);
+        assert_eq!(r.kept_identical, ["ROMs/nes/a.nes"]);
     }
 
     #[test]

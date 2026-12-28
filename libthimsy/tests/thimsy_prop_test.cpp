@@ -177,6 +177,19 @@ TEST_F(PropTool, BootFunctionButtonFacts) {
     }
 }
 
+// The names printed on the buttons, for the button map: a key each, and none for a label that is no text.
+TEST_F(PropTool, BootButtonLabels) {
+    thimsy_test::spit(dir / "device.json",
+                      R"({"id": "x", "pad": {"labels": {"BTN_SOUTH": "B", "BTN_THUMBR": "C", "BTN_EAST": 1}}})");
+    run({"boot"});
+    EXPECT_EQ(run({"get", "ro.thimsy.device.button_label.BTN_SOUTH"}).out, "B\n");
+    EXPECT_EQ(run({"get", "ro.thimsy.device.button_label.BTN_THUMBR"}).out, "C\n");
+    EXPECT_EQ(run({"get", "ro.thimsy.device.button_label.BTN_EAST"}).out, "\n");
+    EXPECT_EQ(run({"list", "ro.thimsy.device.button_label."}).out,
+              "ro.thimsy.device.button_label.BTN_SOUTH=B\n"
+              "ro.thimsy.device.button_label.BTN_THUMBR=C\n");
+}
+
 // How many sticks the handheld has: "0" is an answer, and a pad block that does not say writes nothing.
 TEST_F(PropTool, BootStickCount) {
     const struct {

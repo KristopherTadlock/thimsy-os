@@ -95,7 +95,8 @@ class Tree {
             file(pd + "/size", "2048000\n");
             file(pd + "/ro", "0\n");
             file(pd + "/uevent", "DEVNAME=" + name + "\nDEVTYPE=partition\nPARTN=" + std::to_string(p.first) +
-                                     "\nPARTNAME=" + p.second + "\n");
+                                     "\nPARTNAME=" + p.second + "\nPARTUUID=1a2b3c4d-0" +
+                                     std::to_string(p.first % 10) + "\n");
             link("/sys/class/block/" + name, root_ + pd);
         }
     }
@@ -126,6 +127,7 @@ TEST(Sysfs, BlockDevicesAsTheKernelShowsThem) {
     EXPECT_EQ(d.disk, "mmcblk1");
     EXPECT_EQ(d.partn, 5);
     EXPECT_EQ(d.partName, "games");
+    EXPECT_EQ(d.partUuid, "1a2b3c4d-05");
     EXPECT_EQ(d.sizeBytes, 2048000ull * 512);
     EXPECT_EQ(d.startSector, 2048u * 5);
     EXPECT_FALSE(d.emmc);
@@ -136,6 +138,7 @@ TEST(Sysfs, BlockDevicesAsTheKernelShowsThem) {
     EXPECT_TRUE(d.diskHasPartitions);
     ASSERT_TRUE(s.blockDev("sda", &d));
     EXPECT_FALSE(d.diskHasPartitions);
+    EXPECT_EQ(d.partUuid, "");   // no such key
     EXPECT_EQ(d.kind, "usb");
     EXPECT_FALSE(s.blockDev("nope", &d));
 }

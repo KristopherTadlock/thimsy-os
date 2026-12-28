@@ -3958,6 +3958,12 @@ void NanoMenu::buildGpHotkeySupport(Ps3Level& out) {
         Ps3Item& it = out.items.back();
         it.desc = no.empty() ? ps3Fmt(trDyn("Works: %s."), yes.c_str())
                              : ps3Fmt(trDyn("Works: %s. Not available: %s."), yes.c_str(), no.c_str());
+        // The four buttons that open its own menu. Not RetroArch's: that is a setting of its own, which the
+        // Button Map shows as it is.
+        const njson::Value* menu = acts ? acts->find("menu") : nullptr;
+        if (menu && bmap::menuDriverIsKey(menu->getString("driver")))
+            it.desc += " (" + bmap::translate("L1 + R1 + Start + Select", [](const char* s) { return trDyn(s); })
+                + ": " + ps3Fmt(trDyn("%s Menu"), p.name.c_str()) + ")";
         const std::string note = p.json.getString("note");
         if (!note.empty()) it.desc += " " + note;
     }
@@ -15297,7 +15303,7 @@ void NanoMenu::touchTuneLoad() {
     mOskTouchTuneRead = true;
 }
 
-bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
+bool NanoMenu::touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py) {
     // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
     // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
     // position directly. This lets a left click reuse every existing per-screen touch
@@ -15306,9 +15312,8 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         px = mCursorX; py = mCursorY;
         return true;
     }
-    if (mTouchMaxX <= mTouchMinX || mTouchMaxY <= mTouchMinY || rawX < 0) return false;
-    float nx = (float)(rawX - mTouchMinX) / (float)(mTouchMaxX - mTouchMinX);
-    float ny = (float)(rawY - mTouchMinY) / (float)(mTouchMaxY - mTouchMinY);
+    float nx = 0.0f, ny = 0.0f;
+    if (!range.place(rawX, rawY, nx, ny)) return false;
     // The digitizer's mounting. A force-SF device whose digitizer is turned from the picture
     // (ro.input_flinger.primary_touch_orientation, e.g. ORIENTATION_90 on the RG Cube) is calibrated
     // by the osk_touch props below (the Air X's ORIENTATION_270 is swap + flipx). When none of them is

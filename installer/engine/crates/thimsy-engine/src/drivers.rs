@@ -62,12 +62,70 @@ pub fn status(d: &Device, host: Host) -> DriverStatus {
     }
 }
 
+/// Whether this is a PC with an ARM processor that can't talk to the
+/// device: Unisoc's driver has no ARM version, and none the installer can
+/// use is there already. One that is there (WinUSB) is as good as on any
+/// other PC.
+pub fn no_driver_for_arm(d: &Device, host: Host) -> bool {
+    host == Host::Windows && needs_setup(d, host) && arm_pc() && !covered_all(&usb_ids(d))
+}
+
+/// What the user is told on such a PC.
+pub fn arm_text(d: &Device) -> String {
+    tr("Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.")
+        .replace("{device}", &d.name)
+}
+
+/// The refusal on such a PC. It is a Windows PC already: the usual "Use a
+/// Windows PC" would send the user in circles.
+pub fn arm_error(d: &Device) -> anyhow::Error {
+    EngineError::new(Code::UnsupportedHost, arm_text(d))
+        .hint("Use a PC with an Intel or AMD processor")
+        .into()
+}
+
+/// Whether this PC's own processor is ARM.
+fn arm_pc() -> bool {
+    test_arm().unwrap_or_else(native_arm)
+}
+
+/// Asked of Windows: the engine is an x64 program, which Windows on ARM
+/// runs emulated, so neither what it was built for nor
+/// `PROCESSOR_ARCHITECTURE` tells. A PC that doesn't answer isn't one.
+#[cfg(windows)]
+fn native_arm() -> bool {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // Declared here, with the machines as the plain numbers they are.
+    const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn IsWow64Process2(process: HANDLE, machine: *mut u16, native: *mut u16) -> i32;
+    }
+    let (mut machine, mut native) = (0u16, 0u16);
+    // SAFETY: the pseudo handle needs no closing; both numbers outlive the
+    // call.
+    let answered = unsafe { IsWow64Process2(GetCurrentProcess(), &mut machine, &mut native) };
+    answered != 0 && native == IMAGE_FILE_MACHINE_ARM64
+}
+
+#[cfg(not(windows))]
+fn native_arm() -> bool {
+    false
+}
+
 fn windows_status(d: &Device) -> DriverStatus {
     if covered_all(&usb_ids(d)) {
         return DriverStatus {
             status: "ok",
             detail: tr("A USB driver the installer can use is installed for {ids}")
                 .replace("{ids}", &ids(d)),
+        };
+    }
+    if arm_pc() {
+        return DriverStatus {
+            status: "missing",
+            detail: arm_text(d),
         };
     }
     match crate::tools::locate_dir(UNISOC_DRIVER_DIR) {
@@ -429,20 +487,62 @@ fn inf_flat_covers(flat: &str, vid: u16, pid: u16) -> bool {
     inf_flat_is_unisoc_for(flat, vid, pid) || inf_flat_is_winusb_for(flat, vid, pid)
 }
 
+/// Whether an .inf has a driver for ARM PCs: Windows only takes one from a
+/// section that names the processor (`[Devices.NTarm64]`). Unisoc's package
+/// can be published on an ARM PC too, and does nothing there.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn inf_flat_for_arm(flat: &str) -> bool {
+    flat.contains("NTARM64")
+}
+
 /// In one pass over the published packages: whether each of `ids` has a
 /// driver `spd_dump` can use. Readable without admin rights; a package's
 /// original name doesn't matter, so earlier installs (Unisoc's own
-/// installer, Zadig) count too.
+/// installer, Zadig) count too. On an ARM PC only packages with an ARM
+/// driver do, and WinUSB the device has already.
 #[cfg(windows)]
 fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
+    let arm = arm_pc();
     let mut covered = vec![false; ids.len()];
     for_each_published(|_, t| {
         let flat = inf_flat(t);
         for (i, &(v, p)) in ids.iter().enumerate() {
-            covered[i] |= inf_flat_covers(&flat, v, p);
+            covered[i] |= inf_flat_covers(&flat, v, p) && (!arm || inf_flat_for_arm(&flat));
         }
     });
+    if arm {
+        for (i, &(v, p)) in ids.iter().enumerate() {
+            covered[i] = covered[i] || has_winusb(v, p);
+        }
+    }
     covered
+}
+
+/// Whether Windows gave a device of VID:PID WinUSB when it was connected
+/// (its own WinUSB, picked by hand in Device Manager, publishes no
+/// package). Windows keeps that for every USB port the device was on.
+#[cfg(windows)]
+fn has_winusb(vid: u16, pid: u16) -> bool {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    const USB: &str = "HKLM\\SYSTEM\\CurrentControlSet\\Enum\\USB";
+    let key = format!("{USB}\\VID_{vid:04X}&PID_{pid:04X}");
+    std::process::Command::new(windows_dir().join("System32\\reg.exe"))
+        .args(["query", &key, "/s", "/v", "Service"])
+        .stdin(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .is_ok_and(|o| names_winusb(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Whether `reg query /v Service` lists WinUSB as a device's driver
+/// (`    Service    REG_SZ    WinUSB`).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn names_winusb(listed: &str) -> bool {
+    listed.lines().any(|l| {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        matches!(words[..], ["Service", "REG_SZ", driver] if driver.eq_ignore_ascii_case("WinUSB"))
+    })
 }
 
 /// Calls `f` with the name and the text of each published third-party
@@ -590,6 +690,9 @@ pub fn replace_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     if host != Host::Windows || !needs_setup(d, host) {
         rep.info("No driver needed on this computer");
         return Ok(());
+    }
+    if arm_pc() {
+        return Err(arm_error(d));
     }
     test_replace(d, rep).unwrap_or_else(|| platform_replace(d, rep))
 }
@@ -1058,8 +1161,17 @@ fn bundled_package() -> Result<Package> {
 
 /// Installs Unisoc's driver when an ID of the device has no driver
 /// `spd_dump` can use, or in any case with `again` (Windows only). Another
-/// maker's driver is asked about first: this may be what replaces it.
+/// maker's driver is asked about first: this may be what replaces it. On an
+/// ARM PC there is nothing to install: it has a driver already, or can't.
 fn install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
+    if arm_pc() {
+        crate::resolve::require_host(d, Host::Windows)?;
+        rep.info(format!(
+            "A USB driver the installer can use is installed for {}",
+            ids(d)
+        ));
+        return Ok(());
+    }
     let ids = usb_ids(d);
     if let Some(found) = test_other().or_else(|| published_other(&ids)) {
         return Err(other_driver_error(
@@ -1384,6 +1496,11 @@ fn test_other() -> Option<String> {
     None
 }
 
+#[cfg(not(test))]
+fn test_arm() -> Option<bool> {
+    None
+}
+
 #[cfg(all(not(test), not(windows)))]
 fn test_driver() -> bool {
     false
@@ -1443,6 +1560,11 @@ fn test_other() -> Option<String> {
     test::OTHER.with(|o| o.borrow().clone())
 }
 
+#[cfg(test)]
+fn test_arm() -> Option<bool> {
+    test::ARM.with(|a| a.get())
+}
+
 #[cfg(all(test, not(windows)))]
 fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
@@ -1456,6 +1578,8 @@ pub(crate) mod test {
         pub static ELEVATED_EXIT: Cell<Option<i32>> = const { Cell::new(None) };
         /// What the driver store says (non-Windows test builds).
         pub static DRIVER: Cell<bool> = const { Cell::new(false) };
+        /// Whether this is a PC with an ARM processor (None: as it is).
+        pub static ARM: Cell<Option<bool>> = const { Cell::new(None) };
         /// Another maker's driver the store has for download mode.
         pub static OTHER: RefCell<Option<String>> = const { RefCell::new(None) };
     }
@@ -1746,6 +1870,84 @@ pub(crate) mod tests {
         set(None, None);
         replace_for(d, Host::Linux, &rep).unwrap();
         test::DRIVER.with(|w| w.set(false));
+    }
+
+    #[test]
+    fn an_arm_driver_is_told_from_one_that_does_nothing_there() {
+        // As libwdi writes it, for each processor.
+        let (libwdi, _, _) = INF_SAMPLES[0];
+        assert!(!inf_flat_for_arm(&inf_flat(libwdi)));
+        let arm = libwdi.replace("NTamd64", "NTarm64");
+        assert!(inf_flat_for_arm(&inf_flat(&arm)));
+        assert!(inf_flat_covers(&inf_flat(&arm), 0x1782, 0x4d00));
+        // Unisoc's, and one that only speaks of ARM.
+        let (unisoc, _, _) = INF_SAMPLES[1];
+        assert!(!inf_flat_for_arm(&inf_flat(unisoc)));
+        assert!(!inf_flat_for_arm(&inf_flat("; no NTarm64 yet\r\n")));
+        // What Windows gave the device: reg.exe's own lines.
+        let port = "HKEY_LOCAL_MACHINE\\SYSTEM\\...\\USB\\VID_1782&PID_4D00\\5&1a2b&0&3";
+        let listed = |driver: &str| format!("{port}\r\n    Service    REG_SZ    {driver}\r\n");
+        assert!(names_winusb(&listed("WinUSB")));
+        assert!(names_winusb(&(listed("sprdvcom") + &listed("WINUSB"))));
+        assert!(!names_winusb(&listed("sprdvcom")));
+        assert!(!names_winusb(""));
+    }
+
+    /// Windows' own test run looks in the real driver store.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pc_with_an_arm_processor_needs_a_driver_that_is_there_already() {
+        use crate::catalog::InstallSupport;
+        use crate::resolve::{install_here, require_host, resolve};
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let set = |arm: Option<bool>, driver: bool| {
+            test::ARM.with(|a| a.set(arm));
+            test::DRIVER.with(|w| w.set(driver));
+        };
+        // Any elevated run would be a mistake here: it ends "declined".
+        test::ELEVATED_EXIT.with(|c| c.set(Some(DECLINED)));
+        set(Some(true), false);
+        // Said before the build, which can still be made here.
+        assert_eq!(install_here(d, Host::Windows), InstallSupport::None);
+        let plan = resolve(&cat, &d.id, "heavy", &[], Host::Windows).unwrap();
+        assert!(plan.available);
+        assert!(plan.host_message.unwrap().contains("ARM processor"));
+        let st = status(d, Host::Windows);
+        assert_eq!(st.status, "missing");
+        assert!(st.detail.contains("ARM processor"), "{}", st.detail);
+        for r in [
+            require_host(d, Host::Windows),
+            ensure_for_flash(d, Host::Windows, &rep),
+            install_for(d, Host::Windows, &rep),
+            replace_for(d, Host::Windows, &rep),
+        ] {
+            let err = r.unwrap_err();
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::UnsupportedHost);
+            assert!(err.to_string().contains(&d.name), "{err}");
+            // Not "Use a Windows PC": this is one.
+            assert!(hint.unwrap().contains("Intel or AMD"));
+        }
+        // WinUSB is there: it installs like any other PC, with nothing to
+        // add.
+        set(Some(true), true);
+        assert_eq!(install_here(d, Host::Windows), d.install_on(Host::Windows));
+        assert_eq!(status(d, Host::Windows).status, "ok");
+        require_host(d, Host::Windows).unwrap();
+        ensure_for_flash(d, Host::Windows, &rep).unwrap();
+        install_for(d, Host::Windows, &rep).unwrap();
+        // Another processor without a driver: the bundled one is installed.
+        set(Some(false), false);
+        require_host(d, Host::Windows).unwrap();
+        let err = ensure_for_flash(d, Host::Windows, &rep).unwrap_err();
+        assert!(err.to_string().contains("declined"), "{err}");
+        // Only Windows asks for that driver.
+        set(Some(true), false);
+        assert_eq!(install_here(d, Host::Linux), d.install_on(Host::Linux));
+        test::ELEVATED_EXIT.with(|c| c.set(None));
+        set(None, false);
     }
 
     #[test]

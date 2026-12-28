@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..0dee9ba2aaf
+index 00000000000..172a75e2a22
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,929 @@
+@@ -0,0 +1,935 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -741,7 +741,13 @@ index 00000000000..0dee9ba2aaf
 +        // Event times on the monotonic clock, comparable with when the menu opened.
 +        int clk = CLOCK_MONOTONIC;
 +        ioctl(fd, EVIOCSCLOCKID, &clk);
++        const bool stick = nanoabxy::isStickFd(fd);
 +        for (int axis : {ABS_X, ABS_Y}) {
++            // A touch panel's or a motion sensor's: an empty range, which moves nothing.
++            if (!stick) {
++                mDecoder.setRange(fd, axis, {0, 0});
++                continue;
++            }
 +            input_absinfo ai{};
 +            if (ioctl(fd, EVIOCGABS(axis), &ai) == 0 && ai.maximum > ai.minimum)
 +                mDecoder.setRange(fd, axis, {ai.minimum, ai.maximum});
@@ -12687,10 +12693,10 @@ index 00000000000..89a33a41f0f
 +#endif
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c b/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c
 new file mode 100644
-index 00000000000..f61b13d80b1
+index 00000000000..9b55efdfcc6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c
-@@ -0,0 +1,1293 @@
+@@ -0,0 +1,1302 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13163,8 +13169,16 @@ index 00000000000..f61b13d80b1
 +    }
 +}
 +
++/* A member of a .slang pass's uniform or push block, by the names shaderc gives the blocks. */
++static int sgr_is_block_member_(const char* name) {
++    return strncmp(name, "TUV.", 4) == 0 || strncmp(name, "TUF.", 4) == 0 || strncmp(name, "TPV.", 4) == 0 ||
++           strncmp(name, "TPF.", 4) == 0;
++}
++
 +/* The active uniforms of pass p's program: format 1 by name, format 2 by the bind table. 0 with err
-+ * set for a format-2 uniform with no bind line, or a uniform block (shaderc emits plain uniforms). */
++ * set for a format-2 uniform with no bind line, or a uniform block (shaderc emits plain uniforms). A
++ * block member with no line is one the pass never reads: a driver may report every member of a block
++ * once one of them is read, and shaderc names only those that are. It stays at the driver's default. */
 +static int sgr_reflect_(sgr_chain* c, int p, char* err, size_t err_len) {
 +    sgr_prog_* pp = &c->passes[p];
 +    const sb_manifest* m = c->m;
@@ -13207,6 +13221,7 @@ index 00000000000..f61b13d80b1
 +                }
 +            }
 +            if (found < 0) {
++                if (sgr_is_block_member_(name)) continue;
 +                snprintf(err, err_len, "pass %d: unbound uniform %s", p, name);
 +                glUseProgram(0);
 +                return 0;

@@ -735,7 +735,13 @@ private:
         // Event times on the monotonic clock, comparable with when the menu opened.
         int clk = CLOCK_MONOTONIC;
         ioctl(fd, EVIOCSCLOCKID, &clk);
+        const bool stick = nanoabxy::isStickFd(fd);
         for (int axis : {ABS_X, ABS_Y}) {
+            // A touch panel's or a motion sensor's: an empty range, which moves nothing.
+            if (!stick) {
+                mDecoder.setRange(fd, axis, {0, 0});
+                continue;
+            }
             input_absinfo ai{};
             if (ioctl(fd, EVIOCGABS(axis), &ai) == 0 && ai.maximum > ai.minimum)
                 mDecoder.setRange(fd, axis, {ai.minimum, ai.maximum});

@@ -24,6 +24,7 @@ from tests.unit import test_nano_units as units
 
 NANO = units.NANO
 TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroArch.TheUsersOwnBindsStay",
+         "TriggerPinsRetroArch.StateHotkeysTakenOutStayOut",
          "TriggerPinsRetroArch.OtherBindsOnTheTriggerKeysMoveToTheAxis",
          "TriggerPinsRetroArch.LineEndsAndTheLastLineAreKept",
          "TriggerPinsRetroArch.AHandEditedConfigIsReadAsRetroArchReadsIt",

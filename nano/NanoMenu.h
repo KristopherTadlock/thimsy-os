@@ -55,6 +55,7 @@
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
+#include "NanoKeyboardText.h"   // what a physical keyboard's keys type
 #include "NanoTouch.h"
 #include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
@@ -68,6 +69,8 @@
 #include "NanoScrapePlan.h"  // a game's "not found" note (ScrapeEntry::notFound)
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeArt.h"      // which of the theme engine's pictures stay in graphics memory
+#include "NanoMenuBackdrop.h" // when the blurred home behind the ES-DE menu is taken again
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
@@ -1743,8 +1746,10 @@ private:
     std::map<int, int> mFdPlayer;
     int mAnySlotCache = -1;        // anySlotFd() cached: -1 unknown, else 0/1 (one lookup per event)
     int fdPlayer(int fd);          // mFdPlayer[fd], classifying on first sight
-    std::map<int, nanoslots::StickRanges> mFdStick;   // NR-5: each fd's stick axis ranges, read once (dropped with mFdPlayer)
-    const nanoslots::StickRanges& stickRangesOf(int fd);
+    // NR-5: each fd's stick axis ranges, read once, and whether its left stick is pushed in the menus (dropped
+    // with mFdPlayer).
+    std::map<int, nanoslots::StickRanges> mFdStick;
+    nanoslots::StickRanges& stickRangesOf(int fd);
     bool anySlotFd();              // a slot device (player 1..16) is open now
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
@@ -1822,10 +1827,6 @@ private:
 
     // Vertical menu scroll for submenus with more items than fit on screen
     int mMenuScrollTop;     // first visible item index
-
-    // Analog stick state
-    bool mStickYTriggered; // prevents repeat until stick returns to center
-    bool mStickXTriggered; // prevents repeat for horizontal axis
 
     // Gamepad Test / Calibration screens (Settings > Gamepad > Calibrate & Test).
     // While active, pollInput mirrors every raw button/axis into these maps so the
@@ -2377,12 +2378,12 @@ private:
     void esdeSwapViewAnim();
     bool mEsdePrebuildOpen = false;               // startup builds may still be adopted
     bool mEsdeEverLoaded = false;                 // ensureEsdeTheme has loaded once
+    unsigned mEsdeDocSerial = 0;                  // counts the themes parsed into mEsdeDoc
     int  mEsdeMediaSig = -1;                      // storage/ES-DE folder state the variants were chosen with
     std::vector<std::pair<std::string, EsdeBuildKey>> mEsdePredict;   // kEsdePrebuildFile records
     void esdePrebuildStart();
     bool esdeBuildTheme(const EsdeBuildKey& k, const char* why);   // build k, swap into mEsdeDoc
     std::string esdeVariantFor(const std::string& selVariant, int sysIdx, const std::string& sysTheme);
-    std::string esdeStandInVariant(const std::string& selVariant, int sysIdx);   // OA-37: a stand-in's, per system
     void esdePredictRecord(const char* tag, const EsdeBuildKey* k);
     // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
     // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
@@ -2417,6 +2418,7 @@ private:
     int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
     int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
+    bool mEsdeNewMedia = false;                   // a scrape brought media since the variants were chosen
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)
     int  mEsdeSysSel = 0;                         // selected system (system view)
@@ -2506,6 +2508,14 @@ private:
     void esdeMenuExitAll();
     void esdeMenuReopen();
     void esdeDrawMenuBackdrop(float a);   // the menu's blurred, dimmed copy of the screen behind it
+    // That copy, kept while the menu or the information panel is up: 1/8 of the screen each way.
+    void esdeBackdropFrameEnd();          // gives it back in the first frame without them
+    void esdeBackdropFree();
+    menubackdrop::Keep mEsdeBackKeep;
+    GLuint mEsdeBackTex = 0;
+    int  mEsdeBackW = 0, mEsdeBackH = 0;
+    bool mEsdeBackDrawn = false;          // in this frame
+    bool mEsdeUnderMoves = true;          // what this frame drew below them is not at rest
     // X in an ES-DE game list: the media viewer, ES-DE's full-screen browser of a game's images.
     bool mEsdeViewerActive = false;
     std::vector<std::string> mEsdeViewerFiles;   // the game's images, in viewing order
@@ -2750,7 +2760,7 @@ private:
     // frame). A caller with a fallback (defaultImage, text label) should draw nothing meanwhile.
     struct EsdeSvg { GLuint tex = 0; int w = 0, h = 0; bool pending = false; };
     std::map<std::string, EsdeSvg> mEsdeSvgCache;
-    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
+    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH, int texW, int texH);
     // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
     // given system's values (the parser leaves ${system.*} raw so art/logos resolve per
     // system: slate uses the folder, Art Book Next the filename stem).
@@ -2759,10 +2769,12 @@ private:
     // within boxW x boxH. SVG goes through esdeRasterSvg; raster art uses mEsdeTexCache +
     // native dims (mEsdePngDims, one stbi_info per file). No double-free: raster textures
     // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
-    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
+    // texW x texH: the box to make the picture for when it is drawn at a passing size, as the focused
+    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in.
+    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0);
     std::map<std::string, std::pair<int, int>> mEsdePngDims;
-    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes (and an
-    // SVG's first raster) to a small pool that decodes into RGBA buffers; the render thread only
+    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes and SVG
+    // rasters to a small pool that decodes into RGBA buffers; the render thread only
     // uploads finished buffers, within mEsdeDecodeBudget per frame. A result is applied only if
     // its ticket still matches mEsdeArtPending, so a cache clear (esdeArtCancelAll) or a replaced
     // file (esdeArtForget) can never receive a stale picture.
@@ -2818,6 +2830,7 @@ private:
     // every image/video mediaType maps onto "has a scraped box". esdeSystemHasMedia scans a
     // system's roms for that; esdeEffectiveVariant resolves the per-system variant name.
     bool esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& mediaTypes);
+    std::map<std::pair<int, std::vector<std::string>>, size_t> mEsdeMediaAt;   // the game it found some at last
     std::string esdeEffectiveVariant(const std::string& selectedVariant, int sysIdx);
     // Shared ES-DE chrome: rounded background plate, help-icon path lookup, and the
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).
@@ -3105,6 +3118,7 @@ private:
     // rather than the default UI font. Loaded on demand and cached by absolute path.
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
+    void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -4241,6 +4255,7 @@ private:
     std::unordered_map<int, nanotouchviz::EvdevBatch> mTouchVizBatches;
     nanotouchviz::EvdevBatch mTouchVizParkedBatch;   // the parked reader's
     int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
+    nanotouch::TouchRange mTouchVizRange;    // its coordinates
     int64_t  mTouchVizScanMs = 0;            // the last failed search for it (retried every 5 s)
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
@@ -4258,7 +4273,9 @@ private:
     void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
     void touchVizGone(int fd);               // a removed device: its contacts are let go
     void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
-    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b
+    bool touchVizReadDevice(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b);   // the device's state into b (the parked fd only)
+    bool touchVizReadSlots(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b, int slot, bool btn);   // the menu's fd: its own slot and BTN_TOUCH
+    bool touchVizMap(const nanotouch::TouchRange& range, int rawX, int rawY, float& x, float& y);   // touchMapRaw, never the mouse's cursor
     void touchVizFrame();                    // draw over the current frame
     void drawTouchViz();                     // the discs / crosshairs / trails / bar
     void touchVizParkedTick();               // over a game, next to bannerParkedTick
@@ -4613,14 +4630,7 @@ private:
     void   gsIconFileSelect(const std::string& path); // save the chosen image in nano_user_icons and set a file: iconRef
 
     // ---- Emulator catalog (Daijishou platform configs, NanoMenuPS3EmuCatalog.cpp) ----
-    struct EmuCatEntry {
-        std::string platform;       // platform display name ("Sony - PlayStation 2")
-        std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
-        std::string player;         // player display name ("Aethersx2")
-        std::string amArgs;         // amStartArguments (whitespace-normalized)
-        std::string playerRegex;    // player acceptedFilenameRegex
-        std::string platformRegex;  // platform acceptedFilenameRegex
-    };
+    using EmuCatEntry = nanosys::CatalogEntry;
     std::vector<EmuCatEntry> mEmuCatalog;      // all players across all bundled platforms (loaded once)
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
@@ -5235,11 +5245,10 @@ private:
     // The system folder a rom was scanned in and its path below it ("Game/EBOOT.PBP"); false for
     // a rom outside every scanned folder. sysIdx < 0 searches every system.
     bool esdeRomSubPath(const std::string& romPath, int sysIdx, int* outSys, std::string* outDir, std::string* outRel);
-    // Game media textures in mEsdeTexCache, least recently drawn dropped past 96 images / 128 MB.
-    struct EsdeMediaUse { uint64_t used = 0; size_t bytes = 0; };
-    std::unordered_map<std::string, EsdeMediaUse> mEsdeMediaUse;
-    uint64_t mEsdeMediaClock = 0, mEsdeMediaFrameClock = 0, mEsdeMediaPrevFrameClock = 0;
-    void esdeMediaTouch(const std::string& path);
+    // The pictures in mEsdeTexCache, mEsdeSvgCache and mEsdeAnimCache: the least recently drawn go over a
+    // limit (NanoEsdeArt.h).
+    esdeart::Use mEsdeArtUse;
+    void esdeArtTrim();
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);
@@ -7517,12 +7526,11 @@ private:
     long    mOskPasteNonce = 0;        // request id echoed back by the bridge in clip_ready
     int64_t mOskPasteReqMs = 0;        // when the request was sent (for timeout)
     // Touchscreen OSK input. The digitizer is read straight from the same evdev
-    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); ranges are read lazily via
-    // EVIOCGABS. Raw -> panel-normalized -> logical is corrected per device by
+    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); each touchscreen's range is read as it is
+    // first seen (touchPanel). Raw -> panel-normalized -> logical is corrected per device by
     // the osk_touch_swap/flipx/flipy props (DRM-rotated panels need them; SF and
     // upright panels use the defaults). Works on both DRM and SF back-ends.
-    int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
-    int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
+    nanotouch::TouchRange mTouchRange;      // of the panel the gesture is on, or was last (touchPanelsMirror)
     int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
     int   mTouchDevRot = -1;                 // digitizer mounting, quarter turns (-1 = not read yet)
     bool  mTouchDown = false, mTouchWasDown = false;
@@ -7536,7 +7544,10 @@ private:
     int     mTouchInputOff = -1;                // Touch Input set to Off (Nano ignores the touchscreen); -1 = not read yet
     bool    mKbdShiftHeld = false;              // physical-keyboard shift state (for OSK typing)
     void    drawPointerCursor();                // draw the mouse cursor overlay (NanoMenuRender.cpp)
-    int     kbdCodeToCp(int code, bool shift);  // USB-keyboard keycode -> printable codepoint (0 = none)
+    nanokbd::Locks mKbdLocks;                   // physical-keyboard Caps Lock and Num Lock (NanoKeyboardText.h)
+    // The connected keyboards' lamps, read into mKbdLocks. openedFd: a device just plugged in, and nothing is
+    // read when it has no such lamp (a pad); -1: read.
+    void    kbdLocksRead(int openedFd = -1);
     // Multi-touch slot tracking (Type-B), per touchscreen: the pinch-zoom and the two- and three-finger
     // taps. mTouchId/SX/SY are the contacts of the panel the gesture is on (mTouchPanelFd).
     static constexpr int kTouchSlots = 5;
@@ -7546,6 +7557,7 @@ private:
         bool btn = false;                   // BTN_TOUCH
         bool ignored = false;               // down when another panel's gesture ended: ignored until it lifts
         int  slot = 0;                      // current ABS_MT_SLOT selector
+        nanotouch::TouchRange range;
         int  id[kTouchSlots] = { -1, -1, -1, -1, -1 };
         int  sx[kTouchSlots] = {}, sy[kTouchSlots] = {};
         int  contacts() const { int n = 0; for (int v : id) n += v >= 0; return n; }
@@ -7553,6 +7565,7 @@ private:
     std::unordered_map<int, TouchPanel> mTouchPanels;   // by fd
     int   mTouchPanelFd = -1;
     TouchPanel& touchPanel(int fd);
+    static nanotouch::TouchRange touchRangeOf(int fd);
     void  touchPanelsMirror();              // the gesture panel's contacts into mTouchId/SX/SY
     int   mTouchLead = 0;                   // the slot the single-finger path follows: the finger that landed first
     bool  touchLeadNext();                  // two thumbs on the keyboard: the followed one lifted, on to the other
@@ -7608,7 +7621,9 @@ private:
     void  touchGestureAbort();
     void  threeFingerTap();
     float mPvPinchStartDist = 0.0f, mPvPinchStartZoom = 1.0f;
-    bool  touchMapRaw(int rawX, int rawY, float& px, float& py);  // raw -> logical px
+    // raw -> logical px (the first: of the panel the gesture is on)
+    bool  touchMapRaw(int rawX, int rawY, float& px, float& py) { return touchMapRaw(mTouchRange, rawX, rawY, px, py); }
+    bool  touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py);
     void  touchTuneLoad();                  // the calibration and the platform's mounting, once
     bool  mOskTouchTuneRead = false;
     bool  mOskTouchSwap = false, mOskTouchFlipX = false, mOskTouchFlipY = false;
@@ -7626,14 +7641,15 @@ private:
 
     // FreeType font rendering. The array holds the ~10 system faces (Noto Latin/CJK/emoji/Arabic +
     // the DSi DSVec/DSVecNum faces) PLUS every ES-DE theme fontPath loaded on demand (esdeFontFace).
-    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3) and they accumulate
-    // across theme switches, so keep generous headroom - a too-small cap silently drops later theme
-    // fonts to the default face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one
-    // pointer; the glyph-cache key packs the face index into bits 41+, so 48 stays well within range.
+    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3); the last theme's go as
+    // another is loaded (esdeFreeFonts). A too-small cap silently drops a theme's fonts to the default
+    // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
+    // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
     FT_Library mFtLib;
     FT_Face mFtFaces[MAX_FT_FACES];
     int mFtNumFaces;
+    int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
@@ -7782,6 +7798,9 @@ private:
     // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
     // Returns false if capture is unavailable (e.g. active DRM GL rotation).
     bool captureGlass(float x, float y, float w, float h);
+    // The last captureGlass's blur in a texture of the caller's own (made or resized here), as the next
+    // blur of anything overwrites it. False when the blur did not run in full.
+    bool copyGlassBlur(GLuint* tex, int* w, int* h);
     void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
     // Draw a frosted-glass panel over the captured region (call captureGlass
     // first with the same rect). tint rgb darkens; tintA = panel opacity.

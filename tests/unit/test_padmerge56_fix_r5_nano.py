@@ -95,6 +95,9 @@ std::string rawPath(const std::string& p) { return p; }
 namespace labels { std::string withoutMember(const std::string& path) { return path; } }
 }  // namespace android::bmap
 
+// The handheld's printed names are the platform's (Linux); this one's come from its PadSpec.
+namespace nanoseam { std::string builtInButtonLabel(int) { return std::string(); } }
+
 static std::map<std::string, std::string> gProps;
 int32_t property_get_int32(const char* key, int32_t def) {
     auto it = gProps.find(key);
@@ -179,6 +182,7 @@ struct NanoMenu {
     void bmapClose(bool, const char*) { mBmap->open = false; }
     void navRelease(NavDir) {}
     void touchResync(int, bool) {}
+    void refreshUserFontScale() {}
     void ssReleaseTaken(const input_event&) {}
     bmap::MenuFocus bmapMenuFocus() { return bmap::MenuFocus(); }
     nanogate::Verdict overlayGate(nanogate::Chord) { return nanogate::Verdict::Open; }

@@ -25,8 +25,8 @@ APKS=(
 # RetroArch cores and their assets have no stable releases; this takes the
 # buildbot's nightlies, the same files RetroArch's online updater uses, pinned
 # in retroarch-cores.lock by scripts/refresh_cores.sh. REFRESH_CORES=1 runs it
-# first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core that can't
-# be downloaded as locked keep the base image's copy.
+# first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core, or the
+# cores' info files, that can't be downloaded as locked keep the base image's copy.
 LOCK="$MODS/retroarch-cores.lock"
 # The same nightlies as a Thimsy image shipped them, unpacked: file, the locked zip's sha256, and
 # the unpacked file's own. The buildbot drops a nightly once it builds the next, so a machine
@@ -177,21 +177,27 @@ if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; th
   exit 1
 fi
 
+core_info="updated RetroArch core info"
 if shipped_copy info.zip "$work/info.tar"; then
   mkdir -p "$work/tree/$RA_DATA/info"
   tar -xf "$work/info.tar" --no-same-owner -C "$work/tree/$RA_DATA/info"
-else
-  fetch_locked info.zip "$work/info.zip"
+elif fetch_locked info.zip "$work/info.zip"; then
   unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+elif [[ "${ALLOW_BUNDLED_CORES:-}" == 1 && -n "$(find "$work/tree/$RA_DATA/info" -name '*.info' -print -quit)" ]]; then
+  echo "WARNING: kept the base's RetroArch core info (download failed)" >&2
+  core_info="kept the base's RetroArch core info"
+else
+  echo "failed to get RetroArch's core info (ALLOW_BUNDLED_CORES=1 keeps the base's copy)" >&2
+  exit 1
 fi
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
 rm -rf "$work/tree/sdcard/RetroArch/system/PPSSPP"
 if [[ -f "$cores_dir/ppsspp_libretro_android.so" ]]; then
   fetch_locked PPSSPP.zip "$work/ppsspp.zip"
   unzip -oq "$work/ppsspp.zip" -d "$work/tree/sdcard/RetroArch/system"
-  echo "updated RetroArch core info and PPSSPP core assets"
+  echo "$core_info and updated the PPSSPP core's assets"
 else
-  echo "updated RetroArch core info; removed the PPSSPP core's assets (core not shipped)"
+  echo "$core_info; removed the PPSSPP core's assets (core not shipped)"
 fi
 
 # RetroArch's ScummVM core isn't shipped. On the 1.4.4 base its settings list
@@ -328,13 +334,9 @@ PY
 # disconnect workaround on so a re-created slot device is recovered by name
 # onto its old port. Existing installs get the same keys once from Nano
 # (mods/hotkeys/retroarch.json, onceIfDefault). No hotkey or menu key is
-# touched: the menu combo, the Select hotkey binds and all_users_control_menu
-# stay as shipped (req 10), and input_playerN_joypad_index is left to
-# RetroArch's exit save. The menu combo cannot be Linux's L1 + R1 + Start +
-# Select (3) while Select is RetroArch's hotkey button (input_enable_hotkey_btn
-# 109): RetroArch stops reading the pad's buttons 5 frames after Select goes
-# down, so that menu would not open, and Select + R1 toggles fast forward
-# (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3, the owner's decision).
+# touched here (the next step has them), all_users_control_menu stays as
+# shipped (req 10), and input_playerN_joypad_index is left to RetroArch's
+# exit save.
 python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
@@ -376,6 +378,17 @@ with open(path, "w", newline="") as f:
     f.write("".join(out))
 print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
 PYEOF
+
+# RetroArch's menu opens with L1 + R1 + Start + Select, as on Linux (the owner,
+# 2026-12-27; docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3). It cannot while
+# Select is RetroArch's hotkey button, so that button and every pad hotkey it
+# guards are taken out together: with the hotkey button gone each would fire on
+# its own button in a game. Start + Select + R1, L1, R2 and L2 are Thimsy's own.
+# After the trigger step above, which moves two of those hotkeys to the axes.
+# Existing installs get the same once from Nano (NanoRaConfig.cpp
+# raMenuComboOnce).
+python3 -I "$MODS/../scripts/ra_menu_combo.py" \
+  "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
 
 # The slots' autoconfig profile (mods/retroarch/Thimsy Player.cfg): players
 # 1-8 by name, each alt with the same VID/PID (1118/2835; the name

@@ -85,9 +85,10 @@ std::string resolve(const std::string& name) {
 // bluetoothd) is not in Nano's process group, which the session signals when it restarts or stops
 // Nano. Default signals and an empty mask, as a new program expects (an ignored signal would carry
 // over exec, and the worker thread's mask is whatever Nano gave it). And no
-// descriptor of Nano's but stdin, stdout and stderr: Nano's evdev fds have no O_CLOEXEC, and a
-// grab belongs to the open file, so a daemon holding one would keep Nano's last EVIOCGRAB after
-// Nano exits and the game would get no input.
+// descriptor of Nano's but stdin, stdout and stderr: Nano sets FD_CLOEXEC on its evdev fds only
+// just after opening them, and a library's fds may have none. A grab belongs to the open file, so a
+// daemon holding an evdev fd would keep Nano's last EVIOCGRAB after Nano exits and the game would get
+// no input.
 [[noreturn]] void childExec(const char* path, char* const* argv, int outFd, int maxFd) {
     setsid();
     sigset_t none;

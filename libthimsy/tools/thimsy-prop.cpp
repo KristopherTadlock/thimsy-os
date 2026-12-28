@@ -329,6 +329,11 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
         if (label.isString()) addUnique(&src, "ro.thimsy.device.function_label", label.asString());
         if (hotkey["back"].isNull()) addUnique(&src, "ro.thimsy.device.function_only", "1");
     }
+    // The names printed on the handheld's buttons, a key each: the button map names them so
+    // (nanoseam::builtInButtonLabel, nano/platform/linux/ButtonMapPaths.cpp).
+    for (const auto& l : d["pad"]["labels"].members())
+        if (l.value.isString())
+            addUnique(&src, "ro.thimsy.device.button_label." + sanitizeKeyPart(l.key), l.value.asString());
     // How many analog sticks the handheld has, "0" too: a launch tells the program (THIMSY_PAD_STICKS,
     // nano/platform/linux/Launcher.h), so ScummVM's D-pad moves its pointer where there is none. A pad
     // block that does not say (pad.sticks left out) writes nothing: not known.

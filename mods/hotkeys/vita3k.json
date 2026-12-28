@@ -9,6 +9,7 @@
     "fast_forward": {"driver": "none"},
     "rewind": {"driver": "none"},
     "quit": {"driver": "exit"},
-    "disc_next": {"driver": "none"}
+    "disc_next": {"driver": "none"},
+    "menu": {"driver": "key", "key": "BACK"}
   }
 }

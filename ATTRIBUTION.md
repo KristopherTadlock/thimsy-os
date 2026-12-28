@@ -1,10 +1,12 @@
 # Thimsy OS: attribution for the art, fonts and sounds it ships
 
-This file credits every image, font and sound in the Thimsy OS 1.0a image, with
-its work, author, source and license. [NOTICE](NOTICE) has the notices for the
+This file credits the images, fonts and sounds in the Thimsy OS images, for Android
+and for Linux, with their work, author, source and license. [NOTICE](NOTICE) has the notices for the
 code and the downloaded parts of the build. Paths starting `nano/` are in
 `frameworks/base/cmds/gammaos-nano/` of the GammaOS source tree, and paths starting
 `ps3xmb/` are in `nano/ps3xmb/`. They are installed in `/system/etc/nano_xmb/`.
+On Linux `/system/etc` is `/usr/share/thimsy/system/etc`. What only the Linux image has
+is under "Linux apps' icons" and "The Linux image's fonts and programs".
 
 Files still to be replaced are not listed here; they are not covered by any license.
 
@@ -79,7 +81,8 @@ Each game's box art, screenshot, title screen and marquee is under that game's
 license. They are either drawn or captured for Thimsy OS (above) or downloaded from
 the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 `mods/pack-in-media.txt` give the source and license of each picture, and
-`mods/rom-licenses` has each game's license file.
+`mods/rom-licenses` has each game's license file. The Linux image has them in
+`/usr/share/thimsy/pack-ins/`, without the games that come from GammaOS's ROM pack.
 
 | system | game and authors | license | source |
 |---|---|---|---|
@@ -122,6 +125,36 @@ it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
 | RetroArch | `media/ico_src/icon256.png` | the libretro project and the RetroArch contributors | https://github.com/libretro/RetroArch | GPL-3.0 or later |
 | PortMaster | `PortMaster/trimui/icon.png` | the PortMaster project | https://github.com/PortsMaster/PortMaster-GUI | MIT |
 | Web Browser | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
+
+## The Linux image's fonts and programs
+
+The fonts Nano uses on Linux (`/usr/share/fonts/thimsy/`, `linux/package/thimsy-fonts`):
+
+| font | files | author | source | license |
+|---|---|---|---|---|
+| Roboto 2.138 | `Roboto-Regular.ttf` (also as `DroidSans.ttf`); `Roboto-Bold.ttf` only in the boot screen's picture, which is drawn when the image is built | Google | https://github.com/googlefonts/roboto | Apache-2.0 |
+| Noto Sans CJK 2.004 | `NotoSansCJK-Regular.ttc` | the Noto project | https://github.com/notofonts/noto-cjk | SIL Open Font License 1.1 |
+| Noto Naskh Arabic 2.018 | `NotoNaskhArabic-Regular.ttf` | the Noto project | https://github.com/notofonts/arabic | SIL Open Font License 1.1 |
+| Noto Sans Thai 2.002 | `NotoSansThai-Regular.ttf` | the Noto project | https://github.com/notofonts/thai | SIL Open Font License 1.1 |
+| Noto Sans Hebrew 3.001 | `NotoSansHebrew-Regular.ttf` | the Noto project | https://github.com/notofonts/hebrew | SIL Open Font License 1.1 |
+| Noto Emoji 2.047 | `NotoColorEmoji.ttf` | the Noto project | https://github.com/googlefonts/noto-emoji | SIL Open Font License 1.1 |
+
+These programs come with pictures, fonts or sounds of their own, by their projects and
+those they took them from. The table has the license each package states
+(`linux/package/<package>`); it was not checked file by file. The source and the license
+files of every package are kept with the build (`legal-info`).
+
+| program | package | source | license the package states |
+|---|---|---|---|
+| RetroArch's menu assets (the fonts, `glui`, `ozone`, `pkg` and `rgui` folders and XMB's monochrome theme), in `/usr/share/retroarch/assets/` | `retroarch-assets` | https://github.com/libretro/retroarch-assets | CC BY 4.0 |
+| PPSSPP | `ppsspp` | https://github.com/hrydgard/ppsspp | GPL-2.0 or later |
+| Flycast | `flycast` | https://github.com/flyinghead/flycast | GPL-2.0 |
+| ScummVM, with its themes and its General MIDI sound font | `scummvm` | https://github.com/scummvm/scummvm | GPL-3.0 or later |
+| Mupen64Plus | `mupen64plus` | https://github.com/mupen64plus/mupen64plus-core | GPL-2.0 or later |
+| Joey64 | `joey64` | https://github.com/KristopherTadlock/Joey64 | Rubik and Noto Sans CJK: SIL Open Font License 1.1; Tabler icons: MIT; Joey64: GPL-3.0 or later |
+| SeedlessDS | `seedlessds` | https://github.com/KristopherTadlock/SeedlessDS | Manrope and Space Grotesk: SIL Open Font License 1.1; Dear ImGui's built-in fonts: MIT; SeedlessDS: GPL-3.0 or later |
+| YabaSanshiro 2 | `yabasanshiro2` | https://www.yabasanshiro.com/download | Roboto: Apache-2.0; YabaSanshiro 2: GPL-2.0 or later |
+| PortMaster | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-GUI | its fonts: SIL Open Font License 1.1; PortMaster: MIT |
 
 ## GammaOS Nano
 

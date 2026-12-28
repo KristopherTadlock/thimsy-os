@@ -1008,6 +1008,7 @@ cc_test_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoTextWrap.cpp",
         "NanoBidi.cpp",
         "NanoJson.cpp",
         "NanoAppFiles.cpp",
@@ -1049,6 +1050,7 @@ cc_binary_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoTextWrap.cpp",
         "NanoI18n.cpp",   // --i18n: the panel in another language
         "NanoBidi.cpp",
         "NanoJson.cpp",

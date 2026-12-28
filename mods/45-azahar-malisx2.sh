@@ -78,7 +78,7 @@ post_azahar() {
     # Azahar is not left with root's folders it cannot write.
     a=\$drv
     [ -d /$app/files ] || a=/$app/files
-    if tar -xzf /system/etc/$PACK -C / && own_app_data $PKG && restorecon -R /$app/files && \\
+    if tar -xzf /system/etc/$PACK -C / && own_app_data $PKG && restorecon -RD /$app/files && \\
         echo $DRIVER_ZIP >\$mark && own_app_data $PKG && restorecon \$mark; then
         # In its driver screen's list too (shared storage, written through /sdcard, which gives it
         # storage's own owner and label): Azahar's screen closes Azahar when the driver in use is not in

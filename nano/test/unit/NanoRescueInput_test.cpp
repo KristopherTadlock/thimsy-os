@@ -79,6 +79,16 @@ TEST(RescueInput, TheStickPastHalfWayWithHysteresis) {
     EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, -30000, 0), Key::Left));
 }
 
+// A USB touch monitor (0..32767) or a pad's motion sensors: nano_rescue gives what is no stick an empty range.
+TEST(RescueInput, AnEmptyRangeMovesNothing) {
+    Decoder d = decoder();
+    d.setRange(5, kAbsX, {0, 0});
+    d.setRange(5, kAbsY, {0, 0});
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 30000, 0).has_value());
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsY, 30000, 0).has_value());
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 0, 0).has_value());
+}
+
 TEST(RescueInput, OtherAxesAndKeysAreIgnored) {
     Decoder d = decoder();
     EXPECT_FALSE(d.feed(3, kEvAbs, 0x02 /* ABS_Z, a trigger */, 255, 0).has_value());

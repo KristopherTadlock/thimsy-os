@@ -307,7 +307,7 @@ A path that resolves outside them is refused with `parse_fail`, reason `<path>: 
    - `sampler2D` in the fragment stage only;
    - no SSBOs, images or atomics.
 
-   Every UBO or push member and every sampler must map to a known semantic (4.5.2) or to a parameter. Otherwise the result is `compile_fail`, reason `<pass>: unknown uniform <name>`, as RetroArch rejects it. Member types must match their semantic: `MVP` a `mat4`; `FrameCount`, `Rotation`, `FrameTimeDelta` and the subframe counters `uint`; `FrameDirection` an `int`; `OriginalFPS` and the aspects `float`; sizes `vec4`; and no arrays (`validate_type_for_semantic`, `RA: gfx/drivers_shader/slang_reflection.cpp`:235-286).
+   Every UBO or push member the stage reads, and every sampler, must map to a known semantic (4.5.2) or to a parameter. A member it only declares gets no bind line and is not checked, as in RetroArch (`add_active_buffer_ranges`, `RA: gfx/drivers_shader/slang_reflection.cpp`). Otherwise the result is `compile_fail`, reason `<pass>: unknown uniform <name>`, as RetroArch rejects it. Member types must match their semantic: `MVP` a `mat4`; `FrameCount`, `Rotation`, `FrameTimeDelta` and the subframe counters `uint`; `FrameDirection` an `int`; `OriginalFPS` and the aspects `float`; sizes `vec4`; and no arrays (`validate_type_for_semantic`, `RA: gfx/drivers_shader/slang_reflection.cpp`:235-286).
 
    The same reflection also records, per pass, what rules out GLSL ES 1.00: `uint` anywhere (a declared `uint FrameCount` counts even if unused, because glslang keeps unused block members), `textureSize`, `texelFetch`, bit operations, integer outputs and integer targets. A pass with any of these never gets an ES 1.00 attempt (4.7).
 3. **SPIRV-Cross emits GLSL ES** (`CompilerGLSL`), with the settings RetroArch's GL core driver uses on GLES 3 (`RA: gfx/drivers_shader/shader_gl3.cpp`:142-246, 317-334):
@@ -416,7 +416,7 @@ The bind table records the vec2 form, so the runner sets two components.
 | More than 64 passes | `parse_fail`, as RetroArch's `GFX_MAX_SHADERS` 64 (`RA: gfx/video_shader_parse.h`:30); today's Vulkan chain also allows 64 (`RE:filters/GammaVulkanShaderChain.cpp:121-250`) |
 | More than 64 LUTs | `parse_fail`, as `GFX_MAX_TEXTURES` 64 (`video_shader_parse.h`:34) |
 | `OriginalHistory` deeper than 32 | `parse_fail`. RetroArch allows 128 (`GFX_MAX_FRAME_HISTORY`, `video_shader_parse.h`:42); 32 keeps the ring inside the memory budget, and no preset in the corpus is known to go deeper *(unverified; the corpus compile, 12.2, lists any that do)* |
-| More than 2048 inputs (`bind` lines) over all passes, a shader file or a manifest over 1 MB, or a bundle over 64 MB | `compile_fail`, naming which. They are the runner's own limits (`ShadeBundle.h`'s `SB_MAX_BINDS`, `SB_MAX_SOURCE_BYTES` and `SB_MAX_BUNDLE_BYTES`), so shaderc never publishes a bundle the runner then refuses. shaderc names every declared member of both stages, used or not, so presets of dozens of passes with hundreds of parameters can go over *(unverified; the corpus compile, 12.2, lists any that do)* |
+| More than 2048 inputs (`bind` lines) over all passes, a shader file or a manifest over 1 MB, or a bundle over 64 MB | `compile_fail`, naming which. They are the runner's own limits (`ShadeBundle.h`'s `SB_MAX_BINDS`, `SB_MAX_SOURCE_BYTES` and `SB_MAX_BUNDLE_BYTES`), so shaderc never publishes a bundle the runner then refuses. shaderc names only the members a stage reads, so a preset whose passes each declare all of its parameters does not go over for that *(unverified; the corpus compile, 12.2, lists any that still do)* |
 | A LUT wider or higher than the GPU's largest texture | the runner refuses the preset as `unsupported`, naming the LUT and both sizes; it would read black with no word of why |
 | A chain bigger than the device's memory budget | the runner refuses it with `passes:<n>` (7.6) |
 
@@ -561,7 +561,7 @@ Within a format the parser stays strict: an unknown item is refused (`SHADE:src/
 
 ### 5.3 The bind table
 
-Format 1 binds by plain uniform names that the runner knows (`SHADE:src/gl/runner.c`:282-382). Format 2 lists every active uniform and sampler of every pass, with the name the driver will report and what to put in it. For example:
+Format 1 binds by plain uniform names that the runner knows (`SHADE:src/gl/runner.c`:282-382). Format 2 lists every uniform a pass reads and every sampler it declares, with the name the driver will report and what to put in it. For example:
 
 ```
 bind 0 TUV.MVP mvp
@@ -578,7 +578,7 @@ A member that both stages read has one line per stage (4.5.1 step 4).
 
 - **Why.** Only shaderc has the reflection, so semantics are resolved once, in shared code. The runners then need no slang knowledge and cannot disagree about a name. This is the "thin runner" OA-74 asks for.
 - **A name the driver does not report** (optimised out) is skipped silently.
-- **A name the driver reports that is not in the table** is a driver or shaderc mismatch. It gets `compile_fail`, reason `unbound uniform <name>`. The exception is a `.glsl` pass's unknown uniform, which shaderc lists as `unset` (4.6): the runner leaves it at the driver's default, as RetroArch does.
+- **A name the driver reports that is not in the table** is a driver or shaderc mismatch. It gets `compile_fail`, reason `unbound uniform <name>`. There are two exceptions, and the runner leaves both at the driver's default. One is a `.glsl` pass's unknown uniform, which shaderc lists as `unset` (4.6), as RetroArch does. The other is a block member (`TUV.`, `TUF.`, `TPV.`, `TPF.`): shaderc names only the members the pass reads, and a driver may report every member of a block once one is read.
 
 ### 5.4 The vertex contract (`geometry quad01`)
 

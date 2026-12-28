@@ -85,6 +85,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
+#include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
@@ -4432,6 +4433,27 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/) 
     return true;
 }
 
+bool NanoMenu::copyGlassBlur(GLuint* tex, int* w, int* h) {
+    if (mGlassBlurTex == 0 || mGlassBlurTex != mGlassGaussTex[1] || mGlassGaussFbo[1] == 0) return false;
+    glActiveTexture(GL_TEXTURE0);
+    if (*tex == 0) { glGenTextures(1, tex); *w = *h = 0; }
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    if (*w != mGlassBlurW || *h != mGlassBlurH) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mGlassBlurW, mGlassBlurH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        *w = mGlassBlurW; *h = mGlassBlurH;
+    }
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, mGlassGaussFbo[1]);   // blurGlassChain's last target
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, mGlassBlurW, mGlassBlurH);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    return true;
+}
+
 // Blur the PS3 XMB live wave/gradient scene (ps3bg::workTex) WITHOUT a full
 // framebuffer capture. workTex is already rendered into its own FBO each frame
 // (the gradient + additive wave), so reading it costs no mid-frame tile flush -
@@ -4848,6 +4870,7 @@ void NanoMenu::initFonts() {
         openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mNdsFontIdx, &mNdsNumIdx,
                       &mEsdeDefaultFace);
     }
+    mFtOwnFaces = mFtNumFaces;
     // Base atlas render size. Higher = sharper LARGE text (the setup-wizard
     // welcome greeting is drawn at ~57-85px and was upscaling/blurring from a
     // 48px atlas). Displayed text size is FONT_CHAR_H*scale (independent of
@@ -4992,6 +5015,19 @@ int NanoMenu::esdeFontFace(const std::string& path) {
     }
     mEsdeFontFaces[path] = idx;
     return idx;
+}
+
+// Frees the theme's faces, and with them every cached glyph and width: those are kept by face number, and the
+// next theme's faces get the same numbers. Render thread, between two themes (ensureEsdeTheme).
+void NanoMenu::esdeFreeFonts() {
+    mEsdeFontFaces.clear();   // the paths that failed too
+    if (mFtNumFaces <= mFtOwnFaces) return;
+    while (mFtNumFaces > mFtOwnFaces) {
+        mFtNumFaces--;
+        FT_Done_Face(mFtFaces[mFtNumFaces]);
+        mFtFaces[mFtNumFaces] = nullptr;
+    }
+    resetGlyphAtlas();
 }
 
 const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm) {
@@ -6075,14 +6111,8 @@ int NanoMenu::touchVizParkedFd() {
         const bool isTouch = hasBits && bit(absBits, ABS_MT_POSITION_X) && bit(keyBits, BTN_TOUCH) && direct &&
                              strcmp(name, "virtual_gamepad") != 0;
         if (!isTouch) { close(fd); continue; }
-        struct input_absinfo ax {}, ay {};
-        if (mTouchMaxX <= mTouchMinX && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
-            mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum;
-        }
-        if (mTouchMaxY <= mTouchMinY && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
-            mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum;
-        }
         mTouchVizFd = fd;
+        mTouchVizRange = touchRangeOf(fd);
         ALOGI("touch viz: parked reader on %s (%s), no grab", path, name);
         break;
     }
@@ -6102,7 +6132,7 @@ int NanoMenu::touchVizParkedFd() {
     touchVizSetupBatch(mTouchVizFd, mTouchVizParkedBatch);
     input_event drop[64];
     while (read(mTouchVizFd, drop, sizeof(drop)) > 0) {}
-    if (touchVizReadDevice(mTouchVizFd, mTouchVizParkedBatch)) mTouchVizPending = true;
+    if (touchVizReadDevice(mTouchVizFd, mTouchVizRange, mTouchVizParkedBatch)) mTouchVizPending = true;
     return mTouchVizFd;
 }
 
@@ -6148,7 +6178,7 @@ void NanoMenu::touchVizParkedTick() {
     if (fd >= 0) {
         input_event evs[64];
         ssize_t n;
-        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); };
+        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(mTouchVizRange, rx, ry, x, y); };
         while ((n = read(fd, evs, sizeof(evs))) > 0) {
             const int64_t nowMs = (int64_t)uptimeMillis();
             for (ssize_t i = 0; i < n / (ssize_t)sizeof(input_event); i++) {
@@ -6163,7 +6193,7 @@ void NanoMenu::touchVizParkedTick() {
         if (err == ENODEV) {   // the touchscreen went: searched for again
             ALOGI("touch viz: parked reader's device went");
             touchVizParkedClose();
-        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizParkedBatch)) {
+        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizRange, mTouchVizParkedBatch)) {
             // A drop (SYN_DROPPED): the queue is read to its end, so the device's state is now's.
             mTouchVizPending = true;
         }
@@ -6970,8 +7000,9 @@ void NanoMenu::render() {
 
     // Once-per-frame state update for background effects (particle motion,
     // XMB ribbon time advance). Must run before either pass below so both
-    // AHBs render the same effect state.
-    updateEffect();
+    // AHBs render the same effect state. A frame that took longer moves the particles
+    // on by as many 1/60 s steps, so they keep their speed at the idle 30 fps.
+    for (int n = effectsteps::stepsFor(mFrameDt); n > 0; --n) updateEffect();
     // Same per-frame gate for the PS3 wave background: the first ps3bg::render
     // call this frame advances the wave/glitter/theme time and rebuilds the
     // work texture; the wallpaper passes for any additional displays then
@@ -7441,6 +7472,7 @@ void NanoMenu::render() {
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
         musicWriterTick();       // the music library and playlists: what became of a save (same reason)
         videoPosterTick(true);   // the video rows' posters
+        mEsdeUnderMoves = true;  // until the ES-DE home below says otherwise
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7604,6 +7636,7 @@ void NanoMenu::render() {
                 nsTick();
                 mEsdeWantsFastFrame = false;
                 renderEsde();
+                mEsdeUnderMoves = mEsdeWantsFastFrame;
                 renderEsdeMenu();
             } else {
                 // The native Quick Menu (power-hold -> openQuickPowerMenu) and any drilled-in XMB
@@ -7637,6 +7670,7 @@ void NanoMenu::render() {
                     // renderEsde() plus any active system<->gamelist transition; on a cold boot,
                     // once the boot screen has shown (the first draw loads the theme, a stall).
                     if (!bootScreenDefersHome()) renderEsdeHome();
+                    mEsdeUnderMoves = mEsdeWantsFastFrame || mEsdeXsActive;
                     if (esdeDiscList) renderEsdeDiscList();
                 }
             }
@@ -7659,6 +7693,7 @@ void NanoMenu::render() {
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme
         renderEsdeInfo();         // ES-DE game information panel (Game Options > Information)
         renderEsdeViewer();       // ES-DE media viewer (X in a game list), full screen
+        esdeBackdropFrameEnd();
         renderPdf();              // a game's manual, opened from the media viewer
         // Dual-screen: the home OSK (search / Wi-Fi password / System Name) draws on the BOTTOM touch
         // panel via the secondary pass (oskOnSecondary hoisted above the setup-wizard branch); a
