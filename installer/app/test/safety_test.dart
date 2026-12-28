@@ -12,6 +12,8 @@ import 'package:thimsy_installer/engine/fake_engine.dart';
 import 'package:thimsy_installer/main.dart';
 import 'package:thimsy_installer/screens/home_shell.dart';
 import 'package:thimsy_installer/state/app_state.dart';
+import 'package:thimsy_installer/widgets/common.dart'
+    show pickDirectory, pickPackFiles;
 
 Finder key(String k) => find.byKey(ValueKey(k));
 
@@ -490,6 +492,60 @@ void main() {
       expect(engine.lastImports, ['/dl/new.tar']);
       expect(engine.calls, contains(startsWith('build')));
     });
+
+    for (final (what, button) in [
+      ('folder', 'change-folder'),
+      ('package', 'source-files'),
+    ]) {
+      testWidgets('a $what picked once the build runs changes nothing', (
+        tester,
+      ) async {
+        final savedDir = pickDirectory;
+        final savedFiles = pickPackFiles;
+        addTearDown(() {
+          pickDirectory = savedDir;
+          pickPackFiles = savedFiles;
+        });
+        final folder = Completer<String?>();
+        final files = Completer<List<String>>();
+        pickDirectory = () => folder.future;
+        pickPackFiles = (_) => files.future;
+        final engine = ControlledEngine()..holdBuild = true;
+        final s = await startApp(tester, engine);
+        await tap(tester, key('device-$cube'));
+        await next(tester);
+        await next(tester);
+        await tap(tester, key('journey-first_time'));
+        await next(tester);
+        await tester.enterText(key('workspace-field'), '/ws');
+        await tester.pumpAndSettle();
+
+        // The picker is opened during the space check and still open when
+        // the build starts.
+        final gate = engine.spaceGate = Completer<void>();
+        await tap(tester, key('start-build'));
+        expect(key('space-checking'), findsOneWidget);
+        await tap(tester, key(button));
+        gate.complete();
+        await pumpFor(tester);
+        expect(engine.builds, hasLength(1));
+        folder.complete('/other');
+        files.complete(['/dl/other.tar']);
+        await pumpFor(tester);
+        expect(s.workspace, '/ws');
+        expect(
+          tester.widget<TextField>(key('workspace-field')).controller!.text,
+          '/ws',
+        );
+        expect(s.imageSource, ImageSource.download);
+        expect(s.importFiles, isEmpty);
+
+        await engine.builds.single.finish(buildOk(cube));
+        await tester.pumpAndSettle();
+        expect(key('build-complete'), findsOneWidget);
+        expect(s.canProceed(WizardStep.build), isTrue);
+      });
+    }
 
     test('another package chosen after a build needs a new build', () async {
       final engine = ControlledEngine();
@@ -1745,6 +1801,60 @@ void main() {
       expect(s.prepareRun.running, isTrue);
       await s.shutdown();
       expect(engine.prepares.last.cancelled, isTrue);
+    });
+
+    test('a choice changed while it is stopped starts no build', () async {
+      for (final change in <void Function(AppState)>[
+        (s) => s.setWorkspace('/other'),
+        (s) => s.setImportFiles(['/dl/new.tar']),
+        (s) => s.setDeleteDownloads(true),
+      ]) {
+        final engine = ControlledEngine()..holdPrepare = true;
+        final s = await built(engine);
+        final first = engine.prepares.single;
+        final gone = first.cancelGate = Completer<void>();
+        final starting = s.startBuild();
+        await until(() => first.cancelled);
+        change(s);
+        gone.complete();
+        await starting;
+        await settle();
+        List<String> builds() =>
+            engine.calls.where((c) => c.startsWith('build')).toList();
+        expect(builds(), hasLength(1));
+        // Nothing is left waiting for the stopped preparation.
+        expect(s.busy, isFalse);
+        expect(s.imagePreparing, isFalse);
+
+        // Pressed again, it builds what is shown now.
+        await s.startBuild();
+        expect(builds(), hasLength(2));
+        await until(() => engine.prepares.length == 2);
+        expect(s.buildCurrent, isTrue);
+        await s.shutdown();
+      }
+    });
+
+    test('Start build pressed again meanwhile waits for it too', () async {
+      final engine = ControlledEngine()..holdPrepare = true;
+      final s = await built(engine);
+      final first = engine.prepares.single;
+      final gone = first.cancelGate = Completer<void>();
+      final starting = s.startBuild();
+      await until(() => first.cancelled);
+      s.setImportFiles(['/dl/new.tar']);
+      final again = s.startBuild();
+      await settle();
+      List<String> builds() =>
+          engine.calls.where((c) => c.startsWith('build')).toList();
+      expect(builds(), hasLength(1));
+      gone.complete();
+      await starting;
+      await again;
+      expect(builds(), hasLength(2));
+      expect(engine.lastImports, ['/dl/new.tar']);
+      await until(() => engine.prepares.length == 2);
+      await s.shutdown();
     });
 
     test('closing the app stops it', () async {
