@@ -363,11 +363,14 @@ fn samples_build_flash_and_errors() {
     assert_eq!(code, 1);
     sample("error-wrong-device.jsonl", &normalise(l, &paths));
 
-    // The device never shows up in download mode.
+    // The device never shows up in download mode, on a computer without a
+    // USB rule for it.
+    crate::drivers::test::RULE.with(|r| r.set(Some(false)));
     fake_tools(&[("FAKE_SPD_NO_DEVICE", "1")]);
     let (code, l) = run(&g, flash("full", false));
     assert_eq!(code, 1);
     sample("error-device-not-found.jsonl", &normalise(l, &paths));
+    crate::drivers::test::RULE.with(|r| r.set(None));
 
     // An update on a device that doesn't run the matching base.
     fake_tools(&[("FAKE_SPD_UPDATE_MISMATCH", "boot_a")]);

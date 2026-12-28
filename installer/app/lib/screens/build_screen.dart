@@ -294,6 +294,7 @@ class _BuildScreenState extends State<BuildScreen> {
             icon: Icons.check_circle,
             title: l.buildComplete,
             body: s.image,
+            bodyIsPath: true,
             color: Colors.green,
           ),
       ],

@@ -983,8 +983,20 @@ fn wait_for_restart(d: &Device, timeout: Duration, poll: Duration) -> Result<()>
     Ok(())
 }
 
-/// spd_dump exited without the device ever answering.
-fn not_connected(d: &Device, host: Host, seen: &SpdConnect, e: anyhow::Error) -> anyhow::Error {
+/// spd_dump exited without the device ever answering. `no_usb_rule`: the
+/// driver step found no USB rule for it on Linux. `spd_dump` can't tell a
+/// device it may not open from one that isn't there, and the device leaves
+/// download mode by itself within seconds, so it's usually gone by now.
+/// Then the rule may be what's missing, or the player never got into
+/// download mode (and a rule the engine can't read counts as missing too):
+/// the hint names both.
+fn not_connected(
+    d: &Device,
+    host: Host,
+    seen: &SpdConnect,
+    no_usb_rule: bool,
+    e: anyhow::Error,
+) -> anyhow::Error {
     let detail = format!("{e:#}");
     if host == Host::Windows {
         if let Some(e) = windows_problem(seen) {
@@ -1006,6 +1018,15 @@ fn not_connected(d: &Device, host: Host, seen: &SpdConnect, e: anyhow::Error) ->
             format!("the device is connected in download mode, but this computer didn't let the installer open it ({detail}); nothing was written"),
         )
         .hint("Linux doesn't give the installer access to the device's USB connection yet. Set up USB access (it asks for your password once), then try again.")
+        .into();
+    }
+    if host == Host::Linux && no_usb_rule {
+        return EngineError::new(
+            Code::DeviceNotFound,
+            format!("the device never answered in download mode ({detail}), and no USB rule that gives this user access to it was found; nothing was written"),
+        )
+        .hint("Linux doesn't give the installer access to the device's USB connection yet. Set up USB access (it asks for your password once), then try again.")
+        .and_hint("Repeat the download-mode steps and keep holding the button until installing starts, then try again.")
         .into();
     }
     let err = EngineError::new(
@@ -1926,7 +1947,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
     let entries = check_image(&rec, &load_prepared(&flash_dir, &rec.sha256), rep)?;
 
     rep.stage("driver", "Checking the USB driver");
-    crate::drivers::ensure_for_flash(d, opts.host, rep)?;
+    let no_usb_rule = crate::drivers::ensure_for_flash(d, opts.host, rep)?;
 
     rep.stage("prepare", "Preparing the partitions");
     rescue_old_backups(&opts.job)?;
@@ -1975,6 +1996,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
             ready: &ready,
             run_dir: &run_dir,
             step: step.as_ref(),
+            no_usb_rule,
         };
         let (ran, slower) = run.attempt(&inv, &flash_dir, rep);
         let problems = close_backup_run(&plan, &run_dir, d, opts.mode);
@@ -2074,6 +2096,8 @@ struct SpdRun<'a> {
     run_dir: &'a Path,
     /// The device's download-mode step, shown while waiting.
     step: Option<&'a crate::catalog::Step>,
+    /// What the driver step found: Linux has no USB rule for the device.
+    no_usb_rule: bool,
 }
 
 /// Where a run is once its checks before the first write passed.
@@ -2390,7 +2414,7 @@ impl SpdRun<'_> {
             }
             if code == Code::ToolFailed && !connected {
                 // The device never answered: nothing happened on it.
-                return not_connected(d, opts.host, &wait.borrow().seen, e);
+                return not_connected(d, opts.host, &wait.borrow().seen, self.no_usb_rule, e);
             }
             if code != Code::ToolFailed || !checked.get() {
                 // Refused or stopped before the first write was confirmed.
@@ -3089,7 +3113,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // ...and is what's said if spd_dump gives up on it.
-        let e = not_connected(d, Host::Windows, &seen, failed());
+        let e = not_connected(d, Host::Windows, &seen, false, failed());
         assert!(
             e.to_string().contains("another driver (usbser Ports COM5)"),
             "{e}"
@@ -3119,7 +3143,7 @@ mod tests {
             windows_wait_action(&installing, found.as_deref()),
             WaitAction::Wait
         ));
-        let e = not_connected(d, Host::Windows, &installing, failed());
+        let e = not_connected(d, Host::Windows, &installing, false, failed());
         assert!(
             e.to_string()
                 .contains("Windows hasn't given it a driver (no driver USB)"),
@@ -3146,7 +3170,7 @@ mod tests {
             windows_wait_action(&later, None),
             WaitAction::Wait
         ));
-        let e = not_connected(d, Host::Windows, &seen, failed());
+        let e = not_connected(d, Host::Windows, &seen, false, failed());
         assert!(
             e.to_string().contains("another program is using it (COM9)"),
             "{e}"
@@ -3155,7 +3179,7 @@ mod tests {
         // The same when another program holds the device through WinUSB.
         let mut seen = SpdConnect::default();
         seen.line("download mode is connected, but libusb can't open it : LIBUSB_ERROR_ACCESS");
-        let e = not_connected(d, Host::Windows, &seen, failed());
+        let e = not_connected(d, Host::Windows, &seen, false, failed());
         assert!(e.to_string().contains("another program is using it"), "{e}");
         assert!(hint(&e).contains("ResearchDownload"), "{}", hint(&e));
 
@@ -3164,17 +3188,73 @@ mod tests {
             "download mode is connected, but libusb can't open it : LIBUSB_ERROR_NOT_SUPPORTED",
         );
         assert!(seen.other_driver.is_none());
-        let e = not_connected(d, Host::Windows, &seen, failed());
+        let e = not_connected(d, Host::Windows, &seen, false, failed());
         assert!(e.to_string().contains("a driver the installer can't use (download mode is connected, but libusb can't open it : LIBUSB_ERROR_NOT_SUPPORTED)"), "{e}");
         assert!(hint(&e).contains("SPRD U2S Diag"), "{}", hint(&e));
 
         // Never seen at all: repeat the steps.
-        let e = not_connected(d, Host::Windows, &SpdConnect::default(), failed());
+        let e = not_connected(d, Host::Windows, &SpdConnect::default(), false, failed());
         assert!(e.to_string().contains("never answered"), "{e}");
         assert!(!hint(&e).contains("Device Manager"), "{}", hint(&e));
         // Other hosts never get the Windows driver advice.
-        let e = not_connected(d, Host::Macos, &seen, failed());
+        let e = not_connected(d, Host::Macos, &seen, false, failed());
         assert!(e.to_string().contains("never answered"), "{e}");
+    }
+
+    #[test]
+    fn linux_also_names_a_missing_usb_rule_when_the_device_never_answered() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let connected = |ids: Vec<(u16, u16, Option<String>)>| {
+            crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(ids));
+        };
+        let said = |host: Host, no_usb_rule: bool| {
+            let failed = anyhow::anyhow!("spd_dump failed: libusb_open_device failed");
+            let e = not_connected(d, host, &SpdConnect::default(), no_usb_rule, failed);
+            assert_eq!(crate::error::code_of(&e).0, Code::DeviceNotFound);
+            (e.to_string(), crate::error::shown_hint(&e).unwrap())
+        };
+        let access = "Linux doesn't give the installer access";
+        let again = "Repeat the download-mode steps and keep holding the button";
+
+        // Gone again, and no rule: both hints, each on its own line. The
+        // error says what was found, not that it was the cause.
+        connected(vec![]);
+        let (message, hint) = said(Host::Linux, true);
+        assert!(message.contains("never answered"), "{message}");
+        assert!(message.contains("no USB rule"), "{message}");
+        let lines: Vec<&str> = hint.lines().collect();
+        assert_eq!(lines.len(), 2, "{hint}");
+        assert!(lines[0].starts_with(access), "{hint}");
+        assert!(lines[1].starts_with(again), "{hint}");
+        // Both are the texts every language has already.
+        crate::i18n::set_language("de", &cat.files).unwrap();
+        let (_, german) = said(Host::Linux, true);
+        crate::i18n::set_language("en", &cat.files).unwrap();
+        assert_eq!(german.lines().count(), 2, "{german}");
+        for (de, en) in german.lines().zip(&lines) {
+            assert_ne!(de, *en);
+        }
+
+        // With the rule there, only the steps.
+        let (message, hint) = said(Host::Linux, false);
+        assert!(!message.contains("USB rule"), "{message}");
+        assert!(hint.starts_with(again) && !hint.contains('\n'), "{hint}");
+
+        // Still listed: it couldn't be opened, rule or not.
+        connected(vec![(0x1782, 0x4d00, None)]);
+        for no_usb_rule in [false, true] {
+            let (message, hint) = said(Host::Linux, no_usb_rule);
+            assert!(message.contains("didn't let the installer open it"));
+            assert!(hint.starts_with(access) && !hint.contains('\n'), "{hint}");
+        }
+
+        // Other computers have no such rule.
+        connected(vec![]);
+        for host in [Host::Windows, Host::Macos] {
+            assert_eq!(said(host, true), said(host, false));
+        }
+        crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
     }
 
     #[test]
@@ -3235,7 +3315,13 @@ mod tests {
             seen.line(&format!(
                 "download mode uses another driver ({found}), not WinUSB"
             ));
-            let e = not_connected(d, Host::Windows, &seen, anyhow::anyhow!("spd_dump failed"));
+            let e = not_connected(
+                d,
+                Host::Windows,
+                &seen,
+                false,
+                anyhow::anyhow!("spd_dump failed"),
+            );
             assert!(
                 e.to_string()
                     .contains(&format!("its driver has a problem ({found})")),
