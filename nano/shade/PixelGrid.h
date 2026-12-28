@@ -408,12 +408,14 @@ typedef struct {
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
      * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
-     * A grid found has the next frames try too (fine_again, until PG_FINE_TRIES_BEFORE_SPACING of them
-     * found none), but never moves the spaced tries back: a frame that happens to show the grid
-     * through what covers it must not cost the lock a later one that shows it well.
+     * Two such schedules run side by side, and a frame is tried when either is due: a grid found on a
+     * try of [0] starts it over, and is one more try on [1], so that a frame that happens to show the
+     * grid through what covers it doesn't move the spaced tries past a later one that shows it well.
+     * A fine lock starts [0] over, so that the next frames try once it's lost, and what [0] counted goes
+     * on as [1]. Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try too (fine_again).
      * fine_recent: the last estimate had candidates (or there was none yet). */
-    int fine_tries;
-    int fine_wait;
+    int fine_tries[2];
+    int fine_wait[2];
     int fine_again;
     int fine_recent;
 } pg_axis_tracker;

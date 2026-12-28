@@ -2442,8 +2442,8 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->refine_grid = grid_default();
     a->phase_count = 0;
     a->bob_until = 0;
-    a->fine_tries = 0;
-    a->fine_wait = 0;
+    a->fine_tries[0] = a->fine_tries[1] = 0;
+    a->fine_wait[0] = a->fine_wait[1] = 0;
     a->fine_again = 0;
     a->fine_recent = 1;
     a->shrink_since = -1;
@@ -2463,6 +2463,10 @@ void pg_axis_tracker_reset(pg_axis_tracker* a) {
     pg_axis_tracker_init(a, a->vertical, &t);
 }
 
+/* linesGrid(): grids only the raw lines confirm, and that are checked on them: under exact_below, and
+ * sharp ones. */
+static int lines_grid(const pg_grid* g, const pg_tuning* t) { return g->s < t->exact_below || g->type == PG_SHARP; }
+
 static void lock_to(pg_axis_tracker* a, pg_grid g) {
     a->lock.locked = 1;
     a->lock.grid = g;
@@ -2480,6 +2484,12 @@ static void lock_to(pg_axis_tracker* a, pg_grid g) {
     a->verify_frames = 0;
     a->lock_rho = -1.0;
     a->pair_checks = 0;
+    if (lines_grid(&g, &a->t)) {
+        a->fine_tries[1] = a->fine_tries[0];
+        a->fine_wait[1] = a->fine_wait[0];
+        a->fine_tries[0] = 0;
+        a->fine_wait[0] = 0;
+    }
 }
 
 /* lockToCandidate(). */
@@ -2518,10 +2528,6 @@ static void push_phase(pg_axis_tracker* a, pg_grid g) {
     a->phases[a->phase_count++] = g;
 }
 
-/* linesGrid(): grids only the raw lines confirm, and that are checked on them: under exact_below, and
- * sharp ones. */
-static int lines_grid(const pg_grid* g, const pg_tuning* t) { return g->s < t->exact_below || g->type == PG_SHARP; }
-
 /* noteLockRho(): a new lock's coherence on the frame it was made on (or its repeat). Not the next
  * distinct frame's: over a paused game that may be the first one without the menu. */
 static void note_lock_rho(pg_axis_tracker* a, const pg_profile* p, pg_workspace* ws) {
@@ -2558,37 +2564,42 @@ static int exact_against(const pg_profile* p, pg_span span, const pg_grid* g, co
 /* fineLock(). */
 static int fine_lock(const pg_axis_tracker* a) { return a->lock.locked && lines_grid(&a->lock.grid, &a->t); }
 
-/* fineDue(): whether a frame given to fine grids is due. */
+/* fineDue(): what has a frame given to fine grids due: bit k for fine_wait[k], 4 for fine_again; 0 for
+ * nothing. */
 static int fine_due(const pg_axis_tracker* a) {
-    return a->fine_wait == 0 || a->fine_again > 0;
+    return (a->fine_wait[0] == 0 ? 1 : 0) | (a->fine_wait[1] == 0 ? 2 : 0) | (a->fine_again > 0 ? 4 : 0);
 }
 
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a) {
-    return fine_lock(a) || (a->fine_recent && fine_due(a));
+    return fine_lock(a) || (a->fine_recent && fine_due(a) != 0);
 }
 
-/* fineTried(). */
-static void fine_tried(pg_axis_tracker* a, int found) {
-    if (found) {
+/* fineTried(): counts a try on the schedules whose turn the frame was (turns: fine_due). */
+static void fine_tried(pg_axis_tracker* a, int found, int turns) {
+    int k;
+    if (found)
         a->fine_again = PG_FINE_TRIES_BEFORE_SPACING;
-        a->fine_tries = pg_mini(a->fine_tries + (a->fine_wait == 0), PG_FINE_TRIES_BEFORE_SPACING);
-        if (a->fine_wait > 0)
-            a->fine_wait = pg_mini(a->fine_wait, PG_FINE_EVERY) - 1;
-        else if (a->fine_tries == PG_FINE_TRIES_BEFORE_SPACING)
-            a->fine_wait = PG_FINE_EVERY - 1;
-        return;
-    }
-    if (a->fine_again > 0) {
+    else if (a->fine_again > 0)
         a->fine_again--;
-        if (a->fine_wait > 0) {
-            a->fine_wait--;
-            return;
+    for (k = 0; k < 2; k++) {
+        if (!(turns & (1 << k))) continue;
+        if (k == 0 && found) {
+            a->fine_tries[k] = 0;
+            a->fine_wait[k] = 0;
+        } else {
+            a->fine_tries[k]++;
+            a->fine_wait[k] = a->fine_tries[k] < PG_FINE_TRIES_BEFORE_SPACING   ? 0
+                              : a->fine_tries[k] < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
+                                                                                : PG_FINE_BACKOFF_EVERY - 1;
         }
     }
-    a->fine_tries++;
-    a->fine_wait = a->fine_tries < PG_FINE_TRIES_BEFORE_SPACING   ? 0
-                   : a->fine_tries < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
-                                                                  : PG_FINE_BACKOFF_EVERY - 1;
+}
+
+/* fineWaited(): a frame brings the next try of the schedules whose turn it wasn't closer. */
+static void fine_waited(pg_axis_tracker* a, int turns) {
+    int k;
+    for (k = 0; k < 2; k++)
+        if (!(turns & (1 << k)) && a->fine_wait[k] > 0) a->fine_wait[k]--;
 }
 
 /* How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
@@ -2597,7 +2608,7 @@ static void fine_tried(pg_axis_tracker* a, int found) {
 static const double kClearerRho = 0.25;
 
 /* evaluateLock(). */
-static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, int fine_turn, int* against,
+static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, int fine_turns, int* against,
                          pg_workspace* ws) {
     const pg_grid g = a->lock.grid;
     pg_coherence c;
@@ -2696,9 +2707,9 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
             const pg_grid trial = make_grid(s, cf.origin, 0, g.type);
             int ok;
             a->fine_recent = 1;
-            if (!fine_turn) continue;
+            if (!fine_turns) continue;
             ok = pg_exact_fit(p, span, &trial, &a->t, 1, ws).ok;
-            fine_tried(a, ok);
+            fine_tried(a, ok, fine_turns);
             if (!ok) continue;
         }
         coarse_event = g.origin + (g.type == PG_BILINEAR ? 0.5 * g.s : 0.0);
@@ -2777,7 +2788,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
     const pg_span raw = pg_find_span(p, t);
     const pg_span measured = without_overlay(a, p, raw);
     int duplicate;
-    int phases, lock_good = 1, against = 0, moved = 0, need, fine_turn;
+    int phases, lock_good = 1, against = 0, moved = 0, need, fine_turns;
     pg_axis_frame est;
 
     a->overlay = !span_equal(measured, raw);
@@ -2841,8 +2852,9 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
     a->duplicate_used = 0;
 
     phases = a->phase_count;
-    /* This frame may try grids under exact_below: it has the raw lines and it is their turn. */
-    fine_turn = fine_due(a) && line_count_of(p) > 0;
+    /* This frame may try grids under exact_below: it has the raw lines and it is their turn (whose:
+     * fine_due). */
+    fine_turns = line_count_of(p) > 0 ? fine_due(a) : 0;
     if (a->lock.locked) {
         /* The picture moved or resized: content outside the lock, or at least a native pixel of the
          * lock empty at both ends (dark content at one edge keeps the lock). A moved picture is
@@ -2872,7 +2884,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
             a->shrink_since = now;
         snap_back = one_end && ((content_centred && !lock_centred) || now - a->shrink_since >= t->snap_back_ns);
         moved = outside || shrunk || snap_back;
-        lock_good = evaluate_lock(a, p, moved ? measured : a->uni, fine_turn, &against, ws);
+        lock_good = evaluate_lock(a, p, moved ? measured : a->uni, fine_turns, &against, ws);
         a->span_changes = moved ? a->span_changes + 1 : 0;
         a->moved_fits = 0;
         if (moved && lock_good) {
@@ -2883,9 +2895,10 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
 
     axis_frame_init(&est);
     if (!a->lock.locked || !lock_good || moved) {
+        int found;
         /* A moved picture is estimated on its own span, not the union of the old one, so the
          * candidate counter can confirm its grid while the old lock still holds. */
-        pg_estimate(p, moved ? measured : a->uni, t, fine_turn, ws, &est);
+        pg_estimate(p, moved ? measured : a->uni, t, fine_turns != 0, ws, &est);
         if (est.evidence == PG_EVIDENCE_GRID && !moved && !est.mirrored && span_equal(est.span, a->uni) &&
             a->uni.start < measured.start && measured.end < a->uni.end && !lines_grid(&est.grid, t)) {
             /* A coarse grid found on a union wider on both sides (a taller picture before this one):
@@ -2901,19 +2914,17 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         if (est.evidence == PG_EVIDENCE_GRID) {
             if (a->phase_count == phases) push_phase(a, est.grid);
         }
-        /* A fine grid found has the next frames try too; a frame with candidates but none found counts
-         * a try when it was the fine grids' turn, else brings the next try a frame closer. */
-        if (est.evidence == PG_EVIDENCE_GRID && lines_grid(&est.grid, t)) {
-            fine_tried(a, 1);
-            a->fine_recent = 1;
-        } else if (est.fine_candidates) {
-            a->fine_recent = 1;
-            if (fine_turn)
-                fine_tried(a, 0);
-            else if (a->fine_wait > 0)
-                a->fine_wait--;
-        } else {
-            a->fine_recent = 0;
+        /* A frame with candidates counts a try, found or not, when it was the fine grids' turn, else
+         * brings the next try a frame closer. A grid just under exact_below that the coarse stage found
+         * (no candidates) took no try, and starts the tries over. */
+        found = est.evidence == PG_EVIDENCE_GRID && lines_grid(&est.grid, t);
+        a->fine_recent = found || est.fine_candidates;
+        if (est.fine_candidates) {
+            if (fine_turns) fine_tried(a, found, fine_turns);
+            fine_waited(a, fine_turns);
+        } else if (found) {
+            a->fine_tries[0] = a->fine_tries[1] = 0;
+            a->fine_wait[0] = a->fine_wait[1] = 0;
         }
         if (est.evidence == PG_EVIDENCE_GRID && !est.edge_far) {
             if (a->candidate_frames > 0 && pg_same_grid(&a->candidate, &est.grid, t)) {
@@ -3001,7 +3012,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
     if (a->verify > 0) {
         a->verify--;
         if (a->lock.locked && lock_good && !moved && pg_axis_lock_equal(&a->lock, &before))
-            verify_lock(a, p, fine_turn, ws);
+            verify_lock(a, p, fine_turns != 0, ws);
     }
     note_lock_rho(a, p, ws);
     return !pg_axis_lock_equal(&a->lock, &before);

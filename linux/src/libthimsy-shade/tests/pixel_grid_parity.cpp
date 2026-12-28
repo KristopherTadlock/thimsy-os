@@ -114,7 +114,8 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (a.mVerify != b.verify || a.mVerifyFrames != b.verify_frames) return "verify, verify_frames";
     if (!same(a.mVerifyGrid, b.verify_grid)) return "verify_grid";
     if (a.mLockRho != b.lock_rho || a.mPairChecks != b.pair_checks) return "lock_rho, pair_checks";
-    if (a.mFineTries != b.fine_tries || a.mFineWait != b.fine_wait) return "fine_tries, fine_wait";
+    for (int i = 0; i < 2; i++)
+        if (a.mFineTries[i] != b.fine_tries[i] || a.mFineWait[i] != b.fine_wait[i]) return "fine_tries, fine_wait";
     if (a.mFineAgain != b.fine_again) return "fine_again";
     if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
     return nullptr;
@@ -1175,6 +1176,30 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
             if (!icons.push(f, now, label + " frame " + std::to_string(i))) break;
         }
         expectPicture(icons, 512, 448, 0, 108, 720, 504, c.by);
+    }
+}
+
+// A menu over the picture for a few frames, then the picture again (Android's
+// FineGridLocksAgainAfterAMenu): both axes lock by the third frame after it, whatever the finds before
+// the menu did to the schedule of the tries.
+TEST(PixelGridParity, AFineGridAgainAfterAMenu) {
+    struct { int before, menu; } const cases[] = {{4, 9}, {4, 10}, {1, 10}};
+    for (const auto& c : cases) {
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = std::to_string(c.menu) + " frames of menu after " + std::to_string(c.before);
+        for (int i = 0; i < c.before + c.menu + 3; i++) {
+            const int seed = 40000 + 100 * c.menu + i;
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
+            if (i >= c.before && i < c.before + c.menu) drawMenu(f, seed + 7, 90, 150, 540, 420);
+            now += kFrameNs;
+            if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
+            if (i == c.before + c.menu - 1) EXPECT_FALSE(pair.lockedX || pair.lockedY) << label;
+        }
+        if (pair.diverged) continue;
+        expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, label + " x");
+        expectGrid(pair.c->y.lock, 448, 1.125, 108.0, label + " y");
     }
 }
 
