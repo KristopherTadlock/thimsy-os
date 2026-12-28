@@ -1640,6 +1640,11 @@ class ChargerWakes(SessionCase):
         os.write(fd, b"%d\n" % value)
         os.close(fd)
 
+    def power_event(self) -> None:
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, b"change@/devices/fake/ac\nACTION=change\nSUBSYSTEM=power_supply\n\n")
+        os.close(fd)
+
     def suspends(self) -> int:
         return self.log().count("sleep: suspend ")
 
@@ -1711,7 +1716,7 @@ class UnplugCheckedInTheDark(ChargerWakes):
 
     PERCENT = "60"
 
-    def test_power_lights_the_screen_during_the_look(self):
+    def test_01_power_lights_the_screen_during_the_look(self):
         # An unplug counts only once the power was in for 20 s, here since the session's start.
         sleep_until(time.monotonic() + 20.2)
         self.sleep()
@@ -1722,6 +1727,66 @@ class UnplugCheckedInTheDark(ChargerWakes):
         self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
         self.wait_lit()
         self.assertNotIn("the power is still out 10 s after the unplug", self.log())
+
+    def test_02_a_tap_as_the_cable_goes_back_in_lights_the_screen(self):
+        # The loop takes the press, and the plug-in ends the look before the release: the device is on its
+        # way to sleep with nothing but that release in the key's device.
+        self.r.write(self.AC + "/online", "1\n")
+        self.power_event()
+        self.uevent_barrier()
+        sleep_until(time.monotonic() + 20.2)
+        self.sleep()
+        before = self.suspends()
+        self.r.write(self.AC + "/online", "0\n")
+        self.count(4)
+        wait_for(lambda: self.log().count("doze: PlugWake: an unplug is being checked") == 2, what="the look")
+        self.sync()
+        self.assertEqual(self.level(), "0")
+        self.r.write(self.AC + "/online", "1\n")
+        self.keys("event0", "KEY_POWER 1\n")
+        self.power_event()
+        self.logs("doze: nothing holds the device up any more; sleeping")
+        self.keys("event0", "KEY_POWER 0\n")
+        self.count(5)   # before the suspend, which the press ends
+        self.logs("Power was pressed while the screen was kept dark; no suspend")
+        self.count(6)   # the charger's count rose as well: the press still decides
+        self.wait_lit()
+        self.sync()
+        self.assertEqual(self.level(), "100")
+        self.assertEqual(self.suspends(), before)
+
+
+class PowerAfterASecondDarkWake(ChargerWakes):
+    """A press in the last steps of a dark wake that followed another one: the loop reads it before the
+    device sleeps again, within the second in which a wake's own press is ignored."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                '[ "$1" = sleep-post ] && [ -e "$THIMSY_ROOT/hold" ] || exit 0\n'
+                ': > "$THIMSY_ROOT/held"\n'
+                'while [ -e "$THIMSY_ROOT/hold" ]; do sleep 0.05; done\n', 0o755)
+
+    def test_the_press_lights_the_screen(self):
+        self.sleep()
+        self.r.write(self.AC + "/online", "0\n")
+        self.count(4)   # the unplug at a full battery: dark
+        self.count(4)
+        wait_for(lambda: self.suspends() == 2, what="the second suspend")
+        self.r.write(self.AC + "/online", "1\n")
+        self.r.write("/hold", "")
+        self.count(5)   # back within 20 s: dark again
+        wait_for(lambda: os.path.exists(self.r.p("/held")), what="the wake's last steps")
+        self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
+        os.unlink(self.r.p("/hold"))
+        self.count(5)   # on the way into the third suspend, which the press ends
+        self.logs("Power was pressed while the screen was kept dark; no suspend")
+        self.count(5)
+        self.wait_lit()
+        self.sync()
+        self.assertEqual(self.level(), "100")
+        self.assertEqual(self.suspends(), 2)
 
 
 class TwoBacklights(SessionCase):

@@ -483,7 +483,8 @@ class Session : public Services {
     bool screenDark_ = false;
     bool sleepAgain_ = false;
     Ms sleepAt_ = 0;                    // when the sleep that turned the screen off began
-    std::vector<KeyEvent> heldKeys_;    // read by powerPressed, for the loop to handle
+    std::vector<KeyEvent> heldKeys_;    // read, and still to be handled by the loop (powerPressed)
+    bool powerSeen_ = false;            // powerPressed found a press since the last runSleep began
     bool quit_ = false;
     bool sleeping_ = false;
     // A sleep asked for while the scraper runs (W37-screen, SleepPlan.h's doze): the screen is off
@@ -717,9 +718,17 @@ void Session::keepScreenOff(const std::string& why) {
 // The press itself, from the key's own device: the kernel hands it over before it counts a charger's
 // interrupt that came with it (rk808's regmap-irq takes the RK817's PWRON_FALL before PLUG_IN and
 // PLUG_OUT), and a press that comes later is found by the next look. What is read here is handled by
-// the loop as usual. True when no device can tell.
+// the loop as usual. A press the loop took itself during a dark doze is still down in keys_. True when
+// no device can tell.
 bool Session::powerPressed() {
     if (!sleeping_ && !screenDark_) return true;   // not in a suspend's wake
+    // The dark doze's tap whose release is still to come. While the screen is lit the flag may be older
+    // than the sleep; every wake clears it.
+    if (screenDark_ && keys_.powerHeld()) {
+        powerSeen_ = true;              // noteResumed forgets the press, and the wake's own look comes after
+        keys_.noteResumed(monoNow());   // its release is no new sleep
+    }
+    if (powerSeen_) return true;
     bool known = false;
     for (int fd : evdev_.fds()) {
         if (!evdev_.hasPower(fd)) continue;
@@ -730,6 +739,7 @@ bool Session::powerPressed() {
     for (const KeyEvent& ev : heldKeys_) {
         if (ev.type != EV_KEY || ev.code != KEY_POWER || ev.value != 1 || ev.time < sleepAt_) continue;
         keys_.noteResumed(monoNow());   // it wakes the screen: its release is no new sleep
+        powerSeen_ = true;
         return true;
     }
     return false;
@@ -1834,6 +1844,12 @@ int Session::gamePgid() const {
 }
 
 void Session::onKeyEvents(const std::vector<KeyEvent>& events) {
+    if (sleepAgain_) {
+        // A wake kept dark has just ended and tick() sleeps again. Handled now, a press would be dropped as
+        // that wake's own (KeyMachine::noteResumed); kept, it is what powerPressed looks for.
+        heldKeys_.insert(heldKeys_.end(), events.begin(), events.end());
+        return;
+    }
     for (const KeyEvent& ev : events) {
         KeyContext ctx;
         ctx.nanoRunning = sup_.nanoRunning();
@@ -2404,6 +2420,8 @@ void Session::finishDozeIfFree() {
 
 void Session::runSleep(const SleepPlan& plan) {
     sleeping_ = true;
+    sleepAgain_ = false;   // this is that sleep, whoever asked for it
+    powerSeen_ = false;
     if (!screenDark_) sleepAt_ = monoNow();   // sleeping again after a dark wake is the same sleep
     bool suspends = false;
     kmsg("sleep");

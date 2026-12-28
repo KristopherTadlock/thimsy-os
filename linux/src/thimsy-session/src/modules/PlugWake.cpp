@@ -281,7 +281,7 @@ class PlugWakeModule : public Module {
     PlugWakeRule rule_;
     std::string powerState_;
     std::map<std::string, std::string> saved_;   // wakeup node -> its value before the sleep
-    std::map<std::string, int64_t> counts_;      // wakeup node -> its wakeup_count before the sleep
+    std::map<std::string, int64_t> counts_;      // wakeup node -> its wakeup_active_count before the sleep
     bool holding_ = false;                       // the doze reason while an unplug is checked
 };
 
