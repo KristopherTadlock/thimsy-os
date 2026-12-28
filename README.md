@@ -2804,7 +2804,7 @@ image's, and `scripts/build_both.sh` once with both's:
 scripts/build_both.sh thimsy_v8_2 thimsy_rk3566_hw   # the Linux targets, then Android (build_144.sh); on Linux or in WSL
 ```
 
-On four processors Android's take about 20 minutes, and the Linux image's or both's about 50 (measured on GitHub).
+On four processors Android's take about 20 minutes, and the Linux image's or both's 45 to 65 (measured on GitHub).
 `out/.tests-passed` says on which files they passed, so a second build of the same files runs none again.
 Only `SKIP_TESTS=1` (Android's builds) leaves them out.
 
