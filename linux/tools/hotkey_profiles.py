@@ -15,7 +15,8 @@ A Linux file holds:
   "id"           the shared profile it changes (mods/hotkeys/<id>.json), or a new id with "name"
   "definitions"  the Linux emulator definitions (mods/emulators/<id>.json) the profile serves;
                  thimsy-padd picks a game's profile by its definition's id (HotkeyRouter.h)
-  "actions"      actions that replace the shared ones outright, or are added ("menu")
+  "actions"      actions that replace the shared ones outright, or are added. The shared "menu" is the key
+                 the Android app opens its menu with, so it is left out: a Linux program's is named here
   "provision"    the rules on Linux's settings files (NanoHotkeys.cpp provisionFile); they replace
                  the shared rules, which name Android's files
   "provision_paths"
@@ -29,7 +30,7 @@ A Linux file holds:
   "menu_row"     true: Nano's Quick Menu shows "<name> Menu" over the profile's games, which runs the
                  profile's "menu" action (parity item 21, nano/NanoQuickEmuMenu.h): for an emulator
                  whose own menu opens with a key the handheld lacks (SeedlessDS: Android's Back). A
-                 JSON boolean, and only with a "menu" action (the Linux file's or the shared one's).
+                 JSON boolean, and only with a "menu" action in the Linux file.
                  Linux only: a shared profile never carries it, so Android's Quick Menu is unchanged
   "no_menu"      {definition: why}: a definition the profile serves whose program has no menu of its own to
                  open. For the check below and the reader only: it is not in the output
@@ -158,6 +159,10 @@ def merge(base, linux, where, homes=None):
             raise Error(f"{where}: its id {pid!r} is not the shared profile's {base.get('id')!r}")
         out = json.loads(json.dumps(base))   # a deep copy, in the shared file's order
         out.pop("provision", None)
+        for key in MENU_REASONS:   # Android's own, one text there; the Linux file has its own
+            out.pop(key, None)
+        if isinstance(out.get("actions"), dict):
+            out["actions"].pop("menu", None)   # the Android app's key (Back, mostly), not the Linux program's
     for key in ("name", "note"):
         if key in linux:
             out[key] = linux[key]
@@ -170,7 +175,7 @@ def merge(base, linux, where, homes=None):
         out["provision"] = provision
     if menu_row is not None:
         if menu_row and not isinstance(out["actions"].get("menu"), dict):
-            raise Error(f"{where}: \"menu_row\" needs a \"menu\" action, here or in the shared profile")
+            raise Error(f"{where}: \"menu_row\" needs a \"menu\" action here")
         if menu_row:
             out["menu_row"] = True
     return out

@@ -178,6 +178,17 @@ TEST(TriggerPinsRetroArch, TheUsersOwnBindsStay) {
     EXPECT_EQ(mine, t);
 }
 
+// The save and load hotkeys Thimsy took out (DECISIONS.md CU-ARCD-RA-MENU-3) are not put back.
+TEST(TriggerPinsRetroArch, StateHotkeysTakenOutStayOut) {
+    const std::string out =
+        "input_enable_hotkey_btn = \"nul\"\n"
+        "input_load_state_axis = \"nul\"\ninput_load_state_btn = \"nul\"\n"
+        "input_save_state_axis = \"nul\"\ninput_save_state_btn = \"nul\"\n";
+    std::string t = out;
+    EXPECT_FALSE(trigpins::retroarchPins(&t));
+    EXPECT_EQ(out, t);
+}
+
 TEST(TriggerPinsRetroArch, OtherBindsOnTheTriggerKeysMoveToTheAxis) {
     // A player's swapped triggers and a face button on L2 keep working from the axis; a hotkey with no
     // axis line gets one after it; any player's pins (an override's player 2) become nul.

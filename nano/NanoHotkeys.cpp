@@ -170,6 +170,24 @@ bool retroarchRuns(const std::set<std::string>& running, const std::vector<Profi
     return false;
 }
 
+// RetroArch's menu on L1 + R1 + Start + Select, once for each config (Android; nanora::raMenuComboOnce has the
+// rule): the default one and the one its launches pass, so a card that was out gets its turn when it is back.
+// provision's lock is held.
+void raMenuComboLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
+    if (retroarchRuns(running, profiles)) return;   // it writes its config when it closes
+    char mark[PROPERTY_VALUE_MAX] = {};
+    property_get(hkcombo::kRaComboMovedProp, mark, "0");
+    for (const std::string& f : ruleFiles(ra.defaultCfg, ra.launchCfg, ra.defaultCfg)) {
+        const nanora::RaMenu r = nanora::raMenuComboOnce(ra.raw(f), ra.defaultCfgDir, ra.raw, atoi(mark) != 0);
+        if (r == nanora::RaMenu::kSet)
+            ALOGI("hotkeys: %s: RetroArch's menu is on L1 + R1 + Start + Select; its own Select hotkeys are off", f.c_str());
+        else if (r == nanora::RaMenu::kKept)
+            ALOGI("hotkeys: %s: RetroArch's hotkeys are the user's own; left", f.c_str());
+        else if (r == nanora::RaMenu::kWaits)
+            ALOGI("hotkeys: %s: RetroArch's menu combo waits for its config or its overrides", f.c_str());
+    }
+}
+
 // raComboSync with provision's lock held. running: the emulators with a process.
 void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
     if (retroarchRuns(running, profiles)) return;
@@ -203,6 +221,11 @@ void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, 
             break;
         }
     }
+    // RetroArch's folder is on a card, but its config cannot be seen there now, so launches pass the default
+    // one: the card's may hold Nano's "7", and the marker must still be there when it is back.
+    char raDir[PROPERTY_VALUE_MAX] = {};
+    property_get(nanora::kRaDirProp, raDir, "");
+    if (raDir[0] && files.size() == 1) cur.push_back(std::string());
     const hkcombo::RaComboPass pass = hkcombo::raComboPass(active, marked, cur);
     bool failed = false;
     for (size_t f = 0; f < files.size(); f++) {
@@ -710,10 +733,12 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         }
         provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
     }
-    // RetroArch's menu combo, also with hotkeys off: that puts RetroArch's back. After the rules, which
-    // bring Linux's config Thimsy's default once ("3", which never moves): before them, a "2" that is about
-    // to be replaced would first be moved, and a "7" Nano moved is replaced as well, not put back to "2".
-    // The marker is cleared here once no file holds Nano's "7".
+    // RetroArch's menu combo, also with hotkeys off: that puts RetroArch's back. After the once-only step that
+    // brings a config Thimsy's default ("3", which never moves): raMenuComboLocked on Android, a rule of the
+    // profile on Linux, both with hotkeys off too. Before it, a "2" that is about to be replaced would first be
+    // moved, and a "7" Nano moved is replaced as well, not put back to "2". The marker is cleared here once no
+    // file holds Nano's "7".
+    if (host.androidSteps && ra.ready) raMenuComboLocked(runningNow(), ra, profiles);
     if (ra.ready) raComboSyncLocked(runningNow(), ra, profiles);
     // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
     // what was read above under it (the running apps, the moved folders) no longer holds after it.
@@ -886,7 +911,14 @@ void raComboSyncWith(const Host& host) {
     if (lock < 0) return;
     if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
     const RaFiles ra = filesOf(host);
-    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfilesFrom(host.profileDirs));
+    if (ra.ready) {
+        const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
+        const std::set<std::string> running = runningOf(host);
+        std::set<std::string> launched = running;
+        addLaunched(&launched);   // as provision: the step is for good, and RetroArch writes its config back
+        if (host.androidSteps) raMenuComboLocked(launched, ra, profiles);
+        raComboSyncLocked(running, ra, profiles);
+    }
     close(lock);
 }
 

@@ -340,8 +340,9 @@ class JavaResolver(util.TestCase):
     def test_combo_chord_same_as_nano(self):
         """The hotkey combo's chord over a game, PhoneWindowManager's (ThimsyDeviceKeys.comboStep), on
         Nano's cases: the second press arms, both from one controller, L3 + R3 within 200 ms, a hotkey
-        button waits and runs its hotkey as it is let go, Start + Select with L1 and R1 runs nothing and
-        gives the app both, another key or a lost key-up ends it, a combo that changed drops it."""
+        button waits and runs its hotkey as it is let go, Start + Select with L1 and R1 runs no hotkey and
+        opens the emulator's menu, or gives the app both where it has none, another key or a lost key-up
+        ends it, a combo that changed drops it."""
         if not self.nano_cases:
             self.skipTest("the patch has no Nano devkeys cases")
         with open(self.nano_cases, encoding="utf-8") as f:
@@ -514,11 +515,15 @@ class ChordHoldWiring(util.TestCase):
         for act in ("nanoSummonApplications();", "nanoSummonButtonMap(nanoTrigger", "PhoneWindowManager::nanoToggleShader",
                     'SystemProperties.set("sys.gammaos.nano.screen_swap",',
                     *(f"nanoPostAction(ThimsyHotkeyController.{a});" for a in
-                      ("QUIT", "SAVE_STATE", "LOAD_STATE", "FAST_FORWARD", "REWIND", "DISC_NEXT"))):
+                      ("QUIT", "SAVE_STATE", "LOAD_STATE", "FAST_FORWARD", "REWIND", "DISC_NEXT", "MENU"))):
             self.assertIn(act, run)
             self.assertEqual(pm.count(act), 1, act)
         up = self.body("private void nanoChordKeyUp(KeyEvent event, int policyFlags, boolean nanoTrigger) {")
-        self.assertEqual(up.count("nanoRunHotkey("), 2)   # the function button's, and the combo's
+        self.assertEqual(up.count("nanoRunHotkey("), 1)   # the function button's
+        combo_up = self.body("private void nanoComboKeyUp(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, boolean mayRun,")
+        self.assertEqual(combo_up.count("nanoRunHotkey("), 1)   # the combo's, and the menu's
+        self.assertEqual(up.count("nanoComboKeyUp("), 2)
+        self.assertEqual(pm.count("nanoComboKeyUp("), 3)
         self.assertEqual(pm.count("nanoRunHotkey("), 3)
         self.assertIn("!event.isCanceled() && ThimsyDeviceKeys.waitMayRun(", up)
         self.assertIn("            if (!down) {\n"
@@ -530,24 +535,62 @@ class ChordHoldWiring(util.TestCase):
                         up.index("isEmpty()"))
 
     def test_start_select_l1_r1_gives_the_kept_shoulder_back(self):
-        """RetroArch's own menu combo runs no hotkey: the shoulder button kept for its hotkey goes to the app,
-        ahead of the other one, and its release is no longer swallowed."""
+        """The emulator's menu combo runs no hotkey. Where Thimsy opens no menu (RetroArch opens its own) the
+        shoulder button kept for its hotkey goes to the app, ahead of the other one, and its release is no
+        longer swallowed."""
         pm = self.pm
-        give = pm.index("if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) nanoGiveBack(mNanoCombo.give, event);")
-        self.assertLess(give, pm.index("if ((act & ThimsyDeviceKeys.COMBO_WAIT) != 0) {"))
+        give = pm.index("if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) nanoGiveBack(s.give, event);")
+        self.assertLess(give, pm.index("if ((act & ThimsyDeviceKeys.COMBO_WAIT) == 0) return false;"))
         back = self.body("private void nanoGiveBack(ThimsyDeviceKeys.Waits.Wait kept, KeyEvent event) {")
         self.assertIn("mNanoChordKeys.delete(kept.key);", back)
         self.assertIn("mHandler.removeCallbacks(mNanoQuitHold);", back)
-        self.assertIn("giveBackKey(", back)
-        self.assertIn("if (shoulder >= 0) mNanoKeptShoulder[shoulder] = KeyEvent.obtain(event);", pm)
+        # Nothing for a button that is up by now: its release would never come, and it would stay pressed.
+        self.assertLess(back.index("if (!nanoKeyPhysicallyHeld(kept.key)) return;"), back.index("nanoSendKey(press, event);"))
+        # Start and Select first: keeping the shoulder button let go of them in the app.
+        self.assertIn("for (KeyEvent press : mNanoMenuKeys) {", back)
+        keys = arrangement.new_file(util.thimsy_patch(text=True), PWM_REL.replace("PhoneWindowManager", "ThimsyDeviceKeys"))
+        self.assertIn("MENU_KEYS = {BUTTON_START, BUTTON_SELECT, BUTTON_L1, BUTTON_R1};", keys)
+        self.assertIn("if (ThimsyDeviceKeys.MENU_KEYS[i] == keyCode) mNanoMenuKeys[i] = KeyEvent.obtain(event);", pm)
+        self.assertEqual(pm.count("giveBackKey("), 1)
         ims = arrangement.section_post(util.thimsy_patch(text=True), PWM_REL.replace("policy/PhoneWindowManager", "input/InputManagerService"))
         self.assertIn("public void giveBackKey(KeyEvent event) {", ims)
         self.assertIn("WindowManagerPolicy.FLAG_FILTERED | WindowManagerPolicy.FLAG_PASS_TO_USER);", ims)
+
+    def test_start_select_l1_r1_opens_the_emulators_menu(self):
+        """The app in front has a menu when its own hotkey profile has a "menu" action; an app with no profile
+        gets nothing (the fallback has none either). Asked only at the press that makes all four down, whichever it
+        is, with Universal Hotkeys on. The others are let go in the app then, with real releases: YabaSanshiro 2
+        pays no heed to the dispatcher's cancelled ones. Where that is not the hotkey combo a chord of its own has the menu alone."""
+        pm = self.pm
+        key = self.body("private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {")
+        self.assertIn('final String app = four && nanoComboOverApp(policyFlags)\n'
+                      '                && SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true)\n'
+                      '                ? getForegroundAppPackageName() : null;\n'
+                      '        final boolean menu = app != null && nanoHotkeys().hasMenu(app);\n', key)
+        self.assertIn("nanoHotkeys().menuButton(app)", key)   # the profile's own_button (Flycast's Select)
+        self.assertIn("nanoLetGo(event);", key)
+        let_go = self.body("private void nanoLetGo(KeyEvent event) {")
+        self.assertIn("nanoSendKey(KeyEvent.changeAction(press, KeyEvent.ACTION_UP), event);", let_go)
+        self.assertIn("mNanoChordKeys.put(press.getKeyCode(), true);", let_go)   # its real release stays from the app
+        self.assertIn("final boolean hotkeys = s == mNanoCombo;", key)
+        self.assertIn("final int hotkey = hotkeys && armedPress", key)
+        self.assertEqual(key.count("if (hotkeys && (act & "), 2)   # the hold to quit: started and cancelled
+        self.assertIn("mNanoMenuCombo.waits.clear();", self.body("private void nanoWaitsBegin() {"))
+        self.assertEqual(pm.count("hasMenu("), 1)
+        controller = arrangement.new_file(util.thimsy_patch(text=True), PWM_REL.replace("PhoneWindowManager", "ThimsyHotkeyController"))
+        self.assertIn('static final String MENU = "menu";', controller)
+        has = controller[controller.index("boolean hasMenu(String pkg) {"):]
+        has = has[:has.index("\n    }\n")]
+        self.assertIn("actionSpec(profileOf(pkg), MENU)", has)
+        self.assertNotIn("mFallback", has)
+        self.assertIn("private synchronized JSONObject profileOf(String pkg) {", controller)   # the input thread's too
+        self.assertEqual(controller.count("loadProfiles();"), 1)
 
     def test_a_reset_forgets_what_waits(self):
         reset = self.pm[self.pm.index("if (nanoChordKey && mNanoChordResetPending) {"):]
         reset = reset[:reset.index("\n        }\n")]
         self.assertIn("ThimsyDeviceKeys.comboReset(mNanoCombo);", reset)
+        self.assertIn("ThimsyDeviceKeys.comboReset(mNanoMenuCombo);", reset)
         self.assertIn("mNanoFnWaits.clear();", reset)
 
     def test_the_helper_reads_drop_input_and_the_fence_and_keeps_the_armed_chord(self):

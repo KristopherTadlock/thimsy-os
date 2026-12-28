@@ -39,11 +39,11 @@ int linuxOf(const std::string& key) {
     return -1;
 }
 
-std::vector<std::string> acts(unsigned a) {
+std::vector<std::string> acts(unsigned a, int run) {
     std::vector<std::string> out;
     if (a & hkcombo::kStopHold) out.push_back("stop_hold");
     if (a & hkcombo::kStartHold) out.push_back("start_hold");
-    if (a & hkcombo::kHotkey) out.push_back("hotkey");
+    if (a & hkcombo::kHotkey) out.push_back(run == hkcombo::kMenu ? "menu" : "hotkey");
     if (a & hkcombo::kWait) out.push_back("wait");
     if (a & hkcombo::kGiveBack) out.push_back("give");
     return out;
@@ -113,10 +113,10 @@ TEST(HotkeyCombo, ChordSharedCases) {
             k.key = linuxOf(st.getString("key"));
             k.hotkey = st.getBool("hotkey", false) ? k.key : hkcombo::kNoHotkey;
             k.shoulder = k.key == 310 ? 0 : k.key == 311 ? 1 : -1;
-            if (k.shoulder >= 0) {
-                k.otherShoulder = shoulder[1 - k.shoulder];
-                shoulder[k.shoulder] = k.down;
-            }
+            if (k.shoulder >= 0) shoulder[k.shoulder] = k.down;
+            for (int i = 0; i < 2; i++) k.shoulderHeld[i] = shoulder[i];
+            k.menu = seq.getBool("menu", false);
+            k.menuSlot = combo.slotOfLinux(linuxOf(seq.getString("menu_button", "")));
             const bool same = s.pair == combo.value();
             for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
             if (const njson::Value* held = st.find("held")) {
@@ -125,9 +125,11 @@ TEST(HotkeyCombo, ChordSharedCases) {
             std::vector<std::string> want;
             for (const auto& w : st.find("want")->arr) want.push_back(w.str);
             const unsigned got = hkcombo::step(s, combo, k);
-            EXPECT_EQ(acts(got), want) << name << ", step " << n;
+            EXPECT_EQ(acts(got, s.run), want) << name << ", step " << n;
             EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
-            EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
+            if (s.run != hkcombo::kMenu) {
+                EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
+            }
             if (got & hkcombo::kGiveBack) {
                 EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
                 EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;

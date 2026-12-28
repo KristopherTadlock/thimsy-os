@@ -49,6 +49,7 @@ constexpr KeyName kKeyNames[] = {
     {"APOSTROPHE", KEY_APOSTROPHE}, {"GRAVE", KEY_GRAVE}, {"COMMA", KEY_COMMA}, {"PERIOD", KEY_DOT},
     {"SLASH", KEY_SLASH}, {"BREAK", KEY_PAUSE}, {"SYSRQ", KEY_SYSRQ}, {"SCROLL_LOCK", KEY_SCROLLLOCK},
     {"BACK", KEY_BACK},  // Android's Back, which opens Joey64's pause menu
+    {"MENU", KEY_MENU},  // Android's Menu key, which opens M64Plus FZ's menu there
 };
 
 constexpr KeyName kModNames[] = {
@@ -166,6 +167,9 @@ bool parseHotkeyAction(const json::Value& v, HotkeyAction* out) {
         else r.mods.push_back(static_cast<uint16_t>(code));
     }
     r.command = a["command"].asString("");
+    const std::string own = a["own_button"].asString("");
+    if (own == "BUTTON_START") r.ownButton = BTN_START;
+    if (own == "BUTTON_SELECT") r.ownButton = BTN_SELECT;
     if (const json::Value* then = a.find("then")) {
         r.hasThen = true;
         r.thenName = then->asString("");
@@ -414,6 +418,27 @@ void HotkeyRouter::setGame(const std::string& definition, const std::string& lau
     dropAll(out);
     definition_ = definition;
     launch_ = launch;
+}
+
+bool HotkeyRouter::opensMenu() const {
+    const HotkeyProfile& p = profile();
+    const auto it = p.actions.find("menu");
+    if (it == p.actions.end() || it->second.badKey || it->second.keys.empty()) return false;
+    switch (it->second.driver) {
+        case HotkeyAction::Driver::Key:
+        case HotkeyAction::Driver::KeyToggle:
+        case HotkeyAction::Driver::KeyHold:
+        case HotkeyAction::Driver::KeySequence:
+            return true;
+        default:
+            return false;
+    }
+}
+
+int HotkeyRouter::menuButton() const {
+    const HotkeyProfile& p = profile();
+    const auto it = p.actions.find("menu");
+    return it == p.actions.end() ? -1 : it->second.ownButton;
 }
 
 void HotkeyRouter::setHeld(bool menu, bool asleep, int64_t nowNs, std::vector<HotkeyOut>* out) {

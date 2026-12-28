@@ -25096,10 +25096,10 @@ index 00000000000..1b49cf38454
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..dbd3d8dcf0d
+index 00000000000..52637058b50
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,1330 @@
+@@ -0,0 +1,1499 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26041,6 +26041,175 @@ index 00000000000..dbd3d8dcf0d
 +    return MameMigrated::kDone;
 +}
 +
++std::vector<std::string> raListed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete) {
++    constexpr size_t kMaxListed = 4096;   // files taken from one folder
++    std::vector<std::string> out;
++    DIR* d = opendir(dir.c_str());
++    if (!d) {
++        if (errno != ENOENT && errno != ENOTDIR) *complete = false;
++        return out;
++    }
++    for (;;) {
++        errno = 0;
++        const dirent* e = readdir(d);
++        if (!e) {
++            if (errno) *complete = false;
++            break;
++        }
++        const std::string n = e->d_name;
++        if (n == "." || n == "..") continue;
++        if (!dirs && (n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0)) continue;
++        struct stat st;
++        if (lstat((dir + "/" + n).c_str(), &st) != 0) continue;
++        if (dirs ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) continue;
++        out.push_back(dir + "/" + n);
++        if (out.size() >= kMaxListed) break;
++    }
++    closedir(d);
++    std::sort(out.begin(), out.end());
++    return out;
++}
++
++bool raOnAbsentVolume(const std::string& dir) {
++    static const std::string kVolumes = kRaVolumes;
++    if (dir.compare(0, kVolumes.size(), kVolumes) != 0) return false;
++    const std::string volume = dir.substr(0, dir.find('/', kVolumes.size()));
++    struct stat st, above;
++    return lstat(volume.c_str(), &st) != 0 || lstat(kVolumes.c_str(), &above) != 0 || st.st_dev == above.st_dev;
++}
++
++bool raPadHotkey(const std::string& key) {
++    if (key.compare(0, 6, "input_") != 0 || key.compare(0, 12, "input_player") == 0) return false;
++    for (const std::string& end : {std::string("_btn"), std::string("_axis"), std::string("_mbtn")})
++        if (key.size() > end.size() && key.compare(key.size() - end.size(), end.size(), end) == 0) return true;
++    return false;
++}
++
++namespace {
++
++const char kRaMenuComboKey[] = "input_menu_toggle_gamepad_combo";
++const char kRaHotkeyButtonKey[] = "input_enable_hotkey_btn";
++
++// The pad hotkeys of the configs Thimsy shipped until 2026-12-27 (Android's key codes and RetroArch's axes).
++// Save and load state are on the trigger keys, or on the axes NanoTriggerPins moved them to.
++// scripts/ra_menu_combo.py has the same table (tests/unit/test_ra_menu_combo.py).
++const struct {
++    const char* key;
++    const char* value;
++} kRaShippedHotkeys[] = {
++    {"input_enable_hotkey_btn", "109"},       // Select
++    {"input_toggle_fast_forward_btn", "103"}, // R1
++    {"input_rewind_btn", "97"},               // the right face button
++    {"input_save_state_btn", "105"},          // R2
++    {"input_save_state_axis", "+7"},
++    {"input_load_state_btn", "104"},          // L2
++    {"input_load_state_axis", "+6"},
++    {"input_toggle_slowmotion_btn", "102"},   // L1
++    {"input_toggle_statistics_btn", "96"},    // the bottom face button
++    {"input_fps_toggle_btn", "99"},           // the left face button
++    {"input_screenshot_btn", "100"},          // the top face button
++    {"input_shader_toggle_btn", "107"},       // R3
++    {"input_shader_next_axis", "+2"},         // the right stick
++    {"input_shader_prev_axis", "-2"},
++    {"input_menu_toggle_btn", "189"},         // BUTTON_2 and BUTTON_3: ordinary buttons on a pad Android has
++    {"input_exit_emulator_btn", "190"},       // no layout for
++};
++
++bool shippedHotkey(const std::string& key, const std::string& value) {
++    for (const auto& h : kRaShippedHotkeys)
++        if (key == h.key && value == h.value) return true;
++    return false;
++}
++
++// Each setting of a config as RetroArch reads it: the first line with its key. pos: where the line starts;
++// value: "" for "nul" too, which is how RetroArch writes a bind that is not set.
++void eachSetting(const std::string& text,
++                 const std::function<void(size_t pos, const std::string& line, const CfgLine& c, const std::string& value)>& fn) {
++    std::set<std::string> seen;
++    for (size_t pos = 0; pos < text.size();) {
++        size_t eol = text.find('\n', pos);
++        if (eol == std::string::npos) eol = text.size();
++        std::string l = text.substr(pos, eol - pos);
++        while (!l.empty() && l.back() == '\r') l.pop_back();
++        CfgLine c;
++        if (cfgLine(l, &c) && !c.key.empty() && seen.insert(c.key).second) {
++            const std::string v = l.substr(c.begin, c.end - c.begin);
++            fn(pos, l, c, v == "nul" ? std::string() : v);
++        }
++        pos = eol + 1;
++    }
++}
++
++// Whether an override in the config folder dir binds a pad hotkey. *complete turns false when not all of them
++// could be read.
++bool overridesBindHotkeys(const std::string& dir, bool* complete) {
++    bool found = false;
++    for (const std::string& core : raListed(dir, true, std::string(), complete)) {
++        for (const std::string& f : raListed(core, false, ".cfg", complete)) {
++            const int err = raEditFile(f, [&found](std::string* t) {
++                eachSetting(*t, [&found](size_t, const std::string&, const CfgLine& c, const std::string& v) {
++                    found = found || (raPadHotkey(c.key) && !v.empty());
++                });
++                return false;
++            });
++            if (err && err != ENOENT) *complete = false;
++        }
++    }
++    return found;
++}
++
++}  // namespace
++
++RaMenu raMenuComboOnce(const std::string& cfg, const std::string& defaultDir,
++                       const std::function<std::string(const std::string&)>& raw, bool nanosSeven) {
++    RaMenu ran = RaMenu::kWaits;
++    const int err = raEditFile(cfg, [&](std::string* t) {
++        struct Change {
++            size_t pos, size;
++            std::string line;
++        };
++        std::vector<Change> changes;
++        std::set<std::string> blocked(std::begin(kRaBlockedHotkeys), std::end(kRaBlockedHotkeys));   // the ones with no line
++        std::string combo, button;
++        bool marked = false, shipped = true;
++        eachSetting(*t, [&](size_t pos, const std::string& l, const CfgLine& c, const std::string& v) {
++            if (c.key == kRaMenuSetKey) {
++                marked = true;
++            } else if (c.key == kRaMenuComboKey) {
++                combo = v;
++                changes.push_back({pos, l.size(), cfgLineWith(l, c, "3")});
++            } else if (raPadHotkey(c.key)) {
++                if (c.key == kRaHotkeyButtonKey) button = v;
++                shipped = shipped && (v.empty() || shippedHotkey(c.key, v));
++                const bool block = blocked.erase(c.key) > 0;
++                if (block || !v.empty()) changes.push_back({pos, l.size(), cfgLineWith(l, c, block ? kRaNoButton : "nul")});
++            }
++        });
++        if (marked) {
++            ran = RaMenu::kAlreadyDone;
++            return false;
++        }
++        shipped = shipped && !button.empty() && (combo == "2" || (combo == "7" && nanosSeven));
++        if (shipped) {
++            const std::string dir = raConfigDirFor(*t, defaultDir, raw);
++            bool complete = !raOnAbsentVolume(dir);
++            const bool bound = complete && overridesBindHotkeys(dir, &complete);
++            if (!bound && !complete) return false;
++            shipped = !bound;
++        }
++        if (shipped)
++            for (auto c = changes.rbegin(); c != changes.rend(); ++c) t->replace(c->pos, c->size, c->line);
++        if (!t->empty() && t->back() != '\n') *t += '\n';
++        if (shipped)
++            for (const std::string& key : blocked) *t += key + " = \"" + kRaNoButton + "\"\n";
++        *t += std::string(kRaMenuSetKey) + " = \"true\"\n";
++        ran = shipped ? RaMenu::kSet : RaMenu::kKept;
++        return true;
++    });
++    if (err == ENOENT || err == ENOTDIR) return RaMenu::kNoFile;
++    return err ? RaMenu::kWaits : ran;
++}
++
 +
 +namespace {
 +
@@ -26432,10 +26601,10 @@ index 00000000000..dbd3d8dcf0d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..8c8ab920532
+index 00000000000..da3668198b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,355 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26657,6 +26826,56 @@ index 00000000000..8c8ab920532
 +// read (it may name another folder) nothing is written (kFailed). A per-game or folder .opt is never
 +// touched. The caller holds kRaConfigLock.
 +MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
++
++// The names in dir (never through a link) that are folders (dirs) or plain files ending in suffix.
++// *complete turns false when dir is there but could not be read to its end.
++std::vector<std::string> raListed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete);
++// Whether dir, as root reaches it, is on a card or drive that is not mounted now. Nothing is mounted on a
++// folder of kRaVolumes that is on the same file system as kRaVolumes itself.
++bool raOnAbsentVolume(const std::string& dir);
++
++// ---- RetroArch's menu on L1 + R1 + Start + Select, once (Android; DECISIONS.md CU-ARCD-RA-MENU-3) ----
++
++// The configs Thimsy shipped until 2026-12-27 have Select as RetroArch's hotkey button
++// (input_enable_hotkey_btn 109). RetroArch stops reading the pad a moment after that button goes down, so a
++// menu combo with Select in it does not open the menu. So the combo goes to 3 only together with that button
++// and every pad hotkey it guards: without it each of them would fire on its own button in a game. It is
++// one decision for a whole config, and all or nothing. It is made only where
++//  - the hotkey button is the shipped one,
++//  - every other pad hotkey (raPadHotkey) has its shipped value, the trigger axis Nano put it on, or none,
++//  - the menu combo is the shipped L3 + R3 (2), or the Hold Start (7) Nano made of it, and
++//  - no override (<config folder>/<core>/*.cfg) binds a pad hotkey: it counts on the same hotkey button.
++// Anything else is a setup of the user's own, left as it is.
++// A hotkey that is off is "nul", but for kRaBlockedHotkeys, which get kRaNoButton: RetroArch takes a "nul" hotkey
++// from the controller's autoconfig profile, and those bring two of its own that would then act in a game, on one
++// button (74 of the 225 profiles in Thimsy's RetroArch give the pad's menu button, or L2, L3 or R3, to
++// the menu; one gives L3 to fast forward). The shipped setup's own values kept them out before.
++// Either way the config gets kRaMenuSetKey in the same write, and is never looked at again: every later
++// choice of the user's stays. RetroArch keeps a setting it does not know when it saves its config, and the
++// mark goes wherever the file goes (its folder moved to a card or back, a card put into another device),
++// which a record by path would not. New installs have the mark from the image (scripts/ra_menu_combo.py).
++inline constexpr const char* kRaMenuSetKey = "thimsy_menu_combo_set";
++// A key code no controller sends (Android's end at a few hundred) and no hat: a hotkey on it never acts.
++inline constexpr const char* kRaNoButton = "1000";
++inline constexpr const char* kRaBlockedHotkeys[] = {"input_menu_toggle_btn", "input_toggle_fast_forward_btn"};
++
++// A setting that puts one of RetroArch's own hotkeys (its hotkey button too) on a pad's button or axis or on
++// a mouse button: input_<name>_btn, _axis or _mbtn, but no player's bind.
++bool raPadHotkey(const std::string& key);
++
++enum class RaMenu : uint8_t {
++    kSet,           // changed now, and marked
++    kKept,          // a setup of the user's own: marked, nothing else changed
++    kAlreadyDone,   // marked before
++    kNoFile,        // not there: tried again (a card that is out gets its turn when it is back)
++    kWaits,         // it, or an override, cannot be seen or written now (its config folder is on a card that
++                    // is out): nothing changed, tried again
++};
++// cfg: a retroarch.cfg as root reaches it. defaultDir and raw: as raConfigDirFor. nanosSeven: Nano has moved a
++// menu combo to 7 (hkcombo::kRaComboMovedProp). Not while RetroArch runs: it writes its config when it
++// closes. The caller holds kRaConfigLock.
++RaMenu raMenuComboOnce(const std::string& cfg, const std::string& defaultDir,
++                       const std::function<std::string(const std::string&)>& raw, bool nanosSeven);
 +
 +// ---- W40-D2d: the core options a platform sets (CU-CORES-4) ----
 +
@@ -53603,10 +53822,10 @@ index 00000000000..50773b496b4
 +}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
 new file mode 100644
-index 00000000000..cb069164c91
+index 00000000000..3eb7aa487c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-@@ -0,0 +1,877 @@
+@@ -0,0 +1,838 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53630,7 +53849,6 @@ index 00000000000..cb069164c91
 +#include "NanoOwnedFiles.h"
 +#include "NanoRaConfig.h"
 +
-+#include <dirent.h>
 +#include <errno.h>
 +#include <sys/stat.h>
 +
@@ -53646,7 +53864,9 @@ index 00000000000..cb069164c91
 +namespace trigpins {
 +namespace {
 +
-+constexpr size_t kMaxListed = 4096;   // files taken from one folder
++using nanora::raListed;
++using nanora::raOnAbsentVolume;
++
 +const char* const kBom = "\xEF\xBB\xBF";
 +
 +struct Line {
@@ -53842,50 +54062,10 @@ index 00000000000..cb069164c91
 +    });
 +}
 +
-+// The names in dir (never through a link) that are folders (dirs) or plain files ending in suffix.
-+// *complete turns false when dir is there but could not be read to its end.
-+std::vector<std::string> listed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete) {
-+    std::vector<std::string> out;
-+    DIR* d = opendir(dir.c_str());
-+    if (!d) {
-+        if (!absent(errno)) *complete = false;
-+        return out;
-+    }
-+    for (;;) {
-+        errno = 0;
-+        const dirent* e = readdir(d);
-+        if (!e) {
-+            if (errno) *complete = false;
-+            break;
-+        }
-+        const std::string n = e->d_name;
-+        if (n == "." || n == "..") continue;
-+        if (!dirs && (n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0)) continue;
-+        struct stat st;
-+        if (lstat((dir + "/" + n).c_str(), &st) != 0) continue;
-+        if (dirs ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) continue;
-+        out.push_back(dir + "/" + n);
-+        if (out.size() >= kMaxListed) break;
-+    }
-+    closedir(d);
-+    std::sort(out.begin(), out.end());
-+    return out;
-+}
-+
 +bool anyRunning(const Places& p, std::initializer_list<const char*> pkgs) {
 +    for (const char* pkg : pkgs)
 +        if (p.running.count(pkg)) return true;
 +    return false;
-+}
-+
-+// Whether dir, as root reaches it, is on a card or drive that is not mounted now. Nothing is mounted on a
-+// folder of kRaVolumes that is on the same file system as kRaVolumes itself.
-+bool onAbsentVolume(const std::string& dir) {
-+    static const std::string kVolumes = nanora::kRaVolumes;
-+    if (dir.compare(0, kVolumes.size(), kVolumes) != 0) return false;
-+    const std::string volume = dir.substr(0, dir.find('/', kVolumes.size()));
-+    struct stat st, above;
-+    return lstat(volume.c_str(), &st) != 0 || lstat(kVolumes.c_str(), &above) != 0 || st.st_dev == above.st_dev;
 +}
 +
 +// One emulator's one-time step over files: edit gets each file's text (and the file's path, for
@@ -54351,14 +54531,14 @@ index 00000000000..cb069164c91
 +                                 if (dir.empty()) return ra;
 +                                 // The config is internal, its overrides on a card that is out (or not
 +                                 // mounted yet): the config now, the step again for them.
-+                                 if (onAbsentVolume(dir)) {
++                                 if (raOnAbsentVolume(dir)) {
 +                                     *complete = false;
 +                                     return ra;
 +                                 }
 +                                 r.looked++;
-+                                 for (const auto& core : listed(dir, true, std::string(), complete)) {
++                                 for (const auto& core : raListed(dir, true, std::string(), complete)) {
 +                                     r.looked++;
-+                                     for (const auto& f : listed(core, false, ".cfg", complete)) ra.push_back(f);
++                                     for (const auto& f : raListed(core, false, ".cfg", complete)) ra.push_back(f);
 +                                 }
 +                                 return ra;
 +                             },
@@ -54390,7 +54570,7 @@ index 00000000000..cb069164c91
 +                                 dol.push_back(dir + "/WiimoteNew.ini");
 +                                 for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
 +                                     r.looked++;
-+                                     for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
++                                     for (const auto& f : raListed(dir + sub, false, ".ini", complete)) dol.push_back(f);
 +                                 }
 +                                 return dol;
 +                             },
@@ -54405,7 +54585,7 @@ index 00000000000..cb069164c91
 +                        if (!p.ppssppSystemDir.empty()) {
 +                            r.looked++;
 +                            psp.push_back(p.ppssppSystemDir + "/controls.ini");
-+                            for (const auto& f : listed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
++                            for (const auto& f : raListed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
 +                        }
 +                        return psp;
 +                    },
@@ -54475,7 +54655,7 @@ index 00000000000..cb069164c91
 +            // Not counted in looked (the one-time steps' reads): like the preferences, read at every run.
 +            std::vector<std::string> inis{p.azaharConfigDir + "/config.ini"};
 +            bool complete = true;   // not asked: this runs every time
-+            for (const auto& f : listed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
++            for (const auto& f : raListed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
 +            for (const auto& f : inis) r.azahar = worse(r.azahar, one(f, azaharIniPins));
 +        }
 +    }
@@ -61302,316 +61482,4 @@ index 00000000000..c5da789595c
 +    std::atomic<bool> mQuit{false};
 +};
 +
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp
-new file mode 100644
-index 00000000000..790aa8d6a96
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp
-@@ -0,0 +1,306 @@
-+// GammaOS Nano: the kernel's write buffer (its dirty page cache) sized for the storage being written.
-+//
-+// Test 48: a computer copying GBs to the nearly full SD card froze Nano. Android leaves the kernel's
-+// write buffer at 20 % of RAM before writes wait, 10 % before it writes back (vm.dirty_ratio and
-+// vm.dirty_background_ratio: about 1.2 GB on the Cube). The copy filled that with data for a card
-+// that wrote 6-12 MB a second, and every other write to the card then waited behind it: a game's
-+// save waited 18.8 s on average and 75 s at most, and Nano's own gamelist write sat 30 s in open()
-+// on the render thread until the watchdog ended Nano.
-+//
-+// A fixed small buffer is no answer: the owner's measurements on the Cube (2026-12-07) show each
-+// storage wants its own size. Internal storage (UFS) from RAM, 4 GiB: 245 MB/s with 64 MB, 235 with
-+// 32, 210 with 24, 182 with 20, 59 with 16, 19 with 8, 16 with 4; a save (4 KiB and fsync) 55-75 ms
-+// with any of them. The SD card (95 % full, exFAT, dirsync) wants 16 MB or so in its fast mode
-+// (35-38 MB/s; with 8 MB or less it drops to 4-5 MB/s), but much less once it slows down (12 MB/s
-+// after a 4 GiB fill), when every MB in the buffer is a save waiting longer. So the buffer scales:
-+// a controller per storage device watches how busy the device is and what it writes, and the
-+// buffer follows what the device can take. The prototype run on the card matched the best fixed
-+// size (27.5 MB/s against 28.0 with 16 MB, saves 254/396 ms against 244/459 ms average/most) and
-+// after the 4 GiB fill sat at 4-8 MB (saves 793/3861 ms, against 18.8/75 s before).
-+//
-+// Owner decisions (OWNER_DECISIONS_45.md, wbuf-1 to wbuf-4):
-+// - One controller for all writes to any storage, not only MTP copies: an app install, a game's
-+//   download, a copy in Nano's own file explorer fill the same buffer. Only the start differs:
-+//   internal storage starts at 32 MB, an SD card (and any other card or drive vold mounts) at 4 MB.
-+// - Nothing written: 32 MB (vm.dirty_bytes; gammaos-nano.rc sets it at boot, Nano again at its start
-+//   and when all writing ends), half of it before the kernel writes back.
-+// - The rule, every 100 ms per device written: busy under 80 % with the buffer over half full means
-+//   the device waited for data, so 4 MB more; else busy 90 % or more, down at once to half a second
-+//   of what it writes (over-eager on purpose: a slow card gets a small buffer fast); always 4..64 MB.
-+// - Kernel 5.4 has one limit for the whole system. With several devices written at once it follows
-+//   the slowest (Controller::look).
-+// What "being written" and "the slowest" mean, the light looks and the thread: wbuf-3 to wbuf-5.
-+// A kernel with per-device limits (6.2 and up: /sys/class/bdi/<dev>/max_bytes) could give each device
-+// its own cap instead (wbuf-6, for Thimsy on Linux).
-+
-+#include "NanoWriteBuffer.h"
-+
-+#include <algorithm>
-+#include <cstdlib>
-+
-+namespace android {
-+namespace writebuf {
-+
-+int64_t startCap(Kind kind) {
-+    return kind == Kind::Internal ? kInternalStart : kRemovableStart;
-+}
-+
-+int64_t roundUpStep(int64_t bytes) {
-+    return bytes <= 0 ? 0 : (bytes + kStep - 1) / kStep * kStep;
-+}
-+
-+int64_t clampCap(int64_t bytes) {
-+    return std::min(kMaxCap, std::max(kMinCap, bytes));
-+}
-+
-+bool parseDiskStat(const char* text, DiskStat& out) {
-+    out = DiskStat();
-+    if (!text) return false;
-+    int64_t f[11] = {};
-+    int n = 0;
-+    const char* p = text;
-+    while (n < 11) {
-+        char* end = nullptr;
-+        const long long v = strtoll(p, &end, 10);
-+        if (end == p) break;
-+        f[n++] = v;
-+        p = end;
-+    }
-+    if (n < 10) return false;   // io_ticks is field 10; every kernel since 2.6 has 11 or more
-+    out.sectorsWritten = f[6];
-+    out.inFlight = f[8];
-+    out.ioTicksMs = f[9];
-+    return true;
-+}
-+
-+bool parseInflight(const char* text, DiskStat& out) {
-+    out.writesInFlight = -1;
-+    if (!text) return false;
-+    char* end = nullptr;
-+    strtoll(text, &end, 10);   // reads
-+    if (end == text) return false;
-+    const char* p = end;
-+    const long long w = strtoll(p, &end, 10);
-+    if (end == p || w < 0) return false;
-+    out.writesInFlight = w;
-+    return true;
-+}
-+
-+Device::Device(Kind kind) : kind_(kind), cap_(startCap(kind)) {}
-+
-+bool Device::written(int64_t nowMs) const {
-+    return wroteMs_ != 0 && nowMs >= wroteMs_ && nowMs - wroteMs_ < kWrittenHoldMs;
-+}
-+
-+bool Device::busy(int64_t nowMs) const {
-+    return busyMs_ != 0 && nowMs >= busyMs_ && nowMs - busyMs_ < kBusyHoldMs;
-+}
-+
-+void Device::restart() {
-+    cap_ = startCap(kind_);
-+    started_ = false;
-+}
-+
-+int64_t Device::look(const DiskStat& s, bool fromParent, int64_t dirtyBytes, bool steer, int64_t nowMs) {
-+    if (s.sectorsWritten < 0) {   // unreadable: measured again from the next look that reads it
-+        have_ = false;
-+        return 0;
-+    }
-+    const int64_t dt = nowMs - lastMs_;
-+    // The first look, looks far apart (a suspend, a thread that did not run) or a clock that went
-+    // back: nothing is known about the time between, and what was measured before is stale.
-+    const bool gap = !have_ || dt <= 0 || dt > kMaxGapMs;
-+    // A count that went back (another device under the same number) or io_ticks from another file:
-+    // measured from this look on.
-+    const bool fresh = gap || fromParent != fromParent_ || s.sectorsWritten < last_.sectorsWritten;
-+    if (gap) rate_ = util_ = utilAvg_ = 0;
-+    const bool was = written(nowMs);
-+    int64_t bytes = 0;
-+    if (!fresh) {
-+        bytes = (s.sectorsWritten - last_.sectorsWritten) * kSectorBytes;
-+        const int64_t ticks = s.ioTicksMs >= 0 && last_.ioTicksMs >= 0 && s.ioTicksMs >= last_.ioTicksMs
-+                                      ? s.ioTicksMs - last_.ioTicksMs
-+                                      : 0;
-+        util_ = (int)std::min<int64_t>(100, ticks * 100 / dt);
-+        utilAvg_ = (7 * utilAvg_ + 3 * util_) / 10;
-+        rate_ = (7 * rate_ + 3 * (bytes * 1000 / dt)) / 10;
-+        // A partition whose own io_ticks stay still while it writes (a kernel that counts them on the
-+        // whole disk only): its disk's are read from now on (the caller reads its parent's stat).
-+        if (!fromParent) {
-+            if (bytes >= kWakeBytes && ticks == 0) {
-+                if (++silent_ >= 3) parentTicks_ = true;
-+            } else if (ticks > 0) {
-+                silent_ = 0;
-+            }
-+        }
-+        // Being written: writing kWrittenRate, or kKeepRate while busy (a card crawling at 1-2 MB/s
-+        // is as written as a fast one). A save or a database's few KB a second is neither, so they
-+        // never hold the cap down. Once written, less keeps it so: kKeepRate (a card the small start
-+        // starves writes 4-5 MB/s and waits for data half the time, and must not drop out, or the cap
-+        // would jump to 32 MB and back), or writes still at the device (a card in an internal stall
-+        // completes nothing for seconds).
-+        // Always a write rate, never busy or in_flight alone: io_ticks and in_flight count reads too.
-+        // Internal storage read hard (a game loading, dexopt) while Android writes a few KB a second,
-+        // or the card read for a game or a scan right after a copy, counted as written that way: the
-+        // read storage then steered the cap (up to 64 MB under a card copy) and all writing never
-+        // ended while the reads went on. Writes in flight come from the inflight file, which counts
-+        // them apart from reads.
-+        const bool writing = bytes > 0 && (rate_ >= kWrittenRate ||
-+                                           (rate_ >= kKeepRate && (was || utilAvg_ >= kWrittenUtilPct)));
-+        if (writing || (was && s.writesInFlight > 0)) wroteMs_ = nowMs;
-+    }
-+    // Busy for the stall watch: io_ticks over half the time, or requests in flight at every look for
-+    // half a second (a card in a long internal stall completes nothing, and 5.4 counts no io_ticks
-+    // for it). A database's short writes now and then are neither.
-+    if (s.inFlight > 0) {
-+        if (inFlightMs_ == 0 || gap) inFlightMs_ = nowMs;
-+    } else {
-+        inFlightMs_ = 0;
-+    }
-+    if ((!fresh && util_ >= kBusyUtilPct) || (inFlightMs_ != 0 && nowMs - inFlightMs_ >= kBusyInFlightMs))
-+        busyMs_ = nowMs;
-+    if (!fresh && steer && written(nowMs)) {
-+        if (util_ < kGrowUtilPct && dirtyBytes >= 0 && dirtyBytes * 2 > cap_) {
-+            cap_ += kStep;   // the device waited for data while the buffer was over half full
-+        } else if (util_ >= kShrinkUtilPct) {
-+            cap_ = std::min(cap_, roundUpStep(rate_ * kShrinkMs / 1000));   // half a second of it, never up
-+        }
-+        cap_ = clampCap(cap_);
-+    }
-+    last_ = s;
-+    lastMs_ = nowMs;
-+    have_ = true;
-+    fromParent_ = fromParent;
-+    return bytes;
-+}
-+
-+bool storageBusy(const std::vector<BusyMark>& marks, const std::vector<uint64_t>& devs, int64_t nowMs) {
-+    for (const BusyMark& m : marks) {
-+        if (m.busyMs == 0 || nowMs < m.busyMs || nowMs - m.busyMs >= kBusyHoldMs) continue;
-+        if (devs.empty() || std::find(devs.begin(), devs.end(), m.dev) != devs.end()) return true;
-+    }
-+    return false;
-+}
-+
-+Controller::Entry* Controller::find(uint64_t dev) {
-+    for (Entry& e : devices_)
-+        if (e.dev == dev) return &e;
-+    return nullptr;
-+}
-+
-+const Device* Controller::device(uint64_t dev) const {
-+    for (const Entry& e : devices_)
-+        if (e.dev == dev) return &e.d;
-+    return nullptr;
-+}
-+
-+bool Controller::parentWanted(uint64_t dev) const {
-+    const Device* d = device(dev);
-+    return d && d->parentWanted();
-+}
-+
-+std::vector<BusyMark> Controller::busyMarks() const {
-+    std::vector<BusyMark> out;
-+    for (const Entry& e : devices_) out.push_back(BusyMark{e.dev, e.d.busyMs()});
-+    return out;
-+}
-+
-+Step Controller::look(const std::vector<DeviceLook>& looks, int64_t dirtyBytes, int64_t nowMs) {
-+    Step st;
-+    // A device no longer listed (a card removed or unmounted) is forgotten; one listed again later
-+    // starts over.
-+    devices_.erase(std::remove_if(devices_.begin(), devices_.end(),
-+                                  [&](const Entry& e) {
-+                                      return std::none_of(looks.begin(), looks.end(),
-+                                                          [&](const DeviceLook& l) { return l.dev == e.dev; });
-+                                  }),
-+                   devices_.end());
-+    int64_t most = 0;
-+    for (const DeviceLook& l : looks) {
-+        Entry* e = find(l.dev);
-+        if (!e) {
-+            devices_.push_back(Entry{l.dev, Device(l.kind)});
-+            e = &devices_.back();
-+        }
-+        DiskStat s = l.stat;
-+        const bool fromParent = e->d.parentWanted() && l.parent.ioTicksMs >= 0;
-+        if (fromParent) {
-+            s.ioTicksMs = l.parent.ioTicksMs;
-+            s.inFlight = l.parent.inFlight;
-+        }
-+        most = std::max(most, e->d.look(s, fromParent, dirtyBytes, fast_, nowMs));
-+    }
-+    // The buffer filling (a writer ahead of the kernel's writeback) also wakes the looks. Its growth,
-+    // not its level: data left dirty for the kernel's 30 s expiry would otherwise wake them and let
-+    // them drop back every few seconds.
-+    const bool grew = dirtyBytes >= 0 && lastDirty_ >= 0 && dirtyBytes - lastDirty_ >= kWakeDirtyBytes;
-+    lastDirty_ = dirtyBytes;
-+    bool written = false;
-+    for (const Entry& e : devices_)
-+        if (e.d.written(nowMs)) written = true;
-+    if (!fast_ && (written || most >= kWakeBytes || grew)) {
-+        fast_ = true;
-+        activeMs_ = nowMs;
-+    }
-+    if (fast_) {
-+        if (written || grew) activeMs_ = nowMs;
-+        if (nowMs - activeMs_ >= kIdleBackMs || nowMs < activeMs_) {
-+            // All writing ended: back to light looks and kIdleCap; each device starts over next time.
-+            fast_ = false;
-+            st.ended = session_;
-+            st.usedMin = usedMin_;
-+            st.usedMax = usedMax_;
-+            session_ = false;
-+            for (Entry& e : devices_) e.d.restart();
-+        }
-+    }
-+    int64_t want = kIdleCap;
-+    if (fast_) {
-+        // The slowest device being written: the smallest cap its controller wants (the owner's
-+        // "in practice the smallest desired cap"), ties to the lower write rate. Each controller
-+        // sizes the buffer to what its device takes, so the slower device wants the smaller one: a
-+        // card at 12 MB/s 8 MB, UFS 32 to 64. A write that just started has its start cap at once
-+        // (a card's 4 MB is the smallest there is). Not the lowest write rate: the buffer is shared,
-+        // so a fast device next to a slow one gets little of it, writes little and would look the
-+        // slowest, and the cap would swing between the two every look (the host test's UFS and card
-+        // did that). Nor bytes per second of io_ticks: reads fill io_ticks too, so storage read hard
-+        // while it writes a little looked slowest of all. When unsure, the smaller cap is the safe
-+        // side: a copy goes slower, but a save never waits behind a big buffer.
-+        // A device whose writing ended starts from its start cap next time (a card may be in another
-+        // state by then).
-+        const Entry* slow = nullptr;
-+        for (Entry& e : devices_) {
-+            if (!e.d.written(nowMs)) {
-+                if (e.d.started() && nowMs - e.d.wroteMs() >= kIdleBackMs) e.d.restart();
-+                continue;
-+            }
-+            if (!e.d.started()) {
-+                e.d.start();
-+                st.started.push_back(e.dev);
-+                if (!session_) {
-+                    session_ = true;
-+                    usedMin_ = kMaxCap;
-+                    usedMax_ = kMinCap;
-+                }
-+            }
-+            if (!slow || e.d.cap() < slow->d.cap() ||
-+                (e.d.cap() == slow->d.cap() && e.d.rate() < slow->d.rate()))
-+                slow = &e;
-+        }
-+        if (slow) {
-+            want = slow->d.cap();
-+            st.slowest = slow->dev;
-+            usedMin_ = std::min(usedMin_, want);
-+            usedMax_ = std::max(usedMax_, want);
-+        }
-+    }
-+    if (want != applied_) {   // the sysctls are written only when the cap changes
-+        st.cap = want;
-+        applied_ = want;
-+    }
-+    st.nextMs = fast_ ? kLookMs : kLightLookMs;
-+    return st;
-+}
-+
-+}  // namespace writebuf
 +}  // namespace android

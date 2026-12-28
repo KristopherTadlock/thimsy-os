@@ -18897,10 +18897,10 @@ index 8a9818a4280..71dfb13f0c9 100644
      std::thread mThread;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
 new file mode 100644
-index 00000000000..836d13e19e1
+index 00000000000..0efabd52fe6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,444 @@
 +// The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
 +// hotkeys and its hold to quit in a game, Start + Select by default. persist.gammaos.hotkeys.combo
 +// holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
@@ -19048,6 +19048,7 @@ index 00000000000..836d13e19e1
 +    kButtonMap = 8,       // function + the Button Map Button
 +    kShader = 9,          // function + Select
 +    kSwitchScreen = 10,   // function + the Switch Screen Button (Dual Screen, Android only)
++    kMenu = 11,           // L1 + R1 on Start + Select: the running emulator's own menu (step's menu)
 +};
 +
 +// The keys whose hotkey waits for their release (the owner, 2026-12-27: "hotkeys are always on key
@@ -19077,17 +19078,20 @@ index 00000000000..836d13e19e1
 +        }
 +        return kNoHotkey;
 +    }
-+    // Takes the wait of a shoulder button out of the list; false when it has none.
++    // Takes the wait of a shoulder button out of the list; false when it has none, or waits for the menu.
 +    bool takeShoulder(int shoulder, Wait* out) {
 +        for (size_t i = 0; i < list.size(); i++) {
-+            if (list[i].shoulder != shoulder) continue;
++            if (list[i].shoulder != shoulder || list[i].hotkey == kMenu) continue;
 +            *out = list[i];
 +            list.erase(list.begin() + (long)i);
 +            return true;
 +        }
 +        return false;
 +    }
-+    void drop(int dev, int key) { letGo(dev, key); }
++    // The menu waits on L1 and R1 together: without one of them it is forgotten.
++    void drop(int dev, int key) {
++        if (letGo(dev, key) == kMenu) clear();
++    }
 +    void dropDevice(int dev) {
 +        for (size_t i = list.size(); i-- > 0;) {
 +            if (list[i].dev == dev) list.erase(list.begin() + (long)i);
@@ -19116,7 +19120,11 @@ index 00000000000..836d13e19e1
 +    int downDev[2] = {0, 0};   // the controller each was pressed on
 +    bool armed = false;
 +    long armedAt = 0;
-+    bool noop = false;         // L1 and R1 were both pressed on this chord: no hotkey until it ends
++    bool noop = false;         // L1, R1, Start and Select were all down: no other hotkey, and no new chord, until
++                               // Start and Select are both up
++    bool shoulder[2] = {false, false};   // L1 and R1 are down, by their events, on shoulderDev
++    int shoulderDev[2] = {0, 0};
++    int shoulderKey[2] = {0, 0};
 +    Waits waits;
 +    int run = kNoHotkey;       // kHotkey: the hotkey to run
 +    Waits::Wait give;          // kGiveBack: the key the game gets
@@ -19129,7 +19137,10 @@ index 00000000000..836d13e19e1
 +// Start + Select resets many games). held: the combo's buttons are physically down (the caller's
 +// best knowledge). key: the caller's code for it. hotkey: the hotkey this key has (Hotkey), pressed
 +// with hotkeys on; kNoHotkey for none. shoulder: 0 for L1, 1 for R1 (by position), -1 for any other;
-+// otherShoulder: the other one of the two is physically down.
++// shoulderHeld: L1 and R1 are physically down. menu: the program in front has a menu that L1 + R1 +
++// Start + Select opens (its hotkey profile's "menu" action), and hotkeys may run over it now; false for
++// RetroArch, which opens its own by itself. menuSlot: which of Start (0) and Select (1) opens that menu in
++// the program by itself, at its press (the action's "own_button": Flycast's Select), -1 for neither.
 +struct ChordKey {
 +    int slot = -1;
 +    bool down = false;
@@ -19142,18 +19153,36 @@ index 00000000000..836d13e19e1
 +    int key = 0;
 +    int hotkey = kNoHotkey;
 +    int shoulder = -1;
-+    bool otherShoulder = false;
++    bool shoulderHeld[2] = {false, false};
++    bool menu = false;
++    int menuSlot = -1;
 +};
 +
 +// The chord ends: the next one may have hotkeys again.
 +inline void disarm(ChordState& s) { s.armed = s.noop = false; }
 +
++// Whether this press makes L1, R1, Start and Select all down, in whatever order, on one controller. The
++// presses must have been seen here: what is physically down is ahead of the events when several come at once.
++inline bool lastOfFour(const ChordState& s, const Combo& c, const ChordKey& k) {
++    if (!c.startSelect() || !k.down || !k.fresh || (k.slot < 0 && k.shoulder < 0)) return false;
++    for (int i = 0; i < 2; i++) {
++        if (i != k.slot && !(s.down[i] && s.downDev[i] == k.dev && k.held[i])) return false;
++        if (i != k.shoulder && !(s.shoulder[i] && s.shoulderDev[i] == k.dev && k.shoulderHeld[i])) return false;
++    }
++    return true;
++}
++
 +// Both buttons are pressed and armed: another button pressed now is a hotkey, which runs once that
-+// button is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select is RetroArch's
-+// menu combo, so with Start + Select a shoulder button's hotkey runs only if the other shoulder button
-+// was not pressed meanwhile: with both down nothing runs, not even another button's hotkey that waited
-+// (the callers drop the Quit Game Button's own hold as noop comes on), the game gets both, and no hotkey
-+// runs again until Start and Select are let go.
++// button is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select is the menu
++// combo, so with Start + Select a shoulder button's hotkey runs only if the other shoulder button was not
++// pressed meanwhile: with both down no hotkey runs, not even another button's that waited (the callers
++// drop the Quit Game Button's own hold as noop comes on), until Start and Select are let go. What the four
++// do then is the program's. One with a menu (ChordKey::menu) opens it once, as the first of L1 and R1 is let
++// go. The last of the four to be pressed, in any order, is kept from the game (kWait with noop on), and the
++// caller lets go in it of the ones it has: L1 + R1 + Start + Select together resets many games, and no
++// button may stay pressed behind the menu. Where the game already has the button that opens its menu by
++// itself (menuSlot), the menu is open and nothing runs: its key would close it again. Any other program
++// (RetroArch reads the combo itself) gets all four.
 +inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
 +    unsigned act = kPass;
 +    s.run = kNoHotkey;
@@ -19164,6 +19193,30 @@ index 00000000000..836d13e19e1
 +        s.pair = pair;
 +    }
 +    if (!c.enabled) return act;
++    const bool four = lastOfFour(s, c, k);
++    if (k.shoulder >= 0 && (k.down ? k.fresh : s.shoulderDev[k.shoulder] == k.dev)) {
++        s.shoulder[k.shoulder] = k.down;
++        s.shoulderDev[k.shoulder] = k.dev;
++        s.shoulderKey[k.shoulder] = k.key;
++    }
++    if (four && k.menu) {   // L1 and R1 wait for it now, unless it is open, and nothing else does
++        if (k.slot >= 0) {
++            s.down[k.slot] = true;
++            s.downAt[k.slot] = k.t;
++            s.downDev[k.slot] = k.dev;
++        }
++        const bool opens = !s.noop;   // once, until Start and Select are both up
++        s.armed = s.noop = true;
++        if (opens) s.waits.clear();
++        for (int i = 0; i < 2 && opens && (k.menuSlot < 0 || k.menuSlot == k.slot); i++) {
++            s.waits.add({s.shoulderKey[i], k.dev, kMenu, i});
++        }
++        return act | kStopHold | kWait;
++    }
++    if (four) {
++        s.noop = true;
++        if (k.slot >= 0) s.waits.clear();   // (a shoulder button: below, once the other one's is taken)
++    }
 +    if (k.slot >= 0) {
 +        const int me = k.slot, other = 1 - k.slot;
 +        if (k.down && k.fresh) {
@@ -19172,14 +19225,14 @@ index 00000000000..836d13e19e1
 +            s.downAt[me] = k.t;
 +            s.downDev[me] = k.dev;
 +            // A chord whose key-ups went missing (the overlay holds them back) is over.
-+            if (s.armed && !k.held[other]) {
++            if ((s.armed || s.noop) && !k.held[other]) {
 +                disarm(s);
 +                s.waits.clear();
 +            }
 +            if (s.armed) {
 +                act |= kStopHold;   // pressed again before both were let go
 +            } else if (otherDown && k.held[other] && s.downDev[other] == k.dev
-+                       && (!c.window() || k.t - s.downAt[other] <= kWindowMs) && !k.otherHeld && k.canArm) {
++                       && (!c.window() || k.t - s.downAt[other] <= kWindowMs) && !k.otherHeld && k.canArm && !s.noop) {
 +                s.armed = true;
 +                s.armedAt = k.t;
 +                act |= kStopHold | kStartHold;
@@ -19189,13 +19242,14 @@ index 00000000000..836d13e19e1
 +            if (s.armed) {
 +                // Past the hold the quit runs, even if the caller has not got to it yet.
 +                if (k.t - s.armedAt < kHoldMs) act |= kStopHold;
-+                if (!s.down[0] && !s.down[1]) disarm(s);
 +            }
++            if (!s.down[0] && !s.down[1]) disarm(s);
 +        }
 +        return act;
 +    }
 +    if (!k.down) {
 +        const int hotkey = s.waits.letGo(k.dev, k.key);
++        if (hotkey == kMenu) s.waits.clear();   // once: the other shoulder button's release runs nothing
 +        if (hotkey != kNoHotkey && k.canArm) {   // no longer over the game: forgotten
 +            s.run = hotkey;
 +            act |= kHotkey;
@@ -19215,11 +19269,13 @@ index 00000000000..836d13e19e1
 +    }
 +    const bool both = s.armed && k.held[0] && k.held[1];
 +    if (k.shoulder >= 0 && c.startSelect()) {
-+        if (s.waits.takeShoulder(1 - k.shoulder, &s.give)) {
++        const int other = 1 - k.shoulder;
++        if (s.waits.takeShoulder(other, &s.give)) {
 +            act |= kGiveBack;
-+            s.noop = s.armed;
-+        } else if (both && k.otherShoulder) {   // the other one has no hotkey: the game has it already
-+            s.noop = true;
++            // With Start or Select up it is not the four yet: the one pressed again may still complete them.
++            if (both) s.noop = true;
++        } else if (both && s.shoulder[other] && s.shoulderDev[other] == k.dev && k.shoulderHeld[other]) {
++            s.noop = true;   // the other one has no hotkey: the game has it already
 +        }
 +        if (s.noop) s.waits.clear();   // a third button that was waiting runs nothing either
 +    }
@@ -19232,9 +19288,10 @@ index 00000000000..836d13e19e1
 +
 +// ---- RetroArch's own menu combo (hotkey_combo_plan.md D6) ----
 +
-+// input_menu_toggle_gamepad_combo is "2" (L3 + R3) on Android, as RetroArch's config there ships. On
-+// Linux Thimsy's default is "3" (L1 + R1 + Start + Select), which each config file got once (the profile's
-+// provisioning rule) and which no hotkey combo clashes with: those four buttons run no hotkey (step above).
++// input_menu_toggle_gamepad_combo: Thimsy's default is "3" (L1 + R1 + Start + Select), which each config file
++// got once (Android: nanora::raMenuComboOnce; Linux: the profile's provisioning rule) and which no hotkey
++// combo clashes with: those four buttons run no hotkey (step above). A "2" (L3 + R3) is the user's pick, or an
++// Android config whose hotkeys the user had changed.
 +// While the hotkey combo is L3 + R3 and Universal Hotkeys is on, Nano moves a "2" to "7" (Hold Start),
 +// so a hotkey chord does not open RetroArch's menu too, and puts "2" back after. Only a value Nano
 +// moved is put back: the marker says Nano moved it. It is one marker for all the config files, not one
@@ -19242,7 +19299,7 @@ index 00000000000..836d13e19e1
 +// and that "7" is Nano's too.
 +inline constexpr const char* kRaComboKey = "input_menu_toggle_gamepad_combo";
 +inline constexpr const char* kRaComboMovedProp = "persist.gammaos.hotkeys.ra_combo_moved";
-+inline constexpr const char* kRaComboDefault = "3";   // Thimsy's own on Linux, never moved
++inline constexpr const char* kRaComboDefault = "3";   // Thimsy's own, never moved
 +inline constexpr const char* kRaComboSticks = "2";    // L3 + R3
 +inline constexpr const char* kRaComboMoved = "7";
 +
@@ -19258,7 +19315,7 @@ index 00000000000..836d13e19e1
 +// One pass over the config files, by their values (cur: "" for a file that has none or could not be
 +// read). marked: the marker before. A value other than L3 + R3, or the moved one with the
 +// marker, is the user's: never written. The marker stays while a moved value may be left somewhere:
-+// a "7" in a file, or a file that could not be read.
++// a "7" in a file, or a file that could not be read (the one on a card that is out too).
 +inline RaComboPass raComboPass(bool active, bool marked, const std::vector<std::string>& cur) {
 +    RaComboPass p;
 +    bool moved = false, seven = false, unknown = false;
@@ -19290,10 +19347,10 @@ index 00000000000..836d13e19e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..dddbf0d8d92
+index 00000000000..7a815c627cc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1085 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -19466,6 +19523,24 @@ index 00000000000..dddbf0d8d92
 +    return false;
 +}
 +
++// RetroArch's menu on L1 + R1 + Start + Select, once for each config (Android; nanora::raMenuComboOnce has the
++// rule): the default one and the one its launches pass, so a card that was out gets its turn when it is back.
++// provision's lock is held.
++void raMenuComboLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
++    if (retroarchRuns(running, profiles)) return;   // it writes its config when it closes
++    char mark[PROPERTY_VALUE_MAX] = {};
++    property_get(hkcombo::kRaComboMovedProp, mark, "0");
++    for (const std::string& f : ruleFiles(ra.defaultCfg, ra.launchCfg, ra.defaultCfg)) {
++        const nanora::RaMenu r = nanora::raMenuComboOnce(ra.raw(f), ra.defaultCfgDir, ra.raw, atoi(mark) != 0);
++        if (r == nanora::RaMenu::kSet)
++            ALOGI("hotkeys: %s: RetroArch's menu is on L1 + R1 + Start + Select; its own Select hotkeys are off", f.c_str());
++        else if (r == nanora::RaMenu::kKept)
++            ALOGI("hotkeys: %s: RetroArch's hotkeys are the user's own; left", f.c_str());
++        else if (r == nanora::RaMenu::kWaits)
++            ALOGI("hotkeys: %s: RetroArch's menu combo waits for its config or its overrides", f.c_str());
++    }
++}
++
 +// raComboSync with provision's lock held. running: the emulators with a process.
 +void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
 +    if (retroarchRuns(running, profiles)) return;
@@ -19499,6 +19574,11 @@ index 00000000000..dddbf0d8d92
 +            break;
 +        }
 +    }
++    // RetroArch's folder is on a card, but its config cannot be seen there now, so launches pass the default
++    // one: the card's may hold Nano's "7", and the marker must still be there when it is back.
++    char raDir[PROPERTY_VALUE_MAX] = {};
++    property_get(nanora::kRaDirProp, raDir, "");
++    if (raDir[0] && files.size() == 1) cur.push_back(std::string());
 +    const hkcombo::RaComboPass pass = hkcombo::raComboPass(active, marked, cur);
 +    bool failed = false;
 +    for (size_t f = 0; f < files.size(); f++) {
@@ -20006,10 +20086,12 @@ index 00000000000..dddbf0d8d92
 +        }
 +        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
 +    }
-+    // RetroArch's menu combo, also with hotkeys off: that puts RetroArch's back. After the rules, which
-+    // bring Linux's config Thimsy's default once ("3", which never moves): before them, a "2" that is about
-+    // to be replaced would first be moved, and a "7" Nano moved is replaced as well, not put back to "2".
-+    // The marker is cleared here once no file holds Nano's "7".
++    // RetroArch's menu combo, also with hotkeys off: that puts RetroArch's back. After the once-only step that
++    // brings a config Thimsy's default ("3", which never moves): raMenuComboLocked on Android, a rule of the
++    // profile on Linux, both with hotkeys off too. Before it, a "2" that is about to be replaced would first be
++    // moved, and a "7" Nano moved is replaced as well, not put back to "2". The marker is cleared here once no
++    // file holds Nano's "7".
++    if (host.androidSteps && ra.ready) raMenuComboLocked(runningNow(), ra, profiles);
 +    if (ra.ready) raComboSyncLocked(runningNow(), ra, profiles);
 +    // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
 +    // what was read above under it (the running apps, the moved folders) no longer holds after it.
@@ -20182,7 +20264,14 @@ index 00000000000..dddbf0d8d92
 +    if (lock < 0) return;
 +    if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
 +    const RaFiles ra = filesOf(host);
-+    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfilesFrom(host.profileDirs));
++    if (ra.ready) {
++        const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
++        const std::set<std::string> running = runningOf(host);
++        std::set<std::string> launched = running;
++        addLaunched(&launched);   // as provision: the step is for good, and RetroArch writes its config back
++        if (host.androidSteps) raMenuComboLocked(launched, ra, profiles);
++        raComboSyncLocked(running, ra, profiles);
++    }
 +    close(lock);
 +}
 +
@@ -20349,7 +20438,7 @@ index 00000000000..dddbf0d8d92
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..4438bda6b1e
+index 00000000000..e3896071659
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 @@ -0,0 +1,273 @@
@@ -20470,9 +20559,9 @@ index 00000000000..4438bda6b1e
 +// the app's own folder), as the app would write it. Runs first, with Universal Hotkeys on or off, D1's
 +// MAME profiles and the platform's core options (Host::coreOptions), while RetroArch's settings folder is
 +// there, and the move of the emulators' L2/R2 key pins to the trigger axes (NanoTriggerPins.h); and after
-+// the rules raComboSync, also with them off (after: they bring RetroArch's menu combo to Thimsy's
-+// default). A profile whose app is being launched (launchMarkCovers) is left to the launch. provision()
-+// is provisionWith the platform's Host (NanoHotkeysRun.cpp).
++// the rules RetroArch's menu on L1 + R1 + Start + Select, once (Android: nanora::raMenuComboOnce; on Linux it
++// is one of the rules), then raComboSync, both also with them off. A profile whose app is being launched
++// (launchMarkCovers) is left to the launch. provision() is provisionWith the platform's Host (NanoHotkeysRun.cpp).
 +void provision(const std::string& skipPkg);
 +void provisionWith(const Host& host, const std::string& skipPkg);
 +
@@ -20567,8 +20656,8 @@ index 00000000000..4438bda6b1e
 +void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
 +void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId);
 +
-+// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
-+// while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
++// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start instead
++// of L3 + R3 while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
 +// RetroArch runs: it writes its settings when it closes, and the next run moves them again.
 +// raComboSync() is raComboSyncWith the platform's Host (NanoHotkeysRun.cpp).
 +void raComboSync();
@@ -38557,10 +38646,10 @@ index 00000000000..8355a9b36d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..dd96b52c48d
+index 00000000000..4fbc8720601
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1631 @@
+@@ -0,0 +1,1635 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -38914,9 +39003,13 @@ index 00000000000..dd96b52c48d
 +        ui->result.browserHint = bmap::browserHint(bs);
 +    } else {
 +        std::map<std::string, std::string> actions;
-+        for (const auto& p : profiles)
-+            if (p.id == ctx.emulator) actions = bmap::profileActions(njson::serialize(p.json, false));
-+        std::vector<bmap::HotkeyRow> rows = bmap::chordRows(actions, env, ui->pad, devkeys::functionPrompt(), devkeys::current().sharedBack);
++        std::string name;
++        for (const auto& p : profiles) {
++            if (p.id != ctx.emulator) continue;
++            actions = bmap::profileActions(njson::serialize(p.json, false));
++            name = p.name;
++        }
++        std::vector<bmap::HotkeyRow> rows = bmap::chordRows(actions, env, ui->pad, devkeys::functionPrompt(), devkeys::current().sharedBack, name);
 +        rows.insert(rows.end(), ui->result.hotkeys.begin(), ui->result.hotkeys.end());
 +        ui->result.hotkeys = rows;
 +    }

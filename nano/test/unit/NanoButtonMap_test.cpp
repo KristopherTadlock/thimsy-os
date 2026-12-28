@@ -1482,6 +1482,39 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     EXPECT_EQ(0, discRows());
 }
 
+// L1 + R1 + Start + Select: a row where the profile's "menu" action is a key, named for the emulator, whatever
+// the hotkey combo is. None with Universal Hotkeys or Controller Bindings off, or for a program
+// with no menu; RetroArch's own setting has its row from its reader, not from here.
+TEST(ButtonMapHotkeys, TheMenuRowFollowsTheProfile) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    const std::string fn = devkeys::builtin().functionPrompt();
+    auto keysOf = [&](const std::map<std::string, std::string>& actions, const PadModel& pad, const std::string& name) {
+        std::string keys;
+        for (const auto& r : chordRows(actions, env, pad, fn, false, name))
+            if (r.action.size() > 5 && r.action.substr(r.action.size() - 5) == " Menu" && r.action != "Quick Menu") keys += r.keys + "=" + r.action;
+        return keys;
+    };
+    const std::string four = "L1 + R1 + Start + Select=";
+    for (const char* driver : {"key", "key_toggle", "key_hold", "key_sequence"})
+        EXPECT_EQ(four + "Dolphin Menu", keysOf({{"menu", driver}}, cube(), "Dolphin")) << driver;
+    EXPECT_EQ("", keysOf({{"menu", "retroarch_cmd"}}, cube(), "RetroArch"));
+    EXPECT_EQ("", keysOf({{"menu", "none"}}, cube(), "Dolphin"));
+    EXPECT_EQ("", keysOf({{"quit", "exit"}}, cube(), "Other apps"));
+    const std::map<std::string, std::string> acts = {{"save_state", "key"}, {"menu", "key"}};
+    EXPECT_EQ(four + "YabaSanshiro 2 Menu", keysOf(acts, cube(true, true), "YabaSanshiro 2"));   // ABXY Swap on
+    for (const char* combo : {"BUTTON_THUMBL+BUTTON_THUMBR", "NONE"}) {
+        props["persist.gammaos.hotkeys.combo"] = combo;
+        EXPECT_EQ(four + "Dolphin Menu", keysOf(acts, cube(), "Dolphin")) << combo;
+    }
+    for (const char* off : {"persist.gammaos.hotkeys.enable", "sys.gammaos.bindings.enabled"}) {
+        props.clear();
+        props[off] = "0";
+        EXPECT_EQ("", keysOf(acts, cube(), "Dolphin")) << off;
+    }
+}
+
 TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     std::map<std::string, std::string> props;
     ReaderEnv env;

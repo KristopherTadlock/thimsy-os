@@ -7,6 +7,7 @@
     "com.retroarch.ra32"
   ],
   "note": "Rewind works where the core supports it and Rewind is turned on in RetroArch's settings. Next disc opens the core's virtual disc tray, picks the next disc of the game's .m3u playlist and closes the tray.",
+  "menu_elsewhere": "RetroArch opens its menu with its own buttons, L1 + R1 + Start + Select: Nano sends it nothing for them",
   "pause": {"driver": "appctl", "fallback": "none"},
   "actions": {
     "save_state": {

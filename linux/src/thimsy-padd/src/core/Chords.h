@@ -81,9 +81,17 @@
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
 //   on its own quits. It never opens the Quick Menu over a game.
-//   Start + Select + L1 + R1 runs nothing: it is RetroArch's own menu combo. The second of L1 and R1
-//   pressed while the first is held gives the game both (takeGiven), and no hotkey runs again until
-//   Start and Select are let go. That holds for every game, whatever hotkeys L1 and R1 have.
+//   Start + Select + L1 + R1 opens the running emulator's own menu (the owner, 2026-12-27) and runs no
+//   hotkey, whatever hotkeys L1 and R1 have; none runs again until Start and Select are let go. Over a
+//   game whose profile has a "menu" action padd can send (setOwnMenu) the last of the four, pressed in any
+//   order, stays from the game, and the others it has are let go in it (takeLetGo): it never has all four
+//   (they reset many games), and none stays pressed in an emulator that stops reading the pad. The action
+//   runs once, as the first of L1 and R1 is let go, unless the game has the button that opens its menu
+//   by itself (Flycast's Select): the key would close it again.
+//   RetroArch opens its menu by itself: the second of L1 and R1 gives the game both (takeGiven), as over
+//   a game with no menu, and padd sends nothing.
+//   With the combo on L3 + R3, or off, the same four buttons still open the menu (menuCombo_), as they do
+//   in RetroArch, and Start + Select does nothing else then.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -236,12 +244,12 @@ struct ChordAction {
     // state changed (down). FunctionHold: a clean hold started or ended (down; holdSinceMs is when
     // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
     // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game), or the function
-    // button with holdHome.
+    // button with holdHome. The menu of L1 + R1 + Start + Select is a Hotkey, "menu".
     enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
-    std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next
+    std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next, menu
     int key = -1;         // Back: the code to send on the controller's pad
     bool down = false;    // Function, FunctionHold: held now
     bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
@@ -279,6 +287,12 @@ class Chords {
     void setGame(const std::string& stage);
     // A game runs: the stage's, or one with no stage (ChordConfig::gameWithoutStage).
     bool gameRunning() const { return game_; }
+    // The game's profile has a "menu" action L1 + R1 + Start + Select sends (HotkeyRouter::opensMenu).
+    // button: BTN_START or BTN_SELECT where that one opens the menu in the game by itself, else -1.
+    void setOwnMenu(bool on, int button = -1) {
+        ownMenu_ = on;
+        ownMenuButton_ = button;
+    }
     // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
     // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
@@ -291,6 +305,10 @@ class Chords {
     // codes (L1 + R1 + Start + Select, hkcombo::kGiveBack), once. The caller stops keeping them in the same
     // batch, so their press goes out with the key that gave them back and their release when it comes.
     std::set<uint16_t> takeGiven(int controller);
+    // Buttons the game has that this controller lets go in it now, though they are still held: L1, R1,
+    // Start and Select are all down over an emulator with a menu. Once, as gamepad.rst codes (the built-in
+    // pad's). The caller keeps them from here on, so their release goes out in the same batch.
+    std::set<uint16_t> takeLetGo(int controller);
     // The controller went away: forgets it. Call it before the device reports its
     // releases, so they count as the pad going, not as keys let go.
     void controllerGone(int controller);
@@ -344,9 +362,9 @@ class Chords {
     // A, B, X, Y, L1, R1, L2, R2, L3, R3, Start and Select by position (NanoPadStandard.h) and the
     // d-pad's keys, less the combo's own two. Home, a function button and the keys no standard pad
     // has (BTN_C, BTN_Z, paddles as BTN_TRIGGER_HAPPY*) never count, as on Android.
-    bool comboOtherButton(int controller, uint16_t code) const;
+    bool comboOtherButton(const android::hkcombo::Combo& combo, int controller, uint16_t code) const;
     // A comboOtherButton held on any pad, other than code on controller.
-    bool comboOtherHeld(int controller, uint16_t code) const;
+    bool comboOtherHeld(const android::hkcombo::Combo& combo, int controller, uint16_t code) const;
     // The position games see a key at: after ABXY Swap.
     Phys seenAs(uint16_t code) const;
     // The Disc Swap Button (cfg_.disc), by position before ABXY Swap.
@@ -363,6 +381,12 @@ class Chords {
     void dropWaits();
     // One key edge through hkcombo::step; returns whether to keep it from the game (its hotkey waits).
     bool comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
+    // The same for one of the two chords: combo_, or menuCombo_, which has only the menu.
+    bool stepCombo(android::hkcombo::ChordState* s, const android::hkcombo::Combo& combo, int controller,
+                   uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
+    // The combo's buttons went without being let go (codes: gamepad.rst's; null: the whole controller).
+    void comboGone(android::hkcombo::ChordState* s, const android::hkcombo::Combo& combo, int controller,
+                   const std::set<uint16_t>* codes);
     // A view to open; with the menu hidden and no Nano menu over the game, the tap's Menu instead.
     void summon(int which, int controller, std::vector<ChordAction>* out);
     void action(ChordAction::Kind kind, int controller, std::vector<ChordAction>* out);
@@ -406,6 +430,10 @@ class Chords {
 
     android::hkcombo::ChordState combo_;  // downDev: the controller each combo button came from
     int64_t comboHoldAt_ = -1;            // the combo's hold to quit
+    // Start + Select while it is not the combo: only for the menu of L1 + R1 + Start + Select.
+    android::hkcombo::ChordState menuCombo_;
+    bool ownMenu_ = false;                // setOwnMenu
+    int ownMenuButton_ = -1;
 
     android::hkcombo::Waits fnWaits_;  // pressed with the function button held (combo_.waits: with the combo)
     // The presses kept from a device: (controller, gamepad.rst code) -> the device's own code. given_: those
@@ -413,6 +441,7 @@ class Chords {
     std::map<std::pair<int, uint16_t>, uint16_t> kept_;
     std::set<std::pair<int, uint16_t>> given_;
     std::map<int, std::set<uint16_t>> giveBack_;
+    std::map<int, std::set<uint16_t>> letGo_;  // by controller, for takeLetGo
 
     // Back on its own path (the built-in pad's).
     bool backDown_ = false;   // held, and its press took Back's path
