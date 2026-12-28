@@ -2090,7 +2090,7 @@ void NanoMenu::overlayGpuDrop() {
     esdeArtCancelAll();
     for (auto& kv : mEsdeTexCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mEsdeTexCache.clear();
-    mEsdeMediaUse.clear();
+    mEsdeArtUse.clear();
     for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
     mEsdeSvgCache.clear();
     for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);

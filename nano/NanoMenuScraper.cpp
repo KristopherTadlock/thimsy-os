@@ -721,7 +721,6 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
         mEsdeTexCache.erase(t);
     }
     mEsdePngDims.erase(dest);
-    mEsdeMediaUse.erase(dest);
     esdeArtForget(dest);
     mDisplayDirty = true;
     mBoxartPickRom.clear();
@@ -1107,8 +1106,7 @@ void NanoMenu::scraperReloadFromDisk() {
 void NanoMenu::scraperArtTick() {
     mBoxartPrevFrameClock = mBoxartFrameClock;
     mBoxartFrameClock = mBoxartUseClock;
-    mEsdeMediaPrevFrameClock = mEsdeMediaFrameClock;
-    mEsdeMediaFrameClock = mEsdeMediaClock;
+    mEsdeArtUse.frame();
     mScrapeBoxartOn = scraperBoxartEnabled();
     mNdsTileIcon = mNdsTheme && property_get_bool("persist.gammaos.nano.nds.tileicon", false);
     // The ES-DE theme browses games through its own selection (not the shared mPs3CatIdx
@@ -1785,7 +1783,6 @@ void NanoMenu::scraperDrainResults() {
                     mEsdeTexCache.erase(t);
                 }
                 mEsdePngDims.erase(f);
-                mEsdeMediaUse.erase(f);
                 esdeArtForget(f);
             }
             e.extrasWritten.clear();

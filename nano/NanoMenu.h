@@ -68,6 +68,7 @@
 #include "NanoScrapePlan.h"  // a game's "not found" note (ScrapeEntry::notFound)
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeArt.h"      // which of the theme engine's pictures stay in graphics memory
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
@@ -2750,7 +2751,7 @@ private:
     // frame). A caller with a fallback (defaultImage, text label) should draw nothing meanwhile.
     struct EsdeSvg { GLuint tex = 0; int w = 0, h = 0; bool pending = false; };
     std::map<std::string, EsdeSvg> mEsdeSvgCache;
-    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
+    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH, int texW, int texH);
     // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
     // given system's values (the parser leaves ${system.*} raw so art/logos resolve per
     // system: slate uses the folder, Art Book Next the filename stem).
@@ -2759,10 +2760,12 @@ private:
     // within boxW x boxH. SVG goes through esdeRasterSvg; raster art uses mEsdeTexCache +
     // native dims (mEsdePngDims, one stbi_info per file). No double-free: raster textures
     // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
-    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
+    // texW x texH: the box to make the picture for when it is drawn at a passing size, as the focused
+    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in.
+    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0);
     std::map<std::string, std::pair<int, int>> mEsdePngDims;
-    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes (and an
-    // SVG's first raster) to a small pool that decodes into RGBA buffers; the render thread only
+    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes and SVG
+    // rasters to a small pool that decodes into RGBA buffers; the render thread only
     // uploads finished buffers, within mEsdeDecodeBudget per frame. A result is applied only if
     // its ticket still matches mEsdeArtPending, so a cache clear (esdeArtCancelAll) or a replaced
     // file (esdeArtForget) can never receive a stale picture.
@@ -5235,11 +5238,10 @@ private:
     // The system folder a rom was scanned in and its path below it ("Game/EBOOT.PBP"); false for
     // a rom outside every scanned folder. sysIdx < 0 searches every system.
     bool esdeRomSubPath(const std::string& romPath, int sysIdx, int* outSys, std::string* outDir, std::string* outRel);
-    // Game media textures in mEsdeTexCache, least recently drawn dropped past 96 images / 128 MB.
-    struct EsdeMediaUse { uint64_t used = 0; size_t bytes = 0; };
-    std::unordered_map<std::string, EsdeMediaUse> mEsdeMediaUse;
-    uint64_t mEsdeMediaClock = 0, mEsdeMediaFrameClock = 0, mEsdeMediaPrevFrameClock = 0;
-    void esdeMediaTouch(const std::string& path);
+    // The pictures in mEsdeTexCache, mEsdeSvgCache and mEsdeAnimCache: the least recently drawn go over a
+    // limit (NanoEsdeArt.h).
+    esdeart::Use mEsdeArtUse;
+    void esdeArtTrim();
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);

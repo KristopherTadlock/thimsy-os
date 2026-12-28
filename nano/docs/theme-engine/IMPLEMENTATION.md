@@ -116,7 +116,8 @@ video.
 
 - Parse once (on set change), never per frame.
 - Texture cache (`mEsdeTexCache`, path -> GL texture) caches decodes, including misses (0),
-  and is freed on reload. Game covers reuse the shared bounded async art path.
+  gives up the ones not drawn for the longest past 128 MB (`NanoEsdeArt.h`, with the SVGs and the
+  animations) and is freed on reload. Game covers reuse the shared bounded async art path.
 - `mEsdeSysList` is a reused vector; the per-frame path only walks the resolved element
   list and draws. GLES2 only; no new shaders.
 

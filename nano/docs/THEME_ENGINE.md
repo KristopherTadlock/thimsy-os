@@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
 its contain-fit size in the box. The decode chain is picked per extension, with a universal
 fallback so a theme never silently draws nothing:
 
-- `.svg` -> nanosvg, rasterized at the box size (vector, aspect-fit, cached).
+- `.svg` -> nanosvg, rasterized on a decode worker at the box size, or at the size it rests at while it
+  grows or shrinks (`esdeart::restingScale`): vector, aspect-fit, cached.
 - `.png` -> libpng (`loadColorIconTexAbs`).
 - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
 - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
@@ -437,7 +438,8 @@ Dependencies (both already suitable for a system binary / low-end target):
   The per-frame path only walks the resolved element list and draws.
 - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
   and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
-  that changes the target size. Bound the cache and evict LRU.
+  that changes the target size. Past 128 MB the ones not drawn for the longest go (`NanoEsdeArt.h`),
+  never one drawn in this frame or the last.
 - **Reuse the shared art path.** Game covers/fan-art use the existing async
   `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
   decode a whole gamelist on the render thread.

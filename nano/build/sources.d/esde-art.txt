@@ -1,0 +1,3 @@
+# The ES-DE theme engine's pictures in graphics memory (NanoEsdeArt.h).
+[test-unit]
+test/unit/NanoEsdeArt_test.cpp

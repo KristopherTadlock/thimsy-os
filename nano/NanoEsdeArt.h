@@ -1,0 +1,125 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The ES-DE theme engine's pictures (NanoThemeEngine.cpp): which stay in graphics memory, and at which
+// size one is made that is drawn at a changing size. The textures themselves are the engine's.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace android {
+namespace esdeart {
+
+// The pictures in graphics memory by their cache key: a theme's, the games' and the frames of an
+// animation. Over the limit the ones not drawn for the longest go, never one drawn in this frame or the
+// last, so a screen that needs more than the limit keeps all it draws.
+class Use {
+public:
+    static constexpr size_t kMaxBytes = 128u << 20;
+
+    // A texture was made for key, or made again at another size.
+    void made(const std::string& key, size_t bytes) {
+        Entry& e = mEntries[key];
+        mBytes = mBytes - e.bytes + bytes;
+        e.bytes = bytes;
+        e.frame = mFrame;
+        mGrown = true;
+    }
+    void drawn(const std::string& key) {
+        auto it = mEntries.find(key);
+        if (it != mEntries.end()) it->second.frame = mFrame;
+    }
+    void forget(const std::string& key) {
+        auto it = mEntries.find(key);
+        if (it == mEntries.end()) return;
+        mBytes -= it->second.bytes;
+        mEntries.erase(it);
+    }
+    void clear() {
+        mEntries.clear();
+        mBytes = 0;
+        mGrown = false;
+    }
+    // A new frame begins.
+    void frame() { mFrame++; }
+
+    // The keys whose textures are to go, already forgotten here. Only after a texture was made: what one
+    // screen drew over the limit is still there after a menu was open over it. Down to three quarters of
+    // the limit, so that not every new picture sends one away.
+    std::vector<std::string> over() {
+        std::vector<std::string> out;
+        if (!mGrown) return out;
+        mGrown = false;
+        if (mBytes <= kMaxBytes) return out;
+        std::vector<std::pair<uint64_t, std::string>> old;
+        for (const auto& e : mEntries)
+            if (e.second.frame + 1 < mFrame) old.push_back({e.second.frame, e.first});
+        std::sort(old.begin(), old.end());
+        for (auto& o : old) {
+            if (mBytes <= kMaxBytes / 4 * 3) break;
+            forget(o.second);
+            out.push_back(std::move(o.second));
+        }
+        return out;
+    }
+
+    size_t bytes() const { return mBytes; }
+    size_t size() const { return mEntries.size(); }
+
+private:
+    struct Entry {
+        size_t bytes = 0;
+        uint64_t frame = 0;   // the last frame that drew it
+    };
+    std::unordered_map<std::string, Entry> mEntries;
+    size_t mBytes = 0;
+    uint64_t mFrame = 1;
+    bool mGrown = false;
+};
+
+// The scale to make a picture at that is drawn at `now`, on its way between two scales it rests at: one
+// of the two, so it is made twice and no more, and at rest it is made at the very size it is drawn. On
+// the way it is the larger one drawn smaller, but never at less than half its size, where a texture
+// without mipmaps shimmers.
+inline float restingScale(float now, float a, float b) {
+    const float lo = std::min(a, b), hi = std::max(a, b);
+    return now <= lo + 0.001f || now * 2.0f < hi ? lo : hi;
+}
+
+// The size of a w x h picture fitted into a box, its shape kept.
+inline std::pair<int, int> fit(int w, int h, int boxW, int boxH) {
+    if (w < 1 || h < 1) return {0, 0};
+    const float s = std::min((float)boxW / (float)w, (float)boxH / (float)h);
+    return {std::max(1, (int)((float)w * s + 0.5f)), std::max(1, (int)((float)h * s + 0.5f))};
+}
+
+// Whether a picture w wide stands in better than one bestW wide (0: none yet) for one that is still being
+// made at wantW: the smallest that is large enough, else the largest.
+inline bool standsInBetter(int w, int bestW, int wantW) {
+    if (bestW <= 0) return true;
+    if (w >= wantW) return bestW < wantW || w < bestW;
+    return bestW < wantW && w > bestW;
+}
+
+}  // namespace esdeart
+}  // namespace android
