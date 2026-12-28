@@ -304,6 +304,19 @@ class CommittedTree(unittest.TestCase):
             frags = self.tree.build_merge(target).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
             self.assertIn("board/rk3566/linux.d/bootscreen.fragment", frags)
 
+    def test_rk3566_sets_up_the_memory_beside_the_start(self):
+        # BOOT-1500: the option, what it depends on in ROCKNIX's config, and that the build takes it. The
+        # clearing of freed memory is the owner's to decide, so nothing here changes it.
+        have = kernel_options(LINUX / "board" / "rk3566" / "linux.d")
+        self.assertEqual(have.get("CONFIG_DEFERRED_STRUCT_PAGE_INIT"), "y")
+        self.assertNotIn("CONFIG_INIT_ON_FREE_DEFAULT_ON", have)
+        base = kernel_options(LINUX / "gpl/generated/rk3566/linux/config")
+        for opt in ("CONFIG_SPARSEMEM", "CONFIG_64BIT", "CONFIG_INIT_ON_FREE_DEFAULT_ON"):
+            self.assertEqual(base.get(opt), "y", opt)
+        self.assertNotEqual(base.get("CONFIG_KMSAN"), "y")
+        frags = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+        self.assertIn("board/rk3566/linux.d/boot-parallel.fragment", frags)
+
     def test_usb_ethernet_adapters_are_built_in(self):
         # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
         for board in ("rk3566", "qemu-aarch64-virt"):

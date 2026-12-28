@@ -1,0 +1,10 @@
+# A faster start (BOOT-1500; DECISIONS.md CU-BOOT-1500-1).
+# SPDX-License-Identifier: MIT
+#
+# DEFERRED_STRUCT_PAGE_INIT: the kernel sets up the page records of the first
+# part of the memory by itself and those of the rest on a kernel thread, beside
+# the start's other work, before /init runs. The memory is the same and so is
+# what its records hold. dmesg says "node 0 deferred pages initialised in",
+# which tools/boot_times.py prints. What it depends on (SPARSEMEM, 64BIT, no
+# KMSAN) is in ROCKNIX's config.
+CONFIG_DEFERRED_STRUCT_PAGE_INIT=y
