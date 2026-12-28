@@ -16,18 +16,10 @@
 
 // The GammaEQ chain on interleaved stereo S16 (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-2).
 //
-// The stages are nano/GammaEqDsp.h's, compiled as they are: a copy of AudioFlinger's
-// GammaEQ modules. EqChain.cpp is the only file that includes it. process() is the apply step
-// after the gate, in AudioFlinger's order:
-//
-//     S16 -> float (/ 32768), preamp, speaker PEQ (its pregain, stage 1, stage 2, soft limit),
-//     CrystalizerLite, Low Band Protector, Mid Protector, StereoWidenerHB, postgain,
-//     float -> S16 (* 32768, clamped, lrintf)
-//
-// Two differences, neither changing a sample: the stages' parameters are loaded when a key changes
-// (load()), not polled once a second, and each stage's coefficients are worked out at that load
-// rather than once per buffer (updateCoef reads only the parameters and the rate). The sample rate
-// is the stream's (48000 on every Thimsy dmix; Android always passes 48000).
+// The chain is nano/GammaEqDsp.h's, the same file Android's AudioFlinger runs; EqChain.cpp is the
+// only file here that includes it. This class turns S16 into float (/ 32768) and back (* 32768, clamped,
+// lrintf), and reads the settings from a snapshot. The order of the stages, the fade and the limiter are
+// in the header.
 #pragma once
 
 #include <stddef.h>
@@ -49,25 +41,28 @@ class EqChain {
     EqChain(const EqChain&) = delete;
     EqChain& operator=(const EqChain&) = delete;
 
-    // Loads every stage's parameters and the two global gains from snap, through GammaEqDsp.h's own
-    // loaders (loadSpeakerPEQFromProps, crystLoad, lbpLoad, mpLoad, wideLoad), and works out the
-    // coefficients for rate. A stage's filter state is kept, as on Android: the PEQ clears its own
-    // when it is switched on from off. The numbers are read with a decimal point whatever locale the
-    // game has set.
-    void load(const Snapshot& snap, unsigned rate);
+    // A stream opened, or its rate is known now: snap's settings from the first sample on, no fade.
+    // nullptr: the gate is closed, the plain input. The numbers are read with a decimal point whatever
+    // locale the game has set.
+    void start(const Snapshot* snap, unsigned rate);
 
-    // False when no stage is on and both gains are 0 dB: Android's sink then leaves the buffer as
-    // it is, and so does the plugin (a plain copy).
-    bool active() const;
+    // The settings, or the gate (nullptr: closed), while the stream plays. What changes fades in over
+    // fadeFrames(); nothing happens when the sound stays the same.
+    void set(const Snapshot* snap);
+
+    // False when nothing is on and no fade runs: the samples would stay as they are, and the plugin makes
+    // a plain copy.
+    bool busy() const;
+
+    // The length of a fade, 20 ms.
+    size_t fadeFrames() const;
 
     // The chain over `frames` interleaved stereo S16 frames, in place.
     void process(int16_t* interleaved, size_t frames);
 
  private:
-    struct Stages;
-    std::unique_ptr<Stages> s_;
-    float preamp_ = 1.0f;
-    float postamp_ = 1.0f;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     float tmp_[2 * kChunkFrames];
 };
 

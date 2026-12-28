@@ -122,6 +122,7 @@ NanoDockWake_test	-	-
 NanoEarlyAudio_test	-	-
 NanoEffectSteps_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
+NanoEqUpdate_test	-	-
 NanoEsdeArt_test	-	-
 NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-

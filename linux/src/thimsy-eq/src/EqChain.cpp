@@ -14,30 +14,15 @@
  * limitations under the License.
  */
 
-// The GammaEQ chain (EqChain.h) on nano/GammaEqDsp.h's stages.
+// The GammaEQ chain (EqChain.h) on nano/GammaEqDsp.h.
 
 #include "EqChain.h"
 
 #include <locale.h>
 #include <math.h>
 
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <vector>
-
-// GammaEqDsp.h as Android compiles it: its property calls are compat/cutils/properties.h's (they read
-// the PropScope's snapshot), its std::atomic and std::min come from the headers above (bionic's
-// headers bring them in on Android). Warnings the header was never built against are not ours to
-// fix here: the stages stay as AudioFlinger's copy has them (the header's own rule: "keep the two
-// copies identical").
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wunused-variable"
-#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+// Its property calls are compat/cutils/properties.h's: they read the PropScope's snapshot.
 #include "GammaEqDsp.h"
-#pragma GCC diagnostic pop
 
 namespace thimsyeq {
 
@@ -61,57 +46,43 @@ class CLocale {
     const locale_t old_;
 };
 
+gammaeq::Params paramsOf(const Snapshot& snap) {
+    const PropScope scope(snap);
+    const CLocale numbers;
+    return gammaeq::loadParams();
+}
+
 }  // namespace
 
-struct EqChain::Stages {
-    gammaeq::SpeakerPEQ peq;
-    gammaeq::StereoWidenerHB wide;
-    gammaeq::CrystalizerLite cryst;
-    gammaeq::LowBandProtector lbp;
-    gammaeq::MidProtector mp;
+struct EqChain::Impl {
+    gammaeq::Chain chain;
 };
 
-EqChain::EqChain() : s_(new Stages()) {}
+EqChain::EqChain() : impl_(new Impl()) {}
 
 EqChain::~EqChain() = default;
 
-void EqChain::load(const Snapshot& snap, unsigned rate) {
-    PropScope scope(snap);
-    const CLocale numbers;
-    gammaeq::loadSpeakerPEQFromProps(s_->peq);
-    gammaeq::wideLoad(s_->wide);
-    gammaeq::crystLoad(s_->cryst);
-    gammaeq::lbpLoad(s_->lbp);
-    gammaeq::mpLoad(s_->mp);
-    // AudioFlinger's global gains before and after the chain.
-    preamp_ = gammaeq::db2lin(gammaeq::propFloat("persist.sys.gammaeq.preamp_db", 0.0f));
-    postamp_ = gammaeq::db2lin(gammaeq::propFloat("persist.sys.gammaeq.postgain_db", 0.0f));
-    const uint32_t sr = rate;
-    s_->cryst.updateCoef(sr);
-    s_->lbp.updateCoef(sr);
-    s_->mp.updateCoef(sr);
-    s_->wide.updateCoef(sr);
+void EqChain::start(const Snapshot* snap, unsigned rate) {
+    impl_->chain.start(snap != nullptr ? paramsOf(*snap) : gammaeq::Params(), rate);
 }
 
-bool EqChain::active() const {
-    return s_->peq.enabled || s_->wide.enabled || s_->cryst.enabled || s_->lbp.enabled || s_->mp.enabled ||
-           preamp_ != 1.0f || postamp_ != 1.0f;
+void EqChain::set(const Snapshot* snap) {
+    if (snap != nullptr)
+        impl_->chain.set(paramsOf(*snap));
+    else
+        impl_->chain.bypass();
 }
+
+bool EqChain::busy() const { return impl_->chain.busy(); }
+
+size_t EqChain::fadeFrames() const { return impl_->chain.fadeFrames(); }
 
 void EqChain::process(int16_t* x, size_t frames) {
     while (frames > 0) {
         const size_t nf = frames < kChunkFrames ? frames : kChunkFrames;
         const size_t n = nf * 2;
         for (size_t i = 0; i < n; i++) tmp_[i] = (float)x[i] * (1.0f / 32768.0f);
-        if (preamp_ != 1.0f)
-            for (size_t i = 0; i < n; i++) tmp_[i] *= preamp_;
-        s_->peq.process(tmp_, nf, 2);
-        s_->cryst.process(tmp_, nf, 2);
-        s_->lbp.process(tmp_, nf, 2);
-        s_->mp.process(tmp_, nf, 2);
-        s_->wide.process(tmp_, nf, 2);
-        if (postamp_ != 1.0f)
-            for (size_t i = 0; i < n; i++) tmp_[i] *= postamp_;
+        impl_->chain.process(tmp_, nf);
         for (size_t i = 0; i < n; i++) {
             float v = tmp_[i] * 32768.0f;
             v = v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v);

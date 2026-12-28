@@ -75,22 +75,26 @@ int main() {
 
     const std::vector<std::pair<const char*, std::map<std::string, std::string>>> sets = {
         {"gains only", {{"persist.sys.gammaeq.preamp_db", "-3"}}},
-        {"parametric EQ 1 and 2", {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq2", "1"},
-                                   {"persist.sys.spk.peq.b0", "1.1"}, {"persist.sys.spk.peq.a1", "-0.3"}}},
+        {"five bands", {{"persist.sys.spk.eq.bass", "6"}, {"persist.sys.spk.eq.low_mid", "-3"},
+                        {"persist.sys.spk.eq.mid", "2"}, {"persist.sys.spk.eq.high_mid", "-2"},
+                        {"persist.sys.spk.eq.treble", "4"}}},
         {"crystalizer", {{"persist.sys.spk.cryst", "1"}}},
-        {"bass limiter", {{"persist.sys.spk.lbp", "1"}}},
-        {"mid protector", {{"persist.sys.spk.mp", "1"}}},
+        {"bass limiter", {{"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.lbp.thr", "0.05"}}},
+        {"mid protector", {{"persist.sys.spk.mp", "1"}, {"persist.sys.spk.mp.thr", "0.05"}}},
         {"stereo widener", {{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.limit", "0.5"}}},
         {"every stage", {{"persist.sys.gammaeq.preamp_db", "-3"}, {"persist.sys.gammaeq.postgain_db", "2"},
-                         {"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq2", "1"}, {"persist.sys.spk.cryst", "1"},
-                         {"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.mp", "1"}, {"persist.sys.spk.wide", "1"},
+                         {"persist.sys.spk.eq.bass", "6"}, {"persist.sys.spk.eq.low_mid", "-3"},
+                         {"persist.sys.spk.eq.mid", "2"}, {"persist.sys.spk.eq.high_mid", "-2"},
+                         {"persist.sys.spk.eq.treble", "4"}, {"persist.sys.spk.cryst", "1"},
+                         {"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.lbp.thr", "0.05"},
+                         {"persist.sys.spk.mp", "1"}, {"persist.sys.spk.mp.thr", "0.05"}, {"persist.sys.spk.wide", "1"},
                          {"persist.sys.spk.wide.limit", "0.5"}}},
     };
     for (const auto& set : sets) {
         Snapshot snap;
         for (const auto& kv : set.second) snap.values.emplace(kv.first, kv.second);
         EqChain chain;
-        chain.load(snap, kRate);
+        chain.start(&snap, kRate);
         us.clear();
         for (size_t p = 0; p < kPeriods; p++) {
             memcpy(out.data(), in.data(), in.size() * sizeof(int16_t));

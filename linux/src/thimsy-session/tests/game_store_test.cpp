@@ -39,7 +39,7 @@ TEST(GameStoreKeys, WhatRunsInsideAGameReads) {
                             "persist.gammaos.refresh.lock", "persist.gammaos.refresh.rate",
                             "sys.thimsy.game.package", "sys.gammaos.nano.app_launched", "sys.thimsy.audio.card",
                             "sys.thimsy.audio.a2dp", "sys.thimsy.audio.headphones", "persist.sys.gammaeq.enable",
-                            "persist.sys.spk.peq.pregain"}) {
+                            "persist.sys.spk.eq.bass"}) {
         EXPECT_TRUE(gs::shown(key)) << key;
     }
 }
@@ -104,13 +104,13 @@ TEST(GameStore, FollowsTheEqualizerWhileTheGamePlays) {
     rig.setKey("persist.sys.gammaeq.enable", "1");
     rig.advance(0);
     EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=1\n");
-    rig.setKey("persist.sys.spk.peq.pregain", "-3");
+    rig.setKey("persist.sys.spk.eq.bass", "-3");
     rig.setKey("persist.sys.gammaeq.enable", "0");
     rig.advance(0);
-    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.peq.pregain=-3\n");
+    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.eq.bass=-3\n");
     rig.setKey("persist.sys.spkr.x", "1");   // another's key: not copied
     rig.advance(0);
-    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.peq.pregain=-3\n");
+    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.eq.bass=-3\n");
 }
 
 TEST(GameStore, ReadAsAStoreItGivesTheSameValues) {

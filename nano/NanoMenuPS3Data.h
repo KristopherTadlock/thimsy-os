@@ -440,29 +440,28 @@ static const Ps3DataItem kGammaRgbCh[] = {
 };
 
 // ---- GammaEQ module submenus (persist.sys.spk.*) ------------------------
-// Ranges mirror the GammaEQ app sliders; every write bumps the .seq props so the
-// FastMixer re-reads immediately (see ps3BumpEqSeqs in NanoMenuPS3Menu.cpp).
+// The sound behind them is nano/GammaEqDsp.h. Every write bumps the counter Android's
+// AudioFlinger watches (see ps3BumpEqSeq in NanoMenuPS3Menu.cpp).
 static const Ps3DataItem kEqCrystCh[] = {
   {"Crystalizer",22,"Enhance audio clarity and dynamics.","Off",1,nullptr,0},
   {"Cryst Amount",22,"Strength of the crystalizer enhancement.","4.0",1,nullptr,0},
   {"Cryst Mix",22,"Blend between the original and the crystalized audio.","0.95",1,nullptr,0},
   {"Cryst Frequency",22,"Centre frequency of the crystalizer band.","9000",1,nullptr,0},
-  {"Cryst Limit",22,"Output limiter ceiling for the crystalizer.","0.30",1,nullptr,0},
   {"Cryst Pre-gain",22,"Gain applied before the crystalizer.","-8",1,nullptr,0},
   {"Cryst Post-gain",22,"Gain applied after the crystalizer.","0",1,nullptr,0},
 };
 static const Ps3DataItem kEqLbpCh[] = {
   {"Bass Limiter",22,"Limit excessive bass to protect the speakers.","Off",1,nullptr,0},
-  {"Bass Threshold",22,"Level at which the bass limiter engages. At 0 there may be almost no sound.","0.85",1,nullptr,0},
+  {"Bass Threshold",22,"Level at which the bass limiter engages.","0.50",1,nullptr,0},
   {"Bass Attack",22,"How quickly the bass limiter responds (ms).","4",1,nullptr,0},
-  {"Bass Release",22,"How quickly the bass limiter recovers (ms).","60",1,nullptr,0},
-  {"Bass Frequency",22,"Crossover frequency for the bass limiter (Hz).","120",1,nullptr,0},
+  {"Bass Release",22,"How quickly the bass limiter recovers (ms).","100",1,nullptr,0},
+  {"Bass Frequency",22,"Crossover frequency for the bass limiter (Hz).","200",1,nullptr,0},
 };
 static const Ps3DataItem kEqMpCh[] = {
   {"Mid Protector",22,"Protect the midrange from distortion.","Off",1,nullptr,0},
   {"Mid High-Pass",22,"High-pass corner for the midrange protector (Hz).","200",1,nullptr,0},
   {"Mid Low-Pass",22,"Low-pass corner for the midrange protector (Hz).","6000",1,nullptr,0},
-  {"Mid Threshold",22,"Level at which the midrange protector engages. At 0 there may be almost no sound.","0.90",1,nullptr,0},
+  {"Mid Threshold",22,"Level at which the midrange protector engages.","0.60",1,nullptr,0},
   {"Mid Attack",22,"How quickly the midrange protector responds (ms).","3",1,nullptr,0},
   {"Mid Release",22,"How quickly the midrange protector recovers (ms).","80",1,nullptr,0},
 };
@@ -473,19 +472,6 @@ static const Ps3DataItem kEqWideCh[] = {
   {"Widener Pre-gain",22,"Gain applied before the widener.","1.00",1,nullptr,0},
   {"Widener Limit",22,"Output limiter ceiling for the widener.","1.00",1,nullptr,0},
   {"Widener High-Pass",22,"High-pass corner for the widener (Hz).","2500",1,nullptr,0},
-  {"Widener Centre",22,"Centre frequency for the widener (Hz).","2000",1,nullptr,0},
-};
-static const Ps3DataItem kEqPeq1Ch[] = {
-  {"Parametric EQ 1",22,"Enable the first parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ1 Band 0",22,"First parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
-  {"PEQ1 Band 1",22,"First parametric EQ b1 coefficient.","0",1,nullptr,0},
-  {"PEQ1 Band 2",22,"First parametric EQ b2 coefficient.","0",1,nullptr,0},
-};
-static const Ps3DataItem kEqPeq2Ch[] = {
-  {"Parametric EQ 2",22,"Enable the second parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ2 Band 0",22,"Second parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
-  {"PEQ2 Band 1",22,"Second parametric EQ b1 coefficient.","0",1,nullptr,0},
-  {"PEQ2 Band 2",22,"Second parametric EQ b2 coefficient.","0",1,nullptr,0},
 };
 
 // ---- GammaEQ (persist.sys.gammaeq.* master + module submenus) -----------
@@ -493,14 +479,17 @@ static const Ps3DataItem kGammaEqCh[] = {
   {"Enable EQ",22,"Enable the GammaEQ equalizer and speaker enhancements.","Off",1,nullptr,0},
   {"Speaker Only",22,"Apply the equalizer only to the built-in speakers, not headphones.","On",1,nullptr,0},
   {"Audio Preview",22,"Play a looping sample so you can hear the equalizer while you adjust it.","Off",1,nullptr,0},
-  {"Preamp (dB)",22,"Input gain applied before the equalizer.","0",1,nullptr,0},
+  {"Bass (dB)",22,"Low notes and drums. Small speakers play little of this, headphones more.","0",1,nullptr,0},
+  {"Low Mids (dB)",22,"Warmth, around 500 Hz. Lower it if the sound is muffled.","0",1,nullptr,0},
+  {"Mids (dB)",22,"Voices and most instruments, around 1200 Hz.","0",1,nullptr,0},
+  {"High Mids (dB)",22,"Clear speech, around 3000 Hz. Lower it if the sound is harsh.","0",1,nullptr,0},
+  {"Treble (dB)",22,"Cymbals and other high sounds, above about 7000 Hz.","0",1,nullptr,0},
+  {"Preamp (dB)",22,"Input gain applied before the equalizer. Raise it if raised bands made the rest too quiet.","0",1,nullptr,0},
   {"Postgain (dB)",22,"Output gain applied after the equalizer.","0",1,nullptr,0},
   {"Crystalizer",22,"Clarity and dynamics enhancement.",nullptr,0,PS3CH(kEqCrystCh)},
   {"Bass Limiter",22,"Bass protection and limiting.",nullptr,0,PS3CH(kEqLbpCh)},
   {"Mid Protector",22,"Midrange distortion protection.",nullptr,0,PS3CH(kEqMpCh)},
   {"Stereo Widener",22,"Stereo image widening.",nullptr,0,PS3CH(kEqWideCh)},
-  {"Parametric EQ 1",22,"First parametric EQ band.",nullptr,0,PS3CH(kEqPeq1Ch)},
-  {"Parametric EQ 2",22,"Second parametric EQ band.",nullptr,0,PS3CH(kEqPeq2Ch)},
 };
 
 // ---- Settings top-level items -------------------------------------------
