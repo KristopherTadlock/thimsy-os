@@ -65,6 +65,8 @@ public final class SparseBooleanArray {
     public void put(int k, boolean v) { if (v) s.add(k); else s.remove(k); }
     public void delete(int k) { s.remove(k); }
     public void clear() { s.clear(); }
+    public int size() { return s.size(); }
+    public int keyAt(int i) { return new java.util.ArrayList<>(s).get(i); }
 }
 """,
     "android/os/ServiceManager.java": """package android.os;
@@ -137,6 +139,11 @@ METHODS = (
     "private void nanoStartQuitHold(int hotkey) {",
     "private void nanoChordKeyUp(KeyEvent event, int policyFlags, boolean nanoTrigger) {",
     "private void nanoComboKeyUp(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, boolean mayRun,",
+    "private boolean nanoPassesCombo(KeyEvent event) {",
+    "private boolean nanoOtherController(int deviceId, int chordDevice) {",
+    "private boolean nanoHeldOnController(int keyCode, int chordDevice) {",
+    "private boolean nanoOtherPadButtonHeld(int[] combo, int deviceId) {",
+    "private boolean nanoComboButtonHeld(int keyCode, int deviceId) {",
     "private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {",
     "private void nanoRunHotkey(int hotkey, KeyEvent event, boolean nanoTrigger) {",
     "private void nanoPostAction(String action) {",
@@ -156,6 +163,7 @@ ON_SELECT = "app=emulator_with_a_menu_on_select "   # and one that opens it at S
 GONE = COMBO + " | -start given from 7 | -select given from 7"
 L1_GONE = COMBO + " | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7"
 FOUR = ("start", "select", "l1", "r1")
+OFF = "gammapad=0 "   # Controller Enable off
 # (settings, pressed, let go under Nano's menu, the launch after it): the game ended by itself meanwhile.
 ENDED = ("%s sys.gammaos.nano.launch_time=1 %s 300 sys.gammaos.nano.drop_input=1 %s "
          "sys.gammaos.nano.launch_time=%d sys.gammaos.nano.drop_input=0")
@@ -316,6 +324,83 @@ CASES = {
          AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1"),
         # A button with another hotkey as well: the Quit Game Button counts, on Linux too (cases.json).
         ("persist.gammaos.hotkeys.quit=BUTTON_R2 +fn +r2 1100 -r2 -fn", "quit"),
+    ],
+    # OFF: Controller Enable off, where every controller has the hotkeys. "@2" is the other player's controller.
+    "another controller's buttons pass the hotkey combo by, press and release": [
+        (OFF + "+start +select +l1@2 -l1@2 -start -select", COMBO + " | +l1@2 | -l1@2 | -start | -select"),
+        # The hold to quit goes on, whatever the other player presses, Start and Select too.
+        (OFF + "+start +select +a@2 2000 -a@2 1100", COMBO + " | +a@2 | -a@2 | quit"),
+        (OFF + "+start +select +start@2 -start@2 +select@2 -select@2 3100",
+         COMBO + " | +start@2 | -start@2 | +select@2 | -select@2 | quit"),
+        (OFF + "+start@2 +start +select -start@2 3100", "+start@2 | " + COMBO + " | -start@2 | quit"),   # held before
+        # A button the other player held before is no part of it either: the combo is one.
+        (OFF + "+a@2 +start +select 3100 -a@2", "+a@2 | " + COMBO + " | quit | -a@2"),
+        (OFF + "+l1@2 +start +select +r1 -r1 -l1@2", "+l1@2 | " + COMBO + " | save | -l1@2"),
+        (OFF + "pad1=built_in +a@2 +start +select 3100", "+a@2 | " + COMBO + " | quit"),
+        (OFF + "pad1=built_in +start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
+        (OFF + "pad2=same_model +start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
+        # Let go after the combo ended.
+        (OFF + "+start +select +l1@2 -start -select -l1@2", COMBO + " | +l1@2 | -start | -select | -l1@2"),
+        # The combo's own hotkey runs, with the same button or the other shoulder button down on the other controller.
+        (OFF + "+start +select +l1 +l1@2 -l1@2 -l1", COMBO + " | +l1@2 | -l1@2 | load"),
+        (OFF + "+start +select +r1 +l1@2 -r1 -l1@2", COMBO + " | +l1@2 | save | -l1@2"),
+        (OFF + "+start +select +l1 -start -select +r1@2 -r1@2 -l1", COMBO + " | -start | -select | +r1@2 | -r1@2 | load"),
+        # The emulator's menu opens, with the hotkey combo off too.
+        (OFF + MENU + "+start +select +l1 +l1@2 +r1 -l1@2 -r1 -l1",
+         COMBO + " | +l1@2 | -start given from 7 | -select given from 7 | -l1@2 | menu"),
+        (OFF + MENU + "combo=NONE +start +select +start@2 -start@2 +l1 +r1 -r1 -l1",
+         COMBO + " | +start@2 | -start@2 | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7 | menu"),
+    ],
+    "another controller's button does not stand in for one let go": [
+        # Start is up: L1 is the game's, as with one controller, whether the other's Start went down before or after.
+        (OFF + "+start@2 +start +select -start +l1 -l1", "+start@2 | " + COMBO + " | -start | +l1 | -l1"),
+        (OFF + "+start +select -start +start@2 +r1 -r1", COMBO + " | -start | +start@2 | +r1 | -r1"),
+        # Nor is Start given back to the game then: no release of it would follow, and it would stay pressed.
+        (OFF + "+start +select +l1 -start +start@2 +r1 -r1 -l1",
+         COMBO + " | -start | +start@2 | +select given from 7 | +l1 given from 7 | +r1 | -r1 | -l1"),
+        # The second player's L1, let go during the first one's combo, is not down in his own.
+        (OFF + "+l1@2 +start +select -l1@2 -start -select +start@2 +select@2 +l1 +r1@2 -r1@2",
+         "+l1@2 | " + COMBO + " | -l1@2 | -start | -select | +start@2 | +select@2 | +l1 | save"),
+        (OFF + MENU + "+l1@2 +start +select -l1@2 -start -select +start@2 +select@2 +l1 +r1@2 -r1@2",
+         "+l1@2 | " + COMBO + " | -l1@2 | -start | -select | +start@2 | +select@2 | +l1 | save"),
+    ],
+    "every controller still has the hotkeys with Controller Enable off": [
+        (OFF + "+start@2 +select@2 +l1@2 -l1@2", "+start@2 | +select@2 | load"),
+        # After the first player's combo, one whose controller went away and one let go under Nano's menu included.
+        (OFF + "+start +select +l1 -l1 -start -select +start@2 +select@2 +r1@2 -r1@2",
+         COMBO + " | load | -start | -select | +start@2 | +select@2 | save"),
+        (OFF + "+start +select gone +start@2 +select@2 +l1@2 -l1@2", COMBO + " | +start@2 | +select@2 | load"),
+        (OFF + "+start +select +l1 gone +start@2 +select@2 +l1@2 -l1@2", COMBO + " | +start@2 | +select@2 | load"),
+        (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select sys.gammaos.nano.drop_input=0 "
+         "+start@2 +select@2 +r1@2 -r1@2", COMBO + " | +start@2 | +select@2 | save"),
+        # The other player holds Start and Select already as Nano's menu goes: the press and its release are both the
+        # combo's.
+        (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select +start@2 +select@2 "
+         "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2", COMBO + " | load"),
+        # And it is that player's combo from then on: the first player's buttons pass it by.
+        (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select +start@2 +select@2 "
+         "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2 +a -a +r1@2 -r1@2", COMBO + " | load | +a | -a | save"),
+        # A Start the other player holds, in a game's own use, keeps nobody from the combo.
+        (OFF + "+start +start@2 +select@2 +l1@2 -l1@2", "+start | +start@2 | +select@2 | load"),
+        # The function button takes any controller's button, as before.
+        (OFF + "+fn +l1@2 -l1@2 -fn", "load"),
+    ],
+    "one controller of several devices, and a keyboard, count with the combo": [
+        (OFF + "pad2=node_of_1 +start +select +l1@2 -l1@2", COMBO + " | load"),
+        (OFF + "pad1=built_in pad2=built_in +start +select@2 +l1 -l1", "+start | +select@2 | load"),
+        (OFF + "pad1=built_in pad2=built_in +start +select@2 +l1@2 -start -select@2 -l1@2",
+         "+start | +select@2 | -start | -select@2 | load"),
+        # A button of its own held before still makes the combo part of a game's own combination.
+        (OFF + "+a +start +select 3100", "+a | " + COMBO),
+        (OFF + "pad2=node_of_1 +a@2 +start +select 3100", "+a@2 | " + COMBO),
+        (OFF + "pad1=built_in pad2=built_in +a@2 +start +select 3100", "+a@2 | " + COMBO),
+        (OFF + "pad2=keyboard +start +select +vol@2 3100 -vol@2", COMBO + " | +vol@2 | -vol@2"),   # it ends the hold
+    ],
+    "with Controller Enable on player 2 has no part in it": [
+        ("+start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
+        ("+start +select +l1 +l1@2 -l1 -l1@2", COMBO + " | +l1@2 | load | -l1@2"),
+        ("+a@2 +start +select 3100", "+a@2 | " + COMBO + " | quit"),
+        ("+a +start +select 3100", "+a | " + COMBO),
     ],
     # The game ends by itself during the hold, and the button is let go under Nano's menu, which no one here sees.
     "a hold to quit leaves a game started meanwhile alone": [
