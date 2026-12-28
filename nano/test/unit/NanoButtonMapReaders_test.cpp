@@ -6,6 +6,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1706,12 +1707,19 @@ TEST(ButtonMapM64, UserProfileAndBuiltIn) {
     EXPECT_EQ("A / X", hotkeys(r)["M64Plus menu"]);   // 97 and 100 (and Escape, not on the pad)
 }
 
+// The name M64Plus FZ gives a game's settings: the MD5 of its big-endian bytes, in capitals.
+static std::string m64Md5(const std::string& z64) {
+    nanodigest::Digest d(EVP_md5());
+    d.update(z64.data(), z64.size());
+    return nanodigest::toHex(d.finish(), true);
+}
+
 TEST(ButtonMapM64, PerGameProfileByRomMd5) {
     nanotest::TempDir t("bmapm64");
     const std::string r = realDir(t);
     const std::string rom = "N64 ROM BYTES\n";
     writeFile(r + "/data/media/0/ROMs/n64/Game.z64", rom);
-    const std::string hex = nanodigest::md5Hex(rom.data(), rom.size());
+    const std::string hex = m64Md5(rom);
     const std::string prefs = r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
     writeFile(prefs + std::string(hex) + "_preferences.xml",
               "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
@@ -1724,6 +1732,58 @@ TEST(ButtonMapM64, PerGameProfileByRomMd5) {
     writeFile(prefs + std::string(hex) + "_preferences.xml", "<map>\n    <string name=\"controllerProfile1Game\"></string>\n</map>\n");
     rr = readM64PlusFz(e, c);
     EXPECT_EQ(Source::kNotMapped, rr.source);
+}
+
+// The settings are found whatever byte order the game's file has: a .v64 has its byte pairs swapped, an .n64
+// its words.
+TEST(ButtonMapM64, PerGameProfileInEveryByteOrder) {
+    nanotest::TempDir t("bmapm64order");
+    const std::string r = realDir(t);
+    std::string z64 = "\x80\x37\x12\x40";
+    for (int i = 0; i < 70000; i++) z64 += (char)(i % 251);   // past one read of 64 KiB, whole words
+    std::string v64 = z64, n64 = z64;
+    for (size_t i = 0; i + 3 < z64.size(); i += 4) {
+        v64[i] = z64[i + 1]; v64[i + 1] = z64[i]; v64[i + 2] = z64[i + 3]; v64[i + 3] = z64[i + 2];
+        for (size_t k = 0; k < 4; k++) n64[i + k] = z64[i + 3 - k];
+    }
+    writeFile(r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/" + m64Md5(z64) + "_preferences.xml",
+              "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
+    ReaderEnv e;
+    e.root = r;
+    for (const auto& f : {std::make_pair("Game.z64", z64), std::make_pair("Game.v64", v64), std::make_pair("Game.n64", n64)}) {
+        writeFile(r + "/data/media/0/ROMs/n64/" + f.first, f.second);
+        const Context c = game("mupen64plus-fz", "n64", "", std::string("/storage/emulated/0/ROMs/n64/") + f.first);
+        EXPECT_EQ("Game profile: Xbox", readM64PlusFz(e, c).notes.at(0)) << f.first;
+    }
+}
+
+// Reading a whole game from a card holds the menu: it is not read while no game has settings of its own, and
+// once at most while the file stays as it is. Told by a file whose bytes change under the same size and time.
+TEST(ButtonMapM64, TheGameIsReadOnlyWhenItsMd5IsNeeded) {
+    nanotest::TempDir t("bmapm64once");
+    const std::string r = realDir(t);
+    const std::string rom = r + "/data/media/0/ROMs/n64/Once.z64";
+    const auto put = [&](const std::string& bytes, long mtime) {
+        writeFile(rom, bytes);
+        const struct timespec at[2] = {{mtime, 0}, {mtime, 0}};
+        EXPECT_EQ(0, utimensat(AT_FDCWD, rom.c_str(), at, 0));
+    };
+    const std::string prefs = r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
+    writeFile(prefs + "org.mupen64plusae.v3.fzurita_preferences.xml", "<map/>\n");   // the app's own, no game's
+    ReaderEnv e;
+    e.root = r;
+    const Context c = game("mupen64plus-fz", "n64", "", "/storage/emulated/0/ROMs/n64/Once.z64");
+    const auto note = [&] { return readM64PlusFz(e, c).notes.at(0); };
+    put("GAME AAA", 1000);
+    EXPECT_EQ("Profile: Android Gamepad", note());
+    put("GAME BBB", 1000);
+    writeFile(prefs + m64Md5("GAME BBB") + "_preferences.xml",
+              "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
+    EXPECT_EQ("Game profile: Xbox", note());               // AAA was never read
+    put("GAME CCC", 1000);
+    EXPECT_EQ("Game profile: Xbox", note());               // BBB's MD5 is kept
+    put("GAME CCC", 2000);
+    EXPECT_EQ("Profile: Android Gamepad", note());         // a changed file is read again
 }
 
 // ---- SeedlessDS ----
