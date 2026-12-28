@@ -130,6 +130,7 @@ namespace setuprules { enum class Page : int; }   // NanoSetupRules.h
 
 class NanoVideo;   // global; HW video decoder (NanoVideo.h). Forward-declared to keep gui/ headers out of NanoMenu.h.
 class NanoDvbSub;  // global; DVB bitmap subtitle decoder (NanoDvbSub.h).
+class LibretroRunner;  // global; Quick Resume's preview (LibretroRunner.h).
 typedef struct AMediaFormat AMediaFormat;   // NDK media format (kept opaque here; pointer member only).
 struct input_event;   // <linux/input.h>
 
@@ -1752,6 +1753,10 @@ private:
     // with mFdPlayer).
     std::map<int, nanoslots::StickRanges> mFdStick;
     nanoslots::StickRanges& stickRangesOf(int fd);
+    // Moves when a device was opened (fdPlayer's first sight) or its events were lost, a close included
+    // (inputEventsLost): the Quick Resume preview then reads the controls from the devices.
+    uint32_t mInputGen = 0;
+    void quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, int64_t* backPressStartMs);
     bool anySlotFd();              // a slot device (player 1..16) is open now
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
@@ -1895,6 +1900,7 @@ private:
     int64_t mPowerHoldMs = 0;   // a power hold that opened the Power menu (grabbing home)
     void powerHoldTick();
     bool anbernicPhysicallyDown(int* fdOut = nullptr);
+    bool backPhysicallyDown();
     int mBrightness;
     int mMaxBrightness;
     bool mShowBrightnessBar;

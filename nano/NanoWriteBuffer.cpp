@@ -27,6 +27,7 @@
 // - The rule, every 100 ms per device written: busy under 80 % with the buffer over half full means
 //   the device waited for data, so 4 MB more; else busy 90 % or more, down at once to half a second
 //   of what it writes (over-eager on purpose: a slow card gets a small buffer fast); always 4..64 MB.
+//   A card in an internal stall looks idle too (5.4) but waits for nothing: no growth (kStallLooks).
 // - Kernel 5.4 has one limit for the whole system. With several devices written at once it follows
 //   the slowest (Controller::look).
 // What "being written" and "the slowest" mean, the light looks and the thread: wbuf-3 to wbuf-5.
@@ -114,6 +115,7 @@ int64_t Device::look(const DiskStat& s, bool fromParent, int64_t dirtyBytes, boo
     // measured from this look on.
     const bool fresh = gap || fromParent != fromParent_ || s.sectorsWritten < last_.sectorsWritten;
     if (gap) rate_ = util_ = utilAvg_ = 0;
+    if (fresh) emptyLooks_ = 0;
     const bool was = written(nowMs);
     int64_t bytes = 0;
     if (!fresh) {
@@ -124,6 +126,7 @@ int64_t Device::look(const DiskStat& s, bool fromParent, int64_t dirtyBytes, boo
         util_ = (int)std::min<int64_t>(100, ticks * 100 / dt);
         utilAvg_ = (7 * utilAvg_ + 3 * util_) / 10;
         rate_ = (7 * rate_ + 3 * (bytes * 1000 / dt)) / 10;
+        emptyLooks_ = bytes == 0 && s.writesInFlight > 0 ? emptyLooks_ + 1 : 0;
         // A partition whose own io_ticks stay still while it writes (a kernel that counts them on the
         // whole disk only): its disk's are read from now on (the caller reads its parent's stat).
         if (!fromParent) {
@@ -161,7 +164,9 @@ int64_t Device::look(const DiskStat& s, bool fromParent, int64_t dirtyBytes, boo
         busyMs_ = nowMs;
     if (!fresh && steer && written(nowMs)) {
         if (util_ < kGrowUtilPct && dirtyBytes >= 0 && dirtyBytes * 2 > cap_) {
-            cap_ += kStep;   // the device waited for data while the buffer was over half full
+            // The device waited for data while the buffer was over half full. Not so with writes at it
+            // and none completed for kStallLooks: a stall, which would take the cap to 64 MB in 1.5 s.
+            if (emptyLooks_ < kStallLooks) cap_ += kStep;
         } else if (util_ >= kShrinkUtilPct) {
             cap_ = std::min(cap_, roundUpStep(rate_ * kShrinkMs / 1000));   // half a second of it, never up
         }

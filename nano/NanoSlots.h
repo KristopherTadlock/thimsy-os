@@ -718,6 +718,13 @@ public:
         mAnalogButtons[target(port)][id] = value < 0 ? 0 : value;
     }
 
+    // Nothing held on any port (the devices are then read again, quickResumeReadInput).
+    void releaseAll() {
+        const int port = mWritePort;
+        *this = RunnerInput();
+        mWritePort = port;
+    }
+
     // What the core reads. Anything outside the 8 ports / 16 buttons is 0.
     int16_t button(unsigned port, unsigned id) const {
         if (port >= (unsigned)kRunnerPorts || id > 15) return 0;
@@ -793,6 +800,7 @@ struct StickRanges {
     bool read = false;
     bool stick = true;   // false: ABS_X and ABS_Y are a touch panel's, a tablet's or a motion sensor's (nanoabxy::isStickFd)
     AbsRange x, y, z, rx, ry, rz;
+    uint8_t sent = 0;    // 1 << code for each stick axis (ABS_X..ABS_RZ) an event came from in the preview (padAxesNow)
     bool pushedX = false, pushedY = false;   // the menus' state of this device's left stick (menuStickStep)
 };
 
@@ -820,6 +828,58 @@ inline bool stickEvent(const StickRanges& r, int code, int value, StickTarget* o
     if ((code == ABS_Z || code == ABS_RZ) && range->min >= 0) return false;
     out->value = scaleStick(value, range->min, range->max);
     return true;
+}
+
+// ---- The preview's controls read from the devices (events lost, devices that came or went) ----
+
+// The RetroPad button (RETRO_DEVICE_ID_JOYPAD_*, pinned in LibretroRunner.cpp) of a pad's key, by position
+// (nanoabxy::gameCode); -1 for a key the game does not get.
+constexpr int retroPadButton(int code) {
+    switch (code) {
+        case BTN_B:      return 0;
+        case BTN_Y:      return 1;
+        case BTN_SELECT: return 2;
+        case BTN_START:  return 3;
+        case KEY_UP:     return 4;
+        case KEY_DOWN:   return 5;
+        case KEY_LEFT:   return 6;
+        case KEY_RIGHT:  return 7;
+        case BTN_A:      return 8;
+        case BTN_X:      return 9;
+        case BTN_TL:     return 10;
+        case BTN_TR:     return 11;
+        case BTN_TL2:    return 12;
+        case BTN_TR2:    return 13;
+        case BTN_THUMBL: return 14;
+        case BTN_THUMBR: return 15;
+        default:         return -1;
+    }
+}
+
+// A device's D-pad axes and sticks as they are now, into PAD (the runner, or a RunnerInput) after its
+// releaseAll. absNow(code, &value) reads an axis, false when it cannot. A stick axis no event came from is
+// left alone: a cheap pad's unused axis stays at 0, which its range calls full left. Only what is held is
+// set: with no player slots every pad writes port 0, and one at rest lets go of nothing.
+template <typename Pad, typename AbsNow>
+inline void padAxesNow(const StickRanges& r, AbsNow absNow, Pad& pad) {
+    int value = 0;
+    if (absNow(ABS_HAT0X, &value) && value != 0) pad.setButton(0, (unsigned)retroPadButton(value < 0 ? KEY_LEFT : KEY_RIGHT), true);
+    value = 0;
+    if (absNow(ABS_HAT0Y, &value) && value != 0) pad.setButton(0, (unsigned)retroPadButton(value < 0 ? KEY_UP : KEY_DOWN), true);
+    for (int code = ABS_X; code <= ABS_RZ; code++) {
+        if (!(r.sent & (1u << code)) || !absNow(code, &value)) continue;
+        StickTarget t;
+        if (stickEvent(r, code, value, &t) && t.value != 0) pad.setAnalog(0, t.index, t.id, t.value);
+    }
+}
+
+// Back in the preview after the devices were read: DOWN is whether one has it down. One let go meanwhile is
+// let go (no short press: how long it was held is not known), one held all along keeps its start, and one
+// pressed meanwhile starts its hold now.
+inline void backNow(bool down, int64_t nowMs, bool* wasDown, int64_t* pressStartMs) {
+    if (!down) *pressStartMs = 0;
+    else if (!*wasDown) *pressStartMs = nowMs;
+    *wasDown = down;
 }
 
 // ---- The left stick in the menus ----

@@ -223,6 +223,102 @@ TEST(NanoSlots, RunnerInputAnalogButtonFallsBackToTheDigitalState) {
     EXPECT_EQ(in.analogButton(0, 12), 0);
 }
 
+// ---- Quick Resume's preview: events lost, or a device opened or closed (NanoMenu::quickResumeReadInput) ----
+
+namespace {
+// The axes of a device as EVIOCGABS gives them; one not listed cannot be read.
+using Axes = std::map<int, int>;
+auto readerOf(const Axes& axes) {
+    return [axes](int code, int* value) {
+        const auto it = axes.find(code);
+        if (it == axes.end()) return false;
+        *value = it->second;
+        return true;
+    };
+}
+// The virtual pad's sticks, both of which have moved.
+StickRanges virtualPad() {
+    StickRanges r;
+    r.x = r.y = r.z = r.rz = {-32768, 32767};
+    r.sent = (1u << ABS_X) | (1u << ABS_Y) | (1u << ABS_Z) | (1u << ABS_RZ);
+    return r;
+}
+}  // namespace
+
+// A, the D-pad's right and R2 held as the queue overflows; A and the D-pad are let go in what was dropped.
+TEST(NanoSlots, ALostReleaseIsLetGoWhenTheDevicesAreReadAgain) {
+    RunnerInput in;
+    in.setWritePort(1);
+    in.setButton(0, (unsigned)retroPadButton(BTN_A), true);
+    in.setButton(0, (unsigned)retroPadButton(KEY_RIGHT), true);
+    in.setButton(0, (unsigned)retroPadButton(BTN_TR2), true);
+    in.setAnalogButton(0, 13, 0x7000);
+    in.releaseAll();
+    for (unsigned port = 0; port < 8; port++)
+        for (unsigned id = 0; id < 16; id++) {
+            EXPECT_EQ(in.button(port, id), 0) << port << " " << id;
+            EXPECT_EQ(in.analogButton(port, id), 0) << port << " " << id;
+        }
+    // The device has R2 down, and the D-pad now up: they go to the port being read, still set.
+    in.setButton(0, (unsigned)retroPadButton(BTN_TR2), true);
+    padAxesNow(virtualPad(), readerOf({{ABS_HAT0X, 0}, {ABS_HAT0Y, -1}}), in);
+    EXPECT_EQ(in.button(1, 13), 1);
+    EXPECT_EQ(in.button(1, 4), 1);    // up
+    EXPECT_EQ(in.button(1, 7), 0);    // right
+    EXPECT_EQ(in.button(1, 8), 0);    // A
+    EXPECT_EQ(in.button(0, 4), 0);
+    EXPECT_EQ(retroPadButton(KEY_VOLUMEUP), -1);
+    EXPECT_EQ(retroPadButton(BTN_MODE), -1);
+}
+
+// The left stick back to its middle, the right one pushed full down and held there: no event would follow.
+TEST(NanoSlots, AStickLetGoOrHeldDuringLostEventsReadsAsItIsNow) {
+    RunnerInput in;
+    in.setAnalog(0, 0, 0, -32768);
+    in.releaseAll();
+    padAxesNow(virtualPad(), readerOf({{ABS_X, 0}, {ABS_Y, 0}, {ABS_Z, 0}, {ABS_RZ, 32767}}), in);
+    EXPECT_EQ(in.analog(0, 0, 0), 0);
+    EXPECT_EQ(in.analog(0, 1, 0), 0);
+    EXPECT_EQ(in.analog(0, 1, 1), 32767);
+}
+
+// A pad of 0..255 axes whose ABS_RX sends nothing and stays at 0.
+TEST(NanoSlots, AnAxisThatNeverSentAnEventIsNotFullLeft) {
+    StickRanges r;
+    r.sent = 1u << ABS_X;
+    RunnerInput in;
+    padAxesNow(r, readerOf({{ABS_X, 0}, {ABS_Y, 0}, {ABS_RX, 0}}), in);
+    EXPECT_EQ(in.analog(0, 0, 0), -32768);
+    EXPECT_EQ(in.analog(0, 0, 1), 0);
+    EXPECT_EQ(in.analog(0, 1, 0), 0);
+}
+
+// Controller Enable off: every pad is port 0, and the one read last is at rest.
+TEST(NanoSlots, APadAtRestLetsGoOfNothingAnotherPadHolds) {
+    RunnerInput in;
+    padAxesNow(virtualPad(), readerOf({{ABS_X, 32767}, {ABS_HAT0Y, 1}}), in);
+    padAxesNow(virtualPad(), readerOf({{ABS_X, 0}, {ABS_HAT0Y, 0}}), in);
+    EXPECT_EQ(in.analog(0, 0, 0), 32767);
+    EXPECT_EQ(in.button(0, 5), 1);
+}
+
+TEST(NanoSlots, ALostBackReleaseIsNoHold) {
+    // Pressed at 1000 ms, let go in what was lost: the hold ends, so 3 s later nothing is cancelled.
+    bool wasDown = true;
+    int64_t start = 1000;
+    backNow(false, 1500, &wasDown, &start);
+    EXPECT_FALSE(wasDown);
+    EXPECT_EQ(start, 0);
+    // The press was lost and it is held: the hold counts from now.
+    backNow(true, 5000, &wasDown, &start);
+    EXPECT_TRUE(wasDown);
+    EXPECT_EQ(start, 5000);
+    // Held all along while another device's events were lost: it still ends 3 s after its press.
+    backNow(true, 7000, &wasDown, &start);
+    EXPECT_TRUE(wasDown);
+    EXPECT_EQ(start, 5000);
+}
+
 // ---- retro_set_controller_port_device (T-N18) ----
 
 namespace {
