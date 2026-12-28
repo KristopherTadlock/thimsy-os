@@ -24,6 +24,7 @@ CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
 TRIGGER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/trigger_keys.json")
 OTHER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/other_controller.json")
+PLAYER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/player_one.json")
 FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
 PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 # What an entry, one of its keys and its match may name (HOTKEYS.md, How a device's buttons are found): the
@@ -410,6 +411,19 @@ class JavaResolver(util.TestCase):
         got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
                                                  OTHER_CASES])).stdout)["other_controller"]
         self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
+
+    def test_player_one_devices(self):
+        """Only player 1 has the hotkeys, with Controller Enable off too: the handheld's own controls and, with
+        Merge Controllers on, the first external controller (ThimsyDeviceKeys.playerOneDevices), whichever others
+        come and go; every controller where no built-in pad can be told."""
+        with open(PLAYER_CASES, encoding="utf-8") as f:
+            doc = json.load(f)
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 PLAYER_CASES])).stdout)
+        for case, one in zip(doc["player_one"], got["player_one"]):
+            self.assertEqual(one, case["want"], case["name"])
+        self.assertEqual(len(got["player_one"]), len(doc["player_one"]))
+        self.assertEqual(got["merge_controllers"], [want for _, _, want in doc["merge_controllers"]])
 
     def test_press_chords_once_per_hold(self):
         """anbernic-start (build 52): Anbernic + Start, + the Button Map Button and + the Switch Screen Button

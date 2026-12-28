@@ -18,7 +18,7 @@ POLICY = "frameworks/base/services/core/java/com/android/server/policy/"
 KEYCODES = {"BUTTON_A": 96, "BUTTON_B": 97, "BUTTON_X": 99, "BUTTON_Y": 100, "BUTTON_L1": 102, "BUTTON_R1": 103,
             "BUTTON_L2": 104, "BUTTON_R2": 105, "BUTTON_THUMBL": 106, "BUTTON_THUMBR": 107, "BUTTON_START": 108,
             "BUTTON_SELECT": 109, "F10": 140, "DPAD_UP": 19, "DPAD_DOWN": 20, "DPAD_LEFT": 21, "DPAD_RIGHT": 22,
-            "DPAD_CENTER": 23, "VOLUME_UP": 24, "VOLUME_DOWN": 25, "BACK": 4, "BUTTON_MODE": 110}
+            "DPAD_CENTER": 23, "VOLUME_UP": 24, "VOLUME_DOWN": 25, "BACK": 4, "BUTTON_MODE": 110, "HOME": 3}
 STUBS = {
     "com/android/server/policy/KeyEvent.java": """package com.android.server.policy;
 public final class KeyEvent {
@@ -126,6 +126,13 @@ public class JSONObject {
 """,
 }
 METHODS = (
+    "private ThimsyDeviceKeys.PlayerOneSnapshot nanoPlayerOneSnapshot() {",
+    "private ThimsyDeviceKeys.PlayerOneSnapshot nanoBuildPlayerOneSnapshot(long now) {",
+    "private ThimsyDeviceKeys.Device nanoKeyDevice(boolean gammapadRunning, InputDevice dev) {",
+    "private boolean nanoPlayerOneKey(KeyEvent event) {",
+    "private boolean nanoPlayerOnePress(KeyEvent event, int policyFlags) {",
+    "private boolean nanoGuestKey(KeyEvent event, int policyFlags) {",
+    "private boolean nanoHeldOnPlayerOne(int keyCode) {",
     "private boolean nanoPressChordMaySummon(KeyEvent event, boolean raisesMenu) {",
     "private static String nanoLaunchId() {",
     "private static boolean nanoDropInput() {",
@@ -164,6 +171,8 @@ GONE = COMBO + " | -start given from 7 | -select given from 7"
 L1_GONE = COMBO + " | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7"
 FOUR = ("start", "select", "l1", "r1")
 OFF = "gammapad=0 "   # Controller Enable off
+TWO = OFF + "handheld=1 "   # and a handheld with two controllers: its own pad, the merged one, and player 2's ("@2")
+UNMERGED = "persist.gammaos.gamepad.merge_external=0 "
 # (settings, pressed, let go under Nano's menu, the launch after it): the game ended by itself meanwhile.
 ENDED = ("%s sys.gammaos.nano.launch_time=1 %s 300 sys.gammaos.nano.drop_input=1 %s "
          "sys.gammaos.nano.launch_time=%d sys.gammaos.nano.drop_input=0")
@@ -325,7 +334,8 @@ CASES = {
         # A button with another hotkey as well: the Quit Game Button counts, on Linux too (cases.json).
         ("persist.gammaos.hotkeys.quit=BUTTON_R2 +fn +r2 1100 -r2 -fn", "quit"),
     ],
-    # OFF: Controller Enable off, where every controller has the hotkeys. "@2" is the other player's controller.
+    # OFF: Controller Enable off, here with no built-in pad to tell player 1 by, so both controllers have the hotkeys
+    # (ThimsyDeviceKeys.playerOneDevices), as player 1's handheld and merged pad do. "@2" is the other one.
     "another controller's buttons pass the hotkey combo by, press and release": [
         (OFF + "+start +select +l1@2 -l1@2 -start -select", COMBO + " | +l1@2 | -l1@2 | -start | -select"),
         # The hold to quit goes on, whatever the other player presses, Start and Select too.
@@ -382,7 +392,7 @@ CASES = {
          "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2 +a -a +r1@2 -r1@2", COMBO + " | load | +a | -a | save"),
         # A Start the other player holds, in a game's own use, keeps nobody from the combo.
         (OFF + "+start +start@2 +select@2 +l1@2 -l1@2", "+start | +start@2 | +select@2 | load"),
-        # The function button takes any controller's button, as before.
+        # The function button takes the other one's button too, as before.
         (OFF + "+fn +l1@2 -l1@2 -fn", "load"),
     ],
     "one controller of several devices, and a keyboard, count with the combo": [
@@ -395,6 +405,41 @@ CASES = {
         (OFF + "pad2=node_of_1 +a@2 +start +select 3100", "+a@2 | " + COMBO),
         (OFF + "pad1=built_in pad2=built_in +a@2 +start +select 3100", "+a@2 | " + COMBO),
         (OFF + "pad2=keyboard +start +select +vol@2 3100 -vol@2", COMBO + " | +vol@2 | -vol@2"),   # it ends the hold
+    ],
+    "with Controller Enable off player 2 has no hotkey and no hold": [
+        (TWO + "+start@2 +select@2 3100 +r1@2 -r1@2 -start@2 -select@2",
+         "+start@2 | +select@2 | +r1@2 | -r1@2 | -start@2 | -select@2"),
+        (TWO + "+fn@2 100 -fn@2 +fn@2 +r1@2 -r1@2 3100 -fn@2", "+fn@2 | -fn@2 | +fn@2 | +r1@2 | -r1@2 | -fn@2"),
+        (TWO + "+back@2 3100 -back@2", "back"),   # the game's Back, once, as it is let go
+        (TWO + SHARED + "+back@2 4700 -back@2", "back"),
+        (TWO + "+back@2 !-back@2", ""),
+        (TWO + "show_overlay=1 +back@2 -back@2", "+back@2 | -back@2"),   # Nano's menus read it as before
+        (TWO + "+home@2 -home@2", ""),   # it would close the game
+    ],
+    "nor a part in player 1's": [
+        (TWO + "+start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
+        (TWO + "+a@2 +start +select 3100", "+a@2 | " + COMBO + " | quit"),
+        (TWO + "+start +select@2 3100", "+start | +select@2"),
+        (TWO + "+fn +l1@2 -l1@2 -fn", "+l1@2 | -l1@2 | quick menu"),
+        (TWO + "+fn +fn@2 -fn@2 3100 -fn", "+fn@2 | -fn@2 | quit"),
+        (TWO + "+back +r1@2 -r1@2 3100 -back", "+r1@2 | -r1@2 | home"),
+        (TWO + "+back +back@2 -back@2 3100 -back", "back | home"),
+    ],
+    "the merged controller is player 1's, and only while Merge Controllers is on": [
+        (TWO + "+fn +r1 -r1 -fn", "save"),
+        (TWO + "+start +select 3100", COMBO + " | quit"),
+        (TWO + "+back 3100 -back", "home"),
+        (TWO + UNMERGED + "+fn +r1 -r1 -fn", "+fn | +r1 | -r1 | -fn"),
+        (TWO + "persist.gammaos.gamepad.merge=0 +fn +r1 -r1 -fn", "+fn | +r1 | -r1 | -fn"),   # stored by an older build
+        (OFF + UNMERGED + "pad1=built_in +fn +r1 -r1 -fn +fn@2 -fn@2", "save | +fn@2 | -fn@2"),
+        (TWO + "pad2=keyboard +back +vol@2 -vol@2 3100 -back", "+vol@2 | -vol@2"),   # a keyboard's keys are player 1's
+    ],
+    "a hold stays whose it was as gammapad or Merge Controllers changes under it": [
+        ("handheld=1 " + UNMERGED + "+back gammapad=0 3100 -back +back -back", "home | back"),
+        ("handheld=1 " + UNMERGED + "+fn gammapad=0 1100 -fn", "quick menu"),
+        (TWO + "+back@2 gammapad=1 1100 -back@2", "back"),
+        (TWO + "+start +select " + UNMERGED + "3100 -start -select", COMBO + " | quit | -start | -select"),
+        (TWO + UNMERGED + "+fn persist.gammaos.gamepad.merge_external=1 3100 -fn", "+fn | -fn"),
     ],
     "with Controller Enable on player 2 has no part in it": [
         ("+start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
@@ -482,6 +527,8 @@ class ChordRelease(util.TestCase):
             + method("private void nanoBackHoldCancel() {")
             + arrangement.block(pm, "    private final Runnable mNanoBackHoldRunnable = () -> {", "\n    };\n")
             + "\n    };\n",
+            "@PLAYER@": arrangement.block(pm, "        final boolean nanoPlayerOne = nanoPlayerOnePress(event, policyFlags);",
+                                          "        if (nanoChordKey\n                && (keyCode == KeyEvent.KEYCODE_BACK\n"),
             "@HOLD@": arrangement.block(pm, "        if (nanoChordKey\n                && (keyCode == KeyEvent.KEYCODE_BACK\n",
                                         "        // Thimsy: the Anbernic button, the device's function button"),
             "@RESET@": arrangement.block(pm, "        if (nanoChordKey && mNanoChordResetPending) {",
