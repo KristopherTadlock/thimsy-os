@@ -112,6 +112,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
+#include "NanoEqUpdate.h"       // olderImageStateClear: the EQ settings of older builds
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
@@ -1159,11 +1160,46 @@ void NanoMenu::nanoRestorePerfClock() {
 }
 
 // State only an older image can have left, put right once on the first start after the update; each key
-// is cleared, so nothing here runs again. Also with Quick Resume off: main.cpp's stray-instance check
-// reads qr_prepared too.
+// is cleared, or a marker set, so nothing here runs again. Also with Quick Resume off: main.cpp's
+// stray-instance check reads qr_prepared too.
 //  - A Quick Resume prime whose core is not a libretro core's file: its player is gone, nothing resumes it.
 //  - The performance mode a DS game's own setting had parked: the raised mode would stay for good.
+//  - EQ settings that made every sound quieter and do not any more: Preamp goes down instead
+//    (NanoEqUpdate.h). The old keys stay, for whoever goes back to the older image.
 void NanoMenu::olderImageStateClear() {
+    static constexpr const char* kEqBands = "persist.gammaos.nano.eq_bands";
+    if (!android::base::GetBoolProperty(kEqBands, false)) {
+        const auto number = [](const std::string& key, double unset) {
+            const std::string v = android::base::GetProperty(key, "");
+            return v.empty() ? unset : strtod(v.c_str(), nullptr);
+        };
+        const auto filter = [&number](const std::string& key) {
+            nanoeq::OldFilter f;
+            f.b0 = number(key + ".b0", f.b0);
+            f.b1 = number(key + ".b1", f.b1);
+            f.b2 = number(key + ".b2", f.b2);
+            f.a1 = number(key + ".a1", f.a1);
+            f.a2 = number(key + ".a2", f.a2);
+            return f;
+        };
+        nanoeq::OldEq old;
+        old.preampDb = number("persist.sys.gammaeq.preamp_db", old.preampDb);
+        old.peq = android::base::GetBoolProperty("persist.sys.spk.peq", false);
+        old.peq2 = android::base::GetBoolProperty("persist.sys.spk.peq2", false);
+        old.pregain = number("persist.sys.spk.peq.pregain", old.pregain);
+        old.filter = filter("persist.sys.spk.peq");
+        old.filter2 = filter("persist.sys.spk.peq2");
+        old.bass = android::base::GetBoolProperty("persist.sys.spk.lbp", false);
+        old.mid = android::base::GetBoolProperty("persist.sys.spk.mp", false);
+        old.bassThr = number("persist.sys.spk.lbp.thr", old.bassThr);
+        old.midThr = number("persist.sys.spk.mp.thr", old.midThr);
+        int preampDb = 0;
+        if (nanoeq::preampAfterUpdate(old, &preampDb)) {
+            ALOGI("NanoMenu: the EQ's Preamp is %d dB now, as quiet as its older settings made it", preampDb);
+            property_set("persist.sys.gammaeq.preamp_db", std::to_string(preampDb).c_str());
+        }
+        property_set(kEqBands, "1");
+    }
     const std::string core = android::base::GetProperty("persist.gammaos.nano.qr_core", "");
     if (!core.empty() && !nanolaunch::resumableCore(core)) {
         ALOGW("Quick Resume: nothing resumes a prime for '%s', cleared", core.c_str());

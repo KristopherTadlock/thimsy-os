@@ -189,6 +189,7 @@ persist.gammaos.nano.dualscreen_dismissed
 persist.gammaos.nano.emu_sd
 persist.gammaos.nano.emu_sd_appwins
 persist.gammaos.nano.emu_sd_card
+persist.gammaos.nano.eq_bands
 persist.gammaos.nano.esde.aspectratio
 persist.gammaos.nano.esde.clock
 persist.gammaos.nano.esde.colorscheme
@@ -524,7 +525,10 @@ persist.sys.spk.mp.hpf
 persist.sys.spk.mp.lpf
 persist.sys.spk.mp.rel
 persist.sys.spk.mp.thr
+persist.sys.spk.peq
+persist.sys.spk.peq.pregain
 persist.sys.spk.peq.seq
+persist.sys.spk.peq2
 persist.sys.spk.wide
 persist.sys.spk.wide.amount
 persist.sys.spk.wide.hpf

@@ -144,7 +144,10 @@ persist.sys.spk* persist.sys.spk.mp.hpf
 persist.sys.spk* persist.sys.spk.mp.lpf
 persist.sys.spk* persist.sys.spk.mp.rel
 persist.sys.spk* persist.sys.spk.mp.thr
+persist.sys.spk* persist.sys.spk.peq
+persist.sys.spk* persist.sys.spk.peq.pregain
 persist.sys.spk* persist.sys.spk.peq.seq
+persist.sys.spk* persist.sys.spk.peq2
 persist.sys.spk* persist.sys.spk.wide
 persist.sys.spk* persist.sys.spk.wide.amount
 persist.sys.spk* persist.sys.spk.wide.hpf

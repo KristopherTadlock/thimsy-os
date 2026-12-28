@@ -753,6 +753,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoEqUpdate.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
@@ -6630,6 +6631,12 @@
     "nano:NanoEmuSync.h"
    ]
   },
+  "test/unit/NanoEqUpdate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEqUpdate.h"
+   ]
+  },
   "test/unit/NanoEsdeFiles_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10878,6 +10885,12 @@
    "needs": {}
   },
   "test/unit/NanoEmuSync_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEqUpdate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

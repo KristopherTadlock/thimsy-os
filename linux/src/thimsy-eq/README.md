@@ -88,7 +88,9 @@ thread, asleep in inotify. It starts with the first open stream and stops with t
 observers on those keys build a new snapshot and bump the generation. The settings are read by
 GammaEqDsp.h's own `loadParams()`. Its property calls are `compat/cutils/properties.h`'s, which read
 the snapshot with Android's parsing rules. Older builds' Parametric EQ, Cryst Limit and Widener
-Centre keys may still be in a store: nothing reads them.
+Centre keys may still be in a store: nothing here reads them. Nano looks at the old settings once, at
+its first start with this chain: where they had made every sound at least 3 dB quieter, it lowers
+Preamp by about as much (`nano/NanoEqUpdate.h`).
 
 Without a store (none on the system, or no permission to read it) the snapshot is empty and the EQ
 stays off. Without inotify the first snapshot stays: a change applies from the next stream.
