@@ -153,6 +153,7 @@ private:
     void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
     bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
     size_t feedSound(const int16_t* pcm, size_t n);
+    bool pictureNeedsMore();
     void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
     void flushVideoPes();                  // feed whatever video PES is pending
     void emitVideoPes();                   // mVideoPes is complete

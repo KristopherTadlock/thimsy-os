@@ -15,8 +15,8 @@
  */
 
 // NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
-// played, the sample ring, the position clock, the gate that keeps the audio callback out while they
-// change, the menu sounds' voices, and WAV files. Header only, host-tested
+// played, the sample ring, the position clock, the wait for a video's first picture, the gate that keeps
+// the audio callback out while they change, the menu sounds' voices, and WAV files. Header only, host-tested
 // (test/unit/NanoAudioCore_test.cpp).
 #pragma once
 
@@ -200,6 +200,42 @@ class PlayClock {
     std::atomic<double> mBaseSec{0.0};
     std::atomic<int64_t> mFrames{0};
     std::atomic<int> mRate{0};
+};
+
+// ---- the wait for a video's first picture ----
+
+// A video's sound is silent until its first picture. It waits in the ring, so both start at the same place;
+// where the pictures can only come after sound that has no room any more, drain() lets it go. What went is
+// counted: the sound that plays first lies that much later in the title, and its clock must say so.
+class Preroll {
+ public:
+    void mute() {
+        mDrain.store(false);
+        mMuted.store(true);
+    }
+    void unmute() { mMuted.store(false); }
+    void drain() { mDrain.store(true); }   // until the next mute(); nothing without one
+    bool muted() const { return mMuted.load(std::memory_order_relaxed); }
+
+    // The callback's, while muted: `samples` would have been played (whole frames of `channels`, at most
+    // readable()).
+    void pass(PcmRing& ring, size_t samples, int channels) {
+        if (channels <= 0 || !mDrain.load(std::memory_order_relaxed)) return;
+        ring.skip(samples);
+        mGone.fetch_add((int64_t)(samples / (size_t)channels), std::memory_order_relaxed);
+    }
+
+    // The seconds that went since the last call or forget(). For when no callback counts, as forget().
+    double takeGone(int rate) {
+        const int64_t frames = mGone.exchange(0);
+        return rate > 0 ? (double)frames / (double)rate : 0.0;
+    }
+    void forget() { mGone.store(0); }
+
+ private:
+    std::atomic<bool> mMuted{false};
+    std::atomic<bool> mDrain{false};
+    std::atomic<int64_t> mGone{0};
 };
 
 // ---- the menu sounds' voices ----

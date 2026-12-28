@@ -210,6 +210,58 @@ TEST(PlayClock, KeepsASeekMadeBeforeThereIsAnOutput) {
     EXPECT_NEAR(clock.seconds(), 30.0, 1e-9);
 }
 
+// ---- the wait for a video's first picture ----
+
+// The picture took two seconds to come: the sound is still all there, and both start at the same place.
+TEST(Preroll, TheSoundWaitsForThePicture) {
+    PcmRing ring;
+    ring.reserve(8);
+    const int16_t s[] = {1, 2, 3, 4};
+    ring.write(s, 4);
+    Preroll wait;
+    EXPECT_FALSE(wait.muted());
+    wait.mute();
+    EXPECT_TRUE(wait.muted());
+    wait.pass(ring, 4, 2);
+    EXPECT_EQ(ring.readable(), (size_t)4);
+    wait.unmute();
+    EXPECT_FALSE(wait.muted());
+    EXPECT_EQ(wait.takeGone(2), 0.0);
+}
+
+// The first key picture lies behind more sound than the ring holds: what is let go is counted, or the sound
+// would be that far ahead of the picture for the rest of the title.
+TEST(Preroll, SoundThatWasLetGoIsCountedOnce) {
+    PcmRing ring;
+    ring.reserve(16);
+    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    ring.write(s, 12);
+    Preroll wait;
+    wait.mute();
+    wait.drain();
+    wait.pass(ring, 4, 2);
+    wait.pass(ring, 4, 2);
+    EXPECT_EQ(ring.readable(), (size_t)4);
+    EXPECT_NEAR(wait.takeGone(2), 2.0, 1e-9);   // four frames of two samples, two a second
+    EXPECT_EQ(wait.takeGone(2), 0.0);
+}
+
+TEST(Preroll, ASeekForgetsWhatWentAndWaitsAgain) {
+    PcmRing ring;
+    ring.reserve(8);
+    const int16_t s[] = {1, 2, 3, 4};
+    ring.write(s, 4);
+    Preroll wait;
+    wait.mute();
+    wait.drain();
+    wait.pass(ring, 2, 2);
+    wait.mute();
+    wait.forget();
+    wait.pass(ring, 2, 2);
+    EXPECT_EQ(ring.readable(), (size_t)2);
+    EXPECT_EQ(wait.takeGone(2), 0.0);
+}
+
 // ---- the gate ----
 
 TEST(CallbackGate, TurnsTheCallbackAwayWhileHeld) {

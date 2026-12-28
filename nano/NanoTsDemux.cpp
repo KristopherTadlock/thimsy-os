@@ -436,14 +436,11 @@ void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
 void NanoTsDemux::ensureAudioFed(int rate, int channels) {
     if (mAudioFedOpen || !mSink || rate <= 0) return;
     if (mSink->openFed(rate, channels > 0 ? channels : 2)) {
-        // Start-together: hold the audio muted until the picture's first frame arms the shared origin.
-        // DRAIN only for LIVE (discard the muted audio to stay at the live edge). For a RECORDED .ts,
-        // HOLD (drain=false): leave the buffered audio intact so playback begins at content time 0 in
-        // lock-step with the picture, NOT skipped ahead by the slow HW MPEG-2 cold start. Draining a
-        // recorded file discarded ~2s of audio during that cold start, so the audio resumed seconds
-        // ahead of the video (the .ts lip-sync bug); the ~3s ring + the bounded video fed-queue mean
-        // HOLD never overflows here (feedPcm just drops if it ever did - it never blocks the worker).
-        mSink->setPrerollMute(true, /*drain=*/mLive);
+        // Start-together: the audio is held, muted, until the picture's first frame arms the shared
+        // origin, so both begin at the same place. Discarding it meanwhile (~2s in a slow HW MPEG-2 cold
+        // start) began the audio that far ahead of the picture (the .ts lip-sync bug); a channel is not
+        // later for it, as the pictures of that time are all still to be shown.
+        mSink->setPrerollMute(true);
         mSink->play();
         mAudioFedOpen = true;
         mLiveAudioReady.store(true);   // AFTER preroll+play so the host's arm/un-mute always follows
@@ -487,15 +484,26 @@ void NanoTsDemux::emitAudioPes(bool cut) {
     }
 }
 
+// Whether the first picture can only come from further on in the stream: none is there yet, and the
+// decoder has all there were (none before the first key picture).
+bool NanoTsDemux::pictureNeedsMore() {
+    if (!mVideoSink || mVideoSink->firstFrameReady()) return false;
+    std::lock_guard<std::mutex> lk(mLiveVidMx);
+    return mLiveVidQ.empty();
+}
+
 // Writes sound into the fed ring, waiting while it is full. Returns how much of it went in; a seek, a new
-// track and the end cut it short.
+// track and the end cut it short. The ring holds its sound until the first picture, so where that one lies
+// behind more sound than it has room for, the oldest goes.
 size_t NanoTsDemux::feedSound(const int16_t* pcm, size_t n) {
     if (!mSink || !mAudioFedOpen) return n;
     size_t off = 0;
     while (off < n && !mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) {
         const size_t w = mSink->feedPcm(pcm + off, n - off);
         off += w;
-        if (w == 0) usleep(2000);
+        if (w != 0) continue;
+        if (pictureNeedsMore()) mSink->drainPreroll();
+        usleep(2000);
     }
     return off;
 }

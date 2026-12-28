@@ -400,6 +400,7 @@ void NanoAudioPlayer::resetPlayback(double sec) {
     mEos = false;
     mRing.clear();
     mClock.reset(sec);
+    mPreroll.forget();
     mClockArmed = false;
 }
 
@@ -451,7 +452,7 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
 
     // Reset playback state.
     resetPlayback(0.0);
-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
+    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (music default; video re-mutes)
     mPendingSeekUs = -1;
     mStopped = false;
     { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = m; }
@@ -479,7 +480,7 @@ bool NanoAudioPlayer::openFed(int rate, int channels) {
     endDecoder();                  // no decode thread runs in fed mode, but be safe
     freeExtractor();               // fed mode owns no extractor
     resetPlayback(0.0);
-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
+    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (video re-mutes after openFed)
     mPendingSeekUs = -1;
     mStopped = false;
     { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = Meta{}; mMeta.sampleRate = rate; mMeta.channels = channels; }
@@ -532,10 +533,12 @@ void NanoAudioPlayer::resumeOutput() {
 // position() == videoFirstPts at the arm instant and tracks the video thereafter. For a 0-based
 // path with a seek already applied (mp4/mov resume, .ts normalized) the raw position already
 // equals the media time, so the offset is ~0; for live (raw MPEG-TS PTS, no seek) it is the raw
-// first PTS. Computed while still muted (mClock stands still), so the read is stable. Idempotent.
+// first PTS. Sound that was let go during the mute (drainPreroll) had its time too: what is heard first
+// lies behind it. No callback counts meanwhile, so nothing goes between the two.
 void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
-    mOriginPts.store(videoFirstPtsSec - mClock.seconds());
-    mPrerollMute.store(false);
+    nanoaudio::CallbackGate::Hold hold(mGate);
+    mOriginPts.store(videoFirstPtsSec + mPreroll.takeGone(mClock.rate()) - mClock.seconds());
+    mPreroll.unmute();
 }
 
 void NanoAudioPlayer::togglePause() {
@@ -708,18 +711,12 @@ void NanoAudioPlayer::fillFromRing(int16_t* dst, int32_t numFrames, int ch) {
     toRead -= toRead % ch;   // whole frames only: half a one would swap the sides from then on
 
     // Step 1 start-together preroll: emit SILENCE and FREEZE the clock until the host arms the
-    // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
-    // one read pointer) never wedges on a full audio ring. mClockArmed stays false -> clockArmed()
-    // keeps the video on wall-clock pacing until real audio actually starts.
-    if (mPrerollMute.load(std::memory_order_relaxed)) {
+    // origin. The ring keeps its sound, unless drainPreroll() asked for it to go (setPrerollMute says
+    // when). mClockArmed stays false -> clockArmed() keeps the video on wall-clock pacing until real
+    // audio actually starts.
+    if (mPreroll.muted()) {
         for (int32_t i = 0; i < want; i++) dst[i] = 0;
-        // drain (fed/live): discard the muted audio so the shared .ts/.avi worker never wedges on a
-        // full ring / the stream stays at the live edge. HOLD (mp4/mov separate decoder): leave the
-        // ring intact (the decoder back-pressures) so playback begins at content time 0 in lock-step
-        // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
-        // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
-        if (mPrerollDrain.load(std::memory_order_relaxed))
-            mRing.skip((size_t)toRead);
+        mPreroll.pass(mRing, (size_t)toRead, ch);
         return;
     }
     mRing.read(dst, (size_t)toRead, mVol.load(std::memory_order_relaxed));
