@@ -42,6 +42,7 @@ concurrency:
 env:
   THIMSY_TEST_JOBS: 4
   THIMSY_CXX_JOBS: 4
+  THIMSY_NEED_ALL: 1   # a Python test skipped for a reason tests/skips.txt does not have fails
   THIMSY_IMAGE: ${{ inputs.image || 'both' }}   # the other image's own tests are left out (tests/images.txt)
 
 # Jobs beside one another, each a part of the suite, so that a run takes as long as the longest of them. Each

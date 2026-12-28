@@ -143,13 +143,42 @@ bool pruneAt(int dfd, const char* name) {
     return empty && unlinkat(dfd, name, AT_REMOVEDIR) == 0;
 }
 
-bool removeTreeAt(int dfd, const char* name) {
+bool stopped(const CopyIo* io) {   // with errno
+    if (!io || !io->stop || !io->stop->load(std::memory_order_relaxed)) return false;
+    errno = ECANCELED;
+    return true;
+}
+
+void alive(const CopyIo* io) { if (io && io->alive) io->alive(); }
+
+// The bytes of a file, or of the files in a folder; what cannot be read counts nothing. A linked folder on
+// a network share shows as the folder it points to: one that is a folder above it is not gone into again.
+struct FolderAbove { dev_t dev; ino_t ino; const FolderAbove* up; };
+uint64_t treeBytes(int dfd, const char* name, const CopyIo* io, const FolderAbove* up = nullptr) {
     struct stat st;
-    if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return false;
+    if (stopped(io) || fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return 0;
+    if (S_ISREG(st.st_mode)) return (uint64_t)st.st_size;
+    if (!S_ISDIR(st.st_mode)) return 0;
+    for (const FolderAbove* a = up; a; a = a->up)
+        if (a->dev == st.st_dev && a->ino == st.st_ino) return 0;
+    const FolderAbove here{st.st_dev, st.st_ino, up};
+    const int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
+    if (!d) { if (fd >= 0) close(fd); return 0; }
+    uint64_t bytes = 0;
+    while (dirent* e = readdir(d))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) bytes += treeBytes(fd, e->d_name, io, &here);
+    closedir(d);
+    return bytes;
+}
+
+bool removeTreeAt(int dfd, const char* name, const CopyIo* io = nullptr) {
+    struct stat st;
+    if (stopped(io) || fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return false;
     if (S_ISDIR(st.st_mode)) {
         // The folder itself first: a link on a network share shows as the folder it points to, and this
         // takes only the link. Gone into, it would lose everything it points to, on the server.
-        if (unlinkat(dfd, name, AT_REMOVEDIR) == 0) return true;
+        if (unlinkat(dfd, name, AT_REMOVEDIR) == 0) { alive(io); return true; }
         if (errno != ENOTEMPTY && errno != EEXIST) return false;
         const int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (fd < 0) return false;
@@ -159,11 +188,14 @@ bool removeTreeAt(int dfd, const char* name) {
         std::vector<std::string> names;
         while (dirent* e = readdir(d))
             if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
-        for (const auto& n : names) if (!removeTreeAt(fd, n.c_str())) ok = false;
+        for (const auto& n : names) if (!removeTreeAt(fd, n.c_str(), io)) ok = false;
         closedir(d);
-        return unlinkat(dfd, name, AT_REMOVEDIR) == 0 && ok;
+        return !stopped(io) && unlinkat(dfd, name, AT_REMOVEDIR) == 0 && ok;
     }
-    return unlinkat(dfd, name, 0) == 0;
+    if (unlinkat(dfd, name, 0) != 0) return false;
+    alive(io);
+    if (io && io->copied && S_ISREG(st.st_mode)) io->copied->fetch_add((uint64_t)st.st_size, std::memory_order_relaxed);
+    return true;
 }
 
 // A move's original folder set aside as <folder>.nanomove (where the job then empties it) and a link
@@ -200,48 +232,64 @@ bool linkFolder(std::string* path, const std::string& linkTo, const Hooks& h) {
 }
 
 // What treeCopyRec copied: its relative path, and a file's modification time when its copy began.
-struct TreeCopied { std::string rel; bool folder = false; int64_t mtime = 0; };
+// was: a folder that was there before.
+struct TreeCopied { std::string rel; bool folder = false; int64_t mtime = 0; bool was = false; };
 
-bool treeCopyRec(const std::string& src, const std::string& dst, const std::string& rel, const CopyIo* io,
-                 std::vector<TreeCopied>* copied) {
+struct TreeJob {
+    const CopyIo* io = nullptr;
+    bool whole = false;   // everything or nothing (a move): it ends at the first thing that does not copy
+    bool ended = false;   // it ends here, and what was copied is taken back (copyWhole)
+    std::vector<TreeCopied> copied;   // in the order made
+    // Something did not copy (errno). A copy goes on with the rest, unless that would fail too.
+    bool failed() {
+        ended = ended || whole || errno == ECANCELED || errno == ENOSPC || errno == EDQUOT;
+        return false;
+    }
+};
+
+bool treeCopyRec(const std::string& src, const std::string& dst, const std::string& rel, TreeJob* job) {
     const std::string from = join(src, rel), to = join(dst, rel);
     struct stat st;
-    if (lstat(from.c_str(), &st) != 0) return false;
+    if (stopped(job->io) || lstat(from.c_str(), &st) != 0) return job->failed();
     if (S_ISDIR(st.st_mode)) {
-        if (mkdir(to.c_str(), st.st_mode & 07777) != 0) {
+        const bool made = mkdir(to.c_str(), st.st_mode & 07777) == 0;
+        if (!made) {
             struct stat tst;   // a folder there already is used, never a link to one (or a file)
-            if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return false;
+            if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return job->failed();
         }
-        if (copied) copied->push_back({rel, true, 0});
+        job->copied.push_back({rel, true, 0, !made});
+        alive(job->io);
         const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
-        if (!d) { if (fd >= 0) close(fd); return false; }
+        if (!d) { const bool ok = job->failed(); if (fd >= 0) close(fd); return ok; }
         std::vector<std::string> names;
         bool ok = true;
         for (;;) {
             errno = 0;
             dirent* e = readdir(d);
-            if (!e) { if (errno != 0) ok = false; break; }   // a card pulled out part way is not the end of the list
+            if (!e) { if (errno != 0) ok = job->failed(); break; }   // a card pulled out part way is not the end of the list
             if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
         }
         closedir(d);
-        for (const auto& n : names)
-            if (!treeCopyRec(src, dst, rel.empty() ? n : rel + "/" + n, io, copied)) ok = false;
+        for (size_t i = 0; !job->ended && i < names.size(); i++)
+            if (!treeCopyRec(src, dst, rel.empty() ? names[i] : rel + "/" + names[i], job)) ok = false;
         return ok;
     }
     if (S_ISLNK(st.st_mode)) {
         // Copied as a link (cp -P): followed, a Move would delete the link after copying nothing.
         char buf[4096];
         const ssize_t n = readlink(from.c_str(), buf, sizeof(buf) - 1);
-        if (n < 0) return false;
+        if (n < 0) return job->failed();
         buf[n] = '\0';
-        if (symlink(buf, to.c_str()) != 0) return false;
-        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
+        if (symlink(buf, to.c_str()) != 0) return job->failed();
+        job->copied.push_back({rel, false, (int64_t)st.st_mtime});
+        alive(job->io);
         return true;
     }
     if (S_ISREG(st.st_mode)) {
-        if (!copyFile(from, to, COPY_EXCL_DIRECT, io)) return false;
-        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
+        if (!copyFile(from, to, COPY_EXCL_DIRECT, job->io)) return job->failed();
+        job->copied.push_back({rel, false, (int64_t)st.st_mtime});
+        alive(job->io);
         return true;
     }
     return true;   // a socket, FIFO or device: left out (and so never deleted by a Move)
@@ -507,20 +555,25 @@ bool unlinkNoFollow(const std::string& path, int flags) {
     return ok;
 }
 
-int renameNoReplace(const std::string& from, const std::string& to, bool* unsupported) {
+// renameNoReplace, each name in an open folder.
+static int renameNoReplaceAt(int fromDir, const char* from, int toDir, const char* to, bool* unsupported) {
     if (!unsupported || !*unsupported) {
         int r = -1;
         errno = ENOSYS;
 #ifdef __NR_renameat2
-        r = (int)syscall(__NR_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1 /* RENAME_NOREPLACE */);
+        r = (int)syscall(__NR_renameat2, fromDir, from, toDir, to, 1 /* RENAME_NOREPLACE */);
 #endif
         if (r == 0) return 0;
         if (errno != EINVAL && errno != ENOSYS) return errno;
         if (unsupported) *unsupported = true;
     }
     struct stat st;   // a filesystem without it: check, then rename
-    if (lstat(to.c_str(), &st) == 0) return EEXIST;
-    return rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+    if (fstatat(toDir, to, &st, AT_SYMLINK_NOFOLLOW) == 0) return EEXIST;
+    return renameat(fromDir, from, toDir, to) == 0 ? 0 : errno;
+}
+
+int renameNoReplace(const std::string& from, const std::string& to, bool* unsupported) {
+    return renameNoReplaceAt(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), unsupported);
 }
 
 int syncDir(const std::string& path, const CopyIo* io) {
@@ -577,6 +630,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
         off += rd;
         total += (uint64_t)rd;
         if (io && io->copied) io->copied->fetch_add((uint64_t)rd, std::memory_order_relaxed);
+        alive(io);
     }
     if (ok && io && io->stamp) {   // before the flush below, which takes it along
         struct timespec ts[2] = {};
@@ -621,28 +675,93 @@ bool copyFile(const std::string& src, const std::string& dst, int flags, const C
     return ok;
 }
 
-bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io) {
-    if (!treeCopyRec(src, dst, std::string(), io, nullptr)) return false;
-    // On its drive before it is called done: a card that refuses the data often says so only now, and
-    // the user may delete the original next.
-    if (const int err = syncDir(dst, io)) {
+// The explorer's copy, on its drive: true when all of it is there. What one that ended early made is taken away
+// (not a folder that was there, or one something else put a file in meanwhile).
+static bool copyWhole(const std::string& src, const std::string& dst, TreeJob* job) {
+    const CopyIo* const io = job->io;
+    if (!nanoshared::mayWriteIn(dirOf(dst))) return false;   // a link into Nano's own places (copyFd asks for files only)
+    if (io && io->total) io->total->store(treeBytes(AT_FDCWD, src.c_str(), io), std::memory_order_relaxed);
+    const bool ok = treeCopyRec(src, dst, std::string(), job);
+    // Not one file of it: there is nothing to leave.
+    if (!ok && std::all_of(job->copied.begin(), job->copied.end(), [](const TreeCopied& c) { return c.folder; })) job->ended = true;
+    // On its drive before it is called done: a card that refuses the data often says so only now, and the
+    // original goes next, by a move or by the user. By its folder: dst itself may be a link to another drive.
+    if (const int err = job->ended ? 0 : syncDir(dirOf(dst), io)) {
         ALOGW("fe: copy: flushing %s failed: %s", dst.c_str(), strerror(err));
-        return false;
+        job->ended = true;
     }
-    return true;
+    if (!job->ended && !stopped(io)) {
+        if (!ok && io && io->kept) io->kept->store(true, std::memory_order_release);
+        errno = 0;
+        return ok;
+    }
+    const std::string made = realParent(dst);
+    for (auto it = job->copied.rbegin(); it != job->copied.rend(); ++it) {
+        if (it->was) continue;
+        if (unlinkNoFollow(join(made, it->rel), it->folder ? AT_REMOVEDIR : 0)) alive(io);
+        else ALOGW("fe: copy: %s could not be taken away: %s", join(made, it->rel).c_str(), strerror(errno));
+    }
+    errno = 0;
+    stopped(io);
+    return false;
+}
+
+bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io) {
+    TreeJob job;
+    job.io = io;
+    return copyWhole(src, dst, &job);
+}
+
+// A move within a drive: 0 when it is done and flushed. EXDEV: it has to be copied. Any other errno: a copy
+// would not do better (EEXIST: the name is taken; EINVAL: into itself; the flush failed), or it is not
+// known that nothing was moved.
+static int moveByRename(const std::string& from, const std::string& to, const CopyIo* io) {
+    const int src = openNoFollow(dirOf(from), O_PATH | O_DIRECTORY);
+    if (src < 0) return errno;
+    const int dst = nanoshared::openFolder(dirOf(to));   // as for a copy: no link into Nano's own places
+    if (dst < 0) { const int err = errno; close(src); return err; }
+    const std::string name = nameOf(from), as = nameOf(to);
+    struct stat a, b;
+    int err;
+    // A folder of another group (/data/local/tmp, internal storage) gives what is made in it its group, and on
+    // Android its label, which the apps need to read it. A rename would keep the old ones.
+    if (fstat(src, &a) != 0 || fstat(dst, &b) != 0 || a.st_gid != b.st_gid) err = EXDEV;
+    else if (io && io->rename) err = io->rename(from, to);
+    else err = renameNoReplaceAt(src, name.c_str(), dst, as.c_str(), nullptr);
+    // A drive that cannot do it. A server says so in many ways: one that cannot rename between two of its
+    // disks only "refuses" (EACCES, EPERM, EIO). Copied then, once it is seen that nothing was moved.
+    if (err != 0 && err != EXDEV && err != EEXIST && err != EINVAL
+        && fstatat(src, name.c_str(), &a, AT_SYMLINK_NOFOLLOW) == 0
+        && fstatat(dst, as.c_str(), &b, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) {
+        ALOGI("fe: move: %s cannot be renamed there (%s): copied", from.c_str(), strerror(err));
+        err = EXDEV;
+    }
+    if (err == 0 && (err = syncDir(dirOf(to), io)) != 0) {
+        ALOGW("fe: move: flushing %s failed: %s", to.c_str(), strerror(err));
+        if (err == EXDEV) err = EIO;
+        if (const int back = renameNoReplaceAt(dst, as.c_str(), src, name.c_str(), nullptr))
+            ALOGW("fe: move: %s could not be put back: %s", from.c_str(), strerror(back));
+    }
+    close(src);
+    close(dst);
+    return err;
 }
 
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) {
+    if (stopped(io)) return false;
     const std::string real = realParent(src);
-    std::vector<TreeCopied> copied;   // in the order made
-    if (!treeCopyRec(real, dst, std::string(), io, &copied)) return false;
-    // The copies on the drive before any source goes.
-    if (const int err = syncDir(dst, io)) {
-        ALOGW("fe: move: flushing %s failed: %s", dst.c_str(), strerror(err));
-        return false;
+    if (const int err = moveByRename(real, dst, io); err != EXDEV) {
+        if (err != 0) ALOGW("fe: move: %s to %s: %s", real.c_str(), dst.c_str(), strerror(err));
+        errno = err;
+        return err == 0;
     }
+    TreeJob job;
+    job.io = io;
+    job.whole = true;
+    if (!copyWhole(real, dst, &job)) return false;   // else on the drive, before any source goes
+    if (io && io->kept) io->kept->store(true, std::memory_order_release);
     bool ok = true;
-    for (auto it = copied.rbegin(); it != copied.rend(); ++it) {
+    for (auto it = job.copied.rbegin(); it != job.copied.rend(); ++it) {
         // A file goes only while its copy is there, whole (the card pulled out meanwhile?), and it is still
         // what was copied: one a program wrote again since has its newest contents only here (2 seconds
         // are a FAT card's own rounding, as in run()).
@@ -655,7 +774,7 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
             ok = false;
             continue;
         }
-        if (unlinkNoFollow(join(real, it->rel), it->folder ? AT_REMOVEDIR : 0)) continue;
+        if (unlinkNoFollow(join(real, it->rel), it->folder ? AT_REMOVEDIR : 0)) { alive(io); continue; }
         // A folder still holding what was left out (a FIFO, say) stays with it.
         if (it->folder && (errno == ENOTEMPTY || errno == EEXIST)) continue;
         ALOGW("fe: move: %s could not be removed: %s", join(real, it->rel).c_str(), strerror(errno));
@@ -666,12 +785,14 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
 
 bool treeRemoveAt(int dfd, const char* name) { return removeTreeAt(dfd, name); }
 
-bool treeRemove(const std::string& p) {
+bool treeRemove(const std::string& p, const CopyIo* io) {
     const std::string real = realParent(p);
     const int pfd = openNoFollow(dirOf(real), O_PATH | O_DIRECTORY);
     if (pfd < 0) return false;
-    const bool ok = removeTreeAt(pfd, nameOf(real).c_str());
+    if (io && io->total) io->total->store(treeBytes(pfd, nameOf(real).c_str(), io), std::memory_order_relaxed);
+    const bool ok = removeTreeAt(pfd, nameOf(real).c_str(), io);
     close(pfd);
+    if (!ok) stopped(io);   // its errno
     return ok;
 }
 

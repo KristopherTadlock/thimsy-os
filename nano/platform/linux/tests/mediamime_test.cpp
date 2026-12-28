@@ -15,8 +15,11 @@
  */
 
 // The media back end's names (media/MediaMime.cpp; CU-MEDIA-CORE): Android's MIME types for FFmpeg's
-// codecs and back, the software codec names Nano asks for, pcm-encoding and the container types.
+// codecs and back, the software codec names Nano asks for, pcm-encoding, the container types and how a
+// track's picture is turned.
 // Written, not compiled yet (decision OA-36).
+
+#include <stdint.h>
 
 #include <string>
 
@@ -109,6 +112,24 @@ TEST(MediaMimeTest, ContainerTypes) {
     EXPECT_EQ(str(media::containerMime("mpegts")), "video/mp2ts");
     EXPECT_EQ(str(media::containerMime("nosuch")), "");
     EXPECT_EQ(str(media::containerMime(nullptr)), "");
+}
+
+// The matrices phones write into an MP4's track header, 16.16 fixed point with the last column 2.30.
+TEST(MediaMimeTest, RotationOfAPhonesVideo) {
+    const int32_t one = 1 << 16, w = 1 << 30;
+    const int32_t level[9] = {one, 0, 0, 0, one, 0, 0, 0, w};
+    const int32_t upright[9] = {0, one, 0, -one, 0, 0, 1080 * one, 0, w};
+    const int32_t over[9] = {-one, 0, 0, 0, -one, 0, 1920 * one, 1080 * one, w};
+    const int32_t upsideDown[9] = {0, -one, 0, one, 0, 0, 0, 1920 * one, w};
+    EXPECT_EQ(media::rotationOfMatrix(level), 0);
+    EXPECT_EQ(media::rotationOfMatrix(upright), 90);
+    EXPECT_EQ(media::rotationOfMatrix(over), 180);
+    EXPECT_EQ(media::rotationOfMatrix(upsideDown), 270);
+    // A selfie camera's mirrored picture, and an empty matrix.
+    const int32_t mirrored[9] = {-one, 0, 0, 0, one, 0, 0, 0, w};
+    const int32_t nothing[9] = {};
+    EXPECT_EQ(media::rotationOfMatrix(mirrored), 0);
+    EXPECT_EQ(media::rotationOfMatrix(nothing), 0);
 }
 
 TEST(MediaMimeTest, Kinds) {

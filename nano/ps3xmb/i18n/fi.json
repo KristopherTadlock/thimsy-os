@@ -3220,6 +3220,8 @@
  "%s has a name a zip can't store. No zip was created.": "Kohteen %s nimeä ei voi tallentaa zipiin. Zipiä ei luotu.",
  "Could not read %s. No zip was created.": "Kohdetta %s ei voitu lukea. Zipiä ei luotu.",
  "Compression was cancelled. No zip was created.": "Pakkaus peruutettiin. Zipiä ei luotu.",
+ "Delete was cancelled. What was deleted before that is gone.": "Poisto peruutettiin. Sitä ennen poistetut tiedostot ovat poissa.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Myös emulaattorien tähän kansioon tallentamat pelitallennukset ja asetukset poistetaan.",
  "The destination ran out of space. No zip was created.": "Kohteesta loppui tila. Zipiä ei luotu.",
  "Could not write the zip: %s": "Zipiä ei voitu kirjoittaa: %s",
  "System default": "Järjestelmän oletus",

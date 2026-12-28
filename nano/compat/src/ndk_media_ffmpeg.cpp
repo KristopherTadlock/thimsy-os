@@ -135,6 +135,7 @@ namespace {
 
 // Android's keys the back end writes that the stub header does not name.
 constexpr const char* kKeyFrameRate = "frame-rate";
+constexpr const char* kKeyRotation = "rotation-degrees";
 constexpr const char* kKeyMaxInputSize = "max-input-size";
 constexpr const char* kKeyStride = "stride";
 constexpr const char* kKeySliceHeight = "slice-height";
@@ -616,6 +617,14 @@ void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st
         setInt32(&f, AMEDIAFORMAT_KEY_HEIGHT, par->height);
         if (st->avg_frame_rate.num > 0 && st->avg_frame_rate.den > 0)
             setInt32(&f, kKeyFrameRate, (int32_t)(av_q2d(st->avg_frame_rate) + 0.5));
+        const AVPacketSideData* turned = av_packet_side_data_get(
+            st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+        if (turned && turned->size >= 9 * sizeof(int32_t)) {
+            int32_t matrix[9];
+            memcpy(matrix, turned->data, sizeof(matrix));
+            const int degrees = nm::rotationOfMatrix(matrix);
+            if (degrees != 0) setInt32(&f, kKeyRotation, degrees);
+        }
         int64_t maxInput = (int64_t)par->width * par->height * 3 / 2 + 64 * 1024;
         setInt32(&f, kKeyMaxInputSize, clampInt32(std::max<int64_t>(maxInput, kDefaultMaxInputSize)));
     } else if (par->codec_type == AVMEDIA_TYPE_AUDIO) {
@@ -1714,6 +1723,10 @@ media_status_t AMediaCodec_configure(AMediaCodec* c, const AMediaFormat* format,
     if (c->hasWindow) {
         c->sink = nm::sinkForWindow(surface);
         if (!c->sink) ALOGW("video: the window is not one the media back end made; frames are dropped");
+        int32_t degrees = 0;
+        findInt32(format, kKeyRotation, &degrees);
+        if (degrees % 90 != 0) degrees = 0;
+        if (c->sink) c->sink->setRotation((degrees % 360 + 360) % 360);
     }
     if (!c->frame) c->frame = av_frame_alloc();
     if (!c->packet) c->packet = av_packet_alloc();

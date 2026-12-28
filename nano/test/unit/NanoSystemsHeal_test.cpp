@@ -860,6 +860,34 @@ TEST(NanoSystemsSplitHeal, BareVendorMountPointIsNoDrive) {
     EXPECT_TRUE(drivesServed(rw.path(), spaced + "/dev/fuse /storage/my\\040disk fuse rw 0 0\n"));
 }
 
+// The songs, photos and videos of a card that was out come back by themselves: what makes a library scan.
+TEST(NanoStorageRoots, WhatIsMountedAndWhatHasCome) {
+    using Roots = std::set<std::string>;
+    const std::string internal = "tmpfs /storage tmpfs rw 0 0\n/dev/fuse /storage/emulated fuse rw,lazytime 0 0\n";
+    const std::string card = "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n";
+    const std::string nas = "//nas/media /mnt/shares/nas cifs rw 0 0\n//nas/media /storage/nas cifs rw 0 0\n";
+    // Only what is right under the two folders; a share once; a folder nothing is mounted on is not there.
+    EXPECT_EQ((Roots{"/storage/emulated"}), storageRoots(internal));
+    EXPECT_EQ((Roots{"/storage/1234-ABCD", "/storage/emulated"}),
+              storageRoots(internal + card + "/dev/x /storage/1234-ABCD/sub ext4 rw 0 0\n/dev/y /mnt/media_rw/1234-ABCD vfat rw 0 0"));
+    EXPECT_EQ((Roots{"/mnt/shares/nas", "/storage/emulated"}), storageRoots(internal + nas));
+    EXPECT_EQ((Roots{"/storage/my disk"}), storageRoots("/dev/sda1 /storage/my\\040disk vfat rw 0 0\n"));
+    EXPECT_TRUE(storageRoots("").empty());
+
+    const Roots without = storageRoots(internal), with = storageRoots(internal + card);
+    EXPECT_FALSE(storageCame(without, without, {}));
+    EXPECT_TRUE(storageCame(without, with, {}));        // its Music folder counts, chosen or not
+    EXPECT_FALSE(storageCame(with, with, {}));          // told once
+    EXPECT_FALSE(storageCame(with, without, {}));       // taken out: the lists stay as they are
+    EXPECT_TRUE(storageCame(without, with, {}));        // and put in again
+    EXPECT_TRUE(storageCame({}, without, {}));          // internal storage that mounts late in the boot
+    // A share is only read for a library with a folder on it.
+    const Roots share = storageRoots(internal + nas);
+    EXPECT_FALSE(storageCame(without, share, {"/storage/emulated/0/Music", "/mnt/shares/nas2/Music"}));
+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas/Music"}));
+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas"}));
+}
+
 // OA-46: a system the card has keeps the card's launch fields as read; the rest is this device's.
 TEST(NanoSystemsCard, KeepsTheCardsLaunchFields) {
     android::njson::Value mine, card;

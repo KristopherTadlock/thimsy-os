@@ -150,6 +150,8 @@ public:
     void getTransform(float m[16]);                          // UV transform from the decoder
     int width() const { return mWidth; }
     int height() const { return mHeight; }
+    // Width / height as the picture is shown: turned as the file asks, its pixels in their shape. 0: none yet.
+    float shownAspect() const;
 
     // Set the intended display aspect ratio (DAR = display width / height) for anamorphic
     // content (e.g. SD broadcast MPEG-2 with non-square pixels). The browser the web XMB
@@ -205,7 +207,8 @@ private:
     std::atomic<android::NanoHls*> mHls{nullptr};
     void freeHls();
     int mVideoTrack = -1;
-    int mWidth = 0, mHeight = 0;
+    int mWidth = 0, mHeight = 0;               // as stored
+    int mTurns = 0;                            // quarter turns clockwise the file asks for; set by the open
     std::atomic<float> mDisplayAspect{0.0f};   // intended DAR; 0 = use the coded pixel ratio
     double mDurationSec = 0.0;
 

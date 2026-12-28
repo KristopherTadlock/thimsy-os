@@ -264,6 +264,23 @@ TEST(ShadercPreset, ParametersAndTheirMeta) {
     EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"Alpha\" 0.5\n")), "/sh/p.slangp").ok);
 }
 
+// Shader authors write notes at the end of these lines; RetroArch reads past them.
+TEST(ShadercPreset, ACommentAfterAPragmasValuesIsNotRead) {
+    const Files f{{"/sh/p.slangp", kPreset2},
+                  {"/sh/a.slang", slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0 0.25 // with a step\n"
+                                            "#pragma parameter B \"b\" 0.5 0.0 1.0 0.25// no space\n"
+                                            "#pragma parameter C \"c\" 0.5 0.0 2.0 // without a step\n"
+                                            "#pragma parameter D \"d\" 0.5 0.0 2.0// neither\n"
+                                            "#pragma name First // its name\n")},
+                  {"/sh/b.slang", slangPass("#pragma format R8G8B8A8_SRGB // sRGB\n")}};
+    const Run r = runFront(f, "/sh/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ("A|a|0.5|0|1|0.25\nB|b|0.5|0|1|0.25\nC|c|0.5|0|2|0.2\nD|d|0.5|0|2|0.2\n",
+              thimsy::shaderc::paramMetaText(r.front.params));
+    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 // too few\n")), "/sh/p.slangp").ok);
+    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0x\n")), "/sh/p.slangp").ok);
+}
+
 TEST(ShadercPreset, PassOptionsAndAliases) {
     const std::string preset =
         "shaders = 2\nshader0 = a.slang\nshader1 = b.slang\nalias0 = First\nfilter_linear0 = false\n"

@@ -20731,7 +20731,7 @@ index 4dd56c762e6..3e28d30fd07 100644
      // Singleton for static callbacks
      static LibretroRunner* sInstance;
 diff --git a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
-index a3436ab84fa..7681e6a261f 100644
+index a3436ab84fa..330b507c3c2 100644
 --- a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 +++ b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 @@ -7,7 +7,7 @@ reference for the music subsystem; keep it current as the code changes.
@@ -20743,17 +20743,19 @@ index a3436ab84fa..7681e6a261f 100644
    item in the Music category), reusing the Settings > Game Systems native folder
    picker + scan + JSON-persist + cross-process reload pattern.
  - Audio playback of mp3/flac/m4a/aac/ogg/opus/wav.
-@@ -64,8 +64,28 @@ reload, mirror `nano_systems.json`):
+@@ -64,8 +64,30 @@ reload, mirror `nano_systems.json`):
  { "version":1,
    "folders":[ "<abs path>" ],
    "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
 -  "playlists":[ {"name","files":[ "<file>" ]} ] }
 +  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
  ```
-+The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
-+files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
-+`~NanoMenu` waits up to 3 s for the playlists, then up to 3 s for the library, which has the changes a
-+playlist's file did not take.
++The library is written on a thread of its own (`mLibraryWriter`, the video and photo libraries' too), the newest
++state last (`NanoLibraryFile.h`), and the `.m3u` files on another (`mMusicM3uWriter`): a share that has
++stopped answering never holds up the library. `~NanoMenu` waits up to 3 s for the playlists, then up to 3 s
++for the library, which has the changes a playlist's file did not take. A sleep, a power-off and the start
++of a game wait for the library too. A file the other Nano has written since is not written over: it is
++read again first.
 +
 +A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
 +removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the
@@ -20773,7 +20775,7 @@ index a3436ab84fa..7681e6a261f 100644
  
  ## Lazy-load
  - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
-@@ -189,7 +209,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -189,7 +211,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
  
  ## Verification
  - Build with `buildtv.sh`, EROFS, flash the Brick.
@@ -20782,7 +20784,7 @@ index a3436ab84fa..7681e6a261f 100644
  - Play each format; check the Now-Playing layout, control panel, repeat/shuffle/auto-advance, playlists.
  - Waves enter/leave morph (in and out); Canyon dissolve + flythrough + bass-reactive speed.
  - Confirm lazy-load (no audio/decoder/scan/canyon at boot or on the home XMB).
-@@ -201,8 +221,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -201,8 +223,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    extractor outputs PCM -> c2.android.raw.decoder), OGG/Vorbis (c2.android.vorbis.decoder),
    WAV/PCM (c2.android.raw.decoder), M4A/AAC (the AAC decoder). The Now-Playing UI renders
    for every format.
@@ -20793,7 +20795,7 @@ index a3436ab84fa..7681e6a261f 100644
    nano_music.json persisted (with metadata) -> the album appears in the Music column
    -> album -> track list -> select a track -> audio plays. Folder picker is the Game
    Systems one, routed via mFolderPickTarget. Scan results drain + the column rebuilds
-@@ -273,6 +293,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -273,6 +295,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
    on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
    (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
@@ -20804,7 +20806,7 @@ index a3436ab84fa..7681e6a261f 100644
  - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
    the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
    The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene
-@@ -398,7 +422,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -398,7 +424,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    (index) + persist.gammaos.nano.volmax (range); the nano launcher syncs its slider from
    those so the nano HUD and PWM HUD always show the same value. nano injects the volume
    keyevent (devices are EVIOCGRAB'd) so PWM does the real change.
@@ -25398,7 +25400,7 @@ index 00000000000..7b9b3b928d0
 +}  // namespace atomicfile
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
-index e989710f4fa..d6fc9fe1d4c 100644
+index e989710f4fa..4bd2ce9131e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 @@ -20,9 +20,10 @@
@@ -25649,7 +25651,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  void NanoAudioPlayer::stopDecoder() {
-@@ -320,33 +366,70 @@ void NanoAudioPlayer::stopDecoder() {
+@@ -320,33 +366,71 @@ void NanoAudioPlayer::stopDecoder() {
      mDecodeStop = false;
  }
  
@@ -25687,6 +25689,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
 +    mEos = false;
 +    mRing.clear();
 +    mClock.reset(sec);
++    mPreroll.forget();
 +    mClockArmed = false;
 +}
 +
@@ -25729,7 +25732,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
              if (mIcy->start()) return true;   // worker calls openFed + play + feedPcm; sets openFailed on error
              delete mIcy; mIcy = nullptr;
              mOpenFailed.store(true);
-@@ -358,137 +441,100 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
+@@ -358,138 +442,103 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
      // Parse the container + select the track ONCE here (fills the meta) and cache the
      // demuxer; the decode thread and every later seek reuse it without re-parsing.
      Meta m;
@@ -25749,8 +25752,9 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -    mFramesConsumed = 0;
 -    mSeekBaseFrames = 0;
 -    mClockArmed = false;
+-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
 +    resetPlayback(0.0);
-     mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
++    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (music default; video re-mutes)
      mPendingSeekUs = -1;
      mStopped = false;
      { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = m; }
@@ -25810,8 +25814,9 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -    mFramesConsumed = 0;
 -    mSeekBaseFrames = 0;
 -    mClockArmed = false;
+-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
 +    resetPlayback(0.0);
-     mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
++    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (video re-mutes after openFed)
      mPendingSeekUs = -1;
      mStopped = false;
      { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = Meta{}; mMeta.sampleRate = rate; mMeta.channels = channels; }
@@ -25897,17 +25902,22 @@ index e989710f4fa..d6fc9fe1d4c 100644
  // path with a seek already applied (mp4/mov resume, .ts normalized) the raw position already
  // equals the media time, so the offset is ~0; for live (raw MPEG-TS PTS, no seek) it is the raw
 -// first PTS. Computed while still muted (mFramesConsumed frozen), so the read is stable. Idempotent.
-+// first PTS. Computed while still muted (mClock stands still), so the read is stable. Idempotent.
- void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
+-void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
 -    double rawPos = 0.0;
 -    if (mStreamRate > 0)
 -        rawPos = (double)(mSeekBaseFrames.load() + mFramesConsumed.load()) / (double)mStreamRate;
 -    mOriginPts.store(videoFirstPtsSec - rawPos);
-+    mOriginPts.store(videoFirstPtsSec - mClock.seconds());
-     mPrerollMute.store(false);
+-    mPrerollMute.store(false);
++// first PTS. Sound that was let go during the mute (drainPreroll) had its time too: what is heard first
++// lies behind it, and so it does when the sound starts before `pictureSec`. No callback counts meanwhile,
++// so nothing goes between the two.
++void NanoAudioPlayer::armOrigin(double videoFirstPtsSec, double pictureSec) {
++    nanoaudio::CallbackGate::Hold hold(mGate);
++    mOriginPts.store(mPreroll.arm(videoFirstPtsSec, pictureSec, mClock.rate()) - mClock.seconds());
  }
  
-@@ -498,38 +544,46 @@ void NanoAudioPlayer::togglePause() {
+ void NanoAudioPlayer::togglePause() {
+@@ -498,38 +547,46 @@ void NanoAudioPlayer::togglePause() {
  
  void NanoAudioPlayer::stop() {
      pause();
@@ -25965,7 +25975,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      // joining the decode thread - that join can exceed the 8s render watchdog on a slow source (SIGABRT),
      // and made scrubbing wait for each seek. COALESCE: keep at most ONE worker alive; it drains to the
      // LATEST target, skipping intermediate scrub positions. Rapid scrubbing previously spawned a worker
-@@ -538,25 +592,40 @@ void NanoAudioPlayer::seek(double sec) {
+@@ -538,25 +595,40 @@ void NanoAudioPlayer::seek(double sec) {
      // the actual seekSync vs stop()/release(); mSeekReqMx is a small lock over the request state only.
      {
          std::lock_guard<std::mutex> rq(mSeekReqMx);
@@ -26019,7 +26029,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  bool NanoAudioPlayer::isPlaying() const { return mStarted.load() && !mStopped.load(); }
-@@ -564,13 +633,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
+@@ -564,13 +636,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
  bool NanoAudioPlayer::isStopped() const { return mStopped.load(); }
  
  bool NanoAudioPlayer::ended() {
@@ -26035,7 +26045,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  double NanoAudioPlayer::duration() const {
-@@ -590,39 +657,55 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
+@@ -590,66 +660,69 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
  
  void NanoAudioPlayer::release() {
      mShutdown.store(true);   // block any new route-change recovery / queued async seek
@@ -26111,15 +26121,27 @@ index e989710f4fa..d6fc9fe1d4c 100644
 +void NanoAudioPlayer::fillFromRing(int16_t* dst, int32_t numFrames, int ch) {
 +    if (ch <= 0) return;
 +    const int32_t want = numFrames * ch;
-+    int32_t toRead = (int32_t)std::min((size_t)want, mRing.readable());
++    // Not begun: all the sound there is lies before the first picture.
++    const bool begun = mPreroll.muted() || mPreroll.skipEarly(mRing, ch);
++    int32_t toRead = begun ? (int32_t)std::min((size_t)want, mRing.readable()) : 0;
 +    toRead -= toRead % ch;   // whole frames only: half a one would swap the sides from then on
  
      // Step 1 start-together preroll: emit SILENCE and FREEZE the clock until the host arms the
-     // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
-@@ -636,20 +719,11 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
-         // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
-         // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
-         if (mPrerollDrain.load(std::memory_order_relaxed))
+-    // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
+-    // one read pointer) never wedges on a full audio ring. mClockArmed stays false -> clockArmed()
+-    // keeps the video on wall-clock pacing until real audio actually starts.
+-    if (mPrerollMute.load(std::memory_order_relaxed)) {
++    // origin. The ring keeps its sound, unless drainPreroll() asked for it to go (setPrerollMute says
++    // when). mClockArmed stays false -> clockArmed() keeps the video on wall-clock pacing until real
++    // audio actually starts.
++    if (mPreroll.muted()) {
+         for (int32_t i = 0; i < want; i++) dst[i] = 0;
+-        // drain (fed/live): discard the muted audio so the shared .ts/.avi worker never wedges on a
+-        // full ring / the stream stays at the live edge. HOLD (mp4/mov separate decoder): leave the
+-        // ring intact (the decoder back-pressures) so playback begins at content time 0 in lock-step
+-        // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
+-        // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
+-        if (mPrerollDrain.load(std::memory_order_relaxed))
 -            mTail.store(tail + toRead, std::memory_order_release);
 -        return AAUDIO_CALLBACK_RESULT_CONTINUE;
 -    }
@@ -26131,7 +26153,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -        if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
 -        dst[i] = (int16_t)v;
 -        if (++idx >= mRingCap) idx = 0;
-+            mRing.skip((size_t)toRead);
++        mPreroll.pass(mRing, (size_t)toRead, ch);
 +        return;
      }
 +    mRing.read(dst, (size_t)toRead, mVol.load(std::memory_order_relaxed));
@@ -26140,7 +26162,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      // Presentation clock. Once real audio has flowed since the last seek/open, silence
      // emitted on a mid-stream underrun is still played time, so advance by the FULL request
      // (counting only real frames would freeze the clock on underrun). But BEFORE the first
-@@ -657,21 +731,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -657,21 +730,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
      // stream has not actually started: advancing on that startup silence races the clock
      // seconds ahead of the picture and makes the video A/V resync reseek forever. So hold the
      // clock until real audio appears, then arm it.
@@ -26172,7 +26194,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      for (int f = 0; f < frames; f++) {
          float s = 0.0f;
          for (int c = 0; c < ch; c++) s += (float)dst[f * ch + c];
-@@ -685,7 +757,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -685,7 +756,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
          for (int i = 0; i < kFftN; i++) { mFftPublish[w][i] = mFftRoll[p]; if (++p >= kFftN) p = 0; }
          mFftWhich.store(w, std::memory_order_release);
      }
@@ -26180,7 +26202,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  void NanoAudioPlayer::getBands(Bands& out) {
-@@ -732,30 +803,32 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
+@@ -732,30 +802,32 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
          // Native AMediaExtractor cannot fetch http(s) (UNSUPPORTED). Fetch in-process via
          // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
          // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
@@ -26223,7 +26245,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          }
          AMediaExtractor_selectTrack(ex, track);
          const char* mime = nullptr;
-@@ -802,7 +875,7 @@ void NanoAudioPlayer::freeExtractor() {
+@@ -802,7 +874,7 @@ void NanoAudioPlayer::freeExtractor() {
      if (mExtractor) { AMediaExtractor_delete(static_cast<AMediaExtractor*>(mExtractor)); mExtractor = nullptr; }
      tsFreeDataSource(static_cast<AMediaDataSource*>(mExTsDs), mExTsUd);   // null-safe
      mExTsDs = nullptr; mExTsUd = nullptr;
@@ -26232,7 +26254,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      if (mExFd >= 0) { ::close(mExFd); mExFd = -1; }
      mExPath.clear(); mExTrack = -1; mExUseAc3 = false;
  }
-@@ -822,8 +895,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -822,8 +894,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
      bool rawPcm = false;
      if (!useAc3 && (!codec || AMediaCodec_configure(codec, tf, nullptr, nullptr, 0) != AMEDIA_OK ||
          AMediaCodec_start(codec) != AMEDIA_OK)) {
@@ -26244,7 +26266,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          rawPcm = true;
      }
  
-@@ -834,25 +909,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -834,25 +908,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          if (codec) AMediaCodec_flush(codec);
      }
  
@@ -26313,7 +26335,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      };
  
      if (useAc3) {
-@@ -861,98 +964,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -861,98 +963,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          const size_t kBuf = 8192;
          std::vector<uint8_t> buf(kBuf);
          std::vector<int16_t> pcm;
@@ -26449,7 +26471,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          }
      }
  
-@@ -967,153 +1064,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -967,153 +1063,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
  bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
      FILE* f = fopen(wavPath.c_str(), "rb");
      if (!f) { ALOGW("NanoSfx: cannot open %s", wavPath.c_str()); return false; }
@@ -26780,7 +26802,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  // Park: the game must find AudioFlinger's mixer in standby before its exclusive stream opens, so
-@@ -1122,19 +1283,12 @@ void NanoSfxPlayer::trigger() {
+@@ -1122,19 +1282,12 @@ void NanoSfxPlayer::trigger() {
  void NanoSfxPlayer::release() {
      // A trigger opens the stream on its own thread, so an open started just before this call (the
      // launch sound, most of the time) would otherwise land after the close and leave the mixer
@@ -26806,7 +26828,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.h b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-index b07b02c0759..8f69223adf4 100644
+index b07b02c0759..50ad679e40c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 @@ -43,6 +43,8 @@
@@ -26853,22 +26875,35 @@ index b07b02c0759..8f69223adf4 100644
      void setCodecLabel(const std::string& c) {               // NanoIcyDemux sets the codec badge (openFed clears meta)
          std::lock_guard<std::mutex> lk(mMetaMutex); mMeta.codec = c;
      }
-@@ -122,11 +128,11 @@ public:
-     // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
-     // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
-     // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
+@@ -119,16 +125,17 @@ public:
+ 
+     // Step 1 A/V start-together (video player only; music never calls these). After open the
+     // host sets the preroll mute so the stream plays SILENT and its clock stays frozen at the
+-    // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
+-    // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
+-    // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
 -    // drain=true (fed .ts/.avi shared worker, live edge): discard ring audio while muted so the
-+    // drain=true (fed .ts shared worker, live edge): discard ring audio while muted so the
-     // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
+-    // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
 -    // (mp4/.mov separate decoder): HOLD the audio (let the decoder back-pressure) so it begins at
-+    // (mp4/.mov separate decoder, .avi): HOLD the audio (let the decoder back-pressure) so it begins at
-     // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
+-    // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
 -    // a long cold start (the bbb desync).
-+    // a long cold start (the bbb desync). The .avi worker feeds pictures while the ring is full.
-     void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
-     void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
+-    void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
+-    void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
++    // origin, while the ring HOLDS the sound (the producer waits when it is full). When the picture has
++    // its first frame the host calls armOrigin(pts): it un-mutes and shifts position() into the video's
++    // PTS domain so both clocks agree. Discarding the sound instead started it ahead of the picture by
++    // the picture's whole cold start (the bbb desync).
++    // One worker that reads pictures and sound must not wait for good on a full ring: the .avi one feeds
++    // pictures meanwhile, and the .ts one calls drainPreroll(), again and again, while the first picture can
++    // only come after more sound. What goes then is counted in armOrigin(), so the clock tells what is heard.
++    // `pictureSec`: sound from before this time is not played (below zero: all of it is).
++    void   setPrerollMute(bool m) { if (m) mPreroll.mute(); else mPreroll.unmute(); }
++    void   drainPreroll() { mPreroll.drain(); }
++    void   armOrigin(double originPtsSec, double pictureSec = -1.0);   // un-mute + set the shared PTS origin
      bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
-@@ -146,21 +152,35 @@ public:
+ 
+     Meta meta() const;                          // thread-safe copy of the current track's tags
+@@ -146,21 +153,35 @@ public:
      int32_t fillAudio(void* audioData, int32_t numFrames);
  
  private:
@@ -26911,7 +26946,7 @@ index b07b02c0759..8f69223adf4 100644
      std::mutex mSeekMx;                          // serialises the async seek worker vs stop()/release()
      // Seek coalescing: rapid scrubbing (hold-right) used to spawn one detached seek() worker PER input,
      // each running a full slow cue-less-MKV seekSync serialized on mSeekMx - a pile-up that desynced A/V
-@@ -170,31 +190,35 @@ private:
+@@ -170,31 +191,35 @@ private:
      double mSeekTarget = 0.0;                     // latest requested seek position (s)
      bool mSeekPending = false;                    // a newer target is waiting for the worker
      bool mSeekWorkerActive = false;              // a coalescing worker is currently draining
@@ -26960,7 +26995,7 @@ index b07b02c0759..8f69223adf4 100644
      bool mRadioStream = false;                    // open() flagged this as a continuous Internet Radio URL (NanoHls directHint)
  
      // ---- cached demuxer (parsed once in open(), reused across seek() restarts) ----
-@@ -208,6 +232,9 @@ private:
+@@ -208,6 +233,9 @@ private:
      void* mExTsUd = nullptr;                     // descramble userdata
      int   mExFd = -1;                            // fd backing the extractor
      NanoHls* mExHls = nullptr;                    // in-process HTTP/HLS fetcher (http URL); freed after the extractor
@@ -26970,7 +27005,7 @@ index b07b02c0759..8f69223adf4 100644
      NanoIcyDemux* mIcy = nullptr;                 // radio Ogg/FLAC/AAC custom demuxer (fed mode); null otherwise
      void icyFree();                               // stop + join + delete the radio demuxer (idempotent)
      std::string mExPath;                         // path the cached extractor was built for
-@@ -218,8 +245,7 @@ private:
+@@ -218,11 +246,9 @@ private:
      std::string mCurrentPath;                   // path of the open track (for re-seek respawn)
  
      // ---- position / metadata ----
@@ -26978,8 +27013,12 @@ index b07b02c0759..8f69223adf4 100644
 -    std::atomic<int64_t> mSeekBaseFrames{0};    // frame offset applied on the last seek
 +    nanoaudio::PlayClock mClock;                // the last seek plus the frames the callback has emitted
      std::atomic<double> mOriginPts{0.0};        // Step 1: PTS origin added to position() (0 = music/default)
-     std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
-     std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
+-    std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
+-    std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
++    nanoaudio::Preroll mPreroll;                // Step 1: emit silence + freeze the clock until armOrigin()
+     std::atomic<bool> mClockArmed{false};       // real audio has flowed since the last seek/open;
+                                                 // before that, underrun silence must NOT advance the
+                                                 // clock (else it races ahead during a slow re-prime)
 @@ -243,30 +269,37 @@ private:
  // Fully decoupled from the render thread: trigger() only flips an atomic voice flag (microseconds);
  // a persistent AAudio data callback mixes the pre-decoded PCM voices on the audio thread. Handles
@@ -27031,10 +27070,10 @@ index b07b02c0759..8f69223adf4 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
 new file mode 100644
-index 00000000000..14b3cc82b07
+index 00000000000..2e9a61effd9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,385 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27052,8 +27091,8 @@ index 00000000000..14b3cc82b07
 + */
 +
 +// NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
-+// played, the sample ring, the position clock, the gate that keeps the audio callback out while they
-+// change, the menu sounds' voices, and WAV files. Header only, host-tested
++// played, the sample ring, the position clock, the wait for a video's first picture, the gate that keeps
++// the audio callback out while they change, the menu sounds' voices, and WAV files. Header only, host-tested
 +// (test/unit/NanoAudioCore_test.cpp).
 +#pragma once
 +
@@ -27237,6 +27276,70 @@ index 00000000000..14b3cc82b07
 +    std::atomic<double> mBaseSec{0.0};
 +    std::atomic<int64_t> mFrames{0};
 +    std::atomic<int> mRate{0};
++};
++
++// ---- the wait for a video's first picture ----
++
++// A video's sound is silent until its first picture. It waits in the ring, so both start at the same place;
++// where the pictures can only come after sound that has no room any more, drain() lets some of it go. What
++// went is counted: the sound that plays first lies that much later in the title, and its clock must say so.
++class Preroll {
++ public:
++    void mute() {
++        mDrain.store(false);
++        mMuted.store(true);
++    }
++    void unmute() { mMuted.store(false); }
++    // Once: what the callback would play next goes. Sound that goes after its picture is on the way would be
++    // missing behind it.
++    void drain() { mDrain.store(true); }
++    bool muted() const { return mMuted.load(std::memory_order_relaxed); }
++
++    // The callback's, while muted: `samples` would have been played (whole frames of `channels`, at most
++    // readable()).
++    void pass(PcmRing& ring, size_t samples, int channels) {
++        if (channels <= 0 || !mDrain.exchange(false)) return;
++        ring.skip(samples);
++        mGone.fetch_add((int64_t)(samples / (size_t)channels), std::memory_order_relaxed);
++    }
++
++    // Ends the wait. SOUND: the time of the first sound there was; PICTURE: of the first picture. Sound from
++    // before the picture is not played, whether it is in the ring already or still to come: a recording can
++    // start seconds before its first key picture. Returns the time of the first sound that is heard. For when
++    // no callback counts, as forget().
++    double arm(double sound, double picture, int rate) {
++        const int64_t gone = mGone.exchange(0);
++        int64_t early = 0;
++        if (rate > 0) {
++            sound += (double)gone / (double)rate;
++            if (picture > sound) early = (int64_t)((picture - sound) * (double)rate);
++            sound += (double)early / (double)rate;
++        }
++        mEarly.store(early);
++        mMuted.store(false);
++        return sound;
++    }
++    void forget() {
++        mGone.store(0);
++        mEarly.store(0);
++    }
++
++    // The callback's, once armed: takes the sound from before the picture out of the ring. False while there
++    // is more of it to come; nothing may be played then.
++    bool skipEarly(PcmRing& ring, int channels) {
++        const int64_t early = mEarly.load(std::memory_order_relaxed);
++        if (early <= 0 || channels <= 0) return true;
++        const int64_t frames = std::min(early, (int64_t)(ring.readable() / (size_t)channels));
++        ring.skip((size_t)frames * (size_t)channels);
++        mEarly.store(early - frames, std::memory_order_relaxed);
++        return frames == early;
++    }
++
++ private:
++    std::atomic<bool> mMuted{false};
++    std::atomic<bool> mDrain{false};
++    std::atomic<int64_t> mGone{0};    // frames that went during the wait
++    std::atomic<int64_t> mEarly{0};   // frames still to go before the first that is heard
 +};
 +
 +// ---- the menu sounds' voices ----

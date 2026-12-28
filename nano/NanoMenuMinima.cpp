@@ -716,7 +716,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
     GLuint boxTex = 0; float boxAR = 1.0f;
     if (!romPath.empty() && (scraperBoxartEnabled() || romUsesCartArt(romPath)))
         boxTex = romBoxartTex(romPath, &boxAR);
-    GLuint iconTex = selItem ? selItem->iconTex
+    GLuint iconTex = selItem ? videoRowIcon(*selItem)
                    : (mNdsAtRoot && mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size() ? mPs3Cats[mPs3CatIdx].iconTex : 0);
 
     // category header (accent, top)

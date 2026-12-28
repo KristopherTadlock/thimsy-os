@@ -277,23 +277,25 @@ static bool photoCacheWrite565(const std::string& file, const uint8_t* rgba, int
     // Written under a name of its own: the scan, the decode worker and the other Nano may make the same one.
     return atomicfile::writeFile(file, blob, 0644, atomicfile::Sync::None);
 }
-// 0 when there is none. A damaged one (a power cut while it was written) is deleted, to be made again.
-static GLuint photoCacheRead565(const std::string& file) {
+// The picture's pixels; false when there is none. A damaged one (a power cut while it was written) is
+// deleted, to be made again. Any thread.
+static bool photoCachePixels565(const std::string& file, std::vector<uint8_t>* px, int* w, int* h) {
     int fd = open(file.c_str(), O_RDONLY);
-    if (fd < 0) return 0;
+    if (fd < 0) return false;
     uint8_t hdr[8];
-    int w = 0, h = 0;
     bool ok = readFull(fd, hdr, 8) && hdr[0]=='N' && hdr[1]=='T' && hdr[2]=='C' && hdr[3]=='5';
-    if (ok) { w = hdr[4] | (hdr[5]<<8); h = hdr[6] | (hdr[7]<<8); }
-    ok = ok && w > 0 && h > 0 && w <= 4096 && h <= 4096;
-    std::vector<uint8_t> px;
+    if (ok) { *w = hdr[4] | (hdr[5]<<8); *h = hdr[6] | (hdr[7]<<8); }
+    ok = ok && *w > 0 && *h > 0 && *w <= 4096 && *h <= 4096;
     if (ok) {
-        px.resize((size_t)w * h * 2);
-        ok = readFull(fd, px.data(), px.size());
+        px->resize((size_t)*w * *h * 2);
+        ok = readFull(fd, px->data(), px->size());
     }
     close(fd);
-    if (!ok) { unlink(file.c_str()); return 0; }
+    if (!ok) { unlink(file.c_str()); return false; }
     utimensat(AT_FDCWD, file.c_str(), nullptr, 0);   // LRU touch (read = recently used)
+    return true;
+}
+static GLuint texFrom565(const std::vector<uint8_t>& px, int w, int h) {
     GLuint tex = 0; glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, px.data());
@@ -304,6 +306,11 @@ static GLuint photoCacheRead565(const std::string& file) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     return tex;
 }
+static GLuint photoCacheRead565(const std::string& file) {   // 0 when there is none
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    return photoCachePixels565(file, &px, &w, &h) ? texFrom565(px, w, h) : 0;
+}
 // --- Video custom icon cache (Change Icon). Reuses the photo thumb-cache dir + RGB565 blob
 // format, keyed on the video PATH only (kind 'v', mtime/sz 0) so a user-set icon survives an
 // mtime/size change. Defined here so they can reach the file-static photoCache* helpers. ---
@@ -311,9 +318,28 @@ bool NanoMenu::videoIconWrite(const std::string& videoPath, const uint8_t* rgba,
     if (videoPath.empty()) return false;
     return photoCacheWrite565(photoCacheFile(videoPath, 0, 0, 'v'), rgba, w, h);
 }
-GLuint NanoMenu::videoIconRead(const std::string& videoPath) {
+// The poster is read on a worker and comes a frame or two later; until then the row shows the film glyph.
+GLuint NanoMenu::videoPosterTex(const std::string& videoPath) {
     if (videoPath.empty()) return 0;
-    return photoCacheRead565(photoCacheFile(videoPath, 0, 0, 'v'));
+    uint64_t ticket = 0;
+    const GLuint tex = mVidPosters.draw(videoPath, &ticket);
+    if (ticket == 0) return tex;
+    struct Pixels { std::vector<uint8_t> px; int w = 0, h = 0; bool gone = false; };
+    auto pic = std::make_shared<Pixels>();
+    mediaWorkerPost(mPosterReader,
+        [pic, file = photoCacheFile(videoPath, 0, 0, 'v')](std::string&) {
+            const bool ok = photoCachePixels565(file, &pic->px, &pic->w, &pic->h);
+            pic->gone = !ok && access(file.c_str(), F_OK) != 0 && errno == ENOENT;
+            return ok;
+        },
+        [this, pic, ticket, videoPath](bool ok, const std::string&) {
+            if (mVidPosters.landed(videoPath, ticket)) {
+                if (ok) mVidPosters.put(videoPath, texFrom565(pic->px, pic->w, pic->h));
+                else if (pic->gone) videoPosterGone(videoPath);
+            }
+            mDisplayDirty = true;   // drawn, and the next rows ask for theirs
+        });
+    return tex;
 }
 // True if this video already has a 'v' poster blob on disk. Defined here (with the rest of the video-icon
 // helpers) so it can reach the file-static photoCacheFile; the auto-thumbnail machine calls it to decide
@@ -322,23 +348,44 @@ bool NanoMenu::videoIconExists(const std::string& videoPath) {
     if (videoPath.empty()) return false;
     return access(photoCacheFile(videoPath, 0, 0, 'v').c_str(), F_OK) == 0;
 }
-// LRU-bound the cache dir to ~96 MB (oldest-mtime first). Runs on the scan thread.
-static void photoThumbCacheGc() {
+// The posters of the video library's videos, from its file. False when that cannot be read.
+static bool postersInUse(const std::string& videoLibrary, std::set<std::string>* files) {
+    const int fd = open(videoLibrary.c_str(), O_RDONLY);
+    if (fd < 0) return errno == ENOENT;
+    struct stat st;
+    std::string text;
+    bool ok = fstat(fd, &st) == 0;
+    if (ok) {
+        text.resize((size_t)st.st_size);
+        ok = readFull(fd, &text[0], text.size());
+    }
+    close(fd);
+    if (ok && text.empty()) return true;
+    njson::Value root;
+    if (!ok || !njson::parse(text, &root) || !root.isObject()) return false;
+    if (const njson::Value* vids = root.find("videos"); vids && vids->isArray())
+        for (const auto& v : vids->arr)
+            if (v.isObject() && v.getInt("icon", 0) != 0) files->insert(photoCacheFile(v.getString("file"), 0, 0, 'v'));
+    return true;
+}
+
+// LRU-bound the cache dir to ~96 MB (oldest-mtime first). Runs on the scan thread. The posters of the video
+// library are neither counted nor deleted: only the rows drawn touch theirs, and the picture a player chose
+// with Change Icon is nowhere else.
+static void photoThumbCacheGc(const std::string& videoLibrary) {
+    std::set<std::string> posters;
+    if (!postersInUse(videoLibrary, &posters)) return;
     DIR* d = opendir(kThumbCacheDir); if (!d) return;
-    struct Ent { std::string path; off_t sz; time_t mt; };
-    std::vector<Ent> ents; long long total = 0;
+    std::vector<nanophoto::CachedPic> pics;
     struct dirent* e;
     while ((e = readdir(d)) != nullptr) {
         if (e->d_name[0] == '.') continue;
         std::string p = std::string(kThumbCacheDir) + "/" + e->d_name;
         struct stat st; if (stat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        ents.push_back({p, st.st_size, st.st_mtime}); total += (long long)st.st_size;
+        pics.push_back({p, (int64_t)st.st_size, (int64_t)st.st_mtime});
     }
     closedir(d);
-    const long long cap = 96LL * 1024 * 1024;
-    if (total <= cap) return;
-    std::sort(ents.begin(), ents.end(), [](const Ent& a, const Ent& b){ return a.mt < b.mt; });
-    for (auto& en : ents) { if (total <= cap) break; if (unlink(en.path.c_str()) == 0) total -= (long long)en.sz; }
+    for (const auto& p : nanophoto::picsToDrop(std::move(pics), posters, 96LL * 1024 * 1024)) unlink(p.c_str());
 }
 
 GLuint NanoMenu::photoDecodeTex(const std::string& path, int maxDim, int* outW, int* outH) {
@@ -408,18 +455,16 @@ bool NanoMenu::musicEmbeddedArtPixels(const std::string& path, int maxDim,
 // ---------------------------------------------------------------------------
 // Config persistence (nano_photo.json, atomic write + mtime reload).
 // ---------------------------------------------------------------------------
-int64_t NanoMenu::photoConfigStamp() const {
-    struct stat st;
-    if (stat("/data/system/nano_photo.json", &st) != 0) return -1;
-    return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
-}
-
 bool NanoMenu::loadPhotoConfig() {
-    const char* path = "/data/system/nano_photo.json";
     mPhotoCfgLoadErr = false;
-    mPhotoCfgStamp = photoConfigStamp();   // before the read: a change during it is loaded again
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) { mPhotoCfgStamp = -1; return false; }   // absent: clean start, safe to save
+    int fd = open(mPhotoFile->path().c_str(), O_RDONLY);
+    if (fd < 0) {   // absent: clean start, safe to save; there but not readable: never written over
+        mPhotoCfgLoadErr = errno != ENOENT;
+        mPhotoFile->wasRead(-1);
+        return false;
+    }
+    struct stat st;
+    mPhotoFile->wasRead(fstat(fd, &st) == 0 ? libraryfile::stampOf(st) : -1);
     std::string content;
     char b[4096]; ssize_t n;
     bool readErr = false;
@@ -473,19 +518,14 @@ bool NanoMenu::loadPhotoConfig() {
     return true;
 }
 
-bool NanoMenu::savePhotoConfig() {
-    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
-    if (mPhotoCfgLoadErr) {
-        ALOGW("NanoMenu: NOT saving nano_photo.json - prior load failed (avoiding data loss)");
-        return false;
-    }
+std::string NanoMenu::photoLibraryText(const PhotoLibrary& lib) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(kPhotoMetaVersion);
     njson::Value folders = njson::Value::makeArray();
-    for (const auto& f : mPhotoFolders) folders.arr.push_back(njson::Value::makeString(f));
+    for (const auto& f : lib.folders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
     njson::Value photos = njson::Value::makeArray();
-    for (const auto& it : mPhotos) {
+    for (const auto& it : lib.photos) {
         njson::Value v = njson::Value::makeObject();
         v.set("file") = njson::Value::makeString(it.file);
         v.set("n") = njson::Value::makeString(it.name);
@@ -498,7 +538,7 @@ bool NanoMenu::savePhotoConfig() {
     }
     root.set("photos") = std::move(photos);
     njson::Value pls = njson::Value::makeArray();
-    for (const auto& p : mPhotoPlaylists) {
+    for (const auto& p : lib.playlists) {
         njson::Value v = njson::Value::makeObject();
         v.set("name") = njson::Value::makeString(p.name);
         njson::Value fs = njson::Value::makeArray();
@@ -507,17 +547,28 @@ bool NanoMenu::savePhotoConfig() {
         pls.arr.push_back(std::move(v));
     }
     root.set("playlists") = std::move(pls);
-    std::string text = njson::serialize(root, true);
-    const char* path = "/data/system/nano_photo.json";
-    if (!atomicfile::writeFile(path, text)) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+    return njson::serialize(root, true);
+}
+
+// Copied here, made into text and written on the writer's thread, as the music and video libraries: a scan
+// that a card starts by itself ends in a save while the menu is in use.
+bool NanoMenu::savePhotoConfig() {
+    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
+    if (mPhotoCfgLoadErr) {
+        ALOGW("NanoMenu: NOT saving nano_photo.json - prior load failed (avoiding data loss)");
         return false;
     }
-    (void)chown(path, 0, 0);
-    (void)chmod(path, 0644);
+    mPhotoFile->hand(std::make_unique<PhotoLibrary>(PhotoLibrary{mPhotoFolders, mPhotos, mPhotoPlaylists}));
     mPhotoCfgVersion = kPhotoMetaVersion;
-    mPhotoCfgStamp = photoConfigStamp();
-    ALOGD("NanoMenu: wrote nano_photo.json (%zu photos)", mPhotos.size());
+    mediaWorkerPost(mLibraryWriter,
+        [file = mPhotoFile](std::string&) {
+            return libraryPut(file->put(photoLibraryText), file->path());
+        },
+        [this](bool ok, const std::string&) {
+            if (ok) return;
+            if (mPvActive) pvShowMsg(trDyn("Save failed"), 1600.0f);
+            else photoShowBanner(trDyn("Save failed"));
+        });
     return true;
 }
 
@@ -620,17 +671,17 @@ static std::string photoDateFromMtime(int64_t mtimeNs) {
 void NanoMenu::photoScanAsync() {
     if (mPhotoScanRunning) { mPhotoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!photoStorageReady()) { mPhotoScanPending = true; return; }
-    mPhotoScanPending = false;
+    mPhotoScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mPhotoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(0, mPhotoFolders),
-                 known = mPhotos, reprobe = mPhotoCfgVersion < kPhotoMetaVersion] {
-        photoScanThreadFunc(folders, known, reprobe);
+                 known = mPhotos, reprobe = mPhotoCfgVersion < kPhotoMetaVersion, gone = mMediaGone.count()] {
+        photoScanThreadFunc(folders, known, reprobe, gone);
     }).detach();
 }
 
 void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
-                                   bool forceReprobe) {
+                                   bool forceReprobe, uint64_t gone) {
     std::map<std::string, const PhotoItem*> cache;
     if (!forceReprobe) for (const auto& it : cacheVec) cache[it.file] = &it;
 
@@ -690,6 +741,7 @@ void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, cons
     {
         std::lock_guard<std::mutex> lk(mPhotoScanMutex);
         mPhotoScanResults = std::move(results);
+        mPhotoScanGone = gone;
         mPhotoScanReady = true;
     }
     mPhotoScanRunning = false;
@@ -707,7 +759,7 @@ void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, cons
             photoCacheWrite565(cf, px.data(), dw, dh);
         usleep(4000);
     }
-    photoThumbCacheGc();
+    photoThumbCacheGc(mVideoFile->path());
 }
 
 void NanoMenu::photoDrainScanResults() {
@@ -716,6 +768,7 @@ void NanoMenu::photoDrainScanResults() {
     {
         std::lock_guard<std::mutex> lk(mPhotoScanMutex);
         found.swap(mPhotoScanResults);
+        mMediaGone.takeOut(&found, mPhotoScanGone);
         mPhotoScanReady = false;
     }
     const bool same = mPhotoCfgVersion == kPhotoMetaVersion &&
@@ -1548,7 +1601,7 @@ void NanoMenu::renderPhotoGrid() {
             else need.push_back(pIdx);
         } else {               // video cell: the auto-generated poster (kind 'v'), if it has been cached yet
             int vi = (idx < (int)mWpPickVidList.size()) ? mWpPickVidList[idx] : -1;
-            if (vi >= 0 && vi < (int)mVideos.size()) tex = videoIconTexCached(mVideos[vi].file);   // 0 until generated
+            if (vi >= 0 && vi < (int)mVideos.size()) tex = videoPosterTex(mVideos[vi].file);   // 0 until generated
         }
         // opaque base (drop-shadow substitute): a dark card behind the thumb
         drawQuad(x - 2, y - 2, w + 4, h + 4, 0.0f, 0.0f, 0.0f, (sel ? 0.8f : 0.6f) * a);

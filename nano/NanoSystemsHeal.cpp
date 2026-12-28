@@ -278,8 +278,9 @@ static std::string unescapeMountPath(const std::string& s) {
     return out;
 }
 
-std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
-    std::set<std::string> points;   // "<source> <mount point> <type> ...": volume names have no spaces
+// The mount points of /proc/self/mounts' text: "<source> <mount point> <type> ...".
+static std::set<std::string> mountPoints(const std::string& mounts) {
+    std::set<std::string> points;
     for (size_t pos = 0; pos < mounts.size();) {
         size_t eol = mounts.find('\n', pos);
         if (eol == std::string::npos) eol = mounts.size();
@@ -291,6 +292,39 @@ std::string driveNotServed(const std::string& mediaRw, const std::string& mounts
         }
         pos = eol + 1;
     }
+    return points;
+}
+
+static const char kShown[] = "/storage/";   // where apps see a card or a drive
+
+std::set<std::string> storageRoots(const std::string& mounts) {
+    const std::set<std::string> points = mountPoints(mounts);
+    std::set<std::string> out;
+    for (const std::string& p : points) {
+        for (const char* dir : {kShown, kShares}) {
+            const size_t len = strlen(dir);
+            if (p.compare(0, len, dir) != 0 || p.size() == len || p.find('/', len) != std::string::npos) continue;
+            // A share is shown under /storage too: it is told once, as the share.
+            if (dir == kShown && points.count(kShares + p.substr(len)) > 0) continue;
+            out.insert(p);
+        }
+    }
+    return out;
+}
+
+bool storageCame(const std::set<std::string>& before, const std::set<std::string>& now,
+                 const std::vector<std::string>& folders) {
+    for (const std::string& root : now) {
+        if (before.count(root) > 0) continue;
+        if (root.compare(0, strlen(kShown), kShown) == 0) return true;
+        for (const std::string& f : folders)
+            if (f == root || f.compare(0, root.size() + 1, root + "/") == 0) return true;
+    }
+    return false;
+}
+
+std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
+    const std::set<std::string> points = mountPoints(mounts);   // volume names have no spaces
     DIR* d = opendir(mediaRw.c_str());
     if (!d) return std::string();
     std::string waiting;
@@ -307,7 +341,7 @@ std::string driveNotServed(const std::string& mediaRw, const std::string& mounts
         // removable storage for apps) never gets its /storage mount and is waited for in vain.
         const bool mounted = points.count(mediaRw + "/" + name) > 0 || points.count("/mnt/media_rw/" + name) > 0;
         if (!mounted && !isVolumeName(name)) continue;
-        if (points.count("/storage/" + name) == 0) waiting = name;
+        if (points.count(kShown + name) == 0) waiting = name;
     }
     closedir(d);
     return waiting;

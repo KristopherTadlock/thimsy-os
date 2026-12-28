@@ -1388,6 +1388,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     drmFrameEnd(mDisplay, mSurface);
     nanobl::nanoBacklightSet(0);
     setBrightnessViaHal(0);
+    libraryWriterFlush();   // the Resume position from above: the battery may run out in the sleep
     // Drop to the powersave governor (lowest clocks) while the screen is off - audio
     // decode + the 1Hz poll run comfortably there. Restored on wake. Publish the
     // screen-off state so the BT stability monitor reverts to powersave (not the

@@ -3222,6 +3222,8 @@
  "%s has a name a zip can't store. No zip was created.": "اسم %s لا يمكن تخزينه في zip. لم يُنشأ أي ملف zip.",
  "Could not read %s. No zip was created.": "تعذرت قراءة %s. لم يُنشأ أي ملف zip.",
  "Compression was cancelled. No zip was created.": "تم إلغاء الضغط. لم يُنشأ أي ملف zip.",
+ "Delete was cancelled. What was deleted before that is gone.": "تم إلغاء الحذف. ما حُذف قبل ذلك لا يمكن استعادته.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "سيتم أيضًا حذف الحفظ والإعدادات التي تحتفظ بها المحاكيات في هذا المجلد.",
  "The destination ran out of space. No zip was created.": "نفدت المساحة في الوجهة. لم يُنشأ أي ملف zip.",
  "Could not write the zip: %s": "تعذرت كتابة ملف zip: %s",
  "System default": "افتراضي النظام",

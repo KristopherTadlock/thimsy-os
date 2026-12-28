@@ -262,10 +262,13 @@ def sources_or_skip(case, rels, patch_text):
 # longer finds what it reads would pass by not running.
 MAY_SKIP = {
     "ButtonMapContext.EveryShippedSystemHasAMap": "needs the base's emulator catalogue: check-unit runs it",
+    "FileJob.ExplorerMoveToAFolderOfAnotherGroupCopies": "needs a user in a second group, or root",
     "FileJob.BackupToAnotherDriveIsFlushedBeforeTheOriginalGoes": "needs /dev/shm apart from the temporary folder",
     "EmuMove.AFailingCardDoesNotStopWhatGoesToAnotherDrive": "needs /dev/shm apart from the temporary folder",
     "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles": "needs a folder it cannot write in (not as root)",
 }
+if hasattr(os, "geteuid") and os.geteuid() == 0:   # as in the build's container; GitHub's user runs it
+    MAY_SKIP["FileJob.ExplorerDeleteLeavesAFolderItMayNotRemoveWhole"] = "needs a folder it cannot write in (not as root)"
 # The helpers built in this run, by what goes into each: several programs link the same ones.
 _OBJECTS = {}
 _OBJECT_DIR = []
@@ -2063,11 +2066,12 @@ class UsbDockWiring(util.TestCase):
         # Since build 44 (item docknotice2) the notice on screen goes once it is no longer true, the
         # dock gone among those reasons.
         self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
-        # The periodic ROM rescan and the library scans that wait for storage.
+        # The periodic ROM rescan and the library scans that wait for storage; those wait for the
+        # File Explorer's own copy too, whose files have their names from the first byte.
         self.assertIn("(now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {\n"
                       "                        forceRescanAllSystems();\n", menu)
         for kind in ("music", "photo", "video"):
-            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow() && !mFeOp)\n", menu)
         # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)

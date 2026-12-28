@@ -324,6 +324,8 @@ def sh() -> str:
 @unittest.skipUnless(sh(), "needs a POSIX sh")
 class SampleTest(unittest.TestCase):
     def setUp(self):
+        self.bin = tempfile.TemporaryDirectory()
+        self.addCleanup(self.bin.cleanup)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)  # last: the runs a test started are killed before
         self.root = Path(self.tmp.name)
@@ -333,8 +335,20 @@ class SampleTest(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8", newline="\n")
 
-    def run_sample(self, *args, rc=0):
+    def env(self):
+        """With the devices' awk, BusyBox's, where it is installed. Ubuntu's own, mawk, holds back what it read of a log
+        that stays open until its buffer is full."""
         env = dict(os.environ, OVZ_ROOT=self.root.as_posix(), TMPDIR=self.root.as_posix())
+        awk = "busybox awk" if shutil.which("busybox") else "mawk -W interactive" if shutil.which("mawk") else ""
+        if awk:
+            exe = Path(self.bin.name) / "awk"
+            exe.write_text('#!/bin/sh\nexec %s "$@"\n' % awk, encoding="utf-8", newline="\n")
+            exe.chmod(0o755)
+            env["PATH"] = self.bin.name + os.pathsep + env.get("PATH", "")
+        return env
+
+    def run_sample(self, *args, rc=0):
+        env = self.env()
         r = subprocess.run([sh(), (OVZ / "scripts" / "ovz-sample").as_posix(), *args], env=env,
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
@@ -497,7 +511,7 @@ class SampleTest(unittest.TestCase):
                           *(["--interval", interval] if interval else []), out="out")
 
     def spawn(self, script, *args, out):
-        env = dict(os.environ, OVZ_ROOT=self.root.as_posix(), TMPDIR=self.root.as_posix())
+        env = self.env()
         pid = self.root / ("pid%d" % len(list(self.root.glob("pid*"))))
         with open(self.root / out, "wb") as f:
             run = subprocess.Popen([sh(), "-c", 'echo $$ >"$1"; shift; ' + script, "sh", pid.as_posix(), *args],

@@ -7950,10 +7950,10 @@ index 00000000000..f5a58db3c12
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..cdef8759df3
+index 00000000000..7b92d82fb5a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,2810 @@
+@@ -0,0 +1,3087 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -7974,6 +7974,7 @@ index 00000000000..cdef8759df3
 +#include <time.h>
 +#include <unistd.h>
 +
++#include <algorithm>
 +#include <atomic>
 +#include <functional>
 +#include <map>
@@ -7985,6 +7986,7 @@ index 00000000000..cdef8759df3
 +#include "NanoAppFiles.h"
 +#include "NanoFileJob.h"
 +#include "NanoScraper.h"   // isVolumeRoot
++#include "NanoSharedFiles.h"   // privateRoots
 +#include "nano_test_fs.h"
 +
 +using namespace android::nanofilejob;
@@ -8001,6 +8003,15 @@ index 00000000000..cdef8759df3
 +  h.syncAll = [] { gSyncAlls++; };
 +  return h;
 +}
++
++// For the explorer's move: another drive, where a rename does not go.
++CopyIo otherDrive() {
++  CopyIo io;
++  io.rename = [](const std::string&, const std::string&) { return EXDEV; };
++  return io;
++}
++
++ino_t inodeOf(const std::string& p) { struct stat st; return lstat(p.c_str(), &st) == 0 ? st.st_ino : 0; }
 +
 +std::string realDir(const TempDir& t) {
 +  char buf[PATH_MAX];
@@ -8556,7 +8567,8 @@ index 00000000000..cdef8759df3
 +
 +TEST_F(FileJob, ExplorerMoveSkipsSpecialFilesAndKeepsThem) {
 +  ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
-+  ASSERT_TRUE(treeMove(src, root + "/moved"));
++  const CopyIo io = otherDrive();
++  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
 +  EXPECT_EQ("AAAA", get(root + "/moved/a.sav"));
 +  EXPECT_FALSE(exists(root + "/moved/sub/pipe"));
 +  struct stat st;
@@ -8566,10 +8578,154 @@ index 00000000000..cdef8759df3
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheFlushFails) {
++  for (CopyIo io : {CopyIo(), otherDrive()}) {   // moved by its name: it takes the old one again
++    io.syncfs = [](int) { errno = EIO; return -1; };
++    EXPECT_FALSE(treeMove(src, root + "/moved", &io));
++    EXPECT_EQ(3, countFiles(src));
++    EXPECT_FALSE(exists(root + "/moved"));
++  }
++}
++
++// 20 GB of games to another folder of the card: no second copy of them, and nothing left out.
++TEST_F(FileJob, ExplorerMoveOnOneDriveCopiesNothing) {
++  ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
++  const ino_t folder = inodeOf(src), file = inodeOf(src + "/sub/b.sav");
++  std::atomic<uint64_t> copied{0};
++  int syncs = 0;
 +  CopyIo io;
-+  io.syncfs = [](int) { errno = EIO; return -1; };
++  io.copied = &copied;
++  io.syncfs = [&](int) { syncs++; return 0; };
++  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
++  EXPECT_FALSE(exists(src));
++  EXPECT_EQ(folder, inodeOf(root + "/moved"));
++  EXPECT_EQ(file, inodeOf(root + "/moved/sub/b.sav"));
++  EXPECT_TRUE(exists(root + "/moved/sub/pipe"));
++  EXPECT_EQ(0u, copied.load());
++  EXPECT_EQ(1, syncs);
++}
++
++// A drive without renameat2's RENAME_NOREPLACE: the name is looked at first.
++TEST_F(FileJob, ARenameNeverReplacesOnADriveThatCannotPromiseIt) {
++  put(root + "/there", "mine");
++  bool unsupported = true;
++  EXPECT_EQ(EEXIST, renameNoReplace(src + "/a.sav", root + "/there", &unsupported));
++  EXPECT_EQ("mine", get(root + "/there"));
++  EXPECT_EQ("AAAA", get(src + "/a.sav"));
++  EXPECT_EQ(0, renameNoReplace(src + "/a.sav", root + "/free", &unsupported));
++  EXPECT_EQ("AAAA", get(root + "/free"));
++}
++
++// A drive that cannot rename at all, or not from there: copied, as before. A server that keeps the two folders
++// on different disks only refuses (FTP's 550 is EACCES, WebDAV's 405 EPERM and 502 EIO).
++TEST_F(FileJob, ExplorerMoveCopiesWhereARenameDoesNotGo) {
++  int n = 0;
++  for (const int err : {EXDEV, ENOSYS, EOPNOTSUPP, EACCES, EPERM, EIO}) {
++    CopyIo io;
++    io.rename = [err](const std::string&, const std::string&) { return err; };
++    const std::string to = root + "/moved" + std::to_string(n++);
++    ASSERT_TRUE(treeMove(src, to, &io)) << err;
++    EXPECT_FALSE(exists(src)) << err;
++    EXPECT_EQ(3, countFiles(to)) << err;
++    ASSERT_EQ(0, rename(to.c_str(), src.c_str()));
++  }
++}
++
++// The server did it but its answer was lost, or somebody else took the name: what is there is not touched.
++TEST_F(FileJob, ExplorerMoveCopiesNothingWhenARenameMayHaveBeenDone) {
++  CopyIo io;
++  io.rename = [](const std::string& from, const std::string& to) { return rename(from.c_str(), to.c_str()) == 0 ? EIO : errno; };
 +  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
++  EXPECT_FALSE(exists(src));
++  EXPECT_EQ(3, countFiles(root + "/moved"));
++  io.rename = [&](const std::string&, const std::string& to) { put(to + "/theirs", "x"); return EACCES; };
++  EXPECT_FALSE(treeMove(root + "/moved", root + "/taken", &io));
++  EXPECT_EQ(3, countFiles(root + "/moved"));
++  EXPECT_EQ(1, countFiles(root + "/taken"));
++}
++
++// What is moved is a link to a folder on another drive: the drive to flush is the one the link is on.
++TEST_F(FileJob, ExplorerMoveFlushesTheFoldersOwnDrive) {
++  ASSERT_EQ(0, symlink(outside.c_str(), (root + "/lnk").c_str()));
++  mkdirs(root + "/to");
++  for (CopyIo io : {CopyIo(), otherDrive()}) {
++    ino_t flushed = 0;
++    io.syncfs = [&](int fd) { struct stat st; if (fstat(fd, &st) == 0) flushed = st.st_ino; return 0; };
++    ASSERT_TRUE(treeMove(root + "/lnk", root + "/to/lnk", &io));
++    EXPECT_EQ(inodeOf(root + "/to"), flushed);
++    ASSERT_EQ(0, rename((root + "/to/lnk").c_str(), (root + "/lnk").c_str()));
++  }
++}
++
++// A link on a card that leads to a folder of Nano's own.
++TEST_F(FileJob, ExplorerNeverPastesThroughALinkIntoAPrivatePlace) {
++  mkdirs(root + "/private");
++  ASSERT_EQ(0, symlink((root + "/private").c_str(), (root + "/lnk").c_str()));
++  const auto before = nanoshared::privateRoots();
++  nanoshared::privateRoots().push_back(root + "/private");
++  mkdirs(root + "/empty");
++  EXPECT_FALSE(treeMove(src, root + "/lnk/emu"));
++  EXPECT_FALSE(treeCopy(src, root + "/lnk/emu"));
++  EXPECT_FALSE(treeCopy(root + "/empty", root + "/lnk/empty"));   // no file in it to be refused
++  nanoshared::privateRoots() = before;
 +  EXPECT_EQ(3, countFiles(src));
++  EXPECT_FALSE(exists(root + "/private/emu"));
++  EXPECT_FALSE(exists(root + "/private/empty"));
++}
++
++// From /data/local/tmp to internal storage: renamed, a file keeps the group and label it has, and no app reads it.
++TEST_F(FileJob, ExplorerMoveToAFolderOfAnotherGroupCopies) {
++  mkdirs(root + "/shared");
++  struct stat st;
++  ASSERT_EQ(0, stat((root + "/shared").c_str(), &st));
++  // Root may give it to any group, a user to the groups it is in.
++  std::vector<gid_t> groups(geteuid() == 0 ? 0 : (size_t)std::max(0, getgroups(0, nullptr)));
++  if (!groups.empty()) groups.resize((size_t)std::max(0, getgroups((int)groups.size(), groups.data())));
++  if (geteuid() == 0) groups.push_back(st.st_gid + 1);
++  bool given = false;
++  for (const gid_t g : groups)
++    given = given || (g != st.st_gid && chown((root + "/shared").c_str(), (uid_t)-1, g) == 0);
++  if (!given) GTEST_SKIP() << "needs a second group (or root)";
++  const ino_t was = inodeOf(src + "/a.sav");
++  ASSERT_TRUE(treeMove(src + "/a.sav", root + "/shared/a.sav"));
++  EXPECT_NE(was, inodeOf(root + "/shared/a.sav"));
++  EXPECT_EQ("AAAA", get(root + "/shared/a.sav"));
++  EXPECT_FALSE(exists(src + "/a.sav"));
++}
++
++TEST_F(FileJob, ExplorerDeleteStopsWhenCancelled) {
++  std::atomic<bool> stop{true};
++  CopyIo io;
++  io.stop = &stop;
++  const bool ok = treeRemove(src, &io);
++  const int err = errno;
++  EXPECT_FALSE(ok);
++  EXPECT_EQ(ECANCELED, err);
++  EXPECT_EQ(3, countFiles(src));
++  stop = false;
++  EXPECT_TRUE(treeRemove(src, &io));
++  EXPECT_FALSE(exists(src));
++}
++
++// The progress window's numbers: all of it is counted first, and reached at the end. A link counts nothing.
++TEST_F(FileJob, ExplorerCountsWhatItCopiesAndDeletes) {
++  ASSERT_EQ(0, symlink(outside.c_str(), (src + "/sub/sys").c_str()));
++  std::atomic<uint64_t> total{0}, done{0};
++  uint64_t totalAtFirstWrite = 0;
++  CopyIo io = otherDrive();
++  io.total = &total;
++  io.copied = &done;
++  io.write = [&](int fd, const void* buf, size_t n) { if (!totalAtFirstWrite) totalAtFirstWrite = total; return write(fd, buf, n); };
++  ASSERT_TRUE(treeCopy(src, root + "/copied", &io));
++  EXPECT_EQ(10008u, totalAtFirstWrite);
++  EXPECT_EQ(10008u, done.load());
++  done = 0;
++  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
++  EXPECT_EQ(10008u, done.load());   // what the move deletes is not counted again
++  total = done = 0;
++  ASSERT_TRUE(treeRemove(root + "/moved", &io));
++  EXPECT_EQ(10008u, total.load());
++  EXPECT_EQ(10008u, done.load());
++  EXPECT_EQ(2, countFiles(outside));
 +}
 +
 +// Many small files: no flush per file (each one flushes a card's cache), one per drive before the deletes.
@@ -8587,7 +8743,7 @@ index 00000000000..cdef8759df3
 +  EXPECT_EQ(303, countFiles(card));
 +  EXPECT_FALSE(exists(src));
 +
-+  CopyIo io;
++  CopyIo io = otherDrive();
 +  int feFsyncs = 0, feSyncs = 0;
 +  io.fsync = [&](int fd) { feFsyncs++; return fsync(fd); };
 +  io.syncfs = [&](int fd) { feSyncs++; return syncfs(fd); };
@@ -8640,7 +8796,8 @@ index 00000000000..cdef8759df3
 +    signal(SIGXFSZ, SIG_IGN);
 +    struct rlimit rl = {1000, 1000};
 +    setrlimit(RLIMIT_FSIZE, &rl);
-+    _exit(treeMove(root + "/src.sav", root + "/dst.sav") ? 1 : 0);
++    const CopyIo io = otherDrive();
++    _exit(treeMove(root + "/src.sav", root + "/dst.sav", &io) ? 1 : 0);
 +  }
 +  int status = 0;
 +  ASSERT_EQ(pid, waitpid(pid, &status, 0));
@@ -8652,7 +8809,8 @@ index 00000000000..cdef8759df3
 +
 +TEST_F(FileJob, ExplorerMoveCopiesLinksAsLinks) {
 +  ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/link").c_str()));
-+  ASSERT_TRUE(treeMove(src, root + "/moved"));
++  const CopyIo io = otherDrive();
++  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
 +  char buf[PATH_MAX] = {};
 +  ASSERT_GT(readlink((root + "/moved/link").c_str(), buf, sizeof(buf) - 1), 0);
 +  EXPECT_EQ(outside + "/secret.conf", std::string(buf));
@@ -9724,8 +9882,125 @@ index 00000000000..cdef8759df3
 +  put(root + "/copied/a.sav", "mine");
 +  EXPECT_FALSE(treeCopy(src, root + "/copied"));
 +  EXPECT_FALSE(treeMove(src, root + "/copied"));
++  const CopyIo io = otherDrive();
++  EXPECT_FALSE(treeMove(src, root + "/copied", &io));
 +  EXPECT_EQ("mine", get(root + "/copied/a.sav"));
++  EXPECT_EQ(4, countFiles(root + "/copied"));   // and what was there is not taken for its own copy
 +  EXPECT_TRUE(listFiles(src) == before);
++}
++
++// The card is full part way: what was copied goes again, but not a folder that was there, nor what it holds.
++TEST_F(FileJob, ExplorerCopyThatFailsLeavesNothingBehind) {
++  const auto before = listFiles(src);
++  CopyIo io = otherDrive();
++  uint64_t room = 0;
++  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
++    if (n > room) { errno = ENOSPC; return -1; }
++    room -= n;
++    return write(fd, buf, n);
++  };
++  for (const uint64_t bytes : {0u, 5u, 9000u, 10003u}) {   // the files are 4, 4 and 10000 bytes
++    room = bytes;
++    EXPECT_FALSE(treeCopy(src, root + "/to", &io)) << bytes;
++    EXPECT_FALSE(exists(root + "/to")) << bytes;
++    room = bytes;
++    EXPECT_FALSE(treeMove(src, root + "/to", &io)) << bytes;
++    EXPECT_FALSE(exists(root + "/to")) << bytes;
++    EXPECT_TRUE(listFiles(src) == before) << bytes;
++  }
++  put(root + "/to/mine", "mine");
++  room = 9000;
++  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
++  EXPECT_EQ(1, countFiles(root + "/to"));
++  EXPECT_EQ("mine", get(root + "/to/mine"));
++}
++
++// One file the card cannot take (a name with a colon, one over 4 GB): a copy brings the rest and says that it is
++// not all, a move changes nothing.
++TEST_F(FileJob, ExplorerCopyGoesOnAfterAFileThatDoesNotCopy) {
++  const auto before = listFiles(src);
++  std::atomic<bool> kept{false};
++  CopyIo io = otherDrive();
++  io.kept = &kept;
++  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
++    if (n > 100) { errno = EFBIG; return -1; }   // b.sav
++    return write(fd, buf, n);
++  };
++  const bool ok = treeCopy(src, root + "/to", &io);
++  const int err = errno;
++  EXPECT_FALSE(ok);
++  EXPECT_NE(ECANCELED, err);
++  EXPECT_TRUE(kept.load());
++  EXPECT_EQ("AAAA", get(root + "/to/a.sav"));
++  EXPECT_EQ("c=1\n", get(root + "/to/sub/deeper/c.cfg"));
++  EXPECT_FALSE(exists(root + "/to/sub/b.sav"));
++  kept = false;
++  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
++  EXPECT_FALSE(kept.load());
++  EXPECT_FALSE(exists(root + "/moved"));
++  EXPECT_FALSE(treeCopy(src + "/sub/b.sav", root + "/b.sav", &io));   // that file alone: nothing arrived
++  EXPECT_FALSE(kept.load());
++  io.write = [](int, const void*, size_t) -> ssize_t { errno = EIO; return -1; };
++  EXPECT_FALSE(treeCopy(src, root + "/none", &io));   // nor of these: no empty folders are left
++  EXPECT_FALSE(kept.load());
++  EXPECT_FALSE(exists(root + "/none"));
++  EXPECT_TRUE(listFiles(src) == before);
++}
++
++// Files on a server go one by one, and Cancel comes too late for a move whose copy is whole: each one that goes
++// shows that it gets on, and one that cannot go is not a failed move whose new folder may be deleted.
++TEST_F(FileJob, ExplorerMoveSaysWhenItsCopyIsWhole) {
++  std::atomic<bool> kept{false}, stop{false};
++  int before = 0, after = 0;
++  CopyIo io = otherDrive();
++  io.kept = &kept;
++  io.stop = &stop;
++  io.alive = [&]() { (kept ? after : before)++; stop = kept.load(); };
++  io.syncfs = [&](int) { EXPECT_FALSE(kept.load()); put(src + "/a.sav", "longer now"); return 0; };
++  EXPECT_FALSE(treeMove(src, root + "/moved", &io));   // a.sav changed meanwhile: it stays
++  EXPECT_TRUE(kept.load());
++  EXPECT_EQ(9, before);   // the 3 folders and 3 files, and a part of each file
++  EXPECT_EQ(4, after);    // 2 files and 2 folders
++  EXPECT_EQ("longer now", get(src + "/a.sav"));
++  EXPECT_EQ(3, countFiles(root + "/moved"));
++}
++
++// Taking back and deleting show that they get on too.
++TEST_F(FileJob, ExplorerUndoAndDeleteShowThatTheyGetOn) {
++  std::atomic<bool> stop{false};
++  int back = 0;
++  CopyIo io;
++  io.stop = &stop;
++  io.alive = [&]() { if (stop) back++; };
++  io.syncfs = [&](int) { stop = true; return 0; };
++  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
++  EXPECT_FALSE(exists(root + "/to"));
++  EXPECT_EQ(6, back);
++  stop = false;
++  int gone = 0;
++  io.alive = [&]() { gone++; };
++  EXPECT_TRUE(treeRemove(src, &io));
++  EXPECT_GE(gone, 3);
++}
++
++// Cancel in the middle of a file, and while the card takes in what was written.
++TEST_F(FileJob, ExplorerCancelLeavesEverythingAsItWas) {
++  const auto before = listFiles(src);
++  for (const bool move : {false, true}) {
++    for (const bool flushing : {false, true}) {
++      std::atomic<bool> stop{false};
++      CopyIo io = otherDrive();
++      io.stop = &stop;
++      io.write = [&](int fd, const void* buf, size_t n) { if (!flushing && n > 100) stop = true; return write(fd, buf, n); };
++      io.syncfs = [&](int) { stop = true; return 0; };
++      const bool ok = move ? treeMove(src, root + "/to", &io) : treeCopy(src, root + "/to", &io);
++      const int err = errno;
++      EXPECT_FALSE(ok) << move << flushing;
++      EXPECT_EQ(ECANCELED, err) << move << flushing;
++      EXPECT_FALSE(exists(root + "/to")) << move << flushing;
++      EXPECT_TRUE(listFiles(src) == before) << move << flushing;
++    }
++  }
 +}
 +
 +// ---- the review of the engine: what a move must never call done, mix or lose ----
@@ -10104,6 +10379,8 @@ index 00000000000..cdef8759df3
 +  mkdirs(root + "/internal/empty");
 +  put(root + "/file", "x");
 +  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file"));
++  const CopyIo io = otherDrive();
++  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file", &io));
 +  EXPECT_TRUE(isDir(root + "/internal/empty"));
 +}
 +
@@ -10115,7 +10392,7 @@ index 00000000000..cdef8759df3
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsAFileWhoseCopyIsGone) {
-+  CopyIo io;
++  CopyIo io = otherDrive();
 +  io.syncfs = [&](int) { return unlink((root + "/moved/a.sav").c_str()); };
 +  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
 +  EXPECT_EQ("AAAA", get(src + "/a.sav"));
@@ -10753,7 +11030,7 @@ index 00000000000..cdef8759df3
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsAFileWrittenAgainMeanwhile) {
-+  CopyIo io;
++  CopyIo io = otherDrive();
 +  io.syncfs = [&](int) {   // a save of the same size, some seconds after its copy
 +    put(src + "/a.sav", "BBBB");
 +    struct timespec ts[2] = {};
@@ -36593,10 +36870,10 @@ index 00000000000..2464b29c72a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp
 new file mode 100644
-index 00000000000..e353f53e0e2
+index 00000000000..615ebf77cce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,507 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36807,6 +37084,118 @@ index 00000000000..e353f53e0e2
 +    EXPECT_NEAR(clock.seconds(), 30.0, 1e-9);
 +    clock.setRate(44100);
 +    EXPECT_NEAR(clock.seconds(), 30.0, 1e-9);
++}
++
++// ---- the wait for a video's first picture ----
++
++// The picture took two seconds to come: the sound is still all there, and both start at the same place.
++TEST(Preroll, TheSoundWaitsForThePicture) {
++    PcmRing ring;
++    ring.reserve(8);
++    const int16_t s[] = {1, 2, 3, 4};
++    ring.write(s, 4);
++    Preroll wait;
++    EXPECT_FALSE(wait.muted());
++    wait.mute();
++    EXPECT_TRUE(wait.muted());
++    wait.pass(ring, 4, 2);
++    EXPECT_EQ(ring.readable(), (size_t)4);
++    EXPECT_EQ(wait.arm(0.0, 0.0, 2), 0.0);
++    EXPECT_FALSE(wait.muted());
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    EXPECT_EQ(ring.readable(), (size_t)4);
++}
++
++// The first key picture lies behind more sound than the ring holds: what is let go is counted, or the sound
++// would be that far ahead of the picture for the rest of the title. Each time makes room once: a decoder that
++// is slow to start after that costs no more sound.
++TEST(Preroll, SoundThatWasLetGoIsCountedOnce) {
++    PcmRing ring;
++    ring.reserve(16);
++    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
++    ring.write(s, 12);
++    Preroll wait;
++    wait.mute();
++    wait.drain();
++    wait.pass(ring, 4, 2);
++    wait.drain();
++    wait.pass(ring, 4, 2);
++    wait.pass(ring, 4, 2);   // not asked for
++    EXPECT_EQ(ring.readable(), (size_t)4);
++    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 2.5, 1e-9);   // four frames of two samples, two a second
++    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 0.5, 1e-9);
++}
++
++// A recording that starts in the middle of a group: its first key picture is at 2 s, its sound at 0.
++TEST(Preroll, SoundFromBeforeTheFirstPictureIsNotPlayed) {
++    PcmRing ring;
++    ring.reserve(16);
++    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
++    ring.write(s, 12);
++    Preroll wait;
++    wait.mute();
++    EXPECT_NEAR(wait.arm(0.0, 2.0, 2), 2.0, 1e-9);
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    int16_t first = 0;
++    ring.read(&first, 1, 1.0f);
++    EXPECT_EQ(first, 9);   // the fifth frame, two seconds in
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    EXPECT_EQ(ring.readable(), (size_t)3);
++}
++
++// Its first key picture is at 4 s, behind more than the ring holds: one second had to go, one is in the ring
++// and two are still to be read when the picture comes.
++TEST(Preroll, EarlySoundThatIsStillToComeIsNotPlayedEither) {
++    PcmRing ring;
++    ring.reserve(16);
++    const int16_t s[8] = {1, 2, 3, 4, 5, 6, 7, 8};
++    ring.write(s, 8);
++    Preroll wait;
++    wait.mute();
++    wait.drain();
++    wait.pass(ring, 4, 2);
++    EXPECT_NEAR(wait.arm(0.0, 4.0, 2), 4.0, 1e-9);
++    EXPECT_FALSE(wait.skipEarly(ring, 2));
++    EXPECT_EQ(ring.readable(), (size_t)0);
++    ring.write(s, 6);
++    EXPECT_FALSE(wait.skipEarly(ring, 2));
++    ring.write(s, 6);
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    int16_t first = 0;
++    ring.read(&first, 1, 1.0f);
++    EXPECT_EQ(first, 3);
++}
++
++// Sound that begins after the first picture plays from its own start.
++TEST(Preroll, SoundThatBeginsAfterThePictureLosesNothing) {
++    PcmRing ring;
++    ring.reserve(8);
++    const int16_t s[] = {1, 2, 3, 4};
++    ring.write(s, 4);
++    Preroll wait;
++    wait.mute();
++    EXPECT_NEAR(wait.arm(1.5, 1.0, 2), 1.5, 1e-9);
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    EXPECT_EQ(ring.readable(), (size_t)4);
++}
++
++TEST(Preroll, ASeekForgetsWhatWentAndWaitsAgain) {
++    PcmRing ring;
++    ring.reserve(8);
++    const int16_t s[] = {1, 2, 3, 4};
++    ring.write(s, 4);
++    Preroll wait;
++    wait.mute();
++    wait.drain();
++    wait.pass(ring, 2, 2);
++    wait.mute();
++    wait.forget();
++    wait.pass(ring, 2, 2);
++    EXPECT_EQ(ring.readable(), (size_t)2);
++    EXPECT_EQ(wait.arm(0.0, 9.0, 2), 9.0);
++    wait.forget();   // sought before all of the early sound had come
++    EXPECT_TRUE(wait.skipEarly(ring, 2));
++    EXPECT_EQ(ring.readable(), (size_t)2);
 +}
 +
 +// ---- the gate ----
@@ -63181,200 +63570,4 @@ index 00000000000..b7cfbb2a203
 +    EXPECT_EQ(pop(q), -1);
 +    EXPECT_TRUE(push(q, 3));
 +    EXPECT_EQ(pop(q), 3);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
-new file mode 100644
-index 00000000000..34681e3f656
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
-@@ -0,0 +1,190 @@
-+// nano/NanoFileExplorerRules.h: what the File Explorer never moves or deletes, and where a paste goes.
-+
-+#include "NanoFileExplorerRules.h"
-+
-+#include <gtest/gtest.h>
-+
-+#include <fcntl.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <string>
-+#include <vector>
-+
-+#include "nano_test_fs.h"
-+
-+using namespace android;
-+using fexp::Paste;
-+using nanotest::TempDir;
-+
-+namespace {
-+
-+void makeDir(const std::string& p) { ASSERT_EQ(0, ::mkdir(p.c_str(), 0755)) << p; }
-+void makeFile(const std::string& p) {
-+    const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-+    ASSERT_GE(fd, 0) << p;
-+    ::close(fd);
-+}
-+
-+}  // namespace
-+
-+// Delete on any of these would empty a drive.
-+TEST(FileExplorerRules, AWholeDriveIsNeverMovedOrDeleted) {
-+    for (const char* p : {"/", "/storage", "/data", "/sdcard", "/mnt", "/storage/emulated", "/storage/emulated/0",
-+                          "/storage/self/primary", "/storage/1234-ABCD", "/storage/nas", "/data/media", "/data/media/0",
-+                          "/mnt/media_rw", "/mnt/media_rw/1234-ABCD", "/mnt/shares", "/mnt/shares/nas",
-+                          "/mnt/user/0", "/mnt/user/0/1234-ABCD", "/mnt/user/0/emulated/0", "/storage/1234-ABCD/"})
-+        EXPECT_TRUE(fexp::isDriveTop(p)) << p;
-+}
-+
-+TEST(FileExplorerRules, WhatIsOnADriveMayBeMovedAndDeleted) {
-+    for (const char* p : {"/storage/emulated/0/ROMs", "/storage/self/primary/ROMs", "/storage/1234-ABCD/ROMs",
-+                          "/data/media/0/ROMs", "/mnt/media_rw/1234-ABCD/a.zip", "/mnt/shares/nas/0",
-+                          "/mnt/user/0/emulated/0/ROMs", "/data/local/tmp"})
-+        EXPECT_FALSE(fexp::isDriveTop(p)) << p;
-+}
-+
-+// The explorer's first screen: a Move there would put the file in memory and delete the original.
-+TEST(FileExplorerRules, NothingIsPastedBesideTheDrives) {
-+    TempDir t("fexp");
-+    makeFile(t / "game.sav");
-+    std::string dst;
-+    for (const char* dir : {"/", "/storage", "/storage/emulated", "/mnt", "/mnt/shares", "/mnt/media_rw", "/data/media",
-+                            "/mnt/user/0", "/mnt/user/0/emulated"}) {
-+        EXPECT_TRUE(fexp::holdsDrives(dir)) << dir;
-+        EXPECT_EQ(Paste::NotHere, fexp::planPaste(t / "game.sav", dir, true, &dst)) << dir;
-+    }
-+    for (const char* dir : {"/storage/1234-ABCD", "/storage/emulated/0", "/sdcard", "/mnt/shares/nas", "/mnt/media_rw/1234-ABCD",
-+                            "/data/media/0", "/data/local", "/mnt/user/0/emulated/0", "/mnt/user/0/1234-ABCD"})
-+        EXPECT_FALSE(fexp::holdsDrives(dir)) << dir;
-+}
-+
-+TEST(FileExplorerRules, APasteTakesAFreeName) {
-+    TempDir t("fexp");
-+    makeDir(t / "from");
-+    makeDir(t / "to");
-+    makeFile(t / "from/game.sav");
-+    std::string dst;
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", true, &dst));
-+    EXPECT_EQ(t / "to/game.sav", dst);
-+    makeFile(t / "to/game.sav");
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", true, &dst));
-+    EXPECT_EQ(t / "to/game copy.sav", dst);
-+    // A link to nothing has its name too.
-+    ASSERT_EQ(0, ::symlink("nothing", (t / "to/game copy.sav").c_str()));
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", false, &dst));
-+    EXPECT_EQ(t / "to/game copy 2.sav", dst);
-+}
-+
-+TEST(FileExplorerRules, InTheSameFolderACopyIsMadeAndAMoveRefused) {
-+    TempDir t("fexp");
-+    makeDir(t / "a");
-+    makeFile(t / "a/x");
-+    ASSERT_EQ(0, ::symlink((t / "a").c_str(), (t / "alias").c_str()));
-+    std::string dst;
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "a/x", t / "a", false, &dst));
-+    EXPECT_EQ(t / "a/x copy", dst);
-+    EXPECT_EQ(Paste::SameFolder, fexp::planPaste(t / "a/x", t / "a", true, &dst));
-+    EXPECT_EQ(Paste::SameFolder, fexp::planPaste(t / "a/x", t / "alias", true, &dst));
-+}
-+
-+TEST(FileExplorerRules, AFolderIsNotPastedIntoItself) {
-+    TempDir t("fexp");
-+    makeDir(t / "games");
-+    makeDir(t / "games/snes");
-+    makeDir(t / "games2");
-+    ASSERT_EQ(0, ::symlink((t / "games/snes").c_str(), (t / "shortcut").c_str()));
-+    std::string dst;
-+    for (const bool move : {false, true}) {
-+        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "games", move, &dst));
-+        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "games/snes", move, &dst));
-+        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "shortcut", move, &dst));   // through a link
-+        EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "games", t / "games2", move, &dst));             // only its name starts so
-+    }
-+    // A link to the folder is copied as a link, and that may lie in the folder.
-+    ASSERT_EQ(0, ::symlink((t / "games").c_str(), (t / "link").c_str()));
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "link", t / "games", false, &dst));
-+    EXPECT_EQ(t / "games/link", dst);
-+}
-+
-+// A share's folder is at /mnt/shares/<name> and at /storage/<name>: no link says so, only what the folder is.
-+TEST(FileExplorerRules, AFolderIsNotPastedIntoItselfThroughAnotherMount) {
-+    TempDir t("fexp");
-+    makeDir(t / "shares");
-+    makeDir(t / "shares/games");
-+    makeDir(t / "mounted");
-+    makeDir(t / "mounted/games");
-+    makeDir(t / "mounted/games/snes");
-+    makeDir(t / "mounted/other");
-+    const fexp::IdOf idOf = [&](const std::string& p, fexp::FolderId* out) {   // mounted/ shows what shares/ holds
-+        if (!fexp::folderId(p, out)) return false;
-+        const size_t n = p.size(), k = std::string("mounted/games").size();
-+        if (n >= k && p.compare(n - k, k, "mounted/games") == 0) return fexp::folderId(t / "shares/games", out);
-+        return true;
-+    };
-+    std::string dst;
-+    EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "shares/games", t / "mounted/games", false, &dst, idOf));
-+    EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "shares/games", t / "mounted/games/snes", true, &dst, idOf));
-+    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "shares/games", t / "mounted/other", true, &dst, idOf));
-+}
-+
-+TEST(FileExplorerRules, WhatIsGoneIsNotPasted) {
-+    TempDir t("fexp");
-+    std::string dst;
-+    EXPECT_EQ(Paste::Gone, fexp::planPaste(t / "gone", t.path(), false, &dst));
-+}
-+
-+// /storage pasted into a share: the share is in /storage too, by a mount no folder above the target tells of.
-+TEST(FileExplorerRules, AFolderThatHoldsTheDrivesIsNotCopied) {
-+    TempDir t("fexp");
-+    const fexp::IdOf unknown = [](const std::string&, fexp::FolderId*) { return false; };
-+    std::string dst;
-+    EXPECT_EQ(Paste::NotHere, fexp::planPaste("/", t.path(), false, &dst, unknown));
-+    EXPECT_TRUE(dst.empty());
-+}
-+
-+// A file beside the drives (/init) has no Move, Rename or Delete either.
-+TEST(FileExplorerRules, AFileInTheRootIsLeftAlone) {
-+    EXPECT_TRUE(fexp::isDriveTop("/init"));
-+    EXPECT_FALSE(fexp::holdsDrives("/init"));   // but may be copied
-+}
-+
-+// The share is read-only: every file is tried, and the delete is not called done.
-+TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
-+    fexp::ShareDelete job;
-+    job.paths = {"a", "b", "c"};
-+    std::vector<std::string> tried;
-+    fexp::runShareDelete(&job, [&](const std::string& p) { tried.push_back(p); return p != "b"; }, []() -> int64_t { return 0; });
-+    EXPECT_EQ(job.paths, tried);
-+    EXPECT_TRUE(job.done.load());
-+    EXPECT_FALSE(job.ok);
-+}
-+
-+// A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.
-+TEST(FileExplorerRules, ADeleteOnAShareIsWaitedForWhileFilesGo) {
-+    fexp::ShareDelete job;
-+    job.paths = {"a", "b", "c"};
-+    int64_t now = 1000;
-+    job.goneMs.store(now);
-+    std::vector<bool> stuck;
-+    fexp::runShareDelete(&job, [&](const std::string& p) {
-+        now += 20000;
-+        stuck.push_back(fexp::shareDeleteStuck(job, now));
-+        return p == "a";
-+    }, [&]() -> int64_t { return now; });
-+    EXPECT_EQ((std::vector<bool>{false, false, true}), stuck);   // 20 s, 20 s after a went, 40 s after it
-+}
-+
-+TEST(FileExplorerRules, ADeleteGivenUpLeavesTheRest) {
-+    fexp::ShareDelete job;
-+    job.paths = {"a", "b", "c"};
-+    std::vector<std::string> tried;
-+    fexp::runShareDelete(&job, [&](const std::string& p) {
-+        tried.push_back(p);
-+        job.stop.store(true);   // the menu gave up while the server did not answer for this one
-+        return true;
-+    }, []() -> int64_t { return 0; });
-+    EXPECT_EQ(std::vector<std::string>{"a"}, tried);
-+    EXPECT_TRUE(job.done.load());
-+    EXPECT_FALSE(job.ok);
 +}

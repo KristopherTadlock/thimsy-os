@@ -358,6 +358,8 @@ static void overlayThawFromMarker() {
 static void overlayTermHandler(int) {
     if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) nanorescue::writerGone(hb);
     overlayThawFromMarker();
+    // A Resume position or a playlist changed just before is written first (Linux kills after a second).
+    libraryfile::waitWritten(800);
     _exit(0);
 }
 
@@ -2050,6 +2052,7 @@ void NanoMenu::overlayGpuDrop() {
     scraperFreeBoxart();
     mpClearAlbumArt();
     photoFreeCovers();
+    for (const GLuint t : mVidPosters.clear()) glDeleteTextures(1, &t);
     iconGridResetCache();
     auto dropMap = [&keep](auto& m) {
         for (auto it = m.begin(); it != m.end();) {

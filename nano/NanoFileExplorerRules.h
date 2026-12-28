@@ -19,12 +19,15 @@
 // Android headers, so the host tests run them.
 #pragma once
 
+#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -79,6 +82,54 @@ inline bool isDriveTop(const std::string& path) {
 // copy goes to is in it, often by another mount (/storage/<share> for /mnt/shares/<share>), and the copy
 // would copy itself until that drive is full. Each drive can be copied by itself.
 inline bool holdsDrives(const std::string& dir) { return isDriveTop(join(dir, "x")); }
+
+// The Android folder of a drive, or data in it: emulators keep saves and settings there, so the question
+// before a delete says so. By its path alone, as isDriveTop.
+inline bool isAndroidFolder(const std::string& path) {
+    const std::string up = parentDir(path);
+    if (strcasecmp(baseName(path).c_str(), "Android") == 0) return isDriveTop(up);
+    return strcasecmp(baseName(path).c_str(), "data") == 0 && strcasecmp(baseName(up).c_str(), "Android") == 0
+           && isDriveTop(parentDir(up));
+}
+
+// Internal storage's. Nano takes it for that storage being mounted (isLaunchReady), and no game starts
+// without it. The player may delete, rename or move it like any other folder: it is made again after that.
+inline constexpr const char* kAndroidFolder = "/storage/emulated/0/Android";
+
+// A folder that is there now, and is to be there after an operation too.
+class KeptFolder {
+public:
+    explicit KeptFolder(const char* dir) : mDir(dir), mHad(lstat(dir, &mWas) == 0 && S_ISDIR(mWas.st_mode)) {}
+    // Gone since: made again, empty, for the same owner and with the same mode (where the drive has them).
+    // Never in the place of something else, nor where there was none before (the storage not mounted yet).
+    // false: it is not there.
+    bool keep() const {
+        struct stat st;
+        if (!mHad) return false;
+        if (lstat(mDir, &st) == 0) return S_ISDIR(st.st_mode);
+        if (errno != ENOENT || mkdir(mDir, 0775) != 0) return false;
+        chmod(mDir, mWas.st_mode & 07777);
+        if (lchown(mDir, mWas.st_uid, mWas.st_gid) != 0) errno = 0;   // as the drive has it then
+        return true;
+    }
+private:
+    const char* const mDir;
+    struct stat mWas = {};
+    const bool mHad;
+};
+
+// The progress window of a copy, a move or a delete, which opens by itself while the player may be pressing
+// buttons for what is below it. Times: uptimeMillis; shownMs 0: it did not open that way.
+// Not for what is over sooner, as it would only flash up:
+inline bool progressDue(int64_t startedMs, int64_t nowMs) { return nowMs - startedMs >= 700; }
+// The same for one whose work ends right after it opened.
+inline bool progressMayEnd(int64_t shownMs, int64_t nowMs) { return shownMs == 0 || nowMs - shownMs >= 700; }
+// The window is gone: whether the player closed it, which cancels. Not when Nano put it away itself with the
+// explorer below it (the Power menu, the Quick Menu over a game), nor by a press so soon after it opened that
+// it was not for it.
+inline bool progressCloseMeant(bool onExplorer, int64_t shownMs, int64_t nowMs) {
+    return onExplorer && (shownMs == 0 || nowMs - shownMs >= 500);
+}
 
 // A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
 struct FolderId {
@@ -167,17 +218,30 @@ struct ShareDelete {
     std::atomic<bool> stop{false};       // given up: the files not begun stay
     std::atomic<bool> done{false};
     bool ok = false;                     // every file went; written before done
+    std::vector<std::string> gone;       // the ones that went; the same
 };
 inline void runShareDelete(ShareDelete* job, const std::function<bool(const std::string&)>& remove,
                            const std::function<int64_t()>& nowMs) {
     bool ok = true;
     for (const std::string& p : job->paths) {
         if (job->stop.load()) { ok = false; break; }
-        if (remove(p)) job->goneMs.store(nowMs());
-        else ok = false;
+        if (!remove(p)) { ok = false; continue; }
+        job->goneMs.store(nowMs());
+        job->gone.push_back(p);
     }
     job->ok = ok;
     job->done.store(true, std::memory_order_release);
+}
+// A copy, move or delete with a share in it is given up only once it was cancelled (cancelMs, 0: not) and
+// nothing was copied, deleted or taken back (aliveMs: when that last was) for as long.
+inline bool cancelStuck(int64_t cancelMs, int64_t aliveMs, int64_t nowMs) {
+    return cancelMs != 0 && nowMs - std::max(cancelMs, aliveMs) >= kShareDeleteStuckMs;
+}
+// A file to delete that is not there although its folder is (another computer was first): that is what the
+// player asked for. With the folder gone too the share is not there, and nothing was deleted.
+inline bool goneAlready(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) != 0 && errno == ENOENT && stat(parentDir(path).c_str(), &st) == 0;
 }
 inline bool shareDeleteStuck(const ShareDelete& job, int64_t nowMs) {
     return nowMs - job.goneMs.load() >= kShareDeleteStuckMs;
