@@ -1004,7 +1004,12 @@ this computer's system root (`/`, the system drive's root on Windows), the
 user's home folder and a folder that holds either (`/home`, `C:\Users`) are
 `bad_input`, and so is every root where Windows does not name its system
 drive. Stages: `storage_layout`, then `storage_copy` once for each of
-pack-ins, ROMs and BIOS that was given; progress counts the files of each.
+pack-ins, ROMs and BIOS that was given; progress counts the bytes of each
+one's files. A file is read, written and read back, and each of these moves
+the bar on by a part of its size: `done` is `total` only once the last file is
+finished. A file that is kept, failed or not placed counts in full too. (The
+pack-ins count twice in a real run, which reads them all before it copies the
+first.)
 Each copy is read back from the card before it replaces anything
 (a copy that does not match is `failed`, and a file already there stays as
 it was): Linux drops the cache first
