@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "%s hat einen Namen, den ein Zip nicht speichern kann. Es wurde kein Zip erstellt.",
  "Could not read %s. No zip was created.": "%s konnte nicht gelesen werden. Es wurde kein Zip erstellt.",
  "Compression was cancelled. No zip was created.": "Das Komprimieren wurde abgebrochen. Es wurde kein Zip erstellt.",
+ "Delete was cancelled. What was deleted before that is gone.": "Das Löschen wurde abgebrochen. Was bis dahin gelöscht wurde, ist weg.",
  "Saves and settings that emulators keep in this folder are deleted too.": "Spielstände und Einstellungen, die Emulatoren in diesem Ordner ablegen, werden ebenfalls gelöscht.",
  "The destination ran out of space. No zip was created.": "Am Ziel ist kein Platz mehr frei. Es wurde kein Zip erstellt.",
  "Could not write the zip: %s": "Das Zip konnte nicht geschrieben werden: %s",

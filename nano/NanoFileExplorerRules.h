@@ -118,6 +118,15 @@ private:
     const bool mHad;
 };
 
+// The progress window of a copy, a move or a delete, which opens by itself while the player may be pressing
+// buttons for what is below it. Times: uptimeMillis; shownMs 0: it did not open that way.
+// Not for what is over sooner, as it would only flash up:
+inline bool progressDue(int64_t startedMs, int64_t nowMs) { return nowMs - startedMs >= 700; }
+// The same for one whose work ends right after it opened.
+inline bool progressMayEnd(int64_t shownMs, int64_t nowMs) { return shownMs == 0 || nowMs - shownMs >= 700; }
+// A press this soon after it opened was not for it.
+inline bool progressCloseMeant(int64_t shownMs, int64_t nowMs) { return shownMs == 0 || nowMs - shownMs >= 500; }
+
 // A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
 struct FolderId {
     dev_t dev = 0;

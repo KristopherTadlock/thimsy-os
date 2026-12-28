@@ -4880,10 +4880,16 @@ private:
     struct FeOp {
         std::atomic<bool> done{false}; std::atomic<bool> ok{false}; int kind = 0; std::string name;
         std::string src, dst;   // what it reads and where it writes ("" = nowhere else), set before the worker starts
-        nanoarc::Progress prog;   // Extract / compress only: progress + Cancel shared with the worker
-        std::string result;       // the text to show, written before done; for the others only why they were refused
+        nanoarc::Progress prog;   // progress + Cancel shared with the worker (not for a rename)
+        std::string result;       // the text to show, written before done; copy, move, delete and rename: only why they were refused
+        bool cancelled = false;   // copy, move, delete: ended by Cancel; written before done
+        // feTick's own, never the worker's:
+        int64_t startedMs = 0, shownMs = 0;   // copy, move, delete, and when feTick opened the dialog of one
+        bool onShare = false;          // reads or writes a network share, whose server may not answer
+        int64_t cancelMs = 0;          // when the player chose Cancel; 0: not
     };
     std::shared_ptr<FeOp> mFeOp;
+    void feShowProgress(const char* title);   // mFeOp's progress dialog
     // The Information page's facts, read by a worker; shown: the body it was opened with.
     struct FeInfo { std::atomic<bool> done{false}; std::string shown, body; };
     std::shared_ptr<FeInfo> mFeInfo;
@@ -4905,7 +4911,7 @@ private:
     std::shared_ptr<const nanoarc::Index> mFeArcIndex;
     std::shared_ptr<FeArcLoad> mFeArcLoad;
     std::string mFeExtractArc, mFeExtractInner; // Extract To... source while the folder picker is up
-    bool        mFeProgDlg = false;             // the extract / compress progress dialog is up
+    bool        mFeProgDlg = false;             // feShowProgress's dialog is up
     std::string mFeProgBody;                    // its last body (tells it apart from a dialog that replaced it)
     bool feInArchive() const { return !mFeArcPath.empty(); }
     static bool feCanCompress(const std::string& path);   // false for storage-root / share rows (RAM-backed parent)

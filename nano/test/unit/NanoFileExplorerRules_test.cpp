@@ -90,6 +90,22 @@ TEST(FileExplorerRules, AFolderThatStayedKeepsItsFiles) {
     EXPECT_EQ(0, ::access((dir + "/save").c_str(), F_OK));
 }
 
+// A rename of 100 ms shows no window; a copy whose window opened just before its end is not a flash.
+TEST(FileExplorerRules, TheProgressWindowDoesNotFlash) {
+    EXPECT_FALSE(fexp::progressDue(5000, 5100));
+    EXPECT_TRUE(fexp::progressDue(5000, 6000));
+    EXPECT_FALSE(fexp::progressMayEnd(6000, 6050));
+    EXPECT_TRUE(fexp::progressMayEnd(6000, 7000));
+    EXPECT_TRUE(fexp::progressMayEnd(0, 100));   // none open: the result shows at once
+}
+
+// The window opens under a thumb that was scrolling the list: that press cancels no copy.
+TEST(FileExplorerRules, APressForTheListDoesNotCancel) {
+    EXPECT_FALSE(fexp::progressCloseMeant(6000, 6100));
+    EXPECT_TRUE(fexp::progressCloseMeant(6000, 8000));
+    EXPECT_TRUE(fexp::progressCloseMeant(0, 100));   // an archive's, which the player opened
+}
+
 // The explorer's first screen: a Move there would put the file in memory and delete the original.
 TEST(FileExplorerRules, NothingIsPastedBesideTheDrives) {
     TempDir t("fexp");

@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "%s, zip'in saklayamayacağı bir ada sahip. Zip oluşturulmadı.",
  "Could not read %s. No zip was created.": "Okunamadı: %s. Zip oluşturulmadı.",
  "Compression was cancelled. No zip was created.": "Sıkıştırma iptal edildi. Zip oluşturulmadı.",
+ "Delete was cancelled. What was deleted before that is gone.": "Silme iptal edildi. Ondan önce silinenler geri gelmez.",
  "Saves and settings that emulators keep in this folder are deleted too.": "Emülatörlerin bu klasörde tuttuğu kayıtlar ve ayarlar da silinir.",
  "The destination ran out of space. No zip was created.": "Hedefte yer kalmadı. Zip oluşturulmadı.",
  "Could not write the zip: %s": "Zip yazılamadı: %s",
