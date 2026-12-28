@@ -41,7 +41,7 @@ struct Disc {
     // The line as RetroArch's cores join it: "<playlist folder>/<line>", or the line when absolute.
     // RetroArch's disc index file names a disc by this path.
     std::string corePath;
-    std::string line;    // the playlist's line, as written
+    std::string line;    // the playlist's line, '\' as '/'
     std::string label;   // its file name without the extension
 };
 

@@ -125,9 +125,10 @@ TEST(Discs, ParsesEveryKindOfLine) {
     EXPECT_EQ(discs[0].label, "Final Fantasy VII (Disc 1)");
     EXPECT_EQ(discs[2].label, "Final Fantasy VII (Disc 3)");
     EXPECT_EQ(discs[3].label, "Bonus Disc");
-    // RetroArch's cores join the line to the playlist's folder as it is.
+    // RetroArch's cores join the line to the playlist's folder as it is ('\\' turned: no file has such a path).
     EXPECT_EQ(discs[0].corePath, "/sdcard/ROMs/psx/Final Fantasy VII (Disc 1).chd");
     EXPECT_EQ(discs[1].corePath, "/sdcard/ROMs/psx/./Final Fantasy VII (Disc 2).chd");
+    EXPECT_EQ(discs[2].corePath, "/sdcard/ROMs/psx/discs/Final Fantasy VII (Disc 3).cue");
     EXPECT_EQ(discs[4].corePath, "/storage/1234-ABCD/psx/Absolute.chd");
 }
 
@@ -838,4 +839,17 @@ TEST(Discs, AHashInADiscsNameIsNotAnArchivesMember) {
     EXPECT_TRUE(nanodiscs::namesAFile(discs[1]));
     EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
     EXPECT_FALSE(nanodiscs::namesAFile(discs[3]));
+}
+
+// A playlist made on Windows with a folder for each disc: RetroArch's disc index file named the disc by a path
+// that no file has, so the disc picked did not start.
+TEST(Discs, AWindowsPlaylistsDiscsAreNamedByPathsThatExist) {
+    const auto discs = nanodiscs::parsePlaylist("Disc 1\\g.cue\r\nDisc 2\\g.cue\r\n", "/sdcard/ROMs/psx/G.m3u");
+    ASSERT_EQ(discs.size(), 2u);
+    EXPECT_EQ(nanodiscs::ldciImagePath("", discs, 1), "/sdcard/ROMs/psx/Disc 2/g.cue");
+    // The file an older Nano wrote, and RetroArch's own with its spelling of the storage.
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/sdcard/ROMs/psx/Disc 1\\g.cue"), discs, 1),
+              "/sdcard/ROMs/psx/Disc 2/g.cue");
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/storage/emulated/0/ROMs/psx/Disc 1\\g.cue"), discs, 1),
+              "/storage/emulated/0/ROMs/psx/Disc 2/g.cue");
 }

@@ -166,15 +166,14 @@ std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uP
     while (p < text.size() && out.size() < kMaxDiscs) {
         size_t q = text.find('\n', p);
         if (q == std::string::npos) q = text.size();
-        const std::string line = trim(text.substr(p, q - p));
+        std::string line = trim(text.substr(p, q - p));
         p = q + 1;
         if (line.empty() || line[0] == '#') continue;
+        std::replace(line.begin(), line.end(), '\\', '/');   // a playlist made on Windows
         Disc d;
         d.line = line;
         d.corePath = line[0] == '/' ? line : folder + "/" + line;
-        std::string rel = line;
-        for (char& c : rel) if (c == '\\') c = '/';   // a playlist made on Windows
-        d.path = folded(rel[0] == '/' ? rel : folder + "/" + rel);
+        d.path = folded(d.corePath);
         d.label = discLabel(d.path);
         if (d.label.empty()) continue;
         out.push_back(std::move(d));
@@ -501,8 +500,9 @@ std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& 
     const Disc& want = discs[index];
     njson::Value v;
     if (want.line.empty() || want.line[0] == '/' || !njson::parse(ldciText, &v) || !v.isObject()) return want.corePath;
-    const std::string seen = v.getString("image_path");
+    std::string seen = v.getString("image_path");
     if (seen.empty()) return want.corePath;
+    std::replace(seen.begin(), seen.end(), '\\', '/');   // as the playlist's lines; an older Nano wrote it
     for (const Disc& d : discs) {
         if (d.line.empty() || d.line[0] == '/') continue;
         const std::string tail = "/" + d.line;
