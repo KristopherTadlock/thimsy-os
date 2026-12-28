@@ -32,6 +32,7 @@ using nanolinux::media::Codec;
 using nanolinux::media::Decoder;
 using nanolinux::media::Failure;
 using nanolinux::media::HwDecodePolicy;
+using nanolinux::media::HwTrial;
 using nanolinux::media::Output;
 using nanolinux::media::Settings;
 using nanolinux::media::Stream;
@@ -265,4 +266,95 @@ TEST(HwDecodeTest, ImportReportsFromAnyCodecTurnEveryVideoToCopies) {
     HwDecodePolicy p({hantro()}, Settings());
     p.report(Codec::kOther, Failure::kImport);
     EXPECT_EQ(p.choose(stream(Codec::kVp8, 640, 360)).output, Output::kHardwareCopy);
+}
+
+TEST(HwDecodeTest, FullColourVideoGoesToSoftwareAndLeavesHardwareToOthers) {
+    // x264's yuv444p or yuv422p, which Hantro refuses.
+    HwDecodePolicy p = today();
+    Stream full = stream(Codec::kH264, 1280, 720);
+    full.chroma420 = false;
+    for (int i = 0; i < 3; i++) {
+        Choice c = p.choose(full);
+        EXPECT_EQ(c.output, Output::kSoftware);
+        EXPECT_EQ(c.reason, "H.264 that is not 4:2:0 has no hardware decoder");
+    }
+    EXPECT_EQ(p.choose(stream(Codec::kH264, 1280, 720)).output, Output::kHardwareZeroCopy);
+}
+
+TEST(HwDecodeTest, TakesSaysWhatTheBlockDecodesWhateverFailed) {
+    // Asked about the first frame of a fed stream, which was opened without knowing its format.
+    HwDecodePolicy p = today();
+    Stream full = stream(Codec::kH264, 1280, 720);
+    full.chroma420 = false;
+    EXPECT_FALSE(p.takes(full));
+    EXPECT_FALSE(p.takes(stream(Codec::kH264, 1280, 720, 10)));
+    EXPECT_FALSE(p.takes(stream(Codec::kH264, 3840, 2160)));
+    EXPECT_FALSE(p.takes(stream(Codec::kHevc, 1280, 720)));
+    EXPECT_FALSE(p.takes(stream(Codec::kOther, 1280, 720)));
+    for (int i = 0; i < HwDecodePolicy::kMaxOpenFailures; i++) p.report(Codec::kH264, Failure::kOpen);
+    EXPECT_EQ(p.choose(stream(Codec::kH264, 1280, 720)).output, Output::kSoftware);
+    EXPECT_TRUE(p.takes(stream(Codec::kH264, 1280, 720)));
+}
+
+TEST(HwDecodeTest, FailuresWithAGoodVideoBetweenDoNotAddUp) {
+    HwDecodePolicy p = today();
+    const Stream s = stream(Codec::kH264, 1280, 720);
+    for (int round = 0; round < 3; round++) {
+        for (int i = 0; i < HwDecodePolicy::kMaxDecodeFailures - 1; i++) p.report(Codec::kH264, Failure::kDecode);
+        for (int i = 0; i < HwDecodePolicy::kMaxOpenFailures - 1; i++) p.report(Codec::kH264, Failure::kOpen);
+        EXPECT_EQ(p.choose(s).output, Output::kHardwareZeroCopy) << round;
+        p.worked(Codec::kH264);
+    }
+    // In a row they still count.
+    for (int i = 0; i < HwDecodePolicy::kMaxDecodeFailures; i++) p.report(Codec::kH264, Failure::kDecode);
+    EXPECT_EQ(p.choose(s).output, Output::kSoftware);
+}
+
+TEST(HwDecodeTest, WorkedIsForItsOwnCodecAndNotForTheGpuImport) {
+    HwDecodePolicy p = today();
+    for (int i = 0; i < HwDecodePolicy::kMaxDecodeFailures; i++) p.report(Codec::kVp8, Failure::kDecode);
+    p.report(Codec::kH264, Failure::kImport);
+    p.worked(Codec::kH264);
+    EXPECT_EQ(p.choose(stream(Codec::kVp8, 640, 360)).output, Output::kSoftware);
+    EXPECT_EQ(p.choose(stream(Codec::kH264, 640, 360)).output, Output::kHardwareCopy);
+}
+
+TEST(HwTrialTest, WorkedIsDueOncePerVideo) {
+    HwTrial t;
+    int due = 0;
+    for (int i = 1; i < HwTrial::kWorkedFrames; i++) due += t.hardwareFrame();
+    EXPECT_EQ(due, 0);   // a block that dies after a few frames never gets there
+    EXPECT_TRUE(t.hardwareFrame());
+    for (int i = 0; i < 3 * HwTrial::kWorkedFrames; i++) due += t.hardwareFrame();
+    EXPECT_EQ(due, 0);
+}
+
+TEST(HwTrialTest, APacketSoftwareRefusesTooIsTheFiles) {
+    // A recording with a lost slice header: FFmpeg refuses the packet either way.
+    HwTrial t;
+    t.failed(200000);
+    EXPECT_FALSE(t.softwareFrame(120000));   // from before the packet
+    EXPECT_FALSE(t.softwareFrame(160000));
+    EXPECT_TRUE(t.softwareError());
+    EXPECT_FALSE(t.softwareFrame(240000));
+    EXPECT_FALSE(t.ended());
+    EXPECT_FALSE(t.softwareError());         // the next damaged packet is an ordinary one
+}
+
+TEST(HwTrialTest, APacketSoftwareDecodesIsTheBlocks) {
+    HwTrial t;
+    t.failed(200000);
+    EXPECT_FALSE(t.softwareFrame(200000));
+    EXPECT_TRUE(t.softwareFrame(240000));
+    EXPECT_FALSE(t.softwareFrame(280000));   // reported once
+    EXPECT_FALSE(t.ended());
+}
+
+TEST(HwTrialTest, AVideoClosedBeforeTheAnswerCountsAgainstTheBlock) {
+    // A poster takes one picture and closes: a block that fails at once must still be given up.
+    HwTrial t;
+    EXPECT_FALSE(t.ended());
+    t.failed(0);
+    EXPECT_TRUE(t.ended());
+    EXPECT_FALSE(t.ended());
 }

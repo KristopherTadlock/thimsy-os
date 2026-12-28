@@ -59,6 +59,7 @@ extern "C" {
 #include "compat_test_util.h"
 #include "media/Ac3Frame.h"
 #include "media/HwDecode.h"
+#include "media/HwDecodeFfmpeg.h"
 #include "media/MediaCsd.h"
 #include "media/MediaSink.h"
 
@@ -1007,4 +1008,109 @@ TEST_F(MediaTest, AConvertedRgbPictureSaysItsRangeAndColours) {
     EXPECT_EQ((int)out->color_range, (int)AVCOL_RANGE_MPEG);
     EXPECT_EQ((int)out->colorspace, (int)AVCOL_SPC_SMPTE170M);
     av_frame_free(&out);
+}
+
+// What the hardware policy is told of a file: the chroma as well as the depth, since Hantro takes
+// 8-bit 4:2:0 only while x264 makes 4:4:4 from a PC's RGB frames.
+TEST_F(MediaTest, TheHardwarePolicySeesDepthAndChroma) {
+    struct Case {
+        enum AVPixelFormat format;
+        int depth;
+        bool chroma420;
+    };
+    const Case cases[] = {{AV_PIX_FMT_YUV420P, 8, true},   {AV_PIX_FMT_YUVJ420P, 8, true},
+                          {AV_PIX_FMT_GRAY8, 8, true},     {AV_PIX_FMT_YUV420P10LE, 10, true},
+                          {AV_PIX_FMT_YUV422P, 8, false},  {AV_PIX_FMT_YUV444P, 8, false},
+                          {AV_PIX_FMT_GBRP, 8, false},     {AV_PIX_FMT_NONE, 8, true}};
+    AVCodecParameters* par = avcodec_parameters_alloc();
+    AVFrame* frame = av_frame_alloc();
+    ASSERT_TRUE(par != nullptr && frame != nullptr);
+    par->codec_type = AVMEDIA_TYPE_VIDEO;
+    par->codec_id = AV_CODEC_ID_H264;
+    par->width = frame->width = 640;
+    par->height = frame->height = 480;
+    for (const Case& c : cases) {
+        par->format = c.format;
+        frame->format = c.format;
+        const nanolinux::media::Stream file = nanolinux::media::ff::streamOf(par);
+        const nanolinux::media::Stream shown = nanolinux::media::ff::streamOf(nanolinux::media::Codec::kH264, frame);
+        for (const nanolinux::media::Stream& s : {file, shown}) {
+            EXPECT_EQ((int)s.codec, (int)nanolinux::media::Codec::kH264);
+            EXPECT_EQ(s.width, 640);
+            EXPECT_EQ(s.height, 480);
+            EXPECT_EQ(s.bitDepth, c.depth) << (int)c.format;
+            EXPECT_EQ(s.chroma420, c.chroma420) << (int)c.format;
+        }
+    }
+    av_frame_free(&frame);
+    avcodec_parameters_free(&par);
+}
+
+// A recording with a lost piece: the software decoder, frame threads and all, refuses the damaged
+// packet before it gives a later picture, so the policy does not hold the packet against hardware.
+TEST_F(MediaTest, SoftwareRefusesADamagedPacketBeforeLaterPictures) {
+    const std::string path = dir_ / "clip.mp4";
+    if (!writeVideo(path, 40)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    const int t = findTrack(ex, "video/", nullptr);
+    ASSERT_GE(t, 0);
+    AMediaExtractor_selectTrack(ex, (size_t)t);
+    const AVCodec* dec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    ASSERT_TRUE(dec != nullptr);
+    AVCodecContext* ctx = avcodec_alloc_context3(dec);
+    ASSERT_TRUE(ctx != nullptr);
+    nanolinux::media::ff::prepareSoftware(ctx);
+    ASSERT_EQ(avcodec_open2(ctx, dec, nullptr), 0);
+    AVPacket* pkt = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    ASSERT_TRUE(pkt != nullptr && frame != nullptr);
+
+    const int64_t damagedUs = 7 * 40000;
+    nanolinux::media::HwTrial trial;
+    trial.failed(damagedUs);
+    bool refused = false, blamed = false;
+    int pictures = 0;
+    // As pump(): the pictures there are, up to an error or until it wants input. False at the end.
+    auto drain = [&]() -> bool {
+        for (;;) {
+            const int r = avcodec_receive_frame(ctx, frame);
+            if (r == 0) {
+                pictures++;
+                if (trial.softwareFrame(frame->pts)) blamed = true;
+                av_frame_unref(frame);
+                continue;
+            }
+            if (r == AVERROR_EOF) return false;
+            if (r != AVERROR(EAGAIN) && trial.softwareError()) refused = true;
+            return true;
+        }
+    };
+    std::vector<uint8_t> buf(1 << 20);
+    for (int i = 0;; i++) {
+        const ssize_t n = AMediaExtractor_readSampleData(ex, buf.data(), buf.size());
+        if (n < 0) break;
+        ASSERT_EQ(av_new_packet(pkt, (int)n), 0);
+        memcpy(pkt->data, buf.data(), (size_t)n);
+        pkt->pts = i * (int64_t)40000;
+        if (pkt->pts == damagedUs) memset(pkt->data, 0x55, (size_t)n);   // no slice left in it
+        for (int tries = 0; tries < 8; tries++) {
+            const int r = avcodec_send_packet(ctx, pkt);
+            if (r < 0 && r != AVERROR(EAGAIN) && trial.softwareError()) refused = true;
+            drain();
+            if (r != AVERROR(EAGAIN)) break;
+        }
+        av_packet_unref(pkt);
+        AMediaExtractor_advance(ex);
+    }
+    avcodec_send_packet(ctx, nullptr);
+    for (int i = 0; i < 64 && drain(); i++) {
+    }
+    EXPECT_TRUE(refused);
+    EXPECT_FALSE(blamed);
+    EXPECT_GT(pictures, 20);
+    av_frame_free(&frame);
+    av_packet_free(&pkt);
+    avcodec_free_context(&ctx);
+    AMediaExtractor_delete(ex);
 }

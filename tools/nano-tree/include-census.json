@@ -5182,6 +5182,7 @@
    "includes": [
     "android:media/Ac3Frame.h",
     "android:media/HwDecode.h",
+    "android:media/HwDecodeFfmpeg.h",
     "android:media/MediaCsd.h",
     "android:media/MediaSink.h",
     "missing:compat_test_util.h",
