@@ -47,7 +47,7 @@ struct Reading {
     bool batteryFound = false;  // a present battery
     int percent = -1;           // 0-100; -1 unknown
     std::string status;         // the battery's status ("Charging", "Full", "Discharging", ...)
-    bool online = false;        // outside power: a charger supply online, or the battery charging
+    bool online = false;        // outside power (core/Supply.h)
 
     bool known() const { return batteryFound && percent >= 0; }
     bool operator==(const Reading& o) const {
