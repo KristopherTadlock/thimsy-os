@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAppFiles.h"     // sdOnShare
+#include "NanoListMove.h"     // where a row's song is now
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -1123,6 +1124,10 @@ void NanoMenu::musicMoveInPlaylist(int plIdx, const std::string& file, int dir) 
 // ---------------------------------------------------------------------------
 void NanoMenu::openMusicPlayer(const std::vector<Ps3Item>& list, int listSel) {
     musicEnsureLoaded();
+    // Each row's song where it is now. The chosen one has left the library: no other plays in its stead.
+    listmove::FilePlaces<std::vector<MusicTrack>> places(mMusicTracks);
+    if (listSel >= 0 && listSel < (int)list.size() && list[listSel].kind == PS3_MUSIC_TRACK
+        && places.of(list[listSel].a, list[listSel].payloadStr) < 0) return;
     // Build the queue from every track row in the current list; remember where the
     // selected row lands so playback starts there.
     mMpQueue.clear();
@@ -1130,10 +1135,11 @@ void NanoMenu::openMusicPlayer(const std::vector<Ps3Item>& list, int listSel) {
     int start = 0;
     for (int i = 0; i < (int)list.size(); i++) {
         if (list[i].kind != PS3_MUSIC_TRACK) continue;
+        const int ti = places.of(list[i].a, list[i].payloadStr);   // mMusicTracks index
+        if (ti < 0) continue;
         if (i == listSel) start = (int)mMpQueue.size();
-        mMpQueue.push_back(list[i].a);   // mMusicTracks index
-        mMpQueueFiles.push_back((list[i].a >= 0 && list[i].a < (int)mMusicTracks.size())
-                                ? mMusicTracks[list[i].a].file : std::string());
+        mMpQueue.push_back(ti);
+        mMpQueueFiles.push_back(mMusicTracks[ti].file);
     }
     if (mMpQueue.empty()) return;
     mMpIsRadio = false;        // a local-track session (clears any prior radio session)
@@ -2226,7 +2232,7 @@ void NanoMenu::mpOpenAddChooser(int trackIdx) {
     int ti = trackIdx;
     if (ti < 0) ti = (mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size()) ? mMpQueue[mMpIdx] : -1;
     if (ti < 0 || ti >= (int)mMusicTracks.size()) return;
-    mMpPlChooserTrack = ti;
+    mMpPlChooserFile = mMusicTracks[ti].file;
     mMpPlChooserOpts.clear();
     mMpPlChooserOpts.push_back(trDyn("New Playlist..."));
     for (const auto& pl : mMusicPlaylists) mMpPlChooserOpts.push_back(pl.name);
@@ -2245,8 +2251,8 @@ void NanoMenu::mpPlChooserMove(int dir) {
 void NanoMenu::mpPlChooserCancel() { mMpPlChooserActive = false; }
 
 void NanoMenu::mpPlChooserSelect() {
-    int sel = mMpPlChooserSel, ti = mMpPlChooserTrack;
-    std::string file = (ti >= 0 && ti < (int)mMusicTracks.size()) ? mMusicTracks[ti].file : "";
+    const int sel = mMpPlChooserSel;
+    const std::string file = mMpPlChooserFile;
     mMpPlChooserActive = false;
     if (file.empty()) return;
     if (sel == 0) {
@@ -2411,16 +2417,7 @@ void NanoMenu::mpDeletedFile(const std::string& f) {
     if (ti >= 0) {
         mMusicTracks.erase(mMusicTracks.begin() + ti);
         for (auto& q : mMpQueue) if (q > ti) --q;
-        for (auto& lvl : mPs3Stack)       // the lists behind the player name tracks by index too
-            for (int i = (int)lvl.items.size() - 1; i >= 0; i--) {
-                Ps3Item& it = lvl.items[i];
-                if (it.kind != PS3_MUSIC_TRACK) continue;
-                if (it.a > ti) --it.a;
-                else if (it.a == ti) {
-                    lvl.items.erase(lvl.items.begin() + i);
-                    if (lvl.sel > i || lvl.sel >= (int)lvl.items.size()) lvl.sel = std::max(0, lvl.sel - 1);
-                }
-            }
+        mediaRowsFollow(PS3_MUSIC_TRACK);   // the lists behind the player name tracks by index too
         mpFreeArt();                 // the cover is kept by index
         mMusicCatsStale = true;      // rebuild the Music column (behind the player) on the next settle
     }

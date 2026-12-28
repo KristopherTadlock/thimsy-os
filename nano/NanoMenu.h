@@ -3327,8 +3327,8 @@ private:
     float   mPs3OptMarquee = 0.0f;       // current scroll offset (device px)
     int     mPs3OptMarqueeSel = -1;      // the row the offset belongs to (reset on selection change)
     int64_t mPs3OptMarqueeStart = 0;     // uptimeMillis when the current row got focus (read pause)
-    // Snapshot of the item the menu was opened on (the column may not change while
-    // the modal is up, but snapshotting keeps the action self-contained).
+    // Snapshot of the item the menu was opened on. The lists may change under it: xmbOptFollow, at each
+    // action, finds a media item's place (CtxA) again by its path or name.
     int    mPs3OptCtxKind = 0;
     int    mPs3OptCtxA = 0, mPs3OptCtxB = 0;
     std::string mPs3OptCtxLabel, mPs3OptCtxPayload, mPs3OptCtxDesc;
@@ -3366,6 +3366,8 @@ private:
     void   xmbOptCloseSub();      // close the open submenu back to the parent list (Left / Circle)
     void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
     void   xmbOptAction(const std::string& act);
+    void   xmbOptFollow();       // the menu's song, photo, video, album or folder: where it is in its list now
+    void   mediaRowsFollow(int kind);   // songs or videos left the library: the open lists and menu follow
     void   renderXmbOpt();
     // GammaEQ audio preview: a looping PCM clip played through a nanoplat::Audio stream (AAudio on
     // the firmware; CU-MENU-A-7) so the equalizer
@@ -6540,7 +6542,7 @@ private:
     bool mMpPlChooserActive = false;
     std::vector<std::string> mMpPlChooserOpts;   // "New Playlist..." + existing names
     int   mMpPlChooserSel = 0;
-    int   mMpPlChooserTrack = -1;                // track index being added
+    std::string mMpPlChooserFile;                // the track being added
     float mMpPlChooserAnim = 0.0f;               // open fade
     void mpOpenAddChooser(int trackIdx = -1);   // build + open the add-to-playlist chooser (trackIdx <0 = the now-playing track)
     void mpPlChooserMove(int dir);    // up/down through the options

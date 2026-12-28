@@ -9,6 +9,8 @@
 
 #include "NanoListMove.h"
 
+using android::listmove::FilePlaces;
+using android::listmove::followFiles;
 using android::listmove::gained;
 using android::listmove::highlightedRow;
 using android::listmove::keepsList;
@@ -93,6 +95,72 @@ TEST(ListMove, TheHighlightStaysOnItsVideoAmongTwoOfOneTitle) {
     EXPECT_TRUE(found);
     EXPECT_EQ(3, highlightedRow(Rows{stub, {"00", "/b/00.mkv"}, one, two}, file, two.file, 2, &found));
     EXPECT_TRUE(found);
+}
+
+struct Film { std::string file; };
+using Films = std::vector<Film>;
+struct FilmRow { int kind, a; std::string payloadStr; };
+constexpr int kFilm = 7, kStream = 8;
+
+// Review round 2: the Options menu of film B was open when a card's films came in before it, and Delete took
+// the film that had B's place by then.
+TEST(ListMove, AMenuKeepsItsFilmWhenACardsFilmsComeInBeforeIt) {
+    const Films now = {{"/card/X.mkv"}, {"/card/Y.mkv"}, {"/int/A.mkv"}, {"/int/B.mkv"}};
+    FilePlaces<Films> places(now);
+    EXPECT_EQ(3, places.of(1, "/int/B.mkv"));
+    EXPECT_EQ(2, places.of(0, "/int/A.mkv"));
+    EXPECT_EQ(0, places.of(0, "/card/X.mkv"));   // did not move
+}
+
+TEST(ListMove, AFileThatLeftTheListIsNoOther) {
+    const Films now = {{"/a"}, {"/c"}}, none;
+    FilePlaces<Films> places(now), empty(none);
+    EXPECT_EQ(-1, places.of(1, "/b"));   // not "/c", which has its place now
+    EXPECT_EQ(-1, places.of(9, "/b"));
+    EXPECT_EQ(1, places.of(9, "/c"));
+    EXPECT_EQ(-1, empty.of(0, "/a"));
+}
+
+// The search's own rows have no path: their place was looked up just before.
+TEST(ListMove, ARowWithoutAPathKeepsItsPlace) {
+    const Films now = {{"/a"}, {"/b"}};
+    FilePlaces<Films> places(now);
+    EXPECT_EQ(1, places.of(1, ""));
+    EXPECT_EQ(-1, places.of(2, ""));
+    EXPECT_EQ(-1, places.of(-1, ""));
+}
+
+// A film deleted from an open playlist or folder: the rows after it named the film after their own.
+TEST(ListMove, TheRowsOfAnOpenListFollowADelete) {
+    const Films now = {{"/a"}, {"/c"}, {"/d"}};   // "/b" was deleted
+    std::vector<FilmRow> rows = {{kFilm, 0, "/a"}, {kFilm, 1, "/b"}, {kFilm, 2, "/c"}, {kFilm, 3, "/d"},
+                                 {kStream, -1, "http://tv"}};
+    int sel = 1;
+    FilePlaces<Films> places(now);
+    followFiles(&rows, &sel, kFilm, &places);
+    ASSERT_EQ(4u, rows.size());
+    EXPECT_EQ("/c", rows[1].payloadStr);
+    EXPECT_EQ(1, rows[1].a);
+    EXPECT_EQ(2, rows[2].a);
+    EXPECT_EQ(-1, rows[3].a);   // a channel of the playlist: no file, it stays
+    EXPECT_EQ(1, sel);          // the film after the deleted one
+}
+
+TEST(ListMove, TheHighlightStaysOnItsRowWhenAFileBeforeItGoes) {
+    const Films now = {{"/b"}, {"/c"}};
+    std::vector<FilmRow> rows = {{kFilm, 0, "/a"}, {kFilm, 1, "/b"}, {kFilm, 2, "/c"}};
+    int sel = 2;
+    FilePlaces<Films> places(now);
+    followFiles(&rows, &sel, kFilm, &places);
+    ASSERT_EQ(2u, rows.size());
+    EXPECT_EQ(1, sel);
+    EXPECT_EQ("/c", rows[1].payloadStr);
+
+    const Films none;
+    FilePlaces<Films> gone(none);
+    followFiles(&rows, &sel, kFilm, &gone);
+    EXPECT_TRUE(rows.empty());
+    EXPECT_EQ(0, sel);
 }
 
 // A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.

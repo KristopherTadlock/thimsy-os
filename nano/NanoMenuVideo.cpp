@@ -18,6 +18,7 @@
 #include "NanoHls.h"
 #include "NanoJson.h"
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
+#include "NanoListMove.h"   // where a row's video is now
 #include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
@@ -2759,14 +2760,20 @@ static std::string vFmtTime(double s) {
 
 void NanoMenu::openVideoPlayer(const std::vector<Ps3Item>& list, int listSel, int resumeChoice) {
     videoEnsureLoaded();
+    // Each row's video where it is now. The chosen one has left the library: no other plays in its stead.
+    listmove::FilePlaces<std::vector<VideoItem>> places(mVideos);
+    if (listSel >= 0 && listSel < (int)list.size() && list[listSel].kind == PS3_VIDEO_FILE
+        && places.of(list[listSel].a, list[listSel].payloadStr) < 0) return;
     // Queue = every video file in the current list, starting on the selected one.
     mVidIsStream = false; mVidStreamList.clear();   // a file session, not an IPTV stream
     mVidList.clear();
     int start = 0;
     for (size_t i = 0; i < list.size(); i++) {
         if (list[i].kind != PS3_VIDEO_FILE) continue;
+        const int at = places.of(list[i].a, list[i].payloadStr);
+        if (at < 0) continue;
         if ((int)i == listSel) start = (int)mVidList.size();
-        mVidList.push_back(list[i].a);
+        mVidList.push_back(at);
     }
     if (mVidList.empty()) return;
     if (start < 0 || start >= (int)mVidList.size()) start = 0;

@@ -55,7 +55,7 @@
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
-#include "NanoListMove.h"  // where each game of a changed list is now
+#include "NanoListMove.h"  // where each game, song, photo and video of a changed list is now
 #include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
@@ -13981,6 +13981,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
                 if (mMediaDelLib == 0) {
                     mVideos.erase(std::remove_if(mVideos.begin(), mVideos.end(),
                         [&](const VideoItem& v){ return inDelSet(v.file); }), mVideos.end());
+                    mediaRowsFollow(PS3_VIDEO_FILE);   // a playlist or folder it was deleted from
                     videoRefresh(); mVideoCatsStale = true;
                 } else if (mMediaDelLib == 2) {
                     mMusicTracks.erase(std::remove_if(mMusicTracks.begin(), mMusicTracks.end(),
@@ -14756,6 +14757,7 @@ void NanoMenu::openXmbOpt() {
         || mPs3BrightSlider || mOskActive || mVidPlChooserActive || mMpPlChooserActive || mPvPlChooserActive) return;
     if (mOverlayMode && !mOverlayWallpaper) return;
     if (minimaAppGridActive() && !minimaAppGridOnTile()) return;   // the Minima grid's search bar has no options
+    if (mWpVideoPick && ps3TopScreenKind() == PHOTO_GRID) return;   // its cells are videos: the menu would name photos
     ps3Sfx(PS3_SFX_OPTION);       // PS3 XMB: option / information panel sound as the menu opens
 
     // Opening the option menu stops a touch fling, so the menu is built for the row it settled on.
@@ -14889,7 +14891,8 @@ void NanoMenu::openXmbOpt() {
         add("Information", "photoinfo", false);
         mPs3OptCtxKind = PS3_PHOTO; mPs3OptCtxA = pIdx; mPs3OptCtxB = 0;
         mPs3OptCtxLabel = (pIdx >= 0 && pIdx < (int)mPhotos.size()) ? mPhotos[pIdx].name : std::string();
-        mPs3OptCtxPayload.clear(); mPs3OptCtxDesc.clear();
+        mPs3OptCtxPayload = (pIdx >= 0 && pIdx < (int)mPhotos.size()) ? mPhotos[pIdx].file : std::string();
+        mPs3OptCtxDesc.clear();
         mPs3OptCtxList.clear(); mPs3OptCtxSel = 0; mPs3OptCtxPlaylist = mPhotoGridFromPl;
         mPs3OptSel = xmbOptDefaultSel(); mPs3OptActive = true; mPs3OptClosing = false; mPs3OptAnim = 0.0f; mPs3OptBlurValid = false;
         return;
@@ -15042,12 +15045,13 @@ void NanoMenu::openXmbOpt() {
             add("Open", "pplopen", true);
             add("Delete Playlist", "pdelpl", false);
             add("Information", "info", false); break;
-        case PS3_VIDEO_FILE:
+        case PS3_VIDEO_FILE: {
             // Web video option menu (index.html 13446-13464): a watched title (resumeSec>0)
             // shows Resume + Play from Beginning; an unwatched one shows a single Play. Then
             // Copy / Delete / Information. "Add to Playlist" is a nano addition (web video has
             // no playlists), inserted after the play row(s).
-            if (it.a >= 0 && it.a < (int)mVideos.size() && mVideos[it.a].resumeSec > 0.0) {
+            const int vi = listmove::FilePlaces<std::vector<VideoItem>>(mVideos).of(it.a, it.payloadStr);
+            if (vi >= 0 && mVideos[vi].resumeSec > 0.0) {
                 add("Resume", "vplay", true);
                 add("Play from Beginning", "vplaybegin", false);
             } else {
@@ -15060,6 +15064,7 @@ void NanoMenu::openXmbOpt() {
             }
             add("Copy", "vcopy", false); add("Delete", "vdelete", false);
             add("Information", "vinfo", false); break;
+        }
         case PS3_IPTV_CHANNEL:
             // Live channel: Watch + Add to Playlist (so a channel can be saved like a video).
             add("Watch", "iptvplay", true);
@@ -15170,6 +15175,48 @@ void NanoMenu::closeXmbOpt() {
     mPs3OptCloseAnim = (mPs3OptAnim > 0.02f ? mPs3OptAnim : 1.0f);
     mPs3OptActive = false;
     mPs3OptSubOpen = false;
+}
+
+// The menu keeps its item's place in a list that may have changed since (a scan's result, a song on a share
+// deleted meanwhile): the place is found again by the item's path, or its album's or folder's name. -1: it is
+// not there any more, and no action takes another in its stead.
+void NanoMenu::xmbOptFollow() {
+    const auto byName = [this](const std::vector<std::string>& names, const std::string& name) {
+        bool there = false;
+        const int at = listmove::highlightedRow(names, [](const std::string& n) { return n; }, name, mPs3OptCtxA, &there);
+        mPs3OptCtxA = there ? at : -1;
+    };
+    switch (mPs3OptCtxKind) {
+        case PS3_MUSIC_TRACK:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<MusicTrack>>(mMusicTracks).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_VIDEO_FILE:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<VideoItem>>(mVideos).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_PHOTO:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<PhotoItem>>(mPhotos).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_MUSIC_ALBUM: byName(musicAlbumNames(), mPs3OptCtxPayload); break;
+        case PS3_PHOTO_ALBUM: {
+            std::vector<std::string> names;
+            for (const auto& g : photoGroups()) names.push_back(g.name);
+            byName(names, mPs3OptCtxLabel);
+            break;
+        }
+        default: break;
+    }
+}
+
+// Songs (KIND PS3_MUSIC_TRACK) or videos (PS3_VIDEO_FILE) were just taken out of the library. The open lists
+// follow, and a menu opened for one of them closes.
+void NanoMenu::mediaRowsFollow(int kind) {
+    const auto follow = [this, kind](auto places) {
+        for (auto& lvl : mPs3Stack) listmove::followFiles(&lvl.items, &lvl.sel, kind, &places);
+        if (mPs3OptActive && mPs3OptCtxKind == kind && places.of(mPs3OptCtxA, mPs3OptCtxPayload) < 0) closeXmbOpt();
+    };
+    if (kind == PS3_MUSIC_TRACK) follow(listmove::FilePlaces<std::vector<MusicTrack>>(mMusicTracks));
+    else if (kind == PS3_VIDEO_FILE) follow(listmove::FilePlaces<std::vector<VideoItem>>(mVideos));
+    mDisplayDirty = true;
 }
 
 // Default cursor: the first per-item action (the first non-separator row after the
@@ -15650,6 +15697,7 @@ void NanoMenu::xmbOptEnter() {
 
 // Apply a chosen submenu row, then close the whole option menu (web applyOptSub).
 void NanoMenu::xmbOptApplySub(const Ps3OptSub& sr) {
+    xmbOptFollow();
     if (sr.kind == 0) {            // Sort By
         photoSetSort(sr.field, sr.dir);
         closeXmbOpt();
@@ -15763,6 +15811,7 @@ void NanoMenu::mediaCopyToClipboard(const std::string& name) {
 
 void NanoMenu::xmbOptAction(const std::string& act) {
     if (act.size() >= 2 && act[0] == 'f' && act[1] == 'e') { feAction(act); return; }   // File Explorer ops
+    xmbOptFollow();
     // Imported-media / scan-source folder removal (mPs3OptCtxA is the folder index).
     if (act == "rmmusicfolder") { musicRemoveFolder(mPs3OptCtxA); return; }
     if (act == "rmvideofolder") { videoRemoveFolder(mPs3OptCtxA); return; }
@@ -16380,7 +16429,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         return;
     }
     if (act == "playtrack") { openMusicPlayer(mPs3OptCtxList, mPs3OptCtxSel); return; }
-    if (act == "addpltrack") { mpOpenAddChooser(mPs3OptCtxA); return; }   // add the focused browse track to a playlist (chooser over the column)
+    if (act == "addpltrack") {   // add the focused browse track to a playlist (chooser over the column)
+        if (mPs3OptCtxA >= 0) mpOpenAddChooser(mPs3OptCtxA);   // -1 would be the song playing now
+        return;
+    }
     if (act == "rmfrompl") {   // remove the focused track from the playlist being browsed
         int pl = mPs3OptCtxPlaylist;
         if (pl >= 0 && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mMusicTracks.size()) {
@@ -16578,6 +16630,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         return;
     }
     if (act == "pgview" || act == "pgslidegrid") {   // open / slideshow the focused grid photo
+        if (mPs3OptCtxA < 0) return;
         int vi = 0; for (size_t i = 0; i < mPhotoGridList.size(); i++)
             if (mPhotoGridList[i] == mPs3OptCtxA) { vi = (int)i; break; }
         if (act == "pgview") openPhotoViewer(mPhotoGridList, vi);

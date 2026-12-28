@@ -4460,6 +4460,7 @@ bool NanoMenu::threadLoop() {
                     && !mVidActive && !mMpActive && !mPvActive
                     && !mPs3DlgActive && !mOskActive && !mPs3WizActive
                     && !mPs3TzActive && !mSetupWizardActive
+                    && !mPs3OptActive && !mVidPlChooserActive   // both name what a player chose in these lists
                     && animSettledOrNonXmbTheme) {
                     // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                     // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
@@ -4475,7 +4476,7 @@ bool NanoMenu::threadLoop() {
                     // dropped: they are indexed against the pre-reload systems
                     // vector.
                     if (!mBgScanThreadRunning && !esdeGamelistBusy()
-                        && !mPs3OptActive && !mGSearchActive   // both hold places in the list
+                        && !mGSearchActive   // it holds places in the list
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                         gsReloadSystems();
