@@ -28,6 +28,9 @@ struct Options {
     int leaseFd = -1;                   // --lease-fd: the second screen's DRM lease (DUAL-1), which
                                         // the overlay inherits as libthimsy's kms::kLeaseFdNumber
     std::string overlaySock = "/run/thimsy/overlay.sock";
+    // --overlay-hb: the overlay's heartbeat for thimsy-rescue (NanoRescueShm.h's /dev/nano/overlay_hb; the
+    // session links /dev/nano to this folder, which is Nano's user's, as the stage is).
+    std::string overlayHb = "/run/thimsy/nano/overlay_hb";
     std::string sysfsRoot = "/sys";     // --sysfs
     std::string logDir = "/run/thimsy/log/nano";
     bool uevents = true;                // --no-uevents: no unplug watch (tests)

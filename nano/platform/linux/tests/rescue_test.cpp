@@ -272,7 +272,7 @@ TEST(RescueEnv, NoGameMeansNoFocusAndADeadPidIsNoGame) {
     EXPECT_FALSE(in.focus.nativeSession);
 }
 
-TEST(RescueEnv, WithNoHeartbeatOnlyTheSettingActsOnASummon) {
+TEST(RescueEnv, WhileTheOverlayStartsOnlyTheSettingActsOnASummon) {
     const std::string dir = tempDir();
     Fakes f;
     const Options o = f.options(dir + "/missing-hb");
@@ -692,6 +692,88 @@ TEST(RescueCore, ADeadOverlayOpensTheMenuAndIsRestartedAfterTheClose) {
     EXPECT_EQ(r.f.stage.back(), "overlay-reset");
     EXPECT_EQ(r.f.drops, (std::vector<bool>{true, false}));
     EXPECT_FALSE(r.core.shown());
+}
+
+namespace {
+
+// The core beside an overlay of this launch that has written no heartbeat (the stage removed the last one).
+struct StartingRig {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env{o};
+    LinuxActions actions{o};
+    android::nanoraster::BitmapText text;
+    nrc::Core core{clock, surface, env, actions, text, nullptr};
+
+    StartingRig() {
+        f.alivePids = {777};
+        f.props[kGamePidKey] = "777";
+        advance(0);
+    }
+    StartingRig(const StartingRig&) = delete;
+    StartingRig& operator=(const StartingRig&) = delete;
+    void advance(int64_t ms) {
+        clock.now += ms;
+        f.now = clock.now;
+        core.tick();
+    }
+    void press() {
+        f.props[kQsSummonKey] = "1";
+        f.props[kShowOverlayKey] = "1";
+    }
+};
+
+}  // namespace
+
+// The function button tapped as a game starts: the summon waits for the overlay, which answers it.
+TEST(RescueCore, ASummonWhileTheOverlayStartsIsLeftToIt) {
+    StartingRig r;
+    r.press();
+    r.advance(300);
+    EXPECT_FALSE(r.core.shown());
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(r.dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    r.f.alivePids = {4000, 777};
+    r.advance(100);
+    EXPECT_FALSE(r.core.shown());
+    nshm::gpuEnd(hb, (uint64_t)r.clock.now * 1000000, true);   // its menu's first frame
+    r.advance(100);
+    r.advance(kFirstHeartbeatMs);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_TRUE(r.f.stage.empty());
+    nshm::unmap(hb);
+}
+
+// The overlay ended before its first heartbeat, or hangs in its EGL start: nobody else answers the summon.
+TEST(RescueCore, ASummonIsAnsweredWhenTheOverlayNeverComesUp) {
+    StartingRig r;
+    r.press();
+    r.advance(kFirstHeartbeatMs - 1);
+    EXPECT_FALSE(r.core.shown());
+    r.advance(1);
+    ASSERT_TRUE(r.core.shown());
+    EXPECT_EQ(r.core.reason(), android::nanostall::Verdict::OverlayDead);
+    r.core.key(android::nanoconfirm::Key::Function);   // Resume
+    EXPECT_FALSE(r.core.shown());
+    r.advance(100);
+    EXPECT_FALSE(r.core.shown());
+    r.press();   // later in the game it waits for nothing
+    r.advance(100);
+    EXPECT_TRUE(r.core.shown());
+}
+
+// The same overlay with the function button held and no summon.
+TEST(RescueCore, AHoldIsAnsweredWhenTheOverlayNeverComesUp) {
+    StartingRig r;
+    r.f.props[kFnHoldKey] = std::to_string(r.clock.now + kFirstHeartbeatMs - 2500);
+    r.advance(kFirstHeartbeatMs - 1);
+    EXPECT_FALSE(r.core.shown());   // held 2 s, but the overlay may still come
+    r.advance(1);
+    ASSERT_TRUE(r.core.shown());
+    EXPECT_EQ(r.core.reason(), android::nanostall::Verdict::HoldNoSummon);
 }
 
 // Restart and Power Off, each after its Yes, are the session's requests: the third and the last row.

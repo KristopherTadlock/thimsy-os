@@ -42,6 +42,7 @@ const char* toString(ActKind k) {
         case ActKind::CheckCgroup: return "check-cgroup";
         case ActKind::ReadWork: return "read-work";
         case ActKind::ServeSock: return "serve-sock";
+        case ActKind::DropHeartbeat: return "drop-heartbeat";
     }
     return "?";
 }
@@ -83,7 +84,7 @@ Acts StageCore::start(Ms now) {
         // The overlay leaves a raise to the CPU Quick Menu only while this reads "running": a value
         // left by a stage that was killed would leave no menu at all.
         out.push_back(Act::setKey(kKeyRescueSvc, "stopped"));
-        append(&out, startOverlay(now));
+        append(&out, startFirstOverlay(now));
     }
     if (rescueOn()) {
         // A key left at 1 (a stage that was killed with the CPU menu up) would keep the overlay down.
@@ -108,6 +109,12 @@ Acts StageCore::startHeldGame(const std::string& why) {
 Acts StageCore::startOverlay(Ms now) {
     overlay_.starting(now);
     return {Act::startOverlay()};
+}
+
+Acts StageCore::startFirstOverlay(Ms now) {
+    Acts out{Act::dropHeartbeat()};
+    append(&out, startOverlay(now));
+    return out;
 }
 
 Acts StageCore::startRescue(Ms now) {
@@ -768,7 +775,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             append(&a.acts, runState_.remove(now, kReasonPark | kReasonSleep));
             watchdog_.setAsleep(false, now);
             if (setup_.overlay && !overlay_.running() && !overlay_.isStarting() && !overlay_.gaveUp())
-                append(&a.acts, startOverlay(now));
+                append(&a.acts, startFirstOverlay(now));
             if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
                 append(&a.acts, startRescue(now));
             a.acts.push_back(Act::log("unpark: the game is thawed and its overlay started again"));
