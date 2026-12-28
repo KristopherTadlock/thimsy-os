@@ -208,6 +208,8 @@ class HostTests(util.TestCase):
                      "TriggerGate.ResetReleasesHeldKeysAndClearsBlocks", "TriggerGate.HotkeyComboParsing",
                      "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
                      "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
+                     "TriggerGate.ATriggerThatIsTheOtherOneAfterAMode",
+                     "TriggerGate.TheCombosButtonsOnlyWhileItIsAChord",
                      "TriggerGate.TheChordGatesMatchPhoneWindowManager"):
             self.assertIn(f"[       OK ] {name}", out)
 
