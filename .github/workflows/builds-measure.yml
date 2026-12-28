@@ -1,0 +1,18 @@
+name: Builds (measuring, not to be merged)
+on: push
+permissions: {contents: read}
+jobs:
+  container:
+    strategy:
+      fail-fast: false
+      matrix: {image: [android]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; df -h /; sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc; df -h /
+      - run: docker compose build build
+      - run: docker compose run --rm -T build tests/before_build.sh ${{ matrix.image }}
+      - if: always()
+        run: cat out/.tests-passed; git status --short; docker compose run --rm -T build tests/before_build.sh ${{ matrix.image }} | tail -3
