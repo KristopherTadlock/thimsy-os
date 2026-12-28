@@ -382,8 +382,9 @@ TEST(ButtonMapRetroArch, ReadsTheConfigTheLaunchesPass) {
     const std::string card = "/storage/ABCD-1234/RetroArch";
     const std::string raw = r + "/mnt/media_rw/ABCD-1234/RetroArch";
     std::string cfg = slurp(r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg");
-    cfg += "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n";
-    cfg += "rgui_config_directory = \"" + card + "/config\"\n";
+    // In front of the shipped lines: of two lines with one key RetroArch keeps the first.
+    cfg = "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n"
+          "rgui_config_directory = \"" + card + "/config\"\n" + cfg;
     writeFile(raw + "/retroarch.cfg", cfg);
     writeFile(raw + "/config/Snes9x/Snes9x.cfg", "input_player1_l_btn = \"103\"\ninput_player1_r_btn = \"102\"\n");
     ReaderEnv e;
