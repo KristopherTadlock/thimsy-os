@@ -188,6 +188,9 @@ TEST(ButtonMapPaths, PlayerOnesNodeAmongThePlayers) {
                                               "event20 5448:0001 Thimsy Player 12"};
     EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001::Thimsy Gamepad", players));
     EXPECT_EQ("/dev/input/event10", bm::nodeForBmapDev("5448:0001::Thimsy Player 2", players));
+    // padd says which of player 1's pads pressed the chord: the node is the same.
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001:ext:Thimsy Gamepad", players));
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001:builtin:Thimsy Gamepad", players));
 }
 
 // bmap_dev names a padd device by its ids and name (CU-PARITY-11); one with no node, an unknown pad and no

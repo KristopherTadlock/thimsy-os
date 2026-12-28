@@ -69,7 +69,7 @@
 // it, then the mirror key is written.
 //
 // The hotkey layer's actions (overlay.md 4.2, 5.2 and 5.3, thimsy/padd_protocol.h): a summon gives the
-// leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad's "vid:pid::name"), qs_summon and
+// leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad, padIdentity), qs_summon and
 // show_overlay with Android's names so the overlay reads them unchanged, and sends the tap's summon
 // record. Whenever intercept turns on (a summon or a lease request) the router's held keys are let
 // go. A hotkey (save_state, load_state, fast_forward, rewind), a quit (the 3 s holds, the Quit Game
@@ -385,8 +385,10 @@ class Router {
     void setBrowserLowMemory(bool low) { browserLowMemory_ = low; browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
-    // Android's bmap_dev form of player 1's device: "vid:pid::name" (no descriptor on Linux).
-    static std::string padIdentity();
+    // Android's bmap_dev form of player 1's device: "vid:pid:<pad>:name". A padd device has no descriptor; in
+    // its place stands which of player 1's pads pressed, in the slots file's words: "ext" (an external one) or
+    // "builtin" (bmap::takePaddTag reads it).
+    static std::string padIdentity(bool external);
 
  private:
     static constexpr int kMaxPlayers = android::padslots::kMaxPlayers;
@@ -588,7 +590,7 @@ class Router {
     // stays short.
     static constexpr int kHandleSpan = 1000000;
     int nextHandle_ = kBuiltInMember + 1;
-    int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
+    int lastPressed_ = -1;  // player 1's pad pressed last (rumble, bmap_dev): kBuiltInPress, a pad id, -1 none
     Chords chords_;
     bool triggerChord_ = false;  // the last triggerChord() told to the devices
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)

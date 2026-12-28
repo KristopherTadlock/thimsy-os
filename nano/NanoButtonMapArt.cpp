@@ -149,7 +149,7 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
         s.rows.push_back(sr);
     }
     for (const auto& h : r.hotkeys) s.hotkeys.push_back({h.keys, h.action});
-    const bmap::NavConfig nc = bmap::navConfigFor(pad);
+    const bmap::NavConfig nc = bmap::navNamesFor(pad);
     if (nc.back != bmap::Phys::kCount) s.footer.push_back(pad.labelOf(nc.back) + " Close");
     if (nc.toggle != bmap::Phys::kCount && !s.drawing.empty()) s.footer.push_back(pad.labelOf(nc.toggle) + " Table");
     if (nc.edit != bmap::Phys::kCount && r.labelsEditable) s.footer.push_back(pad.labelOf(nc.edit) + " Edit labels");

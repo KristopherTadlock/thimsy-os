@@ -1429,10 +1429,10 @@ void Router::flushHotkeys() {
     }
 }
 
-std::string Router::padIdentity() {
+std::string Router::padIdentity(bool external) {
     char ids[24];
     std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(kVendor), static_cast<unsigned>(kPadProduct));
-    return std::string(ids) + "::" + kPadName;
+    return std::string(ids) + (external ? ":ext:" : ":builtin:") + kPadName;
 }
 
 void Router::propagateTriggerChord() {
@@ -1470,7 +1470,7 @@ void Router::runActions() {
                     for (int c : tapClients_) leases_.insert(c);
                     if (!leases_.empty()) setIntercept(true);
                     // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
-                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity().substr(0, 91));
+                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(lastPressed_ >= 0).substr(0, 91));
                     host_->set(pp::kSummonKey, std::to_string(a.summon));
                     host_->set(pp::kShowOverlayKey, "1");
                     host_->summonTap(player, a.summon, ++summonSeq_);
