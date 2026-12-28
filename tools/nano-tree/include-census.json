@@ -7642,6 +7642,14 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/media_apps/aacdec_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAacDec.h",
+    "stub:compat/stubs/include/media/NdkMediaCodec.h",
+    "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ]
+  },
   "test/unit/media_apps/hlsfetch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

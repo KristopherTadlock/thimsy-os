@@ -159,7 +159,13 @@ int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, 
 
         AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
         ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 4000);   // short wait for an input slot
-        if (ib < 0) { drain(out, channels); break; }       // no slot now: leave this frame for next call
+        if (ib == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {      // no slot now: leave this frame for next call
+            drain(out, channels);
+            break;
+        }
+        // The codec failed (Android's refuses a format only after its start) and takes nothing more. On to
+        // the next frame, or one of another format, which gets a new codec, would not be seen behind this one.
+        if (ib < 0) { pos += frameLen; continue; }
         size_t cap = 0;
         uint8_t* in = AMediaCodec_getInputBuffer(c, (size_t)ib, &cap);
         const uint8_t* au = h + hdrLen;

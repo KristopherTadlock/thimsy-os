@@ -19,6 +19,7 @@
 #   nice -n 19 make -f nano/test/unit/media_apps/media_apps.mk -j1 check
 #
 #   mediafetch_test        NanoMediaFetch.h's rules (no network, no outside library)
+#   aacdec_test            NanoAacDec over a codec that fails after its start (its own stand-in for the NDK's)
 #   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 #                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 #   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
@@ -51,8 +52,9 @@ MA_CPPFLAGS := $(COMPAT_TEST_CPPFLAGS) -iquote $(MA_DIR) -I$(MA_PLAT) -iquote $(
 MA_NANO_WARN := -Wall -Werror -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation \
 	-Wno-dangling-else -Wno-misleading-indentation
 
-MA_TESTS := mediafetch_test hlsfetch_test
+MA_TESTS := mediafetch_test aacdec_test hlsfetch_test
 # MA_NANO_SRCS_<test>: files of nano/; MA_PLAT_SRCS_<test>: files of nano/platform/linux/.
+MA_NANO_SRCS_aacdec_test := NanoAacDec.cpp
 MA_NANO_SRCS_hlsfetch_test := NanoHls.cpp
 MA_PLAT_SRCS_hlsfetch_test := Http.cpp
 MA_LIBS_hlsfetch_test := -lcurl
