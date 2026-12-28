@@ -56,6 +56,7 @@ thimsy_tool FLOCK flock
 thimsy_tool SHA256SUM sha256sum
 thimsy_tool READFILE thimsy-readfile
 thimsy_tool SPLASH thimsy-splash
+thimsy_tool READAHEAD thimsy-readahead
 
 # Tunables; /etc/thimsy/init.conf may override them.
 THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev

@@ -765,6 +765,43 @@ class TestS00Base(WorldCase):
         self.assertEqual((bd["BOOT_DISK"], bd["ROOT_PART"], bd["DATA_PART"], bd["BOOT_HOW"],
                           bd["BOOT_EMMC"]), ("mmcblk1", "mmcblk1p3", "mmcblk1p4", "mountinfo", "0"))
 
+    def read_ahead_fake(self) -> None:
+        # It runs beside the scripts, so it notes its arguments outside the calls' order.
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\nprintf "%s\\n" "$@" > "$THIMSY_ROOT/ra.new"\n'
+                 'mv "$THIMSY_ROOT/ra.new" "$THIMSY_ROOT/ra"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+
+    def test_the_read_ahead_starts_before_anything_else(self) -> None:
+        # BOOT-1500: with the card's own list, until the menu shows, and in the background.
+        self.read_ahead_fake()
+        self.w.write("usr/share/thimsy/readahead.list", "0 0 /usr/bin/thimsy-nano\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        for _ in range(100):
+            if (self.w.root / "ra").exists():
+                break
+            time.sleep(0.05)
+        root = posix(self.w.root)
+        self.assertEqual(self.w.read("ra").splitlines(),
+                         ["--root", root, "--until", root + "/run/thimsy/props/sys.thimsy.nano.menu_shown",
+                          "--report", root + "/run/thimsy/boot", root + "/usr/share/thimsy/readahead.list"])
+        script = (self.w.root / INITD / "S00base").read_text(encoding="utf-8")
+        steps = [x.split("#")[0].strip() for x in script.partition("\nstart)\n")[2].splitlines()]
+        self.assertEqual(steps[:2], ["read_ahead", "mount_base"])
+
+    def test_a_card_without_the_read_ahead_starts_as_before(self) -> None:
+        self.read_ahead_fake()
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")     # no list
+        self.assertFalse((self.w.root / "ra").exists())
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+        self.w.reboot()
+        (self.w.bin / "thimsy-readahead").unlink()  # a list, and no program
+        self.w.write("usr/share/thimsy/readahead.list", "0 0 /usr/bin/thimsy-nano\n")
+        r = self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(r.stderr, b"")
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+
     def test_base_mounts(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
