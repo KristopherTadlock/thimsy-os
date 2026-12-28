@@ -15,8 +15,8 @@
  */
 
 // nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
-// picture waits for the sound, when a film is over, when its sound is fetched again, and what of a picture
-// its memory holds.
+// picture waits for the sound, when a film is over, when its sound is fetched again, how a turned picture is
+// shown, and what of a picture its memory holds.
 #include <gtest/gtest.h>
 
 #include "NanoVideoGuard.h"
@@ -27,10 +27,14 @@ using nanovideo::kSecNs;
 using nanovideo::PicturePace;
 using nanovideo::PlaneFit;
 using nanovideo::planeFit;
+using nanovideo::quarterTurns;
 using nanovideo::RebuildBudget;
+using nanovideo::ShownSize;
+using nanovideo::shownSize;
 using nanovideo::SoundClock;
 using nanovideo::soundRejoins;
 using nanovideo::StallClock;
+using nanovideo::storedCorner;
 
 namespace {
 
@@ -328,6 +332,74 @@ TEST(NanoVideoPace, ABroadcastsJumpIsNotWaitedFor) {
     EXPECT_EQ(p.next(5001.08, 1500 * kMs, PicturePace::kRuns, false), PicturePace::kWait);
     EXPECT_EQ(p.next(5001.12, 1600 * kMs, PicturePace::kRuns, false), PicturePace::kWildAhead);
     EXPECT_EQ(p.next(5001.16, 1600 * kMs, PicturePace::kRuns, true), PicturePace::kWait);   // after a seek
+}
+
+// Forward by a minute from 0:10. The picture for 1:10 came while the sound still played at 0:10, and it was
+// held for the minute that clock said.
+TEST(NanoVideoPace, AWaitByTheOldPlacesClockEndsWithTheSoundsSeek) {
+    PicturePace p(false);
+    EXPECT_EQ(p.next(70.0, 60 * kSecNs, PicturePace::kRuns, true), PicturePace::kWait);
+    const int64_t left = 60 * kSecNs - 30 * kMs;
+    EXPECT_EQ(p.heldFor(70.0, left, 10.03, true), left);   // the sound has not moved yet
+    EXPECT_EQ(p.heldFor(70.0, left, 70.0, true), 0);       // it has
+    EXPECT_NEAR((double)p.heldFor(70.0, left, 69.8, true), 200.0 * kMs, 1000.0);   // and began a little earlier
+    EXPECT_EQ(p.heldFor(70.0, left, 71.0, true), 0);       // or later
+}
+
+// The sound stops for its own seek, which can take seconds: the picture is shown meanwhile, as one that
+// comes in that time is.
+TEST(NanoVideoPace, AWaitWhoseClockWentAwayAfterASeekEnds) {
+    PicturePace p(false);
+    EXPECT_EQ(p.heldFor(70.0, 50 * kSecNs, -1.0, true), 0);
+    EXPECT_EQ(p.heldFor(70.0, 300 * kMs, -1.0, true), 300 * kMs);    // a picture's own time
+    EXPECT_EQ(p.heldFor(70.0, kSecNs, -1.0, false), kSecNs);         // no seek: the wait was a right one
+}
+
+// The sound of a still scene can end in it, or be on its way after a seek: the scene keeps its time.
+TEST(NanoVideoPace, AStillSceneIsHeldWithoutAClock) {
+    PicturePace p(true);
+    p.seek(10.0);
+    EXPECT_EQ(p.next(14.0, 4 * kSecNs, PicturePace::kNoClock, true), PicturePace::kWait);
+    EXPECT_EQ(p.heldFor(14.0, 3 * kSecNs, -1.0, true), 3 * kSecNs);
+}
+
+// Sound that stands (it ran dry) must not add to a wait, or the picture never goes on.
+TEST(NanoVideoPace, AWaitNeverGrows) {
+    PicturePace p(false);
+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 15.0, false), 200 * kMs);
+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 19.85, false), 200 * kMs);   // 50 ms apart: left alone
+}
+
+TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {
+    EXPECT_EQ(quarterTurns(0), 0);
+    EXPECT_EQ(quarterTurns(90), 1);
+    EXPECT_EQ(quarterTurns(270), 3);
+    EXPECT_EQ(quarterTurns(360), 0);
+    EXPECT_EQ(quarterTurns(-90), 3);
+    EXPECT_EQ(quarterTurns(45), 0);
+}
+
+// A phone held upright stores 1920x1080 and asks for a quarter turn: the picture is taller than wide. Fitted
+// as 1920x1080 it was squashed.
+TEST(NanoVideoTurn, AnUprightPhoneVideoIsTallerThanWide) {
+    const ShownSize up = shownSize(1920.0f, 1080.0f, 0.0f, 1);
+    EXPECT_EQ(up.w, 1080.0f);
+    EXPECT_EQ(up.h, 1920.0f);
+    const ShownSize over = shownSize(1920.0f, 1080.0f, 0.0f, 2);   // held upside down
+    EXPECT_EQ(over.w, 1920.0f);
+    EXPECT_EQ(over.h, 1080.0f);
+    const ShownSize wide = shownSize(720.0f, 480.0f, 1.5f, 3);     // the pixels' shape is the stored picture's
+    EXPECT_EQ(wide.w, 480.0f);
+    EXPECT_EQ(wide.h, 720.0f);
+}
+
+// Turned clockwise, the stored picture's top left comes to the top right.
+TEST(NanoVideoTurn, TheCornersGoRoundClockwise) {
+    for (int k = 0; k < 4; k++) EXPECT_EQ(storedCorner(k, 0), k);
+    EXPECT_EQ(storedCorner(1, 1), 0);
+    EXPECT_EQ(storedCorner(0, 1), 3);
+    EXPECT_EQ(storedCorner(2, 2), 0);
+    EXPECT_EQ(storedCorner(3, 3), 0);
 }
 
 TEST(NanoVideoPlane, ASoundFrameGetsAllItAsksFor) {

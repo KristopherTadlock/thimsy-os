@@ -141,6 +141,7 @@ public:
     static constexpr double kJumpSec = 0.5;                  // from one picture to the next
     static constexpr int64_t kLateNs = kSecNs / 2;
     static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
+    static constexpr int64_t kHeldSlackNs = kSecNs / 10;     // a shorter wait is not asked about again
 
     enum Verdict { kWait = 0, kJump = 2, kLate = 3, kWildAhead = 4 };   // all but kWait: now
     enum Sound { kNoClock, kRuns, kStalled };
@@ -167,6 +168,17 @@ public:
         if (waitNs > longest && !patient) return kWildAhead;
         return kWait;
     }
+    // What is left of the wait for the picture for PTS, REMAINING until now, when the sound's clock says CLOCK
+    // (below zero: there is none). A seek moves the picture first, so the wait may have been worked out with
+    // the clock of the old place: a jump of a minute ahead held one picture for that minute. Only ever
+    // shorter: a clock that stands would hold the picture for good.
+    int64_t heldFor(double pts, int64_t remaining, double clock, bool justSought) const {
+        if (clock < 0.0)
+            return justSought && gapSec_ <= 0.0 && remaining > (int64_t)(kJumpSec * 1e9) ? 0 : remaining;
+        const double bySound = (pts - clock) * 1e9;
+        if ((double)remaining - bySound <= (double)kHeldSlackNs) return remaining;
+        return bySound > 0.0 ? (int64_t)bySound : 0;
+    }
     // A wait this long is a still scene: the film goes on in it, and it can be paused.
     bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }
     // The film's time at the moment the picture for PTS is the first one to be paced again (after a pause, a
@@ -189,6 +201,28 @@ private:
     bool shown_ = false;    // a picture came since the start or the last seek
     double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
 };
+
+// A video file can ask for its picture to be turned when it is shown: a phone held upright films on its side
+// and says so in the track ("rotation-degrees", clockwise). A size and a corner below are the stored
+// picture's; corners count clockwise from the top left.
+
+// The quarter turns clockwise for that number, 0 to 3. Other angles are not shown, as on Android.
+inline int quarterTurns(int degrees) {
+    return degrees % 90 == 0 ? ((degrees / 90) % 4 + 4) % 4 : 0;
+}
+
+struct ShownSize {
+    float w, h;
+};
+// What a stored picture of W x H takes up on the screen before it is scaled. DAR: its shape when its pixels
+// are not square, else 0.
+inline ShownSize shownSize(float w, float h, float dar, int turns) {
+    if (dar > 0.0f) w = h * dar;
+    return turns % 2 != 0 ? ShownSize{h, w} : ShownSize{w, h};
+}
+
+// The stored picture's corner that is shown at CORNER.
+inline int storedCorner(int corner, int turns) { return (corner + 4 - turns) % 4; }
 
 // A film (.avi) after its last picture: that one stays for its own time, a slide for as long as the others,
 // and sound that is longer than the picture plays to its end.

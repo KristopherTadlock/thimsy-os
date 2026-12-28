@@ -126,6 +126,7 @@ public:
     // read pointer and flushing BOTH sinks so video + audio resume together (in sync) at
     // the new position.
     void seek(double targetSec);
+    bool sought() const { return mVidFeedGen.load() != 0; }   // since start()
 
     // CEA-608 captions: enable extraction from the video PES user_data and decode the
     // given line-21 channel (0=CC1..3=CC4). Disabled by default (zero cost when off).
@@ -153,6 +154,7 @@ private:
     void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
     bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
     size_t feedSound(const int16_t* pcm, size_t n);
+    bool pictureNeedsMore();
     void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
     void flushVideoPes();                  // feed whatever video PES is pending
     void emitVideoPes();                   // mVideoPes is complete

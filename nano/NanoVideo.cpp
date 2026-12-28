@@ -133,6 +133,13 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
     return gotVideo;
 }
 
+// The quarter turns clockwise a track asks for. The key is AMEDIAFORMAT_KEY_ROTATION's value: the Linux back
+// end's headers do not have the name.
+static int turnsOf(AMediaFormat* fmt) {
+    int32_t degrees = 0;
+    return AMediaFormat_getInt32(fmt, "rotation-degrees", &degrees) ? nanovideo::quarterTurns(degrees) : 0;
+}
+
 // RENDER THREAD (EGL current): allocate the GL output pipeline only, sized by hint. The
 // blocking open work runs later on a worker via openAsyncRun*, reusing this GL state.
 bool NanoVideo::openBegin(int wHint, int hHint) {
@@ -146,6 +153,7 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
     mDurationSec = 0.0;
     mWidth = wHint > 0 ? wHint : 1;
     mHeight = hHint > 0 ? hHint : 1;
+    mTurns = 0;
 
     mYuvMode = nanoVideoUseYuvPath();
     if (mYuvMode) {
@@ -251,6 +259,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h);
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
+    mTurns = turnsOf(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
 
@@ -350,6 +359,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h2);
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
+    mTurns = turnsOf(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
 
@@ -400,6 +410,7 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
         if (AMediaFormat_getInt32(srcFmt, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) height = h;
     }
     mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
+    mTurns = srcFmt ? turnsOf(srcFmt) : 0;
     mDurationSec = 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
     if (mCancel.load()) { mFed = false; return false; }
@@ -850,6 +861,17 @@ void NanoVideo::decodeLoop() {
                     int64_t step = waitNs > 30000000LL ? 30000000LL : waitNs;
                     usleep((useconds_t)(step / 1000));
                     waitNs -= step;
+                    if (waitNs > nanovideo::PicturePace::kHeldSlackNs) {   // the sound may have moved meanwhile
+                        std::lock_guard<std::mutex> lk(mClockMx);
+                        double clock = mClockFn ? mClockFn() : -1.0;
+                        if (clock >= 0.0 && mFed) clock += mMpeg2AvOffsetSec;
+                        const int64_t t = monoNs();
+                        const int64_t left = pace.heldFor(pts, waitNs, clock, t <= seekGraceUntilNs);
+                        if (left != waitNs) {
+                            waitNs = left;
+                            mClockBaseNs = t; mClockBasePts = pts - (double)left / 1e9;
+                        }
+                    }
                     if (gapWait) mPosSec = pts - (double)waitNs / 1e9;   // the film goes on: subtitles, no spinner
                 }
                 // A seek (or the end) cut the wait short: this picture is from before it. Showing it would
@@ -1055,6 +1077,11 @@ bool NanoVideo::ensureYuvProgram() {
     return true;
 }
 
+float NanoVideo::shownAspect() const {
+    const nanovideo::ShownSize s = nanovideo::shownSize((float)mWidth, (float)mHeight, mDisplayAspect.load(), mTurns);
+    return s.w > 0.0f && s.h > 0.0f ? s.w / s.h : 0.0f;
+}
+
 void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, float rh,
                      float alpha, int fitMode, const float* rotMat) {
     if (!mOpen || mWidth <= 0 || mHeight <= 0 || alpha <= 0.001f) return;
@@ -1074,8 +1101,8 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
     float vw = (mYuvMode && mYuvW > 0) ? (float)mYuvW : (float)mWidth;
     float vh = (mYuvMode && mYuvH > 0) ? (float)mYuvH : (float)mHeight;
     float dar = mDisplayAspect.load();
-    float dispW = (dar > 0.0f) ? (vh * dar) : vw;
-    float dispH = vh;
+    const nanovideo::ShownSize disp = nanovideo::shownSize(vw, vh, dar, mTurns);
+    const float dispW = disp.w, dispH = disp.h;
     float s;
     switch (fitMode) {
         case 1:  s = fmaxf(rw / dispW, rh / dispH); break;
@@ -1102,12 +1129,15 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
     float v[4];
     if (mYuvMode) { v[0] = 0.0f; v[1] = 0.0f; v[2] = 1.0f; v[3] = 1.0f; }
     else          { v[0] = 1.0f; v[1] = 1.0f; v[2] = 0.0f; v[3] = 0.0f; }
+    // A file that asks to be turned: uST does it in the OES path, as the decoder's window tells the
+    // GLConsumer; the AImageReader's planes come as they are stored.
     const int order[6] = {0, 1, 2, 0, 2, 3};
     GLfloat verts[12], uvs[12];
     for (int k = 0; k < 6; k++) {
         int c = order[k];
         verts[k * 2] = ndcX(px[c]); verts[k * 2 + 1] = ndcY(py[c]);
-        uvs[k * 2] = u[c]; uvs[k * 2 + 1] = v[c];
+        const int from = mYuvMode ? nanovideo::storedCorner(c, mTurns) : c;
+        uvs[k * 2] = u[from]; uvs[k * 2 + 1] = v[from];
     }
     static const float kId[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 

@@ -248,6 +248,34 @@ TEST_F(YuvCopyTest, APictureOfANewSizeIsShownThoughTheImagesHandleIsTheSame) {
     EXPECT_EQ(gGl.draws, 3);
 }
 
+// Where in the image the drawn picture's corner is taken from: x and y from its top left, 0 or 1.
+struct Corner {
+    float s, t;
+};
+Corner cornerOf(android::GLConsumer* texture, float u, float v) {
+    float m[16];
+    texture->getTransformMatrix(m);
+    return {m[0] * u + m[4] * v + m[12], m[1] * u + m[5] * v + m[13]};
+}
+
+// NanoVideo draws the top left with (0, 1) and the top right with (1, 1). A phone's upright video is stored
+// on its side: its top left is the image's bottom left.
+TEST_F(YuvCopyTest, ATurnedVideoIsTakenFromItsOwnCorners) {
+    struct Case {
+        int degrees;
+        Corner topLeft, topRight;
+    };
+    const Case cases[] = {{0, {0, 0}, {1, 0}}, {90, {0, 1}, {0, 0}}, {180, {1, 1}, {0, 1}}, {270, {1, 0}, {1, 1}}};
+    for (const Case& c : cases) {
+        sink_->setRotation(c.degrees);
+        const Corner left = cornerOf(texture_.get(), 0, 1), right = cornerOf(texture_.get(), 1, 1);
+        EXPECT_EQ(left.s, c.topLeft.s) << c.degrees;
+        EXPECT_EQ(left.t, c.topLeft.t) << c.degrees;
+        EXPECT_EQ(right.s, c.topRight.s) << c.degrees;
+        EXPECT_EQ(right.t, c.topRight.t) << c.degrees;
+    }
+}
+
 // One moment without memory for the planes costs the pictures of that moment, not the rest of the video.
 TEST_F(YuvCopyTest, PicturesComeBackAfterAMomentWithoutMemory) {
     gGl.noMemory = true;

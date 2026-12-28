@@ -2409,10 +2409,9 @@ void NanoMenu::vidOpenTitleAudio(const std::string& file) {
     mVidHasAudio = false;
     if (!mVidAudTracks.empty()) {
         mVidHasAudio = mVidAudio.open(file, mVidAudTracks[0].idx);
-        // drain=false: this is mp4/mov with its OWN audio decoder, so HOLD the audio while muted
-        // (the decoder back-pressures) and begin at content time 0 with the picture's first frame,
-        // instead of discarding it and starting seconds ahead after a long video cold start.
-        if (mVidHasAudio) { mVidAudio.setVolume(mVidVolume); mVidAudio.setPrerollMute(true, /*drain=*/false); }
+        // Held while muted (its own decoder waits), so it begins at content time 0 with the picture's
+        // first frame.
+        if (mVidHasAudio) { mVidAudio.setVolume(mVidVolume); mVidAudio.setPrerollMute(true); }
         else mVidAudio.release();
     }
 }
@@ -2502,7 +2501,7 @@ bool NanoMenu::vidOpenTitleRun() {
             }
             if (!ats.empty() && mVidAudio.openFed(48000, 2)) { // AC-3 -> stereo 48k fed ring
                 mVidAudio.setVolume(mVidVolume);
-                mVidAudio.setPrerollMute(true);   // start-together: silent until the first frame
+                mVidAudio.setPrerollMute(true);   // start-together: held until the first frame
                 mVidTsAudio = true; mVidHasAudio = true;
             }
             // One worker feeds the picture (mVideoTest) + the selected audio from one read pointer,
@@ -2539,7 +2538,7 @@ bool NanoMenu::vidOpenTitleRun() {
             if (tracks > 0) mVidAudTracks.clear();   // then only what the demuxer plays can be chosen
             if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
-                mVidAudio.setPrerollMute(true, /*drain=*/false);   // start-together: held until the first frame
+                mVidAudio.setPrerollMute(true);   // start-together: held until the first frame
                 mVidHasAudio = true; audioOn = true;
                 for (int k = 0; k < tracks; k++) {
                     const int tag = mVidAviDemux.audioTrack(k).formatTag;
@@ -2624,7 +2623,7 @@ void NanoMenu::vidAudioSeek(double sec) {
         // POST-seek audio PES (audioOriginSec), so the clock must re-anchor or A/V stays offset after
         // every seek (the seek-broken-on-.ts bug). The audio plays silent until vidStartTogether
         // re-arms it to the new origin once the post-seek audio is flowing.
-        if (mVidTsAudio) { mVidAudio.setPrerollMute(true, /*drain=*/true); mVidAudioStarted = false; }
+        if (mVidTsAudio) { mVidAudio.setPrerollMute(true); mVidAudioStarted = false; }
     }
     else if (mVidAviMode) {
         mVidAviDemux.seekWorker(sec);
@@ -2987,7 +2986,7 @@ bool NanoMenu::vidOpenStreamRun() {
     mVidHasAudio = mVidAudio.open(s.url, -1);   // first audio track of the same stream
     if (mVidHasAudio) {
         mVidAudio.setVolume(mVidVolume);
-        mVidAudio.setPrerollMute(true);   // start-together: silent until the picture's first frame
+        mVidAudio.setPrerollMute(true);   // start-together: held until the picture's first frame
         VidAudTrk t; t.idx = -1; t.name = trDyn("Audio"); mVidAudTracks.push_back(t);
         // A live channel is TWO independent connections: the picture rides NanoVideo's own
         // NanoHls, the audio rides mVidAudio's own NanoHls. The two land on slightly different
@@ -3319,8 +3318,7 @@ bool NanoMenu::esdeBgVideoDraw(float x, float y, float w, float h, int fit, floa
 }
 
 float NanoMenu::esdeBgVideoAspect() const {
-    if (!mEsdeBgVideo || mEsdeBgVideo->width() <= 0 || mEsdeBgVideo->height() <= 0) return 0.0f;
-    return (float)mEsdeBgVideo->width() / (float)mEsdeBgVideo->height();
+    return mEsdeBgVideo ? mEsdeBgVideo->shownAspect() : 0.0f;
 }
 
 void NanoMenu::esdeVideoWant(const std::string& path, int prio, bool audio) {
@@ -3898,7 +3896,7 @@ void NanoMenu::videoTick() {
         // clock arms (clockArmed() gates the clock fn), then it slews to the audio.
         bool wantAudio = mVidPlaying && mVidRate == 1.0 && !mVidStopped;
         if (wantAudio) {
-            if (!mVidAudio.isPlaying()) mVidAudio.play();   // plays SILENT until armed (mPrerollMute)
+            if (!mVidAudio.isPlaying()) mVidAudio.play();   // plays SILENT until armed (setPrerollMute)
             // For the demuxer-audio path (.ts file + live HLS) wait until the demuxer has the fed
             // ring open + preroll-muted before arming: on a fast-decoding live stream the first
             // frame can land BEFORE the lazy audio open, and arming first would let the lazy open's
@@ -3916,6 +3914,10 @@ void NanoMenu::videoTick() {
                 // .avi: the audio's clock is the time in the film already, also after a Resume, where the
                 // first frame can still be the one from the start.
                 if (mVidAviMode) { org = 0.0; mVidAudio.setPrerollMute(false); }
+                // A recording or channel can start seconds before its first key picture. That sound is left
+                // out: a picture so far ahead of the sound is not made to wait for it (PicturePace), and
+                // would stay ahead. After a seek the picture does wait, and the first frame is an old one.
+                else if (mVidTsAudio && !mVidTsDemux.sought()) mVidAudio.armOrigin(org, mVideoTest->firstFramePts());
                 else mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
                 mVidAudioStarted = true;
                 VLOGI("vidStartTogether: armed audio origin=%.3f (tsAudio=%d) at t=%.3f",

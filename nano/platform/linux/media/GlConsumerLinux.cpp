@@ -30,7 +30,7 @@
 //   becomes the texture's image (YuvCopy.h). When the GPU refuses a dma-buf import, the policy
 //   hears of it (Failure::kImport) and every later frame arrives copied.
 // The texture's image rows run from the top in both paths, so the transform is Android's usual
-// vertical flip, which NanoVideo's texture coordinates expect.
+// vertical flip, which NanoVideo's texture coordinates expect, and the turn a file asks for with it.
 //
 // The stub headers (compat/stubs/include/gui) declare these classes; compat/stubs/src/ndk_media.cpp
 // defines them inertly when NANO_MEDIA_FFMPEG is not defined, and this file when it is. A
@@ -98,6 +98,9 @@ class GlQueue : public VideoSink {
 
     void useMemoryFrames() override { memory_.store(true); }
 
+    void setRotation(int degrees) override { rotation_.store(degrees); }
+    int rotation() const { return rotation_.load(); }
+
     void discardPending() override {
         std::lock_guard<std::mutex> l(mu_);
         av_frame_free(&pending_);
@@ -112,6 +115,7 @@ class GlQueue : public VideoSink {
 
  private:
     std::atomic<bool> memory_{false};
+    std::atomic<int> rotation_{0};
     std::mutex convertMu_;
     SwsCache sws_;
     std::mutex mu_;
@@ -252,9 +256,18 @@ status_t GLConsumer::updateTexImage() {
 }
 
 void GLConsumer::getTransformMatrix(float mtx[16]) {
-    // Column-major t' = 1 - t: the image's first row is at t = 0, NanoVideo samples bottom-up.
-    static const float kFlip[16] = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
-    for (int i = 0; i < 16; i++) mtx[i] = kFlip[i];
+    // Column-major t' = 1 - t: the image's first row is at t = 0, NanoVideo samples bottom-up. The others
+    // are the same for a picture shown turned clockwise: its top left is then the image's bottom left (90),
+    // bottom right (180) or top right (270).
+    static const float kFlip[4][16] = {
+        {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1},
+        {0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1},
+        {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1},
+        {0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+    };
+    const nl::ConsumerState* s = nl::stateOf(this);
+    const int turns = s && s->queue ? s->queue->rotation() / 90 % 4 : 0;
+    for (int i = 0; i < 16; i++) mtx[i] = kFlip[turns][i];
 }
 
 }  // namespace android
