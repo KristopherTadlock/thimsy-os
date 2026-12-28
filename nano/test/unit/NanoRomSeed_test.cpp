@@ -1180,6 +1180,9 @@ TEST(RomSeedSeeders, ThePlayerThenEveryOtherEmulatorThatCanPlayIt) {
     // Its table names n64 only: a 64DD folder is its only when it is that system's player.
     EXPECT_EQ((std::vector<std::string>{kM64Pkg}), seedersFor({"n64dd"}, kM64Pkg, false));
     EXPECT_TRUE(seedersFor({"n64dd"}, "com.joeysretro.joey64", false) == std::vector<std::string>{"com.joeysretro.joey64"});
+    // A second N64 system: its own id and folder, and the first's name (seedersOf in NanoMenuRomSeed.cpp).
+    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, "com.joeysretro.joey64", kM64Pkg}),
+              seedersFor({"n64_2", "n64_2", "n64"}, kRetroarchPkg, true));
     // PSP played by a core: RetroArch first, PPSSPP too.
     EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kPpssppPkg}), seedersFor({"psp"}, kRetroarchPkg, true));
     // GameCube by Nano's id or ES-DE's name, any case; the player is not listed twice.
