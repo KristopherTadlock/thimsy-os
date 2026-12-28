@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "NanoAudioCore.h"
@@ -121,6 +123,137 @@ TEST(AudioSample, WiderSamplesKeepTheirTopBits) {
     EXPECT_EQ(pcmFromBytes(s16, 16, false), 0x1234);
     EXPECT_EQ(pcmFromBytes(s24, 24, false), 0x1234);
     EXPECT_EQ(pcmFromBytes(s32, 32, false), -32768);
+}
+
+// ---- sound in another format than the output's ----
+
+namespace {
+
+using Pcm = std::vector<int16_t>;
+
+Pcm asChannels(Pcm pcm, int in, int out) {
+    toChannels(pcm, 0, in, out);
+    return pcm;
+}
+
+}  // namespace
+
+TEST(ToChannels, StereoForAStereoOutputIsLeftAsItIs) {
+    Pcm pcm = {1, -2, 32767, -32768};
+    const Pcm same = pcm;
+    const int16_t* at = pcm.data();
+    toChannels(pcm, 0, 2, 2);
+    EXPECT_TRUE(pcm == same);
+    EXPECT_TRUE(pcm.data() == at);   // nor copied
+}
+
+TEST(ToChannels, MonoGoesToBothSides) {
+    EXPECT_TRUE(asChannels({5, -6, 32767}, 1, 2) == (Pcm{5, 5, -6, -6, 32767, 32767}));
+}
+
+TEST(ToChannels, SurroundKeepsTheSpeechInItsCentre) {
+    // Left, right, centre, bass, the two surrounds: one frame with each of them alone.
+    const Pcm out = asChannels({10000, 0, 0, 0, 0, 0,
+                                0, 10000, 0, 0, 0, 0,
+                                0, 0, 10000, 0, 0, 0,
+                                0, 0, 0, 10000, 0, 0,
+                                0, 0, 0, 0, 10000, 0,
+                                0, 0, 0, 0, 0, 10000}, 6, 2);
+    const int want[] = {4142, 0, 0, 4142, 2929, 2929, 0, 0, 2929, 0, 0, 2929};   // 1 and 0.707, over 2.414
+    ASSERT_EQ(out.size(), (size_t)12);
+    for (size_t i = 0; i < out.size(); i++) EXPECT_NEAR(out[i], want[i], 1);
+}
+
+TEST(ToChannels, FullScaleEverywhereDoesNotClip) {
+    for (int in = 3; in <= 8; in++) {
+        const Pcm loud = asChannels(Pcm((size_t)in, 32767), in, 2), low = asChannels(Pcm((size_t)in, -32768), in, 2);
+        ASSERT_EQ(loud.size(), (size_t)2);
+        ASSERT_EQ(low.size(), (size_t)2);
+        for (int side = 0; side < 2; side++) {
+            EXPECT_GT(loud[(size_t)side], 32700);
+            EXPECT_LT(low[(size_t)side], -32700);
+        }
+    }
+}
+
+TEST(ToChannels, ASingleSurroundIsHeardOnBothSides) {
+    const Pcm out = asChannels({0, 0, 0, 10000}, 4, 2);   // 0.5 over 2.207
+    ASSERT_EQ(out.size(), (size_t)2);
+    EXPECT_NEAR(out[0], 2265, 1);
+    EXPECT_EQ(out[0], out[1]);
+}
+
+TEST(ToChannels, AnOutputOpenedForSurroundTakesStereoAndMono) {
+    EXPECT_TRUE(asChannels({1, 2, 3, 4}, 2, 6) == (Pcm{1, 2, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0}));
+    EXPECT_TRUE(asChannels({7, 8}, 1, 6) == (Pcm{7, 7, 0, 0, 0, 0, 8, 8, 0, 0, 0, 0}));
+}
+
+TEST(ToChannels, WhatWasConvertedBeforeStays) {
+    Pcm pcm = {1, 2, 9};   // a stereo frame, then the stream turned mono
+    toChannels(pcm, 2, 1, 2);
+    EXPECT_TRUE(pcm == (Pcm{1, 2, 9, 9}));
+}
+
+TEST(ToChannels, AnUnknownFormatIsLeftAlone) {
+    EXPECT_TRUE(asChannels({1, 2, 3}, 0, 2) == (Pcm{1, 2, 3}));
+    EXPECT_TRUE(asChannels({1, 2, 3}, 1, 0) == (Pcm{1, 2, 3}));
+    EXPECT_TRUE(asChannels({}, 1, 2).empty());
+}
+
+TEST(RateChange, NewSamplesLieBetweenTheOldOnes) {
+    RateChange change;
+    Pcm out;
+    change.convert({0, 100, 10, 200, 20, 300}, 2, 24000, 48000, out);
+    EXPECT_TRUE(out == (Pcm{0, 100, 5, 150, 10, 200, 15, 250}));
+    change.convert({30, 400}, 2, 24000, 48000, out);   // goes on from the last frame
+    EXPECT_TRUE(out == (Pcm{20, 300, 25, 350}));
+}
+
+TEST(RateChange, PiecesGiveWhatTheWholeGives) {
+    Pcm whole;
+    for (int i = 0; i < 5000; i++) whole.push_back((int16_t)((i * 7919) % 60000 - 30000));
+    const std::pair<int, int> cases[] = {{44100, 48000}, {32000, 48000}, {48000, 44100}};
+    for (const auto& rates : cases) {
+        RateChange once, often;
+        Pcm all, part, joined;
+        once.convert(whole, 1, rates.first, rates.second, all);
+        for (size_t at = 0, n = 1; at < whole.size(); at += n, n = n % 700 + 1) {
+            const size_t end = std::min(whole.size(), at + n);
+            often.convert(Pcm(whole.begin() + (std::ptrdiff_t)at, whole.begin() + (std::ptrdiff_t)end), 1,
+                          rates.first, rates.second, part);
+            joined.insert(joined.end(), part.begin(), part.end());
+        }
+        EXPECT_TRUE(joined == all);
+    }
+}
+
+TEST(RateChange, AMinuteOf44100HzLastsAMinute) {
+    RateChange change;
+    const Pcm piece(1024 * 2, 1000);   // an AAC frame
+    Pcm out;
+    int64_t in = 0, frames = 0;
+    while (in < (int64_t)44100 * 60) {
+        change.convert(piece, 2, 44100, 48000, out);
+        in += 1024;
+        frames += (int64_t)(out.size() / 2);
+        ASSERT_TRUE(out.front() == 1000 && out.back() == 1000);
+    }
+    EXPECT_NEAR((double)frames / 48000, (double)in / 44100, 0.0001);
+}
+
+TEST(RateChange, AnotherRateStartsAnew) {
+    RateChange change;
+    Pcm out;
+    change.convert({-9000, -9000}, 1, 44100, 48000, out);
+    change.convert({100, 100, 100}, 1, 24000, 48000, out);   // nothing of the sound before is in it
+    EXPECT_TRUE(out == (Pcm{100, 100, 100, 100}));
+}
+
+TEST(RateChange, ARateThatIsNoneGivesNothing) {
+    RateChange change;
+    Pcm out = {1};
+    change.convert({1, 2}, 2, 0, 48000, out);
+    EXPECT_TRUE(out.empty());
 }
 
 // ---- the ring ----

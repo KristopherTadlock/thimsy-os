@@ -109,6 +109,8 @@ static std::string vidLangName(const std::string& code, size_t idx) {
     if (!code.empty() && code != "und") return code;
     char b[64]; snprintf(b, sizeof(b), "%s %zu", trDyn("Audio"), idx + 1); return b;
 }
+// What a .ts track is called after its language, by the stream type the demuxer gives it.
+static const char* vidTsSoundName(int streamType) { return streamType == 0x0f ? "AAC" : "AC-3"; }
 static void vScanDirRecursive(const std::string& dir, std::vector<std::string>& out, int depth) {
     if (depth > 8) return;
     DIR* d = opendir(dir.c_str());
@@ -2495,9 +2497,9 @@ bool NanoMenu::vidOpenTitleRun() {
     // The in-process demuxer exists only for what the system extractor cannot do: AC-3 audio
     // (no device decoder, decoded via liba52), multi-audio, CEA-608 captions and scrambled
     // MPEG-2 - i.e. the MPEG-2 + AC-3 broadcast profile. It feeds ONLY MPEG-2 video and
-    // enumerates ONLY AC-3 audio, so a clean H.264/HEVC .ts (or an MPEG-2 .ts without AC-3)
-    // would play black with no sound through it. Those decode natively on the system
-    // extractor (including HW AAC), so hand them to the normal open() path instead.
+    // enumerates ONLY AC-3 and ADTS AAC audio (Japanese TV has MPEG-2 + AAC), so a clean H.264/HEVC
+    // .ts (or an MPEG-2 .ts with other sound) would play black or silent through it. Those decode
+    // natively on the system extractor (including HW AAC), so hand them to the normal open() path instead.
     if (isTs && (strcmp(mVidTsDemux.videoMime(), "video/mpeg2") != 0 || mVidTsDemux.audioTracks().empty())) {
         mVidTsDemux.close();
         isTs = false;
@@ -2550,10 +2552,10 @@ bool NanoMenu::vidOpenTitleRun() {
             const auto& ats = mVidTsDemux.audioTracks();
             for (size_t k = 0; k < ats.size(); k++) {
                 VidAudTrk t; t.idx = (int)k;                  // idx = ordinal into the demux audio list
-                t.name = vidLangName(ats[k].lang, k) + "  AC-3";
+                t.name = vidLangName(ats[k].lang, k) + "  " + vidTsSoundName(ats[k].streamType);
                 mVidAudTracks.push_back(t);
             }
-            if (!ats.empty() && mVidAudio.openFed(48000, 2)) { // AC-3 -> stereo 48k fed ring
+            if (!ats.empty() && mVidAudio.openFed(NanoTsDemux::kRecordingRate, 2)) {   // stereo, whatever the tracks have
                 mVidAudio.setVolume(mVidVolume);
                 mVidAudio.setPrerollMute(true);   // start-together: held until the first frame
                 mVidTsAudio = true; mVidHasAudio = true;
@@ -3024,8 +3026,7 @@ bool NanoMenu::vidOpenStreamRun() {
                 const auto& ats = mVidTsDemux.audioTracks();
                 for (size_t k = 0; k < ats.size(); k++) {
                     VidAudTrk t; t.idx = (int)k;
-                    const char* ac = (ats[k].streamType == 0x0f) ? "AAC" : "AC-3";
-                    t.name = vidLangName(ats[k].lang, k) + std::string("  ") + ac;
+                    t.name = vidLangName(ats[k].lang, k) + "  " + vidTsSoundName(ats[k].streamType);
                     mVidAudTracks.push_back(t);
                 }
                 // The audio fed ring is opened LAZILY by the demuxer once the codec reports its

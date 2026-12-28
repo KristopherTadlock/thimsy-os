@@ -19,11 +19,12 @@
 #   nice -n 19 make -f nano/test/unit/media_apps/media_apps.mk -j1 check
 #
 #   mediafetch_test        NanoMediaFetch.h's rules (no network, no outside library)
+#   aacdec_test            NanoAacDec over a codec that fails after its start (its own stand-in for the NDK's)
 #   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 #                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 #   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
-#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 6.1 or later
-#                          (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
+#                          NanoHls feeding it, and NanoAacDec over it; built only when pkg-config finds
+#                          FFmpeg 6.1 or later (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
 #                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
 #
 # With THIMSY_NEED_FFMPEG=1 (as on GitHub) check fails when media_apps_ffmpeg_test is left out.
@@ -51,8 +52,9 @@ MA_CPPFLAGS := $(COMPAT_TEST_CPPFLAGS) -iquote $(MA_DIR) -I$(MA_PLAT) -iquote $(
 MA_NANO_WARN := -Wall -Werror -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation \
 	-Wno-dangling-else -Wno-misleading-indentation
 
-MA_TESTS := mediafetch_test hlsfetch_test
+MA_TESTS := mediafetch_test aacdec_test hlsfetch_test
 # MA_NANO_SRCS_<test>: files of nano/; MA_PLAT_SRCS_<test>: files of nano/platform/linux/.
+MA_NANO_SRCS_aacdec_test := NanoAacDec.cpp
 MA_NANO_SRCS_hlsfetch_test := NanoHls.cpp
 MA_PLAT_SRCS_hlsfetch_test := Http.cpp
 MA_LIBS_hlsfetch_test := -lcurl
@@ -61,7 +63,7 @@ MA_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
 MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
 ifeq ($(MA_HAVE_FFMPEG),yes)
 MA_TESTS += media_apps_ffmpeg_test
-MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
+MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp NanoAacDec.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
 MA_PLAT_SRCS_media_apps_ffmpeg_test := Http.cpp media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp \
 	media/Ac3Frame.cpp media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp \
 	media/PrimeFrame.cpp

@@ -1,6 +1,10 @@
 // NanoAacDec - ADTS-AAC -> int16 PCM via AMediaCodec. See NanoAacDec.h.
 #include "NanoAacDec.h"
 
+#include "NanoAudioCore.h"
+#include "NanoMediaFetch.h"
+
+#include <algorithm>
 #include <cstring>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -56,22 +60,25 @@ bool NanoAacDec::ensureCodec(const uint8_t* h) {
     if (st != AMEDIA_OK) { ALOGW("NanoAacDec: configure failed (%d)", (int)st); AMediaCodec_delete(c); return false; }
     if (AMediaCodec_start(c) != AMEDIA_OK) { ALOGW("NanoAacDec: start failed"); AMediaCodec_delete(c); return false; }
     mCodec = c;
+    memcpy(mMadeFrom, h, sizeof mMadeFrom);
     // Provisional; the real output format (incl. HE-AAC SBR 2x rate) arrives via OUTPUT_FORMAT_CHANGED.
     ALOGI("NanoAacDec: codec started (ADTS %dHz x%d, obj %d)", rate, chan ? chan : 2, profile + 1);
     return true;
 }
 
-void NanoAacDec::drain(std::vector<int16_t>& out) {
+bool NanoAacDec::drain(std::vector<int16_t>& out, int& channels, int64_t waitUs) {
     AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
+    if (!c) return false;
     for (;;) {
         AMediaCodecBufferInfo info;
-        ssize_t ob = AMediaCodec_dequeueOutputBuffer(c, &info, 0);   // non-blocking
+        ssize_t ob = AMediaCodec_dequeueOutputBuffer(c, &info, waitUs);
         if (ob >= 0) {
             if (info.size > 0) {
                 size_t osz = 0;
                 uint8_t* o = AMediaCodec_getOutputBuffer(c, (size_t)ob, &osz);
                 if (o) {
                     const uint8_t* p = o + info.offset;
+                    const size_t before = out.size();
                     if (mPcmEnc == 4) {                 // PCM_FLOAT -> int16
                         size_t nf = (size_t)info.size / sizeof(float);
                         const float* fp = reinterpret_cast<const float*>(p);
@@ -87,9 +94,13 @@ void NanoAacDec::drain(std::vector<int16_t>& out) {
                         const int16_t* sp = reinterpret_cast<const int16_t*>(p);
                         out.insert(out.end(), sp, sp + ns);
                     }
+                    // Here, as the format can change between two buffers of one call.
+                    if (channels <= 0 && mChannels > 0) channels = std::max(mChannels, 2);
+                    nanoaudio::toChannels(out, before, mChannels, channels);
                 }
             }
             AMediaCodec_releaseOutputBuffer(c, (size_t)ob, false);
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) return true;
         } else if (ob == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
             AMediaFormat* of = AMediaCodec_getOutputFormat(c);
             if (of) {
@@ -106,9 +117,20 @@ void NanoAacDec::drain(std::vector<int16_t>& out) {
             break;   // TRY_AGAIN_LATER / buffers-changed: nothing ready right now
         }
     }
+    return false;
 }
 
-int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate, int& outChannels) {
+void NanoAacDec::finish(std::vector<int16_t>& out, int& channels) {
+    AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
+    const ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 20000);
+    if (ib < 0) { drain(out, channels); return; }
+    AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+    for (int waits = 0; waits < 20; waits++) {             // at most 100 ms without any sound
+        if (drain(out, channels, 5000)) return;
+    }
+}
+
+int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate, int& channels) {
     int pos = 0;
     while (pos + 7 <= len) {
         const uint8_t* h = data + pos;
@@ -119,11 +141,31 @@ int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, 
         int hdrLen = crc ? 9 : 7;
         if (frameLen < hdrLen) { pos++; continue; }       // bad header: resync one byte
         if (pos + frameLen > len) break;                  // incomplete frame: keep for the next call
+        if (mCodec) {
+            // The codec gets the frames without their headers, so it cannot see that a programme in
+            // another format began: it would go on at the old rate, or find the channels broken.
+            const mediafetch::AdtsTurn turn = mediafetch::adtsTurn(mMadeFrom, h, (size_t)(len - pos));
+            if (turn == mediafetch::AdtsTurn::kWait) break;
+            if (turn == mediafetch::AdtsTurn::kOther) {
+                ALOGI("NanoAacDec: the sound has another format now");
+                finish(out, channels);
+                outRate = mRate;
+                if (channels <= 0 && mChannels > 0) channels = std::max(mChannels, 2);
+                free();
+                return pos;   // `out` has one rate: the new format's sound is the next call's
+            }
+        }
         if (!mCodec && !ensureCodec(h)) { pos += frameLen; continue; }   // could not create: skip frame
 
         AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
         ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 4000);   // short wait for an input slot
-        if (ib < 0) { drain(out); break; }                 // no slot now: leave this frame for next call
+        if (ib == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {      // no slot now: leave this frame for next call
+            drain(out, channels);
+            break;
+        }
+        // The codec failed (Android's refuses a format only after its start) and takes nothing more. On to
+        // the next frame, or one of another format, which gets a new codec, would not be seen behind this one.
+        if (ib < 0) { pos += frameLen; continue; }
         size_t cap = 0;
         uint8_t* in = AMediaCodec_getInputBuffer(c, (size_t)ib, &cap);
         const uint8_t* au = h + hdrLen;
@@ -134,11 +176,11 @@ int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, 
         AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cn, (uint64_t)pts, 0);
         mFedFrames += 1024;                                // one AAC frame = 1024 samples
         pos += frameLen;
-        drain(out);
+        drain(out, channels);
     }
-    drain(out);
+    drain(out, channels);
     outRate = mRate;
-    outChannels = mChannels;
+    if (channels <= 0 && mChannels > 0) channels = std::max(mChannels, 2);
     return pos;
 }
 
