@@ -69,6 +69,10 @@ public:
     // source returning EOS with no bytes (so the extractor open fails cleanly).
     bool start();
 
+    // A station (directHint) whose address was asked already and gave an HLS list, whatever it ends in
+    // (mediafetch::Station::hls). Before start().
+    void takeAsList() { mIsList = true; }
+
     // The custom data source to hand to AMediaExtractor_setDataSourceCustom. Valid until
     // this NanoHls is destroyed; the owning extractor MUST be deleted before this object.
     AMediaDataSource* dataSource() const { return mSource; }
@@ -89,6 +93,9 @@ public:
 
     // The folder of the temp files (default /data/system). For the host tests; set it before start().
     static void setTempDir(const std::string& dir);
+    // How long a stream is asked for again while the network is away, and the first pause between two
+    // tries (2 minutes, 1 s). For the host tests; set them before start().
+    static void setRetryTimes(std::chrono::milliseconds limit, std::chrono::milliseconds pause);
 
     // Internal (public for the C data-source trampolines). Do not call from app code.
     ssize_t readAt(off64_t offset, void* buffer, size_t size);
@@ -100,12 +107,16 @@ private:
     // connection, as long as it lasts). IPTV's direct channels and films. head: its first bytes.
     void streamDirect(const std::string& url, const std::string& head);
     // Stream a continuous progressive source (Internet Radio): one long connection,
-    // reconnecting on an unexpected drop (a clean EOF, our long cap or an address that refuses
-    // from the start ends it). Disk stays bounded by maybePunch(); the logical offset keeps growing.
+    // reconnecting on an unexpected drop, for two minutes while the network is away (a clean EOF, our
+    // long cap or an address that refuses from the start ends it). Disk stays bounded by
+    // maybePunch(); the logical offset keeps growing.
     void streamContinuous(const std::string& url);
-    // Fetch one segment (or a part of its file), appending its bytes to the temp file. Returns false
-    // when none came.
-    bool fetchSegment(const std::string& url, const mediafetch::ByteRange& range);
+    // Fetch one segment (or a part of its file), appending its bytes to the temp file. kCame: all of it, or
+    // what came before the connection broke off (the reader may have that already, so it is never asked for
+    // again). kNothing: refused, empty, or an address that cannot be asked. kLost: no byte came because the
+    // network failed or the time was up, so another try may bring it.
+    enum class Fetched { kCame, kNothing, kLost };
+    Fetched fetchSegment(const std::string& url, const mediafetch::ByteRange& range);
     // Stream `req` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
     // the fetch amounts to (0 = clean end, 22 = refused, 28 = its time limit reached, other =
     // transfer error/drop; mediafetch::exitCodeOf), or -1 for a URL the seam refuses. paced: hold
@@ -117,7 +128,10 @@ private:
     // channel), so that the file never holds more than a stretch of the stream. goneAt: when the server
     // will have dropped what is fetched next (missed()).
     void waitForReader(std::chrono::steady_clock::time_point goneAt = std::chrono::steady_clock::time_point::max());
+    // Fetch-thread only: the pause after `failed` failed tries in a row, ended by mStop.
+    void pauseBeforeTry(int failed);
     int64_t freeBytes() const;   // on the temp file's drive
+    bool full() const { return mNoRoom || mProduced.load() > mCapBytes; }   // the stream ends (fetch-thread only)
     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
     void maybePunch();
@@ -129,6 +143,7 @@ private:
     AMediaDataSource* mSource = nullptr;
     bool mDirectHint = false;           // audio radio: continuous stream + bounded disk
     bool mSound = false;                // the consumer plays only the sound
+    bool mIsList = false;               // takeAsList()
     bool mNoRoom = false;               // the drive is full: the stream ends (fetch-thread only)
     int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
 

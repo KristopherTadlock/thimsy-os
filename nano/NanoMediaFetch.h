@@ -122,6 +122,16 @@ inline int exitCodeOf(const nanoseam::http::Response& r) {
     }
 }
 
+// Whether such an exit code says that the network failed (no route, no name, a drop, a broken handshake, the
+// time was up), so that asking again may help. A refusal, an address that cannot be asked, a full drive, a
+// stopped fetch and a redirect to something else than http (1) or in a circle (47) stay as they are.
+inline bool connectionLost(int exitCode) {
+    using nanoseam::http::Status;
+    if (exitCode <= 0 || exitCode == 1 || exitCode == 47) return false;
+    const Status s = nanoseam::http::statusForCurlCode(exitCode);
+    return s == Status::Network || s == Status::Timeout || s == Status::Tls;
+}
+
 // ---- URLs ----------------------------------------------------------------------------------------
 
 inline std::string urlSchemeHost(const std::string& url) {
@@ -223,6 +233,17 @@ inline bool cannotBePlaylist(const std::string& head) {
 // An HLS playlist, not a plain M3U that names a station's addresses.
 inline bool isHls(const std::string& text) {
     return looksLikePlaylist(text) && text.find("\n#EXT-X-") != std::string::npos;
+}
+
+// Whether an answer's first bytes are wholly text (a list, a page). Sound has control bytes among them; a
+// Shoutcast head ("ICY 200 OK") is text, but sound follows it.
+inline bool isText(const std::string& head) {
+    if (head.empty() || startsWith(head, "ICY ")) return false;
+    for (const char c : head) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u == 0x7F || (u < 0x20 && u != '\t' && u != '\r' && u != '\n')) return false;
+    }
+    return true;
 }
 
 // The addresses of a .pls, .m3u or .asx station pointer, in order: a station with several servers names
@@ -708,31 +729,70 @@ inline Text fetchText(const std::string& url, const nanoseam::http::CancelFn& ca
 struct Station {
     std::string url;
     IcySniff sniff = IcySniff::kUnknown;
+    bool hls = false;   // an HLS list, whatever its address ends in
 };
 
-// Asks the station at `url`, or, for a pointer (.pls, .m3u, .asx), the addresses in it, the first
-// kMaxServers of them, until one sends something: a station with several servers names each, and the first
-// may be down. `url` itself when none did, or when it is an HLS list. `cancel` stops it.
+// A pointer names a station's servers: the first kMaxServers of them are asked. It may lead to another
+// pointer (a directory's answer to a .pls), kMaxPointers in all, and no more than kMaxAsked addresses are
+// asked for one station: a pointer that names itself comes to an end.
 constexpr size_t kMaxServers = 4;
-inline Station askStation(const std::string& url, const nanoseam::http::CancelFn& cancel) {
-    std::vector<std::string> at;
+constexpr int kMaxPointers = 2;
+constexpr size_t kMaxAsked = 8;
+
+// One address of a station, and those it points to while `pointers` more may be followed. True, with *s
+// filled, when one sent something that is no pointer.
+inline bool askAddress(const std::string& url, int pointers, const nanoseam::http::CancelFn& cancel, size_t* asked,
+                       Station* s) {
+    if ((cancel && cancel()) || *asked >= kMaxAsked) return false;
+    ++*asked;
+    std::vector<std::string> to;
     const std::string ext = urlPathExt(url);
     if (ext == "pls" || ext == "asx" || ext == "m3u") {
         const Text pointer = fetchText(url, cancel, false);
-        if (!isHls(pointer.body)) at = stationPointers(pointer.body, pointer.url);
+        if (isHls(pointer.body)) {
+            s->url = url;
+            s->hls = true;
+            return true;
+        }
+        to = stationPointers(pointer.body, pointer.url);
     }
-    if (at.empty()) at.push_back(url);
-    Station s;
-    s.url = url;
-    for (size_t i = 0; i < at.size() && i < kMaxServers && !(cancel && cancel()); i++) {
+    if (to.empty()) {
         // The first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore Range).
         std::string head;
-        nanoseam::http::get(probeRequest(at[i]), &head, kProbeBytes, cancel);
-        if (head.empty()) continue;
-        s.url = at[i];
-        s.sniff = sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size());
-        break;
+        const nanoseam::http::Response r = nanoseam::http::get(probeRequest(url), &head, kProbeBytes, cancel);
+        if (head.empty()) return false;
+        if (isText(head)) {
+            // Many addresses do not say that they are a pointer or an HLS list: the text does. The line it
+            // was cut in is left out. An .m3u8 is no pointer: its entries are pieces of sound.
+            std::string text = head;
+            if (!r.ok() || text.size() >= static_cast<size_t>(kProbeBytes)) text.resize(text.rfind('\n') + 1);
+            if (isHls(text)) {
+                s->url = url;
+                s->hls = true;
+                return true;
+            }
+            if (ext != "m3u8") to = stationPointers(text, url);
+        }
+        if (to.empty()) {
+            s->url = url;
+            s->sniff = sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size());
+            return true;
+        }
     }
+    for (size_t i = 0; pointers > 0 && i < to.size() && i < kMaxServers; i++) {
+        if (askAddress(to[i], pointers - 1, cancel, asked, s)) return true;
+    }
+    return false;
+}
+
+// Asks the station at `url`, or, for a pointer (.pls, .m3u, .asx, or a text that is one), the addresses in
+// it until one sends something: a station with several servers names each, and the first may be down. `url`
+// itself when none did, or when it is an HLS list. `cancel` stops it.
+inline Station askStation(const std::string& url, const nanoseam::http::CancelFn& cancel) {
+    Station s;
+    s.url = url;
+    size_t asked = 0;
+    askAddress(url, kMaxPointers, cancel, &asked, &s);
     return s;
 }
 
