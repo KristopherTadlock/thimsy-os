@@ -209,6 +209,8 @@ class HostTests(util.TestCase):
                      "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
                      "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
                      "TriggerGate.ATriggerThatIsTheOtherOneAfterAMode",
+                     "TriggerGate.AModeStartingInAChordRunsNoTriggerHotkey",
+                     "TriggerGate.TheLastOfFourInAnyOrderAndWithAnyCombo",
                      "TriggerGate.TheCombosButtonsOnlyWhileItIsAChord",
                      "TriggerGate.TheChordGatesMatchPhoneWindowManager"):
             self.assertIn(f"[       OK ] {name}", out)
