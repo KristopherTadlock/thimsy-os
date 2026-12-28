@@ -265,6 +265,8 @@ MAY_SKIP = {
     "EmuMove.AFailingCardDoesNotStopWhatGoesToAnotherDrive": "needs /dev/shm apart from the temporary folder",
     "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles": "needs a folder it cannot write in (not as root)",
 }
+if hasattr(os, "geteuid") and os.geteuid() == 0:   # as in the build's container; GitHub's user runs it
+    MAY_SKIP["FileJob.ExplorerDeleteLeavesAFolderItMayNotRemoveWhole"] = "needs a folder it cannot write in (not as root)"
 # The helpers built in this run, by what goes into each: several programs link the same ones.
 _OBJECTS = {}
 _OBJECT_DIR = []

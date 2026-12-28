@@ -40,6 +40,12 @@ if [ -z "$list" ] && ! bash scripts/ci_host_libraries.sh --check; then
   echo "tests/run.sh image-$image: FAILED: no test ran. $how" >&2
   exit 1
 fi
+# The build's container runs them as root. A test then gives its files to a user without rights and goes on as that
+# user, who cannot reach root's own home, where the suites build.
+if [ -z "$list" ] && [ "$(id -u)" = 0 ]; then
+  export HOME=/var/tmp/thimsy-tests-home
+  mkdir -p "$HOME"
+fi
 # Every time: work/ outlives a build, and may hold another commit's. Only what is missing is downloaded.
 run python3 tools/nano-tree/nano_tree.py fetch && run python3 tools/nano-tree/nano_tree.py compose work/nano-composed || true
 fonts="$(cksum <linux/package/thimsy-fonts/thimsy-fonts.hash) $(cksum <scripts/ci_fonts.sh)"
