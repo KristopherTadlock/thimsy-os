@@ -29,6 +29,8 @@ THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
 // go and the rest of a key sequence waits, as on Android when the screen goes off.
 THIMSY_PADD_KEY(kPowerStateKey, "sys.thimsy.power.state")
 THIMSY_PADD_WATCH(kPowerStateKey)
+// "1" while thimsy-stage closes the game (its core/StageCore.h). Read when a quit's "then" is due.
+THIMSY_PADD_KEY(kGameClosingKey, "sys.thimsy.game.closing")
 // "1" once a wake has lit the screen and let the game run, "0" again just before "sleeping" (the
 // session's). "awake" comes only after the radios, Wi-Fi and the shares are started again, and the user
 // plays before that. A wake that stays dark (PlugWake) leaves it "0".

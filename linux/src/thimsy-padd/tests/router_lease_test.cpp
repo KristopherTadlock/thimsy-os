@@ -1156,6 +1156,31 @@ TEST(RouterLease, AQuitsFallbackNeverClosesTheNextGameOfASwitch) {
     }
 }
 
+// The other window of the same fault: the next game is picked while the hung one is still being closed for it
+// (`close keep`, up to 6 s with its pid there). A `close` then would end the launch before that game starts.
+TEST(RouterLease, AQuitsFallbackLeavesASwitchsCloseAlone) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.set(pp::kGamePidKey, "200", 10);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.host.store[pp::kGameClosingKey] = "1";   // the stage's, from its close to the game's end
+    a.router->tick(13100 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.host.store[pp::kGameClosingKey] = "";
+    a.router->tick(14000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));   // dropped, not put off
+}
+
 TEST(RouterLease, AQuitsFallbackStillClosesTheGameItWasAskedFor) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.router->tapConnected(7, 0);

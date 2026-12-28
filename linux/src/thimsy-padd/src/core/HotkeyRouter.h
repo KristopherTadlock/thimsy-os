@@ -180,6 +180,10 @@ class HotkeyRouter {
     // setGame's change. Nothing asked for the game that is gone reaches the next one, a quit's "then" least
     // of all: it closed the game that was picked while the old one still ended (CU-ARCD-17).
     void gameChanged(std::vector<HotkeyOut>* out) { dropAll(out); }
+    // A "then" is due. dropThen forgets those: the stage closes the game already, and its ladder ends in a
+    // kill (Router::tick).
+    bool thenDue(int64_t nowNs) const;
+    void dropThen(int64_t nowNs);
     const std::string& launch() const { return launch_; }
     const std::string& definition() const { return definition_; }
     // The game's profile (the built-in fallback when nothing runs).

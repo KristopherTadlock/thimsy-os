@@ -694,6 +694,15 @@ void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
     }
 }
 
+bool HotkeyRouter::thenDue(int64_t nowNs) const {
+    return std::any_of(thens_.begin(), thens_.end(), [nowNs](const Then& t) { return t.at <= nowNs; });
+}
+
+void HotkeyRouter::dropThen(int64_t nowNs) {
+    thens_.erase(std::remove_if(thens_.begin(), thens_.end(), [nowNs](const Then& t) { return t.at <= nowNs; }),
+                 thens_.end());
+}
+
 int64_t HotkeyRouter::nextDeadlineNs() const {
     int64_t next = -1;
     auto take = [&next](int64_t at) {

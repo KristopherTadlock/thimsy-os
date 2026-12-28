@@ -1105,6 +1105,9 @@ void Router::tick(int64_t nowNs) {
         break;
     }
     chords_.tick(nowNs, &actions_);
+    // A quit's "then" while the stage closes the game: not needed, and for a switch (`close keep`) a second
+    // `close` would end the launch the picked game is to start in (CU-ARCD-17).
+    if (hot_.thenDue(nowNs) && host_->get(pp::kGameClosingKey) == "1") hot_.dropThen(nowNs);
     hot_.tick(nowNs, &hotOut_);
     runActions();
 }
