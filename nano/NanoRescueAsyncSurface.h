@@ -29,7 +29,8 @@
 // The same thread follows the screen (follow): every second while hidden, four times a second while
 // shown, and at once when the layer shows, so the menu is always on the screen that shows now (a
 // monitor that took the main screen, a panel that went off) and moves with it while it is up. The
-// look comes after the show, so a SurfaceFlinger slow to answer it never holds the menu back.
+// menu's first frame goes before the show, or the layer would come up with the last menu's picture;
+// the look comes after both, so a SurfaceFlinger slow to answer it holds neither back.
 #pragma once
 
 #include <stdint.h>
@@ -173,7 +174,7 @@ private:
         auto lastFollow = std::chrono::steady_clock::now();
         std::vector<nanoraster::Pixel> work;
         for (;;) {
-            bool frame = false, want = false;
+            bool frame = false;
             Geometry fg;
             {
                 std::unique_lock<std::mutex> lk(mMutex);
@@ -186,9 +187,15 @@ private:
                     mHavePending = false;
                     frame = true;
                 }
-                want = mWantShown;
             }
             if (frame) send(work, fg);
+            // Read after the frame, whose buffer can take a while: a show asked for meanwhile goes out
+            // now, not behind a look at the displays.
+            bool want;
+            {
+                std::lock_guard<std::mutex> lk(mMutex);
+                want = mWantShown;
+            }
             const bool showing = want && !shown;
             if (want != shown) {
                 mBackend.show(want);
