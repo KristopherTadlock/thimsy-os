@@ -100,6 +100,47 @@ TEST(EsdeArtUse, OneDrawnInTheLastFrameOnlyStays) {
     EXPECT_EQ(2 * kScreen, use.bytes());
 }
 
+TEST(EsdeArtUse, AStepBackAndForthDecodesNoAnimationAgain) {
+    // A 64 MB animation for each system, over a full-screen background. Returns the animations made.
+    Use use;
+    std::set<std::string> have;
+    size_t most = 0;
+    auto visit = [&](int system) {
+        int decoded = 0;
+        for (int f = 0; f < 3; f++) {
+            use.frame();
+            for (const std::string& k : use.over()) have.erase(k);
+            const std::string anim = background(system) + " anim";
+            if (have.insert(background(system)).second) use.made(background(system), kScreen);
+            if (have.insert(anim).second) { use.made(anim, 64u << 20, true); decoded++; }
+            use.drawn(background(system));
+            use.drawn(anim);
+        }
+        most = std::max(most, use.bytes());
+        return decoded;
+    };
+    for (int s = 0; s < 3; s++) EXPECT_EQ(1, visit(s));
+    for (int i = 0; i < 5; i++) {
+        EXPECT_EQ(0, visit(1));
+        EXPECT_EQ(0, visit(2));
+    }
+    EXPECT_EQ(1, visit(0));   // two steps away: it went
+    EXPECT_EQ(2 * (64u << 20) + kScreen, most);
+}
+
+TEST(EsdeArtUse, PicturesGoBeforeAnAnimationDrawnLongerAgo) {
+    Use use;
+    use.made("anim 1", 8u << 20, true);
+    use.made("anim 2", 8u << 20, true);
+    use.frame();
+    use.made("cover", 60u << 20);
+    use.frame();
+    use.frame();
+    use.made("now", 60u << 20);
+    EXPECT_EQ(std::vector<std::string>{"cover"}, use.over());
+    EXPECT_EQ(76u << 20, use.bytes());
+}
+
 TEST(EsdeArtUse, APictureMadeAgainLargerCountsOnceAndAForgottenOneNot) {
     Use use;
     use.made("logo", 1000);

@@ -1829,7 +1829,7 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
     mEsdeAnimCache[path] = std::move(anim);
     auto& a = mEsdeAnimCache[path];
     if (a.frames.empty()) return nullptr;
-    mEsdeArtUse.made(path + kAnimUse, a.frames.size() * frameBytes);
+    mEsdeArtUse.made(path + kAnimUse, a.frames.size() * frameBytes, /*animation=*/true);
     return &a;
 }
 

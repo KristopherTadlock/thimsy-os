@@ -439,7 +439,8 @@ Dependencies (both already suitable for a system binary / low-end target):
 - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
   and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
   that changes the target size. Past 128 MB the ones not drawn for the longest go (`NanoEsdeArt.h`),
-  never one drawn in this frame or the last.
+  never one drawn in this frame or the last; animations go after the pictures, as they are decoded on the
+  render thread.
 - **Reuse the shared art path.** Game covers/fan-art use the existing async
   `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
   decode a whole gamelist on the render thread.

@@ -32,17 +32,19 @@ namespace esdeart {
 
 // The pictures in graphics memory by their cache key: a theme's, the games' and the frames of an
 // animation. Over the limit the ones not drawn for the longest go, never one drawn in this frame or the
-// last, so a screen that needs more than the limit keeps all it draws.
+// last, so a screen that needs more than the limit keeps all it draws. An animation goes after the pictures:
+// they come back from the decode workers, but it is decoded whole on the render thread.
 class Use {
 public:
     static constexpr size_t kMaxBytes = 128u << 20;
 
-    // A texture was made for key, or made again at another size.
-    void made(const std::string& key, size_t bytes) {
+    // A texture was made for key, or made again at another size; or all of an animation's.
+    void made(const std::string& key, size_t bytes, bool animation = false) {
         Entry& e = mEntries[key];
         mBytes = mBytes - e.bytes + bytes;
         e.bytes = bytes;
         e.frame = mFrame;
+        e.animation = animation;
         mGrown = true;
     }
     void drawn(const std::string& key) {
@@ -65,21 +67,29 @@ public:
 
     // The keys whose textures are to go, already forgotten here. Only after a texture was made: what one
     // screen drew over the limit is still there after a menu was open over it. Down to three quarters of
-    // the limit, so that not every new picture sends one away.
+    // the limit, so that not every new picture sends one away; animations only down to the limit, and the
+    // one drawn last before those on screen stays, or a step back and forth would decode it each time.
     std::vector<std::string> over() {
         std::vector<std::string> out;
         if (!mGrown) return out;
         mGrown = false;
         if (mBytes <= kMaxBytes) return out;
-        std::vector<std::pair<uint64_t, std::string>> old;
+        std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
         for (const auto& e : mEntries)
-            if (e.second.frame + 1 < mFrame) old.push_back({e.second.frame, e.first});
+            if (e.second.frame + 1 < mFrame)
+                (e.second.animation ? oldAnimations : old).push_back({e.second.frame, e.first});
         std::sort(old.begin(), old.end());
-        for (auto& o : old) {
-            if (mBytes <= kMaxBytes / 4 * 3) break;
-            forget(o.second);
-            out.push_back(std::move(o.second));
-        }
+        std::sort(oldAnimations.begin(), oldAnimations.end());
+        if (!oldAnimations.empty()) oldAnimations.pop_back();
+        auto drop = [&](std::vector<std::pair<uint64_t, std::string>>& from, size_t downTo) {
+            for (auto& o : from) {
+                if (mBytes <= downTo) break;
+                forget(o.second);
+                out.push_back(std::move(o.second));
+            }
+        };
+        drop(old, kMaxBytes / 4 * 3);
+        drop(oldAnimations, kMaxBytes);
         return out;
     }
 
@@ -90,6 +100,7 @@ private:
     struct Entry {
         size_t bytes = 0;
         uint64_t frame = 0;   // the last frame that drew it
+        bool animation = false;
     };
     std::unordered_map<std::string, Entry> mEntries;
     size_t mBytes = 0;
