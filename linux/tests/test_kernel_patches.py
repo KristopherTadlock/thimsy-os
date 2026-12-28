@@ -58,10 +58,12 @@ class SeriesTest(unittest.TestCase):
     def test_uboot_series(self):
         version, patches = kernel_patches.series("thimsy_rk3566_hw", "uboot")
         self.assertEqual(version, "2026.10")
-        # 0007 needs 0003 before it. 0004 stands alone, so it can be taken out again (its header).
+        # 0007 needs 0003 before it. 0004 and 0005 stand alone, so they can be taken out again
+        # (their headers).
         self.assertEqual([p.name for p in patches], ["0002-bootstage-grow-fdt-before-report.patch",
                                                      "0003-decompressors-allow-unaligned-access.patch",
                                                      "0004-clk-rk3568-sdmmc-internal-divider.patch",
+                                                     "0005-rockchip-rk3568-dcache-before-relocation.patch",
                                                      "0007-zstd-build-at-O2.patch",
                                                      "0900-rockchip-export-the-boot-mode-and-power-on-source.patch",
                                                      "0901-rgxx3-buzz-beside-the-card-read.patch"])
@@ -77,7 +79,7 @@ class SeriesTest(unittest.TestCase):
             if head[1].startswith("Thimsy-Provenance: FlipBase "):
                 seen += 1
                 self.assertIn("%s (https://github.com/apommel/FlipBase at 42cd8557, MIT" % p.name, head[1])
-        self.assertEqual(seen, 6)
+        self.assertEqual(seen, 7)
         notice = (LINUX / "LICENSE.FlipBase").read_text(encoding="utf-8")
         self.assertIn("MIT License", notice)
         self.assertIn("Aur\u00e9lien Pommel", notice)

@@ -8,3 +8,4 @@
 # card. The U-Boot of a card that is already written changes only when the card is
 # written again (card.conf, CARD_UPDATE_LOADER).
 #: # CONFIG_RGXX3_BUZZ_IN_BACKGROUND is not set
+#: # CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE is not set

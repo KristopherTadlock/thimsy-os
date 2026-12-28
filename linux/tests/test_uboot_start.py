@@ -46,7 +46,8 @@ DEV = (UBOOT / "uboot-dev.fragment").read_text(encoding="utf-8")
 
 class SwitchesTest(unittest.TestCase):
     # Each step's option, and its value with the step off.
-    STEPS = {"CONFIG_RGXX3_BUZZ_IN_BACKGROUND": "n"}
+    STEPS = {"CONFIG_RGXX3_BUZZ_IN_BACKGROUND": "n",
+             "CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE": "n"}
 
     def test_every_step_is_on_and_can_be_taken_off_a_test_card(self) -> None:
         off = options("\n".join(line[3:] for line in DEV.splitlines() if line.startswith("#: ")))
@@ -57,6 +58,15 @@ class SwitchesTest(unittest.TestCase):
 
     def test_a_test_card_has_every_step_unless_a_line_is_taken_in(self) -> None:
         self.assertEqual(set(options(DEV)) & set(self.STEPS), set())
+
+
+class CacheTest(unittest.TestCase):
+    def test_the_switch_leaves_nothing_behind_and_the_spl_never_has_it(self) -> None:
+        text = (PATCHES / "0005-rockchip-rk3568-dcache-before-relocation.patch").read_text(encoding="utf-8")
+        ifs = [line for line in text.splitlines() if line.startswith("+#if")]
+        self.assertEqual(ifs, ["+#if !defined(CONFIG_XPL_BUILD) && defined(CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE)"] * 2)
+        # Tables larger than the room for them: the cache stays off until relocation, as before.
+        self.assertIn("get_page_table_size() > EARLY_TLB_SIZE", text)
 
 
 HARNESS = """
