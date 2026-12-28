@@ -979,6 +979,16 @@ struct PlatformSystem {
     std::string gamelist;
 };
 
+// An emulator the user added, for one system it plays: a row of its own in Nano's emulator catalog
+// (nanosys::addOwnEmulator).
+struct OwnEmulator {
+    std::string name;       // shown in Nano ("My DS")
+    std::string package;    // what starts it ("emu:<id>")
+    std::vector<std::string> packages;   // the Android packages it stands for; may be empty
+    std::string system;     // the system's ES-DE folder name ("nds")
+    std::string exts;       // the file types it opens, comma-separated, with dots (".nds,.zip"); "" not said
+};
+
 class Emulators {
  public:
     virtual ~Emulators() = default;
@@ -1025,6 +1035,10 @@ class Emulators {
     // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
     // Games itself; on Linux the PortMaster playlist while a port definition can run here.
     virtual std::vector<PlatformSystem> platformSystems() = 0;
+    // The emulators the user added, which Game Systems lists under their own names (the owner,
+    // 2026-12-27): Linux's from the user's emulator definitions that can run here, one for each system;
+    // none on the firmware, where an emulator is an installed app.
+    virtual std::vector<OwnEmulator> ownEmulators() { return {}; }
     // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
     // runnable browser definitions, so launchUrl never asks Android for the default browser and
     // takes the first listed when none is picked. False on the firmware (Android resolves it).
