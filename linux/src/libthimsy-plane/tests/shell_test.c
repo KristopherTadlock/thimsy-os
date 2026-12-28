@@ -151,6 +151,9 @@
  *                   its framebuffers there, lights the screen once with its last mode and frame, and
  *                   the flip is made again on the new ids; the next flip needs nothing more; kept
  *                   running a second time, the game's old ids still name its framebuffers
+ *   retarget_open   the card opened afresh on a revoked lease, with no flip before it: the open gets the
+ *                   stage's new lease, and so does every later one; without one, the old lease as before;
+ *                   on a screen the stage names, it hears `lease shown`
  *   retarget_moved  the new lease is of a TV: the game's CRTC, connector and mode become that screen's,
  *                   its frames go out as copies of the TV's size, and the stage hears `lease shown`; then
  *                   a lease of its own screen again: its own frames, and nothing of the copy left
@@ -3928,6 +3931,68 @@ static void scenario_retarget(void) {
     close(fd);
     close(old_lease);
     close(third);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* PortMaster's GUI, resumed, starts again after its own update: a new SDL opens the card, and no flip has
+ * failed that would have moved anything. */
+static void scenario_retarget_open(void) {
+    char third_path[700];
+    stage_lease st;
+    struct pollfd p;
+    pthread_t t;
+    int old_lease, new_lease, first, fd;
+    dev_h700();
+    add_outputs(0);
+    old_lease = retarget_leases(&st);
+    new_lease = st.lease_fd;
+    first = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(first >= 0 && same_file(first, old_lease), "a lease in force is copied");
+    fk_revoke_file(old_lease);
+
+    st.lease_fd = -1; /* the stage has no new one */
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, &st) == 0, "the stage's thread");
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    pthread_join(t, NULL);
+    CHECK(strcmp(st.got, "lease") == 0, "the open asked stage.sock for `lease`: '%s'", st.got);
+    CHECK(fd >= 0 && same_file(fd, first), "without a new lease: the old one's copy");
+    close(fd);
+
+    st.lease_fd = new_lease;
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, &st) == 0, "the stage's thread");
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    pthread_join(t, NULL);
+    CHECK(fd >= 0 && same_file(fd, new_lease), "the open gets the new lease");
+    CHECK(same_file(old_lease, new_lease), "and so does the number a child process inherits");
+    CHECK((fcntl(old_lease, F_GETFD) & FD_CLOEXEC) != 0, "its close-on-exec kept");
+    CHECK(!same_file(first, new_lease), "a descriptor opened before is the failing flip's to move");
+    close(fd);
+
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(fd >= 0 && same_file(fd, new_lease), "the next open");
+    p.fd = st.listen_fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    CHECK(poll(&p, 1, 0) == 0, "asks the stage nothing, and it was told nothing");
+    close(fd);
+
+    /* Parked again and resumed on a screen the session names: the stage waits to hear that it shows. */
+    fk_revoke_file(new_lease);
+    snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+    st.lease_fd = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    st.answer = "lease 0";
+    st.hears = 1;
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, &st) == 0, "the stage's thread");
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    pthread_join(t, NULL);
+    CHECK(fd >= 0 && same_file(fd, st.lease_fd), "the open gets that screen's lease");
+    CHECK(strcmp(st.told, "lease shown") == 0, "and the stage hears it: '%s'", st.told);
+    close(fd);
+    close(first);
+    close(old_lease);
+    close(new_lease);
+    close(st.lease_fd);
     close(st.listen_fd);
     no_violations();
 }
@@ -7728,6 +7793,7 @@ static const scenario kScenarios[] = {
     {"bfi_vblank_fails", scenario_bfi_vblank_fails}, {"bfi_parked", scenario_bfi_parked},
     {"bfi_stale", scenario_bfi_stale},       {"bfi_first_drop", scenario_bfi_first_drop},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
+    {"retarget_open", scenario_retarget_open},
     {"fork", scenario_fork},                 {"loader", scenario_loader},
     {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},
     {"colour_docked", scenario_colour_docked}, {"refresh_refused", scenario_refresh_refused},

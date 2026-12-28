@@ -21,11 +21,14 @@
 //
 // On Linux the session lights the screen at every wake, so a plug change that must not wake it is a
 // wake kept dark (Services::keepScreenOff): the backlight stays off and the device sleeps again.
-// Whether the charger woke the device is read from the charger's wakeup_count (it rose while the
-// device slept). Only that positive sign keeps a wake dark: with no readable wakeup_count, or a count
-// that did not rise, something else woke the device (or it cannot be told), and the wake lights as
-// usual, so the power key always lights the screen. The count and whether the charger can wake the
-// SoC at all are Phase 0 checks per device (TODO.md, SESSION-POWER). While the screen is
+// Whether the charger woke the device is read from the charger's wakeup_active_count (it rose while the
+// device slept; wakeup_count beside it stands still, since the session does not write
+// /sys/power/wakeup_count). Only that positive sign keeps a wake dark, and only while Power was not
+// pressed (Services::powerPressed): with no readable count, or a count that did not rise, something else
+// woke the device (or it cannot be told), and the wake lights as usual, so the power key always lights
+// the screen. A press during a dark wake, or in the sleep after it, lights it too (Session.cpp). The
+// count and whether the charger can wake the SoC at all are Phase 0 checks per device (TODO.md,
+// SESSION-POWER). While the screen is
 // on a plug change does nothing here (Android's "user activity" has no Linux reader: Nano's idle
 // timer is its own).
 #pragma once

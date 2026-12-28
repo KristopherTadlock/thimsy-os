@@ -221,6 +221,7 @@ TEST(Evdev, FakeNodesCarryTextEvents) {
         if (ev.nameOf(fd).find("pwrkey") != std::string::npos) powerFd = fd;
     }
     ASSERT_GE(powerFd, 0);
+    EXPECT_TRUE(ev.hasPower(powerFd));
     ASSERT_TRUE(ev.read(powerFd, 50000, &out));
     ASSERT_EQ(out.size(), 3u);
     EXPECT_EQ(out[0].code, KEY_POWER);

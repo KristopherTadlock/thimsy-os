@@ -65,6 +65,7 @@ std::vector<std::string> listDir(const std::string& dir) {
 
 Reading readSupply(const std::string& root) {
     Reading r;
+    bool chargerTold = false;
     const std::string base = root + kSupplyDir;
     for (const std::string& name : listDir(base)) {
         const std::string dir = base + "/" + name;
@@ -86,10 +87,15 @@ Reading readSupply(const std::string& root) {
             }
             readLine(dir + "/status", &r.status);
         } else if (!type.empty()) {
-            if (readNumber(dir + "/online", &v) && v != 0) r.online = true;
+            if (readNumber(dir + "/online", &v)) {
+                chargerTold = true;
+                if (v != 0) r.online = true;
+            }
         }
     }
-    if (r.status == "Charging" || r.status == "Full") r.online = true;
+    // The battery's word only where no charger gives one: RK817's driver tells of a pulled charger first
+    // and reads the battery's new status after it, with no second event.
+    if (!chargerTold && (r.status == "Charging" || r.status == "Full")) r.online = true;
     return r;
 }
 

@@ -71,8 +71,9 @@ bool Evdev::scan() {
         Node n;
         n.node = node;
         n.devName = name;
+        n.power = capabilityHas(keys, KEY_POWER);
         bool pad = capabilityHas(keys, BTN_GAMEPAD);
-        bool wanted = capabilityHas(keys, KEY_POWER) || capabilityHas(keys, KEY_VOLUMEUP) ||
+        bool wanted = n.power || capabilityHas(keys, KEY_VOLUMEUP) ||
                       capabilityHas(keys, KEY_VOLUMEDOWN) || capabilityHas(keys, KEY_SLEEP) ||
                       capabilityHas(keys, KEY_BRIGHTNESSUP) || capabilityHas(keys, KEY_BRIGHTNESSDOWN) ||
                       capabilityHas(sw, SW_LID);
@@ -94,6 +95,11 @@ std::vector<int> Evdev::fds() const {
     std::vector<int> out;
     for (const auto& kv : nodes_) out.push_back(kv.first);
     return out;
+}
+
+bool Evdev::hasPower(int fd) const {
+    auto it = nodes_.find(fd);
+    return it != nodes_.end() && it->second.power;
 }
 
 std::string Evdev::nameOf(int fd) const {

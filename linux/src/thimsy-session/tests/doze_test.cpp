@@ -109,6 +109,18 @@ TEST(DozeModule, UnplugOrUndockWhileDozingLetsTheSleepComplete) {
     EXPECT_EQ(idle(&r), "0");
 }
 
+// RK817's driver tells of the pulled cable while the battery still reads "Charging", and of nothing after.
+TEST(DozeModule, AnUnplugWithAStaleStatusLetsTheDozeGo) {
+    Rig r(makeDozeModule());
+    power(&r, true);
+    r.services.store().set(kKeyDisplayHdmi, "1");
+    r.start();
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.services.supply("ac", "Mains", {{"online", "0"}});
+    r.uevent();
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
 TEST(DozeModule, WakeAwakeDoesNothing) {
     Rig r(makeDozeModule());
     power(&r, true);

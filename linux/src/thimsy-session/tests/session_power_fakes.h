@@ -115,6 +115,7 @@ class FakeServices : public Services {
         dark = true;
     }
     bool screenKeptOff() const override { return dark; }
+    bool powerPressed() override { return pressed; }
 
     bool logged(const std::string& part) const {
         for (const std::string& l : logs) {
@@ -126,6 +127,7 @@ class FakeServices : public Services {
     Ms clock = 100000;
     pid_t nextPid = 700;
     bool dark = false;
+    bool pressed = false;   // Power, since the sleep began
     std::vector<SpawnSpec> spawned;
     std::vector<std::string> logs;
     std::vector<std::string> requests;

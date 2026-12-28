@@ -49,6 +49,8 @@ class Evdev {
     // Reads what is ready on fd; nowMs stamps text events. False when the node went away.
     bool read(int fd, int64_t nowMs, std::vector<KeyEvent>* out);
     void close(int fd);
+    // Whether the device can send KEY_POWER.
+    bool hasPower(int fd) const;
     // node name ("event3") for a descriptor, for logs.
     std::string nameOf(int fd) const;
 
@@ -56,6 +58,7 @@ class Evdev {
     struct Node {
         std::string node;     // "event3"
         std::string devName;  // the device's name
+        bool power = false;   // it can send KEY_POWER
         std::string text;     // fake: unfinished line
         bool haveBase = false;
         int64_t baseMs = 0;   // fake: the time of the first stamped line
