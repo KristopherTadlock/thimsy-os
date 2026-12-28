@@ -62553,12 +62553,12 @@ index 00000000000..433a850dbec
 +    EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
 +    EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp
 new file mode 100644
-index 00000000000..43948e79732
+index 00000000000..b21ba06b905
 --- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,200 @@
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp
+@@ -0,0 +1,151 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -62575,187 +62575,138 @@ index 00000000000..43948e79732
 + * limitations under the License.
 + */
 +
-+// NanoEsdeArt.h: which of the theme engine's pictures stay in graphics memory, and the size of one that is
-+// drawn at a changing size.
-+
-+#include "NanoEsdeArt.h"
-+
 +#include <gtest/gtest.h>
 +
-+#include <algorithm>
-+#include <set>
++#include <map>
 +#include <string>
-+#include <vector>
 +
-+using android::esdeart::fit;
-+using android::esdeart::restingScale;
-+using android::esdeart::standsInBetter;
-+using android::esdeart::Use;
++#include "NanoEqUpdate.h"
++
++using android::nanoeq::fastMixerSettings;
++using android::nanoeq::OldEq;
++using android::nanoeq::preampAfterUpdate;
 +
 +namespace {
 +
-+constexpr size_t kScreen = 1024u * 768u * 4u;
++constexpr int kLeft = 99;   // Preamp stays as it is
 +
-+std::string background(int system) { return "/themes/t/" + std::to_string(system) + "/bg.webp"; }
++int preampOf(const OldEq& o) {
++    int db = kLeft;
++    return preampAfterUpdate(o, &db) ? db : kLeft;
++}
 +
-+// A frame that draws these pictures, making the ones that are not there. Returns how many it made.
-+int draw(Use* use, std::set<std::string>* have, const std::vector<std::string>& keys, size_t bytes) {
-+    use->frame();
-+    for (const std::string& k : use->over()) have->erase(k);
-+    int made = 0;
-+    for (const std::string& k : keys) {
-+        if (have->insert(k).second) { use->made(k, bytes); made++; }
-+        use->drawn(k);
++using Props = std::map<std::string, std::string>;
++
++// What the update writes over these settings of the fast mixer's chain.
++Props written(const Props& props) {
++    Props out;
++    for (const auto& setting : fastMixerSettings([&props](const char* key) {
++             const auto it = props.find(key);
++             return it == props.end() ? std::string() : it->second;
++         })) {
++        out[setting.first] = setting.second;
 +    }
-+    return made;
++    return out;
 +}
 +
 +}  // namespace
 +
-+TEST(EsdeArtUse, AHundredBackgroundsScrolledThroughStayUnderTheLimit) {
-+    Use use;
-+    std::set<std::string> have;
-+    size_t most = 0;
-+    for (int s = 0; s < 100; s++) {
-+        draw(&use, &have, {background(s)}, kScreen);
-+        most = std::max(most, use.bytes());
-+        EXPECT_EQ(have.size() * kScreen, use.bytes());
++TEST(NanoEqUpdate, NothingSetLeavesPreampAlone) {
++    OldEq o;
++    EXPECT_EQ(preampOf(o), kLeft);
++    // Band values with their switch off were not heard, nor was the second EQ without the first.
++    o.filter.b0 = 0.3;
++    o.filter2.b0 = 0.3;
++    o.peq2 = true;
++    o.bassThr = o.midThr = 0.05;
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++TEST(NanoEqUpdate, AParametricEqThatLoweredTheSoundLowersPreamp) {
++    OldEq o;
++    o.peq = true;
++    o.filter.b0 = 0.3;   // -10.5 dB
++    EXPECT_EQ(preampOf(o), -10);
++    o.preampDb = -5.0;
++    EXPECT_EQ(preampOf(o), -15);
++    o.preampDb = 0.0;
++    o.filter.b0 = 0.5;
++    o.peq2 = true;
++    o.filter2.b0 = 0.5;
++    EXPECT_EQ(preampOf(o), -12);
++    o.filter.b0 = 0.0;   // silence: as low as the slider goes
++    EXPECT_EQ(preampOf(o), -24);
++}
++
++TEST(NanoEqUpdate, ALimiterThatHeldTheWholeSoundLowersPreamp) {
++    OldEq o;
++    o.bass = true;
++    EXPECT_EQ(preampOf(o), kLeft);   // its default, 0.85: 1.4 dB
++    o.bassThr = 0.3;
++    EXPECT_EQ(preampOf(o), -10);
++    o.mid = true;
++    o.midThr = 0.2;
++    EXPECT_EQ(preampOf(o), -14);
++    o.bassThr = 0.05;
++    EXPECT_EQ(preampOf(o), -24);
++    o.bassThr = 0.0;
++    EXPECT_EQ(preampOf(o), -24);
++    // A Preamp that is below the threshold already.
++    o.bassThr = 0.3;
++    o.mid = false;
++    o.preampDb = -12.0;
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++TEST(NanoEqUpdate, PreampNeverGoesUp) {
++    OldEq o;
++    o.peq = true;
++    o.filter.b0 = 3.0;   // louder before: that boost is gone
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.filter.b0 = 0.8;   // 1.9 dB: hardly heard
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.filter = {1.0, 0.0, 0.0, -2.0, 1.0};   // no usable filter
++    EXPECT_EQ(preampOf(o), kLeft);
++}
++
++// Android's fast mixer: its limiters left the rest of the sound at its level, its Parametric EQs did not.
++TEST(NanoEqUpdate, TheFastMixersLimitersLeavePreampAlone) {
++    OldEq o;
++    o.limitersHeldAll = false;
++    o.bass = o.mid = true;
++    o.bassThr = 0.3;
++    o.midThr = 0.2;
++    EXPECT_EQ(preampOf(o), kLeft);
++    o.peq = true;
++    o.filter.b0 = 0.5;
++    EXPECT_EQ(preampOf(o), -6);
++}
++
++TEST(NanoEqUpdate, TheFastMixerPlayedNoWidenerPreGainOrLimit) {
++    EXPECT_EQ(written({}), Props());
++    EXPECT_EQ(written({{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.mix", "0.60"}}), Props());
++    for (const char* db : {"0", "-3", "2", "6"}) {
++        EXPECT_EQ(written({{"persist.sys.spk.wide.pre", db}}), (Props{{"persist.sys.spk.wide.pre", "1.00"}})) << db;
 +    }
-+    EXPECT_LE(most, Use::kMaxBytes + kScreen);   // the one just made
-+    EXPECT_EQ(0, draw(&use, &have, {background(99)}, kScreen));
-+    EXPECT_EQ(0, draw(&use, &have, {background(95)}, kScreen));   // the last ones seen are still there
-+    EXPECT_EQ(1, draw(&use, &have, {background(0)}, kScreen));
++    EXPECT_EQ(written({{"persist.sys.spk.wide.limit", "0.30"}}), (Props{{"persist.sys.spk.wide.limit", "1.00"}}));
 +}
 +
-+TEST(EsdeArtUse, AScreenThatNeedsMoreThanTheLimitKeepsAllItDraws) {
-+    Use use;
-+    std::set<std::string> have;
-+    std::vector<std::string> screen;
-+    for (int i = 0; i < 60; i++) screen.push_back(background(i));   // 180 MB
-+    EXPECT_EQ(60, draw(&use, &have, screen, kScreen));
-+    for (int f = 0; f < 10; f++) EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
-+    EXPECT_EQ(60u, have.size());
++TEST(NanoEqUpdate, TheFastMixersMidThresholdEndedAtAHalf) {
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.20"}}), (Props{{"persist.sys.spk.mp.thr", "0.50"}}));
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.50"}}), Props());
++    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.92"}}), Props());
 +}
 +
-+TEST(EsdeArtUse, NothingGoesWhileAMenuIsOpenOverSuchAScreen) {
-+    Use use;
-+    std::set<std::string> have;
-+    std::vector<std::string> screen;
-+    for (int i = 0; i < 60; i++) screen.push_back(background(i));
-+    draw(&use, &have, screen, kScreen);
-+    draw(&use, &have, screen, kScreen);
-+    for (int f = 0; f < 10; f++) draw(&use, &have, {}, kScreen);   // the Quick Menu, the home not drawn
-+    EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
-+}
-+
-+TEST(EsdeArtUse, OneDrawnInTheLastFrameOnlyStays) {
-+    Use use;
-+    use.made("last", Use::kMaxBytes);
-+    use.frame();
-+    use.made("now", kScreen);
-+    EXPECT_TRUE(use.over().empty());
-+    use.frame();
-+    use.drawn("now");
-+    use.made("next", kScreen);
-+    EXPECT_EQ(std::vector<std::string>{"last"}, use.over());
-+    EXPECT_EQ(2 * kScreen, use.bytes());
-+}
-+
-+TEST(EsdeArtUse, AStepBackAndForthDecodesNoAnimationAgain) {
-+    // A 64 MB animation for each system, over a full-screen background. Returns the animations made.
-+    Use use;
-+    std::set<std::string> have;
-+    size_t most = 0;
-+    auto visit = [&](int system) {
-+        int decoded = 0;
-+        for (int f = 0; f < 3; f++) {
-+            use.frame();
-+            for (const std::string& k : use.over()) have.erase(k);
-+            const std::string anim = background(system) + " anim";
-+            if (have.insert(background(system)).second) use.made(background(system), kScreen);
-+            if (have.insert(anim).second) { use.made(anim, 64u << 20, true); decoded++; }
-+            use.drawn(background(system));
-+            use.drawn(anim);
-+        }
-+        most = std::max(most, use.bytes());
-+        return decoded;
-+    };
-+    for (int s = 0; s < 3; s++) EXPECT_EQ(1, visit(s));
-+    for (int i = 0; i < 5; i++) {
-+        EXPECT_EQ(0, visit(1));
-+        EXPECT_EQ(0, visit(2));
-+    }
-+    EXPECT_EQ(1, visit(0));   // two steps away: it went
-+    EXPECT_EQ(2 * (64u << 20) + kScreen, most);
-+}
-+
-+TEST(EsdeArtUse, PicturesGoBeforeAnAnimationDrawnLongerAgo) {
-+    Use use;
-+    use.made("anim 1", 8u << 20, true);
-+    use.made("anim 2", 8u << 20, true);
-+    use.frame();
-+    use.made("cover", 60u << 20);
-+    use.frame();
-+    use.frame();
-+    use.made("now", 60u << 20);
-+    EXPECT_EQ(std::vector<std::string>{"cover"}, use.over());
-+    EXPECT_EQ(76u << 20, use.bytes());
-+}
-+
-+TEST(EsdeArtUse, APictureMadeAgainLargerCountsOnceAndAForgottenOneNot) {
-+    Use use;
-+    use.made("logo", 1000);
-+    use.made("logo", 4000);
-+    EXPECT_EQ(4000u, use.bytes());
-+    use.made("cover", 500);
-+    use.forget("logo");
-+    use.forget("logo");
-+    EXPECT_EQ(500u, use.bytes());
-+    use.drawn("logo");   // not made: nothing to count
-+    EXPECT_EQ(1u, use.size());
-+    use.clear();
-+    EXPECT_EQ(0u, use.bytes());
-+}
-+
-+TEST(EsdeArtScale, ASlideMakesALogoAtTwoSizesOnly) {
-+    std::set<int> sizes;
-+    for (int i = 0; i <= 100; i++) {
-+        const float ss = 1.0f + (1.2f - 1.0f) * ((float)i / 100.0f);   // a neighbour becoming the focused one
-+        sizes.insert((int)(160.0f * restingScale(ss, 1.0f, 1.2f)));
-+    }
-+    EXPECT_EQ((std::set<int>{160, (int)(160.0f * 1.2f)}), sizes);
-+}
-+
-+TEST(EsdeArtScale, AtRestItIsMadeAtTheSizeItIsDrawn) {
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.2f));
-+    EXPECT_EQ(1.2f, restingScale(1.2f, 1.0f, 1.2f));
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 0.7f));   // a focused item smaller than the others
-+    EXPECT_EQ(0.7f, restingScale(0.7f, 1.0f, 0.7f));
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.0f));
-+}
-+
-+TEST(EsdeArtScale, NeverDrawnAtLessThanHalfItsSize) {
-+    EXPECT_EQ(1.0f, restingScale(1.4f, 1.0f, 3.0f));
-+    EXPECT_EQ(3.0f, restingScale(1.6f, 1.0f, 3.0f));
-+}
-+
-+TEST(EsdeArtFit, KeepsTheShapeInTheBox) {
-+    EXPECT_EQ(std::make_pair(100, 50), fit(200, 100, 100, 100));
-+    EXPECT_EQ(std::make_pair(80, 40), fit(200, 100, 200, 40));
-+    EXPECT_EQ(std::make_pair(240, 120), fit(200, 100, 240, 240));
-+    EXPECT_EQ(std::make_pair(100, 1), fit(4000, 2, 100, 100));   // never nothing
-+    EXPECT_EQ(std::make_pair(0, 0), fit(0, 0, 100, 100));
-+}
-+
-+TEST(EsdeArtFit, TheSmallestLargeEnoughStandsInElseTheLargest) {
-+    auto pick = [](const std::vector<int>& have, int want) {
-+        int best = 0;
-+        for (int w : have) if (standsInBetter(w, best, want)) best = w;
-+        return best;
-+    };
-+    EXPECT_EQ(120, pick({80, 200, 120}, 100));
-+    EXPECT_EQ(120, pick({120, 200, 80}, 100));
-+    EXPECT_EQ(80, pick({40, 80, 60}, 100));
-+    EXPECT_EQ(100, pick({200, 100}, 100));
-+    EXPECT_EQ(0, pick({}, 100));
++TEST(NanoEqUpdate, AnUntouchedCrystalizerKeepsTheFastMixersValues) {
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "0"}}), Props());
++    const Props all = {{"persist.sys.spk.cryst.amount", "0.5"},
++                       {"persist.sys.spk.cryst.mix", "1.00"},
++                       {"persist.sys.spk.cryst.hz", "3500"},
++                       {"persist.sys.spk.cryst.pregain_db", "-6"},
++                       {"persist.sys.spk.cryst.postgain_db", "-6"}};
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}}), all);
++    // A slider the player moved stays.
++    Props rest = all;
++    rest.erase("persist.sys.spk.cryst.amount");
++    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}, {"persist.sys.spk.cryst.amount", "2.4"}}), rest);
 +}

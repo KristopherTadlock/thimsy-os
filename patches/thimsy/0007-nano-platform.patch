@@ -4358,10 +4358,10 @@ index 00000000000..f3cfb684cfa
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
 new file mode 100644
-index 00000000000..1a5c143369c
+index 00000000000..410c58e48cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,180 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4534,6 +4534,10 @@ index 00000000000..1a5c143369c
 +// Android's own boot loader and system are the device's: nothing to stop (CU-W40-D16-2).
 +std::string boardStopModel() {
 +    return std::string();
++}
++
++bool olderEqInFastMixer() {
++    return true;
 +}
 +
 +}  // namespace deviceinfo
@@ -11408,10 +11412,10 @@ index 00000000000..d1a66c89446
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
-index 00000000000..d0d1742d5fb
+index 00000000000..4ba8fd386b2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,120 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11524,6 +11528,11 @@ index 00000000000..d0d1742d5fb
 +// "Anbernic RG ARC-D". "" when the card may run here, which is always the case on the firmware and
 +// the host. Read once by Nano at start, never per frame: a few bytes of one file.
 +std::string boardStopModel();
++
++// Whether builds before the EQ's five bands played it in AudioFlinger's fast mixer, whose chain was not the
++// one Linux copied (NanoEqUpdate.h): the firmware yes, Linux no, the host as the firmware. Asked once, at
++// the first start after the update; reads nothing.
++bool olderEqInFastMixer();
 +
 +}  // namespace deviceinfo
 +}  // namespace nanoseam
