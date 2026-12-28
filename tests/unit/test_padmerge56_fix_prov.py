@@ -54,7 +54,8 @@ BASE_HOTKEYS = {
     "retroarch.json": ("5738c8c04614756d", ["2803d3bc84e09539", "26c6aa1751e7a5b9", "795fe0e9d6b81494",
                                             "dc7d21e4fa863216"]),
     "scummvm.json": ("a4529c95891927bd", []),
-    "seedlessds.json": ("e0e7c9ee7532ceb1", ["3ccc542d466df695", "dd8edf53741755db", "b21d388af60a99c1",
+    # SeedlessDS's note speaks of L3 and R3 too (CU-ARCD-21); the hotkeys are as before.
+    "seedlessds.json": ("64594ec3233aa79b", ["3ccc542d466df695", "dd8edf53741755db", "b21d388af60a99c1",
                                              "8b6f11c7c29013ab"]),
     "vita3k.json": ("e0753cb2356dbce4", []),
     "watermelonds.json": ("ba5a11a16c7a9c88", ["c0dd1b5bba297a8e", "f2c736eff489f4ee", "666b0b981ce6f7ce"]),

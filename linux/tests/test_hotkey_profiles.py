@@ -91,14 +91,13 @@ class ShippedProfiles(unittest.TestCase):
         # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
         # overlay merge -- no ${sdcard}/${azahar} paths, no "always" rule (PPSSPP's
         # ExternalDisplay is Android's Dual Screen default; Linux routing is the session's),
-        # and no stickClicks/freeKey binds (the DS/3DS apps have no Linux profile; padd's
-        # L3 + R3 combo is Chords', and nothing on Linux binds the stick clicks in an emulator).
+        # and no freeKey binds (Azahar has no Linux profile). The one stickClicks rule is SeedlessDS's.
         # SYNC56 (owner54-6): "always" and "requires" only on a rule set once ("mode": "once" or
         # "onceFile"), the sharp bilinear defaults, and a "requires" only on a file the image installs
         # (the retroarch package's Thimsy shaders), never on a user's or Android's file.
         for name, p in self.profiles.items():
             blob = json.dumps(p)
-            for bad in ("${sdcard}", "${azahar}", "ExternalDisplay", "stickClicks", "freeKey",
+            for bad in ("${sdcard}", "${azahar}", "ExternalDisplay", "freeKey",
                         "/data/data/", "/storage/emulated/", "GammaShader"):
                 with self.subTest(profile=name, bad=bad):
                     self.assertNotIn(bad, blob)
@@ -106,10 +105,13 @@ class ShippedProfiles(unittest.TestCase):
                 with self.subTest(profile=name, file=rule.get("file")):
                     # OA-86: the players' bindings too, written once where still the emulator's default.
                     once = rule.get("mode") in ("once", "onceIfDefault") or rule.get("onceFile") is True
+                    # SeedlessDS alone has L3 and R3 on Linux (CU-ARCD-21): swap and next layout.
+                    sticks = name == "seedlessds.json" and rule.get("values") == {"s_4": "106", "s_8": "107"}
+                    self.assertEqual(rule.get("stickClicks", False), sticks)
                     if not once:
-                        # SeedlessDS's _AnalogTriggers is the one repeated "always" rule Linux keeps
-                        # (parity-17): a trigger setting both builds read, not a Dual Screen default.
-                        if name != "seedlessds.json" or rule.get("values") != {"_AnalogTriggers": "true"}:
+                        # SeedlessDS's _AnalogTriggers and its L3 and R3 are the repeated "always" rules
+                        # Linux keeps (parity-17): settings both builds read, no Dual Screen defaults.
+                        if not sticks and (name != "seedlessds.json" or rule.get("values") != {"_AnalogTriggers": "true"}):
                             self.assertNotIn("always", rule)
                         self.assertNotIn("requires", rule)
                     if "requires" in rule:

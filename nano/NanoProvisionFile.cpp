@@ -869,6 +869,9 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
     const njson::Value* values = rule.find("values");
     const njson::Value* unique = rule.find("unique");
     if (!values || !values->isObject()) return false;
+    const bool sticks = rule.getBool("stickClicks");
+    std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
+    const std::map<std::string, std::string> ownedBefore = owned;
     std::vector<std::string> lines = toLines(text);
     for (auto& l : lines)
         if (trim(l) == "<map />" || trim(l) == "<map/>") {   // how Android writes a file with no settings
@@ -888,6 +891,19 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
             return false;
         }
         const bool present = found == XmlFind::kFound;
+        if (sticks) {
+            auto o = owned.find(kv.first);
+            if (o != owned.end() && !(present && cur == o->second)) owned.erase(o);   // changed since: the user's
+            if (st.comboOnSticks) {
+                // Nano's own bind, still as Nano made it: its entry goes, which is how these apps unbind.
+                if (present && owned.count(kv.first) && cur == want) {
+                    lines.erase(lines.begin() + at, lines.begin() + last + 1);
+                    owned.erase(kv.first);
+                    changed = true;
+                }
+                continue;
+            }
+        }
         // An int keycode of 0 (KEYCODE_UNKNOWN) is unbound. A string set is only ever added.
         if (present && type == "int" && cur == "0") cur.clear();
         std::string v;
@@ -920,11 +936,13 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
             if (end == lines.size()) return false;
             lines.insert(lines.begin() + end, line);
         }
+        if (sticks) owned[kv.first] = v;
         changed = true;
     }
     if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
     const bool ok = !changed || writeLines(t, lines);
     if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
+    if (sticks && ok && owned != ownedBefore) stickRecord(st, t.path, owned);
     return ok;
 }
 

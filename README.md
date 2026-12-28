@@ -651,9 +651,13 @@ leave behind:
   Custom) still makes Nano stand back, as below. After L3, R3's big + little
   stop keeps the unswapped proportion until the next start (the little screen
   may be a little smaller than Nano's).
-- **SeedlessDS**: L3 and R3 do nothing. Its own swap and layout buttons put
-  the screens in the wrong place with Nano's layouts; use Swap Top and Bottom
-  and Screen Layout in Nano.
+- **SeedlessDS** keeps both, and Nano leaves its layout alone until you pick
+  one in Nano or go back with the same button. R3 goes through SeedlessDS's own
+  layouts, one of which turns the picture. On Thimsy's Linux build the screens
+  stay in Nano's places after a swap. On Android they lie past the edge of the
+  display after either button with Nano's layouts, but for Single and Side by
+  Side; the same button brings them back (R3: five presses), or use Swap Top
+  and Bottom and Screen Layout in Nano.
 - **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
   (one screen on each display whatever the layout).
 - **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
@@ -716,8 +720,9 @@ settings), ScummVM, and the emulators without such a filter (Flycast, M64Plus
 FZ, hakuX, Vita3K). With Nano's Global Shaders on as well, the picture is
 filtered twice; use one or the other (OWNER_DECISIONS_45.md owner54-6).
 
-Limits: SeedlessDS's in-game "Swap screens" and layout buttons misplace the
-screens with these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts
+Limits: On Android SeedlessDS's in-game "Swap screens" and layout buttons, L3
+and R3 too, misplace the screens with these layouts (use Swap Top and Bottom in
+Nano instead). WatermelonDS layouts
 are made for every screen size Thimsy can run at (the device's screen and the
 four monitor sizes); at another size WatermelonDS uses its own default layout.
 Nano writes WatermelonDS's layouts only for its version 0.8.0.rc3 and

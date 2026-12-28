@@ -95,8 +95,8 @@ class Rules(util.TestCase):
         their own settings by one rule each, marked "stickClicks" (not while the hotkey combo is
         L3 + R3) and "always" (they are no universal hotkey: also with Universal Hotkeys off). Azahar's
         only on a free button ("freeKey"); WatermelonDS's mapper never binds a key in use. SeedlessDS
-        1.0.1 gets neither: its Swap screens (s_4) and Cycle layouts (s_8) misplace Thimsy's layouts
-        (its nudges are solved for the unswapped layout 0), and Swap layouts (s_5) as well."""
+        too since CU-ARCD-21 (owner 2026-12-28), Swap screens (s_4) and Cycle layouts (s_8), with a key
+        free of its other shortcuts and buttons ("unique")."""
         melon = [r for r in profile("watermelonds")["provision"] if r.get("stickClicks")]
         self.assertEqual(len(melon), 1)
         self.assertEqual((melon[0]["format"], melon[0]["file"], melon[0].get("always")),
@@ -108,12 +108,20 @@ class Rules(util.TestCase):
                           azahar[0].get("always"), azahar[0].get("freeKey")), ("ini", "Controls", "add", True, True))
         self.assertEqual(azahar[0]["values"], {"hotkey_swap": "engine:gamepad,code:106",
                                                "hotkey_cycle_layout": "engine:gamepad,code:107"})
+        seedless = [r for r in profile("seedlessds")["provision"] if r.get("stickClicks")]
+        self.assertEqual(len(seedless), 1)
+        self.assertEqual((seedless[0]["format"], seedless[0]["type"], seedless[0]["file"], seedless[0].get("mode"),
+                          seedless[0].get("always"), seedless[0].get("unique")),
+                         ("xml_prefs", "int", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", "add", True,
+                          ["s_", "k_"]))
+        self.assertEqual(seedless[0]["values"], {"s_4": "106", "s_8": "107"})
         # The other rules never bind a stick click.
         for name in ("watermelonds", "azahar", "seedlessds"):
             for r in profile(name)["provision"]:
                 if not r.get("stickClicks"):
                     self.assertIsNone(re.search(r'(?<![\d.])10[67](?![\d.])', json.dumps(r)), (name, r))
-        self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_[458]"')
+        # Swap layouts 1 and 2 (s_5) stays the user's, and so does Linux's touch pointer (s_10).
+        self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_(5|10)"')
 
     def test_l3_r3_follow_the_combo(self):
         """The hotkey combo's own change runs provisioning (the rules, which read the combo themselves,
@@ -244,6 +252,8 @@ class Engine(util.TestCase):
                      "Provision.AzaharL3R3OffWhenTheUserLaterUsesTheButton",
                      # merged with hkfirst53 (dslayout53-9): a key in a user's chord is in use too
                      "Provision.WatermelonDsL3R3ChordCountsAsInUse",
+                     # CU-ARCD-21: SeedlessDS too
+                     "Provision.SeedlessDsL3R3NeverOverTheUsersBinds", "Provision.SeedlessDsL3R3FollowTheCombo",
                      # owner54-6: sharp-bilinear-simple, set once
                      "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
                      "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",

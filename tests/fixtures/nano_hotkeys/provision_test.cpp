@@ -73,6 +73,7 @@ int provision(const std::string& id, const std::string& device, const std::strin
 }
 
 const char kSeedless[] = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml";
+const char kSeedlessKeys[] = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
 const char kMelon[] = "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
 const char kHead[] = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
 
@@ -249,12 +250,14 @@ TEST(Provision, SeedlessDsShortcutsStillBind) {
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/keymap.xml";
     spit(file, std::string(kHead) + "<map>\n    <int name=\"s_1\" value=\"0\" />\n</map>\n");
-    ASSERT_EQ(provision("seedlessds", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", file), 1);
+    ASSERT_EQ(provision("seedlessds", kSeedlessKeys, file), 2);
     EXPECT_EQ(slurp(file), std::string(kHead) +
                                "<map>\n"
                                "    <int name=\"s_1\" value=\"136\" />\n"
                                "    <int name=\"s_2\" value=\"132\" />\n"
                                "    <int name=\"s_3\" value=\"134\" />\n"
+                               "    <int name=\"s_4\" value=\"106\" />\n"
+                               "    <int name=\"s_8\" value=\"107\" />\n"
                                "</map>\n");
 }
 
@@ -388,6 +391,83 @@ TEST(Provision, WatermelonDsL3R3NeverOverTheUsersBinds) {
     provision("watermelonds", kMelonControls, moved, state(sc, true));
     EXPECT_EQ(melonBind(slurp(moved), "CYCLE_LAYOUT"), "key:107");
     EXPECT_EQ(melonBind(slurp(moved), "SWAP_SCREENS"), "none");
+}
+
+std::string seedlessKey(const std::string& name, int code) {
+    return "    <int name=\"" + name + "\" value=\"" + std::to_string(code) + "\" />\n";
+}
+
+// CU-ARCD-21: SeedlessDS's L3 (Swap Screens, s_4) and R3 (Cycle Layouts, s_8), never over a bind of the
+// user's. "is" is what the file has, "wanted" what it has after a run.
+TEST(Provision, SeedlessDsL3R3NeverOverTheUsersBinds) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
+    const std::string file = app + "/shared_prefs/keymap.xml", sc = app + "/owned";
+    const std::string hot = seedlessKey("s_1", 136) + seedlessKey("s_2", 132) + seedlessKey("s_3", 134);
+    const struct {
+        const char* what;
+        std::string is, added;
+    } cases[] = {
+        {"nothing of the user's", "", seedlessKey("s_4", 106) + seedlessKey("s_8", 107)},
+        {"their own keys for both", seedlessKey("s_4", 104) + seedlessKey("s_8", 105), ""},
+        {"their own swap on R3", seedlessKey("s_4", 107), ""},
+        {"L3 is their DS button", seedlessKey("k_6", 106), seedlessKey("s_8", 107)},
+        {"L3 is their noise", seedlessKey("s_7", 106), seedlessKey("s_8", 107)},
+        {"R3 is their touch pointer (Linux)", seedlessKey("s_10", 107), seedlessKey("s_4", 106)},
+        {"another key map has them", seedlessKey("p1_s_1", 106) + seedlessKey("p2_k_4", 107),
+         seedlessKey("s_4", 106) + seedlessKey("s_8", 107)},
+        {"unbound with a 0", seedlessKey("s_4", 0) + seedlessKey("s_8", 107), "="},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        nanoowned::testOwnedFiles().erase(sc);
+        spit(file, std::string(kHead) + "<map>\n" + hot + c.is + "</map>\n");
+        provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+        const std::string want = std::string(c.added) == "=" ? seedlessKey("s_4", 106) + seedlessKey("s_8", 107) : c.is + c.added;
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + want + "</map>\n", slurp(file));
+        // A second run changes nothing.
+        provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + want + "</map>\n", slurp(file));
+        // The combo becomes L3 + R3: only what Nano bound goes.
+        provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+        const std::string left = std::string(c.added) == "=" ? seedlessKey("s_8", 107) : c.is;
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + left + "</map>\n", slurp(file));
+    }
+    nanoowned::testOwnedFiles().erase(sc);
+}
+
+TEST(Provision, SeedlessDsL3R3FollowTheCombo) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
+    const std::string file = app + "/shared_prefs/keymap.xml", sc = app + "/owned";
+    nanoowned::testOwnedFiles().erase(sc);
+    auto has = [&](const std::string& entry) { return slurp(file).find(entry) != std::string::npos; };
+    // The combo on the sticks before the first game: the hotkeys, and neither of the two.
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_TRUE(has(seedlessKey("s_2", 132)));
+    EXPECT_FALSE(has("s_4") || has("s_8"));
+    // Another combo: both. Back again: neither, and once more both.
+    provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    EXPECT_TRUE(has(seedlessKey("s_4", 106)) && has(seedlessKey("s_8", 107)));
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    EXPECT_EQ("106", rec.values["s_4"]);
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_FALSE(has("s_4") || has("s_8"));
+    EXPECT_FALSE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    // The user gives Cycle Layouts L2: theirs, the combo leaves it.
+    std::string t = slurp(file);
+    const std::string from = seedlessKey("s_8", 107);
+    ASSERT_NE(t.find(from), std::string::npos);
+    t.replace(t.find(from), from.size(), seedlessKey("s_8", 104));
+    spit(file, t);
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_TRUE(has(seedlessKey("s_8", 104)));
+    EXPECT_FALSE(has("s_4"));
+    nanoowned::testOwnedFiles().erase(sc);
 }
 
 // With the combo already L3 + R3 before Nano ever bound them: nothing bound.
