@@ -642,18 +642,11 @@ fn spd_unlock(
 
     // Pre-arm: the tool starts waiting first, then the user plugs in, so
     // it catches the first BootROM appearance.
-    rep.stage(
-        if opts.probe {
-            "unlock_probe"
-        } else {
-            "unlock_wait"
-        },
-        if opts.probe {
-            "Probing download mode (handshake only)"
-        } else {
-            "Waiting for the device"
-        },
-    );
+    if opts.probe {
+        rep.stage("unlock_probe", "Probing download mode (handshake only)");
+    } else {
+        rep.stage("unlock_wait", "Waiting for the device");
+    }
     let download_step = crate::resolve::trs(&d.guides.download_mode, &d.name)
         .into_iter()
         .next();
@@ -661,10 +654,10 @@ fn spd_unlock(
         rep.prompt(
             "unlock_probe",
             "Turn it off, then plug it in when ready",
-            &format!(
-                "Probe only: the installer captures the {} in download mode, handshakes and checks its BootROM version, sending nothing beyond the sync byte — nothing is erased or unlocked. Only plug in the {} you selected: download mode can't tell Unisoc models apart. Turn it completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer.",
-                d.name, d.name
-            ),
+            &crate::i18n::tr(
+                "Probe only: the installer captures the {device} in download mode, handshakes and checks its BootROM version, sending nothing beyond the sync byte — nothing is erased or unlocked. Only plug in the {device} you selected: download mode can't tell Unisoc models apart. Turn it completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer.",
+            )
+            .replace("{device}", &d.name),
             None,
         );
     } else {
