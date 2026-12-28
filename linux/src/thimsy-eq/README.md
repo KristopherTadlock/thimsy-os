@@ -53,8 +53,8 @@ In this order; a stage that is off, and a band at 0 dB, leave every sample as it
 | Headroom and Preamp | lowers the input by what the raised bands add to pink noise (Bass at +12: 5.1 dB; all five: 13.6 dB), so a raised band changes the tone and hardly the volume; then Preamp |
 | Five bands, -12 to +12 dB | Bass: a low shelf at 180 Hz. Low Mids, Mids, High Mids: peaks at 500, 1200 and 3000 Hz. Treble: a high shelf at 7000 Hz. A shelf gives half its value at its frequency and all of it beyond |
 | Crystalizer | adds a softly bent copy of what lies above its frequency |
-| Bass Limiter | when what lies below Bass Frequency passes the threshold, it goes down to about the threshold; what lies above stays |
-| Mid Protector | the same between Mid High-Pass and Mid Low-Pass, on what both channels share |
+| Bass Limiter | when what lies below Bass Frequency passes the threshold, it goes down to about the threshold; what lies above stays. The louder channel decides for both |
+| Mid Protector | the same between Mid High-Pass and Mid Low-Pass |
 | Stereo Widener | makes louder what differs between the channels above its frequency |
 | Postgain | |
 | Last limiter | full scale is the ceiling; lets go over 200 ms; below full scale it changes nothing |

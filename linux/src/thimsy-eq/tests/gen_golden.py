@@ -216,7 +216,7 @@ def _decay(ms: float, rate: float) -> float:
 
 class Copy:
     """The chain at one set of settings. A filter that `old`, the copy that plays now, has too goes on from
-    its memory; the others start from silence."""
+    its memory, and so does a limiter whatever its corners are now; the others start from silence."""
 
     def __init__(self, p: Params, rate: float, old: Optional["Copy"] = None) -> None:
         self.p = p
@@ -241,7 +241,7 @@ class Copy:
         self.last_rel = _decay(200.0, rate)
 
         self.z_band = [[0.0] * 4 for _ in BAND_HZ]
-        self.z_cryst, self.z_bass, self.z_mid = [0.0] * 2, [0.0] * 6, [0.0] * 4
+        self.z_cryst, self.z_bass, self.z_mid = [0.0] * 2, [0.0] * 6, [0.0] * 6
         self.z_wide, self.z_last = [0.0], [0.0]
         if old is None or not old.on:
             return
@@ -251,9 +251,9 @@ class Copy:
                 self.z_band[i] = list(old.z_band[i])
         if p.cryst and q.cryst and q.cryst_hz == p.cryst_hz:
             self.z_cryst = list(old.z_cryst)
-        if p.bass and q.bass and q.bass_hz == p.bass_hz:
+        if p.bass and q.bass:
             self.z_bass = list(old.z_bass)
-        if p.mid and q.mid and (q.mid_low, q.mid_high) == (p.mid_low, p.mid_high):
+        if p.mid and q.mid:
             self.z_mid = list(old.z_mid)
         if p.wide and q.wide and q.wide_hz == p.wide_hz:
             self.z_wide = list(old.z_wide)
@@ -340,15 +340,16 @@ class Copy:
 
     def _mid_protector(self, left: List[float], right: List[float]) -> None:
         k, thr = self.mid_split[0], self.p.mid_thr
-        s1, s2, peak, e = self.z_mid
+        s1l, s2l, s1r, s2r, peak, e = self.z_mid
         for i, (xl, xr) in enumerate(zip(left, right)):
-            v1, _, s1, s2 = self._svf(self.mid_split, f32(0.5 * f32(xl + xr)), s1, s2)
-            band = f32(k * v1)
-            peak, e = self._follow(self.mid_level, abs(band), peak, e)
+            v1l, _, s1l, s2l = self._svf(self.mid_split, xl, s1l, s2l)
+            v1r, _, s1r, s2r = self._svf(self.mid_split, xr, s1r, s2r)
+            band_l, band_r = f32(k * v1l), f32(k * v1r)
+            peak, e = self._follow(self.mid_level, max(abs(band_l), abs(band_r)), peak, e)
             if e > thr:
-                d = f32(f32(f32(thr / e) - 1.0) * band)
-                left[i], right[i] = f32(xl + d), f32(xr + d)
-        self.z_mid = [s1, s2, peak, e]
+                down = f32(f32(thr / e) - 1.0)
+                left[i], right[i] = f32(xl + f32(down * band_l)), f32(xr + f32(down * band_r))
+        self.z_mid = [s1l, s2l, s1r, s2r, peak, e]
 
     def _widener(self, left: List[float], right: List[float]) -> None:
         _, b = self.wide_pole
@@ -492,6 +493,13 @@ CASES: List[Tuple[str, Dict[str, str]]] = [
 CHANGES: List[Tuple[str, Dict[str, str], int, Dict[str, str]]] = [
     ("bands-moved-while-playing", dict(EN, **bands(-6, 0, 4, 0, 0), **{"persist.sys.spk.wide": "1"}), 30,
      dict(EN, **bands(6, 0, 4, 0, -5), **{"persist.sys.spk.wide": "1"})),
+    ("limiter-corners-moved-while-playing", dict(EN, **{
+        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.05", "persist.sys.spk.lbp.fc": "200",
+        "persist.sys.spk.mp": "1", "persist.sys.spk.mp.thr": "0.05", "persist.sys.spk.mp.hpf": "200",
+    }), 30, dict(EN, **{
+        "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.05", "persist.sys.spk.lbp.fc": "300",
+        "persist.sys.spk.mp": "1", "persist.sys.spk.mp.thr": "0.05", "persist.sys.spk.mp.hpf": "400",
+    })),
 ]
 
 

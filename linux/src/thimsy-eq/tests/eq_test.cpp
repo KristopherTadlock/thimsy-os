@@ -620,9 +620,54 @@ TEST(Sound, MidProtectorHoldsWhatLiesBetweenItsCorners) {
     narrow["persist.sys.spk.mp.lpf"] = "2000";
     EXPECT_NEAR(levelOf(played(narrow, tone(1500.0, 0.9, 24000)), 1500.0), 0.33, 0.03);
     EXPECT_NEAR(levelOf(played(narrow, tone(300.0, 0.9, 24000)), 300.0), 0.9, 0.01);
-    // What only one side of the stereo image has is not the middle.
-    const std::vector<float> opposite = tone(1000.0, 0.9, 4800, 48000, true);
-    EXPECT_TRUE(played(on, opposite) == opposite);
+    // Opposite in the two channels: held as well.
+    EXPECT_NEAR(levelOf(played(on, tone(1000.0, 0.9, 24000, 48000, true)), 1000.0), 0.30, 0.02);
+}
+
+TEST(Sound, ALimiterHoldsASoundInOneSpeakerAndKeepsTheOtherSilent) {
+    const struct {
+        const char* on;
+        const char* thr;
+        double hz;
+    } limiters[] = {{"persist.sys.spk.lbp", "persist.sys.spk.lbp.thr", 80.0},
+                    {"persist.sys.spk.mp", "persist.sys.spk.mp.thr", 1000.0}};
+    for (const auto& l : limiters) {
+        std::vector<float> x = tone(l.hz, 0.9, 24000);
+        for (size_t i = 0; i < x.size(); i += 2) x[i + 1] = 0.f;
+        x = played({{l.on, "1"}, {l.thr, "0.30"}}, x);
+        EXPECT_NEAR(levelOf(x, l.hz), 0.32, 0.04) << l.on;
+        for (size_t i = 0; i < x.size(); i += 2) ASSERT_EQ(x[i + 1], 0.f) << l.on;
+    }
+}
+
+TEST(Sound, ALimitersFrequencyMovedWhileItHoldsDoesNotLetGo) {
+    // With the slowest attack a level measured afresh came through at almost 0.9 for some 50 ms.
+    const struct {
+        double hz;
+        Settings before;
+        const char* slider;
+        const char* moved;
+    } cases[] = {
+            {60.0,
+             {{"persist.sys.spk.lbp", "1"}, {"persist.sys.spk.lbp.thr", "0.30"}, {"persist.sys.spk.lbp.atk", "50"},
+              {"persist.sys.spk.lbp.fc", "200"}},
+             "persist.sys.spk.lbp.fc", "205"},
+            {1000.0,
+             {{"persist.sys.spk.mp", "1"}, {"persist.sys.spk.mp.thr", "0.30"}, {"persist.sys.spk.mp.atk", "50"},
+              {"persist.sys.spk.mp.hpf", "200"}},
+             "persist.sys.spk.mp.hpf", "210"},
+    };
+    for (const auto& c : cases) {
+        Settings after = c.before;
+        after[c.slider] = c.moved;
+        gammaeq::Chain chain;
+        chain.start(paramsOf(c.before), 48000);
+        std::vector<float> x = tone(c.hz, 0.9, 48000);
+        chain.process(x.data(), 36000);
+        chain.set(paramsOf(after));
+        chain.process(x.data() + 2 * 36000, 12000);
+        EXPECT_LT(peakOf(std::vector<float>(x.begin() + 2 * 36000, x.end())), 0.35f) << c.slider;
+    }
 }
 
 TEST(Sound, LimitersWithNothingToHoldLeaveTheSamples) {

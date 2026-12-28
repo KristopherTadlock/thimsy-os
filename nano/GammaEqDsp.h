@@ -341,7 +341,7 @@ inline void runBassLimiter(const Split& s, const Follower& fo, float thr, float*
     level[1] = e;
 }
 
-// Mid Protector: the same between two corners, on what both channels share. What differs between them stays.
+// Mid Protector: the same between two corners.
 inline void runMidProtector(const Split& s, const Follower& fo, float thr, float* z, float* level, float* x,
                             size_t frames) {
 #ifdef __clang__
@@ -349,25 +349,34 @@ inline void runMidProtector(const Split& s, const Follower& fo, float thr, float
 #endif
     const float k = s.k, a1 = s.a1, a2 = s.a2, a3 = s.a3;
     const float atk = fo.atk, oneAtk = fo.oneAtk, rel = fo.rel;
-    float s1 = z[0], s2 = z[1];
+    float s1L = z[0], s2L = z[1], s1R = z[2], s2R = z[3];
     float peak = level[0], e = level[1];
     for (size_t i = 0; i < frames; i++) {
-        const float v3 = 0.5f * (x[2 * i] + x[2 * i + 1]) - s2;
-        const float v1 = a1 * s1 + a2 * v3;
-        const float v2 = s2 + a2 * s1 + a3 * v3;
-        s1 = 2.f * v1 - s1;
-        s2 = 2.f * v2 - s2;
-        const float band = k * v1;
-        peak = std::max(fabsf(band), rel * peak);
+        const float xl = x[2 * i], xr = x[2 * i + 1];
+        const float v3L = xl - s2L;
+        const float v3R = xr - s2R;
+        const float v1L = a1 * s1L + a2 * v3L;
+        const float v1R = a1 * s1R + a2 * v3R;
+        const float v2L = s2L + a2 * s1L + a3 * v3L;
+        const float v2R = s2R + a2 * s1R + a3 * v3R;
+        s1L = 2.f * v1L - s1L;
+        s1R = 2.f * v1R - s1R;
+        s2L = 2.f * v2L - s2L;
+        s2R = 2.f * v2R - s2R;
+        const float bandL = k * v1L;
+        const float bandR = k * v1R;
+        peak = std::max(std::max(fabsf(bandL), fabsf(bandR)), rel * peak);
         e = atk * e + oneAtk * peak;
         if (e > thr) {
-            const float d = (thr / e - 1.f) * band;
-            x[2 * i] += d;
-            x[2 * i + 1] += d;
+            const float down = thr / e - 1.f;
+            x[2 * i] = xl + down * bandL;
+            x[2 * i + 1] = xr + down * bandR;
         }
     }
-    z[0] = s1;
-    z[1] = s2;
+    z[0] = s1L;
+    z[1] = s2L;
+    z[2] = s1R;
+    z[3] = s2R;
     level[0] = peak;
     level[1] = e;
 }
@@ -424,7 +433,9 @@ inline bool allFinite(const float* v, size_t n) {
 class Copy {
  public:
     // Works out everything p needs at this rate. The filters start from the memory of `from`, the copy that
-    // plays now, where they are the same filters, and from silence elsewhere; nullptr: all from silence.
+    // plays now, where they are the same filters, and from silence elsewhere; nullptr: all from silence. A
+    // limiter that was on keeps its memory whatever its corners are now: one that measured the level afresh
+    // would let the sound jump up for as long as its attack.
     void load(const Params& p, uint32_t sampleRate, const Copy* from) {
         const float rate = static_cast<float>(sampleRate);
         p_ = p;
@@ -460,14 +471,13 @@ class Copy {
             on_ = true;
             bassSplit_ = bassSplit(p.bassHz, rate);
             bassLevel_ = followerOf(p.bassAtkMs, p.bassRelMs, rate);
-            if (keep && from->p_.bass != 0.f && from->p_.bassHz == p.bassHz) take(*from, kBass, 6);
+            if (keep && from->p_.bass != 0.f) take(*from, kBass, 6);
         }
         if (p.mid != 0.f) {
             on_ = true;
             midSplit_ = midSplit(p.midLowHz, p.midHighHz, rate);
             midLevel_ = followerOf(p.midAtkMs, p.midRelMs, rate);
-            if (keep && from->p_.mid != 0.f && from->p_.midLowHz == p.midLowHz && from->p_.midHighHz == p.midHighHz)
-                take(*from, kMid, 4);
+            if (keep && from->p_.mid != 0.f) take(*from, kMid, 6);
         }
         if (p.wide != 0.f) {
             on_ = true;
@@ -491,7 +501,7 @@ class Copy {
         if (p_.cryst != 0.f)
             runCrystalizer(crystPole_, p_.crystAmount, p_.crystMix, crystPre_, crystPost_, z_ + kCryst, x, frames);
         if (p_.bass != 0.f) runBassLimiter(bassSplit_, bassLevel_, p_.bassThr, z_ + kBass, z_ + kBass + 4, x, frames);
-        if (p_.mid != 0.f) runMidProtector(midSplit_, midLevel_, p_.midThr, z_ + kMid, z_ + kMid + 2, x, frames);
+        if (p_.mid != 0.f) runMidProtector(midSplit_, midLevel_, p_.midThr, z_ + kMid, z_ + kMid + 4, x, frames);
         if (p_.wide != 0.f) runWidener(widePole_, p_, z_ + kWide, x, frames);
         runGain(outGain_, x, frames);
         runLastLimiter(lastRel_, z_ + kLast, x, frames);
@@ -509,7 +519,7 @@ class Copy {
 
  private:
     // Where each stage's memory lies in z_.
-    enum { kBand = 0, kCryst = 4 * kBands, kBass = kCryst + 2, kMid = kBass + 6, kWide = kMid + 4, kLast, kMemory };
+    enum { kBand = 0, kCryst = 4 * kBands, kBass = kCryst + 2, kMid = kBass + 6, kWide = kMid + 6, kLast, kMemory };
 
     void take(const Copy& from, int at, int n) { std::copy(from.z_ + at, from.z_ + at + n, z_ + at); }
 
