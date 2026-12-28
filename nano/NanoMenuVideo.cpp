@@ -23,6 +23,7 @@
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
+#include "NanoMenuUtils.h"   // readSelfMounts
 
 #include <algorithm>
 #include <cstdint>
@@ -388,6 +389,30 @@ std::vector<std::string> NanoMenu::nanoMediaScanDirs(int kind, const std::vector
     return out;
 }
 
+// A card put in, or a drive or share that was mounted, after a library was scanned: its songs, photos and
+// videos come (back) by themselves. Settled home only, one look at the mount table every two seconds.
+// The scans start from the pending retries, which wait for a running scan and a computer's copy over MTP.
+void NanoMenu::mediaStorageTick() {
+    const int64_t now = android::uptimeMillis();
+    if (now - mMediaRootsLookMs < 2000) return;
+    mMediaRootsLookMs = now;
+    std::set<std::string> roots = nanosys::storageRoots(readSelfMounts());
+    if (roots == mMediaRoots) return;
+    if (mMusicLoaded && nanosys::storageCame(mMediaRoots, roots, mMusicFolders)) {
+        mMusicScanRetryAt = 0;
+        mMusicScanPending = true;
+    }
+    if (mPhotoLoaded && nanosys::storageCame(mMediaRoots, roots, mPhotoFolders)) {
+        mPhotoScanRetryAt = 0;
+        mPhotoScanPending = true;
+    }
+    if (mVideoLoaded && nanosys::storageCame(mMediaRoots, roots, mVideoFolders)) {
+        mVideoScanRetryAt = 0;
+        mVideoScanPending = true;
+    }
+    mMediaRoots = std::move(roots);
+}
+
 bool NanoMenu::videoStorageReady() const {
     // The last scan found nothing and a folder it could not read (a card that is out): not again at once.
     if (android::uptimeMillis() < mVideoScanRetryAt) return false;
@@ -401,7 +426,7 @@ bool NanoMenu::videoStorageReady() const {
         // A scan folder on a network share counts as ready without being opened. This runs from the
         // main loop every frame while a scan is pending, so probing a share here is a round trip to
         // the server per frame - and the mount existing is already the answer the probe is after.
-        if (f.rfind("/mnt/shares/", 0) == 0) return true;
+        if (f.rfind(nanosys::kShares, 0) == 0) return true;
         DIR* d = opendir(f.c_str());
         if (d) { closedir(d); return true; }
     }

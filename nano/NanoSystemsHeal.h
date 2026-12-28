@@ -90,6 +90,18 @@ bool drivesServed(const std::string& mediaRw, const std::string& mounts);
 // The first drive drivesServed waits for ("" when none), for the log.
 std::string driveNotServed(const std::string& mediaRw, const std::string& mounts);
 
+// Where the network shares are mounted.
+inline constexpr char kShares[] = "/mnt/shares/";
+
+// What of the storage apps see is mounted now: the mount points right under /storage and the network
+// shares under /mnt/shares, from /proc/self/mounts' text. An empty folder under /storage (Linux keeps one
+// for each drive it has seen) is none, and no server is asked.
+std::set<std::string> storageRoots(const std::string& mounts);
+// Something has come since before that a media library is to be scanned for: a card or a drive (every one's
+// media folders are scanned), or a share one of the library's own folders is on.
+bool storageCame(const std::set<std::string>& before, const std::set<std::string>& now,
+                 const std::vector<std::string>& folders);
+
 // A split-off folder right under a ROM root, and its catalog platform (platformForFolder).
 struct FoundFolder {
     std::string name;

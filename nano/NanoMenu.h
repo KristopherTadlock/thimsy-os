@@ -5637,6 +5637,9 @@ private:
     std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
     bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
     int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
+    void mediaStorageTick();               // a card, drive or share came: the media libraries are scanned for it
+    std::set<std::string> mMediaRoots;     // what was mounted at its last look (nanosys::storageRoots)
+    int64_t mMediaRootsLookMs = 0;
     std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
     bool mScrapeMoveNoRoom = false;   // the relocation found too little space and moved nothing (under mScrapeMutex)
     bool mScrapeMoveMode = false;          // the progress modal fronts a relocation (wording), until the next scrape

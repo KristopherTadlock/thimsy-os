@@ -4507,6 +4507,7 @@ bool NanoMenu::threadLoop() {
                     // hide the art while it is pulled, and follow a folder change made by the other
                     // nano process. Lives here, not in render(): the idle home draws no frames.
                     scraperStorageTick();
+                    mediaStorageTick();   // the songs, photos and videos of a card that has come
                     // Mouse mode must not survive an app's exit or crash into the home.
                     mouseModeHomeGuard();
                     // A scan deferred because external storage was not mounted yet

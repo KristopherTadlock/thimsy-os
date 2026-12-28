@@ -1868,6 +1868,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoMenuUtils.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoRowFit.h",
     "nano:NanoTextWrap.h",
