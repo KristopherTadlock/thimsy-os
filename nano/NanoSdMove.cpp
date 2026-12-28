@@ -381,7 +381,8 @@ int runArgv(const std::vector<std::string>& args, std::string* out, int timeoutM
 
 // Gives `path` (and everything under it, with recursive) the SELinux label of where it now is, as
 // nano-144's restorecon calls did, through the platform's FileOps (OA-4; W39-SYNC035B): Android runs
-// /system/bin/restorecon [-R] with the same timeout; Linux has no labels and does nothing.
+// /system/bin/restorecon [-R] (-RD in an app's private data) with the same timeout; Linux has no
+// labels and does nothing.
 static void sdRelabel(const std::string& path, bool recursive, int timeoutMs) {
     nanoseam::fileops::Options o;
     o.timeoutMs = timeoutMs;
@@ -1498,15 +1499,15 @@ static void hakuxRecover() {
 // An earlier build's move that stopped part way left native.nanomove (the folder as it was, on
 // internal storage). No `native` at all: it is put back as the folder. A real `native` beside it: each
 // internal-only child (the hard disk) that the folder lacks is moved back in from it. Nothing is
-// deleted or copied over; what is left in it stays for the owner.
-static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
+// deleted or copied over; what is left in it stays for the owner. What needs its label: *relabel.
+static void hakuxRestoreLeftover(const emusync::InternalOnly& t, std::vector<std::string>* relabel) {
     const std::string aside = std::string(kHakuxNative) + ".nanomove";
     struct stat st;
     if (lstat(aside.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
     if (lstat(kHakuxNative, &st) != 0) {
         if (rename(aside.c_str(), kHakuxNative) == 0) {
             ALOGW("sdmove: hakuX's folder left by an earlier move was put back");
-            sdRelabel(kHakuxNative, true, 120000);
+            relabel->push_back(kHakuxNative);
         }
         return;
     }
@@ -1524,16 +1525,38 @@ static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
         if (lstat(into.c_str(), &st) == 0) continue;   // hakuX made its own: the old one stays where it is
         if (rename((aside + "/" + n).c_str(), into.c_str()) == 0) {
             ALOGW("sdmove: hakuX's %s left by an earlier move was put back", n.c_str());
-            sdRelabel(into, true, 120000);
+            relabel->push_back(into);
         }
     }
 }
 
+// The folder p itself and what is directly in it have the label `want` (len bytes). Not the whole tree:
+// this is asked at every look, and hakuX's C: holds thousands of files.
+static bool hakuxLabelled(const std::string& p, const char* want, ssize_t len) {
+    const auto same = [want, len](const std::string& f) {
+        char have[256] = {};
+        const ssize_t n = lgetxattr(f.c_str(), "security.selinux", have, sizeof have - 1);
+        return n == len && memcmp(want, have, (size_t)len) == 0;
+    };
+    if (!same(p)) return false;
+    bool ok = true;
+    if (DIR* d = opendir(p.c_str())) {
+        while (dirent* e = readdir(d)) {
+            const std::string n = e->d_name;
+            if (n == "." || n == "..") continue;
+            if (!same(p + "/" + n)) { ok = false; break; }
+        }
+        closedir(d);
+    }
+    return ok;
+}
+
 // A real `native` whose internal-only folder (hdd) is not labelled as `native` is: a stop between
-// hakuxFinish's rename and its restorecon left it so, and hakuX could not open its disk. Labelled now.
-static void hakuxRelabel(const emusync::InternalOnly& t) {
+// hakuxFinish's rename and its restorecon left it so, or an earlier build, whose restorecon labelled
+// the folder and nothing in it. hakuX could not open its disk where SELinux enforces. Added to *relabel.
+static void hakuxRelabel(const emusync::InternalOnly& t, std::vector<std::string>* relabel) {
     struct stat st;
-    char want[256] = {}, have[256] = {};
+    char want[256] = {};
     if (lstat(kHakuxNative, &st) != 0 || !S_ISDIR(st.st_mode)) return;
     const ssize_t wn = lgetxattr(kHakuxNative, "security.selinux", want, sizeof want - 1);
     if (wn <= 0) return;
@@ -1548,11 +1571,23 @@ static void hakuxRelabel(const emusync::InternalOnly& t) {
     for (const auto& n : kids) {
         const std::string p = std::string(kHakuxNative) + "/" + n;
         if (lstat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        const ssize_t hn = lgetxattr(p.c_str(), "security.selinux", have, sizeof have - 1);
-        if (hn == wn && memcmp(want, have, (size_t)wn) == 0) continue;
-        ALOGW("sdmove: hakuX's %s was not labelled as its folder (a move stopped part way); labelled now", n.c_str());
-        sdRelabel(p, true, 120000);
+        if (hakuxLabelled(p, want, wn) || std::find(relabel->begin(), relabel->end(), p) != relabel->end()) continue;
+        ALOGW("sdmove: hakuX's %s was not labelled as its folder; labelled now", n.c_str());
+        relabel->push_back(p);
     }
+}
+
+// Labels the trees on a thread of its own: a hard disk holds thousands of files and emuMoveStart runs on
+// the render thread (Nano's 8 s watchdog). Only labels change, so nothing waits for it. While an earlier
+// one still runs nothing is started; the next look finds what is left (hakuxRelabel).
+static void hakuxRelabelAside(std::vector<std::string> paths) {
+    static std::atomic<bool> sBusy{false};
+    if (paths.empty() || sBusy.exchange(true)) return;
+    std::thread([paths = std::move(paths)]() {
+        nanoThreadNormalPriority();
+        for (const auto& p : paths) sdRelabel(p, true, 120000);
+        sBusy = false;
+    }).detach();
 }
 
 // Both folders hold the same names, and every file the same size (the copy engine checked each
@@ -2352,8 +2387,12 @@ void NanoMenu::emuMoveStart() {
         const emusync::InternalOnly* split = emusync::internalOnlyFor(kHakuxPkg);
         const std::string cardNative = card + "/hakux/native";
         hakuxRecover();
-        if (split) hakuxRestoreLeftover(*split);
-        if (split) hakuxRelabel(*split);
+        if (split) {
+            std::vector<std::string> relabel;
+            hakuxRestoreLeftover(*split, &relabel);
+            hakuxRelabel(*split, &relabel);
+            hakuxRelabelAside(std::move(relabel));
+        }
         // hakuX never started (no `native` yet) and the card holds a hard disk: `native` is first made
         // the old whole-folder link to the card's folder (as test 50 made it), so the copy below is the
         // migration (hakuxhdd-2: the disk copied in, then the link swapped for a real folder). A copy
