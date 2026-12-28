@@ -15,8 +15,9 @@
  */
 
 // thimsy-nano's main() (docs/linux/IMPLEMENTATION.md B.7, G9, G7-main): the Linux build links this
-// file instead of nano/main.cpp. thimsy-session starts it (linux/docs/session.md) as root, in its own
-// mount namespace, with stdout and stderr in /run/thimsy/log/nano/nano.log.
+// file instead of nano/main.cpp. thimsy-session starts it (linux/docs/session.md) as the user nano
+// (Session.cpp kNanoRunsAsNano), in its own mount namespace, with stdout and stderr in
+// /run/thimsy/log/nano/nano.log.
 //
 // It sets up the platform before any thread exists, installs the Linux platform
 // (LinuxPlatform.cpp), then runs main.cpp's boot steps through the shared nanoBootSequence()
@@ -31,7 +32,9 @@
 //                                                     (skip_nano, app_launched, the flasher that has
 //                                                     the screen) are Android's: the stage starts it
 //                                                     only for a running game
-//   overlay_home stray-instance guard                 left out: no overlay, so no stray
+//   overlay_home stray-instance guard                 left out: the overlay here is never the
+//                                                     home, and the session starts the home only once
+//                                                     the stage, and its overlay, have gone
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
 //                                                     drmEarlySplash opens and takes the card itself
 //                                                     (gEarlyDrmFd stays -1, as on Qualcomm)
