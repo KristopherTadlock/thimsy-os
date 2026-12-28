@@ -197,6 +197,34 @@ class KeyDrivers(util.TestCase):
                   ev(750, F2, True), ev(750 + HOLD, F2, False)]
         self.assertEqual(out["events"], first + second)
 
+    def two_swaps(self, *steps, second):
+        """Two disc swaps, the second's first key down at SECOND; STEPS come after the first press at 0."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        press = {"run": seq, "action": "disc_next"}
+        out = self.drive([{"at": 0, **press}] + [{**s, **press} if s.pop("press", False) else s for s in steps], 3000)
+        want = []
+        for start in (0, second):
+            for i, key in enumerate((F2, F4, F2)):
+                want += [[start + 150 * i, key, True], [start + 150 * i + HOLD, key, False]]
+        return [[e["at"], e["key"], e["down"]] for e in out["events"]], want
+
+    def test_a_second_press_near_the_end_is_a_whole_sequence(self):
+        """Disc 3: a second swap pressed as the first one's last key is down, or just let go. Its Page Up let
+        go and pressed again at one instant is no press to RetroArch, and the tray would stay open."""
+        for at in (301, 350, 399, 401, 449):
+            got, want = self.two_swaps({"at": at, "press": True}, second=450)
+            self.assertEqual(got, want, at)
+
+    def test_a_handler_held_up_keeps_two_sequences_apart(self):
+        """The handler stands still from before the last key's release (400) until after the first sequence's
+        end (450): the second still starts 50 ms after the release, pressed before the stall or after it."""
+        for steps in ([{"at": 50, "press": True}, {"at": 360, "stall": 470}],
+                      [{"at": 350, "press": True}, {"at": 360, "stall": 470}],
+                      [{"at": 360, "stall": 470}, {"at": 470, "press": True}]):
+            got, want = self.two_swaps(*steps, second=520)
+            want[5][0] = 470   # let go late
+            self.assertEqual(got, want)
+
     def test_sequence_after_one_ended_starts_at_once(self):
         seq = {"driver": "key_sequence", "keys": ["F2", "F4"], "gap_ms": 150}
         out = self.drive([{"at": 0, "run": seq, "action": "disc_next"},

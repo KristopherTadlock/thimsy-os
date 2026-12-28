@@ -17773,10 +17773,10 @@ index 00000000000..e02d7126546
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..c5e5d401d9d
+index 00000000000..425206994f0
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,576 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17885,7 +17885,7 @@ index 00000000000..c5e5d401d9d
 +    private final Map<Integer, Runnable> mTapUps = new HashMap<>();
 +
 +    // key_sequence: the gap between its taps unless the profile gives gap_ms, the taps still to come
-+    // ({key, meta, wait before it}, in order), and the app, launch and action they are for.
++    // ({key, meta, gap after it}, in order), and the app, launch and action they are for.
 +    static final long SEQUENCE_GAP_MS = 150;
 +    private static final int SEQUENCE_MAX_STEPS = 32;
 +    private final ArrayDeque<long[]> mSeqSteps = new ArrayDeque<>();
@@ -17893,6 +17893,11 @@ index 00000000000..c5e5d401d9d
 +    private String mSeqLaunch;
 +    private String mSeqAction;
 +    private final Runnable mSeqNext = this::sequenceStep;
++    // The last tap: its key, the gap after it, and when the next one may come, of this sequence or the one
++    // that follows it.
++    private int mSeqKey;
++    private long mSeqGap;
++    private long mSeqFreeAt;
 +    // A sequence cut short (reset: the overlay, quit, sleep) waits, its next tap held back, and goes on
 +    // once the app is back in front: checked every SEQUENCE_RESUME_POLL_MS, then the next tap after
 +    // SEQUENCE_RESUME_SETTLE_MS (the overlay thaws the app as it goes). Another app or launch, or half
@@ -18132,17 +18137,25 @@ index 00000000000..c5e5d401d9d
 +            for (int i = mods.length - 1; i >= 0; i--) {
 +                if ((meta & bits[i]) != 0) injectKey(mods[i], 0, false);
 +            }
++            // A sequence's key let go late (the handler was held up): the next tap still comes as long after
++            // it as when the handler is on time, never at the same instant.
++            if (key == mSeqKey) {
++                mSeqFreeAt = Math.max(mSeqFreeAt,
++                        SystemClock.uptimeMillis() + Math.max(0, mSeqGap - TAP_HOLD_MS));
++            }
 +        };
 +        mTapUps.put(key, up);
 +        mHandler.postDelayed(up, TAP_HOLD_MS);
 +    }
 +
 +    // {"driver": "key_sequence", "keys": ["F11", "F12", "F11"], "gap_ms": 150}: taps each key in
-+    // turn (as the key driver does, with "mods" on each), gap_ms apart. A press while one is still
-+    // going waits for it, so two presses are two whole sequences: RetroArch's disc swap opens the
-+    // tray, picks the next disc and closes it again, and half of that would leave the tray open. So
-+    // a sequence is never cut short: one the overlay, quit or sleep stopped waits (pauseSequence),
-+    // and a press of the same action while it waits sends its rest now rather than another.
++    // turn (as the key driver does, with "mods" on each), gap_ms apart. It ends a gap after its last
++    // tap, and a press while one is still going waits for it: an emulator that reads its keys once a
++    // frame does not see the same key let go and pressed again at once. So two presses are two whole
++    // sequences: RetroArch's disc swap opens the tray, picks the next disc and closes it again, and half
++    // of that would leave the tray open. So a sequence is never cut short: one the overlay, quit or sleep
++    // stopped waits (pauseSequence), and a press of the same action while it waits sends its rest now
++    // rather than another.
 +    private boolean sequence(JSONObject spec, String pkg, String action) {
 +        final JSONArray keys = spec.optJSONArray("keys");
 +        if (keys == null || keys.length() == 0) {
@@ -18169,7 +18182,7 @@ index 00000000000..c5e5d401d9d
 +        final long gap = Math.max(0, Math.min(spec.optLong("gap_ms", SEQUENCE_GAP_MS), 5000));
 +        final boolean idle = mSeqSteps.isEmpty();
 +        for (int i = 0; i < codes.length; i++) {
-+            mSeqSteps.add(new long[] {codes[i], meta, i == 0 && idle ? 0 : gap});
++            mSeqSteps.add(new long[] {codes[i], meta, gap});
 +        }
 +        mSeqPkg = pkg;
 +        if (idle) {
@@ -18181,7 +18194,8 @@ index 00000000000..c5e5d401d9d
 +    }
 +
 +    // The sequence's next tap, then the wait for the one after. It stops if the app left the front or
-+    // another launch replaced the game, and waits while the app is not in front.
++    // another launch replaced the game, and waits while the app is not in front or the last tap's gap
++    // is not over.
 +    private void sequenceStep() {
 +        if (mSeqSteps.isEmpty()) return;
 +        if (!sequenceAppStays()) {
@@ -18192,11 +18206,18 @@ index 00000000000..c5e5d401d9d
 +            pauseSequence();
 +            return;
 +        }
++        final long wait = mSeqFreeAt - SystemClock.uptimeMillis();
++        if (wait > 0) {
++            mHandler.postDelayed(mSeqNext, wait);
++            return;
++        }
 +        mSeqPaused = false;
 +        final long[] step = mSeqSteps.poll();
 +        tap((int) step[0], (int) step[1]);
-+        final long[] next = mSeqSteps.peek();
-+        if (next != null) mHandler.postDelayed(mSeqNext, next[2]);
++        mSeqKey = (int) step[0];
++        mSeqGap = step[2];
++        mSeqFreeAt = SystemClock.uptimeMillis() + mSeqGap;
++        if (!mSeqSteps.isEmpty()) mHandler.postDelayed(mSeqNext, mSeqGap);
 +    }
 +
 +    // The sequence's app is still in front, running the launch it was for.
