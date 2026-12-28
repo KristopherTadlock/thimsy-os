@@ -220,14 +220,14 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_DPICHANGED: {
       const RECT suggested = *reinterpret_cast<RECT*>(lparam);
       RECT frame = suggested;
+      HMONITOR monitor = nullptr;
       // A maximised window overhangs the work area on purpose, and a minimised
       // one is parked outside the screens.
       if (!IsZoomed(hwnd) && !IsIconic(hwnd)) {
         // Dragged by the right half of its title bar, the grown window can lie
         // mostly on the screen it came from: then the screen it is on now.
         const UINT dpi = LOWORD(wparam);
-        HMONITOR monitor =
-            MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST);
+        monitor = MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST);
         if (FlutterDesktopGetDpiForMonitor(monitor) != dpi) {
           monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         }
@@ -240,6 +240,7 @@ Win32Window::MessageHandler(HWND hwnd,
       const bool cut = width < suggested.right - suggested.left ||
                        height < suggested.bottom - suggested.top;
       cut_in_drag_ = in_size_move_ && cut ? SIZE{width, height} : SIZE{};
+      cut_monitor_ = monitor;
 
       SetWindowPos(hwnd, nullptr, frame.left, frame.top, width, height,
                    SWP_NOZORDER | SWP_NOACTIVATE);
@@ -262,8 +263,14 @@ Win32Window::MessageHandler(HWND hwnd,
       if (cut.cx != 0 && GetWindowRect(hwnd, &rect) &&
           rect.right - rect.left == cut.cx &&
           rect.bottom - rect.top == cut.cy) {
-        const RECT frame = FitToWorkArea(
-            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), rect, false);
+        // Let go while it still lies mostly on the screen it came from, the
+        // window belongs on the one it was scaled for.
+        HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (FlutterDesktopGetDpiForMonitor(monitor) !=
+            FlutterDesktopGetDpiForMonitor(cut_monitor_)) {
+          monitor = cut_monitor_;
+        }
+        const RECT frame = FitToWorkArea(monitor, rect, false);
         SetWindowPos(hwnd, nullptr, frame.left, frame.top,
                      frame.right - frame.left, frame.bottom - frame.top,
                      SWP_NOZORDER | SWP_NOACTIVATE);

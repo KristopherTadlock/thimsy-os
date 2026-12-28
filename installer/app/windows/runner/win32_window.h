@@ -99,6 +99,9 @@ class Win32Window {
   // scaling during that move; zero if it was not cut.
   SIZE cut_in_drag_{};
 
+  // The screen it was cut for.
+  HMONITOR cut_monitor_ = nullptr;
+
   // window handle for top level window.
   HWND window_handle_ = nullptr;
 
