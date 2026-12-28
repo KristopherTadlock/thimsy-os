@@ -476,6 +476,49 @@ TEST(ButtonMapRetroArch, RemapPrecedenceGameThenFolderThenCore) {
     EXPECT_EQ("A", m["btn-b"]);
 }
 
+// The fixture with one of retroarch.cfg's settings changed.
+MapResult withRaSetting(const std::string& fixture, const std::string& was, const std::string& is, const Context& c) {
+    nanotest::TempDir t("bmapraset");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/retroarch/" + fixture), r);
+    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+    std::string cfg = slurp(path);
+    const size_t at = cfg.find(was);
+    if (at == std::string::npos) {
+        ADD_FAILURE() << "not in the fixture: " << was;
+        return MapResult();
+    }
+    cfg.replace(at, was.size(), is);
+    writeFile(path, cfg);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    return build(e, c, cube(), cat());
+}
+
+// Remap Binds off: the game's remap (L and R swapped, Select unmapped) moves nothing and is not named.
+TEST(ButtonMapRetroArch, RemapBindsOffMovesNoButton) {
+    const MapResult r = withRaSetting("remaps", "input_remap_binds_enable = \"true\"", "input_remap_binds_enable = \"false\"",
+                                      game("retroarch", "snes", "snes9x", "/storage/emulated/0/ROMs/SNES/Super Metroid (USA).sfc"));
+    auto m = rows(r, cube());
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    for (const auto& n : r.notes) EXPECT_EQ(std::string::npos, n.find("remap")) << n;
+}
+
+// Analog to Digital Type "Right Analog": the right stick is the D-pad of a core that reads no stick, and
+// stays a stick for one that does.
+TEST(ButtonMapRetroArch, RightStickAsTheDpad) {
+    const std::string was = "input_player1_analog_dpad_mode = \"1\"", is = "input_player1_analog_dpad_mode = \"2\"";
+    MapResult r = withRaSetting("shipped", was, is, game("retroarch", "snes", "snes9x"));
+    auto m = rows(r, cube());
+    EXPECT_EQ("D-pad / Right stick", m["dpad"]);
+    r = withRaSetting("psx_dualshock", was, is, game("retroarch", "psx", "mednafen_psx_hw"));
+    m = rows(r, cube());
+    EXPECT_EQ("D-pad", m["dpad"]);
+}
+
 TEST(ButtonMapRetroArch, DeviceTypeFromTheRemap) {
     const PadModel pad = cube();
     MapResult r = build(env("retroarch/shipped"), game("retroarch", "psx", "mednafen_psx_hw"), pad, cat());

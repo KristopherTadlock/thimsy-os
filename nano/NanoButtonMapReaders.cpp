@@ -1165,6 +1165,8 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     std::string remapDir = raRawOf(env, get(cfg, "input_remapping_directory"));
     if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
     std::string remapPath, remapText;   // the effective remap file, "" none
+    // RetroArch's Remap Binds off: a remap file moves no button; its device type and stick mode still hold.
+    const bool remapBinds = cfgOn(cfg, "input_remap_binds_enable", true);
     if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
         std::vector<std::pair<std::string, std::string>> tries;
         if (safeName(romBase)) tries.emplace_back(romBase, "Game remap: ");
@@ -1177,10 +1179,11 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             for (int s = 0; s < 24; s++) {
                 const std::string key = std::string(s < 16 ? "input_player1_btn_" : "input_player1_stk_") + kRaRemapNames[s];
                 int v;
-                if (parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
+                if (remapBinds && parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
             }
             parseInt(get(rmp, "input_libretro_device_p1"), &device);
             parseInt(get(rmp, "input_player1_analog_dpad_mode", std::to_string(dpadMode)), &dpadMode);
+            if (!remapBinds) break;   // the rows are not from the file
             res.notes.push_back(t.second + t.first + ".rmp");
             remapPath = remapDir + "/" + lib + "/" + t.first + ".rmp";
             remapText = text;
@@ -1305,12 +1308,14 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (!map.count(p + "y+")) map[p + "y+"] = a + ":down";
         if (!map.count(p + "y-")) map[p + "y-"] = a + ":up";
     }
-    // Left stick as D-pad, for a core that never reads a stick (it turns off once one does).
+    // Left (1) or right (2) stick as D-pad, for a core that never reads a stick (it turns off once one
+    // does). The forced modes are not shown: their numbers are not checked against RetroArch's source.
     const bool coreUsesLeftStick = map.count("l_x+") && !map["l_x+"].empty();
-    if (dpadMode == 1 && !coreUsesLeftStick) {
-        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus
+    const bool coreUsesRightStick = map.count("r_x+") && !map["r_x+"].empty();
+    if ((dpadMode == 1 && !coreUsesLeftStick) || (dpadMode == 2 && !coreUsesLeftStick && !coreUsesRightStick)) {
+        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus; r_ 4 later
         for (int d = 0; d < 4; d++)
-            for (const auto& in : phys[kFrom[d]]) addIn(&phys[4 + d], in);
+            for (const auto& in : phys[kFrom[d] + (dpadMode == 2 ? 4 : 0)]) addIn(&phys[4 + d], in);
     }
 
     auto anchorLike = [](const std::string& v) {
