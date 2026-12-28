@@ -516,7 +516,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
 - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
   child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
   system exactly like `ViewController`: a system whose games have none of the listed media types
-  renders with the override variant (`noMedia` beats `noVideos`). nano keeps one scraped image per
+  renders with the override variant (`noMedia` beats `noVideos`); with no variant chosen it is the
+  override of the theme's first variant (`nanoesde::variantForMedia`). nano keeps one scraped image per
   game (the box, reused for the video element), so every image/video mediaType maps onto "has a box".
   Art Book Next's `gamelist-list-metadata-cover` falls back to `gamelist-list-basic` for a coverless
   system; slate's `withVideos` falls back to the centred `noGameMedia` carousel. Gated by

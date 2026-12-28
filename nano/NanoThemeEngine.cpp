@@ -13,6 +13,7 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeFiles.h"     // folderHolds
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
@@ -218,6 +219,9 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
 
 namespace android {
 
+static const std::vector<std::string>& esdeMediaRoots();
+static const char* esdeMediaSubdir(const std::string& imageType);
+
 // True if any game in the system has scraped art matching one of `mediaTypes`. nano keeps a
 // single per-game image (the scraped box, also drawn for the video element) plus an optional
 // fanart, so every ES-DE image/video mediaType maps onto "has a box" and "fanart" onto "has a
@@ -233,14 +237,42 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
     }
     scraperEnsureLoaded();
     const XmbSystem& s = mXmbSystems[sysIdx];
+    // Whether the media folders of a game's folder hold anything of these types, each looked at once: a
+    // system without any must not look for a file per game, type and file type on the render thread.
+    std::unordered_map<std::string, bool> holds;
+    auto foldersHold = [&](const std::string& rom) {
+        std::vector<std::string> sysDirs, names;
+        if (!esdeMediaLayout(rom, -1, &sysDirs, &names, nullptr)) return false;
+        for (const auto& t : mediaTypes) {
+            const char* sub = esdeMediaSubdir(t);
+            if (!sub) continue;
+            for (const auto& root : esdeMediaRoots())
+                for (const auto& sd : sysDirs) {
+                    const std::string dir = root + sd + "/" + sub;
+                    auto it = holds.find(dir);
+                    if (it == holds.end()) it = holds.emplace(dir, esdefiles::folderHolds(dir)).first;
+                    if (it->second) return true;
+                }
+        }
+        return false;
+    };
+    std::string folder = "?";   // of the last game, and whether its media folders hold anything
+    bool held = false;
     for (const auto& rom : s.roms) {
+        const size_t sl = rom.find_last_of('/');
+        const size_t len = sl == std::string::npos ? 0 : sl;
+        if (len != folder.size() || rom.compare(0, len, folder) != 0) {
+            folder.assign(rom, 0, len);
+            held = foldersHold(rom);
+        }
         // Real ES-DE downloaded_media of the exact requested type. The DISPLAY path (esdeGameMediaTex
         // -> esdeGameMediaPath) reads downloaded_media FIRST, so the trigger MUST scan it too, or a
         // game whose only cover lives in ES-DE downloaded_media shows that cover while the layout
         // stays on the no-media fallback variant (Art Book Next's gamelist-list-metadata-cover would
         // stay on gamelist-list-basic even with a cover present). Cached per rom+type.
-        for (const auto& t : mediaTypes)
-            if (!esdeGameMediaPath(rom, t).empty() || !androidGameIcon(rom, t).empty()) return true;
+        if (held || nanoscraper::appFile(rom))
+            for (const auto& t : mediaTypes)
+                if (!esdeGameMediaPath(rom, t).empty() || !androidGameIcon(rom, t).empty()) return true;
         // nano's own scrape store: a single per-game box (also used for the video element) plus an
         // optional fanart, so a box/cover/screenshot/... type maps onto "has a box".
         const ScrapeEntry* se = scrapeEntryFor(rom);
@@ -251,28 +283,16 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
     return false;
 }
 
-// Resolve the effective variant for a focused system given the user-selected variant, applying
-// the selected variant's noMedia / noVideos overrides exactly as ES-DE's ViewController does:
-// noMedia (scan its mediaType list) takes precedence over noVideos (nano maps "video" onto its
-// box, so the noVideos condition is "no box" too). Returns the selected variant unchanged when
-// no override applies, the trigger set is empty, or the triggers are disabled by prop.
+// The variant to use for a system: the selected one, or the one its noMedia / noVideos trigger names for a
+// system without such media, as ES-DE's ViewController has it. With none selected it is the trigger of the
+// theme's first variant, which is the one drawn then (nanoesde::variantForMedia). nano maps "video" onto its
+// box, so the noVideos condition is "no box" too. ES-DE's ThemeVariantTriggers setting is a property here.
 std::string NanoMenu::esdeEffectiveVariant(const std::string& selectedVariant, int sysIdx) {
     char vt[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.variant_triggers", vt, "1");
-    if (vt[0] == '0') return selectedVariant;   // ES-DE's ThemeVariantTriggers, default on
-    const nanoesde::Capability* cap = nullptr;
-    for (const auto& v : mEsdeDoc.capabilities().variants)
-        if (v.name == selectedVariant) { cap = &v; break; }
-    if (!cap) return selectedVariant;
-    if (cap->triggerNoMedia.empty() && cap->triggerNoVideos.empty()) return selectedVariant;
-    // noMedia first (it wins when both would fire), then noVideos.
-    if (!cap->triggerNoMedia.empty() && !esdeSystemHasMedia(sysIdx, cap->triggerNoMediaTypes))
-        return cap->triggerNoMedia;
-    if (!cap->triggerNoVideos.empty()) {
-        static const std::vector<std::string> kVideo = {"video"};
-        if (!esdeSystemHasMedia(sysIdx, kVideo)) return cap->triggerNoVideos;
-    }
-    return selectedVariant;
+    if (vt[0] == '0') return selectedVariant;   // default on
+    return nanoesde::variantForMedia(selectedVariant, mEsdeDoc.capabilities().variants,
+                                     [&](const std::vector<std::string>& types) { return esdeSystemHasMedia(sysIdx, types); });
 }
 
 // ---------------------------------------------------------------- theme builds (worker threads)
@@ -556,6 +576,7 @@ bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
     }
     mEsdeDoc.swap(*doc);
     mEsdeDocKey = k;
+    mEsdeGamelistGrid = -1;   // a system without pictures can have a list where another has a grid
     ALOGI("esde: adopted %s theme (sys='%s' variant='%s') at %lld ms: %s, render thread waited %lld ms, parse %lld ms",
           why, k.sysTheme.c_str(), k.variant.c_str(), (long long)uptimeMillis(),
           prebuilt ? "started early" : "built on request", (long long)((int64_t)uptimeMillis() - t0),
@@ -565,7 +586,8 @@ bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
 
 // The variant to parse for a system: esdeEffectiveVariant's media check, except while storage is not
 // readable yet (media unknown), when the variant the last boot resolved for the system is used. The
-// focused system is resolved again once storage comes up (renderEsde, mEsdeMediaSig).
+// focused system is resolved again once storage comes up (renderEsde, mEsdeMediaSig). The records are the
+// chosen set's: the default standing in for another set (OA-37) goes to esdeEffectiveVariant itself.
 std::string NanoMenu::esdeVariantFor(const std::string& selVariant, int sysIdx, const std::string& sysTheme) {
     if (!mStorageReady && mEsdeMissingSet.empty()) {   // the records are the chosen set's, not a stand-in's
         for (const char* tag : {"foc", "repx", "rep"})
@@ -575,20 +597,6 @@ std::string NanoMenu::esdeVariantFor(const std::string& selVariant, int sysIdx, 
                     return r.second.variant;
     }
     return esdeEffectiveVariant(selVariant, sysIdx);
-}
-
-// The variant to parse the default standing in for another set with for a system (OA-37, or a failed
-// load): esdeEffectiveVariant's noMedia/noVideos trigger for the variant the stand-in resolves to
-// (esdethemefb::triggerBase: it is loaded with none chosen, so the theme's first), and its own
-// selection when none fires (standInVariant). esdeVariantFor's records are the chosen set's, not used.
-std::string NanoMenu::esdeStandInVariant(const std::string& selVariant, int sysIdx) {
-    const auto& vars = mEsdeDoc.capabilities().variants;
-    bool declared = false;
-    for (const auto& v : vars)
-        if (v.name == selVariant) { declared = true; break; }
-    const std::string base =
-        esdethemefb::triggerBase(selVariant, declared, vars.empty() ? std::string() : vars.front().name);
-    return esdethemefb::standInVariant(selVariant, base, esdeEffectiveVariant(base, sysIdx));
 }
 
 // Remember (k) or forget (nullptr) the build for a record tag; the file is rewritten on a change.
@@ -740,7 +748,7 @@ void NanoMenu::ensureEsdeTheme() {
     // for the representative system and reparse once if it resolves to a different variant.
     if (ok && repIdx >= 0) {
         // The stand-in (OA-37) follows its own variant's trigger, not the chosen set's records.
-        std::string eff = load == want ? esdeVariantFor(va, repIdx, sysTheme) : esdeStandInVariant(va, repIdx);
+        std::string eff = load == want ? esdeVariantFor(va, repIdx, sysTheme) : esdeEffectiveVariant(va, repIdx);
         if (eff != va) {
             EsdeBuildKey effKey = key;
             effKey.variant = eff;
@@ -907,7 +915,7 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
     if (standIn) {   // its own options, and its variant trigger for this system (as ensureEsdeTheme's)
         key.set = mEsdeDocKey.set; key.dir = mEsdeDocKey.dir;
         key.selVariant = mEsdeDocKey.selVariant;
-        key.variant = esdeStandInVariant(key.selVariant, sysIdx);
+        key.variant = esdeEffectiveVariant(key.selVariant, sysIdx);
         key.colorScheme = mEsdeDocKey.colorScheme; key.aspectRatio = mEsdeDocKey.aspectRatio;
         key.fontSize = mEsdeDocKey.fontSize;
     }
@@ -1944,6 +1952,20 @@ static const std::vector<std::string>& esdeMediaRoots() {
     return roots;
 }
 
+// ES-DE imageType -> downloaded_media subfolder, null for a type without one. "image" is the miximage.
+static const char* esdeMediaSubdir(const std::string& imageType) {
+    static const std::unordered_map<std::string, const char*> kSub = {
+        {"image", "miximages"},        {"miximage", "miximages"},
+        {"cover", "covers"},           {"backcover", "backcovers"},
+        {"screenshot", "screenshots"}, {"titlescreen", "titlescreens"},
+        {"marquee", "marquees"},       {"3dbox", "3dboxes"},
+        {"physicalmedia", "physicalmedia"}, {"fanart", "fanart"},
+        {"manual", "manuals"},         {"video", "videos"},
+    };
+    const auto it = kSub.find(imageType);
+    return it == kSub.end() ? nullptr : it->second;
+}
+
 // File extensions a media subfolder holds, best first. ES-DE opens only PDF manuals; Nano also opens
 // comic book archives with the same name (OA-42), after the PDF.
 static const char* const* esdeMediaExts(const std::string& subdir) {
@@ -2106,15 +2128,6 @@ void NanoMenu::esdeForgetGameMedia(const std::string& romPath) {
 
 std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::string& imageType) {
     if (romPath.empty()) return std::string();
-    // ES-DE imageType -> downloaded_media subdirectory. "image" defaults to the miximage.
-    static const std::unordered_map<std::string, std::string> kSub = {
-        {"image", "miximages"},        {"miximage", "miximages"},
-        {"cover", "covers"},           {"backcover", "backcovers"},
-        {"screenshot", "screenshots"}, {"titlescreen", "titlescreens"},
-        {"marquee", "marquees"},       {"3dbox", "3dboxes"},
-        {"physicalmedia", "physicalmedia"}, {"fanart", "fanart"},
-        {"manual", "manuals"},         {"video", "videos"},
-    };
     // Forget cached misses when a media folder appears or disappears (an SD card folder mounts
     // after boot), checked every few seconds. A full flush every time would rescan whole systems
     // (gameselector, noMedia triggers) on the render thread; esdeReloadForSystem also forgets them.
@@ -2152,18 +2165,17 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
         // trim
         while (!tok.empty() && (tok.front() == ' ')) tok.erase(tok.begin());
         while (!tok.empty() && (tok.back() == ' ')) tok.pop_back();
-        auto it = kSub.find(tok);
-        if (it != kSub.end()) {
+        if (const char* const subdir = esdeMediaSubdir(tok)) {
             // A manual the reader can't open (a .cbr where nanoarc has no RAR reader) gives way to
             // one of the game's manuals it can open, wherever that is; it is offered only when the
             // game has no other, and says why when opened (OA-42, OA-4).
-            const bool manuals = it->second == "manuals";
+            const bool manuals = !strcmp(subdir, "manuals");
             std::string unopenable;
             for (const auto& root : roots) {
                 for (const auto& sd : sysDirs) {
                     for (const auto& nm : names) {
-                        std::string stem = root + sd + "/" + it->second + "/" + nm;
-                        for (const char* const* ext = esdeMediaExts(it->second); *ext; ext++) {
+                        std::string stem = root + sd + "/" + subdir + "/" + nm;
+                        for (const char* const* ext = esdeMediaExts(subdir); *ext; ext++) {
                             std::string p = stem + *ext;
                             if (access(p.c_str(), R_OK) != 0 || (skipIcons && androidGamesIcon(p))) continue;
                             if (manuals && !esdeManualOpens(p)) {

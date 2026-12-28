@@ -2383,7 +2383,6 @@ private:
     void esdePrebuildStart();
     bool esdeBuildTheme(const EsdeBuildKey& k, const char* why);   // build k, swap into mEsdeDoc
     std::string esdeVariantFor(const std::string& selVariant, int sysIdx, const std::string& sysTheme);
-    std::string esdeStandInVariant(const std::string& selVariant, int sysIdx);   // OA-37: a stand-in's, per system
     void esdePredictRecord(const char* tag, const EsdeBuildKey* k);
     // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
     // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
@@ -2418,6 +2417,7 @@ private:
     int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
     int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
+    bool mEsdeNewMedia = false;                   // a scrape brought media since the variants were chosen
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)
     int  mEsdeSysSel = 0;                         // selected system (system view)

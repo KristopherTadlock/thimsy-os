@@ -27,6 +27,7 @@
 #include "NanoEsdeFiles.h"
 #include "nano_test_util.h"
 
+using android::esdefiles::folderHolds;
 using android::esdefiles::gameRelOk;
 using android::esdefiles::readFile;
 
@@ -57,5 +58,20 @@ TEST(EsdeFiles, ReadsRegularFilesOnly) {
     EXPECT_FALSE(readFile(file, &text));
     unlink(file.c_str());
     unlink(fifo.c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(EsdeFiles, AMediaFolderWithNothingInItIsAsGoodAsNone) {
+    const std::string dir = nanotest::makeTempDir("esdefolder");
+    ASSERT_FALSE(dir.empty());
+    const std::string covers = dir + "/covers", file = covers + "/game.png";
+    EXPECT_FALSE(folderHolds(covers));   // not there
+    ASSERT_EQ(0, mkdir(covers.c_str(), 0755));
+    EXPECT_FALSE(folderHolds(covers));
+    ASSERT_TRUE(android::atomicfile::writeFile(file, "x"));
+    EXPECT_TRUE(folderHolds(covers));
+    EXPECT_FALSE(folderHolds(file));     // no folder
+    unlink(file.c_str());
+    rmdir(covers.c_str());
     rmdir(dir.c_str());
 }

@@ -19,6 +19,7 @@
 // Header only, plain POSIX, host-tested (test/unit/NanoEsdeFiles_test.cpp).
 #pragma once
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -56,6 +57,19 @@ inline bool readFile(const std::string& path, std::string* out) {
     }
     close(fd);
     return ok;
+}
+
+// Whether a folder holds anything. One that is there and cannot be listed counts as holding something.
+inline bool folderHolds(const std::string& path) {
+    DIR* d = opendir(path.c_str());
+    if (!d) return errno != ENOENT && errno != ENOTDIR;
+    bool any = false;
+    while (const struct dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n != "." && n != "..") { any = true; break; }
+    }
+    closedir(d);
+    return any;
 }
 
 // A game's path as a gamelist or collection gives it (below its ROM folder): it names something, and no

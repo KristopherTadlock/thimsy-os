@@ -2369,6 +2369,7 @@
     "lib:libpng:png.h",
     "lib:tinyxml2:tinyxml2.h",
     "nano:NanoArchive.h",
+    "nano:NanoEsdeFiles.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
