@@ -29805,10 +29805,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..619c1ebde11
+index 00000000000..cd3c19fcc17
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,513 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -29887,9 +29887,11 @@ index 00000000000..619c1ebde11
 +        ASSERT_EQ(utime(files.list.c_str(), &t), 0);
 +    }
 +    sl::Result open(const std::string& url = kStandard, const sl::Rules& rules = kRadio) {
-+        // A second later than now: a new file's time can be a little ahead of time()'s coarser clock, so one
-+        // written at the end of a second would be from the future, and due.
-+        return sl::refresh(files, rules, url, time(nullptr) + 1, &on,
++        // Not time(): from Linux 6.13 on a new file's time can be up to 4 ms ahead of its clock, so a list saved
++        // as the second turned came from the future, and was fetched once more.
++        struct timespec now;
++        clock_gettime(CLOCK_REALTIME, &now);
++        return sl::refresh(files, rules, url, now.tv_sec, &on,
 +                [this](const std::string&, const std::string& dst, bool* answered) {
 +                    fetches++;
 +                    if (goneInFetch) gone = true;
@@ -48471,10 +48473,10 @@ index 00000000000..38fa0b5fd4d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
 new file mode 100644
-index 00000000000..dee577d04e0
+index 00000000000..f61cf3a2f2e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,432 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -48739,6 +48741,23 @@ index 00000000000..dee577d04e0
 +                  {"/sh/b.slang", slangPass("#pragma parameter A \"Alpha\" 0.6 0.0 1.0 0.05\n")}};
 +    EXPECT_NE(std::string::npos, runFront(g, "/sh/p.slangp").error.find("declared differently"));
 +    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"Alpha\" 0.5\n")), "/sh/p.slangp").ok);
++}
++
++// Shader authors write notes at the end of these lines; RetroArch reads past them.
++TEST(ShadercPreset, ACommentAfterAPragmasValuesIsNotRead) {
++    const Files f{{"/sh/p.slangp", kPreset2},
++                  {"/sh/a.slang", slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0 0.25 // with a step\n"
++                                            "#pragma parameter B \"b\" 0.5 0.0 1.0 0.25// no space\n"
++                                            "#pragma parameter C \"c\" 0.5 0.0 2.0 // without a step\n"
++                                            "#pragma parameter D \"d\" 0.5 0.0 2.0// neither\n"
++                                            "#pragma name First // its name\n")},
++                  {"/sh/b.slang", slangPass("#pragma format R8G8B8A8_SRGB // sRGB\n")}};
++    const Run r = runFront(f, "/sh/p.slangp");
++    ASSERT_TRUE(r.ok) << r.error;
++    EXPECT_EQ("A|a|0.5|0|1|0.25\nB|b|0.5|0|1|0.25\nC|c|0.5|0|2|0.2\nD|d|0.5|0|2|0.2\n",
++              thimsy::shaderc::paramMetaText(r.front.params));
++    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 // too few\n")), "/sh/p.slangp").ok);
++    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0x\n")), "/sh/p.slangp").ok);
 +}
 +
 +TEST(ShadercPreset, PassOptionsAndAliases) {

@@ -76,9 +76,11 @@ struct Device {
         ASSERT_EQ(utime(files.list.c_str(), &t), 0);
     }
     sl::Result open(const std::string& url = kStandard, const sl::Rules& rules = kRadio) {
-        // A second later than now: a new file's time can be a little ahead of time()'s coarser clock, so one
-        // written at the end of a second would be from the future, and due.
-        return sl::refresh(files, rules, url, time(nullptr) + 1, &on,
+        // Not time(): from Linux 6.13 on a new file's time can be up to 4 ms ahead of its clock, so a list saved
+        // as the second turned came from the future, and was fetched once more.
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        return sl::refresh(files, rules, url, now.tv_sec, &on,
                 [this](const std::string&, const std::string& dst, bool* answered) {
                     fetches++;
                     if (goneInFetch) gone = true;

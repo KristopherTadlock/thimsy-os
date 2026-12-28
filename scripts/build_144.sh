@@ -6,6 +6,9 @@
 #   scripts/build_144.sh --system-only     # only compile and export the system
 #   scripts/build_144.sh --pac-only        # only the .pac, from out/aosp
 #
+# Before the compile, which takes hours, all of Android's tests run in Docker (tests/before_build.sh), and a
+# failure stops the build there; step 3 then finds that they passed on these files. --system-only runs none, and
+# --pac-only leaves them to step 3. SKIP_TESTS=1 skips them.
 # 1. The 1.4.4 system image is compiled from GammaOS's source with
 #    the Thimsy patch series (patches/thimsy/, scripts/aosp/system.sh), which Docker
 #    can't do: the tree is about 300 GB. On Windows that runs in a WSL distro
@@ -37,6 +40,11 @@ case "${1:-}" in
   --pac-only) compile=0 ;;
   *) sed -n '5,7p' "$0" >&2; exit 2 ;;
 esac
+
+if ((compile && pac)) && [[ ${SKIP_TESTS:-} != 1 ]]; then
+  (cd "$ROOT" && MSYS_NO_PATHCONV=1 docker compose run --rm --build -T build tests/before_build.sh android) || {
+    echo "Android's tests failed: nothing is compiled or built (SKIP_TESTS=1 builds without them)" >&2; exit 1; }
+fi
 
 if ((compile)); then
   if [[ ${OSTYPE:-} == msys* || ${OSTYPE:-} == cygwin* ]]; then
