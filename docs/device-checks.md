@@ -105,6 +105,15 @@ device tests we need and we can do them later"). New ones are added here as the 
   it reconnects by itself, and says "Sign-in refused" for the wrong one. While a file is copied on it or a game runs from it,
   the edit is refused with the reason. Steps: TEST-PLAN.md, "Catch-up SHARES".
 - [ ] **File Transfer after a replug and after a game (R-21).**
+- [ ] **A second system of a platform (R-446).** Game Systems > Add System > PlayStation, with its own ROM folder. In an ES-DE
+  theme it has PlayStation's art and its own name; its emulator picker lists PlayStation's emulators with the current one
+  marked Active; scraping one of its games gives a PlayStation match; Button Map shows the PlayStation pad. The system
+  carousel scrolls as smoothly as before. A second Nintendo 64 with a RetroArch core, Joey64 or M64Plus FZ installed: that
+  app lists the second folder's games too, and the first's stay.
+- [ ] **Closed captions in an MPEG-2 recording or a US channel (R-444).** Two music notes show as two; a live captioner's
+  corrections leave no letters behind; a caption held 10 to 16 s stays; CC3 shows no programme names.
+- [ ] **Network Shares (R-445).** Remove a connected share: it disconnects and leaves the list. Remove one that was never
+  switched on. Change an NFS share with the path "/" to SMB and press Enabled: "Enter the share name on the server".
 
 ## 4. Linux, RG ARC-D and RG ARC-S
 
@@ -580,6 +589,21 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **USB Debugging on, the cable in a computer, a network share mounted (R-443).** Wi-Fi off: the share reads unreachable
   within about 5 s. Wi-Fi on: it connects within about 5 s of Wi-Fi having its address. Syncthing's Web Interface row shows
   the Wi-Fi address, not 10.73.0.1.
+- [ ] **The charger pulled while asleep (R-447; before a release, because it was found by reading the kernel).** Battery at
+  95 % or more, asleep on the charger:
+  1. pull the cable: the screen stays dark;
+  2. pull it and tap Power at once, after 1 s and after 3 s: the screen lights each time, perhaps after a few seconds;
+  3. leave the cable in and wake it with Power 20 times: it lights every time;
+  4. below 95 %, pull the cable and put it back within 10 s while tapping Power: it lights;
+  5. below 95 %, pull the cable: it lights after about 10 s;
+  6. pull and replug within a second: it stays dark.
+- [ ] **The charger pulled while awake (R-447).** Unplug, then plug in: the charging sound plays. On HDMI, pull only the
+  charger, then sleep: it suspends. On the charge screen of a switched-off ARC, pull the cable: the screen comes on at once
+  and the device goes off after about 10 s.
+- [ ] **Keep Running build only (R-447).** Resume PortMaster and let it restart its menu: the picture returns. Resumed on a TV,
+  it stays open (its picture may be turned: known).
+- [ ] **A full internal storage (R-445).** Network Shares > a share > Remove Share: "Cannot Save" shows and the share stays in
+  the list. Free some space and remove it again: it goes.
 
 ## 5. Other devices
 
