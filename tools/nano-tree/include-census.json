@@ -293,6 +293,7 @@
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoEsdeSystemName.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoPackageMatch.h",
@@ -2185,6 +2186,7 @@
   },
   "NanoScrapeMatch.h": {
    "includes": [
+    "nano:NanoEsdeSystemName.h",
     "nano:NanoSearchMatch.h"
    ]
   },

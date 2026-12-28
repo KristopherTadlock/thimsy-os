@@ -974,6 +974,48 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
     EXPECT_FALSE(sameRomPath("", ""));
 }
 
+// A second system of a platform (Add System names it "psx_2") is drawn and read as the first; its labels keep
+// the key they were saved under.
+TEST(ButtonMapContext, ASecondSystemIsDrawnAsTheFirst) {
+    const std::string rom = "/storage/emulated/0/ROMs/PSX Hacks/Crash Hack.cue";
+    ReaderEnv env;
+    // From the list, in an app no profile names.
+    ContextInputs in = menus(ContextInputs::kFocusGame, "psx_2");
+    in.launchPkg = "com.example.playstation";
+    in.romPath = rom;
+    Context c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kGame, c.kind);
+    EXPECT_EQ("psx", c.systemId);
+    EXPECT_EQ("psx_2:crash hack", labels::gameKey(env, c, &catalog()));
+    // Over the same game.
+    in = over("com.example.playstation");
+    in.launchApp = in.fgPkg;
+    in.launchSystem = "psx_2";
+    in.launchGame = rom;
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("psx", c.systemId);
+    EXPECT_EQ("psx_2:crash hack", labels::gameKey(env, c, &catalog()));
+    // A core of several systems: the game's, not the core's first (genesis).
+    in = over("com.retroarch.aarch64");
+    in.launchCore = "/x/genesis_plus_gx_libretro_android.so";
+    in.launchSystem = "gamegear_2";
+    in.launchRom = in.launchGame = "/storage/emulated/0/ROMs/GG Hacks/Sonic.gg";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("gamegear", c.systemId);
+    EXPECT_EQ("gamegear_2:sonic", labels::gameKey(env, c, &catalog()));
+    // An emulator with a profile.
+    in = over("org.dolphinemu.dolphinemu");
+    in.launchApp = in.fgPkg;
+    in.launchSystem = "wii_2";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("wii", c.systemId);
+    EXPECT_EQ("wii_2", c.keySystem);
+    // No platform's name: as it was.
+    in = menus(ContextInputs::kFocusGame, "new_system_2");
+    in.launchPkg = "org.ppsspp.ppsspp";
+    EXPECT_EQ("new_system_2", resolveContext(in, catalog()).systemId);
+}
+
 // The Quick Menu's Button Map row (wiibmap53 review): over a game, an emulator or a browser, not over
 // other apps (YouTube, a file manager).
 TEST(ButtonMapContext, QuickMenuMapRow) {

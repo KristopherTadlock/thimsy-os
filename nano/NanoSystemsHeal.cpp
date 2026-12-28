@@ -824,7 +824,8 @@ std::map<std::string, ImageDefault>::const_iterator findImageDefault(
         it = std::find_if(defaults.begin(), defaults.end(),
                           [uid](const auto& d) { return esdesys::emuCatalogPlatformOf(d.first, *uid); });
     }
-    return it;
+    const std::string first = it == defaults.end() ? esdesys::secondSystemOf(romDir) : std::string();
+    return first.empty() ? it : findImageDefault(defaults, first, first);
 }
 
 int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,

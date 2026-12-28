@@ -368,7 +368,7 @@ struct ContextInputs {
 struct Context {
     enum Kind : uint8_t { kNone, kGame, kBrowser };
     Kind kind = kNone;
-    std::string systemId;     // "" when unknown
+    std::string systemId;     // "" when unknown; a second system of a platform ("psx_2") is the first
     std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
                               // app with none (its console's drawing, no reader)
     std::string package;

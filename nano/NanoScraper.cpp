@@ -561,7 +561,7 @@ PlatformIds platformForSystem(const std::string& romDir,
                               const std::string& name,
                               const std::string& manualSsId) {
     PlatformIds out;
-    if (const auto* row = nanoscrapematch::platformRow(kPlatforms, {romDir, shortname, name})) {
+    if (const auto* row = nanoscrapematch::systemRow(kPlatforms, romDir, shortname, name)) {
         out.ss = row->ss;
         out.tgdb = row->tgdb;
     }

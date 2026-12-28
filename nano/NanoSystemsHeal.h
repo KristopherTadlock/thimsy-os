@@ -181,10 +181,11 @@ struct ImageDefault {
 // The default stored for a system: by its ROM folder, else by its id (the
 // store's keys, OA-38), else, for either in turn, under the name the emulator
 // catalog calls by it ("wonderswan" for "ws": esdesys::emuCatalogPlatformOf), so
-// a system the catalog made has its image default too; defaults.end() when there
-// is none. The one lookup takeImageDefaults, NanoMenu::emuDefaultFields and
-// imageDefaultPlayer make, so a seeded system, one adopted from a card and one
-// Nano adds by itself find the same default.
+// a system the catalog made has its image default too, else the first system's for
+// a second one of a platform ("psx_2"); defaults.end() when there is none. The one
+// lookup takeImageDefaults, NanoMenu::emuDefaultFields and imageDefaultPlayer make,
+// so a seeded system, one adopted from a card and one Nano adds by itself find the
+// same default.
 std::map<std::string, ImageDefault>::const_iterator findImageDefault(
     const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
 
