@@ -15,8 +15,9 @@
  */
 
 // One libcurl easy handle, kept for the client's life so its connection, TLS session and DNS
-// answer are reused (curl_easy_reset keeps them), and the options every request shares: the
-// sign-in (CURLOPT_USERNAME and CURLOPT_PASSWORD, never in a URL or a log), TLS and its check,
+// answer are reused (curl_easy_reset keeps them; a big WebDAV upload has a handle and a connection
+// of its own), and the options every request shares: the sign-in
+// (CURLOPT_USERNAME and CURLOPT_PASSWORD, never in a URL or a log), TLS and its check,
 // the protocols allowed (only the share's own), the time limits (10 s to connect; a transfer that
 // moves less than a byte a second for 30 s is ended, but the answer to a big WebDAV upload may take
 // longer: Options.h), and no signals (curl's resolver would otherwise use SIGALRM). Not thread safe:
@@ -84,6 +85,7 @@ class Curl {
     CURL* h_ = nullptr;
     const Options& o_;
     long auth_ = static_cast<long>(CURLAUTH_ANY);
+    bool own_ = false;                      // made for one big upload
     char err_[CURL_ERROR_SIZE];
 };
 

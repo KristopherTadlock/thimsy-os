@@ -162,7 +162,7 @@ requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apa
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
 and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
 own for what those two never answer (a proxy that rewrites paths, a DELETE done in part, a long silence
-after an upload). The redirects between http and https need the `openssl` program too, for a
+after an upload, a Digest sign-in). The redirects between http and https need the `openssl` program too, for a
 certificate. The mount itself
 (`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,

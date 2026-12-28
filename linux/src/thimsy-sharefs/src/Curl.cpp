@@ -179,17 +179,26 @@ Curl::Response Curl::perform(const Request& r) {
         res.error = "curl_easy_init failed";
         return res;
     }
+    const bool ftp = o_.protocol == Protocol::Ftp;
+    // FTP needs no more: its server writes the file as it comes, and curl waits a minute for the reply.
+    const uint64_t more = ftp || r.uploadFd < 0 ? 0 : r.uploadSize / o_.quietStep;
+    if (more > 0 && !own_) {
+        // On a connection of its own, for the keepalive below: curl sets that only on a new one, and an
+        // idle share must not send probes. CURLOPT_FRESH_CONNECT is not enough: with Digest the server
+        // refuses the first try, and curl sends the file over a connection it kept from before.
+        Curl own(o_);
+        own.auth_ = auth_;
+        own.own_ = true;
+        return own.perform(r);
+    }
     curl_easy_reset(h_);
     err_[0] = '\0';
-    const bool ftp = o_.protocol == Protocol::Ftp;
     curl_easy_setopt(h_, CURLOPT_URL, r.url.c_str());
     curl_easy_setopt(h_, CURLOPT_ERRORBUFFER, err_);
     curl_easy_setopt(h_, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h_, CURLOPT_USERAGENT, "thimsy-sharefs/1");
     curl_easy_setopt(h_, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
     curl_easy_setopt(h_, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    // FTP needs no more: its server writes the file as it comes, and curl waits a minute for the reply.
-    const uint64_t more = ftp || r.uploadFd < 0 ? 0 : r.uploadSize / o_.quietStep;
     curl_easy_setopt(h_, CURLOPT_LOW_SPEED_TIME, static_cast<long>(o_.quietS) + static_cast<long>(more));
     if (r.timeoutMs > 0) curl_easy_setopt(h_, CURLOPT_TIMEOUT_MS, r.timeoutMs);
     // Only the share's own protocols, redirects included.
@@ -257,13 +266,10 @@ Curl::Response Curl::perform(const Request& r) {
         curl_easy_setopt(h_, CURLOPT_XFERINFODATA, &src);
         // While the answer is awaited the kernel asks the server's whether it is still there: one that
         // was switched off, or Wi-Fi that went, ends the wait after about a minute (10 s, then the
-        // kernel's 9 probes 5 s apart). A connection of its own, as curl sets this only on a new one,
-        // and an idle share must not send probes.
+        // kernel's 9 probes 5 s apart).
         curl_easy_setopt(h_, CURLOPT_TCP_KEEPALIVE, 1L);
         curl_easy_setopt(h_, CURLOPT_TCP_KEEPIDLE, 10L);
         curl_easy_setopt(h_, CURLOPT_TCP_KEEPINTVL, 5L);
-        curl_easy_setopt(h_, CURLOPT_FRESH_CONNECT, 1L);
-        curl_easy_setopt(h_, CURLOPT_FORBID_REUSE, 1L);
     }
     if (r.noBody) curl_easy_setopt(h_, CURLOPT_NOBODY, 1L);
     if (r.attributes) curl_easy_setopt(h_, CURLOPT_FILETIME, 1L);   // MDTM, beside the SIZE it asks anyway

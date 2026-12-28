@@ -831,9 +831,10 @@ struct Silence {
 
 // A WebDAV server on 127.0.0.1 that knows the requests a case gave it, each with its answer, and says 404
 // to every other. A request is its method and path, and a PROPFIND's depth: "PROPFIND /dav/roms/ 1".
+// digest: it wants a Digest sign-in (any will do) and keeps its connections open.
 class ScriptedDav {
  public:
-    ScriptedDav() {
+    explicit ScriptedDav(bool digest = false) : digest_(digest) {
         fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         struct sockaddr_in a;
         memset(&a, 0, sizeof a);
@@ -886,6 +887,12 @@ class ScriptedDav {
     }
     // How many requests brought a user name and password.
     int signIns() const { return signIns_; }
+    // The connection a request last came over: 1 is the first that was made; 0: it never came.
+    int cameOver(const std::string& request) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        const auto it = cameOver_.find(request);
+        return it != cameOver_.end() ? it->second : 0;
+    }
 
  private:
     void set(const std::string& request, const std::string& head, const std::string& body) {
@@ -893,9 +900,9 @@ class ScriptedDav {
         answers_[request] = whole(head, body);
     }
 
-    static std::string whole(const std::string& head, const std::string& body) {
+    std::string whole(const std::string& head, const std::string& body) const {
         return "HTTP/1.1 " + head + "\r\nContent-Length: " + std::to_string(body.size()) +
-               "\r\nConnection: close\r\n\r\n" + body;
+               (digest_ ? "" : "\r\nConnection: close") + "\r\n\r\n" + body;
     }
 
     static std::string header(const std::string& in, const std::string& name) {
@@ -950,39 +957,66 @@ class ScriptedDav {
         return nameOf(in);
     }
 
-    std::string answerTo(const std::string& request) {
+    std::string answerTo(const std::string& request, bool signedIn, int connection) {
         const std::lock_guard<std::mutex> hold(lock_);
         asked_.push_back(request);
+        cameOver_[request] = connection;
+        if (digest_ && !signedIn) {
+            return whole("401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"test\", nonce=\"6f1c\", qop=\"auth\"", "");
+        }
         const auto it = answers_.find(request);
         return it != answers_.end() ? it->second : whole("404 Not Found", "");
     }
 
-    void serve() {
-        while (!stop_) {
-            struct pollfd p;
-            p.fd = fd_;
-            p.events = POLLIN;
-            p.revents = 0;
-            if (poll(&p, 1, 50) <= 0) continue;
-            const int c = accept(fd_, nullptr, nullptr);
-            if (c < 0) continue;
-            struct timeval patience;
-            patience.tv_sec = 5;
-            patience.tv_usec = 0;
-            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
-            const std::string request = requestOn(c);
-            keepSilent(c, silenceAt(request).time);
-            const std::string out = answerTo(request);
-            size_t at = 0;
-            while (at < out.size()) {
-                const ssize_t n = send(c, out.data() + at, out.size() - at, MSG_NOSIGNAL);
-                if (n <= 0) break;
-                at += static_cast<size_t>(n);
-            }
-            close(c);
+    // One request and its answer; whether the connection stays open.
+    bool serveOne(int c, int connection) {
+        const int before = signIns_;
+        const std::string request = requestOn(c);
+        if (request.empty() && digest_) return false;   // the client has closed it
+        keepSilent(c, silenceAt(request).time);
+        const std::string out = answerTo(request, signIns_ != before, connection);
+        size_t at = 0;
+        while (at < out.size()) {
+            const ssize_t n = send(c, out.data() + at, out.size() - at, MSG_NOSIGNAL);
+            if (n <= 0) return false;
+            at += static_cast<size_t>(n);
         }
+        return digest_;
     }
 
+    void serve() {
+        std::map<int, int> kept;   // each connection's number
+        int made = 0;
+        while (!stop_) {
+            std::vector<struct pollfd> all(1);
+            all[0].fd = fd_;
+            for (const auto& o : kept) {
+                all.emplace_back();
+                all.back().fd = o.first;
+            }
+            for (struct pollfd& p : all) p.events = POLLIN;
+            if (poll(all.data(), all.size(), 50) <= 0) continue;
+            for (const struct pollfd& p : all) {
+                if (p.revents == 0) continue;
+                int c = p.fd;
+                if (c == fd_) {
+                    c = accept(fd_, nullptr, nullptr);
+                    if (c < 0) continue;
+                    struct timeval patience;
+                    patience.tv_sec = 5;
+                    patience.tv_usec = 0;
+                    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+                    kept[c] = ++made;
+                }
+                if (serveOne(c, kept[c])) continue;
+                close(c);
+                kept.erase(c);
+            }
+        }
+        for (const auto& o : kept) close(o.first);
+    }
+
+    const bool digest_;
     int fd_ = -1;
     int port_ = 0;
     std::atomic<bool> stop_{false};
@@ -990,6 +1024,7 @@ class ScriptedDav {
     std::mutex lock_;
     std::map<std::string, std::string> answers_;
     std::map<std::string, Silence> silences_;
+    std::map<std::string, int> cameOver_;
     std::vector<std::string> asked_;
     std::thread thread_;
 };
@@ -1223,6 +1258,27 @@ TEST(ShareServersScripted, AServerThatStopsInABigUploadIsGone) {
     double seconds = 0;
     EXPECT_EQ(timedUpload(s, "/game.iso", 32u << 20, 256u << 10, &seconds), -ETIMEDOUT);
     EXPECT_LT(seconds, 20.0);
+}
+
+// Its connection is watched while the answer is awaited, which curl sets up only on a new one. With Digest
+// the file goes out at the second try, and that must not take the connection of an earlier request.
+TEST(ShareServersScripted, ABigUploadHasAConnectionOfItsOwn) {
+    ScriptedDav s(true);
+    ASSERT_TRUE(s.ok());
+    s.say("PROPFIND /dav/ 0", kMulti, folderAt("/dav/"));
+    s.say("PUT /dav/game.iso", "201 Created");
+    s.say("PUT /dav/x.sav", "201 Created");
+    Options o = s.options();
+    o.user = kUser;
+    o.password = kPassword;
+    o.quietStep = 1000;
+    Client c(o);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_EQ(s.cameOver("PROPFIND /dav/ 0"), 1);
+    EXPECT_EQ(c.upload("/game.iso", std::string(1000, 'x')), 0);
+    EXPECT_EQ(s.cameOver("PUT /dav/game.iso"), 2);
+    EXPECT_EQ(c.upload("/x.sav", std::string(999, 'x')), 0);
+    EXPECT_EQ(s.cameOver("PUT /dav/x.sav"), 1);
 }
 
 TEST(ShareServersOldFtp, ListsWithList) {
