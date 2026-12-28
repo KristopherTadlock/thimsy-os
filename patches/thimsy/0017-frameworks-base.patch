@@ -11479,10 +11479,10 @@ index 00000000000..c9c8e9951b1
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
 new file mode 100644
-index 00000000000..fbfab105277
+index 00000000000..38dfc14812b
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11570,9 +11570,10 @@ index 00000000000..fbfab105277
 +    static String[] parse(String arg) {
 +        final String[] p = arg.split("\\|", -1);
 +        if (p.length != 3) return null;
-+        // XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 (the Cube's card).
++        // XXXX-XXXX, an NTFS drive's 16 hex digits, 32 of them, or a UUID's 8-4-4-4-12 (the Cube's card).
++        // Nano asks for these forms only (NanoRomSeed.cpp grantVolume, NanoHakuxSetup.cpp isVolumeUuid).
 +        final boolean volume = p[1].equals("primary") || p[1].matches("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}"
-+                + "|[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}");
++                + "|[0-9A-Fa-f]{16}|[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}");
 +        boolean app = false;
 +        for (String a : APPS) app = app || a.equals(p[0]);
 +        return app && volume && allowedFolder(p[0], p[2]) ? new String[] {p[0], p[1] + ":" + p[2]} : null;

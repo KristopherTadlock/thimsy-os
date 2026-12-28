@@ -36,13 +36,14 @@ namespace nanohakux {
 
 namespace {
 
-// A volume whose folders system_server gives (NanoUriGrant.parse, as NanoRomSeed's grantVolume): 1234-ABCD,
-// 32 hex digits or a UUID. An NTFS drive's sixteen are refused every time, which held back every other folder.
+// A volume whose folders system_server gives (NanoUriGrant.parse, as NanoRomSeed's grantVolume; one it refuses
+// holds back every other folder): 1234-ABCD, an NTFS drive's 16 hex digits, 32 of them, or a UUID.
 bool isVolumeUuid(const std::string& v) {
     std::string form;
     for (char c : v) form += c == '-' ? '-' : 'x';
     return v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos
-           && (form == "xxxx-xxxx" || form == std::string(32, 'x') || form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+           && (form == "xxxx-xxxx" || form == std::string(16, 'x') || form == std::string(32, 'x')
+               || form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
 }
 
 // One folder name, as the ROM-folder seeding takes them (NanoRomSeed allowedRel, NanoUriGrant): any
