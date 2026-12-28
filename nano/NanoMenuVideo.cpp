@@ -993,12 +993,14 @@ void NanoMenu::videoThumbAbandon() {
 // file submenu, create/add, and the column "Add to Playlist" chooser. Persisted in
 // nano_video.json (user-only, preserved across rescans).
 // ---------------------------------------------------------------------------
-void NanoMenu::videoCreatePlaylist(const std::string& name) {
-    if (name.empty()) return;
-    for (const auto& pl : mVideoPlaylists) if (pl.name == name) return;   // dedup by name
+int NanoMenu::videoCreatePlaylist(const std::string& name) {
+    if (name.empty()) return -1;
+    for (int i = 0; i < (int)mVideoPlaylists.size(); i++)
+        if (mVideoPlaylists[i].name == name) return i;   // dedup by name
     VideoPlaylist pl; pl.name = name;
     mVideoPlaylists.push_back(std::move(pl));
     saveVideoConfig();
+    return (int)mVideoPlaylists.size() - 1;
 }
 void NanoMenu::videoAddToPlaylist(int plIdx, const std::string& file) {
     if (plIdx < 0 || plIdx >= (int)mVideoPlaylists.size() || file.empty()) return;
@@ -1128,9 +1130,9 @@ void NanoMenu::vidPlChooserSelect() {
         openOskForPassword("Enter a name for the playlist",
             [this, isStream, file, stream](const std::string& nm) {
                 if (nm.empty()) return;
-                videoCreatePlaylist(nm);
-                if (isStream) videoAddStreamToPlaylist((int)mVideoPlaylists.size() - 1, stream);
-                else          videoAddToPlaylist((int)mVideoPlaylists.size() - 1, file);
+                const int pl = videoCreatePlaylist(nm);   // may have been there before
+                if (isStream) videoAddStreamToPlaylist(pl, stream);
+                else          videoAddToPlaylist(pl, file);
                 photoShowBanner(trDyn("Added to the playlist"));
             });
         mOskPasswordMode = false; mOskPlaintext = true;   // a playlist name is plain text, not masked

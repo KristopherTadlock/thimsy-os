@@ -5956,7 +5956,7 @@ private:
     // Video playlists (a nano addition; the web video section has none) - mirror music/photo.
     void buildVideoPlaylistsScreen(Ps3Level& out);
     void buildVideoPlaylistSubmenu(int plIdx, Ps3Level& out);
-    void videoCreatePlaylist(const std::string& name);
+    int videoCreatePlaylist(const std::string& name);   // the index of the playlist of that name, new or there before; -1: no name
     void videoAddToPlaylist(int plIdx, const std::string& file);
     void videoRemoveFromPlaylist(int plIdx, const std::string& key, bool isStream);   // drop a file/stream from a video playlist + save
     void videoMoveInPlaylist(int plIdx, const std::string& key, bool isStream, int dir); // reorder a file/stream within its vector + save
