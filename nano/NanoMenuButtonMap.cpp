@@ -54,6 +54,7 @@
 #include "NanoButtonMapArt.h"
 #include "NanoButtonMapNav.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoCjkFace.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDolphinWii.h"
 #include "NanoHotkeys.h"
@@ -451,6 +452,7 @@ static bmart::Scene bmapTranslated(const bmart::Scene& s) {
 static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
     bmapPrepareScene(ui);
     const bmart::Scene shown = bmapTranslated(ui->scene);
+    ui->assets.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
     if (!bmart::layout(shown, ui->assets, w, h, &ui->layout)) return false;
     bmap::NavModel m = ui->layout.nav();
     const float unit = (float)std::min(w, h);

@@ -22,7 +22,9 @@
 #define LOG_TAG "NanoMenu"
 
 #include "NanoMenu.h"
+#include "NanoCjkFace.h"
 #include "NanoI18n.h"
+#include "NanoMenuStrings.h"
 #include "NanoOsk.h"
 #include "NanoPlatform.h"
 #include "bootscreen/NanoBootArt.h"
@@ -46,6 +48,7 @@ static nanoboot::Art bootArt() {
     art.fontPath = kBootFont;
     art.fallbackFonts = {"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoNaskhArabic-Regular.ttf",
                          "/system/fonts/NotoSansThai-Regular.ttf", "/system/fonts/NotoSansHebrew-Regular.ttf"};
+    art.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
     return art;
 }
 

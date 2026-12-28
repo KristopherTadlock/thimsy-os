@@ -7694,6 +7694,9 @@ private:
     FT_Face mFtFaces[MAX_FT_FACES];
     int mFtNumFaces;
     int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
+    int mCjkSlot = -1;     // the CJK file's place in it, -1 = not loaded
+    int mCjkLocale = -1;   // the NanoLocale its face was last chosen for (followCjkFace)
+    void followCjkFace();  // the CJK file's face for the language (NanoCjkFace.h)
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;

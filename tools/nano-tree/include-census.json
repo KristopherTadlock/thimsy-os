@@ -234,8 +234,10 @@
   },
   "NanoBootScreen.cpp": {
    "includes": [
+    "nano:NanoCjkFace.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuStrings.h",
     "nano:NanoOsk.h",
     "nano:NanoPlatform.h",
     "nano:bootscreen/NanoBootArt.h",
@@ -320,6 +322,7 @@
     "lib:freetype:ft2build.h",
     "nano:NanoBidi.h",
     "nano:NanoButtonMapArt.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoJson.h",
     "nano:NanoTextWrap.h",
     "nano:NanoThaiMarks.h",
@@ -926,6 +929,7 @@
     "nano:NanoButtonMapArt.h",
     "nano:NanoButtonMapNav.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDolphinWii.h",
     "nano:NanoHotkeys.h",
@@ -1624,10 +1628,12 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoEffectSteps.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
+    "nano:NanoLocaleCode.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
@@ -2173,6 +2179,7 @@
    "includes": [
     "lib:freetype:ft2build.h",
     "nano:NanoBidi.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoI18n.h",
     "nano:NanoLocaleCode.h",
     "nano:NanoRescueText.h",
@@ -2525,6 +2532,7 @@
   "bootscreen/NanoBootArt.cpp": {
    "includes": [
     "lib:freetype:ft2build.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoThaiMarks.h",
     "nano:bootscreen/NanoBootArt.h",
     "nano:nanosvg/nanosvg.h",
@@ -2541,6 +2549,7 @@
     "lib:freetype:ft2build.h",
     "missing:splash/NanoBootPack.h",
     "nano:NanoBidi.h",
+    "nano:NanoCjkFace.h",
     "nano:NanoI18n.h",
     "nano:bootscreen/NanoBootArt.h",
     "nano:bootscreen/NanoBootStatus.h"
@@ -6566,6 +6575,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoCea608.h"
+   ]
+  },
+  "test/unit/NanoCjkFace_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCjkFace.h",
+    "nano:NanoLocaleCode.h"
    ]
   },
   "test/unit/NanoCloseLabel_test.cpp": {
@@ -10896,6 +10912,12 @@
    "needs": {}
   },
   "test/unit/NanoCea608_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoCjkFace_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

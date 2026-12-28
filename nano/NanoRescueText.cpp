@@ -26,6 +26,7 @@
 #include FT_FREETYPE_H
 
 #include "NanoBidi.h"
+#include "NanoCjkFace.h"
 #include "NanoI18n.h"
 #include "NanoLocaleCode.h"
 #include "NanoThaiMarks.h"
@@ -37,12 +38,8 @@ std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
     std::vector<Font> fonts{{dirs.xmb + "/ps3-rodin-regular.ttf", 0},
                             {dirs.system + "/Roboto-Regular.ttf", 0}};
     const std::string l = nanolocale::i18nCodeForLocale(lang);   // however the caller spells it
-    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-    const std::string cjk = dirs.system + "/NotoSansCJK-Regular.ttc";
-    if (l == "ja") fonts.push_back({cjk, 0});
-    else if (l == "ko") fonts.push_back({cjk, 1});
-    else if (l == "zh-tw") fonts.push_back({cjk, 3});
-    else if (l == "zh-cn") fonts.push_back({cjk, 2});
+    if (l == "ja" || l == "ko" || l == "zh-tw" || l == "zh-cn")
+        fonts.push_back({dirs.system + "/NotoSansCJK-Regular.ttc", nanocjk::faceFor(l)});
     else if (l == "ar") fonts.push_back({dirs.system + "/NotoNaskhArabic-Regular.ttf", 0});
     else if (l == "he") fonts.push_back({dirs.system + "/NotoSansHebrew-Regular.ttf", 0});
     else if (l == "th") fonts.push_back({dirs.system + "/NotoSansThai-Regular.ttf", 0});
@@ -167,7 +164,9 @@ struct Text::Impl {
         f->data.resize((size_t)size);
         in.seekg(0);
         if (!in.read((char*)f->data.data(), size)) return;
-        if (FT_New_Memory_Face(lib, f->data.data(), (FT_Long)f->data.size(), font.index, &f->face) != 0)
+        if (!nanocjk::openFace(font.index, [&](int face) {
+                return FT_New_Memory_Face(lib, f->data.data(), (FT_Long)f->data.size(), face, &f->face) == 0;
+            }))
             return;
         faces.push_back(std::move(f));
     }

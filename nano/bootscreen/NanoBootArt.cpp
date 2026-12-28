@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "NanoCjkFace.h"     // the CJK file's face for a language
 #include "NanoThaiMarks.h"   // where a Thai tone mark goes over a vowel
 
 extern "C" {
@@ -73,12 +74,14 @@ struct Font {
     FT_Library lib = nullptr;
     FT_Face face = nullptr;
     std::vector<FT_Face> fallbacks;
-    explicit Font(const std::string& path, const std::vector<std::string>& more = {}) {
+    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
         if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
         for (const auto& m : more) {
             FT_Face f = nullptr;
-            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) fallbacks.push_back(f);
+            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
+                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
+                fallbacks.push_back(f);
         }
     }
     ~Font() {
@@ -244,7 +247,7 @@ Line renderStatus(const Art& art, int w, int h, const std::string& text) {
     Line out;
     Layout L;
     if (text.empty() || !layout(art, w, h, &L)) return out;
-    Font font(art.fontPath, art.fallbackFonts);
+    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
     if (!font.face) return out;
     font.weight(400.0f);
     const Glyphs t = shape(font, text, L.statusPx);

@@ -83,6 +83,8 @@ extern "C" uint32_t __system_property_area_serial(void);
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoCjkFace.h"   // the CJK file's face for a language (host-tested)
+#include "NanoLocaleCode.h"
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
 #include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
@@ -535,7 +537,7 @@ void NanoMenu::overlayCaptureBackground() {
 }
 
 static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace);
+                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace);
 
 // What the startup worker produced. The worker writes it only before join(); the render thread
 // reads it only after, so nothing in it is shared while both run.
@@ -549,7 +551,7 @@ struct NanoMenu::StartupPreload {
     bool fontsOk = false;
     FT_Library ftLib = nullptr;
     FT_Face faces[MAX_FT_FACES] = {};
-    int numFaces = 0, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
+    int numFaces = 0, cjkSlot = -1, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
     // The 21 menu icons decoded to RGBA; initIconTextures resizes and uploads them.
     struct Icon {
         bool ok = false, fromFile = false;
@@ -578,8 +580,8 @@ void NanoMenu::startupPreloadStart() {
         pthread_setname_np(pthread_self(), "nano-preload");
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // not the display priority it inherits
         if (fonts && FT_Init_FreeType(&p->ftLib) == 0) {
-            openFontFaces(p->ftLib, p->faces, MAX_FT_FACES, &p->numFaces, &p->ndsFontIdx,
-                          &p->ndsNumIdx, &p->esdeDefaultFace);
+            openFontFaces(p->ftLib, p->faces, MAX_FT_FACES, &p->numFaces, &p->cjkSlot,
+                          &p->ndsFontIdx, &p->ndsNumIdx, &p->esdeDefaultFace);
             p->fontsOk = true;
         } else {
             p->ftLib = nullptr;
@@ -2411,6 +2413,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
     }
     if (mPs3LangActive) {
         nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
+        followCjkFace();
         std::vector<std::string> labels; labels.reserve(LOCALE_COUNT);
         for (int i = 0; i < LOCALE_COUNT; i++) labels.push_back(nanoGetLocaleInfo((NanoLocale)i).nativeName);
         renderNdsPickerList(rx, ry, rw, rh, trDyn("System Language"), labels, mLangSelected);
@@ -4747,11 +4750,13 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
 // FreeType font initialization
 // ---------------------------------------------------------------------------
 
+static const char* const kCjkFont = "/system/fonts/NotoSansCJK-Regular.ttc";
+
 // Open nano's font faces into faces[] in their fixed order: the renderer addresses faces by index
 // (the NDS faces, FontAwesome and the ES-DE default face). Touches only lib and the outputs, so the
 // startup worker runs it with its own FT_Library, handed to the render thread once it is done.
 static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace) {
+                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace) {
     int n = 0;
     // Theme override: a theme can replace the primary (Latin/UI) typeface by
     // pointing persist.gammaos.nano.font at any .ttf/.otf (absolute path). This is
@@ -4779,10 +4784,15 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
             }
         }
     }
+    // The language as nanoInitLocaleFromSystem will read it: it has not run yet. followCjkFace mends the
+    // face if the two differ.
+    char locale[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.sys.locale", locale, "en-US");
+    const int cjkFace = nanocjk::menuFaceFor(nanolocale::i18nCodeForLocale(locale));
     const char* fontPaths[] = {
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/DroidSans.ttf",
-        "/system/fonts/NotoSansCJK-Regular.ttc",
+        kCjkFont,
         "/system/fonts/NotoNaskhArabic-Regular.ttf",
         "/system/fonts/NotoSansThai-Regular.ttf",
         "/system/fonts/NotoSansHebrew-Regular.ttf",
@@ -4790,8 +4800,10 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     };
     for (const char* path : fontPaths) {
         if (n >= maxFaces) break;
-        if (FT_New_Face(lib, path, 0, &faces[n]) == 0) {
+        if (nanocjk::openFace(path == kCjkFont ? cjkFace : 0,
+                              [&](int face) { return FT_New_Face(lib, path, face, &faces[n]) == 0; })) {
             ALOGD("NanoMenu: loaded font: %s", path);
+            if (path == kCjkFont) *cjkSlot = n;
             n++;
         } else {
             ALOGW("NanoMenu: failed to load font: %s", path);
@@ -4862,6 +4874,7 @@ void NanoMenu::initFonts() {
         pre->ftLib = nullptr;
         mFtNumFaces = pre->numFaces;
         for (int i = 0; i < pre->numFaces; i++) mFtFaces[i] = pre->faces[i];
+        mCjkSlot = pre->cjkSlot;
         if (pre->ndsFontIdx >= 0) mNdsFontIdx = pre->ndsFontIdx;
         if (pre->ndsNumIdx >= 0) mNdsNumIdx = pre->ndsNumIdx;
         if (pre->esdeDefaultFace >= 0) mEsdeDefaultFace = pre->esdeDefaultFace;
@@ -4870,8 +4883,8 @@ void NanoMenu::initFonts() {
             ALOGE("NanoMenu: FreeType init failed");
             return;
         }
-        openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mNdsFontIdx, &mNdsNumIdx,
-                      &mEsdeDefaultFace);
+        openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mCjkSlot, &mNdsFontIdx,
+                      &mNdsNumIdx, &mEsdeDefaultFace);
     }
     mFtOwnFaces = mFtNumFaces;
     // Base atlas render size. Higher = sharper LARGE text (the setup-wizard
@@ -4996,6 +5009,34 @@ void NanoMenu::resetGlyphAtlas() {
     mAtlasCurX = 0;
     mAtlasCurY = 0;
     mAtlasRowH = 0;
+}
+
+// Called each frame and where a picker previews a language: one comparison, until the language is another.
+// Then the CJK file's face for it takes the place of the open one, and the glyphs cached from that one go. The
+// same face (every change but to or from Chinese) leaves all as it is. The old face
+// is closed as the new one takes over, and the file is opened by its path: Nano holds no copy of it. Render thread.
+void NanoMenu::followCjkFace() {
+    const int locale = (int)nanoGetLocale();
+    if (locale == mCjkLocale) return;
+    mCjkLocale = locale;   // also when it fails below: once per change
+    if (mCjkSlot < 0) return;
+    // The low half of face_index is the face; a variable font's named instance is above it.
+    const auto number = [](FT_Face f) { return (int)(f->face_index & 0xFFFF); };
+    const int now = number(mFtFaces[mCjkSlot]), want = nanocjk::menuFaceFor(nanoLocaleCode());
+    if (want == now) return;
+    FT_Face face = nullptr;
+    if (!nanocjk::openFace(want, [&](int i) { return FT_New_Face(mFtLib, kCjkFont, i, &face) == 0; })) {
+        ALOGW("NanoMenu: %s: face %d not opened, face %d stays", kCjkFont, want, now);
+        return;
+    }
+    if (number(face) == now) {   // the file has no such face, and its first one is open
+        FT_Done_Face(face);
+        return;
+    }
+    FT_Set_Pixel_Sizes(face, 0, mFontSize);
+    FT_Done_Face(mFtFaces[mCjkSlot]);
+    mFtFaces[mCjkSlot] = face;
+    resetGlyphAtlas();
 }
 
 // Load an ES-DE theme's typeface (an absolute .ttf/.otf path from a text element's fontPath) into
@@ -7032,6 +7073,7 @@ void NanoMenu::render() {
     mGlyphRecycleStreak = mGlyphAtlasGen != mGlyphGenAtFrame ? mGlyphRecycleStreak + 1 : 0;
     mGlyphGenAtFrame = mGlyphAtlasGen;
     mGlyphAtlasReset = false;
+    followCjkFace();   // before this frame's text
 
     // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
     // samples level 0 via GL_LINEAR, so there is nothing to regenerate here.)

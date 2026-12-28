@@ -61,6 +61,11 @@ std::string firstFile(const std::vector<std::string>& c) {
 
 std::string top() { return getenv("ANDROID_BUILD_TOP") ? getenv("ANDROID_BUILD_TOP") : nanoDir() + "/../../../.."; }
 
+std::string realPath(const std::string& p) {   // a symlink's target must not hang on the working folder
+    char out[PATH_MAX];
+    return realpath(p.c_str(), out) ? out : p;
+}
+
 const Assets& assets() {
     static Catalog cat;
     static Assets a = [] {
@@ -960,6 +965,26 @@ TEST(ButtonMapLabelsLayout, CutCharacterAndFallbackFontAlone) {
     EXPECT_TRUE(layout(s, a, 640, 480, &L));
     a.fallbackFonts.clear();
     EXPECT_FALSE(layout(s, a, 640, 480, &L));
+}
+
+// A Chinese Nano asks for the CJK collection's third face: a plain font under that name has only one, which
+// draws.
+TEST(ButtonMapLabelsLayout, ACollectionWithoutTheLanguagesFaceDrawsWithItsFirst) {
+    char dir[] = "/tmp/bmapttcXXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != nullptr);
+    const std::string ttc = std::string(dir) + "/NotoSansCJK-Regular.ttc";
+    const std::string font = realPath(assets().fontPath);
+    ASSERT_EQ(symlink(font.c_str(), ttc.c_str()), 0);
+    Assets a = assets();
+    a.fallbackFonts = {ttc};
+    a.fontPath = "/nonexistent.ttf";
+    Layout first, third;
+    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &first));
+    a.cjkFace = 2;
+    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &third));
+    EXPECT_EQ(dump(first), dump(third));
+    unlink(ttc.c_str());
+    rmdir(dir);
 }
 
 // Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded

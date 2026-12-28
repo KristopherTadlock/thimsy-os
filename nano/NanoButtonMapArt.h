@@ -124,6 +124,7 @@ bool sceneFromJson(const std::string& json, Scene* out);   // the golden scenes 
 struct Assets {
     std::string fontPath;
     std::vector<std::string> fallbackFonts;
+    int cjkFace = 0;                   // the face of the .ttc among them, for the language (NanoCjkFace.h)
     std::string artDir;                // controllers.json and svg/
     const bmap::Catalog* catalog = nullptr;
 };

@@ -123,6 +123,17 @@ TEST(RescueText, FreeTypeDrawsTheTranslation) {
     android::i18nLoad("en");
 }
 
+// A plain font where the CJK collection is expected does not have the face asked for: its first draws.
+TEST(RescueText, AFileWithoutTheLanguagesFaceDrawsWithItsFirst) {
+    const std::string font = hostFont();
+    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
+    Text first, absent;
+    ASSERT_TRUE(first.loadFonts({{font, 0}}));
+    ASSERT_TRUE(absent.loadFonts({{font, 200}}));
+    EXPECT_EQ(absent.faceCount(), 1u);
+    EXPECT_EQ(absent.render("Close Game", 32).a, first.render("Close Game", 32).a);
+}
+
 TEST(RescueText, EdgesDoNotCrashOrRunAway) {
     Text text;
     EXPECT_EQ(text.translate(nullptr), "");

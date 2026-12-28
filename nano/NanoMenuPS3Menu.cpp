@@ -20541,6 +20541,7 @@ void NanoMenu::langPickerNav(int dir) {
 
 void NanoMenu::renderLanguagePicker() {
     nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
+    followCjkFace();
     setGlyphAtlasAA(true);                       // crisp list text (renderPs3Xmb turned it off)
     // Open transition: ease the panel + frosted backdrop in exactly like the
     // fullscreen System Update dialog (renderPs3Dialog: exp ease + per-frame

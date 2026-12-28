@@ -27,6 +27,7 @@
 #include <memory>
 
 #include "NanoBidi.h"
+#include "NanoCjkFace.h"
 #include "NanoJson.h"
 #include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 #include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
@@ -263,15 +264,15 @@ namespace {
 struct Font {
     FT_Library lib = nullptr;
     std::vector<FT_Face> faces;   // the first, then fallbacks
-    Font(const std::string& path, const std::vector<std::string>& more) {
+    Font(const std::string& path, const std::vector<std::string>& more, int cjkFace) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
         open(path);   // a theme's font that does not read leaves the others
-        for (const auto& m : more) open(m);
+        for (const auto& m : more) open(m, nanocjk::faceIn(m, cjkFace));
     }
     // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
-    void open(const std::string& path) {
+    void open(const std::string& path, int face = 0) {
         FT_Face f = nullptr;
-        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
+        if (!nanocjk::openFace(face, [&](int i) { return FT_New_Face(lib, path.c_str(), i, &f) == 0; })) return;
         if (FT_IS_SCALABLE(f)) faces.push_back(f);
         else FT_Done_Face(f);
     }
@@ -1466,7 +1467,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
 
 bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
     if (w <= 0 || h <= 0) return false;
-    Font f(as.fontPath, as.fallbackFonts);
+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
     if (!f.ok()) return false;
     const int base = bodyPxFor(w, h, sc.fontScale);
     // Shrink in 8 % steps while some body text needs a second line, never below 14 px. The header
@@ -1596,7 +1597,7 @@ Rgba roleColor(const Scene& sc, const TextBox& t) {
 }  // namespace
 
 bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, std::vector<uint8_t>* rgba, bool moving) {
-    Font f(as.fontPath, as.fallbackFonts);
+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
     if (!f.ok() || L.w <= 0 || L.h <= 0) return false;
     rgba->assign((size_t)L.w * L.h * 4, 0);
     for (size_t i = 0; i < rgba->size(); i += 4) {
