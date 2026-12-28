@@ -1,0 +1,15 @@
+name: Builds (measuring, not to be merged)
+on: push
+permissions: {contents: read}
+jobs:
+  host:
+    strategy:
+      fail-fast: false
+      matrix: {image: [linux, both]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; bash scripts/ci_host_libraries.sh
+      - run: env -u GITHUB_ACTIONS tests/before_build.sh ${{ matrix.image }}
