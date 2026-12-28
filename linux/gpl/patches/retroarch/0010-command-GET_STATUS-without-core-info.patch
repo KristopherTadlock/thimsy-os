@@ -1,0 +1,44 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (the RG ARC-D's second run, 2026-12-26) against RetroArch v1.22.2 with 0001-0009; compiled and run on a PC, not yet on a device; docs/linux/DECISIONS.md CU-ARCD-7
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] command: GET_STATUS answers for a core with no core info
+
+RetroArch always has a current core_info, but it is empty while the
+core's .info file is not found: the core info folder is wrong or missing,
+or the core has no .info file. GET_STATUS then copied its system_id, a
+NULL, and RetroArch ended with SIGSEGV.
+
+thimsy-stage asks GET_STATUS each time the Quick Menu holds the game. The
+plane hook's gate stops RetroArch's main thread at the same moment, so
+the question is read when the menu closes, and the game crashed there.
+
+Answer with the core's library name, as upstream does when there is no
+core_info at all.
+
+Upstream: not sent yet (upstream's own fault; to be offered)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ command.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/command.c b/command.c
+--- a/command.c
++++ b/command.c
+@@ -1076,13 +1076,14 @@ bool command_get_status(command_t *cmd, const char* arg)
+       _len     = strlcpy(reply, "GET_STATUS ", sizeof(reply));
+       if (runloop_st->flags & RUNLOOP_FLAG_PAUSED)
+          _len += strlcpy(reply + _len, "PAUSED", sizeof(reply) - _len);
+       else
+          _len += strlcpy(reply + _len, "PLAYING", sizeof(reply) - _len);
+       _len    += strlcpy(reply + _len, " ", sizeof(reply) - _len);
+-      if (core_info)
++      /* Thimsy: a core whose .info file is not found has no system id. */
++      if (core_info && core_info->system_id)
+          _len += strlcpy(reply + _len, core_info->system_id,
+                sizeof(reply) - _len);
+       else
+          _len += strlcpy(reply + _len, runloop_st->system.info.library_name,
+                sizeof(reply) - _len);
+       _len    += strlcpy(reply + _len, ",", sizeof(reply) - _len);
+-- 
+2.43.0

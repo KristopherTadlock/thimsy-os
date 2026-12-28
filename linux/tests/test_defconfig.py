@@ -104,9 +104,27 @@ class CommittedTree(unittest.TestCase):
         self.assertIn("generated/rk3566/defconfig.fragment", t["thimsy_rk3566_hw"].fragments)
 
     def test_the_dev_hardware_pack_is_the_release_ones_twin(self):
-        # CU-FIRST-BOOT-15: a test card differs from a release card in its tier only.
+        # CU-FIRST-BOOT-15: a test card differs from a release card in its tier, and in one kernel
+        # fragment (sleep debugging) after the release's own.
         dev, rel = self.tree.targets["thimsy_rk3566_hw_dev"], self.tree.targets["thimsy_rk3566_hw"]
-        self.assertEqual(dev.fragments, rel.fragments)
+        self.assertEqual(dev.fragments, rel.fragments + ["hw-rk3566-dev"])
+        d, r = self.merges["thimsy_rk3566_hw_dev"], self.merges["thimsy_rk3566_hw"]
+        differ = {s for s in set(d.settings) | set(r.settings) if d.value(s) != r.value(s)}
+        key = "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"
+        self.assertEqual(differ, {key})
+        self.assertEqual(d.value(key).strip('"').split(), r.value(key).strip('"').split() +
+                         ["$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"])
+        have = kernel_options(LINUX / "board/rk3566/linux-dev.fragment")
+        self.assertEqual((have.get("CONFIG_PM_DEBUG"), have.get("CONFIG_DPM_WATCHDOG")), ("y", "y"))
+        # Both end before a person gives up on a dark screen and cuts the power, which loses the
+        # record. The buddy detector sees a CPU stopped with its interrupts off, which DPM_WATCHDOG
+        # (a timer on that CPU) cannot.
+        self.assertLess(int(have["CONFIG_DPM_WATCHDOG_WARNING_TIMEOUT"]), int(have["CONFIG_DPM_WATCHDOG_TIMEOUT"]))
+        self.assertLessEqual(int(have["CONFIG_DPM_WATCHDOG_TIMEOUT"]), 15)
+        self.assertEqual((have.get("CONFIG_HARDLOCKUP_DETECTOR"), have.get("CONFIG_BOOTPARAM_HARDLOCKUP_PANIC")),
+                         ("y", "y"))
+        # S00devlog's sound.txt reads /proc/asound/card*/pcm*p/sub*/hw_params.
+        self.assertEqual(have.get("CONFIG_SND_VERBOSE_PROCFS"), "y")
         self.assertEqual((dev.sdk_from + "_release", dev.publish), (rel.sdk_from, False))
 
     def board_devices(self):
@@ -261,6 +279,23 @@ class CommittedTree(unittest.TestCase):
             for section in re.findall(r"(?m)^\s*\[(.*)\]\s*$", path.read_text(encoding="utf-8")):
                 with self.subTest(file=path.name, section=section):
                     self.assertTrue(section == "all" or section in families)
+
+    def test_rk3566_text_console_leaves_the_panel_alone(self):
+        # The boot screen: fbcon neither takes the panel nor holds the start for its wake-up, the
+        # kernel wakes it from a worker (patch 0106), and /dev/fb0 is there for the logo.
+        have = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / "bootscreen.fragment")
+        for opt in ("CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER", "CONFIG_FRAMEBUFFER_CONSOLE",
+                    "CONFIG_DRM_FBDEV_EMULATION", "CONFIG_FB_DEVICE"):
+            self.assertEqual(have.get(opt), "y", opt)
+        self.assertTrue((LINUX / "gpl/board/rk3566/linux/patches/0106-drm-fbdev-client-commit-at-bind.patch").is_file())
+        # What the option depends on (drivers/video/console/Kconfig), in ROCKNIX's config.
+        base = kernel_options(LINUX / "gpl/generated/rk3566/linux/config")
+        for opt in ("CONFIG_FB", "CONFIG_DUMMY_CONSOLE", "CONFIG_VT"):
+            self.assertEqual(base.get(opt), "y", opt)
+        # The build takes the fragment into both hardware packs.
+        for target in ("thimsy_rk3566_hw", "thimsy_rk3566_hw_dev"):
+            frags = self.tree.build_merge(target).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+            self.assertIn("board/rk3566/linux.d/bootscreen.fragment", frags)
 
     def test_usb_ethernet_adapters_are_built_in(self):
         # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.

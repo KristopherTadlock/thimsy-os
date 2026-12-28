@@ -27,6 +27,8 @@ namespace nanoseam {
 
 bool gameMenuActionPresent() { return false; }
 
+bool mouseModeRowOffered() { return false; }
+
 bool runGameMenuAction() {
     ALOGW("game menu: no profile action request on this platform; nothing sent");
     return false;

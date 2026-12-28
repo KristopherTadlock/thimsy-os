@@ -13,7 +13,8 @@
 //   the game      Starting until the session answers `spawned`, then Running. Its main process
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
-//                 exits 0 (1 when the spawn failed, 3 when the game would not die).
+//                 exits 0 (1 when the spawn failed, 3 when the game would not die, 5 when it ended by
+//                 itself as it started, without a frame: neverDrew, CU-ARCD-APPS-PM-2).
 //   closing       `close` runs the ladder, `close now` kills at once (Ladder.h), or asks first and waits
 //                 while the program works where launch.json says close_clean (CU-CLOSE58-1). A close
 //                 that comes before `spawned` waits for it. Both drop the overlay's reasons first,
@@ -60,7 +61,7 @@
 //                 SIGTERM) nobody told the overlay. There the stage ends the menu, and the hook
 //                 lets the game go with the menu's socket (endMenus, CU-CLOSE58-6). A Quick Menu
 //                 opened after the game was asked opens without holding it: the overlay reads
-//                 kKeyGameEnding. The CPU Quick Menu always holds the game, so it is ended again.
+//                 kKeyGameClosing. The CPU Quick Menu always holds the game, so it is ended again.
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -96,9 +97,9 @@ constexpr const char* kKeyRescueSvc = "init.svc.nano-rescue";
 // LaunchWatch (nano/platform/linux/LaunchWatch.cpp) reads them with sys.thimsy.game.definition.
 constexpr const char* kKeyGameStartMs = "sys.thimsy.game.start_ms";
 constexpr const char* kKeyGameDrawn = "sys.thimsy.game.drawn";
-// "1" from the moment the running game is asked to end (not at a kill) until the next game of a switch
-// starts or the stage exits. Nano's game pause (nano/platform/linux/GamePause.cpp) holds no game then.
-constexpr const char* kKeyGameEnding = "sys.thimsy.game.ending";
+// "1" from when the game is asked to end until it is gone: a menu raised meanwhile leaves the game running
+// (nano/platform/linux/GamePause.cpp), or it could not save before the ladder kills it.
+constexpr const char* kKeyGameClosing = "sys.thimsy.game.closing";
 // The overlay's own `path none no-hook`: no hook connected by first_frame_timeout_s, so no frame.
 // Any other `path` comes from the hook, which connects at the game's first flip.
 constexpr const char* kNoHookWhy = "no-hook";
@@ -116,6 +117,7 @@ constexpr int kExitSpawnFailed = 1;
 constexpr int kExitUnkillable = 3;
 constexpr int kExitSwitchFailed = 4;  // a switch after the old game closed did not start the new one, or a
                                       // game that came back could not move to the other screen
+constexpr int kExitNeverDrew = 5;     // the game ended by itself, soon after its start, without one frame
 
 struct StageConfig {
     LadderConfig ladder;
@@ -127,6 +129,10 @@ struct StageConfig {
     Ms cardFreeMs = 20000;  // the longest wait for `card-free` (softpipe under TCG is slow to start);
                             // the session waits longer (modules/Launch.h, kSpawnWaitSoftwareMs)
     Ms betweenMs = 20000;  // Between: how long a switch may take before the launch ends (status 4)
+    // A game that ends by itself within this time without a frame did not start (status 5), or later while
+    // the overlay still waits for that frame: the time after which Nano gives up a start that still runs
+    // (nano/NanoLaunchGuard.h, kStartWatchMs).
+    Ms startWatchMs = 30000;
 };
 
 struct StageSetup {
@@ -237,9 +243,8 @@ class StageCore {
     // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
     // not started again for this game. Call it before the holds are dropped.
     void endMenus(bool own, Acts* out);
-    // kKeyGameEnding: written before the program is asked. Never for a parked launch, whose keys are the
-    // next launch's.
-    void setEnding(bool on, Acts* out);
+    // kKeyGameClosing, before anything else of a close.
+    void sayClosing(Acts* out);
     Acts closeKeep(Ms now);
     Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.
@@ -259,12 +264,14 @@ class StageCore {
     Ms gameHeldUntil_ = kNever;     // the game waits for `card-free`, until then
     int gamePid_ = 0;
     bool mainExited_ = false;
+    Ms gameSince_ = kNever;         // this game's `spawned`
+    // The game ended by itself (nobody asked) without a frame, soon after its start.
+    bool neverDrew(Ms now) const;
     bool inCgroup_ = false;         // the game has been seen in its cgroup (cgroupPopulated)
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
     bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
-    bool ending_ = false;           // kKeyGameEnding reads "1"
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline

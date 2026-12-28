@@ -12,6 +12,9 @@ CONFIG_FEATURE_IP_LINK=y
 CONFIG_FEATURE_IP_ROUTE=y
 CONFIG_UDHCPC=y
 CONFIG_FEATURE_UDHCPC_ARPING=y
+# and what wpa_supplicant said when it fails ("tail -n 5").
+CONFIG_TAIL=y
+CONFIG_FEATURE_FANCY_TAIL=y
 # USB Debugging (parity-14): the session's Usb module serves the one computer
 # on the gadget's NCM link (10.73.0.2) with udhcpd.
 CONFIG_UDHCPD=y
@@ -19,7 +22,7 @@ CONFIG_UDHCPD=y
 # D40time: "ntpd -n -p SERVER ...".
 CONFIG_NTPD=y
 
-# D35bluetooth and D50ssh: one start or stop at a time ("flock 9" on their
+# D30net, D35bluetooth and D50ssh: one start or stop at a time ("flock 9" on their
 # lock files).
 CONFIG_FLOCK=y
 
@@ -62,6 +65,13 @@ CONFIG_READLINK=y
 # portmaster-prepare: "tar cf - . | tar xf -" copies PortMaster to its folder.
 CONFIG_TAR=y
 CONFIG_FEATURE_TAR_CREATE=y
+
+# PortMaster (package thimsy-portmaster): its program asks pgrep whether its
+# splash still runs before it opens its window, and ends without one when there
+# is no pgrep (CU-ARCD-APPS-PM-1); a port's end (funcs.txt's pm_finish) stops
+# gptokeyb with "pkill -9 -f". Neither is in Buildroot's default.
+CONFIG_PGREP=y
+CONFIG_PKILL=y
 
 # D60firstboot reads the old library's exFAT boot sector and root directory
 # ("dd if=DISK bs=512 skip=N count=M", "od -A n -t u1 -v -j OFF -N LEN";

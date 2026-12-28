@@ -23,6 +23,8 @@
 // nav hook does (NanoMenuInput.cpp), so an unchanged key is one integer compare. A key that does not
 // exist yet is looked up again on each call until it does (the session writes it on its first use).
 // One thread: the caller's (the menu's poll).
+//
+// SleepWatch answers Power::sleepEnded for the home's sleep loop, from the session's two keys.
 #pragma once
 
 #include <stdint.h>
@@ -93,6 +95,56 @@ class FlagWatch {
     const prop_info* pi_ = nullptr;
     uint32_t serial_ = 0;   // 0: not seen, or not there (then on_ stays false)
     bool on_ = false;
+};
+
+// Whether the session has woken the device since begin(). Two ways to know:
+//   held   sys.thimsy.power.held went from "1" to "0": a sleep without a suspend is over, at once.
+//   state  sys.thimsy.power.state changed since begin() and reads "awake" on two looks kSettleMs
+//          apart. Twice, because a wake that stays dark (a charger's blip, PlugWake) says "awake" for a
+//          moment before the session sleeps again.
+class SleepWatch {
+ public:
+    static constexpr int64_t kSettleMs = 250;
+
+    SleepWatch(const char* stateKey, const char* heldKey) : stateKey_(stateKey), held_(heldKey) {}
+
+    void begin() {
+        beganSerial_ = serialOf(stateKey_, &pi_);
+        heldSeen_ = held_.on();
+        awakeSince_ = -1;
+    }
+
+    bool ended(int64_t nowMs) {
+        if (held_.on()) {
+            heldSeen_ = true;
+            awakeSince_ = -1;
+            return false;
+        }
+        if (heldSeen_) return true;
+        const uint32_t serial = serialOf(stateKey_, &pi_);
+        if (serial == beganSerial_) return false;
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(stateKey_, v, "");
+        if (std::string(v) != "awake") {
+            awakeSince_ = -1;
+            return false;
+        }
+        if (awakeSince_ < 0 || serial != awakeSerial_) {
+            awakeSince_ = nowMs;
+            awakeSerial_ = serial;
+            return false;
+        }
+        return nowMs - awakeSince_ >= kSettleMs;
+    }
+
+ private:
+    const char* stateKey_;
+    FlagWatch held_;
+    const prop_info* pi_ = nullptr;
+    uint32_t beganSerial_ = 0;
+    uint32_t awakeSerial_ = 0;
+    int64_t awakeSince_ = -1;
+    bool heldSeen_ = false;
 };
 
 }  // namespace sessionkeys

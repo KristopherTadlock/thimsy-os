@@ -1047,10 +1047,12 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_TRUE(ol::available());
     PlaneLayer* p = processPlane();
     ASSERT_NE(p, nullptr);
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::Starting);   // the game loads: the menu is not built yet
     FakeHook hook(sock);
     ASSERT_TRUE(hook.send("hello 1 4242\n"));
     ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 480 640 1920 premult\n", 3));
     ASSERT_TRUE(compat_test::eventually([&] { return p->bufferSize().w == 480; }));
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::Up);         // its picture is up
 
     ol::Spec spec;
     spec.width = 1920;   // readyToRun's guess: the layer's own size wins
@@ -1083,7 +1085,8 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat"); }));
     // Parity item 20: the live turn goes to the hook on the same connection, through the verb sender
     // the layer handed the pause with its gate. A config program (ScummVM) launched unturned on this
-    // landscape panel, turned Portrait over it: the hook's copy turns it 270.
+    // landscape panel, turned Portrait over it: the hook's copy turns it 90, counter-clockwise
+    // as every program's turn (CU-APPS-TURN-1).
     const std::string launch = dir_ / "launch.json";
     {
         FILE* f = fopen(launch.c_str(), "w");
@@ -1092,7 +1095,7 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
         fclose(f);
         setenv("THIMSY_LAUNCH_JSON", launch.c_str(), 1);
         EXPECT_TRUE(nanoplat::get().pause->turnLive("portrait"));
-        EXPECT_EQ(hook.next(), "turn 270\n");
+        EXPECT_EQ(hook.next(), "turn 90\n");
         EXPECT_TRUE(nanoplat::get().pause->turnLive("landscape"));   // the launch's own: the copy off
         EXPECT_EQ(hook.next(), "turn 0\n");
     }

@@ -65,7 +65,11 @@ class Wiring(dual.Sections):
         # raise (Dual Screen: the pad is the map's, the game is not paused). The map is built before the
         # Quick Menu goes: with nothing to map the Quick Menu stays.
         chord = dual.function(bmap, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        self.assertIn("bmapOpenForChord(fd, code, dev, notAnbernic);", chord)
+        # The press only waits: the map opens as the button is let go (bmapChordRun).
+        self.assertIn("hkcombo::kButtonMap", chord)
+        self.assertNotIn("bmapOpenForChord(", chord)
+        run = dual.function(bmap, "void NanoMenu::bmapChordRun(int fd) {")
+        self.assertIn("else bmapOpenForChord(fd, 0, deviceOfFd(fd), mBmapChordPair);", run)
         here = dual.function(bmap, "bool NanoMenu::bmapOpenHere(")
         self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)
         self.assertNotIn("mBmapOverTouchOnly", bmap)
@@ -134,7 +138,11 @@ class Wiring(dual.Sections):
         # (wiibmap53 review).
         self.assertIn("if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;", branch)
         self.assertIn("if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {", branch)
-        self.assertIn('bmapClose(true, "the chord again");', branch)
+        # As its button is let go, once (hotkeys run on release).
+        self.assertIn("mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});", branch)
+        self.assertNotIn("bmapClose(", branch)
+        run = dual.function(bmap, "void NanoMenu::bmapChordRun(int fd) {")
+        self.assertIn('if (bmapActive()) bmapClose(true, "the chord again");', run)
         self.assertTrue(branch.rstrip().endswith("return false;\n    }"), branch)
         # Touch goes to the keyboard while it is up.
         self.assertIn("else if (bmapActive() && !bmapEditKeyboardOpen()) bmapTouchFrame();", self.left(REL_INPUT))

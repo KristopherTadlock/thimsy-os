@@ -18,14 +18,15 @@ import java.nio.file.Paths;
  * "product", "injected"}, ...], "fn_hold": [{"steps": [{"fn": "down"|"up"|"repeat", "nano_answers"} or
  * {"chord": true, "raises", "drop_input", "t", "fence"}, ...]}, ...], "armed_press": [{"hotkeys", "held",
  * "over_app", "nano_holds_input"}, ...], "fn_hold_home": [{"steps": [{"fn": "down"|"up"|"repeat", "home"},
- * ...]}, ...]}) and prints {"resolved": [...],
+ * ...]}, ...], "wait_may_run": [{"over_app", "drop_input", "fence_at_press", "fence_now"}, ...]}) and
+ * prints {"resolved": [...],
  * "back_release": [...], "function_release": [...], "function_hold": [...], "button_map": [keycode,
- * ...], "hotkey_combo": [{"value", "window", "label"}, ...], "combo_step": [[{"act", "armed"}, ...],
+ * ...], "hotkey_combo": [{"value", "window", "label"}, ...], "combo_step": [[{"act", "armed", "run", "give"}, ...],
  * ...], "combo_other_buttons": [[keycode, ...], ...], "trigger_pad_button": [keycode, ...],
  * "trigger_held_keycodes": [keycode, ...], "fn_hold": [[owned after a function key event, or "summon" /
  * "swallow" for a chord, ...], ...], "armed_press": ["app" | "hotkey" | "disarm" | "nano" | "swallow", ...],
- * "fn_hold_home": [[a HOME hold after each function key event, ...], ...]}, in the cases' order. "table": null resolves
- * with no table.
+ * "fn_hold_home": [[a HOME hold after each function key event, ...], ...], "wait_may_run": [bool, ...]}, in the
+ * cases' order. "table": null resolves with no table.
  */
 public final class DeviceKeysCheck {
     public static void main(String[] args) throws Exception {
@@ -117,13 +118,15 @@ public final class DeviceKeysCheck {
             JSONObject seq = cs.getJSONObject(i);
             ThimsyDeviceKeys.ComboState s = new ThimsyDeviceKeys.ComboState();
             String combo = seq.getString("combo");
+            boolean[] shoulder = new boolean[2];   // L1 and R1, as the steps hold them
             JSONArray steps = seq.getJSONArray("steps");
             JSONArray got = new JSONArray();
             for (int j = 0; j < steps.length(); j++) {
                 JSONObject st = steps.getJSONObject(j);
                 if (st.has("combo")) combo = st.getString("combo");
                 int[] pair = ThimsyDeviceKeys.hotkeyCombo(combo, "", true);
-                int slot = ThimsyDeviceKeys.comboSlot(pair, keycodeOf(st.getString("key")));
+                int key = keycodeOf(st.getString("key"));
+                int slot = ThimsyDeviceKeys.comboSlot(pair, key);
                 boolean down = st.getBoolean("down");
                 boolean same = ThimsyDeviceKeys.comboValue(pair).equals(s.pair);
                 boolean[] held = {slot == 0 ? down : same && s.down[0], slot == 1 ? down : same && s.down[1]};
@@ -132,15 +135,25 @@ public final class DeviceKeysCheck {
                     held[0] = h.getBoolean(0);
                     held[1] = h.getBoolean(1);
                 }
+                int which = ThimsyDeviceKeys.shoulderOf(key);
+                if (which >= 0) shoulder[which] = down;
+                // Each key's hotkey is told by the key's own code, so the one a release runs is its own.
                 int act = ThimsyDeviceKeys.comboStep(s, pair, slot, down, st.optBoolean("fresh", down),
                         st.getLong("t"), st.optInt("dev", 0), st.optBoolean("can_arm", true),
-                        st.optBoolean("other_held", false), held[0], held[1], st.optBoolean("hotkey", false));
+                        st.optBoolean("other_held", false), held[0], held[1], key,
+                        st.optBoolean("hotkey", false) ? key : ThimsyDeviceKeys.HOTKEY_NONE, which,
+                        which >= 0 && shoulder[1 - which]);
                 JSONArray acts = new JSONArray();
                 if ((act & ThimsyDeviceKeys.COMBO_STOP_HOLD) != 0) acts.put("stop_hold");
                 if ((act & ThimsyDeviceKeys.COMBO_START_HOLD) != 0) acts.put("start_hold");
                 if ((act & ThimsyDeviceKeys.COMBO_HOTKEY) != 0) acts.put("hotkey");
+                if ((act & ThimsyDeviceKeys.COMBO_WAIT) != 0) acts.put("wait");
+                if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) acts.put("give");
                 JSONObject r = new JSONObject();
                 r.put("act", acts);
+                r.put("run", s.run == key ? st.getString("key") : s.run == 0 ? "" : "another key's");
+                r.put("give", (act & ThimsyDeviceKeys.COMBO_GIVE_BACK) == 0 ? ""
+                        : s.give.key == 102 ? "l1" : s.give.key == 103 ? "r1" : "another key");
                 r.put("armed", s.armed);
                 got.put(r);
             }
@@ -218,7 +231,15 @@ public final class DeviceKeysCheck {
             }
             homes.put(got);
         }
+        JSONArray waits = new JSONArray();
+        JSONArray wr = doc.optJSONArray("wait_may_run");
+        for (int i = 0; wr != null && i < wr.length(); i++) {
+            JSONObject c = wr.getJSONObject(i);
+            waits.put(ThimsyDeviceKeys.waitMayRun(c.optBoolean("over_app", true), c.optBoolean("drop_input", false),
+                    c.optLong("fence_at_press", 0), c.optLong("fence_now", 0)));
+        }
         JSONObject result = new JSONObject();
+        result.put("wait_may_run", waits);
         result.put("fn_hold", holds);
         result.put("armed_press", armed);
         result.put("fn_hold_home", homes);
@@ -243,7 +264,9 @@ public final class DeviceKeysCheck {
             case "l3": return 106;
             case "r3": return 107;
             case "a": return 96;
+            case "l1": return 102;
             case "r1": return 103;
+            case "l2": return 104;
             default: return -1;
         }
     }

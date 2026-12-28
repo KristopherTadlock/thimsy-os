@@ -12,10 +12,13 @@
 //     this verb. The module runs "thimsy-update apply <path>", which writes
 //     sys.thimsy.update.state and sys.thimsy.update.progress as it goes; one apply at a time. While
 //     it runs, a sleep becomes a doze (the screen goes off, the card keeps being written).
-//   - Nano's first frame (sys.thimsy.nano.first_frame=1), once per session: on a trial boot
-//     (thimsy.slot=next on the command line, which boot.cmd adds) "thimsy-update commit" makes the
-//     new system the card's; on any other boot "thimsy-update settle" clears a trial that failed
-//     and says so in sys.thimsy.update.result.
+//   - The menu's first frame on the screen (sys.thimsy.nano.menu_shown=1, which Nano's display raises
+//     once its first flip has landed), once per session: on a trial boot (thimsy.slot=next on the
+//     command line, which boot.cmd adds) "thimsy-update commit" makes the new system the card's; on
+//     any other boot "thimsy-update settle" clears a trial that failed and says so in
+//     sys.thimsy.update.result. Without that frame a trial is never committed. Not
+//     sys.thimsy.nano.first_frame, which only says that Nano has lit the screen: a system whose menu
+//     never comes would have been kept.
 //
 // A child that dies without writing its state (a crash, a signal) leaves "failed:crashed", so
 // Nano's progress screen never waits for ever.
@@ -38,7 +41,7 @@ constexpr const char* kPreparedSource = "/run/thimsy/update/source";
 constexpr size_t kPreparedSourceMax = 8192;   // a path, and a line Nano keeps for itself; a longer file is refused
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
-constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
+constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";
 constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";
 constexpr const char* kLog = "/run/thimsy/log/update.log";
 // The suffix of an update file (tools/mkupdate.py, Nano's Linux Updater's scan).

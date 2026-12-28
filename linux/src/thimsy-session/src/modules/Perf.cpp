@@ -18,6 +18,7 @@ bool validMode(const std::string& mode) { return mode == "stock" || mode == "max
 std::string actionFor(const State& s) {
     if (s.fixed) return "fixedperf-on";
     if (s.saver) return "perf-powersave";
+    if (s.starting && (s.mode == "stock" || !validMode(s.mode))) return "perf-max";
     return "perf-" + (validMode(s.mode) ? s.mode : std::string("stock"));
 }
 
@@ -61,7 +62,8 @@ namespace {
 
 using perf::State;
 
-constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
+constexpr int kStartOverTimer = 1;     // the boot: Nano's menu never showed
+constexpr int kProgramStartTimer = 2;  // a launched program whose first frame nobody reported
 constexpr const char* kToolsLog = "/run/thimsy/log/session-tools.log";
 
 class PerfModule : public Module {
@@ -72,6 +74,10 @@ class PerfModule : public Module {
         d.verb("perf:")
             .uevents("power_supply")
             .watch(perf::kSaverKey)
+            .watch(perf::kMenuShownKey)
+            .watch(perf::kFirstFrameKey)
+            .watch(perf::kGamePidKey)
+            .watch(perf::kGameDrawnKey)
             // Just after the hook's sleep-post: the clocks the user chose come back with the screen.
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakeFamilyHook + 10, "reapply");
     }
@@ -101,11 +107,13 @@ class PerfModule : public Module {
         charger_ = perf::chargerOnline(ctx.sysfs());
         if (state_.saver && charger_) refuseSaver(ctx, "a charger is connected");
         publish(ctx);
-        if (ctx.sysfs().exists(kDeferredMarker)) {
-            apply(ctx);   // D05family ran before this session: nobody else applies the mode now
+        if (st.get(perf::kMenuShownKey) == "1") {
+            apply(ctx);   // a session started again after the start was over
         } else {
-            ctx.log("mode " + state_.mode + "; " + perf::actionFor(state_) +
-                    " applies after D05family (the hook's deferred action reads " + perf::kActionKey + ")");
+            starting_ = true;
+            ctx.log("mode " + state_.mode + "; " + perf::actionFor(state_) + " applies once the menu shows");
+            // Nano ran already when a session started again: its time counts from now.
+            if (!st.get(perf::kFirstFrameKey).empty()) ctx.setTimerIn(kStartOverTimer, perf::kStartOverMs);
         }
         return true;
     }
@@ -122,20 +130,36 @@ class PerfModule : public Module {
         }
         if (arg == "fixed-on" || arg == "fixed-off") {
             if (hook_.empty()) return "error:no family hook";
-            state_.fixed = arg == "fixed-on";
-            publish(ctx);
-            if (state_.fixed) {
-                queue(ctx, "fixedperf-on");
-            } else {
-                queue(ctx, "fixedperf-off");
-                apply(ctx);   // the kept mode (or the saver) again
-            }
+            setFixed(ctx, arg == "fixed-on");
             return "ok";
         }
         return "error:unknown performance mode '" + arg + "'";
     }
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
+        if (key == perf::kMenuShownKey) {
+            if (starting_ && value == "1") apply(ctx);
+            return;
+        }
+        if (key == perf::kFirstFrameKey) {
+            // The session writes 0 as it starts Nano: the longest the full clock may last.
+            if (starting_ && !ctx.timerSet(kStartOverTimer)) ctx.setTimerIn(kStartOverTimer, perf::kStartOverMs);
+            return;
+        }
+        if (key == perf::kGamePidKey) {
+            // Nano's menu over a game asks for the fixed mode and goes with the game when Close Game ends
+            // it, before it could let the mode go (CU-ARCD-SLEEP-9).
+            if (value.empty() && state_.fixed) {
+                ctx.log("the program ended: the fixed mode ends");
+                setFixed(ctx, false);
+            }
+            setStarting(ctx, !value.empty() && ctx.store().get(perf::kGameDrawnKey).empty());
+            return;
+        }
+        if (key == perf::kGameDrawnKey) {
+            if (!value.empty()) setStarting(ctx, false);
+            return;
+        }
         if (key != perf::kSaverKey) return;
         const bool on = value == "1";
         if (on == state_.saver) return;
@@ -147,6 +171,13 @@ class PerfModule : public Module {
         ctx.log(std::string("Battery Saver ") + (on ? "on" : "off"));
         publish(ctx);
         apply(ctx);
+    }
+
+    void setFixed(Context& ctx, bool on) {
+        state_.fixed = on;
+        publish(ctx);
+        queue(ctx, on ? "fixedperf-on" : "fixedperf-off");
+        if (!on) apply(ctx);   // the kept mode (or the saver) again
     }
 
     void onUevent(Context& ctx, const Uevent&) override {
@@ -163,11 +194,35 @@ class PerfModule : public Module {
         charger_ = online;
     }
 
+    void onTimer(Context& ctx, int id) override {
+        if (id == kProgramStartTimer) {
+            setStarting(ctx, false);
+            return;
+        }
+        if (id != kStartOverTimer || !starting_) return;
+        ctx.log("no menu " + std::to_string(perf::kStartOverMs / 1000) + " s after Nano started: the full clock ends");
+        apply(ctx);
+    }
+
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override {
         if (phase == SleepPhase::PostWake && id == "reapply") apply(ctx);
     }
 
  private:
+    // A program starts, or it has drawn, ended or taken too long. The hook runs only when that changes
+    // the action: not in max, powersave, Battery Saver or the fixed mode.
+    void setStarting(Context& ctx, bool on) {
+        if (on && actions_.count("perf-max") == 0) return;
+        if (on) ctx.setTimerIn(kProgramStartTimer, perf::kStartBoostMs);
+        if (on == state_.starting) return;
+        if (!on) ctx.cancelTimer(kProgramStartTimer);
+        const std::string before = perf::actionFor(state_);
+        state_.starting = on;
+        if (perf::actionFor(state_) == before) return;
+        publish(ctx);
+        apply(ctx);
+    }
+
     // Battery Saver off, as Android's PowerManagerService does while powered. The key's change comes
     // back through the watch and finds the state already off.
     void refuseSaver(Context& ctx, const std::string& why) {
@@ -193,6 +248,8 @@ class PerfModule : public Module {
 
     // Runs the action the state calls for. False when the hook does not offer it.
     bool apply(Context& ctx) {
+        starting_ = false;
+        ctx.cancelTimer(kStartOverTimer);
         const std::string action = perf::actionFor(state_);
         if (!offers(action)) {
             if (!hook_.empty()) ctx.log("the family hook has no " + action);
@@ -247,6 +304,7 @@ class PerfModule : public Module {
     std::string hook_;                 // the family hook's path; "" when there is none
     std::set<std::string> actions_;    // what its actions line lists
     State state_;
+    bool starting_ = false;            // the hook's boot clocks hold: nothing has been applied yet
     bool charger_ = false;
     bool running_ = false;
     std::deque<std::string> pending_;

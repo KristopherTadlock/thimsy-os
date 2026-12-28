@@ -201,6 +201,15 @@ class GoldenTest(unittest.TestCase):
         self.assertTrue(cfg["bootargs"].endswith(" console=ttyS2,1500000"))
         self.assertIn('bootargs = "init=/init', fit.write_its(cfg))
 
+    def test_bootargs_append_given_twice(self):
+        # 25-boot-img.sh: a test card's words, then THIMSY_PANEL_CONSOLE's.
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "x.its")
+            self.assertEqual(fit.main(["its", "--family", "rk3566", "--device", "x", "--dtb", "x.dtb",
+                                       "--bootargs-append", "panic=30 a", "--bootargs-append", "b", "-o", out]), 0)
+            with open(out, encoding="utf-8") as f:
+                self.assertIn('bootargs = "%s panic=30 a b";' % fit.FAMILIES["rk3566"]["bootargs"], f.read())
+
     def test_usb_sound_cards_leave_the_devices_numbers(self):
         """A USB sound card that is there at power-on never takes the built-in or the HDMI card's
         number: the kernel's index mask refuses every number the board's device.json files give."""

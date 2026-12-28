@@ -41,13 +41,38 @@ to use (decision 18; Phase 0 measures it). When the BL31 offers no system
 suspend, the kernel lists no `deep`, the write is refused and `s2idle` stays.
 Nothing is needed after resume yet (`sleep-post`).
 
+The ARC-D and ARC-S sleep in `s2idle` (`power.mem_sleep` in their device files,
+CU-ARCD-SLEEP-1). The first ARC-D froze on its way into a sleep because the USB
+2.0 hosts' PHY clock went off under them; kernel patch 0107 names it
+(CU-ARCD-SLEEP-2). `deep` has not been tried on it since.
+`thimsy-sleep-test` on a test card checks a device: `thimsy-sleep-test` alone runs
+the parts of a suspend one after the other (tasks, devices, platform, then a
+real `s2idle`), three rounds each, with the screen on, an RTC alarm that ends
+each sleep and the SoC's watchdog that restarts a device that hangs. Each step
+is on the card (`/storage/.bootlog/sleep-test.txt`) before it starts, and the
+kernel's last words are in the next start's `/storage/.bootlog/<n>/crash`.
+`thimsy-sleep-test report` prints what the last run found. `-u` takes the USB
+host controllers out first; `-n 20` does twenty rounds; `deep` is tried only
+when named. The freeze above came with the CPU and the GPU at full speed, so set
+both governors to `performance` first.
+
+Under its Android, the RK817's register 0xf4 reads 0x18
+(the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend
+sets the function and never the polarity, so `deep` may leave the PMIC asleep.
+To try it on a test card: `thimsy-prop set
+persist.thimsy.power.mem_sleep deep`, sleep once, and read `/storage/.bootlog`
+after the next start. Test cards also have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
+set-up in `/proc/asound`, which `S00devlog` keeps in `sound.txt`).
+
 The pieces (catch-up package DEEPSLEEP, item Y-1c; written, uncompiled, not
 yet run on a unit; docs/linux/DECISIONS.md CU-DEEPSLEEP-1 to 7):
 
 | Piece | Where | What |
 |---|---|---|
-| pm-config driver | `gpl/board/rk3566/linux/patches/0102-soc-rockchip-pm-config.patch` | `rockchip-pm-config` (`CONFIG_ROCKCHIP_PM_CONFIG`, built in by `board/rk3566/linux.d/40-deepsleep.fragment`): sends the device tree's sleep mode and wake sources to BL31 through `ROCKCHIP_SIP_SUSPEND_MODE` at probe and before every suspend, with the state being entered. Written for Thimsy from the behaviour of FlipBase's patch of the same name. A BL31 without the call (upstream TF-A) leaves it idle; a refusal is logged and the suspend goes ahead with BL31's own settings |
+| pm-config driver | `gpl/board/rk3566/linux/patches/0102-soc-rockchip-pm-config.patch` | `rockchip-pm-config` (`CONFIG_ROCKCHIP_PM_CONFIG`, built in by `board/rk3566/linux.d/40-deepsleep.fragment`): sends the device tree's sleep mode and wake sources to BL31 through `ROCKCHIP_SIP_SUSPEND_MODE` at probe and before every suspend to RAM, with the state being entered; nothing before an `s2idle`, which never enters BL31's suspend. Written for Thimsy from the behaviour of FlipBase's patch of the same name. A BL31 without the call (upstream TF-A) leaves it idle; a refusal is logged and the suspend goes ahead with BL31's own settings |
 | ARC sleep settings | `board/rk3566/dts/rk3566-anbernic-rg-arc-suspend.dtsi`, carried by `gpl/board/rk3566/linux/patches/0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch` | a `rockchip-suspend` node (`"rockchip,pm-rk3568"`) included from mainline's `rk3566-anbernic-rg-arc.dtsi`, so both ARCs get it: sleep mode `0x5ec` and GPIO wake `0x10`, the Miyoo Flip's stock values (a guess for the ARCs). `tests/test_deepsleep.py` fails when the patch's copy and the board file differ |
+| USB host clock | `gpl/board/rk3566/linux/patches/0107-arm64-dts-rockchip-rk356x-usb2-host-phy-clock.patch` | the four USB 2.0 host controllers name usb2phy1's 480 MHz clock, which their suspend callbacks need; every RK3566 and RK3568 board |
+| Power key | `gpl/board/rk3566/linux/patches/0108-input-rk805-pwrkey-press-ends-a-suspend.patch` | a press while the device is still falling asleep ends that suspend |
 | Rail states | mainline's `rk3566-anbernic-rgxx3.dtsi`, unchanged | they match the Flip's stock states except `vcc_3v3`, which stays on in suspend: it feeds both card slots and the ARC-D's eMMC, and the root is on the card |
 | BL31 | the card's `uboot` partition (below) | rkbin's from the build; the unit's own after the installer's swap |
 | The deep request | the hook's `sleep-pre`, then the session's `power.mem_sleep` (default `deep`) | unchanged |

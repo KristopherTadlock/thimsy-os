@@ -16,12 +16,19 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     self-update or an older copy left there, and only logged when the image lacks it; sourced,
     it sets PM_CAN_MOUNT=N, the Godot options from the panel size, and pm_platform_helper;
   * a /roms/ports that is a link to a folder not made yet gets the folder;
+  * the package brings what thimsy-session makes, checks and grows the ports' image file with, and
+    the kernels have the loop device it is mounted through;
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
   * run-port runs the port's script with bash in its own folder, and refuses anything but one file;
   * start merges each port's gameinfo.xml into the ports' gamelist.xml before and after the
     GUI (gamelist-merge.py), keeping the user's edits and the GUI's own result, and the
-    after-merge still runs when the app is closed with SIGTERM to its process group.
+    after-merge still runs when the app is closed with SIGTERM to its process group;
+  * utils/pmsplash.txt is the image's own at every start (no program holds the screen while
+    PortMaster opens it); mod_Thimsy.txt also adds thimsy-padd's SDL mapping to what get_controls
+    makes, and gives each user its own pipe to PortMaster's messages;
+  * a copy has the execute bits before anything of it runs, start ends with 1 when PortMaster
+    ended with an error it caught itself, and BusyBox has the commands PortMaster calls.
 
     py -3.12 -I -m unittest discover -s linux/tests -t linux -p test_portmaster.py
 """
@@ -33,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +66,7 @@ class PortMasterScripts(unittest.TestCase):
         # As thimsy-portmaster.mk installs it: beside the scripts, not in the
         # release's own tree.
         shutil.copy(PKG / "mod_Thimsy.txt", self.share / "mod_Thimsy.txt")
+        shutil.copy(PKG / "pmsplash.txt", self.share / "pmsplash.txt")
         self.tools.mkdir()
         for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
             (self.tools / t).write_text(t)
@@ -221,6 +230,8 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual((self.control / "PortMaster.sh").read_text(),
                          (self.share / "PortMaster" / "PortMaster.sh").read_text())
         self.assertEqual((self.control / "utils" / "pm_launch.txt").read_text(), "launch\n")
+        # as a whole copy leaves it: the zip's LÖVE runtime has no execute bit (CU-ARCD-APPS-PM-1)
+        self.assertTrue(os.access(str(self.control / "utils" / "pm_launch.txt"), os.X_OK))
         self.assertEqual((self.control / "control.txt").read_text(), "updated\n")
         self.assertEqual(list(self.control.glob(".thimsy-mend*")), [])
 
@@ -413,10 +424,133 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["godot=unset"])
 
+    def test_mod_thimsy_says_how_many_sticks_the_handheld_has(self) -> None:
+        """device_info.txt says 2 for a handheld PortMaster does not list; device.json's count, which
+        the launch gives as THIMSY_PAD_STICKS, replaces it. Not known, or not a count: its own stands."""
+        script = 'set -eu\nexport ANALOG_STICKS=2\n. "$1"\nenv | grep "^ANALOG_STICKS="\n'
+        for given, sticks in (("0", "0"), ("1", "1"), ("2", "2"), (None, "2"), ("", "2"), ("3", "2"), ("0 x", "2")):
+            env = {k: v for k, v in os.environ.items() if k not in ("THIMSY_PAD_STICKS", "PM_PIPE")}
+            if given is not None:
+                env["THIMSY_PAD_STICKS"] = given
+            r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")], env=env,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stdout), (0, "ANALOG_STICKS=%s\n" % sticks), (given, r.stderr))
+
     def test_the_package_ships_mod_thimsy_beside_the_scripts(self) -> None:
         mk = (PKG / "thimsy-portmaster.mk").read_text()
-        self.assertIn("$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt", mk)
-        self.assertIn("$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt", mk)
+        self.assertIn("for f in mod_Thimsy.txt pmsplash.txt; do", mk)
+        self.assertIn("$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/$$f", mk)
+
+    def test_no_splash_holds_the_screen(self) -> None:
+        """CU-ARCD-APPS-PM-3: upstream's splash is a KMS program of its own, the DRM master while
+        pugwash opens the screen. The image's file, which starts nothing, takes its place at every
+        start: after the first copy, and over the one a self-update brings back."""
+        ours = (PKG / "pmsplash.txt").read_text()
+        code = [ln for ln in ours.splitlines() if ln and not ln.startswith("#")]
+        self.assertEqual(code, [":"])
+        upstream = 'source $controlfolder/runtimes/love/love.txt\n$LOVE_RUN "$controlfolder/utils/pmsplash" &\n'
+        splash = self.control / "utils" / "pmsplash.txt"
+        utils = self.share / "PortMaster" / "utils"
+        utils.mkdir()
+        (utils / "pmsplash.txt").write_text(upstream)
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(splash.read_text(), ours)
+        splash.write_text(upstream)
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(splash.read_text(), ours)
+        self.assertEqual([p.name for p in splash.parent.iterdir()], ["pmsplash.txt"])
+        # An image without the file only logs; PortMaster's own stays.
+        (self.share / "pmsplash.txt").unlink()
+        splash.write_text(upstream)
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("PortMaster's own splash stays", r.stderr)
+        self.assertEqual(splash.read_text(), upstream)
+
+    def source_mod(self, script: str, **env: str) -> list:
+        """SCRIPT in bash with upstream's get_controls (control.txt) and $MOD, this file's path."""
+        control = ('control() { SDL_GAMECONTROLLERCONFIG_FILE="$controlfolder/gamecontrollerdb.txt"\n'
+                   'get_controls() { SDL_GAMECONTROLLERCONFIG_FILE="$DB"; echo "${1-}" > "$DB"\n'
+                   'sdl_controllerconfig="$(< "$DB")"; }; }\ncontrol\n')
+        folder = self.root / "cf"
+        folder.mkdir(exist_ok=True)
+        (folder / "gamecontrollerdb.txt").write_text("upstream list\n")
+        e = dict(os.environ, MOD=str(PKG / "mod_Thimsy.txt"), DB=str(self.root / "db.txt"),
+                 controlfolder=str(folder), THIMSY_SDL_MAPPINGS=str(self.root / "pads.txt"),
+                 THIMSY_PM_PIPES=str(self.root / "pipes"), **env)
+        for name in ("sdl_controllerconfig", "SDL_GAMECONTROLLERCONFIG_FILE"):
+            e.pop(name, None)
+        r = subprocess.run([BASH, "-c", control + script], env=e, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual((folder / "gamecontrollerdb.txt").read_text(), "upstream list\n")
+        return r.stdout.splitlines()
+
+    def test_the_pads_mapping_reaches_ports(self) -> None:
+        """CU-ARCD-APPS-PM-4: get_controls leaves a list without Thimsy's pads."""
+        (self.root / "pads.txt").write_text("guid1,Thimsy Gamepad,a:b0,\nguid2,Thimsy Player 2,a:b0,\n")
+        pads = ["guid1,Thimsy Gamepad,a:b0,", "guid2,Thimsy Player 2,a:b0,"]
+        show = 'echo "$sdl_controllerconfig"; cmp "$DB" <(echo "$sdl_controllerconfig") && echo same\n'
+        # The usual order; what upstream found stays.
+        self.assertEqual(self.source_mod('. "$MOD"; get_controls found; ' + show), ["found"] + pads + ["same"])
+        # This file twice, then control.txt and this file again: no recursion, each line once.
+        self.assertEqual(self.source_mod('. "$MOD"; . "$MOD"; get_controls found; ' + show),
+                         ["found"] + pads + ["same"])
+        self.assertEqual(self.source_mod('. "$MOD"; get_controls x; control; . "$MOD"; get_controls found; ' + show),
+                         ["found"] + pads + ["same"])
+        # An older port: get_controls first.
+        self.assertEqual(self.source_mod('get_controls found; . "$MOD"; ' + show), ["found"] + pads + ["same"])
+        # No mapping file: upstream's result as it was.
+        (self.root / "pads.txt").unlink()
+        self.assertEqual(self.source_mod('. "$MOD"; get_controls found; ' + show), ["found", "same"])
+
+    def test_each_user_has_its_own_message_pipe(self) -> None:
+        """CU-ARCD-APPS-PM-5: /dev/shm/portmaster belongs to the user that made it first."""
+        pipes = self.root / "pipes"
+        pipes.mkdir()
+        (pipes / "pm_done").write_text("OKAY")   # a dialog that was killed
+        show = 'echo "$PM_PIPE $PM_DONE"\n'
+        ours = "%s/pm_input %s/pm_done" % (pipes, pipes)
+        start = 'PM_PIPE=/dev/shm/portmaster/pm_input; PM_DONE=/dev/shm/portmaster/pm_done; . "$MOD"; '
+        self.assertEqual(self.source_mod(start + show), [ours])
+        self.assertEqual(list(pipes.iterdir()), [])
+        # Sourced again while a dialog is up: its pipe stays.
+        self.assertEqual(self.source_mod(start + 'echo WAIT > "$PM_DONE"; . "$MOD"; cat "$PM_DONE"; ' + show),
+                         ["WAIT", ours])
+        # Names PortMaster chose itself are kept.
+        self.assertEqual(self.source_mod('PM_PIPE=/else/in; PM_DONE=/else/done; . "$MOD"; ' + show),
+                         ["/else/in /else/done"])
+
+    def test_a_slow_server_does_not_end_portmaster(self) -> None:
+        """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know."""
+        member = "pylibs/harbourmaster/util.py"
+        util = "    except requests.exceptions.%s as err:\n        return None\n"
+        pylibs = self.root / "pylibs.zip"
+
+        def make(text: str) -> None:
+            with zipfile.ZipFile(pylibs, "w") as z:
+                z.writestr("pylibs/a.txt", "kept", zipfile.ZIP_DEFLATED)
+                z.writestr(member, text)
+
+        def run() -> int:
+            return subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(pylibs)],
+                                  capture_output=True, timeout=30).returncode
+
+        make(util % "ConnectionError")
+        for _ in range(2):   # an install that runs again changes nothing more
+            self.assertEqual(run(), 0)
+            with zipfile.ZipFile(pylibs) as z:
+                self.assertEqual(z.namelist(), ["pylibs/a.txt", member])
+                self.assertEqual(z.read(member).decode(), util % "RequestException")
+                self.assertEqual(z.read("pylibs/a.txt"), b"kept")
+                self.assertEqual(z.getinfo("pylibs/a.txt").compress_type, zipfile.ZIP_DEFLATED)
+        make(util % "SomethingElse")
+        self.assertEqual(run(), 1)
+        self.assertFalse(Path(str(pylibs) + ".new").exists())
+        mk = (PKG / "thimsy-portmaster.mk").read_text()
+        self.assertIn("$(HOST_DIR)/bin/python3 $(THIMSY_PORTMASTER_PKGDIR)/read-timeout.py", mk)
+        # A device with the release's own copy gets the changed one: the pin differs.
+        self.assertIn('echo "$(THIMSY_PORTMASTER_VERSION)$(THIMSY_PORTMASTER_CHANGES)" >', mk)
+        self.assertRegex(mk, r"(?m)^THIMSY_PORTMASTER_CHANGES = -thimsy\d+$")
 
     def test_no_portmaster_in_the_image(self) -> None:
         (self.share / "PortMaster" / ".thimsy-pin").unlink()
@@ -432,6 +566,44 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(lines[0], "pwd=" + str(self.ports / "PortMaster"))
         p = str(self.ports)
         self.assertEqual(lines[1], "tools=%s ports=%s scripts=%s" % (p, p, p))
+
+    def test_the_copy_can_run_before_portmaster_ever_did(self) -> None:
+        # The zip has the LÖVE runtime 0644; PortMaster.sh's splash runs before its own chmod.
+        love = self.share / "PortMaster" / "runtimes" / "love_11.5" / "love.aarch64"
+        love.parent.mkdir(parents=True)
+        love.write_text("#!/bin/sh\n")
+        os.chmod(str(love), 0o644)
+        (self.share / "PortMaster" / "PortMaster.sh").write_text("runtimes/love_11.5/love.aarch64 && echo splash\n")
+        r = self.run_script("start")
+        self.assertEqual((r.returncode, r.stdout), (0, "splash\n"), r.stderr)
+        # The links made after it name the image's own files, which stay as they are.
+        self.assertFalse(os.access(str(self.tools / "gptokeyb"), os.X_OK))
+
+    def test_an_error_portmaster_caught_itself_is_the_starts_error(self) -> None:
+        # What the owner's RG ARC-D gave (2026-12-26): the program logs it and ends with 0, and so does
+        # PortMaster.sh, whose output goes to log.txt too.
+        gui = self.share / "PortMaster" / "PortMaster.sh"
+        caught = ("2026-12-26 21:03:11.499 | ERROR    | __main__:<module>:2116 - An error has been caught\n"
+                  "Traceback (most recent call last):\n"
+                  "FileNotFoundError: [Errno 2] No such file or directory: 'pgrep'\n")
+        gui.write_text("cat > log.txt <<'EOF'\n%sEOF\n" % caught)
+        r = self.run_script("start")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("PortMaster ended with an error", r.stderr)
+        # The next start, which goes well and writes no log, is not judged by the old one.
+        (self.control / "PortMaster.sh").write_text(":\n")
+        self.assertEqual(self.run_script("start").returncode, 0)
+        # Errors it goes on after (no network) are not its end.
+        (self.control / "PortMaster.sh").write_text("echo \"ERROR | Failed to download 'x'\" > log.txt\n")
+        self.assertEqual(self.run_script("start").returncode, 0)
+        # Its own status stays.
+        (self.control / "PortMaster.sh").write_text("exit 7\n")
+        self.assertEqual(self.run_script("start").returncode, 7)
+
+    def test_busybox_has_what_portmaster_calls(self) -> None:
+        bb = (HERE.parent / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8").splitlines()
+        self.assertIn("CONFIG_PGREP=y", bb)
+        self.assertIn("CONFIG_PKILL=y", bb)
 
     def test_start_merges_the_gamelist_and_keeps_the_guis_result(self) -> None:
         # A port already there is merged before the GUI (the GUI sees it in
@@ -588,6 +760,32 @@ class PortMasterScripts(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
         self.assertFalse(self.control.exists())
+
+
+class PortsImage(unittest.TestCase):
+    """The image file thimsy-session mounts at /storage/ports (its core/PortsImage.h) needs these."""
+
+    def test_the_package_brings_the_programs(self) -> None:
+        config = (PKG / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("select BR2_PACKAGE_E2FSPROGS\n", config)              # mke2fs, e2fsck
+        self.assertIn("select BR2_PACKAGE_E2FSPROGS_RESIZE2FS\n", config)    # off by default
+
+    def test_every_kernel_has_the_loop_device_and_ext4(self) -> None:
+        board = HERE.parent / "board"
+        for name in ("rk3566", "qemu-aarch64-virt"):
+            text = "\n".join(p.read_text(encoding="utf-8") for p in sorted((board / name / "linux.d").glob("*.fragment")))
+            self.assertIn("\nCONFIG_BLK_DEV_LOOP=y\n", text, name)
+        self.assertIn("\nCONFIG_EXT4_FS=y\n", text)
+
+    def test_the_session_and_nano_name_the_same_things(self) -> None:
+        root = HERE.parent.parent
+        module = (HERE.parent / "src" / "thimsy-session" / "src" / "modules" / "PortsImage.h").read_text(encoding="utf-8")
+        prompt = (root / "nano" / "NanoPrompt.h").read_text(encoding="utf-8")
+        for arg in ("ports_room", "ports_damaged"):
+            self.assertIn('"%s"' % arg, module)
+            self.assertIn('b.arg == "%s"' % arg, prompt)
+        self.assertIn('kBrowserDefinition = "portmaster-gui"', module)
+        self.assertTrue((root / "mods" / "emulators" / "portmaster-gui.json").is_file())
 
 
 class GamelistMerge(unittest.TestCase):

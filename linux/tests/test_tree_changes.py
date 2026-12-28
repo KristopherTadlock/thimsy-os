@@ -54,6 +54,7 @@ class Changes(unittest.TestCase):
                 "gpl/generated/rk3566/linux/config": "CONFIG_A=y",
                 "board/rk3566/linux.d/00-base.fragment": "CONFIG_B=y",
                 "board/rk3566/linux.d/usb.fragment": "CONFIG_C=y",
+                "board/rk3566/linux-dev.fragment": "CONFIG_D=y",
                 "board/rk3566/uboot/uboot.fragment": "CONFIG_D=y",
                 "board/common/busybox.fragment": "CONFIG_E=y",
                 "gpl/board/rk3566/uboot/patches/0900.patch": "u"}.items():
@@ -81,6 +82,7 @@ class Changes(unittest.TestCase):
                            ("gpl/generated/rk3566/linux/patches/04-device/0001.patch", ["linux"]),
                            ("gpl/generated/rk3566/linux/config", ["linux"]),
                            ("board/rk3566/linux.d/00-base.fragment", ["linux"]),
+                           ("board/rk3566/linux-dev.fragment", ["linux"]),
                            ("board/rk3566/uboot/uboot.fragment", ["uboot"]),
                            ("board/common/busybox.fragment", ["busybox"]),
                            ("gpl/board/rk3566/uboot/patches/0900.patch", ["uboot"])):

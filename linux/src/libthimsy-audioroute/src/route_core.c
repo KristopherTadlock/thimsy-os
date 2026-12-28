@@ -50,6 +50,19 @@ unsigned long tr_boundary(unsigned long buffer) {
     return b;
 }
 
+unsigned short tr_poll_events(unsigned short revents, int slave_lost) {
+    if (!slave_lost || !(revents & (POLLERR | POLLNVAL | POLLHUP))) return revents;
+    return POLLOUT;
+}
+
+unsigned long tr_restart_level(unsigned long start_threshold, unsigned long avail_min, unsigned long buffer) {
+    unsigned long level = buffer / 2;
+    if (start_threshold < level) level = start_threshold;
+    if (avail_min >= buffer) return 1;
+    if (buffer - avail_min < level) level = buffer - avail_min;
+    return level ? level : 1;
+}
+
 int tr_due(long long now_ms, long long* next_ms, long long interval_ms) {
     if (now_ms < *next_ms) return 0;
     *next_ms = now_ms + interval_ms;
@@ -69,9 +82,4 @@ int tr_retry_due(const tr_retry* t, long long now_ms) {
 
 int tr_retry_may(const tr_retry* t, int card, long long now_ms) {
     return t->failures == 0 || t->card != card || tr_retry_due(t, now_ms);
-}
-
-unsigned int tr_poll_events(int playing, int err, unsigned int revents) {
-    if (playing && (err < 0 || (revents & (POLLERR | POLLHUP | POLLNVAL)))) return POLLOUT;
-    return revents;
 }

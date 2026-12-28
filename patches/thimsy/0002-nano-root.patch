@@ -22258,6 +22258,80 @@ index 00000000000..66c52b95e11
 +std::string flycastHomeAt(const std::string& root, std::string* prefs);
 +
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h b/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h
+new file mode 100644
+index 00000000000..5c6cbd64b77
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoAppIcons.h
+@@ -0,0 +1,68 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The apps' icons (Applications, Pinned Apps, the Control Center's grid, Launch Target): which file an
++// app's icon is, and when a picture that did not load is looked for again. NanoMenu::appIconTex loads
++// and caches the textures. Pure; host-tested (NanoAppIcons_test).
++#pragma once
++
++#include <stdint.h>
++
++#include <map>
++#include <string>
++
++namespace android {
++namespace nanoappicons {
++
++// Where Android's system server keeps each package's launcher icon.
++inline std::string packageIconFile(const std::string& package) {
++    return "/data/system/nano_app_icons/" + package + ".png";
++}
++
++// The icon files a platform's own Applications list names (Emulators::applications: Linux's emulator
++// definitions), by package. `listed` false: the platform has no list of its own, and every package's
++// icon is packageIconFile's (Android).
++struct Source {
++    bool listed = false;
++    std::map<std::string, std::string> files;
++
++    // The file to load for `package`; "" when it has none (nothing to look for: a placeholder).
++    std::string file(const std::string& package) const {
++        if (!listed) return packageIconFile(package);
++        auto it = files.find(package);
++        return it == files.end() ? std::string() : it->second;
++    }
++};
++
++// Icons that did not load, so a view drawn every frame does not open the same missing file every frame:
++// it looks again after kRetryMs (Android writes its icons a while after the first start).
++class Misses {
++ public:
++    static constexpr int64_t kRetryMs = 2000;
++
++    bool due(const std::string& package, int64_t nowMs) const {
++        auto it = at_.find(package);
++        return it == at_.end() || nowMs - it->second >= kRetryMs || nowMs < it->second;
++    }
++    void missed(const std::string& package, int64_t nowMs) { at_[package] = nowMs; }
++    void clear() { at_.clear(); }
++
++ private:
++    std::map<std::string, int64_t> at_;
++};
++
++}  // namespace nanoappicons
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp
 new file mode 100644
 index 00000000000..65f2d8bd20d
@@ -25324,7 +25398,7 @@ index 00000000000..7b9b3b928d0
 +}  // namespace atomicfile
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
-index e989710f4fa..7c12c1db0d1 100644
+index e989710f4fa..d6fc9fe1d4c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 @@ -20,9 +20,10 @@
@@ -25927,13 +26001,13 @@ index e989710f4fa..7c12c1db0d1 100644
 +            t = mSeekTarget;
 +            gen = mSeekGen;
 +            mSeekPending = false;               // claim the current target (a newer seek() re-sets it)
-+        }
+         }
+-    }).detach();
 +        std::lock_guard<std::mutex> sk(mSeekMx);   // serialise vs stop()/release()
 +        {
 +            std::lock_guard<std::mutex> rq(mSeekReqMx);
 +            if (gen != mSeekGen) continue;      // another track, a stop or a release came first
-         }
--    }).detach();
++        }
 +        seekSync(t);
 +    }
 +}
@@ -26375,7 +26449,7 @@ index e989710f4fa..7c12c1db0d1 100644
          }
      }
  
-@@ -967,153 +1064,228 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -967,153 +1064,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
  bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
      FILE* f = fopen(wavPath.c_str(), "rb");
      if (!f) { ALOGW("NanoSfx: cannot open %s", wavPath.c_str()); return false; }
@@ -26413,44 +26487,8 @@ index e989710f4fa..7c12c1db0d1 100644
 -        fclose(f); return false;
 +    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), clip.rate, clip.channels,
 +          clip.pcm.size(), master);
-+    setClip(clip.pcm, clip.rate);
++    setClip(std::move(clip.pcm), clip.rate);
 +    return true;
-+}
-+
-+// The new clip takes the last one's place, also while that one is heard.
-+void NanoSfxPlayer::setClip(std::vector<int16_t>& pcm, int rate) {
-+    {
-+        std::lock_guard<std::mutex> lk(mStreamM);
-+        {
-+            nanoaudio::CallbackGate::Hold hold(mGate);
-+            mPcm.swap(pcm);
-+            mVoices.stopAll();
-+        }
-+        mRate = rate;
-+        if (mStream && mStreamRate != rate) closeStreamLocked();   // it would play at the wrong pitch
-     }
--    fseek(f, dataOff, SEEK_SET);
--    int bytesPer = bits / 8;
--    std::vector<uint8_t> bytes(dataLen);
--    size_t gotB = fread(bytes.data(), 1, dataLen, f); fclose(f); bytes.resize(gotB);
--    size_t nSamp = bytes.size() / bytesPer;
--    std::vector<int16_t> raw(nSamp);
--    for (size_t i = 0; i < nSamp; i++) {
--        const uint8_t* p = &bytes[i * bytesPer];
--        int16_t s16;
--        if (bits == 16) {
--            s16 = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
--        } else if (bits == 24) {
--            int32_t v = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24);
--            s16 = (int16_t)(v >> 16);              // arithmetic shift keeps the sign, drops low 8 bits
--        } else if (fmt == 3) {                     // 32-bit float in [-1,1]
--            uint32_t u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
--            float fv; memcpy(&fv, &u, 4);
--            int v = (int)(fv * 32767.0f); s16 = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
--        } else {                                   // 32-bit int
--            int32_t v = (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
--            s16 = (int16_t)(v >> 16);
-+    mLoaded.store(true);
 +}
 +
 +bool NanoSfxPlayer::loadMedia(const std::string& path, float master, int maxMs) {
@@ -26476,7 +26514,28 @@ index e989710f4fa..7c12c1db0d1 100644
 +            if (codec) AMediaExtractor_selectTrack(ex, t);
 +        }
 +        AMediaFormat_delete(f);
-+    }
+     }
+-    fseek(f, dataOff, SEEK_SET);
+-    int bytesPer = bits / 8;
+-    std::vector<uint8_t> bytes(dataLen);
+-    size_t gotB = fread(bytes.data(), 1, dataLen, f); fclose(f); bytes.resize(gotB);
+-    size_t nSamp = bytes.size() / bytesPer;
+-    std::vector<int16_t> raw(nSamp);
+-    for (size_t i = 0; i < nSamp; i++) {
+-        const uint8_t* p = &bytes[i * bytesPer];
+-        int16_t s16;
+-        if (bits == 16) {
+-            s16 = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+-        } else if (bits == 24) {
+-            int32_t v = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24);
+-            s16 = (int16_t)(v >> 16);              // arithmetic shift keeps the sign, drops low 8 bits
+-        } else if (fmt == 3) {                     // 32-bit float in [-1,1]
+-            uint32_t u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+-            float fv; memcpy(&fv, &u, 4);
+-            int v = (int)(fv * 32767.0f); s16 = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+-        } else {                                   // 32-bit int
+-            int32_t v = (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+-            s16 = (int16_t)(v >> 16);
 +    std::vector<int16_t> pcm;   // as decoded, interleaved
 +    std::vector<int16_t> tmp;
 +    int32_t enc = kEncPcm16;
@@ -26524,14 +26583,14 @@ index e989710f4fa..7c12c1db0d1 100644
          }
 -        raw[i] = s16;
 +        AMediaCodec_stop(codec);
-     }
++    }
 +    if (codec) AMediaCodec_delete(codec);
 +    if (ex) AMediaExtractor_delete(ex);
 +    close(fd);
 +    if (pcm.empty() || !playable || !nanoaudio::formatOk(rate, ch) || ch > 2) {
 +        ALOGW("NanoSfx: cannot decode %s", path.c_str());
 +        return false;
-+    }
+     }
 +    const size_t frames = std::min(pcm.size() / ch, (size_t)rate * (size_t)maxMs / 1000);
 +    const bool cut = frames < pcm.size() / ch;
 +    const size_t fade = cut ? std::min(frames, (size_t)rate * 150 / 1000) : 0;
@@ -26552,21 +26611,32 @@ index e989710f4fa..7c12c1db0d1 100644
 +            out[i * 2 + c] = (int16_t)lrintf((float)std::clamp(v, -32768, 32767) * f);
 +        }
      }
--    mRate = rate;
--    for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
--    mLoaded.store(true);
--    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, mPcm.size(), master);
-+    setClip(out, rate);
++    setClip(std::move(out), rate);
 +    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu frames of it, master %.2f)", path.c_str(), rate, ch, frames, master);
-     return true;
- }
- 
++    return true;
++}
++
++// The clip's samples, put in place of the old ones. The output's thread reads them without a lock
++// (fillCb), so a stream left open by the old clip is closed first, which waits for that thread; it
++// also ran at the old clip's rate. The next trigger opens one again.
++void NanoSfxPlayer::setClip(std::vector<int16_t> pcm, int rate) {
++    std::lock_guard<std::mutex> lk(mStreamM);
++    closeStreamLocked();
++    mPcm = std::move(pcm);
+     mRate = rate;
+-    for (int v = 0; v < kVoices; v++) { mVoiceOn[v].store(false); mVoicePos[v].store(0); }
++    mVoices.stopAll();
+     mLoaded.store(true);
+-    ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), rate, ch, mPcm.size(), master);
+-    return true;
++}
++
 +bool NanoSfxPlayer::prepare() {
 +    if (!mLoaded.load()) return false;
 +    std::lock_guard<std::mutex> lk(mStreamM);
 +    return openStreamLocked();
-+}
-+
+ }
+ 
  int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
      int16_t* out = (int16_t*)audioData;
 -    const int16_t* pcm = mPcm.data(); const size_t len = mPcm.size();
@@ -26583,13 +26653,7 @@ index e989710f4fa..7c12c1db0d1 100644
 -        }
 -        out[i * 2]     = (int16_t)(l > 32767 ? 32767 : (l < -32768 ? -32768 : l));
 -        out[i * 2 + 1] = (int16_t)(r > 32767 ? 32767 : (r < -32768 ? -32768 : r));
-+    if (!mGate.enter()) {   // another clip is just being put in
-+        std::fill(out, out + (size_t)numFrames * 2, (int16_t)0);
-+        return nanoplat::Audio::kFillContinue;
-+    }
-+    const bool any = mVoices.mix(out, numFrames, mPcm.data(), mPcm.size());
-+    mGate.leave();
-+    if (any) {
++    if (mVoices.mix(out, numFrames, mPcm.data(), mPcm.size())) {
 +        mIdleCb = 0;
 +    } else if (++mIdleCb > 150) {   // ~1.5s idle -> stop
 +        mIdleCb = 0;
@@ -26619,8 +26683,7 @@ index e989710f4fa..7c12c1db0d1 100644
 -    AAudioStreamBuilder_setDataCallback(b, [](AAudioStream*, void* u, void* data, int32_t n) {
 -        return (aaudio_data_callback_result_t)static_cast<NanoSfxPlayer*>(u)->fillCb(data, n);
 -    }, this);
-+    if (mStream && mStreamRate == mRate) return true;
-+    closeStreamLocked();
++    if (mStream) return true;                   // at the clip's rate: a new clip closes the last one's
 +    nanoplat::AudioFormat format;   // usage MEDIA, as every stream: follow STREAM_MUSIC == the DSi sounds
 +    format.name = "NanoSfx";
 +    format.rate = mRate;
@@ -26644,7 +26707,6 @@ index e989710f4fa..7c12c1db0d1 100644
 +        [this, serial]() { std::thread(&NanoSfxPlayer::recoverStream, this, serial).detach(); }).release();
 +    if (!s) return false;
      mStream = s;
-+    mStreamRate = mRate;
 +    mStreamSerial = serial;
      return true;
  }
@@ -26718,7 +26780,7 @@ index e989710f4fa..7c12c1db0d1 100644
  }
  
  // Park: the game must find AudioFlinger's mixer in standby before its exclusive stream opens, so
-@@ -1122,19 +1294,12 @@ void NanoSfxPlayer::trigger() {
+@@ -1122,19 +1283,12 @@ void NanoSfxPlayer::trigger() {
  void NanoSfxPlayer::release() {
      // A trigger opens the stream on its own thread, so an open started just before this call (the
      // launch sound, most of the time) would otherwise land after the close and leave the mixer
@@ -26744,7 +26806,7 @@ index e989710f4fa..7c12c1db0d1 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.h b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-index b07b02c0759..7971fd372aa 100644
+index b07b02c0759..8f69223adf4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 @@ -43,6 +43,8 @@
@@ -26918,7 +26980,7 @@ index b07b02c0759..7971fd372aa 100644
      std::atomic<double> mOriginPts{0.0};        // Step 1: PTS origin added to position() (0 = music/default)
      std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
      std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
-@@ -243,30 +269,38 @@ private:
+@@ -243,30 +269,37 @@ private:
  // Fully decoupled from the render thread: trigger() only flips an atomic voice flag (microseconds);
  // a persistent AAudio data callback mixes the pre-decoded PCM voices on the audio thread. Handles
  // rapid retrigger (holding a nav direction) and overlap, and idle-stops the stream to save power.
@@ -26927,7 +26989,9 @@ index b07b02c0759..7971fd372aa 100644
  // with the per-voice master baked into the PCM so it matches the DSi effects.
  class NanoSfxPlayer {
  public:
-     bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
+-    bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
++    // Decode a clip (mono upmixed), in place of the one there; cheap, bg-callable.
++    bool    load(const std::string& wavPath, float master);
 +    // Any audio file Android decodes (MP3, AAC, WAV...), at most maxMs of it, faded out over its last
 +    // 150 ms when cut short. Blocking; call it off the render thread.
 +    bool    loadMedia(const std::string& path, float master, int maxMs);
@@ -26940,12 +27004,11 @@ index b07b02c0759..7971fd372aa 100644
  private:
 -    bool openStreamLocked();
 -    void recoverStream();               // reopen on the new device after a route-change disconnect
++    void setClip(std::vector<int16_t> pcm, int rate);
 +    bool openStreamLocked();            // at the clip's rate
 +    void closeStreamLocked();
 +    void startThread(unsigned parkGen);   // trigger()'s: opens and starts the stream
 +    void recoverStream(unsigned serial);  // reopen on the new device after a route-change disconnect
-+    void setClip(std::vector<int16_t>& pcm, int rate);   // takes pcm over
-+    nanoaudio::CallbackGate mGate;      // the callback reads mPcm; it changes only under a Hold
      std::vector<int16_t> mPcm;          // stereo interleaved S16, master gain baked in
 -    int   mRate = 48000;
 -    void* mStream = nullptr;            // AAudioStream*
@@ -26955,7 +27018,6 @@ index b07b02c0759..7971fd372aa 100644
 -    std::atomic<bool> mVoiceOn[kVoices];
 +    int   mRate = 48000;                // the clip's
 +    void* mStream = nullptr;            // nanoplat::AudioStream*
-+    int   mStreamRate = 0;              // what it was opened at
 +    unsigned mStreamSerial = 0;         // which stream that is, so a late recovery leaves the next one alone
 +    std::mutex mStreamM;                // guards all of the above
 +    nanoaudio::SfxVoices mVoices;
@@ -26969,10 +27031,10 @@ index b07b02c0759..7971fd372aa 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
 new file mode 100644
-index 00000000000..c239d1ef549
+index 00000000000..14b3cc82b07
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,321 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27048,9 +27110,10 @@ index 00000000000..c239d1ef549
 +
 +// ---- the audio callback's gate ----
 +
-+// The callback reads the ring, the clock and the clips without a lock, and a paused stream may still be
++// The callback reads the ring and the clock without a lock, and a paused stream may still be
 +// inside its last callback (AAudio's requestPause only asks). So whoever changes them holds this gate:
 +// once Hold exists no callback is inside, and one that comes meanwhile is turned away and plays silence.
++// The menu's clips need no Hold: setClip closes the old clip's stream first, which waits for its callback.
 +// The callback never waits; a Hold waits for one callback at most, so well under a millisecond.
 +class CallbackGate {
 + public:
@@ -31982,10 +32045,10 @@ index 00000000000..0f21cd690e3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..e45134459ba
+index 00000000000..0ed71a6b011
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1351 @@
+@@ -0,0 +1,1354 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32962,14 +33025,17 @@ index 00000000000..e45134459ba
 +    if (n == 0) return;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    const float y = S * 909.0f + offY;
++    FooterHint foot[2];
 +    int i = 0;
 +    for (const SetupFooterHint& h : hints) {
 +        if (i == n) break;
-+        const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;
-+        const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);
-+        if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);
++        foot[i] = {S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX, h.glyph, h.label, {}};
 +        i++;
 +    }
++    ps3DlgHintRow(foot, n, S * ps3::XCF(ps3::VW * 0.5f) + offX, y, S, alpha);
++    if (touch)
++        for (i = 0; i < n; i++)
++            touchButtonZone(foot[i].glyph == 0 ? BTN_SOUTH : foot[i].glyph == 1 ? BTN_EAST : BTN_START, foot[i].r);
 +}
 +
 +void NanoMenu::renderSetupBios() {
@@ -39958,10 +40024,10 @@ index e7eb3c14744..ad9f9f227ce 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..a321cda29ea
+index 00000000000..29f445fc110
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39988,6 +40054,7 @@ index 00000000000..a321cda29ea
 +#include "NanoMenu.h"
 +#include "NanoI18n.h"
 +#include "NanoOsk.h"
++#include "NanoPlatform.h"
 +#include "bootscreen/NanoBootArt.h"
 +
 +#include <cutils/properties.h>
@@ -40014,7 +40081,7 @@ index 00000000000..a321cda29ea
 +
 +// Cold boot only: not a restart after an app (boot completed), and only in the home process.
 +void NanoMenu::bootScreenArm() {
-+    if (mOverlayMode) return;
++    if (mOverlayMode || nanoplat::get().display->drawsBootScreen()) return;
 +    char bc[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.boot_completed", bc, "0");
 +    if (strcmp(bc, "1") == 0) return;
@@ -43557,10 +43624,10 @@ index 00000000000..1558cc4b6c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5d8264c62c3
+index 00000000000..2478d200485
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,727 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44084,6 +44151,8 @@ index 00000000000..5d8264c62c3
 +    bool sdlPads = false;
 +    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
 +    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
++    // The handheld has no stick, so ScummVM's D-pad moves its pointer too (gpl/patches/scummvm 0001).
++    bool scummvmDpadPointer = false;
 +    std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
 +                                      // button names); "": the Android app's keymap and codes
 +    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
@@ -47818,10 +47887,10 @@ index 00000000000..ad374c95611
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..0fd0c16a876
+index 00000000000..eccb9575aa2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4524 @@
+@@ -0,0 +1,4545 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49264,9 +49333,9 @@ index 00000000000..0fd0c16a876
 +    {"Previous Slot", "Previous state slot"}, {"Reset", "Reset"}, {"Exit App", "Quit PPSSPP"}};
 +
 +// PPSSPP's SDL build (Linux) stores the game controller's buttons as NKCODE_BUTTON_n and its axes as
-+// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and the axis switch, as remembered for
-+// the version linux/package/ppsspp builds: a Phase 0 check, TODO.md "BMAP"): a = BUTTON_2, b =
-+// BUTTON_3, x = BUTTON_4, y = BUTTON_1, the shoulders BUTTON_5 and 6, back BUTTON_9, start BUTTON_10,
++// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and getAxisForGamepadAxis, read in the
++// version linux/package/ppsspp builds, 30ac244e): a = BUTTON_2, b = BUTTON_3, x = BUTTON_4, y =
++// BUTTON_1, the right shoulder BUTTON_5 and the left one BUTTON_6, back BUTTON_9, start BUTTON_10,
 +// guide BACK, the stick clicks THUMBL and THUMBR; rightx is AXIS_Z, righty AXIS_RZ. Each becomes what
 +// Thimsy Gamepad sends for that element (sdlInputs); a code no element gives is nothing.
 +std::vector<Input> ppssppSdlIn(const Input& in) {
@@ -49276,8 +49345,8 @@ index 00000000000..0fd0c16a876
 +            case 189: return sdlInputs(Sdl::A);
 +            case 190: return sdlInputs(Sdl::B);
 +            case 191: return sdlInputs(Sdl::X);
-+            case 192: return sdlInputs(Sdl::LShoulder);
-+            case 193: return sdlInputs(Sdl::RShoulder);
++            case 192: return sdlInputs(Sdl::RShoulder);
++            case 193: return sdlInputs(Sdl::LShoulder);
 +            case 196: return sdlInputs(Sdl::Back);
 +            case 197: return sdlInputs(Sdl::Start);
 +            case akey::kBack: return sdlInputs(Sdl::Guide);
@@ -49358,8 +49427,9 @@ index 00000000000..0fd0c16a876
 +        res.source = Source::kDefaults;
 +        auto key = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
 +        if (env.paths.sdlPads) {
-+            // PPSSPP's non-Android pad defaults (KeyMap.cpp defaultPadMap, as remembered: the same
-+            // Phase 0 check as ppssppSdlIn): the buttons by position, the left stick, Guide the menu.
++            // PPSSPP's non-Android pad defaults (KeyMapDefaults.cpp defaultPadMap, with L and R as
++            // gpl/patches/ppsspp 0001 sets them): the buttons by position, the left stick, the left
++            // trigger the menu; Guide is PPSSPP's Back, which opens it too.
 +            key("btn-cross", sdlInputs(Sdl::A));
 +            key("btn-circle", sdlInputs(Sdl::B));
 +            key("btn-square", sdlInputs(Sdl::X));
@@ -49376,6 +49446,8 @@ index 00000000000..0fd0c16a876
 +            key("stick-l:down", {sdlStick(false, true, 1)});
 +            key("stick-l:left", {sdlStick(false, false, -1)});
 +            key("stick-l:right", {sdlStick(false, false, 1)});
++            // Its axis and its key are alternatives, not a chord: one row each.
++            for (const Input& in : sdlInputs(Sdl::LTrigger)) res.hotkeys.push_back({"Pause menu", {in}});
 +            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
 +            return res;
 +        }
@@ -51612,8 +51684,25 @@ index 00000000000..0fd0c16a876
 +    }
 +    EmuBind* mouse = bindFor(&res.binds, "", "Move the pointer");
 +    if (sdl) {
-+        for (Input in : {sdlStick(false, false, -1), sdlStick(false, false, 1), sdlStick(false, true, -1), sdlStick(false, true, 1)})
-+            addIn(&mouse->in, in);
++        // The stick, and the d-pad on a handheld without one, unless the user set a direction's own.
++        static const struct { const char* key; Sdl dpad; bool vertical; int dir; } kMouse[] = {
++            {"keymap_global_VMOUSELEFT", Sdl::DLeft, false, -1}, {"keymap_global_VMOUSERIGHT", Sdl::DRight, false, 1},
++            {"keymap_global_VMOUSEUP", Sdl::DUp, true, -1}, {"keymap_global_VMOUSEDOWN", Sdl::DDown, true, 1}};
++        for (const auto& m : kMouse) {
++            if (km != ini.end()) {
++                auto it = km->second.find(m.key);
++                if (it != km->second.end()) {
++                    for (const auto& id : split(it->second, ' ')) {
++                        const std::string hwId = trim(id);
++                        if (hwId.compare(0, 15, "JOY_LEFT_STICK_") == 0) addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
++                        else addAll(&mouse->in, hwSdl(hwId));
++                    }
++                    continue;
++                }
++            }
++            if (env.paths.scummvmDpadPointer) addAll(&mouse->in, sdlInputs(m.dpad));
++            addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
++        }
 +    } else {
 +        for (Input in : {Input::axis(aaxis::kX, -1), Input::axis(aaxis::kX, 1), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kY, 1)})
 +            addIn(&mouse->in, in);
@@ -51702,8 +51791,9 @@ index 00000000000..0fd0c16a876
 +        if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
 +    }
 +    // The functions (fast forward, quick save ...) are no rows here; a code one has is still taken.
++    // The tenth is the Linux program's touch pointer.
 +    std::set<int> functions;
-+    for (int i = 1; i <= 9; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
++    for (int i = 1; i <= 10; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
 +    // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
 +    static const struct { int i; int axis; int dir; } kFixed[] = {
 +        {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},
@@ -52512,10 +52602,10 @@ index 00000000000..dad9fb9f4ec
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
 new file mode 100644
-index 00000000000..d6a91a7b896
+index 00000000000..90bed07ee48
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,227 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52692,6 +52782,17 @@ index 00000000000..d6a91a7b896
 +    if (home == 0) return false;
 +    const bool reversed = swapsAxes(panel) ^ flipH ^ flipV ^ (panel != 0);
 +    return effectHalfTurn(reversed ? -home : home);
++}
++
++// The full-screen effects' whole fragment-space sampling, read from the matrix the picture is drawn with
++// (a signed permutation of the axes): the shader samples (x, y), or (y, 1 - x) with the swap, and then
++// mirrors each axis. It gives every logical point the same colour whatever the panel's install, the
++// Screen Orientation turn and the flips are, where the tables above leave a turned install as nano-144
++// has it. A platform that sets sDrmSampleByMatrix uses this one (Linux, CU-ARCD-1).
++struct EffectSampling { bool swap, xFlip, yFlip; };
++inline EffectSampling effectSamplingFor(const float m[4]) {
++    if (m[0] == 0.0f && m[3] == 0.0f) return EffectSampling{true, m[1] < 0.0f, m[2] > 0.0f};
++    return EffectSampling{false, m[0] < 0.0f, m[3] < 0.0f};
 +}
 +
 +// The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
@@ -53017,7 +53118,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..dd97ef1e3a3 100644
+index 4e5b500403f..1917e9abee4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -2,22 +2,38 @@
@@ -53354,7 +53455,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  }
  
  void ccReadClock() {
-@@ -292,15 +279,58 @@ void ccReadClock() {
+@@ -292,14 +279,57 @@ void ccReadClock() {
      if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
  }
  
@@ -53406,19 +53507,18 @@ index 4e5b500403f..dd97ef1e3a3 100644
 +            next();
 +        }
 +    }).detach();
-+}
+ }
 +bool ccAppsWaiting() {
 +    std::lock_guard<std::mutex> lk(sAppsMu);
 +    return !sAppsJobs.empty();
- }
- 
++}
++
 +// The exit watcher's answer and the launch it belongs to change together (mCcBottomGen, the streak and
 +// the gone flag): an answer about the app before never counts for the next one.
 +std::mutex sBottomMu;
-+
+ 
  } // namespace
  
- void NanoMenu::pollControlCenterStats() {
 @@ -311,12 +341,13 @@ void NanoMenu::pollControlCenterStats() {
      ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
      ccReadClock();        // trivial
@@ -53636,7 +53736,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -857,9 +936,15 @@ void NanoMenu::ccEnsureAppList() {
+@@ -857,13 +936,19 @@ void NanoMenu::ccEnsureAppList() {
      if (!mAppsLoaded || gen != sLastGen) {
          loadInstalledApps();     // fills mAppEntries (pkg + label) from /data/system/packages.list + labels.txt
          sLastGen = gen;
@@ -53644,14 +53744,22 @@ index 4e5b500403f..dd97ef1e3a3 100644
      }
  }
  
+-// Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
+-// SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
+-// cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 / during a slide. mCcPassXoff (set
+-// by the caller) slides the whole page horizontally for the page transition.
 +// An app opens on the bottom panel only where the platform can put one there (Cap::SecondScreenApps:
 +// the firmware's am start --display; not on Linux yet, CU-DUAL-PANEL-6). Elsewhere there is no
 +// Applications page, and the screen options follow the dashboard.
 +bool NanoMenu::ccHasAppsPage() { return nanoplat::get().has(nanoplat::Cap::SecondScreenApps); }
 +
- // Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
- // SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
- // cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 / during a slide. mCcPassXoff (set
++// Page 1: the app-launcher grid. Real app icons (appIconTex: Android's from SystemServer's folder, Linux's
++// from the emulator definitions), loaded once per package into the shared mPs3AppIcons cache. Drawn
++// immediate (not in the static cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 /
++// during a slide. mCcPassXoff (set by the caller) slides the whole page horizontally for the page transition.
+ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+     const float DW = 640.0f, DH = 480.0f;
+     const float u  = fminf((float)mWidth / DW, (float)mHeight / DH);
 @@ -881,12 +966,10 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
@@ -53667,26 +53775,23 @@ index 4e5b500403f..dd97ef1e3a3 100644
      const float cellW = 128.0f, rowH = 104.0f, iconSz = 56.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -901,25 +984,43 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
-         GLuint tex = 0;
-         auto it = mPs3AppIcons.find(pkg);
-         if (it != mPs3AppIcons.end()) tex = it->second;
+@@ -898,28 +981,37 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+         drawRoundedRect(X(cellX + 8), Y(cellY + 2), S(cellW - 16), S(rowH - 12), S(12.0f), 0.075f, 0.082f, 0.11f, 0.9f);
+         // real APK icon (lazy-loaded + cached)
+         const std::string& pkg = mAppEntries[i].packageName;
+-        GLuint tex = 0;
+-        auto it = mPs3AppIcons.find(pkg);
+-        if (it != mPs3AppIcons.end()) tex = it->second;
 -        else { std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
 -               tex = loadColorIconTexAbs(path.c_str()); if (tex) mPs3AppIcons[pkg] = tex; }
-+        else {
-+            // An icon that is not there is looked for again every 5 s, not in every frame.
-+            static std::map<std::string, int64_t> sTried;
-+            int64_t& tried = sTried[pkg];
-+            const int64_t now = nowMs();
-+            if (tried == 0 || now - tried >= 5000) {
-+                tried = now;
-+                std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-+                tex = loadColorIconTexAbs(path.c_str());
-+                if (tex) mPs3AppIcons[pkg] = tex;
-+            }
-+        }
++        const GLuint tex = appIconTex(pkg, /*everyFrame=*/true);
          if (tex) drawIconTex(tex, X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), 1.0f, 1.0f, 1.0f, 1.0f);
          else     drawRoundedRect(X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), S(12.0f), 0.2f, 0.22f, 0.28f, 1.0f);
++        // An app the platform's list names no icon for never gets one (Android's may still be on its way):
++        // the Applications list's own glyph on the tile.
++        if (!tex && mAppIconSource.listed)
++            drawIconTex(mIconTextures[16], X(icx - iconSz * 0.35f), Y(cellY + 8 + iconSz * 0.15f), S(iconSz * 0.7f), S(iconSz * 0.7f),
++                        0.82f, 0.85f, 0.92f, 1.0f);
          // label (centred, truncated with an ellipsis to the cell width)
          std::string lbl = mAppEntries[i].label;
 +        if (lbl.size() > 128) { lbl.resize(129); nanophoto::dropLastChar(&lbl); }   // far more than fits
@@ -53715,7 +53820,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      const float cellW = 128.0f, rowH = 104.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -938,9 +1039,8 @@ int NanoMenu::ccAppAt(float px, float py) {
+@@ -938,9 +1030,8 @@ int NanoMenu::ccAppAt(float px, float py) {
  //   persist.gammaos.nano.cc.doubletapwake (bool)   - require TWO taps to wake the
  //       bottom screen, so brushing it while using the top-screen app does not wake it.
  //   persist.gammaos.nano.cc.sleeptimeout  (int ms) - idle auto-sleep delay, 0 = Never.
@@ -53727,7 +53832,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  static const int   kCcSettingsRows = 2;
  
  // Row rect in the 640x480 design space, shared by the render and the hit-test so
-@@ -963,9 +1063,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1054,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -53738,7 +53843,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1074,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1065,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -53760,7 +53865,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1099,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1090,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -53769,7 +53874,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1016,21 +1114,27 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1016,21 +1105,27 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
              property_set("persist.gammaos.nano.cc.doubletapwake", dtw ? "0" : "1");
          } else {
              int tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
@@ -53801,7 +53906,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      if (dualstackHas(pkg)) {
          // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
          // package is in persist.gammaos.dualstack.pkgs and dual-stack is enabled). Unlike a single-panel
-@@ -1043,24 +1147,29 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,24 +1138,29 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -53840,7 +53945,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
          return;
      }
      // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
-@@ -1086,13 +1195,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1186,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -53860,7 +53965,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1100,22 +1212,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1100,22 +1203,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              (void)ccPollTopTapDown();      // flush the top digitizer's backlog so a stale touch does not bounce focus
              mCcPage = 0;                   // when the CC settles it shows the dashboard, not the app grid
              NanoMenu* self = this;
@@ -53887,7 +53992,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              return;
          }
      }
-@@ -1123,9 +1229,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1123,9 +1220,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcForceVisible = false;   // launching an app dismisses the KEY_ALL_APPLICATIONS overlay (app owns bottom)
      std::string prev = mCcBottomApp;
      mCcBottomApp = pkg;
@@ -53903,7 +54008,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      mCcBottomWatchMs = nowMs() + 2500;   // grace: first poll lands ~1s later (launch+3.5s), after the app is up
      property_set("sys.gammaos.nano.cc.bottomapp", pkg.c_str());
      // Let InputDispatcher deliver motion to the apps again: with the CC hidden, the bottom digitizer
-@@ -1136,14 +1245,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1136,14 +1236,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
@@ -53920,7 +54025,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  }
  
  // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
-@@ -1173,21 +1276,18 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1173,21 +1267,18 @@ void NanoMenu::ccPollBottomAppExit() {
      uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
      NanoMenu* self = this;
      std::thread([self, pkg, gen]{
@@ -53952,7 +54057,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              }
          }
          self->mCcBottomPollBusy.store(false, std::memory_order_release);
-@@ -1201,24 +1301,31 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1201,24 +1292,31 @@ void NanoMenu::ccPollBottomAppExit() {
  // without this the app would run orphaned and drop_input would stay stuck at 0, killing CC touch for the
  // next session). Render-thread only.
  void NanoMenu::ccEndBottomApp(bool stopApp) {
@@ -53993,7 +54098,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1226,30 +1333,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1226,30 +1324,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
  // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
  // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
  bool NanoMenu::ccDrainBottomTouch() {
@@ -54046,7 +54151,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      if (tfd < 0) return false;
      bool down = false;
      struct input_event ev;
-@@ -1257,10 +1376,12 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,10 +1367,12 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -54060,7 +54165,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
  // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
  // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
-@@ -1268,14 +1389,25 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1268,14 +1380,25 @@ bool NanoMenu::ccPollTopTapDown() {
  // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
  bool NanoMenu::ccPollAllAppsKey() {
      char dev[PROPERTY_VALUE_MAX] = {};
@@ -54087,7 +54192,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
          if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
      }
      return pressed;
-@@ -1362,20 +1494,14 @@ void NanoMenu::drawFocusRing(float t01) {
+@@ -1362,20 +1485,14 @@ void NanoMenu::drawFocusRing(float t01) {
  // ---------------------------------------------------------------------------
  namespace {
  // writeSysfsInt is an existing NanoMenu member (NanoMenuSystem.cpp) - reused for backlight writes.
@@ -54112,7 +54217,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      if (bfd < 0) return;
      // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
      // read it from the device once instead of assuming the RG DS range.
-@@ -1385,22 +1511,44 @@ void NanoMenu::ccPollTouch() {
+@@ -1385,22 +1502,44 @@ void NanoMenu::ccPollTouch() {
          bool oky = ioctl(bfd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum;
          if (!okx) okx = ioctl(bfd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum;
          if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
@@ -54165,7 +54270,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
          }
      }
  }
-@@ -1448,34 +1596,39 @@ void NanoMenu::ccTouchFrame() {
+@@ -1448,34 +1587,39 @@ void NanoMenu::ccTouchFrame() {
              if (wake) { mCcSleeping = false; mCcSleepDir = +1; }
          } else {
              sWokeThisTouch = false;
@@ -54214,7 +54319,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
          }
          // Flush the final volume the finger ended on (the drag debounced the intermediate writes).
          // Sliders: 2 = Master, 3 = Top screen, 4 = Bottom screen. When multi-volume is on, all volume
-@@ -1489,30 +1642,28 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1633,28 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -54256,7 +54361,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1676,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1667,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -54264,7 +54369,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1545,12 +1697,13 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1545,12 +1688,13 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SPLITBRI: {
@@ -54280,7 +54385,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1733,35 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1724,35 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -54328,7 +54433,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              }
              return;
          }
-@@ -1607,7 +1774,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1607,7 +1765,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
      // Brightness sliders (LEFT card): 0 = top screen, 1 = bottom screen.
      { const float sy = 66, sh = 120; const float sx[2] = { 50, 100 };
        for (int i = 0; i < 2; i++)
@@ -54337,7 +54442,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      // Volume sliders (VOLUME card): 2 = master, 3 = top screen, 4 = bottom screen. Top/bottom are only
      // grabbable when multi-volume is enabled (otherwise there is one system volume, driven by master).
      { const float sy = 282, sh = 100; const float sx[3] = { 48, 113, 178 };
-@@ -1618,28 +1785,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1776,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -54374,7 +54479,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1652,10 +1815,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1652,10 +1806,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
          const float sy = 66, sh = 120;
          float frac = 1.0f - (py - sy) / sh; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
          if (i == 0) {
@@ -54387,7 +54492,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
              if (v != sCc.briBot) { writeSysfsInt(ccBlBri(true), v); sCc.briBot = v; mCcSleepFromBri = v; }
          }
          return;
-@@ -1686,8 +1849,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1686,8 +1840,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
  // to restore on wake (never a value that is already effectively off).
  void NanoMenu::ccBeginSleep() {
      if (mCcSleeping || mCcSleepDir < 0) return;        // already sleeping / dimming
@@ -54399,7 +54504,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      mCcSleeping = true; mCcSleepDir = -1;              // graceful fade to off
  }
  
-@@ -1700,7 +1864,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
+@@ -1700,7 +1855,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
      // "awake, nothing to restore" or teardown during the 0.6s wake would leave the panel dimmed.
      if (!mCcSleeping && mCcSleepDir == 0 && mCcSleepRamp >= 1.0f) return;
      int restore = mCcSleepFromBri;
@@ -54408,7 +54513,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
      writeSysfsInt(ccBlBri(true), restore);
      mCcSleeping = false; mCcSleepDir = 0; mCcSleepRamp = 1.0f;
  }
-@@ -1716,6 +1880,33 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1716,6 +1871,33 @@ void NanoMenu::ccUpdateSleep() {
      writeSysfsInt(ccBlBri(true), target);
  }
  
@@ -54442,7 +54547,7 @@ index 4e5b500403f..dd97ef1e3a3 100644
  // The control center shows while: the feature prop is on, this is the resident overlay instance,
  // the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
  // dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
-@@ -1723,11 +1914,15 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1723,11 +1905,15 @@ void NanoMenu::ccUpdateSleep() {
  // the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {
@@ -55165,10 +55270,10 @@ index 00000000000..92f81836f5b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..285536754a0
+index 00000000000..c97c97b5df2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,200 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -55274,13 +55379,14 @@ index 00000000000..285536754a0
 +}
 +
 +bool Map::isHomeFunction(int linuxCode) const {
-+    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [linuxCode](const Key& k) {
-+        return k.linuxCode == linuxCode && k.android == "HOME";
++    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [this, linuxCode](const Key& k) {
++        return k.linuxCode == linuxCode && functionIsHome(k.android == "HOME", !back.empty());
 +    });
 +}
 +
 +bool Map::hasHomeFunction() const {
-+    return std::any_of(function.begin(), function.end(), [](const Key& k) { return k.android == "HOME"; });
++    return std::any_of(function.begin(), function.end(),
++                       [this](const Key& k) { return functionIsHome(k.android == "HOME", !back.empty()); });
 +}
 +
 +std::string Map::functionPrompt() const {
@@ -55295,6 +55401,20 @@ index 00000000000..285536754a0
 +    Map m;
 +    m.function = builtinFunction();
 +    m.back = builtinBack();
++    return m;
++}
++
++Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop) {
++    Map m = builtin();
++    const std::string label = prop("ro.thimsy.device.function_label");
++    if (!label.empty()) {
++        // First, so the prompts name it ("F + Start"). F10 stays for a keyboard.
++        m.function.erase(std::remove_if(m.function.begin(), m.function.end(),
++                                        [](const Key& k) { return k.linuxCode == 316; }),
++                         m.function.end());
++        m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
++    }
++    if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
 +    return m;
 +}
 +
@@ -55331,8 +55451,10 @@ index 00000000000..285536754a0
 +    static const Map map = [] {
 +        std::string json;
 +        if (!base::ReadFileToString(kTablePath, &json)) {
-+            ALOGI("devkeys: no %s, using the RG Cube's keys", kTablePath);
-+            return builtin();
++            Map m = fromDeviceProps([](const std::string& name) { return base::GetProperty(name, ""); });
++            ALOGI("devkeys: no %s, function button %s%s", kTablePath, m.functionPrompt().c_str(),
++                  m.back.empty() ? ", no Back button: held it goes Home" : "");
++            return m;
 +        }
 +        Map m = resolve(json, [](const std::string& name) { return base::GetProperty(name, ""); });
 +        std::string fn;
@@ -55354,10 +55476,10 @@ index 00000000000..285536754a0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..0f5246fe63a
+index 00000000000..f5b33ca2c93
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,103 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -55401,19 +55523,29 @@ index 00000000000..0f5246fe63a
 +    // A key that makes a chord while held: the function button, or Back where it doubles as one.
 +    bool isModifier(int linuxCode) const { return isFunction(linuxCode) || (sharedBack && isBack(linuxCode)); }
 +    std::vector<int> modifierCodes() const;
-+    // A function key that is Android's HOME (an "android": "HOME" entry). Android can't hand HOME to
-+    // an app, so such a key stays the system's whatever Toolbox says: a tap opens the Quick Menu and
-+    // a 3 s hold goes Home.
++    // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
++    // entry), which can't be handed to an app, or any function key where the device has no Back button.
++    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and the hold goes Home.
 +    bool isHomeFunction(int linuxCode) const;
 +    bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
++    // How long that hold is: 3 s, or 2 s with no Back button.
++    long functionHoldMs() const { return devkeys::functionHoldMs(!back.empty()); }
 +    // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
 +    // Back's where Back doubles as the function button, since the chords are made with it there.
 +    std::string functionPrompt() const;
 +};
 +
 +// Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
-+// button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) and whether the button is the
++// button's tap and hold (functionRelease, functionHold, functionHoldMs) and whether the button is the
 +// system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
++
++// A text that names the function button's 3 s hold, in any language (each names it with the digit, once;
++// i18n_check holds them to that), with the seconds this device holds it for.
++inline std::string withHoldSeconds(std::string text, long holdMs) {
++    const size_t at = text.find('3');
++    if (at != std::string::npos) text.replace(at, 1, std::to_string(holdMs / 1000));
++    return text;
++}
 +
 +// Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
 +// button, as the way to every setting. So it holds only while the button opens the Quick Menu
@@ -55426,11 +55558,16 @@ index 00000000000..0f5246fe63a
 +// The keys with no table: the RG Cube's (F10 from its pad, the gamepad mode button, Back).
 +Map builtin();
 +
++// The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
++// sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
++// ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
++Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
++
 +// Picks the table entry for this device. prop returns a system property's value ("" when unset).
 +// Malformed JSON gives builtin().
 +Map resolve(const std::string& json, const std::function<std::string(const std::string&)>& prop);
 +
-+// This device's keys, read once from kTablePath.
++// This device's keys, read once: from kTablePath, else fromDeviceProps.
 +const Map& current();
 +
 +inline bool isFunctionCode(int code) { return current().isFunction(code); }
@@ -55448,10 +55585,10 @@ index 00000000000..0f5246fe63a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
 new file mode 100644
-index 00000000000..bdfecf5b300
+index 00000000000..2f14600ae40
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,72 @@
 +// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
 +// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
 +// reading, so Nano, the host tests and Linux's thimsy-padd (its hotkey layer,
@@ -55465,24 +55602,36 @@ index 00000000000..bdfecf5b300
 +namespace devkeys {
 +
 +// The hold on its own that quits (or goes Home where the key is Android's HOME); a press let go
-+// sooner opens the Quick Menu.
++// sooner opens the Quick Menu. functionHoldMs, below, is this device's.
 +constexpr long kFunctionHoldMs = 3000;
 +// The recovery hold: the function button (or Back) held this long always gives the pad back.
 +constexpr long kRecoveryHoldMs = 10000;
 +
++// Holding the function button is the way Home: the key is Android's HOME, or the device has no Back
++// button, whose own 3 s hold is the way Home elsewhere (NanoBackHold.h). Decided from the buttons the
++// device declares, never its name. It is the `home` of the rules below.
++inline bool functionIsHome(bool androidHome, bool hasBack) { return androidHome || !hasBack; }
++
++// How long the function button is held on its own on this device: 2 s with no Back button, where it is
++// the one way Home (the owner, 2026-12-26, after the RG ARC-D's second run); 3 s with one, as Back's
++// own hold. Every Android device has a Back button, so ThimsyDeviceKeys.java knows only the 3 s.
++constexpr long kLoneFunctionHoldMs = 2000;
++inline long functionHoldMs(bool hasBack) { return hasBack ? kFunctionHoldMs : kLoneFunctionHoldMs; }
++
 +// What the function button does when let go after heldMs (used: another key went down while it
-+// was held), over an app or a native game. A press shorter than the 3 s hold opens the Quick Menu,
-+// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
-+// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
++// was held), over an app or a native game. A press shorter than the hold (holdMs: functionHoldMs)
++// opens the Quick Menu, and with Universal Hotkeys off, where a non-HOME key has no hold, anything
++// short of the 10 s recovery hold does. ThimsyDeviceKeys.functionRelease is the same, at 3 s.
 +enum class FunctionRelease { Nothing, QuickMenu };
-+inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
++inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs,
++                                       long holdMs = kFunctionHoldMs) {
 +    if (used || heldMs < 0) return FunctionRelease::Nothing;
-+    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
++    const long limit = home || hotkeys ? holdMs : kRecoveryHoldMs;
 +    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
 +}
 +
-+// What the function button held on its own for kFunctionHoldMs does: Home where it is Android's HOME
-+// key, Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
++// What the function button held on its own for functionHoldMs does: Home where that is the way Home
++// (functionIsHome), Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
 +// ThimsyDeviceKeys.functionHold is the same.
 +enum class FunctionHold { Nothing, Quit, Home };
 +inline FunctionHold functionHold(bool home, bool hotkeys) {
@@ -55507,7 +55656,7 @@ index 00000000000..bdfecf5b300
 +}
 +
 +// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
-+// Menu" is on (switchOn), or the key is HOME, which can't be given to an app (never on Linux).
++// Menu" is on (switchOn), or it is the way Home (functionIsHome), which can't be given to an app.
 +inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
 +
 +}  // namespace devkeys

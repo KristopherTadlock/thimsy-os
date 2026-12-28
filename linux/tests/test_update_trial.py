@@ -181,6 +181,8 @@ class UBoot:
             if p:
                 self.env[a[3]] = p[2]
             return p is not None
+        if name == "blkcache" and a == ["configure", "32", "32"]:
+            return True
         if name == "fdt" and a[0] == "addr":
             return True
         if name == "fdt" and a[:2] == ["get", "value"] and len(a) == 5:

@@ -27,6 +27,7 @@
 #define LOG_TAG "ThimsyDisplay"
 
 #include "Display.h"
+#include "BootPicture.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -126,6 +127,38 @@ int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
     return pick;
 }
 
+// The boot screen's picture (BootPicture.h), one per process as the splash is.
+BootPicture& bootPicture() {
+    static BootPicture picture;
+    return picture;
+}
+
+nanoboot::Surface surfaceOf(const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+    nanoboot::Surface s;
+    s.pixels = buffer.mapped;
+    s.w = (int)w;
+    s.h = (int)h;
+    s.pitch = buffer.pitch;
+    return s;
+}
+
+// sDrmPlatformSplashPaint (NanoMenuDrm.h).
+void paintSplash(int fd, uint32_t connId, const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+    bootPicture().paint(fd, connId, android::sDrmOutputConnector != 0 && connId == android::sDrmOutputConnector,
+                        surfaceOf(buffer, w, h));
+}
+
+// sDrmPlatformLeavePictureHook: "Starting..." stays up while the program Nano starts gets to its first
+// frame. The descriptor is duplicated because drmStop() closes sDrmFd, which would be the card's last
+// until thimsy-session has its own; the copy goes with the process, as the launch is handed over.
+bool leavePictureHook() {
+    android::drmDrainPageFlipEvents();
+    const int idx = android::sDrmPrimaryIdx;
+    if (idx < 0 || idx >= (int)android::sDrmDisplays.size()) return false;
+    if (!leavePicture(android::sDrmFd, android::sDrmDisplays[(size_t)idx].crtcId, sysIoctl)) return false;
+    return fcntl(android::sDrmFd, F_DUPFD_CLOEXEC, 3) >= 0;
+}
+
 // The display's stop hook, and the one that was set before it: the second screen has its own
 // (SecondScreenSeam.cpp, which keeps this one in turn).
 void (*sStopHook)() = nullptr;
@@ -149,6 +182,8 @@ class DrmKms : public Kms {
         // A panel lit late in the boot window: panel_main follows it at once, not at the next
         // take-back (Display.h's publishPanelMainNow).
         android::sDrmDisplaysChangedHook = publishPanelMainNow;
+        android::sDrmPlatformSplashPaint = paintSplash;
+        android::sDrmPlatformLeavePictureHook = leavePictureHook;
     }
 
     void earlySplash(int fd) override {
@@ -220,13 +255,19 @@ class DrmKms : public Kms {
 
     void setRotationDeg(int deg) override { android::sDrmRotationDeg = deg; }
     void setHomeTurnDeg(int deg) override { android::sDrmHomeTurnDeg = deg; }
-    void readPanelFlips(bool onPanel) override {
+    void readPanelFlips(bool onPanel, int installDeg) override {
         // As drmEarlySplash: the flips correct the panel, never a monitor.
         if (onPanel) {
             android::drmReadFlipProps();
         } else {
             android::sDrmFlipH = android::sDrmFlipV = false;
         }
+        // The frame is scanned out as it was drawn, its first row at the top, so it takes a y-flip at
+        // every install. The shared matrix puts one in at 0 degrees only (canvasturn::installMatrix) and
+        // a turned panel showed everything mirrored (the RG ARC-D's first start, CU-ARCD-1): here the
+        // turned panel's is added to the flips, which every user of the matrix composes.
+        if (onPanel && turnedPanelFlipsV(installDeg)) android::sDrmFlipV = !android::sDrmFlipV;
+        android::sDrmSampleByMatrix = true;
     }
 
     std::string panelOrientation() override {
@@ -297,6 +338,13 @@ class DrmKms : public Kms {
     }
 
     void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }
+
+    void bootStatus(const char* key) override {
+        std::vector<nanoboot::Surface> lit;  // drmTryAddDisplay paints a display's first buffer
+        for (const android::DrmDisplay& d : android::sDrmDisplays) lit.push_back(surfaceOf(d.buffers[0], d.w, d.h));
+        bootPicture().status(key, lit);
+    }
+    void bootPictureOver() override { bootPicture().finish(); }
 
     void setStopHook(void (*hook)()) override {
         sStopHook = hook;

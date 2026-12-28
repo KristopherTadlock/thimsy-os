@@ -274,20 +274,22 @@ class Rk3566CardTest(unittest.TestCase):
         self.assertFalse((cards / ARC[0] / "genimage").exists())
 
     def test_update_file(self) -> None:
-        """The update file holds the card's own images (CU-UPDATER), and its manifest names the
-        release and the commit the root in it shows, not those of the run that packed it."""
+        """The update file holds the card's own images (CU-UPDATER), and no U-Boot: a trial start never
+        runs a new one, so nothing could go back (card.conf's CARD_UPDATE_LOADER). Its manifest names
+        the release and the commit the root in it shows, not those of the run that packed it."""
         for dev in ARC:
             upd = self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
             with tarfile.open(str(upd)) as tar:
-                self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], tar.getnames())
+                self.assertEqual(["manifest", "boot.img", "root.erofs"], tar.getnames())
                 man = mkupdate.parse_manifest(tar.extractfile("manifest").read().decode())
-                for member, f in (("uboot.itb", "u-boot.itb"), ("boot.img", "boot.img"),
-                                  ("root.erofs", "rootfs.erofs")):
+                for member, f in (("boot.img", "boot.img"), ("root.erofs", "rootfs.erofs")):
                     self.assertEqual(tar.extractfile(member).read(),
                                      (self.rig.bin / "cards" / dev / f).read_bytes(), member)
             self.assertEqual({k: v for k, v in man.items() if not k.startswith("image.")},
                              {"format": "1", "device": dev, "family": "rk3566", "version": RELEASE,
                               "release": "test 48", "commit": "4bf96ed-dirty", "signature": "none"})
+            self.assertEqual([k for k in man if "uboot" in k], [])
+            self.assertIn("update file %s, without U-Boot" % upd.name, self.result.stdout)
 
     def test_tier_root_unpacked_with_gpu_pack(self) -> None:
         fsck = [c for c in self.rig.calls() if c["tool"] == "fsck.erofs"]
@@ -642,6 +644,49 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         r = run("anbernic-rg-arc-s")
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_the_loader_goes_into_an_update_only_when_card_conf_says_so(self) -> None:
+        """CARD_UPDATE_LOADER: only 1 packs u-boot.itb; 0, nothing at all and any other word leave it
+        out. The card itself has the new U-Boot either way."""
+        board = board_copy(self.rig.tmp / "linux")
+        conf = board / "board/rk3566/card.conf"
+        base = conf.read_text(encoding="utf-8")
+        self.assertEqual(base.count("\nCARD_UPDATE_LOADER=0\n"), 1)
+        dev = "anbernic-rg-arc-s"
+        for line, packed in (("CARD_UPDATE_LOADER=1", True), ("", False), ("CARD_UPDATE_LOADER=yes", False)):
+            with self.subTest(line=line):
+                write_lf(conf, base.replace("CARD_UPDATE_LOADER=0", line))
+                r = subprocess.run(SH + [posix(board / "board/common/post-image.sh"), posix(self.rig.bin),
+                                         "hw", "--family=rk3566"],
+                                   env=dict(self.rig.env, BR2_EXTERNAL_THIMSY_PATH=posix(board),
+                                            THIMSY_DEVICES=dev),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   universal_newlines=True, timeout=600)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                itb = (self.rig.bin / "cards" / dev / "u-boot.itb").read_bytes()
+                with tarfile.open(str(self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev)))) as tar:
+                    self.assertEqual("uboot.itb" in tar.getnames(), packed)
+                    if packed:
+                        self.assertEqual(tar.extractfile("uboot.itb").read(), itb)
+                self.assertEqual("without U-Boot" in r.stdout, not packed)
+
+    def bootargs_words(self, target: str, **env: str) -> List[str]:
+        """What 25-boot-img.sh appends to the family's bootargs for TARGET."""
+        self.rig.log.write_text("", encoding="utf-8")
+        self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s", THIMSY_BUILD_TARGET=target,
+                    THIMSY_TIER_DIR=posix(self.rig.tier), **env)
+        argv = [c for c in self.rig.calls() if c["tool"] == "fit.py"][0]["argv"]
+        return " ".join(argv[i + 1] for i, a in enumerate(argv) if a == "--bootargs-append").split()
+
+    def test_the_kernels_text_on_the_panel_is_a_test_cards_switch(self) -> None:
+        """THIMSY_PANEL_CONSOLE=1 (linux/build.sh): the way to see why a card stops before init."""
+        panel = ["fbcon=nodefer", "console=tty0", "console=ttyS2,1500000n8"]
+        plain = self.bootargs_words("thimsy_rk3566_hw_dev")
+        self.assertIn("loglevel=7", plain)
+        self.assertEqual([w for w in plain if w in panel], [])
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="0"), plain)
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="1"), plain + panel)
+        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw", THIMSY_PANEL_CONSOLE="1"), [])
+
     @fake_coreutils
     def test_bluetooth_pack_copy_failure_fails_the_build(self) -> None:
         """W8-SMALL-11: a cp of the unpacked Bluetooth pack into the stage that fails stops the build
@@ -718,16 +763,13 @@ class Rk3566OtherRunsTest(unittest.TestCase):
 
     def test_a_rebuilt_part_reaches_the_card(self) -> None:
         """The card folder kept the first build's u-boot.itb, so a rebuilt U-Boot never reached
-        the card or the update file."""
+        the card. (An update file carries none by default: card.conf's CARD_UPDATE_LOADER.)"""
         self.run_ok("hw", "--family=rk3566")
         blob = b"RKNS".ljust(PAD, b"\0") + b"\xd0\x0d\xfe\xed" + b"\x07" * 50000
         (self.rig.bin / "u-boot-rockchip.bin").write_bytes(blob)
         self.run_ok("hw", "--family=rk3566")
         card = json.loads((self.rig.bin / "thimsy-anbernic-rg-arc-d.img").read_text())
         self.assertEqual(card["inputs"]["u-boot.itb"]["sha256"], hashlib.sha256(blob[PAD:]).hexdigest())
-        upd = self.rig.bin / ("thimsy-linux-%s-anbernic-rg-arc-d.update.tar" % RELEASE)
-        with tarfile.open(str(upd)) as tar:
-            self.assertEqual(tar.extractfile("uboot.itb").read(), blob[PAD:])
 
     def test_a_failed_build_leaves_no_older_card(self) -> None:
         """Only this build's devices: another one's card stays."""
@@ -1032,8 +1074,23 @@ class BootCmdTest(unittest.TestCase):
         self.assertTrue(cfg["bootargs"].startswith(self.fam["bootargs"] + " "))
         args = cfg["bootargs"].split()
         self.assertGreater(args.index("loglevel=7"), args.index("loglevel=3"))
-        # The serial port last, so /dev/console and the login stay there.
-        self.assertEqual([a for a in args if a.startswith("console=")], ["console=tty0", "console=ttyS2,1500000n8"])
+        # A panic is found on the serial port and, after the warm restart, in RAM.
+        self.assertIn("panic=5", args)   # soon: a person cuts the power of a dark device
+        self.assertIn("ramoops.mem_name=oops", args)
+        self.assertIn("ramoops.console_size=0x80000", args)
+
+    def test_the_kernel_never_writes_on_the_panel(self) -> None:
+        # The RG ARC-D's second run: the kernel's text showed for a moment between Nano and each game, as
+        # the panel goes back to the text screen (tty0) when the last program on it ends. A console= other
+        # than tty0 keeps the kernel off it, on a release card and a test card alike.
+        sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
+        dev = re.findall(r'(?m)^DEV_BOOTARGS="(.*)"$', sh)[0]
+        for family in fit.FAMILIES:
+            for append in (None, dev):
+                args = fit.resolve(family, "x", "x.dtb", None, append)["bootargs"].split()
+                with self.subTest(family=family, dev=append is not None):
+                    self.assertEqual([a for a in args if a.startswith("console=")], ["console=ttyS2,1500000n8"])
+                    self.assertIn("vt.global_cursor_default=0", args)
 
     def test_lines_join_into_one_bootcmd(self) -> None:
         for line in self.lines:
@@ -1057,8 +1114,22 @@ class BootCmdTest(unittest.TestCase):
         self.assertIn("CONFIG_USE_BOOTCOMMAND=y", frag.split("\n"))
         # The commands the script runs, on whatever mainline's defconfig says.
         for opt in ("CMD_MMC", "CMD_PART", "PARTITION_UUIDS", "CMD_SETEXPR", "CMD_FDT", "FIT",
-                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER"):
+                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER", "CMD_BLOCK_CACHE"):
             self.assertIn("CONFIG_%s=y" % opt, frag.split("\n"), opt)
+
+    def test_uboot_notes_its_boot_times(self) -> None:
+        # linux/tools/boot_times.py reads them from the kernel's device tree; CMD_FDT keeps the tree
+        # they go into the kernel's (boot_relocate_fdt sets working_fdt only with it).
+        frag = (LINUX / "board/rk3566/uboot/uboot.fragment").read_text(encoding="utf-8").split("\n")
+        for opt in ("BOOTSTAGE", "BOOTSTAGE_FDT", "CMD_FDT"):
+            self.assertIn("CONFIG_%s=y" % opt, frag, opt)
+        # The SPL records nothing: its marks would need the stash, and it has no room to spare.
+        self.assertNotIn("CONFIG_SPL_BOOTSTAGE=y", frag)
+
+    def test_the_block_cache_grows_before_the_card_is_looked_at(self) -> None:
+        at = self.lines.index("blkcache configure 32 32")   # 32 blocks: a 128-entry partition table
+        first = next(i for i, x in enumerate(self.lines) if re.search(r"\b(mmc|part) ", x))
+        self.assertLess(at, first)
 
     def test_bootcmd_quotes_survive_the_kconfig_string(self) -> None:
         sys.path.insert(0, str(LINUX / "tools"))

@@ -139,6 +139,9 @@ TEST(ScummvmList, IniComplete) {
     EXPECT_FALSE(iniComplete(""));                              // truncated for a rewrite
     EXPECT_FALSE(iniComplete("[sky]\ngameid=sky\n"));          // cut off before [scummvm]
     EXPECT_FALSE(iniComplete("[scummvmx]\n"));
+    // ScummVM writes [scummvm] first and its games last: cut off among them.
+    EXPECT_FALSE(iniComplete("[scummvm]\ngfx_mode=opengl\n\n[sky]\ngameid=sky\n\n[queen]\ngame"));
+    EXPECT_FALSE(iniComplete("[scummvm]"));
 }
 
 TEST(ScummvmList, FileNames) {
@@ -303,6 +306,24 @@ TEST(ScummvmList, SyncDirOnPartOfTheListOnlyAdds) {
     // A list read while ScummVM rewrites it: the first game only, and a new one.
     ASSERT_TRUE(syncDir(dir, {game("sky", "sky", "Beneath a Steel Sky"), game("dig", "dig", "The Dig")}, false));
     EXPECT_EQ((std::set<std::string>{"Beneath a Steel Sky.scummvm", "Queen.scummvm", "The Dig.scummvm"}), listDir(dir));
+}
+
+// PR 160 (comment 8125436898): a game renamed in ScummVM whose new file could not be written lost its old one
+// too, and left the list. A folder of that name stands in for a full storage: it fails for root as well.
+TEST(ScummvmList, SyncDirKeepsTheOldFileUntilTheNewOneIsWritten) {
+    TempDir t("scummvmlist");
+    const std::string dir = t / "scummvm";
+    ASSERT_TRUE(syncDir(dir, {game("sky", "sky", "Old Name"), game("queen", "queen", "Queen")}));
+    ASSERT_EQ(0, mkdir((dir + "/New Name.scummvm").c_str(), 0755));
+    const Game renamed = game("sky", "sky", "New Name");
+    EXPECT_FALSE(syncDir(dir, {renamed}));   // Queen was removed: that still happens
+    EXPECT_EQ((std::set<std::string>{"New Name.scummvm", "Old Name.scummvm"}), listDir(dir));
+    EXPECT_EQ("sky\nsky\n", slurp(dir + "/Old Name.scummvm"));
+    // The next scan, with room again.
+    ASSERT_EQ(0, rmdir((dir + "/New Name.scummvm").c_str()));
+    EXPECT_TRUE(syncDir(dir, {renamed}));
+    EXPECT_EQ((std::set<std::string>{"New Name.scummvm"}), listDir(dir));
+    EXPECT_EQ("sky\nsky\n", slurp(dir + "/New Name.scummvm"));
 }
 
 TEST(ScummvmList, SyncDirFailsWhenTheFolderCannotBeMade) {

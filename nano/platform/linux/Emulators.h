@@ -99,11 +99,14 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::
                                                      const android::nanoemudefs::DeviceFacts& facts,
                                                      const std::string& root = std::string());
 
-// Applications (W40-D10, CU-W40-D10-1): each definition of kind app, and each standalone with an "app"
-// launch entry (one that starts it with no content: parity item 19, Q6), that can run here (installed
-// under `root`, visibleOn the device), as Nano launches it ("emu:<id>", or its first package when it
-// stands for one) with its name ("" names it by id), sorted by name, case ignored. PortMaster's browser
-// is one; Nano's Applications list shows them in place of Android's packages.
+// Applications (W40-D10, CU-W40-D10-1): each definition of kind app, each standalone with an "app"
+// launch entry (one that starts it with no content: parity item 19, Q6), and RetroArch itself, the
+// "frontend": "libretro" definition, which starts in its own menu (CU-ARCD-RA-MENU; the definitions of
+// single cores are not listed), that can run here (installed under `root`, visibleOn the device), as
+// Nano launches it ("emu:<id>", or its first package when it stands for one) with its name ("" names it
+// by id), sorted by name, case ignored. PortMaster's browser
+// is one; Nano's Applications list shows them in place of Android's packages. Each has its definition's
+// icon while that file is there, else "" (CU-APP-ICONS).
 std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                  const android::nanoemudefs::DeviceFacts& facts,
                                                  const std::string& root = std::string());

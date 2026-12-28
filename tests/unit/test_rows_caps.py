@@ -27,7 +27,7 @@ HEADER = os.path.join(NANO, "NanoMenu.h")
 RULES = os.path.join(NANO, "NanoMenuRowRules.h")
 UNIT = os.path.join(NANO, "test", "unit", "menu_rows_caps_test.cpp")
 
-GATED = ("QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch")
+GATED = ("QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "MouseMode")
 
 
 def read(path):
@@ -61,7 +61,8 @@ class Rules(util.TestCase):
         rules = dual.function(read(RULES), "inline RowCaps rowCapsFrom(const Caps& caps) {")
         for field, cap in (("quickResume", "QuickResume"), ("keepRunning", "KeepRunning"),
                            ("webBrowser", "WebBrowser"), ("appOrientation", "AppOrientation"),
-                           ("slideSwitch", "SlideSwitch"), ("wifi", "Wifi")):
+                           ("slideSwitch", "SlideSwitch"), ("mouseMode", "MouseMode"),
+                           ("wifi", "Wifi")):
             self.assertIn("r.%s = caps.has(Cap::%s);" % (field, cap), rules)
         headless = read(os.path.join(NANO, "test", "host", "headless", "tests", "fake_settings_test.cpp"))
         self.assertIn("TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {", headless)
@@ -72,7 +73,7 @@ class Rules(util.TestCase):
                         core.index("mQuickResumeEnabled = menurows::quickResumeOn("))
 
     def test_no_call_site_asks_the_caps_itself(self):
-        """No menu source asks the five capabilities directly (platformRowCaps reads them through
+        """No menu source asks these capabilities directly (platformRowCaps reads them through
         rowCapsFrom): each goes through NanoMenuRowRules.h, so the unit test covers what the menus
         decide."""
         for path in (MENU, INPUT, CORE, RENDER, SYSTEM):

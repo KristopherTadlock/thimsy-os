@@ -17,6 +17,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoSystemsHeal.h"   // iconFileFor (OA-56)
 
 #include <dirent.h>
@@ -348,24 +349,21 @@ void NanoMenu::renderIconGridPicker() {
             drawGlassIcon(nmap, ix, iy, iconSz, iconSz, 1.0f, 1.0f, 1.0f, a);
     }
 
-    // A text wider than the screen (a large Font Size on a small one) is drawn smaller.
-    auto fitScale = [&](const char* s, float scale) {
-        const float tw = measureText(s, scale), room = W * 0.96f;
-        return tw > room ? scale * room / tw : scale;
-    };
     // Selected name + footer hints. Filenames are sanitized (underscores for
     // spaces); prettify back to spaces for display.
     if (mIconGridCursor >= 0 && mIconGridCursor < n) {
         std::string nm = mIconGridNames[mIconGridFiltered[mIconGridCursor]];
         for (char& c : nm) if (c == '_') c = ' ';
-        float ns = fitScale(nm.c_str(), 1.2f * ts);
+        float ns = 1.2f * ts;
+        ns *= rowfit::shrinkLine(W, measureText(nm.c_str(), ns));   // a large Font Size on a small screen
         float tw = measureText(nm.c_str(), ns);
         drawText(nm.c_str(), (W - tw) * 0.5f, (float)H - footerH - 26.0f * ts, ns,
                  1.0f, 1.0f, 1.0f, a);
     }
     const std::string hintText = trDyn("Enter: Select    Y: Filter    X: Import PNG    Back: Cancel");
     const char* hints = hintText.c_str();
-    float hs = fitScale(hints, 0.9f * ts);
+    float hs = 0.9f * ts;
+    hs *= rowfit::shrinkLine(W, measureText(hints, hs));
     float hw = measureText(hints, hs);
     drawText(hints, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, 0.7f, 0.78f, 0.88f, a);
     if (touch) touchHintText(hintText, (W - hw) * 0.5f, (float)H - 30.0f * ts, hs, {BTN_SOUTH, BTN_WEST, BTN_NORTH, BTN_EAST});

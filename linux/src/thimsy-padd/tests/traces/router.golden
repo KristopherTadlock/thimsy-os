@@ -15,27 +15,27 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 game on
 300 set sys.thimsy.padd.fn="1"
 300 set sys.thimsy.padd.fn_hold="300"
-400 chord hotkey save_state player 1
 400 set sys.thimsy.padd.fn_hold="0"
-400 route save_state retroarch: key
-400 keys EV_KEY KEY_F2 1
-400 keys EV_SYN SYN_REPORT 0
-500 keys EV_KEY KEY_F2 0
-500 keys EV_SYN SYN_REPORT 0
-500 chord hotkey load_state player 1
-500 route load_state retroarch: retroarch_cmd
-500 stage ra LOAD_STATE
-600 chord hotkey rewind player 1
-600 route rewind retroarch: key_hold
-600 keys EV_KEY KEY_R 1
-600 keys EV_SYN SYN_REPORT 0
-700 chord hotkey fast_forward player 1
-700 route fast_forward retroarch: key_toggle
-700 keys EV_KEY KEY_SPACE 1
-700 keys EV_SYN SYN_REPORT 0
-800 keys EV_KEY KEY_SPACE 0
-800 keys EV_SYN SYN_REPORT 0
+450 chord hotkey save_state player 1
+450 route save_state retroarch: key
+450 keys EV_KEY KEY_F2 1
+450 keys EV_SYN SYN_REPORT 0
+550 keys EV_KEY KEY_F2 0
+550 keys EV_SYN SYN_REPORT 0
+550 chord hotkey load_state player 1
+550 route load_state retroarch: retroarch_cmd
+550 stage ra LOAD_STATE
+650 chord hotkey rewind player 1
+650 route rewind retroarch: key_hold
+650 keys EV_KEY KEY_R 1
+650 keys EV_SYN SYN_REPORT 0
+750 chord hotkey fast_forward player 1
+750 route fast_forward retroarch: key_toggle
+750 keys EV_KEY KEY_SPACE 1
+750 keys EV_SYN SYN_REPORT 0
 800 set sys.thimsy.padd.fn="0"
+850 keys EV_KEY KEY_SPACE 0
+850 keys EV_SYN SYN_REPORT 0
 900 tap 1 connect
 1000 set sys.thimsy.padd.fn="1"
 1000 set sys.thimsy.padd.fn_hold="1000"
@@ -66,25 +66,39 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1390 set sys.thimsy.padd.intercept="0"
 1400 set sys.thimsy.padd.fn="1"
 1400 set sys.thimsy.padd.fn_hold="1400"
-4400 chord quit player 1
-4400 set sys.thimsy.padd.fn_hold="0"
-4400 route quit retroarch: exit
-4400 stage close
+3400 chord go-home player 1
+3400 set sys.gammaos.nano.go_home="1"
+3400 set sys.gammaos.nano.show_overlay="1"
+3400 set sys.thimsy.padd.fn_hold="0"
+3400 route quit retroarch: exit
+3400 stage close
 4500 set sys.thimsy.padd.fn="0"
+4900 route go-home: no answer from Nano's overlay, asking again
+4900 set sys.gammaos.nano.go_home="2"
+4900 set sys.gammaos.nano.show_overlay="1"
 5100 set sys.thimsy.padd.fn="1"
 5100 set sys.thimsy.padd.fn_hold="5100"
-8100 chord quit player 1
-8100 set sys.thimsy.padd.fn_hold="0"
-8100 route quit scummvm: key
-8100 keys EV_KEY KEY_LEFTCTRL 1
-8100 keys EV_KEY KEY_Q 1
-8100 keys EV_SYN SYN_REPORT 0
-8200 keys EV_KEY KEY_Q 0
-8200 keys EV_KEY KEY_LEFTCTRL 0
-8200 keys EV_SYN SYN_REPORT 0
+6400 route go-home: still no answer, every intercept lease dropped, overlay-reset
+6400 stage overlay-reset
+7100 chord go-home player 1
+7100 set sys.gammaos.nano.go_home="3"
+7100 set sys.gammaos.nano.show_overlay="1"
+7100 set sys.thimsy.padd.fn_hold="0"
+7100 route quit scummvm: key
+7100 keys EV_KEY KEY_LEFTCTRL 1
+7100 keys EV_KEY KEY_Q 1
+7100 keys EV_SYN SYN_REPORT 0
+7200 keys EV_KEY KEY_Q 0
+7200 keys EV_KEY KEY_LEFTCTRL 0
+7200 keys EV_SYN SYN_REPORT 0
 8200 set sys.thimsy.padd.fn="0"
-11100 route quit scummvm: then exit
-11100 stage close
+8600 route go-home: no answer from Nano's overlay, asking again
+8600 set sys.gammaos.nano.go_home="4"
+8600 set sys.gammaos.nano.show_overlay="1"
+10100 route go-home: still no answer, every intercept lease dropped, overlay-reset
+10100 stage overlay-reset
+10100 route quit scummvm: then exit
+10100 stage close
 11600 set sys.thimsy.padd.fn="1"
 11700 chord menu player 1
 11700 set sys.thimsy.padd.fn="0"

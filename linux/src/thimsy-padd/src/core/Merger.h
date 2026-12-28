@@ -242,6 +242,11 @@ class Merger {
     int faceTag() const { return faceTag_; }
     // The hotkey layer's hook; none withholds nothing.
     void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }
+    // Pad keys kept until now that the game gets after all (Chords::takeGiven: L1 + R1 + Start + Select),
+    // called from inside the hook: their press goes out in the same batch, their release when it comes.
+    void giveBack(const std::set<uint16_t>& codes) {
+        for (uint16_t c : codes) withheld_.erase(c);
+    }
     // The pad keys withheld now (tests; a resync keeps them out).
     const std::set<uint16_t>& withheld() const { return withheld_; }
 

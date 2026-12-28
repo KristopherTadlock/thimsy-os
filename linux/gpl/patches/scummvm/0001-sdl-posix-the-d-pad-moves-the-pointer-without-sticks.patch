@@ -1,0 +1,156 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (2026-12-26) against ScummVM 2026.3.0; the bindings are the ones ScummVM's own Miyoo and OpenDingux ports ship (backends/platform/sdl/miyoo/miyoo.cpp, opendingux/opendingux.cpp); docs/linux/DECISIONS.md CU-ARCD-PAD-MENUS-1
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] sdl/posix: the d-pad moves the pointer on a handheld without sticks
+
+ScummVM's launcher, dialogs, menus and point-and-click games are used with
+a pointer, which its defaults put on the left analog stick. A handheld
+without one (the RG ARC-D) could not move it.
+
+Thimsy tells every program how many sticks the handheld has, in
+THIMSY_PAD_STICKS. With 0 the backend's default bindings give the pointer
+to the d-pad, and take it from the arrow keys of the dialogs and of the
+engines without a keymap of their own. A clicks and R1 slows the pointer,
+as before. A connected controller's stick moves the pointer too.
+
+A game's keymap is asked before the global one, and about 30 engines of
+pointer games (agos, kyra, queen, mads, sherlock and others) have a
+shortcut on the d-pad there. Those defaults are left out too, while the
+pointer is on the d-pad. The engines whose games are played with
+directions, or that move a cursor of their own, keep them (the list in
+keymap.cpp). The other inputs of such an action stay.
+
+These are defaults only. The keymapper reads a binding the user set in
+Options > Keymaps from scummvm.ini first and never asks for them then.
+With 1 or 2 sticks, or without the variable, nothing changes.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ backends/keymapper/keymap.cpp         | 37 +++++++++++++++++++++++++++++++++-
+ backends/platform/sdl/posix/posix.cpp | 30 ++++++++++++++++++++++++++++++
+ backends/platform/sdl/posix/posix.h   |  2 ++
+ 3 files changed, 68 insertions(+), 1 deletion(-)
+
+diff --git a/backends/keymapper/keymap.cpp b/backends/keymapper/keymap.cpp
+--- a/backends/keymapper/keymap.cpp
++++ b/backends/keymapper/keymap.cpp
+@@ -26,6 +26,7 @@
+ 
+ #include "backends/keymapper/action.h"
+ #include "backends/keymapper/hardware-input.h"
++#include "backends/keymapper/keymapper.h"
+ #include "backends/keymapper/keymapper-defaults.h"
+ 
+ #define KEYMAP_KEY_PREFIX "keymap_"
+@@ -252,6 +253,21 @@
+ 	_backendDefaultBindings = backendDefaultBindings;
+ }
+ 
++// Thimsy: the engines whose games are played with directions, or that move a cursor
++// of their own with them. The others are played with the pointer.
++static bool playedWithDirections(const ConfigManager::Domain *domain) {
++	static const char *const engines[] = {
++		"awe", "colony", "crab", "dragons", "efh", "freescape", "got", "griffon", "grim", "hdb",
++		"hypno", "icb", "illusions", "pegasus", "scumm", "twine", "ultima"
++	};
++	const String engine = domain ? domain->getValOrDefault("engineid") : String();
++	for (int i = 0; i < ARRAYSIZE(engines); i++) {
++		if (engine == engines[i])
++			return true;
++	}
++	return false;
++}
++
+ StringArray Keymap::getActionDefaultMappings(Action *action) {
+ 	// Backend default mappings overrides keymap default mappings, so backends can resolve mapping conflicts.
+ 	// Empty mappings are valid and mean the action should not be mapped by default.
+@@ -268,7 +284,26 @@
+ 		}
+ 	}
+ 
+-	return action->getDefaultInputMapping();
++	StringArray inputs = action->getDefaultInputMapping();
++
++	// Thimsy: a game's keymap is asked before the global one, so an engine's shortcut on
++	// the d-pad would leave a handheld without sticks no way to move the pointer.
++	if (_type == kKeymapTypeGame && _backendDefaultBindings && !playedWithDirections(_configDomain)) {
++		static const char *const directions[][2] = {
++			{"VMOUSEUP", "JOY_UP"}, {"VMOUSEDOWN", "JOY_DOWN"}, {"VMOUSELEFT", "JOY_LEFT"}, {"VMOUSERIGHT", "JOY_RIGHT"}
++		};
++		for (int i = 0; i < ARRAYSIZE(directions); i++) {
++			KeymapperDefaultBindings::const_iterator it = _backendDefaultBindings->findDefaultBinding(kGlobalKeymapName, directions[i][0]);
++			if (it == _backendDefaultBindings->end() || find(it->_value.begin(), it->_value.end(), directions[i][1]) == it->_value.end())
++				continue;
++			for (uint j = inputs.size(); j-- > 0;) {
++				if (inputs[j] == directions[i][1])
++					inputs.remove_at(j);
++			}
++		}
++	}
++
++	return inputs;
+ }
+ 
+ void Keymap::loadMappings() {
+diff --git a/backends/platform/sdl/posix/posix.cpp b/backends/platform/sdl/posix/posix.cpp
+index f2330f7..79688d7 100644
+--- a/backends/platform/sdl/posix/posix.cpp
++++ b/backends/platform/sdl/posix/posix.cpp
+@@ -43,6 +43,10 @@
+ #include "backends/audiocd/linux/linux-audiocd.h"
+ #endif
+ 
++#include "backends/keymapper/keymapper.h"
++#include "backends/keymapper/keymapper-defaults.h"
++#include "backends/keymapper/standard-actions.h"
++
+ #include "common/textconsole.h"
+ 
+ #include <stdlib.h>
+@@ -111,6 +115,32 @@ bool OSystem_POSIX::hasFeature(Feature f) {
+ 	return OSystem_SDL::hasFeature(f);
+ }
+ 
++Common::KeymapperDefaultBindings *OSystem_POSIX::getKeymapperDefaultBindings() {
++	// Thimsy: how many analog sticks the handheld has. Without one nothing moves
++	// the pointer, so the d-pad does, as on the Miyoo and OpenDingux ports.
++	const char *sticks = getenv("THIMSY_PAD_STICKS");
++	if (!sticks || sticks[0] != '0' || sticks[1])
++		return OSystem_SDL::getKeymapperDefaultBindings();
++
++	static const char *const directions[][4] = {
++		{"VMOUSEUP",    Common::kStandardActionMoveUp,    "JOY_UP",    "JOY_LEFT_STICK_Y-"},
++		{"VMOUSEDOWN",  Common::kStandardActionMoveDown,  "JOY_DOWN",  "JOY_LEFT_STICK_Y+"},
++		{"VMOUSELEFT",  Common::kStandardActionMoveLeft,  "JOY_LEFT",  "JOY_LEFT_STICK_X-"},
++		{"VMOUSERIGHT", Common::kStandardActionMoveRight, "JOY_RIGHT", "JOY_LEFT_STICK_X+"}
++	};
++	Common::KeymapperDefaultBindings *bindings = new Common::KeymapperDefaultBindings();
++	for (int i = 0; i < ARRAYSIZE(directions); i++) {
++		bindings->setDefaultBinding(Common::kGlobalKeymapName, directions[i][0], directions[i][2]);
++		// A connected controller's stick moves it still
++		bindings->addDefaultBinding(Common::kGlobalKeymapName, directions[i][0], directions[i][3]);
++		// The dialogs and the engines without a keymap of their own have the d-pad
++		// as arrow keys, and would take it before the global keymap does
++		bindings->setDefaultBinding(Common::kGuiKeymapName, directions[i][1], "");
++		bindings->setDefaultBinding("engine-default", directions[i][1], "");
++	}
++	return bindings;
++}
++
+ Common::Path OSystem_POSIX::getDefaultConfigFileName() {
+ 	const Common::String baseConfigName = "scummvm.ini";
+ 
+diff --git a/backends/platform/sdl/posix/posix.h b/backends/platform/sdl/posix/posix.h
+index a86e319..1c49e2b 100644
+--- a/backends/platform/sdl/posix/posix.h
++++ b/backends/platform/sdl/posix/posix.h
+@@ -35,6 +35,8 @@ public:
+ 
+ 	void addSysArchivesToSearchSet(Common::SearchSet &s, int priority = 0) override;
+ 
++	Common::KeymapperDefaultBindings *getKeymapperDefaultBindings() override;
++
+ 	// Default paths
+ 	Common::Path getDefaultIconsPath() override;
+ 	Common::Path getDefaultDLCsPath() override;

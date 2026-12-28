@@ -70,6 +70,23 @@ std::unique_ptr<UeventSource> openNetlink(std::string* err);
 // fifoPath: created if missing.
 std::unique_ptr<UeventSource> openUeventFifo(const std::string& fifoPath, std::string* err);
 
+// The group udev's own listeners join: libudev-zero's monitor (UDEV_MONITOR_NLGRP in its
+// udev_monitor.c), as a mask. The kernel sends to group 1 alone.
+constexpr unsigned kUdevGroup = 0x4;
+
+// Where the session repeats input uevents for the programs that run (core/InputRepeater.h).
+class UeventSink {
+ public:
+    virtual ~UeventSink() = default;
+    // One message in the kernel's form. Never waits. False with *err when it could not be sent; no
+    // listener is not a failure.
+    virtual bool send(const std::string& msg, std::string* err) = 0;
+};
+// Needs CAP_NET_ADMIN, which the kernel asks of whoever sends to a uevent group.
+std::unique_ptr<UeventSink> openUdevSink(std::string* err);
+// Fake hardware: each message is appended to the file as a text record (parseTextUevents reads it).
+std::unique_ptr<UeventSink> openTextSink(const std::string& path);
+
 // Parses text records (blank-line separated). Complete records go to *out; an unfinished tail is
 // left in *buf. Malformed records are skipped.
 void parseTextUevents(std::string* buf, std::vector<Uevent>* out, bool flush = false);

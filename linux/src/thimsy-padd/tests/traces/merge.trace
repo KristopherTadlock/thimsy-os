@@ -69,10 +69,10 @@ leds event11
 100 event7 EV_SYN SYN_REPORT 0
 110 event7 EV_KEY BTN_SOUTH 0
 110 event7 EV_SYN SYN_REPORT 0
-# The built-in A (the kernel's BTN_SOUTH, the pad's BTN_EAST), tagged 1 (the ARC's Nintendo print).
-120 event2 EV_KEY BTN_SOUTH 1
+# The built-in A (BTN_EAST, the kernel's and the pad's), tagged 1 (the ARC's Nintendo print).
+120 event2 EV_KEY BTN_EAST 1
 120 event2 EV_SYN SYN_REPORT 0
-130 event2 EV_KEY BTN_SOUTH 0
+130 event2 EV_KEY BTN_EAST 0
 130 event2 EV_SYN SYN_REPORT 0
 # The Xbox pad's right stick and analog left trigger, held.
 140 event7 EV_ABS ABS_RX 32767

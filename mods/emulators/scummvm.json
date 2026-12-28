@@ -3,6 +3,7 @@
   "id": "scummvm",
   "name": "ScummVM",
   "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/scummvm.png",
   "packages": ["org.scummvm.scummvm", "org.scummvm.scummvm.debug"],
   "systems": ["scummvm"],
   "defaults": [{"system": "scummvm"}],
@@ -22,12 +23,12 @@
         "display": "kms",
         "sdl": true,
         "rotation": {
-          "mode": "config",
+          "mode": "sdl",
           "values": {
             "0": {"scummvm": {"rotation_mode": "0"}},
-            "90": {"scummvm": {"rotation_mode": "270"}},
-            "180": {"scummvm": {"rotation_mode": "180"}},
-            "270": {"scummvm": {"rotation_mode": "90"}}
+            "90": {"scummvm": {"rotation_mode": "0"}},
+            "180": {"scummvm": {"rotation_mode": "0"}},
+            "270": {"scummvm": {"rotation_mode": "0"}}
           }
         },
         "first_frame_timeout_s": 20,
@@ -42,12 +43,12 @@
         "display": "kms",
         "sdl": true,
         "rotation": {
-          "mode": "config",
+          "mode": "sdl",
           "values": {
             "0": {"scummvm": {"rotation_mode": "0"}},
-            "90": {"scummvm": {"rotation_mode": "270"}},
-            "180": {"scummvm": {"rotation_mode": "180"}},
-            "270": {"scummvm": {"rotation_mode": "90"}}
+            "90": {"scummvm": {"rotation_mode": "0"}},
+            "180": {"scummvm": {"rotation_mode": "0"}},
+            "270": {"scummvm": {"rotation_mode": "0"}}
           }
         },
         "first_frame_timeout_s": 20,
@@ -58,8 +59,9 @@
   },
   "notes": [
     "{file.content} is the game's target, the first line of its .scummvm file (NanoScummvmList.h).",
-    "Rotation (W40-D2e): ScummVM turns its own picture, menus and GMM included, by scummvm.ini's rotation_mode (clockwise degrees, Common::RotationMode), written before each launch as 360 minus the launch's counter-clockwise rotation; Thimsy's SDL is told not to turn it again. A game's own rotation_mode in its section still wins (ScummVM's engine reads it).",
+    "Rotation (CU-APPS-TURN-5): Thimsy's SDL turns the window, ScummVM's menus and GMM included. ScummVM's own rotation_mode turned the picture too, but it takes the mouse and the touchscreen in the panel's axes, so a mouse went sideways and a touch landed a quarter turn away. It is written as 0 before each launch: the images before this left a turn there. A game's own rotation_mode in its section still wins (ScummVM's engine reads it).",
     "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file); its savepath is pointed at the card's scummvm/saves/ by the per-device sync (PCFG-B).",
+    "On a handheld without sticks (THIMSY_PAD_STICKS=0, from device.json's pad.sticks) the D-pad moves the pointer by default and A clicks, in the launcher, its dialogs and the pointer games; games played with directions keep it (linux/gpl/patches/scummvm 0001, CU-ARCD-PAD-MENUS-1); a binding of the user's own is kept.",
     "The \"app\" entry starts ScummVM's launcher with no game, for its Applications entry (parity item 19, Q6)."
   ]
 }

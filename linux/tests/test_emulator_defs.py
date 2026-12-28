@@ -215,6 +215,16 @@ class RulesTest(unittest.TestCase):
             if d.get("launch", {}).get("linux") and d["kind"] != "app":
                 self.assertTrue(d.get("systems") or any(e.get("systems") for e in d["launch"]["linux"]), name)
 
+    def test_scummvm_is_turned_by_sdl_alone(self):
+        """CU-APPS-TURN-5: ScummVM's own turn takes the mouse and touches in the panel's axes, so SDL
+        turns the window and scummvm.ini's rotation_mode is 0 at every rotation, in both entries."""
+        entries = self.defs["scummvm"]["launch"]["linux"]
+        self.assertEqual(len(entries), 2)
+        for e in entries:
+            self.assertTrue(e["sdl"])
+            self.assertEqual(e["rotation"], {"mode": "sdl", "values": {
+                deg: {"scummvm": {"rotation_mode": "0"}} for deg in ("0", "90", "180", "270")}})
+
     def test_scummvm_lists_its_games_from_its_settings(self):
         s = self.defs["scummvm"]
         self.assertEqual(s["game_list"], "scummvm_ini")

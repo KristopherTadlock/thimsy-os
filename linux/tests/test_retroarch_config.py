@@ -63,6 +63,18 @@ class TestShippedFile(unittest.TestCase):
         # CU-AUTOSAVE-OFF-3: RetroArch's own default (true) asks for a second press of the quit hotkey.
         self.assertEqual(self.v["quit_press_twice"], "false")
 
+    def test_the_menu_opens_with_l1_r1_start_select(self) -> None:
+        # CU-ARCD-RA-MENU: RetroArch's combo 3; its own default is none (0).
+        self.assertEqual(self.v["input_menu_toggle_gamepad_combo"], "3")
+
+    def test_the_right_button_confirms_in_the_menu(self) -> None:
+        # CU-ARCD-RA-MENU: true, RetroArch's own default, confirms with RetroPad B (menu_driver.c
+        # menu_ok_btn), which padd's autoconfig puts on the bottom button; RetroPad A is the right one.
+        self.assertEqual(self.v["menu_swap_ok_cancel_buttons"], "false")
+        mappings = (REPO / "linux/src/thimsy-padd/src/core/Mappings.cpp").read_text(encoding="utf-8")
+        self.assertIn('btn("input_b_btn", BTN_SOUTH);', mappings)
+        self.assertIn('btn("input_a_btn", BTN_EAST);', mappings)
+
     def test_auto_save_and_auto_load_stay_retroarch_s_defaults(self) -> None:
         # CU-AUTOSAVE-OFF-1: both off, which is RetroArch's own default; the launch passes the user's own.
         self.assertNotIn("savestate_auto_save", self.v)

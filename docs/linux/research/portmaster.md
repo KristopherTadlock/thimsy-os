@@ -191,7 +191,7 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
 ### 3.4 Input through thimsy-padd
 
 - **The pad.** padd exposes one pad, `Thimsy Gamepad` (bus virtual, vendor 0x5448, product 0x0001), with the kernel's gamepad layout. Thimsy ships one `gamecontrollerdb` line for it (`IMPLEMENTATION.md` F.2). `get_controls` in Thimsy's `control.txt` writes that line, plus PortMaster's database for external pads, to `/tmp/gamecontrollerdb.txt` and exports `SDL_GAMECONTROLLERCONFIG_FILE` [S16]. Ports then see a known controller with no per-port work.
-- **`ANALOG_STICKS`** (2 on the ARC-D) picks each port's `.gptk.<n>` file [S8]. device_info finds it from input ABS capabilities [S4], which padd's pad reports.
+- **`ANALOG_STICKS`** (0 on the ARC-D, which device_info lists; for a handheld it does not list it says 2, so `mod_Thimsy.txt` sets it from `device.json`'s `pad.sticks`) picks each port's `.gptk.<n>` file [S8].
 - **`HOTKEY`.** gptokeyb's hotkey defaults to Back [S12]. Thimsy keeps that. The session's own quit hotkey is checked against it so that one press does not trigger both *(guess at the interaction; test)*.
 - **uinput (OA-45, decided).** gptokeyb needs `/dev/uinput`. A `uinput` group is used only for ports: Nano asks thimsy-session (root) to start a port as `nano` with the extra `uinput` group, through the same request path as OA-30's Wi-Fi and Bluetooth requests. Nano, emulators and other games never get `/dev/uinput`, and OA-27's group list (`video`, `render`, `input`, `audio`) is unchanged.
   - The node is `root:uinput`, mode 0660, set by the session's node policy *(proposal for the mode)*; padd, which runs as root, keeps its own access (`nonroot_nano_plan.md` 4.2).
@@ -303,7 +303,7 @@ OA-55 Q22 decides the rest, replacing OA-50: PortMaster is on the card with the 
    - `pm-esudo`, with host tests: `mount` and `umount` only for the allowed paths; `$ESUDO ./pugwash --debug`, run as `pm_launch.txt` runs it against a fake `pugwash` that prints its uid, working directory and environment, runs as `nano` with every variable kept; anything else runs unprivileged;
    - the `/etc/os-release` fields;
    - the gameinfo-to-gamelist merge, in Python, tested on the host with fixture ports;
-   - a test that runs `device_info.txt` against a fake root with Thimsy's `os-release` and the ARC-D's DRM and input files, and expects `CFW_NAME=Thimsy`, 480x640, two sticks and aarch64. It is read from a pinned PortMaster release and is not committed if its licence does not allow it (MIT, [S1]).
+   - a test that runs `device_info.txt` against a fake root with Thimsy's `os-release` and the ARC-D's DRM and input files, and expects `CFW_NAME=Thimsy`, 480x640, no sticks and aarch64. It is read from a pinned PortMaster release and is not committed if its licence does not allow it (MIT, [S1]).
 3. **Image.** Add bash, Python 3 (ctypes, ssl, zlib, lzma), SDL2_ttf, SDL2_image and SDL2_mixer. Add `SQUASHFS` with its compressors, `BLK_DEV_LOOP` and `INPUT_UINPUT` to `kernel-critical.conf`. Measure root size and boot time, which should not change.
 4. **Session (C++, deferred: nothing can be compiled now):**
    - `/storage/ports` allowed under `/storage` (G12), owned by `nano`; the `/roms/ports` link in the read-only root; making, checking, loop-mounting, growing and unmounting `Thimsy/PortMaster.img` on the emulator-files card, with the plain-folder fallback (section 5);

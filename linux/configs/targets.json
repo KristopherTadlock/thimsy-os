@@ -42,7 +42,7 @@
       "kind": "hw",
       "publish": false,
       "sdk_from": "thimsy_v8_0",
-      "fragments": ["common", "hw-common", "hw-rk3566", "generated/rk3566/defconfig.fragment"]
+      "fragments": ["common", "hw-common", "hw-rk3566", "generated/rk3566/defconfig.fragment", "hw-rk3566-dev"]
     },
     "thimsy_qemu_aarch64_hw": {
       "kind": "hw",

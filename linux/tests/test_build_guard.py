@@ -504,6 +504,19 @@ class BuildSh(unittest.TestCase):
             "THIMSY_COMMIT": "4bf96ed-dirty", "THIMSY_OS_VERSION": "0.1.0"})
         self.assertIn('shows "Thimsy 0.1.0" and "Commit 4bf96ed-dirty"', self.version_line(out))
 
+    def test_the_panel_console_switch_reaches_the_container(self):
+        # docker gets a fixed list of variables; 25-boot-img.sh runs inside it.
+        text = BUILD.read_text(encoding="utf-8")
+        docker = text[text.index("docker run --rm"):text.index('"$DOCKER_IMAGE" sh -euc')]
+        self.assertIn('-e THIMSY_PANEL_CONSOLE="${THIMSY_PANEL_CONSOLE:-0}"', docker)
+        for env, said in (({"THIMSY_PANEL_CONSOLE": "1"}, True), ({"THIMSY_PANEL_CONSOLE": "0"}, False),
+                          ({"THIMSY_PANEL_CONSOLE": ""}, False)):
+            with self.subTest(env=env):
+                code, out, err = self.build("--dry-run", "thimsy_rk3566_hw_dev", env=env)
+                self.assertEqual(code, 0, err)
+                self.assertIn("environment THIMSY_BUILD_TARGET=thimsy_rk3566_hw_dev" +
+                              (" THIMSY_PANEL_CONSOLE=1)" if said else ")"), out)
+
     def test_release_and_commit_are_checked(self):
         for env, text in (({"THIMSY_RELEASE": "test  48"}, "THIMSY_RELEASE must be"),
                           ({"THIMSY_RELEASE": "x" * 41}, "longer than 40"),

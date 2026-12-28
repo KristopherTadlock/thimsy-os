@@ -104,7 +104,9 @@ No firmware file is in this repository: the lists name linux-firmware files
 (proprietary; listed, not redistributed here).
 The U-Boot options in linux/board/rk3566/uboot/uboot.fragment follow FlipBase
 (https://github.com/apommel/FlipBase, MIT, Copyright (c) 2026 Aurélien
-Pommel).
+Pommel), and so do four U-Boot patches and two kernel patches copied from it
+(linux/gpl/board/rk3566/; each names its origin). Its licence is
+linux/LICENSE.FlipBase.
 
 GammaOS Nano, on the 1.4.4 base, ships:
   - the RetroArch "Monochrome" system icons from retroarch-assets

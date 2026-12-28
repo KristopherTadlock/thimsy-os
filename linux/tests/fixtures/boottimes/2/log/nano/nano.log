@@ -1,0 +1,8 @@
+3449 I ThimsyEmulators: emulator definitions: 17 loaded
+3457 I ThimsyNano: Thimsy Nano starting (Linux)
+3457 I GammaOSNano: GammaOS Nano starting... (earlyDrmFd=-1)
+3523 W GammaOSNano: NanoMenu DRM splash: crtc 54 (480x640) conn 59 fb 63 → OK at T+3523ms
+4551 D GammaOSNano: NanoMenu: entering main loop
+6124 W GammaOSNano: NanoMenu AHB flip #0 slot=0 sync=fence: wait=13080us lock=0us blit+flip=3149us unlock=0us total=16229us displays=1 primary=0 sec=0
+6127 W GammaOSNano: NanoMenu AHB flip #1 slot=1 sync=fence: wait=37us lock=0us blit+flip=99us unlock=1us total=137us displays=1 primary=0 sec=0
+6144 W GammaOSNano: NanoMenu AHB flip #2 slot=2 sync=fence: wait=34us lock=1us blit+flip=70us unlock=0us total=105us displays=1 primary=0 sec=0

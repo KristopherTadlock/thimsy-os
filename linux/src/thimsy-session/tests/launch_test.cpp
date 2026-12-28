@@ -37,6 +37,9 @@
 #include <utility>
 #include <vector>
 
+#include "NanoLaunchGuard.h"
+#include "core/LaunchAgain.h"
+#include "core/LaunchEnd.h"
 #include "core/Module.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -44,7 +47,6 @@
 #include "gtest/gtest.h"
 #include "io/Cgroup.h"
 #include "io/Sysfs.h"
-#include "modules/Battery.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
@@ -263,6 +265,10 @@ class FakeServices : public Services {
         return "";
     }
     void cancelLaunch() override { ++cancels; }
+    bool killNano() override {
+        ++kills;
+        return !nanoWritesCore;
+    }
     void launchEnded() override {
         ++ended;
         // What the home that starts next would read (parity-07: the prime is settled before).
@@ -332,7 +338,8 @@ class FakeServices : public Services {
     std::string holdRefusal;
     bool spawnFails = false;   // no memory for a fork
     bool watchFails = false;
-    int holds = 0, cancels = 0, ended = 0, jailCalls = 0;
+    int holds = 0, cancels = 0, ended = 0, jailCalls = 0, kills = 0;
+    bool nanoWritesCore = false;
     std::vector<std::string> jailMask{"/dev/mmcblk0", "/dev/mmcblk0p1"};
     std::vector<std::string> jailDirs{"/sys/class/typec"};
     std::vector<SpawnSpec> spawned;
@@ -853,6 +860,13 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_EQ(envValue(env, "ALSA_CARD"), "1");
     EXPECT_EQ(envValue(env, "X"), "1");
     EXPECT_EQ(envValue(env, "LD_PRELOAD"), "/usr/lib/thimsy/libthimsy-plane.so:/own.so");
+    // Never init's HOME=/, which is read-only: /storage unless the definition names its own. The
+    // caches stay the game's (~/.cache), not Nano's.
+    EXPECT_EQ(envValue(env, "HOME"), "/storage");
+    EXPECT_EQ(envValue(env, "XDG_CACHE_HOME"), "<unset>");
+    launch::Spec own = s;
+    own.env.emplace_back("HOME", "/storage/ports/x");
+    EXPECT_EQ(envValue(launch::mergeGameEnvironment(own, session), "HOME"), "/storage/ports/x");
 }
 
 TEST(LaunchSpec, TheStagesArgv) {
@@ -1037,6 +1051,109 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.ended, 2);
 }
 
+// A module that gets a launch's files ready first (the ports' image, modules/PortsImage.h).
+struct FilesModule : Module {
+    struct State {
+        Context* ctx = nullptr;
+        bool ready = false;
+        std::string asked;   // the definitions it prepared, each with a space
+        int ended = 0;
+    };
+    explicit FilesModule(State* s) : s_(s) {}
+    const char* name() const override { return "Files"; }
+    bool start(Context& ctx) override {
+        s_->ctx = &ctx;
+        return true;
+    }
+    bool launchFilesReady(Context&, const GameInfo& g) override { return s_->ready || g.definition != "ppsspp"; }
+    void prepareLaunchFiles(Context&, const GameInfo& g) override { s_->asked += g.definition + " "; }
+    void onLaunchEnded(Context&) override { ++s_->ended; }
+    State* s_;
+};
+const char kFilesGame[] = R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})";
+
+TEST_F(LaunchTest, ALaunchWaitsForItsFiles) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    EXPECT_EQ(files.asked, "");   // not while Nano still draws
+    host->launchReady();
+    EXPECT_EQ(files.asked, "ppsspp ");
+    EXPECT_TRUE(services.spawned.empty());
+    EXPECT_TRUE(services.answers.empty());
+    EXPECT_EQ(send("2:launch"), "error:a launch is already starting or running");
+    files.ctx->launchFilesDone("");
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(services.answers.back(), "1:ok");
+    files.ctx->launchFilesDone("late");   // nobody waits
+    EXPECT_EQ(services.ended, 0);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    // A launch that needs none starts as ever.
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    services.nanoUp = false;
+    EXPECT_EQ(send("3:launch"), "");
+    EXPECT_EQ(services.answers.back(), "3:ok");
+    EXPECT_EQ(files.asked, "ppsspp ");
+    services.endChild(services.spawnedPids.back(), SIGTERM);
+}
+
+TEST_F(LaunchTest, WithoutItsFilesTheHomeComesBack) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    files.ctx->launchFilesDone("no room");
+    EXPECT_TRUE(services.spawned.empty());
+    ASSERT_EQ(services.answers.size(), 1u);
+    EXPECT_NE(services.answers[0].find("1:error:no room"), std::string::npos) << services.answers[0];
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(send("2:launch"), "");   // and the next one is taken
+}
+
+TEST_F(LaunchTest, APowerOffDropsALaunchThatWaitsForItsFiles) {
+    FilesModule::State files;
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(host->closeGame(false), 0);
+    EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
+    files.ctx->launchFilesDone("");
+    EXPECT_TRUE(services.spawned.empty());
+}
+
+// The stage waits a short time for its next game; one whose files take long gets a launch of its own.
+TEST_F(LaunchTest, ANextGameThatNeedsItsFilesStartsInALaunchOfItsOwn) {
+    FilesModule::State files;
+    installStage();
+    startHost(std::unique_ptr<Module>(new FilesModule(&files)));
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const int chan = sessionEnd();
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    ASSERT_TRUE(stageSend("between"));
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    services.endChild(services.spawnedPids[0], SIGTERM);   // the stage
+    EXPECT_EQ(files.asked, "ppsspp ");
+    const size_t spawned = services.spawned.size();
+    files.ctx->launchFilesDone("");
+    EXPECT_EQ(services.spawned.size(), spawned + 1);
+    EXPECT_EQ(services.ended, 0);   // no home between the two
+    EXPECT_TRUE(isDir(cg("/launch-2")));
+}
+
 TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     installStage();
     startHost();
@@ -1055,6 +1172,8 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(hasEntry(st.env, "LIBGL_ALWAYS_SOFTWARE=1"));
     EXPECT_EQ(envValue(st.env, "LD_PRELOAD"), "<unset>");
     EXPECT_EQ(envValue(st.env, "SDL_VIDEODRIVER"), "<unset>");
+    EXPECT_TRUE(hasEntry(st.env, "HOME=" + services.root() + "/storage"));   // the overlay is Nano too
+    EXPECT_TRUE(hasEntry(st.env, "XDG_CACHE_HOME=" + services.root() + "/storage/.cache/thimsy"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_KIND=retroarch"));
     EXPECT_TRUE(hasEntry(st.env, "THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-1"));
     EXPECT_EQ(st.logFile, services.root() + "/run/thimsy/log/stage.log");
@@ -1427,29 +1546,86 @@ TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
     EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
-TEST_F(LaunchTest, NanoIsGivenTimeToEndASoftwareFrame) {
-    startHost();   // with the software driver's environment
-    EXPECT_EQ(send("1:launch"), "");
-    services.clock += launch::kNanoExitWaitSoftwareMs - 1;
-    host->tick();
-    EXPECT_EQ(services.cancels, 0);
-    services.clock += 1;
-    host->tick();
-    EXPECT_EQ(services.cancels, 1);
+// A Nano that crashed with a launch queued (core/LaunchAgain.h): which note the next Nano may act on.
+TEST(LaunchAgain, OnlyTheDeadNanosOwnNoteAndOnlyForAWhile) {
+    const std::string text = R"({"version": 1, "pid": 236, "queued_ms": 3918733, "rom": "/r/a.bin"})";
+    const PendingLaunch p = pendingLaunchOf(text, 236, false);
+    EXPECT_EQ(p.pid, 236);
+    EXPECT_EQ(p.queuedAt, 3918733);
+    EXPECT_TRUE(p.stands(3918733));
+    EXPECT_TRUE(p.stands(3918733 + kLaunchAgainMs));
+    EXPECT_FALSE(p.stands(3918733 + kLaunchAgainMs + 1));   // the back-off held the next Nano too long
+    EXPECT_FALSE(p.stands(3918732));                        // noted later than now: another boot's
+    EXPECT_EQ(pendingLaunchOf(text, 237, false).pid, 0);           // an earlier Nano's
+    EXPECT_EQ(pendingLaunchOf(text, 0, false).pid, 0);
+    for (const char* bad : {"", "{", "[]", R"({"version": 2, "pid": 236, "queued_ms": 1})", R"({"version": 1, "pid": 236})",
+                            R"({"version": 1, "pid": "236", "queued_ms": 1})",
+                            R"({"version": 1, "pid": 236, "queued_ms": -1})"}) {
+        EXPECT_EQ(pendingLaunchOf(bad, 236, false).pid, 0) << bad;
+        EXPECT_FALSE(pendingLaunchOf(bad, 236, false).stands(1)) << bad;
+    }
+    // A file name with bytes that are no UTF-8, as Nano writes it.
+    EXPECT_EQ(pendingLaunchOf("{\"version\": 1, \"pid\": 236, \"queued_ms\": 1, \"rom\": \"/r/Pok\xe9mon.gba\"}", 236, false).pid, 236);
 }
 
-TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
-    services.gpuEnv.clear();   // a hardware driver
+TEST(LaunchAgain, TheTimeTheCoreTookIsAllowedFor) {
+    const std::string text = R"({"version": 1, "pid": 236, "queued_ms": 1000})";
+    EXPECT_FALSE(pendingLaunchOf(text, 236, false).stands(1000 + kLaunchAgainMs + 1));
+    EXPECT_TRUE(pendingLaunchOf(text, 236, true).stands(1000 + kLaunchAgainCoreMs));
+    EXPECT_FALSE(pendingLaunchOf(text, 236, true).stands(1000 + kLaunchAgainCoreMs + 1));
+}
+
+TEST(LaunchAgain, ACoreBeingWrittenIsSeen) {
+    EXPECT_TRUE(writingCore("Name:\tthimsy-nano\nCoreDumping:\t1\nTHP_enabled:\t1\n"));
+    EXPECT_FALSE(writingCore("Name:\tthimsy-nano\nCoreDumping:\t0\nTHP_enabled:\t1\n"));
+    EXPECT_FALSE(writingCore(""));
+}
+
+TEST_F(LaunchTest, NanoThatDoesNotExitIsKilledAndTheLaunchStarts) {
     startHost();
     EXPECT_EQ(send("1:launch"), "");
-    services.clock += 4999;
+    services.clock += launch::kNanoExitWaitMs - 1;   // its menu goes after the request (CU-NANO-HEAP-2)
     host->tick();
-    EXPECT_EQ(services.cancels, 0);
+    EXPECT_EQ(services.kills, 0);
     services.clock += 1;
     host->tick();
+    EXPECT_EQ(services.kills, 1);
+    EXPECT_EQ(services.cancels, 0);
+    EXPECT_TRUE(services.spawned.empty());   // not before it has gone
+    services.clock += 60000;
+    host->tick();
+    EXPECT_EQ(services.kills, 1);
+    host->launchReady();
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(services.answers.back(), "1:ok");
+    EXPECT_EQ(toast(), "");
+}
+
+TEST_F(LaunchTest, ANanoWhoseCoreIsWrittenIsWaitedFor) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    services.nanoWritesCore = true;
+    services.clock += launch::kNanoExitWaitMs;
+    host->tick();
+    for (int i = 0; i < 80; ++i) {
+        services.clock += launch::kNanoCoreLookMs;
+        host->tick();
+    }
+    EXPECT_EQ(services.kills, 81);
+    EXPECT_FALSE(services.logged("it is killed"));
+    host->launchReady();   // written: it has gone
+    ASSERT_EQ(services.spawned.size(), 1u);
+    services.clock += launch::kNanoCoreLookMs;
+    host->tick();
+    EXPECT_EQ(services.kills, 81);
+}
+
+TEST_F(LaunchTest, APowerOffWhileNanoGoesDropsTheLaunch) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    host->closeGame(false);
     EXPECT_EQ(services.cancels, 1);
-    ASSERT_EQ(services.answers.size(), 1u);
-    EXPECT_EQ(services.answers[0], "1:error:Nano did not exit");
+    EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
     // A late BeginLaunch finds nothing to start and lets Nano go.
     host->launchReady();
     EXPECT_TRUE(services.spawned.empty());
@@ -1597,67 +1773,6 @@ TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
     EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
 }
 
-// Mouse Mode was on in the game before the switch: the home ends it as it shows the notice. "Mouse mode OFF"
-// waits for the notice's 4 s, and is not said over a game that starts meanwhile.
-TEST_F(LaunchTest, MouseModeOffWaitsForTheLaunchFailedNotice) {
-    const std::string said = "sys.thimsy.padd.mouse_mode";
-    const auto say = [&](const std::string& what) {
-        services.store().set(said, what);
-        host->keyChanged(said);
-    };
-    installStage();
-    startHost();
-    // A switch from a game with Mouse Mode on to one that never starts.
-    const auto failedSwitch = [&](const std::string& seq) {
-        const size_t at = services.spawnedPids.size();
-        EXPECT_EQ(send(seq + ":launch"), "");
-        host->launchReady();
-        const int chan = sessionEnd();
-        stageSend("spawn");
-        host->fdReady(chan);
-        ASSERT_EQ(services.spawnedPids.size(), at + 2);
-        stageRecv();
-        say("on");
-        EXPECT_NE(toast().find("Mouse mode ON"), std::string::npos) << toast();
-        services.endChild(services.spawnedPids[at + 1], SIGTERM);
-        stageRecv();
-        services.endChildCode(services.spawnedPids[at], 4);
-        ASSERT_NE(toast().find("launch_failed"), std::string::npos) << toast();
-    };
-
-    failedSwitch("1");
-    say("off");   // the home
-    services.clock += kNoticeMs - 1;
-    host->tick();
-    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
-    services.clock += 1;
-    host->tick();
-    EXPECT_NE(toast().find("Mouse mode OFF"), std::string::npos) << toast();
-
-    failedSwitch("2");
-    say("off");
-    EXPECT_EQ(send("3:launch"), "");
-    services.clock += kNoticeMs;
-    host->tick();
-    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
-}
-
-// Only the "off" right after the notice waits: once Mouse Mode has come on again, each change is said at once.
-TEST_F(LaunchTest, MouseModeIsSaidAtOnceAgainAfterAFailedLaunch) {
-    const std::string said = "sys.thimsy.padd.mouse_mode";
-    const auto say = [&](const std::string& what) {
-        services.store().set(said, what);
-        host->keyChanged(said);
-    };
-    startHost();
-    EXPECT_EQ(send("1:launch:failed"), "ok");   // from the home, where Mouse Mode is off
-    ASSERT_NE(toast().find("launch_failed"), std::string::npos) << toast();
-    say("on");
-    EXPECT_NE(toast().find("Mouse mode ON"), std::string::npos) << toast();
-    say("off");
-    EXPECT_NE(toast().find("Mouse mode OFF"), std::string::npos) << toast();
-}
-
 // The notice's argument is what Nano's switch said it was starting (sys.thimsy.launch.next_kind), and
 // the key does not outlive the launch: the next failure is not named after this one.
 TEST_F(LaunchTest, TheLaunchFailedNoticeNamesAnApp) {
@@ -1686,6 +1801,121 @@ TEST_F(LaunchTest, TheLaunchFailedNoticeNamesAnApp) {
     EXPECT_NE(failedSwitch("app").find("\"arg\":\"app\""), std::string::npos);
     EXPECT_NE(failedSwitch("game").find("\"arg\":\"\""), std::string::npos);
     EXPECT_NE(failedSwitch("").find("\"arg\":\"\""), std::string::npos);
+}
+
+// CU-ARCD-APPS-PM-2: PortMaster's browser ended two seconds after its start and only the menu came back.
+class EndTest : public LaunchTest {
+ protected:
+    struct Run {
+        pid_t stage = 0, game = 0;
+        int chan = -1;
+    };
+    void SetUp() override {
+        LaunchTest::SetUp();
+        writeAt(services.root() + "/usr/share/thimsy/emulators/portmaster-gui.json",
+                R"({"id": "portmaster-gui", "kind": "app"})");
+        writeAt(log(), "an earlier game's line\n");
+        installStage();
+        startHost();
+    }
+    std::string log() const { return services.root() + "/run/thimsy/log/nano/game.log"; }
+    std::string notice() const {
+        return readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
+    }
+    Run run(const char* definition) {
+        writeAt(services.root() + "/run/thimsy/launch.json",
+                std::string("{\"definition\": \"") + definition + "\", \"argv\": [\"/a\"]}");
+        Run r;
+        const size_t before = services.spawned.size();
+        EXPECT_EQ(send(std::to_string(++launches_) + ":launch"), "");
+        host->launchReady();
+        r.stage = services.spawnedPids[before];
+        r.chan = sessionEnd();
+        stageSend("spawn");
+        host->fdReady(r.chan);
+        r.game = services.spawnedPids[before + 1];
+        stageRecv();
+        return r;
+    }
+    void end(const Run& r, Ms ran, int code, int stageCode) {
+        services.clock += ran;
+        services.endChildCode(r.game, code);
+        stageRecv();
+        services.endChildCode(r.stage, stageCode);
+        EXPECT_EQ(services.ended, launches_);
+    }
+
+ private:
+    int launches_ = 0;
+};
+
+TEST_F(EndTest, AProgramThatNeverDrewIsNamedAndItsLastLinesAreLogged) {
+    const Run r = run("portmaster-gui");
+    std::string out = "an earlier game's line\nportmaster: copying\n\x1b[31mTraceback\x1b[0m\n\n";
+    out += "FileNotFoundError: [Errno 2] No such file or directory: 'pgrep'\n";
+    writeAt(log(), out);
+    end(r, 2000, 0, 5);   // exit code 0: it caught its own error
+    EXPECT_TRUE(services.logged("portmaster-gui ended by itself after 2000 ms (exit 0), without a frame"));
+    EXPECT_TRUE(services.logged("  | FileNotFoundError: [Errno 2] No such file or directory: 'pgrep'"));
+    EXPECT_TRUE(services.logged("  | portmaster: copying"));
+    EXPECT_FALSE(services.logged("an earlier game's line"));
+    EXPECT_NE(notice().find("\"key\":\"launch_failed\""), std::string::npos) << notice();
+    EXPECT_NE(notice().find("\"arg\":\"app\""), std::string::npos) << notice();
+}
+
+TEST_F(EndTest, AnErrorAtOnceIsAFailedStartEvenAfterAFrame) {
+    EXPECT_EQ(launch::kFailedStartMs, nanolaunchguard::kStartWatchMs);
+    end(run("ppsspp"), launch::kFailedStartMs - 1, 1, 0);
+    EXPECT_TRUE(services.logged("ppsspp ended by itself after 29999 ms (exit 1), its last lines:"));
+    EXPECT_NE(notice().find("\"arg\":\"\""), std::string::npos) << notice();   // a game
+}
+
+TEST_F(EndTest, AnErrorLaterIsOnlyLogged) {
+    end(run("ppsspp"), launch::kFailedStartMs, 1, 0);
+    EXPECT_TRUE(services.logged("ppsspp ended by itself after 30000 ms (exit 1)"));
+    EXPECT_EQ(notice(), "");
+}
+
+TEST_F(EndTest, AQuickQuitInTheProgramsOwnMenuIsOnlyLogged) {
+    end(run("ppsspp"), 5000, 0, 0);
+    EXPECT_TRUE(services.logged("ppsspp ended by itself after 5000 ms (exit 0)"));
+    EXPECT_EQ(notice(), "");
+}
+
+TEST_F(EndTest, AnOrdinaryEndSaysNothing) {
+    end(run("ppsspp"), 600000, 0, 0);
+    EXPECT_FALSE(services.logged("ended by itself"));
+    EXPECT_EQ(notice(), "");
+}
+
+TEST_F(EndTest, AProgramThatWasClosedDidNotFail) {
+    Run r = run("ppsspp");
+    stageSend("signal term");   // Close Game: the stage asks the session
+    host->fdReady(r.chan);
+    end(r, 1000, 1, 0);
+    // RetroArch is asked on its own socket.
+    r = run("retroarch");
+    services.store().set("sys.thimsy.game.closing", "1");
+    end(r, 1000, 1, 0);
+    EXPECT_EQ(services.store().get("sys.thimsy.game.closing"), "");   // also when its stage did not clear it
+    r = run("ppsspp");          // a power-off
+    host->closeGame(false);
+    end(r, 1000, 1, 0);
+    EXPECT_FALSE(services.logged("ended by itself"));
+    EXPECT_EQ(notice(), "");
+}
+
+TEST(LaunchEnd, LastLines) {
+    using launch::lastLines;
+    EXPECT_TRUE(lastLines("").empty());
+    EXPECT_TRUE(lastLines("\n \n\t\n").empty());
+    EXPECT_EQ(lastLines("one"), (std::vector<std::string>{"one"}));
+    EXPECT_EQ(lastLines("one\n\ntwo\r\nthree\n", 2), (std::vector<std::string>{"two", "three"}));
+    EXPECT_EQ(lastLines(std::string(500, 'x') + "\n")[0].size(), 300u);
+    std::string many;
+    for (int i = 0; i < 100; ++i) many += std::to_string(i) + "\n";
+    ASSERT_EQ(lastLines(many).size(), 20u);
+    EXPECT_EQ(lastLines(many)[0], "80");
 }
 
 TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
@@ -2455,6 +2685,84 @@ int diedOf(pid_t pid) {
 
 }  // namespace
 
+// CU-ARCD-JOEY64-3: Nano's "Starting..." stays on the screen while the program starts, which needs a file
+// of the card open from before Nano goes until the program has its own. The session's is never the master.
+TEST_F(KeepRunningTest, TheCardStaysOpenFromNanoToTheProgram) {
+    std::vector<int> opened;
+    LaunchIo io;
+    io.open = [&](const std::string&) {
+        opened.push_back(::open("/dev/null", O_RDWR | O_CLOEXEC));
+        kms.master = true;   // Nano had just gone: the kernel makes the first file there the master
+        return opened.back();
+    };
+    io.ioctl = kms.fn();
+    std::vector<std::unique_ptr<Module>> mods;
+    mods.push_back(makeLaunchModuleWith(io));
+    host.reset(new ModuleHost(std::move(mods)));
+    services.host = host.get();
+    services.store().set("persist.gammaos.nano.background_pkgs", "");   // no lease of its own
+    host->start(services);
+    EXPECT_TRUE(opened.empty());
+
+    const auto onCard = [&](const char* v) {
+        services.store().set("sys.gammaos.nano.drm_active", v);
+        host->keyChanged("sys.gammaos.nano.drm_active");
+    };
+    onCard("1");
+    ASSERT_EQ(opened.size(), 1u);
+    EXPECT_FALSE(kms.master);
+    onCard("0");   // drmStop: Nano has left its picture and let the card go
+    const auto isOpen = [&] { return fcntl(opened[0], F_GETFD) != -1; };
+    EXPECT_TRUE(isOpen());
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_TRUE(isOpen());
+    EXPECT_EQ(opened.size(), 1u);
+    EXPECT_FALSE(kms.master);
+    host->stop();
+    EXPECT_FALSE(isOpen());
+}
+
+TEST_F(KeepRunningTest, TheCardIsLetGoWhenTheLaunchIsOver) {
+    std::vector<int> opened;
+    LaunchIo io;
+    io.open = [&](const std::string&) {
+        opened.push_back(::open("/dev/null", O_RDWR | O_CLOEXEC));
+        return opened.back();
+    };
+    io.ioctl = kms.fn();
+    std::vector<std::unique_ptr<Module>> mods;
+    mods.push_back(makeLaunchModuleWith(io));
+    host.reset(new ModuleHost(std::move(mods)));
+    services.host = host.get();
+    services.store().set("sys.gammaos.nano.drm_active", "1");   // a Nano that was there before this session
+    host->start(services);
+    ASSERT_EQ(opened.size(), 1u);
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    parkIt(a);   // Nano comes back
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(fcntl(opened[0], F_GETFD), -1);
+
+    // That Nano ends without a launch and comes back: still one file, not one more each time.
+    const auto onCard = [&](const char* v) {
+        services.store().set("sys.gammaos.nano.drm_active", v);
+        host->keyChanged("sys.gammaos.nano.drm_active");
+    };
+    const size_t before = opened.size();   // the launch's own lease opened the card as well
+    for (const char* v : {"0", "1", "0", "1"}) onCard(v);
+    ASSERT_EQ(opened.size(), before + 1);
+    const int held = opened.back();
+    EXPECT_NE(fcntl(held, F_GETFD), -1);
+    // It went for a launch that cannot start: the card is let go here too.
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "retroarch", "argv": ["/a"]})");
+    EXPECT_EQ(send("2:launch"), "");
+    launch::setChannelPairForTest([](int*) { return false; });   // no stage
+    host->launchReady();
+    EXPECT_EQ(services.ended, 2);
+    EXPECT_EQ(fcntl(held, F_GETFD), -1);
+}
+
 // ROOT-ORDERS-1: the stage runs as nano and a game as another user, so it asks the session, which is
 // root, to signal the game it runs. The message names no process: only this launch's own is reached.
 TEST_F(KeepRunningTest, TheStageHasItsGameSignalled) {
@@ -2902,16 +3210,15 @@ TEST_F(KeepRunningTest, AResumeOfACopyThatHasWhollyGoneStartsTheAppAtOnce) {
     EXPECT_EQ(services.answers.back(), "2:ok");
 }
 
-// The same, and Nano never goes: the launch is dropped, and the dead copy is not listed as parked again.
-TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
+// The same, and the device goes off before Nano has gone: the dead copy is not listed as parked again.
+TEST_F(KeepRunningTest, ACopyThatDiesBeforeAPowerOffIsNotListedAgain) {
     startKeep();
     const Run a = run("1");
     parkIt(a);
     EXPECT_EQ(send("2:launch"), "");
     services.endChild(a.game, SIGKILL);
-    services.clock += launch::kNanoExitWaitSoftwareMs;
-    host->tick();
-    EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
+    host->closeGame(false);
+    EXPECT_EQ(services.answers.back(), "2:error:the session closes everything");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
     services.reportKilled(a.stage);
     EXPECT_EQ(parkedJson().size(), 0u);
@@ -3081,34 +3388,34 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
     services.endChild(a.stage, SIGTERM);
 }
 
-// padd's Mouse Mode turned on or off: gammapad's toast, as Nano's banner. Off comes with no game running too,
-// from the home.
-TEST_F(KeepRunningTest, MouseModeIsSaidInABanner) {
-    const std::string said = "sys.thimsy.padd.mouse_mode";
-    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
-    const auto say = [&](const std::string& what) {
-        services.store().set(said, what);
-        host->keyChanged(said);
-    };
-    services.store().set(said, "on");   // from before this session: no news
+// Mouse Mode turned on or off over any game or app: a notice, which Nano words in the user's language.
+TEST_F(KeepRunningTest, MouseModeIsSaidInANotice) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
     startKeep();
-    host->keyChanged(said);
-    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "");
-    say("");   // padd starts
-    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "");
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    const auto say = [&](const char* v) {
+        services.store().set("sys.thimsy.padd.mouse_mode", v);
+        host->keyChanged("sys.thimsy.padd.mouse_mode");
+    };
+    say("on");   // nothing runs
+    EXPECT_EQ(readAt(toast), "");
+    say("");
+    const Run a = run("1");
     say("on");
     json::Value v;
     ASSERT_TRUE(json::parse(readAt(toast), &v));
-    EXPECT_EQ(v["kind"].asString(), "toast");
-    EXPECT_EQ(v["text"].asString(), "Mouse mode ON");
-    EXPECT_EQ(v["duration_ms"].asInt(), 2000);
-    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
-    say("on");   // written again: the same news
-    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
+    EXPECT_EQ(v["kind"].asString(), "notice");
+    EXPECT_EQ(v["key"].asString(), "mouse_mode");
+    EXPECT_EQ(v["arg"].asString(), "on");
     say("off");
     ASSERT_TRUE(json::parse(readAt(toast), &v));
-    EXPECT_EQ(v["text"].asString(), "Mouse mode OFF");
-    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "2");
+    EXPECT_EQ(v["arg"].asString(), "off");
+    say("");   // a change without a word
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "off");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
 }
 
 // A page that follows a kept game (next:park), with the browser parked: the same rule.

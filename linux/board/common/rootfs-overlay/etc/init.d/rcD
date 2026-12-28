@@ -5,14 +5,42 @@
 # thimsy-session runs "rcD start" in the background once Nano has drawn its
 # first frame (sys.thimsy.nano.first_frame=1); rcK runs "rcD stop", which
 # stops them in reverse order. A failing script does not stop the others.
+#
+# S03modules loads the Wi-Fi and Bluetooth drivers in the background, so D30net
+# and what follows it wait here until that is done: D30net waits only 5 s
+# for a wlan interface, and D35bluetooth takes a kernel without Bluetooth for a
+# device without it. The scripts before D30net do not wait.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+# late_modules_wait: until S03modules' background modules are loaded, at most
+# THIMSY_MODULES_WAIT_S seconds (a driver that hangs must not hold the rest).
+late_modules_wait() {
+	[ -e "$R/run/thimsy/boot/late-modules" ] || return 0
+	i=0
+	while [ ! -e "$R/run/thimsy/boot/late-modules-done" ]; do
+		if [ "$i" -ge $((THIMSY_MODULES_WAIT_S * 10)) ]; then
+			thimsy_warn rcD "the radios' modules are still loading after $THIMSY_MODULES_WAIT_S s: going on"
+			return 0
+		fi
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+}
 
 action=${1:-start}
 case $action in
 start)
 	thimsy_mark deferred-start
+	waited=
 	for s in "$R"/etc/init.d/deferred/D[0-9][0-9]*; do
 		[ -x "$s" ] || continue
+		case ${s##*/} in
+		D[0-2]*) ;;
+		*)
+			[ -n "$waited" ] || late_modules_wait
+			waited=1
+			;;
+		esac
 		"$s" start || thimsy_warn rcD "${s##*/} start failed ($?)"
 	done
 	thimsy_mark deferred-done

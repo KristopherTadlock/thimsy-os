@@ -101,6 +101,15 @@ inline bool startNotice(const Banner& b) {
 inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
     return !overlay && startNotice(b) && std::to_string((long long)b.gen) != lastShown;
 }
+// What launch_failed says instead of "The game did not start" when it was PortMaster's image file on the games
+// card (Linux: thimsy-session's modules/PortsImage.h writes these args); nullptr for any other notice. In
+// ps3xmb/i18n as these literals.
+inline const char* portsFilesText(const Banner& b) {
+    if (b.key != kLaunchFailedKey) return nullptr;
+    if (b.arg == "ports_room") return "PortMaster needs at least 1 GB of free space on the card";
+    if (b.arg == "ports_damaged") return "PortMaster's files on the card could not be repaired";
+    return nullptr;
+}
 // sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 

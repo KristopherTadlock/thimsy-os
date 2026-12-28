@@ -55,6 +55,9 @@ struct ProvisionState {
     // start that run at once (writeSettingValue, PE-4); one flipped in LineageParts or TvSettings
     // is picked up at the next home start.
     bool controllerEnable = true;
+    // Nano has moved RetroArch's menu combo in a config file (hkcombo::kRaComboMovedProp): a "7" there may
+    // be Nano's own, which the rule that brings Thimsy's default replaces (nanoprovision::kRaMovedDefault).
+    bool raComboMoved = false;
     // The ownership sidecar (NanoOwnedFiles.h) where the binds a "stickClicks" rule made are recorded,
     // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
     // none taken off.
@@ -109,12 +112,12 @@ Host nanoHost();
 // Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
 // which may write its settings back when it exits). Edits files that already exist; a rule with a
 // "template" also makes its file when it is missing (and with "mkdir" the folders it needs inside
-// the app's own folder), as the app would write it. Runs raComboSync first, with Universal Hotkeys
-// on or off, D1's MAME profiles and the platform's core options (Host::coreOptions), while
-// RetroArch's settings folder is there, and the move of the emulators' L2/R2 key pins to the
-// trigger axes (NanoTriggerPins.h), also with them off. A profile whose app is being launched
-// (launchMarkCovers) is left to the launch. provision() is provisionWith the platform's Host
-// (NanoHotkeysRun.cpp).
+// the app's own folder), as the app would write it. Runs first, with Universal Hotkeys on or off, D1's
+// MAME profiles and the platform's core options (Host::coreOptions), while RetroArch's settings folder is
+// there, and the move of the emulators' L2/R2 key pins to the trigger axes (NanoTriggerPins.h); and after
+// the rules raComboSync, also with them off (after: they bring RetroArch's menu combo to Thimsy's
+// default). A profile whose app is being launched (launchMarkCovers) is left to the launch. provision()
+// is provisionWith the platform's Host (NanoHotkeysRun.cpp).
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);
 

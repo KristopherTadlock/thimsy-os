@@ -264,6 +264,7 @@ std::vector<std::string> fileNames(const std::vector<Game>& games,
 }
 
 bool iniComplete(const std::string& iniText) {
+    if (iniText.empty() || iniText.back() != '\n') return false;   // cut off inside a line
     size_t pos = iniText.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
     while (pos < iniText.size()) {
         size_t end = iniText.find('\n', pos);
@@ -316,15 +317,20 @@ bool syncDir(const std::string& dir, const std::vector<Game>& games, bool remove
     }
     const std::vector<std::string> names = fileNames(games, current);
     std::set<std::string> want;
+    bool written = true;
     for (size_t i = 0; i < games.size(); i++) {
         want.insert(names[i]);
         const std::string text = fileText(games[i]);
         std::string have;
         if (readSmall(dir + "/" + names[i], 4096, &have) && have == text) continue;
-        android::atomicfile::writeFile(dir + "/" + names[i], text, 0644, android::atomicfile::Sync::None);
+        if (android::atomicfile::writeFile(dir + "/" + names[i], text, 0644, android::atomicfile::Sync::None)) continue;
+        // No room, say: a renamed game keeps the file it has until the new one can be made.
+        written = false;
+        const auto had = current.find(games[i].target);
+        if (had != current.end()) want.insert(had->second);
     }
     DIR* d = opendir(dir.c_str());
-    if (!d) return true;
+    if (!d) return written;
     const time_t now = time(nullptr);
     while (struct dirent* e = readdir(d)) {
         const std::string name = e->d_name;
@@ -340,7 +346,7 @@ bool syncDir(const std::string& dir, const std::vector<Game>& games, bool remove
         }
     }
     closedir(d);
-    return true;
+    return written;
 }
 
 }  // namespace nanoscummvm

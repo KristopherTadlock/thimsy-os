@@ -348,10 +348,11 @@ case "$mode" in
     suite libthimsy-shade thimsy-padd -C linux/src/libthimsy-shade check O="$out/libthimsy-shade"
     suite libthimsy-plane thimsy-padd -C linux/src/libthimsy-plane check O="$out/libthimsy-plane"
     suite libthimsy-plane-shell thimsy-padd -C linux/src/libthimsy-plane check-shell O="$out/libthimsy-plane"
-    # overlay-z's and gpu-lock-test's core tests (no libdrm/GL/SDL); the guard above replaces their
-    # own memory floor.
+    # overlay-z's, gpu-lock-test's and boot-clock's core tests (no libdrm/GL/SDL); the guard above
+    # replaces their own memory floor.
     suite overlay-z thimsy-padd -C linux/tools/overlay-z check O="$out/overlay-z" MEM_FLOOR_KB=0
     suite gpu-lock-test thimsy-padd -C linux/tools/gpu-lock-test check O="$out/gpu-lock-test" MEM_FLOOR_KB=0
+    suite boot-clock thimsy-padd -C linux/tools/boot-clock check O="$out/boot-clock" MEM_FLOOR_KB=0
     # The programs themselves are only compiled and linked, where SDL 2's and the graphics libraries'
     # development files are (as on CI): they need a device's screen, and gpu-lock-test locks up the GPU.
     if ! in_part; then

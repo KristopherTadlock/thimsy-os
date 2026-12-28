@@ -58,6 +58,7 @@ TEST(PadShellPure, EndText) {
 
 TEST(PadShellPure, TheSpawnDropsToTheOrdinaryUser) {
     SpawnSpec s = padShellSpec("/usr/bin/thimsy-pad-shell", "uptime", "/run/thimsy/log/pad-shell.log", true);
+    EXPECT_EQ(s.env, std::vector<std::string>{"HOME=/storage"});   // "~" in the user's text
     ASSERT_EQ(s.argv.size(), 2u);
     EXPECT_EQ(s.argv[0], "/usr/bin/thimsy-pad-shell");
     EXPECT_EQ(s.argv[1], "uptime");   // one argument: the program hands it to the gate whole

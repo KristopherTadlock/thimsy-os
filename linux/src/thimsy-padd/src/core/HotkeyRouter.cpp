@@ -48,6 +48,7 @@ constexpr KeyName kKeyNames[] = {
     {"RIGHT_BRACKET", KEY_RIGHTBRACE}, {"BACKSLASH", KEY_BACKSLASH}, {"SEMICOLON", KEY_SEMICOLON},
     {"APOSTROPHE", KEY_APOSTROPHE}, {"GRAVE", KEY_GRAVE}, {"COMMA", KEY_COMMA}, {"PERIOD", KEY_DOT},
     {"SLASH", KEY_SLASH}, {"BREAK", KEY_PAUSE}, {"SYSRQ", KEY_SYSRQ}, {"SCROLL_LOCK", KEY_SCROLLLOCK},
+    {"BACK", KEY_BACK},  // Android's Back, which opens Joey64's pause menu
 };
 
 constexpr KeyName kModNames[] = {

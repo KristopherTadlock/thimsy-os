@@ -221,12 +221,13 @@ bool onlyKeys(const njson::Value& obj, const std::set<std::string>& keys, const 
     return true;
 }
 
-// A rotation's config part (W40-D2e): with mode config, the ini file (a path template, "{config}"
+// A rotation's settings (W40-D2e): with mode config, the ini file (a path template, "{config}"
 // when not given) and the settings for each of the four launch rotations, every one given:
 // {"0": {"<section>": {"<key>": "<value>"}}, "90": ..., "180": ..., "270": ...}. Sections and keys
 // are plain names, values strings with no control character; at most kMaxRotationSettings settings
 // a rotation. Only an image definition writes into a settings file (a user definition would steer
-// Nano's writes); any other mode takes neither key.
+// Nano's writes). Mode sdl may have them too (CU-APPS-TURN-5: a program with a turn of its own that
+// must stay off while Thimsy's SDL turns it); any other mode takes neither key.
 constexpr size_t kMaxRotationSettings = 16;
 
 bool iniName(const std::string& s) {
@@ -237,16 +238,16 @@ bool iniName(const std::string& s) {
 }
 
 bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, std::string* why) {
-    const bool config = out->mode == "config";
-    if (!config) {
-        if (r.find("file") || r.find("values")) {
-            *why = "rotation's file and values go with mode config only";
+    const bool named = r.find("file") || r.find("values");
+    if (out->mode != "config" && !(out->mode == "sdl" && named)) {
+        if (named) {
+            *why = "rotation's file and values go with mode config or sdl only";
             return false;
         }
         return true;
     }
     if (origin == Origin::User) {
-        *why = "rotation mode config is for the image's definitions only";
+        *why = "rotation settings are for the image's definitions only";
         return false;
     }
     if (!readString(r, "file", &out->file, why)) return false;
@@ -257,7 +258,7 @@ bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, st
     }
     const njson::Value* values = r.find("values");
     if (!values || !values->isObject()) {
-        *why = "rotation mode config needs its values";
+        *why = "rotation mode " + out->mode + " needs its values";
         return false;
     }
     for (const auto& rot : values->obj) {
@@ -288,7 +289,7 @@ bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, st
         }
     }
     if (out->values.size() != 4) {
-        *why = "rotation mode config needs the values for 0, 90, 180 and 270";
+        *why = "rotation needs the values for 0, 90, 180 and 270";
         return false;
     }
     return true;
@@ -553,6 +554,24 @@ bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* ou
     return true;
 }
 
+// The picture Applications shows (CU-APP-ICONS): a PNG in the image, or for a user's definition in its
+// own folder too. One that breaks the rule refuses a definition of the image's; a user's keeps working
+// without its picture.
+bool parseIcon(const njson::Value& v, Origin origin, const std::string& defId, const std::string& userDir,
+               Definition* out, std::string* why) {
+    const std::string own = origin == Origin::User && !userDir.empty() ? userDir + "/" + defId + "/" : std::string();
+    if (v.isString() && validPath(v.str, false) && endsWith(v.str, ".png") &&
+        (startsWith(v.str, "/usr/") || (!own.empty() && startsWith(v.str, own)))) {
+        out->icon = v.str;
+        return true;
+    }
+    *why = "icon is not the path of a .png file under /usr/" + (own.empty() ? std::string() : " or " + own);
+    if (origin == Origin::Image) return false;
+    out->notes.push_back(*why + ", left out");
+    why->clear();
+    return true;
+}
+
 }  // namespace
 
 bool knownPlaceholder(const std::string& name) {
@@ -577,8 +596,8 @@ namespace {
 // mistake its author gets told of.
 bool knownTopKey(const std::string& key) {
     static const std::set<std::string> kKeys = {
-        "schema", "id", "name", "kind", "browser", "packages", "systems", "extensions", "cores", "config", "game_list",
-        "bios", "devices", "launch", "defaults", "core_options", "notes",
+        "schema", "id", "name", "kind", "browser", "icon", "packages", "systems", "extensions", "cores", "config",
+        "game_list", "bios", "devices", "launch", "defaults", "core_options", "notes",
         // Other plans' (the schema's description), and one older images had.
         "files", "storage", "actions", "provision", "players", "folders"};
     return kKeys.count(key) > 0;
@@ -628,6 +647,8 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         out->browser = b->b;
         if (out->browser && out->kind != Kind::App) return fail("only a definition of kind app is a browser");
     }
+    if (const njson::Value* icon = root.find("icon"))
+        if (!parseIcon(*icon, origin, out->id, userDir, out, &why)) return fail(why);
 
     if (!readStrings(root, "packages", &out->packages, &why, 16)) return fail(why);
     for (const std::string& p : out->packages)

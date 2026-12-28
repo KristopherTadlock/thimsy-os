@@ -1,0 +1,38 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+Thimsy-Provenance: written for Thimsy (step CU-ARCD, 2026-12-26) against BlueZ 5.86
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] shared/shell: print when run with a command
+
+bt_shell_printf() returns when no input is attached. bt_shell_attach()
+attaches one only in interactive mode, so "bluetoothctl list", "show",
+"devices", "info" and "scan on" print nothing and still exit with 0.
+Nano's Bluetooth menu reads exactly those answers, and found no device
+(seen on the RG ARC-D, 2026-12-26). Look for an input only in
+interactive mode, whose readline state is what the check protects.
+
+---
+ src/shared/shell.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+--- a/src/shared/shell.c
++++ b/src/shared/shell.c
+@@ -711,9 +711,6 @@
+ 	char *saved_line;
+ 	int saved_point;
+ 
+-	if (queue_isempty(data.inputs))
+-		return;
+-
+ 	if (data.mode == MODE_NON_INTERACTIVE) {
+ 		va_start(args, fmt);
+ 		vprintf(fmt, args);
+@@ -721,6 +718,9 @@
+ 		return;
+ 	}
+ 
++	if (queue_isempty(data.inputs))
++		return;
++
+ 	save_input = !RL_ISSTATE(RL_STATE_DONE);
+ 
+ 	if (save_input) {

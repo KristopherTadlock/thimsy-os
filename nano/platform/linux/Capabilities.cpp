@@ -38,6 +38,8 @@
 #include <cutils/properties.h>
 #include <nanocompat/nanocompat.h>
 
+#include "thimsy/padd_protocol.h"
+
 namespace nanolinux {
 namespace caps {
 

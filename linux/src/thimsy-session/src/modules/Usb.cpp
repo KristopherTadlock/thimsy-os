@@ -349,7 +349,10 @@ void UsbModule::startResponder(Context& ctx) {
     info.version = ctx.store().get(kBuildVersionKey);
     Context* c = &ctx;
     pid_ = io_->startResponder(renderConf(info, filled, readOnly), [this, c](pid_t pid, int status) {
-        responderEnded(*c, pid, "exited " + std::to_string(exitCodeOf(status)));
+        const int code = exitCodeOf(status);
+        // What it failed on is only in its own log.
+        const std::string why = code > 0 ? io_->responderLastLine() : std::string();
+        responderEnded(*c, pid, "exited " + std::to_string(code) + (why.empty() ? "" : ": " + why));
     });
     if (pid_ > 0) ctx.log("umtprd " + std::to_string(pid_) + " started");
     conn_.started(pid_, ctx.now());

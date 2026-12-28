@@ -59,9 +59,10 @@ class PackageTest(unittest.TestCase):
         cfg = (LINUX / "package" / "thimsy-devtools" / "Config.in").read_text(encoding="utf-8")
         self.assertIn("config BR2_PACKAGE_THIMSY_DEVTOOLS", cfg)
         mk = (LINUX / "package" / "thimsy-devtools" / "thimsy-devtools.mk").read_text(encoding="utf-8")
-        self.assertIn("THIMSY_DEVTOOLS_DIRS = overlay-z gpu-lock-test", mk)
-        for d in ("overlay-z", "gpu-lock-test"):
+        self.assertIn("THIMSY_DEVTOOLS_DIRS = overlay-z gpu-lock-test boot-clock\n", mk)
+        for d in ("overlay-z", "gpu-lock-test", "boot-clock"):
             self.assertTrue((LINUX / "tools" / d / "LICENSE").is_file(), d)
+            self.assertIn(d + "/LICENSE", mk)
         top = (LINUX / "package" / "Config.in").read_text(encoding="utf-8")
         self.assertIn('package/thimsy-devtools/Config.in"', top)
 
@@ -297,6 +298,16 @@ class BuildFilesTest(unittest.TestCase):
                 self.assertIn(src.stem + ".o", mk, "%s builds %s" % (tool.name, src.name))
             self.assertIn("tests/core_test.c", mk)
             self.assertIn("check:", mk)
+
+    def test_boot_clock_is_what_s00devlog_runs(self):
+        tool = LINUX / "tools" / "boot-clock"
+        mk = (tool / "Makefile").read_text(encoding="utf-8")
+        for src in (tool / "src").glob("*.c"):
+            self.assertIn("$(SRC)/src/" + src.name, mk)
+        self.assertIn("$(SRC)/tests/core_test.c", mk)
+        self.assertIn("$(DESTDIR)$(PREFIX)/bin/boot-clock", mk)
+        devlog = (LINUX / "board/common/rootfs-overlay-dev/etc/init.d/S00devlog").read_text(encoding="utf-8")
+        self.assertIn("thimsy_tool BOOT_CLOCK boot-clock\n", devlog)
 
     def test_scripts_installed(self):
         mk = (OVZ / "Makefile").read_text(encoding="utf-8")

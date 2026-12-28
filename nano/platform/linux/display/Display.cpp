@@ -66,10 +66,6 @@ namespace display {
 
 namespace {
 
-const char kSfOrientationKey[] = "ro.surface_flinger.primary_display_orientation";
-const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
-const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
-
 std::string trimmed(const std::string& s) {
     size_t b = 0, e = s.size();
     while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\n' || s[b] == '\r')) b++;
@@ -230,6 +226,13 @@ class LinuxDisplay : public nanoplat::Display {
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
                 kickOverlay();  // the colour thread stops for the sleep and goes on after it
             }));
+        // Nano stops its display (drmStop, on the render thread) after a single frame: a Quick Resume
+        // whose game is ready draws one and goes. That frame was the menu's word for this boot, so the
+        // boot screen is over: else it would come back when the game ends, as a start that failed.
+        observers_.push_back(nanocompat::addPropertyObserver(
+            kDrmActiveKey, [this](std::string_view, std::string_view value) {
+                if (value == "0" && presents_ == 1) menuShown();
+            }));
     }
 
     ~LinuxDisplay() override {
@@ -260,6 +263,23 @@ class LinuxDisplay : public nanoplat::Display {
         if (d != nullptr) d->colourTick();
     }
 
+    // The frame hook until the menu is on the screen (kMenuShownKey): then frameHook, so the count
+    // costs nothing afterwards.
+    static void firstFramesHook() {
+        LinuxDisplay* d = sColourDisplay.load();
+        if (d == nullptr) return;
+        if (++d->presents_ == 2) {
+            d->menuShown();
+            d->kms_->setFrameHook(&LinuxDisplay::frameHook);
+        }
+        d->colourTick();
+    }
+
+    bool drawsBootScreen() override { return true; }
+    void bootStatus(const char* key) override {
+        if (!overlay_ && !released_ && kms_->active()) kms_->bootStatus(key);
+    }
+
     // drmStop's start (Kms::setStopHook).
     static void stopHook() {
         LinuxDisplay* d = sColourDisplay.load();
@@ -277,7 +297,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (overlayMode) {
             if (earlyDrmFd >= 0) ::close(earlyDrmFd);
             const std::string shown = trimmed(prop(kShownKey));
-            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
+            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput, atoi(prop(kRotationKey).c_str()));
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
             sProcessDisplay.store(this);  // homeScreen(): the second screen is drawn on the lease
@@ -335,6 +355,7 @@ class LinuxDisplay : public nanoplat::Display {
         kms_->finishGpu();  // before drmStop frees the ring the GPU may still be drawing into
         kms_->waitForFlips();
         kms_->rememberInstallMatrix();
+        kms_->bootPictureOver();  // its buffers go
         kms_->stop();
         released_ = true;
         ALOGI("released the panel for a child");
@@ -582,6 +603,8 @@ class LinuxDisplay : public nanoplat::Display {
         } else if (rotation_ >= 0) {
             kms_->setRotationDeg(rotation_);
         }
+        // The flips for that install: read again, since the splash has just read them without it.
+        kms_->readPanelFlips(!onOutput_, installDeg());
         // The Screen Orientation row's turn of the home (Display.h): the panel's only. Auto
         // takes the Accel module's turn (IIO-ACCEL); until it publishes one, Landscape.
         const std::string row = prop(kHomeOrientationKey);
@@ -600,14 +623,19 @@ class LinuxDisplay : public nanoplat::Display {
         }
     }
 
+    // The turn of what is lit: applyRotation's (or drmEarlySplash's own from the SurfaceFlinger
+    // property), and none on a monitor.
+    int installDeg() const {
+        if (onOutput_) return 0;
+        const int deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
+        return deg < 0 ? 0 : deg;
+    }
+
     // What Nano shows (Display.h): the session compares it with what it named; arranged is the key
     // dockArrangeWaiting reads (nanodisplay::arrangedAsAsked).
     void publish() {
         setProp(kShownKey, onOutput_ ? output_ : std::string(kPanelOutput));
-        // The turn applyRotation gave (drmEarlySplash's own from the SurfaceFlinger property).
-        int deg = 0;
-        if (!onOutput_) deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
-        setProp(kRotationKey, std::to_string(deg < 0 ? 0 : deg));
+        setProp(kRotationKey, std::to_string(installDeg()));
         setProp(kHomeTurnKey, std::to_string(homeTurn_));
         std::string arranged;
         if (onOutput_) {
@@ -638,10 +666,20 @@ class LinuxDisplay : public nanoplat::Display {
         publishColourCaps();
         LinuxDisplay* none = nullptr;
         if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
-            kms_->setFrameHook(&LinuxDisplay::frameHook);
+            // Not again after a game: the key stands for the whole boot.
+            kms_->setFrameHook(presents_ < 2 && prop(kMenuShownKey) != "1" ? &LinuxDisplay::firstFramesHook
+                                                                          : &LinuxDisplay::frameHook);
             kms_->setStopHook(&LinuxDisplay::stopHook);
         }
         colourPending_.store(true);
+    }
+
+    // The end of the boot screen (kMenuShownKey, Display.h), once.
+    void menuShown() {
+        presents_ = 2;
+        property_set(kMenuShownKey, "1");
+        kms_->bootPictureOver();
+        ALOGI("the menu's first frame is on the screen");
     }
 
     // How the gains (Night Light, the calibration, the DC dim) reach the screen Nano shows on.
@@ -1156,6 +1194,7 @@ class LinuxDisplay : public nanoplat::Display {
     std::condition_variable overlayCv_;
     bool overlayStop_ = false, overlayKick_ = false;
     bool released_ = false;
+    std::atomic<int> presents_{0};  // until the second one (firstFramesHook)
     bool overlay_ = false;     // startScanout ran in overlay mode: the game holds the card
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
@@ -1304,6 +1343,17 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn) {
     conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
     if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0) return "";
     return connectorName(conn.connector_type, conn.connector_type_id);
+}
+
+bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
+    if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return false;
+    struct drm_mode_crtc crtc;
+    memset(&crtc, 0, sizeof(crtc));
+    crtc.crtc_id = crtcId;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCRTC, &crtc) != 0 || crtc.fb_id == 0) return false;
+    // struct drm_mode_closefb and its ioctl, which libdrm has from 2.4.117.
+    struct { uint32_t fb_id, pad; } close = {crtc.fb_id, 0};
+    return ioctlFn(drmFd, DRM_IOWR(0xD0, close), &close) == 0;
 }
 
 std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,

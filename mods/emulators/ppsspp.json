@@ -3,6 +3,7 @@
   "id": "ppsspp",
   "name": "PPSSPP",
   "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/ppsspp.png",
   "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
   "systems": ["psp"],
   "defaults": [{"system": "psp"}],

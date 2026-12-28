@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -150,6 +151,34 @@ TEST(NanoCreds, AMissingGroupIsLeftOutAndNamed) {
     // Named twice, or naming its own group: listed once.
     c = nanoCreds(a, {"video", "video", "nano"}, UserLimits{}, nullptr);
     EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 1000}));
+}
+
+TEST(NanoCreds, ACrashIsKeptOnlyWhereTheImageHasAPlaceForIt) {
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core.%E\n"), kNanoCoreBytes);   // a development image's S00devlog
+    EXPECT_EQ(nanoCoreBytes("core\n"), -1);                                   // the kernel's own: a release image
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core\n"), -1);   // one name for all: a helper's would replace Nano's
+    EXPECT_EQ(nanoCoreBytes("|/sbin/usermode-helper"), -1);
+    EXPECT_EQ(nanoCoreBytes(""), -1);
+    EXPECT_EQ(kNanoLimits.coreBytes, -1);
+    EXPECT_EQ(launch::stageLimits().coreBytes, -1);   // never a launch's: a game's memory is the game's
+}
+
+namespace {
+
+int coreLimitIsApplied() {
+    UserLimits l;
+    l.coreBytes = 4096;
+    std::string err;
+    // Where core files are not allowed at all (a hard limit of 0) it is tried, and named.
+    if (!applyLimits(l, &err)) return err == std::string("RLIMIT_CORE: ") + strerror(EPERM) ? 0 : 1;
+    struct rlimit rl;
+    return getrlimit(RLIMIT_CORE, &rl) == 0 && rl.rlim_cur == 4096 ? 0 : 2;
+}
+
+}  // namespace
+
+TEST(Privileges, TheCoreLimitIsApplied) {
+    EXPECT_EQ(inChild(coreLimitIsApplied), 0);
 }
 
 namespace {

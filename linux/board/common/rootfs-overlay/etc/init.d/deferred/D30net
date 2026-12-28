@@ -43,11 +43,13 @@
 # interface, and the wpa_supplicant of the old one does nothing for it. start
 # changes nothing either while Wi-Fi runs on the right interface.
 #
-# One at a time: rcD's start at boot, the session's Radios jobs and a sleep's
-# stop can meet. Each holds /run/thimsy-net.lock (flock on fd 9, which the
+# One at a time: rcD's start at boot, the one Nano asks for meanwhile (the
+# setup's scan turns Wi-Fi on), the session's Radios jobs and a sleep's stop
+# can meet. Each holds /run/thimsy-wifi.lock (flock on fd 9, which the
 # daemons are started without), but not while start waits for an interface,
 # and start reads the switch again once it holds it. A second wpa_supplicant
-# would fail on the control socket and take the first one's pidfile with it.
+# would fail on the control socket and, as it ends, remove the first one's
+# pidfile, after which nothing could stop Wi-Fi.
 #
 # Stop waits for each program to end before its pidfile goes (CU-NET-WIFI-3):
 # all three remove their own pidfile as they exit, so an old one that outlived
@@ -78,7 +80,8 @@ thimsy_tool WPA_CLI wpa_cli
 TAG=D30net
 CONF_DIR=$THIMSY_CONFIG/wifi
 CONF=$CONF_DIR/wpa_supplicant.conf
-LOCK=$R/run/thimsy-net.lock
+# In /run, root's own, with the pidfiles (as D35bluetooth's).
+LOCK=$R/run/thimsy-wifi.lock
 WPA_PID=$R/run/wpa_supplicant.pid
 WPACLI_PID=$R/run/wpa_cli.pid
 DHCP_PID=$R/run/udhcpc.pid
@@ -141,6 +144,8 @@ airplane_at_boot() {
 	[ -e "$R/run/thimsy/boot/deferred-done" ] && return 1
 	thimsy_persist persist.thimsy.airplane 0
 	[ "$PERSIST_OUT" = 1 ] || return 1
+	# Two starts at once: the second would keep the switch the first turned off.
+	take_lock
 	thimsy_persist persist.thimsy.airplane.wifi ''
 	[ -z "$PERSIST_OUT" ] || return 1
 	wifi_was=0
@@ -168,7 +173,9 @@ airplane_at_boot() {
 	return 0
 }
 
-# take_lock: hold $LOCK (fd 9) until this script exits (see the header).
+# take_lock: hold $LOCK (fd 9) until this script exits (see the header). The
+# daemons are started without it (9>&-): one that kept it would hold it while
+# it runs.
 take_lock() {
 	mkdir -p "${LOCK%/*}"
 	exec 9>> "$LOCK"
@@ -271,15 +278,26 @@ save_default_mtu() {
 	printf '%s\n' "$m" > "$NET_RUN/mtu.$IFACE"
 }
 
+# log_wpa_errors: what a wpa_supplicant that failed said, its last lines. Each
+# is cut at the first quote: a bad line of the network list is quoted, and it
+# may hold a password.
+log_wpa_errors() {
+	tail -n 5 "$NET_RUN/wpa.out" 2>/dev/null | while IFS= read -r l; do
+		l=${l%%[\'\"]*}
+		[ -z "$l" ] || thimsy_log $TAG "wpa_supplicant: $l"
+	done
+}
+
 # wifi_up: Wi-Fi on pick_iface's interface, and on no other; stopped when
 # there is none. False when it could not be started.
 wifi_up() {
 	if ! pick_iface; then
 		wifi_down
-		thimsy_log $TAG "Wi-Fi is on but there is no wlan interface"
+		thimsy_warn $TAG "Wi-Fi is on but there is no wlan interface; started when one appears"
 		return 0
 	fi
 	if [ "$IFACE" = "$ON_IFACE" ] && [ "$INDEX" = "$ON_INDEX" ]; then
+		thimsy_log $TAG "Wi-Fi runs already"
 		return 0
 	fi
 	wifi_down
@@ -297,10 +315,13 @@ wifi_up() {
 		return 1
 	fi
 	save_default_mtu
-	"$WPA" -B -i "$IFACE" -c "$CONF" -P "$WPA_PID" > /dev/null 2>&1 9>&- || {
+	"$WPA" -B -i "$IFACE" -c "$CONF" -P "$WPA_PID" > "$NET_RUN/wpa.out" 2>&1 9>&- || {
 		thimsy_warn $TAG "wpa_supplicant failed on $IFACE"
+		log_wpa_errors
+		rm -f "$NET_RUN/wpa.out"
 		return 1
 	}
+	rm -f "$NET_RUN/wpa.out"
 	printf '%s %s\n' "$IFACE" "$INDEX" > "$ON"
 	if "$WPA_CLI" -B -i "$IFACE" -p "$R/run/wpa_supplicant" -a "$ACTION" \
 		-P "$WPACLI_PID" > /dev/null 2>&1 9>&-; then

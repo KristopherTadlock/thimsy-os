@@ -55,8 +55,9 @@ struct Game {
 // repeated section adds to the first.
 std::vector<Game> parseGames(const std::string& iniText);
 
-// Whether the text is a whole scummvm.ini: ScummVM always writes its [scummvm] section, so a file
-// without one is empty or caught while ScummVM rewrites it, and the list is left as it is.
+// Whether the text is a whole scummvm.ini: ScummVM always writes its [scummvm] section and ends every
+// line, so a file without one, or cut off inside a line (storage full, ScummVM stopped while it wrote),
+// is only part of the list, and no game is taken away for it.
 bool iniComplete(const std::string& iniText);
 
 // The file name of each game (parallel to games): its description without the trailing
@@ -76,7 +77,8 @@ std::string mirrorGameId(const std::string& path, const std::string& root = kMir
 
 // Make dir hold exactly the games' files: written when missing or different (so an unchanged game
 // keeps its file and its mtime), names kept as fileNames allows, other .scummvm files removed unless
-// removeStale is false (a list that may be only part of ScummVM's). False when dir cannot be made.
+// removeStale is false (a list that may be only part of ScummVM's). False when dir or a game's file
+// cannot be written: a game whose new file fails keeps the one it had.
 bool syncDir(const std::string& dir, const std::vector<Game>& games, bool removeStale = true);
 
 }  // namespace nanoscummvm

@@ -303,6 +303,7 @@ class SystemUsbIo : public UsbIo {
         if (!fake_ && mq_unlink(kQueueName) != 0 && errno != ENOENT) {
             ctx_.log("cannot remove the old queue: " + std::string(strerror(errno)));
         }
+        allowQueueLength();
         makeDirs(ctx_.path("/run/thimsy/log"));
         SpawnSpec s;
         s.argv = {ctx_.tool(kResponderPath), "-conf", confPath};
@@ -331,6 +332,8 @@ class SystemUsbIo : public UsbIo {
         if (!fake_) kill(-pid, SIGTERM);
         unlink(ctx_.path(kPidFile).c_str());
     }
+
+    std::string responderLastLine() override { return lastLogLine(ctx_.path(kLogFile)); }
 
     ReleaseResult releaseSlot(size_t slot) override {
         const std::string to = ctx_.path(slotPath(slot));
@@ -435,6 +438,20 @@ class SystemUsbIo : public UsbIo {
     }
 
  private:
+    // The sysctl holds for the whole image, and only umtprd uses a message queue on it.
+    void allowQueueLength() {
+        std::string text, err;
+        int64_t now = 0;
+        if (!ctx_.sysfs().readLine(kQueueMaxSysctl, &text) || !parseInt64(text, &now)) {
+            if (!fake_) ctx_.log(std::string("cannot read ") + kQueueMaxSysctl);
+            return;
+        }
+        if (now >= kQueueMessages) return;
+        if (!ctx_.sysfs().write(kQueueMaxSysctl, std::to_string(kQueueMessages), &err)) {
+            ctx_.log(std::string("cannot raise ") + kQueueMaxSysctl + ": " + err);
+        }
+    }
+
     // The run folder (the config umtprd reads, the pid file, FunctionFS's mount point) is in
     // /run/thimsy, where Nano's user can make a name: only a folder that is root's alone is used,
     // never one nano made first or a link (io/RunPaths.h). The fake hardware's root is the test's.

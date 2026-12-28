@@ -71,6 +71,11 @@ std::string chooseMemSleep(const std::string& offered, const std::string& prefer
     return "";
 }
 
+std::string preferredMemSleep(const std::string& device, const std::string& test, bool devImage) {
+    if (devImage && (test == "deep" || test == "s2idle" || test == "shallow" || test == kNoSuspend)) return test;
+    return device;
+}
+
 std::string chooseState(const std::string& offered) {
     if (offers(offered, "mem")) return "mem";
     if (offers(offered, "freeze")) return "freeze";
@@ -100,8 +105,8 @@ SleepPlan planSleep(const SleepContext& ctx) {
     if (!state.empty()) add(&sleep, kSuspend, Step(StepKind::Suspend, "/sys/power/state", state));
 
     std::vector<Ranked> wake;
-    if (ctx.hasFamilyHook) add(&wake, kWakeFamilyHook, Step(StepKind::Hook, "", "sleep-post"));
     if (ctx.hasBacklight) add(&wake, kWakeBacklight, Step(StepKind::BacklightRestore));
+    if (ctx.hasFamilyHook) add(&wake, kWakeFamilyHook, Step(StepKind::Hook, "", "sleep-post"));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;
@@ -139,8 +144,9 @@ DozePlan planDoze(const SleepContext& ctx) {
     return d;
 }
 
-SleepPlan planSleepAfterDoze(const SleepContext& ctx) {
-    SleepPlan p = planSleep(ctx);
+namespace {
+
+SleepPlan withoutTheDoze(SleepPlan p) {
     std::vector<Step> rest;
     for (const Step& s : p.sleep) {
         const bool done = (s.kind == StepKind::SetProp && s.target == "sys.thimsy.power.state") ||
@@ -151,6 +157,33 @@ SleepPlan planSleepAfterDoze(const SleepContext& ctx) {
     p.sleep = rest;
     return p;
 }
+
+}  // namespace
+
+SleepPlan planSleepAfterDoze(const SleepContext& ctx) { return withoutTheDoze(planSleep(ctx)); }
+
+bool sleepsWithoutSuspend(const SleepContext& ctx) { return ctx.preferredMemSleep == kNoSuspend; }
+
+SleepPlan planScreenOff(const SleepContext& ctx) {
+    SleepPlan p = planSleep(ctx);
+    std::vector<Step> held;
+    for (Step& s : p.sleep) {
+        if (s.kind == StepKind::Suspend || (s.kind == StepKind::WriteSysfs && s.target == "/sys/power/mem_sleep"))
+            continue;
+        if (s.kind == StepKind::Hook) {   // sleep-pre only readies the suspend
+            if (!ctx.hookSavesPower) continue;
+            s.value = "perf-powersave";
+        }
+        // Right after the power state. Before a suspend the screen waits for Wi-Fi to stop, about 2 s; a
+        // second, impatient tap in that time would wake a device that hears every tap.
+        const bool off = s.kind == StepKind::BacklightOff && !held.empty();
+        held.insert(off ? held.begin() + 1 : held.end(), std::move(s));
+    }
+    p.sleep = std::move(held);
+    return p;
+}
+
+SleepPlan planScreenOffAfterDoze(const SleepContext& ctx) { return withoutTheDoze(planScreenOff(ctx)); }
 
 std::string describe(const Step& s) {
     switch (s.kind) {

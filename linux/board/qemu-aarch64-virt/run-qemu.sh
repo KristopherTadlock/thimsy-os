@@ -108,7 +108,7 @@ if [ "$dry" = 0 ]; then
 fi
 
 # gpt: as the FIT's bootargs (tools/fit.py), the backup GPT when the primary is torn.
-cmdline="root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0${append:+ $append}"
+cmdline="root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0 vt.global_cursor_default=0${append:+ $append}"
 
 accel="-accel tcg -cpu max"
 if [ "$(uname -m)" = aarch64 ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then

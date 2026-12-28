@@ -82,6 +82,7 @@ struct RuleState {
     // Controller Enable (persist.gammaos.gamepad.enable): off, the player-binding rules (playerRule)
     // write and record nothing (nanohotkeys::ProvisionState has the reason).
     bool controllerEnable = true;
+    bool raComboMoved = false;    // hkcombo::kRaComboMovedProp: a RetroArch config may hold Nano's own "7"
     std::string sidecar;          // where "stickClicks" binds and "once" settings are recorded (NanoOwnedFiles.h)
     std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
 };
@@ -107,7 +108,14 @@ struct RuleState {
 // A default of kPadIdsDefault stands for every "vid:pid name" (RetroArch's reserved devices as Thimsy's own
 // Linux launcher wrote them at each start before the players had devices of their own): a value that names
 // one physical pad, which no game sees any more. A name alone is the user's and stays.
+// "onlyDefaults": true (ini): only a value that is still a listed default is written. A missing section or
+// key is left to the emulator and an empty value is the user's: PPSSPP reads a [ControlMapping] that lacks
+// a button as that button unbound.
 constexpr const char* kPadIdsDefault = "<vid:pid name>";
+// A default of kRaMovedDefault stands for RetroArch's menu combo as Nano itself moved it off the hotkey
+// combo's buttons (hkcombo::kRaComboMoved, while RuleState::raComboMoved): Nano's value, not the user's.
+// The same value without the marker is the user's and stays.
+constexpr const char* kRaMovedDefault = "<7 moved by Nano>";
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 
 // Whether every ${...} of a rule's path is one Nano knows (${sdcard}, ${azahar}, ${flycast},
@@ -117,7 +125,8 @@ bool knownPathVars(const std::string& path);
 // any other before a folder, file or record is made). Not asked for a rule built in code (iniSetRule),
 // which names no "file".
 bool validRule(const njson::Value& rule);
-// A rule that binds an emulator's players to the Thimsy Player devices.
+// A rule that binds an emulator's players to the Thimsy Player devices. RetroArch's menu combo is written
+// once the same way ("onceIfDefault") and is none: it needs no slot device.
 bool playerRule(const njson::Value& rule);
 // Whether a settings file's text names a Thimsy Player device, by name or by Android's descriptor.
 bool namesSlot(const std::string& text);

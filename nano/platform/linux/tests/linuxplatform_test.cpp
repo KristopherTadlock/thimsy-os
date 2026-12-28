@@ -42,7 +42,7 @@ class NoKms : public nanolinux::display::Kms {
     bool active() const override { return false; }
     void setRotationDeg(int) override {}
     void setHomeTurnDeg(int) override {}
-    void readPanelFlips(bool) override {}
+    void readPanelFlips(bool, int) override {}
     std::string panelOrientation() override { return ""; }
     void waitForFlips() override {}
     void rememberInstallMatrix() override {}

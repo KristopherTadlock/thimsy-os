@@ -84,6 +84,7 @@ fi
 # python either; only the stage's SIGKILL (the ladder's last step, or
 # close now, where this merge never starts) can stop it; the next start's
 # merge before the GUI covers that.
+rm -f log.txt
 /bin/bash ./PortMaster.sh &
 gui=$!
 # A close noted between the check above and the fork never reached the
@@ -101,4 +102,13 @@ while :; do
 done
 gui=
 merge_gamelist after
+# PortMaster.sh ends with 0 whatever its program did, and that one catches its
+# own errors: the traceback in PortMaster.sh's log.txt is the only sign. Said
+# here, so the session tells a start that failed from one that did not. After
+# the merge: PortMaster.sh writes log.txt through a tee it does not wait for.
+if [ "$rc" -eq 0 ] && [ -z "$pending_close" ] &&
+	grep -q "^Traceback (most recent call last):" log.txt 2>/dev/null; then
+	echo "start: PortMaster ended with an error (PortMaster/log.txt)" >&2
+	rc=1
+fi
 exit $rc

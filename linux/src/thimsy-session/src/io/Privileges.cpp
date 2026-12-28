@@ -41,6 +41,7 @@ bool applyLimits(const UserLimits& limits, std::string* err) {
     set(RLIMIT_RTPRIO, limits.rtprio, "RLIMIT_RTPRIO");
     set(RLIMIT_NICE, limits.nice, "RLIMIT_NICE");
     set(RLIMIT_MEMLOCK, limits.memlockBytes, "RLIMIT_MEMLOCK");
+    set(RLIMIT_CORE, limits.coreBytes, "RLIMIT_CORE");
     if (failed.empty()) return true;
     if (err) *err = failed;
     return false;

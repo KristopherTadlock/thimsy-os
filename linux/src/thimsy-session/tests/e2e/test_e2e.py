@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import struct
@@ -133,6 +134,7 @@ LONG_RUNNING = TOOL + "exec sleep 1000\n"
 NANO = TOOL + 'echo "nano-env GALLIUM_DRIVER=${GALLIUM_DRIVER-unset} LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-unset} ALSA_CARD=${ALSA_CARD-unset}" ' + \
     '>> "$THIMSY_ROOT/commands.log"\n' + \
     'echo "nano-route THIMSY_AUDIO_ROUTE=${THIMSY_AUDIO_ROUTE-unset}" >> "$THIMSY_ROOT/commands.log"\n' + \
+    'echo "nano-home $HOME $XDG_CACHE_HOME" >> "$THIMSY_ROOT/commands.log"\n' + \
     "exec sleep 1000\n"
 
 # As thimsy-gpu-pack writes it for the swrast pack.
@@ -334,6 +336,7 @@ def build_root(base: str) -> Root:
            '&& [ $i -lt 600 ]; do i=$((i + 1)); sleep 0.05; done\n' +
            'echo "scrape-svc $(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" '
            '>> "$THIMSY_ROOT/commands.log"\n'
+           'echo "scrape-home $HOME $XDG_CACHE_HOME" >> "$THIMSY_ROOT/commands.log"\n'
            'echo "scrape-proxy $http_proxy $https_proxy $no_proxy" >> "$THIMSY_ROOT/commands.log"\n')
     return r
 
@@ -607,6 +610,12 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertEqual(self.ran("nano-env"), ["nano-env GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1 ALSA_CARD=1"])
         self.assertIn("GPU environment for Nano: GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1", self.log())
 
+    def test_01ba_nanos_home_is_storage(self):
+        # Init's HOME is "/", read-only: Mesa kept no shader cache and "~" was "//".
+        wait_for(lambda: self.ran("nano-home"), what="Nano's home")
+        self.assertEqual(self.ran("nano-home")[0],
+                         "nano-home %s %s" % (self.r.p("/storage"), self.r.p("/storage/.cache/thimsy")))
+
     def test_01c_dev_nano_links_the_heartbeat_folder(self):
         # overlay.md 8.1 (D13c): the overlay's heartbeat keeps Android's /dev/nano path.
         self.assertEqual(os.readlink(self.r.p("/dev/nano")), "/run/thimsy/nano")
@@ -765,6 +774,8 @@ class BootDrivesKeysAndRequests(SessionCase):
         wait_for(lambda: self.ran("scrape-proxy"), what="the scraper's proxy")
         self.assertEqual(self.ran("scrape-proxy"),
                          ["scrape-proxy http://proxy.lan:3128 http://proxy.lan:3128 localhost,127.0.0.1,::1"])
+        self.assertEqual(self.ran("scrape-home"),
+                         ["scrape-home %s %s" % (self.r.p("/storage"), self.r.p("/storage/.cache/thimsy"))])
         wait_for(lambda: self.prop("init.svc.gammaos-nano-scrape") == "stopped", what="scraper stopped")
 
     def test_09b_a_number_seen_again_after_an_unnumbered_request_is_a_new_request(self):
@@ -1631,6 +1642,178 @@ class TwoBacklights(SessionCase):
         self.assertIn("brightness 50% (128, 50)", self.log())
 
 
+class S2idleOnATestCard(SessionCase):
+    """device.json's s2idle against a family hook that asks for deep, and the lines a development
+    image keeps on the card about each sleep (io/SleepLog.h)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["power"]["mem_sleep"] = "s2idle"
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                '[ "$1" = sleep-pre ] && echo deep > "$THIMSY_ROOT/sys/power/mem_sleep"\n:\n', 0o755)
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.type", "dev")
+        r.write("/storage/.bootlog/last", "1\n")
+        r.write("/sys/power/pm_wakeup_irq", "35\n")
+        r.write("/sys/kernel/irq/35/actions", "rk817\n")
+
+    def sleep_once(self) -> None:
+        before = self.log().count("wake: set sys.thimsy.power.state=awake")
+        self.r.write("/sys/power/mem_sleep", "[deep] s2idle\n")
+        self.set_prop("sys.thimsy.session.request", "%d:sleep" % (90 + before))
+        wait_for(lambda: self.log().count("wake: set sys.thimsy.power.state=awake") > before, what="the wake")
+        self.sync()
+
+    def marks(self):
+        return [l.split(" ", 1)[1] for l in self.r.read("/storage/.bootlog/sleep.txt").splitlines()]
+
+    def test_01_the_sessions_mode_wins_and_the_sleep_is_on_the_card(self):
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+        m = self.marks()
+        self.assertEqual(len(m), 3, m)
+        self.assertEqual(m[0], "suspend: mem, mem_sleep s2idle")
+        self.assertRegex(m[1], r"^resumed after [0-9.]+ s: woken by irq 35 \(rk817\)$")
+        self.assertEqual(m[2], "screen: backlight at 100")
+        self.assertIn("woken by irq 35 (rk817)", self.log())
+        log = self.log()
+        self.assertLess(log.index("wake: backlight restore"), log.index("wake: hook sleep-post"))
+
+    def test_02_the_test_key_chooses_deep_without_a_new_image(self):
+        self.r.persist_edit({"persist.thimsy.power.mem_sleep": "deep"})
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+        self.r.persist_edit({"persist.thimsy.power.mem_sleep": ""})
+
+    def test_03_a_hook_that_hangs_keeps_neither_the_screen_nor_the_wake(self):
+        self.r.write("/usr/share/thimsy/family/rk3566/hook",
+                     '[ "$1" = sleep-post ] || exit 0\n'
+                     'cat "$THIMSY_ROOT/sys/class/backlight/backlight/brightness" > "$THIMSY_ROOT/light-at-hook"\n'
+                     'exec sleep 1000\n', 0o755)
+        level = self.r.read("/sys/class/backlight/backlight/brightness").strip()
+        self.assertNotEqual(level, "0")
+        self.sleep_once()   # ends: the hook is killed after its 5 s
+        self.assertEqual(self.r.read("/light-at-hook").strip(), level)
+        self.assertIn("hook sleep-post: timed out", self.log())
+        self.assertEqual(self.marks()[-1], "screen: backlight at " + level)
+
+
+class SessionBackWithTheScreenOff(SessionCase):
+    """The session was started again while the device slept without a suspend: the levels to give back
+    went with the old one, and the panel would stay dark."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/sys.thimsy.power.state", "sleeping")
+        r.write("/run/thimsy/props/sys.thimsy.power.held", "1")
+        r.write("/sys/class/backlight/backlight/brightness", "0\n")
+        r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.nano.brightness=128\n", 0o600)
+
+    def test_it_lights_the_screen(self):
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "128")
+
+
+class SleepWithoutASuspend(SessionCase):
+    """device.json's power.mem_sleep "none" (the ARCs, CU-ARCD-SLEEP-1): everything off, the kernel
+    never asked to suspend, and Power wakes it from the session's own loop."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["power"]["mem_sleep"] = "none"
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                TOOL.replace("$(basename \"$0\")", "hook").replace(
+                    "\n", "\n# thimsy-hook-actions: boot sleep-pre sleep-post perf-stock perf-powersave\n", 1), 0o755)
+
+    woke = 0.0
+
+    def light(self) -> str:
+        return self.r.read("/sys/class/backlight/backlight/brightness").strip()
+
+    def tap(self) -> None:
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+
+    def fall_asleep(self) -> None:
+        sleep_until(type(self).woke + 1.2)   # past the wake's 1 s in which a tap is no sleep
+        n = self.log().count("the screen is off and the kernel stays up")
+        self.tap()
+        wait_for(lambda: self.log().count("the screen is off and the kernel stays up") > n, what="the sleep")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "1")   # Nano stops taking input
+        self.assertEqual(self.light(), "0")
+
+    def awake(self) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        type(self).woke = time.monotonic()
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        self.assertEqual(self.light(), "100")
+
+    def test_01_everything_off_and_a_tap_wakes_it(self):
+        self.r.write("/run/wpa_supplicant.pid", "999999\n")
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.fall_asleep()
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertEqual(f.read().split(") ")[1][0], "T")
+            self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")          # as made
+            self.assertEqual(self.r.read("/sys/power/mem_sleep"), "[s2idle] deep\n")   # as made
+            self.assertIn("hook perf-powersave", self.commands())
+            self.assertNotIn("hook sleep-pre", self.commands())
+            self.assertIn("D30net stop", self.commands())
+            self.assertEqual(self.prop("sys.thimsy.game.woken"), "0")
+            self.tap()   # at once: no wait for the press that began it
+            self.awake()
+            self.assertIn("hook sleep-post", self.commands())
+            self.assertIn("D30net follow", self.commands())
+
+            def last(line: str) -> int:
+                return self.r.read("/commands.log").rfind(line)
+            wait_for(lambda: last("hook perf-stock") > last("hook perf-powersave"), what="the user's clocks again")
+            self.assertEqual(self.prop("sys.thimsy.game.woken"), "1")
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertNotEqual(f.read().split(") ")[1][0], "T")
+            self.set_prop("sys.thimsy.game.pid", "")
+        finally:
+            game.kill()
+            game.wait()
+            os.unlink(self.r.p("/run/wpa_supplicant.pid"))
+
+    def test_02_nanos_request_on_the_press_and_a_late_release(self):
+        # Nano's home asks for the sleep on Power's press; the release must not wake it.
+        sleep_until(type(self).woke + 1.2)
+        self.keys("event0", "KEY_POWER 1\n")
+        self.sync()
+        self.set_prop("sys.thimsy.session.request", "95:sleep")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "sleeping", what="the sleep")
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.tap()
+        self.awake()
+
+    def test_03_a_long_press_wakes_it_and_the_volume_keys_do_not(self):
+        self.fall_asleep()
+        volume = self.prop("sys.thimsy.hud.volume")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.hud.volume"), volume)
+        self.assertEqual(self.light(), "0")
+        presses = self.prop("sys.thimsy.key.power_long")
+        self.keys("event0", "KEY_POWER 1\n")
+        self.awake()   # while the key is still down
+        self.keys("event0", "KEY_POWER 0\n")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.prop("sys.thimsy.key.power_long"), presses)   # no menu asked for
+
+
 class Leds(SessionCase):
     """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
@@ -1712,6 +1895,7 @@ class UsbTransfer(SessionCase):
         r.write("/sys/class/extcon/extcon0/state", "USB=0\nUSB-HOST=0\nSDP=0\nCDP=0\nDCP=0\n")
         r.write("/run/thimsy/unit-serial", "c3d9b8674f4b94f6\n")
         r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/proc/sys/fs/mqueue/msg_max", "10\n")
         r.tool("umtprd", LONG_RUNNING)
 
     def cable(self, state: str) -> None:
@@ -1751,6 +1935,8 @@ class UsbTransfer(SessionCase):
         self.cable("USB=1\nSDP=1\n")
         wait_for(lambda: self.ran("umtprd"), what="umtprd started")
         self.assertEqual(self.ran("umtprd")[0], "umtprd -conf " + self.r.p("/run/thimsy/usb/umtprd.conf"))
+        # umtprd's queue is of 20 messages and it is not root: the kernel's 10 refuses it (EINVAL).
+        self.assertEqual(self.r.read("/proc/sys/fs/mqueue/msg_max").strip(), "20")
         conf = self.r.read("/run/thimsy/usb/umtprd.conf")
         self.assertIn("loop_on_disconnect 0\n", conf)
         self.assertIn('manufacturer "Thimsy"\n', conf)
@@ -2112,7 +2298,7 @@ class SystemModules(PersistKeys, SessionCase):
 
     def test_01_performance_mode_and_battery_saver(self):
         wait_for(lambda: "Perf: started" in self.log(), what="the Perf module")
-        self.assertEqual(self.ran("hook perf-"), [])   # the boot keeps its clocks until D05family
+        self.assertEqual(self.ran("hook perf-"), [])   # the boot keeps its clocks until the menu shows
         self.assertEqual(self.ask(1, "perf:max"), "ok")
         wait_for(lambda: self.ran("hook perf-max"), what="the hook's perf-max")
         self.assertEqual(self.prop("sys.thimsy.perf.action"), "perf-max")
@@ -2596,6 +2782,57 @@ class JackSense(SessionCase):
         self.headphones_become("0", "headphones out by the poll")
         wait_for(lambda: "Jack: headphones out, after the poll" in self.log(), what="the poll's log line")
         self.assertIsNone(self.proc.poll())
+
+
+class InputDevicesTold(SessionCase):
+    """CU-ARCD-PAD-MENUS-4: a mouse that joins or leaves is told to the running programs (the udev
+    group; on fake hardware a file), once its node may be opened, with what it can do."""
+
+    CAPS = "PRODUCT=3/46d/c077/111\nNAME=\"A Mouse\"\nPROP=0\nEV=17\nKEY=70000 0 0 0 0\nREL=903\n"
+
+    def input_uevent(self, action: str, devpath: str) -> None:
+        node = devpath.rsplit("/", 1)[1]
+        msg = "%s@%s\nACTION=%s\nDEVPATH=%s\nSUBSYSTEM=input\nDEVNAME=input/%s\nSEQNUM=9\n\n" % (
+            action, devpath, action, devpath, node)
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def plug(self, devpath: str, caps: str) -> None:
+        node = devpath.rsplit("/", 1)[1]
+        self.r.write("/sys" + devpath.rsplit("/", 1)[0] + "/uevent", caps)
+        self.r.write("/sys" + devpath + "/dev", "13:71\n")
+        os.makedirs(self.r.p("/sys/class/input"), exist_ok=True)
+        os.symlink(self.r.p("/sys" + devpath), self.r.p("/sys/class/input/" + node))
+        self.input_uevent("add", devpath)
+
+    def told(self):
+        text = self.r.read("/run/fake-hw/udev") or ""
+        return [dict(l.split("=", 1) for l in rec.splitlines()[1:]) for rec in text.split("\n\n") if rec]
+
+    def test_a_mouse_joins_and_leaves(self):
+        usb = "/devices/platform/usb/input/input12/event12"
+        self.plug(usb, self.CAPS)
+        wait_for(lambda: len(self.told()) == 1, what="the mouse to be told")
+        ev = self.told()[0]
+        self.assertEqual((ev["ACTION"], ev["DEVNAME"], ev["SEQNUM"]), ("add", "input/event12", "9"))
+        self.assertEqual((ev["KEY"], ev["REL"]), ("70000 0 0 0 0", "903"))
+        # A controller is not told: padd hides its node.
+        self.plug("/devices/platform/usb/input/input13/event13",
+                  "EV=20000b\nKEY=7fff000000000000 0 0 0 0\nABS=3003f\n")
+        # One made by a program waits until the session knows whose it is.
+        self.plug("/devices/virtual/input/input14/event14", self.CAPS)
+        self.uevent_barrier()
+        self.assertEqual(len(self.told()), 1)
+        wait_for(lambda: len(self.told()) == 2, what="the made mouse to be told")
+        self.assertEqual(self.told()[1]["DEVNAME"], "input/event14")
+        # Gone from sysfs before the removal is read, as with a real one.
+        os.unlink(self.r.p("/sys/class/input/event12"))
+        shutil.rmtree(self.r.p("/sys/devices/platform/usb/input/input12"))
+        self.input_uevent("remove", usb)
+        wait_for(lambda: len(self.told()) == 3, what="the removal to be told")
+        ev = self.told()[2]
+        self.assertEqual((ev["ACTION"], ev["DEVNAME"], ev["REL"]), ("remove", "input/event12", "903"))
 
 
 class MultiVolume(PersistKeys, SessionCase):
@@ -3104,9 +3341,9 @@ class SystemUpdate(SessionCase):
         r.tool("thimsy-update", TOOL +
                'if [ "$1" = apply ]; then printf ready > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.update.state"; fi\n')
 
-    def test_the_verb_and_the_first_frame(self):
-        self.set_prop("sys.thimsy.nano.first_frame", "1")
-        wait_for(lambda: self.ran("thimsy-update settle"), what="settle at the first frame")
+    def test_the_verb_and_the_menu_shown(self):
+        self.set_prop("sys.thimsy.nano.menu_shown", "1")
+        wait_for(lambda: self.ran("thimsy-update settle"), what="settle once the menu shows")
         self.set_prop("sys.gammaos.ota.package", self.FILE)
         self.set_prop("sys.thimsy.session.request", "1:update")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="update accepted")

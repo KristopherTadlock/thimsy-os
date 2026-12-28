@@ -37,6 +37,217 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 6. Sharp bilinear (owner54-6): after the update, go to the home once, then `adb shell ls /sdcard/GammaShader/thimsy` lists the two presets and `shaders/`. YabaSanshiro 2: Settings shows Filter Custom shader with sharp-bilinear-simple.glslp, and a game is sharp (log: `adb logcat -s yabause | grep "Thimsy: custom shader"`). RetroArch: a game shows the shader (Quick Menu > Shaders lists the global preset); turn shaders off and back at the home: they stay off. Dolphin: Graphics > Enhancements > Output Resampling is Sharp Bilinear. PPSSPP: the post-processing shader is Sharp Bilinear Upscaler. Joey64: Video > Shader is Sharp pixels. WatermelonDS: the picture uses Thimsy's sharp-bilinear (frame rate as before: the no-performance-regression check of dslayout53-5). Change one in an app, go home and back: it stays.
 - [ ] 7. YabaSanshiro 2 build 7 after an Update (owner54-7): from a Cube with build 6, Update, go to the home and wait a minute. Pass: `adb logcat -d -s NanoMenu | grep "apps:"` says it was brought to the image's build; `adb shell dumpsys package org.devmiyax.yabasanshioro2 | grep -E "versionName|lastUpdateTime"` shows a new lastUpdateTime; its saves and settings are kept; its list plays every game.
 
+## RG ARC-D, after its second run (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-7 to 14)
+
+- [ ] CU-ARCD-7, on the RG ARC-D with the same card (do not erase its data partition, it has the old `~/usr/...` lines): open and close the Quick Menu five times in a RetroArch game. The game goes on each time, and session.log has no "signal 11".
+- [ ] CU-ARCD-7: after leaving that game, `libretro_info_path` in `/storage/.config/retroarch/retroarch.cfg` is `/usr/share/libretro/info`, and RetroArch's own menu has its icons and shaders.
+- [ ] CU-ARCD-7: on a development image, `/proc/sys/debug/exception-trace` reads 1; after `kill -SEGV` of a test program, or a real crash, look in `dmesg.txt` for the module and pc lines.
+- [ ] Offer patch 0010 to RetroArch upstream; the fault is upstream's own.
+- [ ] Optional: thimsy-session copies the kernel's crash lines into session.log when a game ends by a signal, so that they are beside "ended (signal 11)".
+- [ ] RG ARC-D, next image: read the Quick Menu's times. In overlay.log, `overlay: menu built behind the app` (longest part, GPU waits, RAM before and after), `overlay: raise: menu ready; ...` and `overlay: shown, ... which waited ... ms`; in padd.log, `summon 1 (player 1) at ... ms`. Goal: under 300 ms from padd's line to `shown`, the first raise of a game included. Try one raise about 15 s into a game, one within 3 s of its start, and one after closing the menu.
+- [ ] Same run: watch and listen to a heavy game (Dreamcast, N64) while the menu is built behind it. If it stutters from 2 to 5 s after its picture is up, raise `Ahead::kSettleMs` or `kRestMs` in `nano/NanoOverlayRaise.h`; if from about 5 to 15 s, it is the text pre-warm: raise `Ahead::kExtraRest`.
+- [ ] If the log shows the wave data as the longest part (0.15 to 0.27 s in the 2026-12-26 logs), split `loadWaveSeq` so a tap during it does not wait for the whole.
+- [ ] Menu icons are loaded at 512x512 with mipmaps (about 1.3 MB of GPU memory each) even on a 640x480 panel (`iconTexForIcon`). Sizing them to the panel, as the category icons and bevel maps are, would cut most of the kept memory and build time. Shared with Android, so check the DSi theme's cards. For memory: the logs do not support it as the cause of the GPU wait.
+- [ ] The RAM limits (300 / 200 / 120 MB) are chosen, not measured. Check them on a 1 GB Linux device (H700).
+- [ ] ARC-D sound: the volume keys and headphones on the next image (games were heard on test3 with the new plugin). If it is silent, read `sound.txt` in the start's folder of `/storage/.bootlog`: `hw_params` closed means that no stream opened; open with a moving `hw_ptr` means the mixer, the codec's path or the amplifier ('Speaker Amp DRV: Off').
+- [ ] ARC-D headphones: from reading the code, nothing turns the "Internal Speakers" switch off when headphones are plugged in, so both may play. Check on the unit, then switch it in the session's Jack module.
+- [ ] Device: cold start. `nano.log` has "mlockall in ... ms, on its own thread" and later "mlockall done in ... ms, beside the menu"; the first menu frame is near 3.75 s (was 5.16 s). Note any stutter while the lock runs.
+- [ ] Device: F held 2 s goes home from a game and from Nano's menus; let go before 2 s it opens the Quick Menu. The fixed-On row and the Universal Hotkeys text say 2 seconds.
+- [ ] Device: no text on the panel from Nano to a game and back, on release and development images; `cat /proc/consoles` lists ttyS2 alone.
+- [ ] Device: a forced panic on a development image shows on serial, restarts after 30 s, and is in `/storage/.bootlog/<n>/crash`.
+- [ ] Look at the other SoC families' boot arguments (H700 first) for the same console on the panel.
+- [ ] Way home after the hold (about 0.98 s): the stage's teardown takes 183 ms. The overlay ends at once at SIGTERM, so it is the kernel freeing its memory or thimsy-rescue's exit: give `stage.log` times, then look.
+- [ ] Launch: Nano's exit takes 430 to 650 ms; cause not read.
+- [ ] Cold start, not moved yet: the 21 icon textures (97 ms, used in about 15 places), reading the EGL libraries ahead (about 200 ms cold), shaders (225 ms cold, 34 warm), `initXmbSystems`' small files (203 ms cold, 48 warm).
+- [ ] Threads with the default 8 MB stack are fully resident after `mlockall(MCL_FUTURE)`: measure, and give Nano's own threads a stack size if it matters.
+- [ ] A test for `NanoMenu::emuCatalogFiles` (the user's folder used alone when it has any file, else the image's).
+- [ ] `player_slots_test.cpp` does not compile on g++ 9.4 (ambiguous `Bench({{...}})`): spell out the map, or state a newer compiler as needed.
+- [ ] In overlay.log compare `waits for the GPU` in the `menu built behind the app` line with the `shown ... which waited` time. If the GPU time is mostly the pre-warm's, collect glyphs and upload them together (shared with Android: measure there too).
+- [ ] DSi theme on Linux: launch a game from a system's list, play for 30 s, quit. The home must return to that game's card. Repeat with the Quick Menu opened once.
+- [ ] Listen in a heavy game on the RK3566 and the H700: the sound's restart level is tested on the host only.
+- [ ] Bluetooth on the RG ARC-D from Nano's own menu (CU-ARCD-13): scan, pair a controller, headphones.
+- [ ] The importer copies ROCKNIX's swapped A and B for every other `gpio-keys` device; on the RG ARC-D that was wrong (CU-ARCD-2). Check the printed buttons on the first device of each family.
+- [ ] `rockchip-drm ... POST_BUF_EMPTY irq err at vp1` comes at starts of programs on the RG ARC-D: find out whether it shows as a flicker, and which mode set causes it.
+
+- [ ] CU-APP-ICONS: On the ARC-D: all seven icons (RetroArch's is new) in Applications in XMB, Minima and ES-DE (theme and its own menu), Function+Start over a game, Pinned Apps, Launch Target and the Control Center grid; edges clean at small sizes.
+- [ ] CU-APP-ICONS: On the ARC-D: a user definition without an icon shows the placeholder, and one with icon.png in its own folder shows it.
+- [ ] CU-APP-ICONS: Owner decision: icons on Android's ES-DE Applications page too, or text only on both.
+- [ ] CU-HELP-ROW, RG ARC-D 640x480, minui-menu-es-de: game list shows OPTIONS MENU left and SELECT VIEW MEDIA FAVORITES right; system view shows SEARCH once; the options menu's bar is whole; tapping each prompt does what it says.
+- [ ] CU-HELP-ROW, same theme with a long language (German or Greek) and with the theme's x-large font: nothing cut or overlapped.
+- [ ] CU-HELP-ROW, 480x640 upright: theme help rows, Enter / Cancel / Search in a list dialog, setup footer, video resume, on-screen keyboard footer.
+- [ ] CU-HELP-ROW, RG Cube 720x720: the default theme's help row and the XMB footers are pixel for pixel as in the last build (compare screenshots); minui-menu's two pills are smaller but whole.
+- [ ] CU-HELP-ROW, media viewer and manual reader: hints stop before the counter or page number.
+- [ ] CU-HELP-ROW: Android build of the shared files.
+- [ ] CU-HELP-ROW, ES-DWEE theme on the Cube: the help row still shows text and glow as in the last build, in the game list and the system view.
+
+- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Then `CARD_UPDATE_LOADER=1` in `linux/board/rk3566/card.conf`. Until then update files carry no U-Boot, so an updated card does not get the faster loader. If cards fail to start, take out patch 0004 first.
+- [ ] RG ARC-D, the start: five cold starts with nothing on USB, `boot_times.py` on the `.bootlog` folder, and one film from the LED to the menu (the time before the counter runs, about 0.3 to 0.5 s).
+- [ ] RG ARC-D: no kernel text at the start or between Nano and a game; a card built with `THIMSY_PANEL_CONSOLE=1` shows it and the serial login still works; a forced panic leaves its record in `.bootlog/<n>/crash`.
+- [ ] How often "tuning execution failed" appears in ten starts (once in arcd-run1's two starts); patch 0046 only shortens each failed step.
+- [ ] Release images keep no record of a crash (only test cards reserve the memory for it).
+- [ ] A cold start shows the logo, upright, until the menu, with no black gap or jump when Nano takes over. Note the time of the first picture (`/run/thimsy/log/splash.log`, and a film).
+- [ ] The status line changes: Starting up, Starting system services, Getting the menu ready, Loading your theme.
+- [ ] Compare `linux/tools/boot_times.py` with and without `thimsy-splash`: rcS and the menu must not come later.
+- [ ] Brightness set low: the logo is never brighter than the menu. The same after a factory reset (the default level).
+- [ ] Another language, Arabic and Chinese included: the lines from "Starting system services" on are in it.
+- [ ] Back from a game, and after the overlay: no logo.
+- [ ] Nano made to fail on a test card: the "could not start" line after 60 s, and holding Power switches off.
+- [ ] A start by the charger: only the charge screen; holding Power then shows the logo, then the menu.
+- [ ] An update: "Finishing the update", and the commit only after the menu shows (`/run/thimsy/log/update.log`).
+- [ ] A new card's first start: the logo until the wizard.
+- [ ] HDMI plugged in at power-on: what the monitor shows before Nano.
+- [ ] QEMU: whether `/dev/fb0` exists with 32-bit pixels (`splash.log`).
+- [ ] A device with another panel size: add it to `THIMSY_NANO_BOOT_SIZES` (`test_boot_screen.py` fails until then).
+- [ ] Owner: crash records on release images, yes or no.
+- [ ] Boot screen, cold start with Quick Resume into a game: `menu_shown` is 1, no logo and no "could not start" after leaving the game, a trial update is committed, the clocks go down.
+- [ ] Boot screen, an HDMI output that refuses its mode: Nano still reaches the menu.
+- [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
+- [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
+
+- [ ] CU-PORTS-IMAGE: run ports_image_test as root once on an exFAT partition (the real mount passed on ext4 on 2026-12-27; this PC's WSL kernel has no exFAT).
+- [ ] Restore Default Settings says PortMaster's ports are erased; with the image file they stay. Correct the text in 21 languages, or keep the stronger warning (owner).
+- [ ] A game can write into PortMaster.img on exFAT. Find a way to hide `Thimsy/` from launches that does not keep the card in use after "Safely remove".
+- [ ] H700: its kernel fragment needs CONFIG_BLK_DEV_LOOP=y when that board is added.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Boot time to Nano's first frame: the same as before.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Start PortMaster: the start picture stays, then PortMaster opens. Time it. /run/thimsy/log/ports.log says the image was made and the ports moved.
+- [ ] CU-PORTS-IMAGE on the ARC-D: `mount | grep /storage/ports`: ext4 on /dev/loop*, with nosuid, nodev, and no noexec. `df` on /storage: the 60 MB and the pictures are gone from the data partition.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Install a small port and a large one, start both. Note the write speed: no long stall at the first writes.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Reboot: the ports are listed within half a minute, and one starts at once after boot.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Sleep and wake at the home, in PortMaster and in a port. Then power off and boot: ports.log shows no repair.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Hold the power button (forced off) while a port runs, then boot: the image is checked and mounted, the port starts.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Image on a second card: "Safely remove" at the home works; with a port running it is refused. Pull the card without it: Nano stays up, the ports leave the list.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Nearly fill the image, start PortMaster again: it grows (ports.log, df).
+- [ ] CU-PORTS-IMAGE on the ARC-D: A card with under 700 MB free and a full data partition: the home says PortMaster needs at least 1 GB.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Cut the image short on a PC: the home says the files could not be repaired, and the file is still there.
+- [ ] CU-PORTS-IMAGE on the ARC-D: Restore Default Settings: the image and its ports are still there.
+- [ ] CU-PORTS-IMAGE on the ARC-D: after PortMaster's first start `ls -a /storage` shows no .ports-moved- folder and the old ports are listed.
+- [ ] CU-PORTS-IMAGE on the ARC-D: with a port parked, start PortMaster: ports.log says it moves in at another start, and the port's saves are still there afterwards.
+- [ ] CU-PORTS-IMAGE on the ARC-D: force the device off while the image grows, then start PortMaster: it is repaired and every port is there.
+- [ ] CU-PORTS-IMAGE: copy a new PortMaster.img over the mounted one over USB: how does the file transfer write it?
+
+- [ ] CU-APPS-TURN: the device checks on the ARC-D (TEST-PLAN Z3, Z5, D2e, C10 and the browser), above all RetroArch on a display plane with kernel patch 0103.
+- [ ] CU-APPS-TURN-3: a program launched with Screen Orientation on Portrait still gets touches in the landscape picture's axes (as wrong as before). Needs a turn in the hook or in padd.
+- [ ] CU-APPS-TURN-3: the owner's "touch isn't working" is explained for programs, not for Nano's home. Read the line "touch: the first one" in Nano's log and the touchscreen's count in state.txt after a run in which the home was touched.
+- [ ] CU-APPS-TURN-4: other keyboard layouts for a USB keyboard in the browser (US only now).
+- [ ] CU-APPS-TURN-4: WebKit's UI process may still log one warning about the accessibility bus; look at game.log.
+- [ ] Offer patch 0103 upstream once it is confirmed (owner's decision; nothing was sent).
+- [ ] Host tests: panelturn_test and others hang under AddressSanitizer on this WSL unless run with `setarch x86_64 -R`; the makefile could do that itself.
+- [ ] CU-APPS-TURN-5: ScummVM's frame rate on the ARC-D, on SDL's plane or copy path; a ScummVM game with its own rotation_mode in its section still overrides the 0.
+- [x] ~~R1. Joey64 v0.2.18-linux2 with the four fixes: published by the owner's yes and pinned here on 2026-12-27.~~
+- [ ] 22. RG ARC-D: Joey64's library, a GLideN64 game and a parallel-RDP game are upright; docked, upright on the monitor. After R1, a tap in each of the four corners hits what is there.
+- [ ] 23. Start Joey64, PPSSPP and PortMaster from the home: "Starting..." is up until each one's first frame, with no console and no black gap; after each, Nano comes back. Repeat on a monitor.
+- [ ] 24. Time Joey64's start before and after CU-ARCD-JOEY64-4 and R1: first start with a new ROM folder, a second start, and library to game.
+- [ ] 25. After R1: how long the first quit takes on the ARC-D while it writes the class archive (limit 12 s), and the archives' size in /storage/.local/share/joey64/cache.
+- [ ] 26. With the library open: which threads use the CPU (the --warm helper, the scan, Skia or the JIT), before and after R1.
+- [ ] 27. A switch from one running game to the next still shows a dark screen; decide whether it needs "Starting..." too.
+- [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
+- [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
+- [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
+- [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.
+- [ ] At the next PortMaster release: check that read-timeout.py still applies, or drop it if upstream's fetch() catches a read timeout.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Press C and let go. An arrow appears on the DS's lower screen, with a hint for 5 seconds. Press C again: it goes.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: With the arrow on, tap the D-pad: small steps. Hold it: it gets faster and stops at the edges. B touches. The intro is skipped by a touch.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Start "Fly Survival", move the arrow to the cooler, hold B, move with the D-pad, let go.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Turn the arrow off: the D-pad and B belong to the game again.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Press F, choose SeedlessDS Menu, then Touch pointer. It turns on and the game goes on.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: In that menu walk through Settings, Controller, Map gamepad buttons, save and load state with the D-pad and two buttons only.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Open a text field (for example the name of a key profile) and type with the D-pad.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Hold Select + R1 for 2 seconds (Mouse Mode). The D-pad moves the arrow, B touches, in the game and in SeedlessDS's menus. Hold again to turn it off.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Choose a layout with one screen, turn the pointer on: the touch screen shows. Turn it off: the chosen screen is back.
+- [ ] CU-SEEDLESS-PEN on the ARC-D: Close the game, start it again: the pointer is off. For a game that saves, check that the .dsv file beside the game has today's time.
+- [ ] SeedlessDS on Android: the same core fix (CU-SEEDLESS-FIFO-1), then the DS homebrew there.
+- [ ] SeedlessDS: run its test programs once through CMake on a fast machine, and the whole-program scripts (Xvfb, xdotool).
+- [ ] SeedlessDS: C pressed while F is held may count as C alone and turn the pointer on. Not checked.
+
+### Menus with the controller alone (CU-ARCD-PAD-MENUS): written and host-tested, on no device
+- [ ] The device checks on the ARC-D (ScummVM's D-pad pointer, the five menu rows, Mouse Mode, PPSSPP's L and R, a mouse and keyboard plugged in during a game, a PortMaster port).
+- [ ] Run the session's sleep and power end-to-end classes and launch_e2e.py after a WSL restart or in CI; here sync() hangs.
+- [ ] A visible mouse cursor for SDL programs on RK3566, which has no cursor plane (audit step 8).
+- [ ] Scrolling in Mouse Mode on a device without sticks (audit step 7).
+- [ ] SeedlessDS: take a mouse on its touch screen.
+- [ ] Native readers for the Mouse Mode description's 21 translations.
+- [ ] On the ARC-D: ScummVM launcher, a SCUMM game, and one game of an engine with its own shortcuts (Simon the Sorcerer or Flight of the Amazon Queen): the D-pad moves the pointer, also in the right direction on the turned panel, and A clicks.
+- [ ] On the ARC-D: RetroArch: start a game first, then Quick Menu > Controller > Mouse Mode On; the pointer moves in RetroArch's menu. Turn it off; touch works again.
+- [ ] On the ARC-D: PPSSPP: L1 and R1 are L and R, on a new install and with a `controls.ini` saved by the old build.
+- [ ] On the ARC-D: With Controller Bindings off, the Mouse Mode row is not shown.
+- [ ] PPSSPP: the older hotkey rules ("append") write a `[ControlMapping]` with only their own keys into a controls.ini that has none (one emptied by a power cut); PPSSPP then reads every other button as unbound. Android has the same kind of rule.
+- [ ] ScummVM: games that use directions and a pointer (Eye of the Beholder, Lands of Lore): try them with the D-pad on the pointer.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
+- [ ] Joey64 0.2.18-linux2 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
+- [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
+- [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
+
+### RetroArch's own menu and hotkeys on release (CU-ARCD-RA-MENU): written and host-tested, on no device
+- [ ] **Owner decision (Android):** make L1 + R1 + Start + Select RetroArch's menu combo there too? It works only if RetroArch's own Select hotkeys go (Select + L2 load, + R2 save, + R1 fast forward, + the right face button rewind), in new and existing configs (CU-ARCD-RA-MENU-3). If yes, in one step: `input_enable_hotkey_btn` and those four pad binds cleared where they still have the shipped values (or the trigger axes `NanoTriggerPins` moved them to) and the combo set to 3, in `mods/10-update-emulators.sh` and by a once-only rule. Two faults of the first draft of that rule to avoid, both with RetroArch's folder on a microSD card: with the card out at the first run, the marker `ra_combo_moved` was cleared while the card's config still had Nano's 7; and a config moved to a card, or a card in another device, got the 3 again over the user's own pick (the once-only record is kept by path).
+- [ ] Linux: in a RetroArch game L1 + R1 + Start + Select opens and closes RetroArch's menu, in any order of pressing. No state is saved or loaded, the game does not quit, and no button stays pressed in the game afterwards. The same with L2 or R2 caught on the way.
+- [ ] Android and Linux: the same four buttons in PPSSPP and in a DS game run no hotkey. Android, RetroArch: they run no Thimsy hotkey; L3 + R3 still opens its menu.
+- [ ] Android and Linux: Start + Select + R1 saves and + L1 loads as the shoulder button is let go, once, also when Start and Select are let go first. Function + R1, L1, R2, L2 the same.
+- [ ] Android and Linux: function + Start, + Select and + the Button Map Button act on the release, over a game and in Nano's menus; the function button's lone tap, its hold and Start + Select held 3 s are as before.
+- [ ] Android and Linux: Quit Game Button set, Hold to Quit on: quits after 1 s held; off: quits as it is let go.
+- [ ] Android, Dual Screen: function + the Switch Screen Button acts on the release.
+- [ ] Android: with Hotkey Combo L3 + R3 RetroArch's menu still moves to Hold Start, and back (that step now runs after the profiles' rules).
+- [ ] Linux: update over an install whose retroarch.cfg has "0" or "2": it has "3", and `menu_swap_ok_cancel_buttons` "false", at the next home start with RetroArch closed. Then None, picked in RetroArch, stays over a restart.
+- [ ] Linux: the button map over a RetroArch game shows "L1 + R1 + Start + Select" for RetroArch's menu.
+- [ ] ARC-D: Applications lists RetroArch once, with its icon. It opens RetroArch's own menu, upright, with the D-pad working; the printed A confirms and the printed B goes back, with ABXY Swap on they change places, and an external controller's right button confirms.
+- [ ] ARC-D: Load Content > Start Directory shows the ROMs folder; load a game from there and play it, and an MSX cartridge with blueMSX.
+- [ ] ARC-D: the Quick Menu over RetroArch's menu opens and closes, has no RetroArch Menu row, and Button Map opens. The other five emulators still have their row.
+- [ ] ARC-D: leave by Quit RetroArch, by Close App and by the function button's hold: each returns to Nano with no "did not start" message. Sleep and wake in RetroArch's menu, then turn the device off from it: nothing resumes at the next start.
+- [ ] H700, RK3326, S922X with a turned panel: RetroArch's menu, now an entry in Applications, lies on its side (CU-TURN-5). Settle it before those images ship.
+- [ ] Cube (Android): RetroArch is in Applications as before and opens its menu; the Quick Menu has no new row.
+- [ ] Android: does the printed A confirm in RetroArch's menu? A device's copied settings have `menu_swap_ok_cancel_buttons = "true"`, which makes it the bottom button. Decide whether to set it there as on Linux (CU-ARCD-RA-MENU-5).
+- [ ] Android: gammapad's Mouse Mode hold, Select + R1 for 2 s, still counts with Start held; Linux's does not. Decide and match.
+- [ ] If RetroArch opened from Applications fails to start, Nano says "The game did not start" (`launchIsGame` counts every RetroArch start as a game, on Android too).
+- [ ] The button map over RetroArch's own menu with nothing loaded shows the last played game's console, on both builds.
+
+- [ ] CU-NANO-HEAP: The cause of the RG ARC-D heap crash is still open. On a development image, repeat in one Nano process (ES-DE mode, minui-menu-es-de): 20 minutes idle in the Nintendo DS list; N64, Select, "Scrape This Game" on a game that gets a new name, B, B; Y, right, B on it; Start, N64 Settings, "Scrape This System", B; B, B, B, Nintendo DS, A, A on a game during the scrape. Run heapchk.py once a second beside it; at the same BROKEN line twice in a row, `kill -SEGV` Nano's pid as root.
+- [ ] CU-NANO-HEAP: Read /storage/.nano-core/core.* with an aarch64 gdb and that image's own binaries: the arena, the free chunk next to the bad bin, all thread stacks. Delete the file afterwards (it can hold passwords).
+- [ ] CU-NANO-HEAP: On the ARC-D, development image: `kill -SEGV` Nano once and check that the core is written, its size, how long Nano's restart takes, and that session.log names the file. Then check that a release image writes none.
+- [ ] CU-NANO-HEAP: Check that CONFIG_COREDUMP=y is in the kernels of the other SoCs (only RK3566 was checked).
+- [ ] CU-NANO-HEAP: If it crashes again with these fixes, look next at Mesa, KMS and ALSA on the device and at the real theme minui-menu-es-de. Host runs used a GL stub.
+- [ ] CU-NANO-HEAP: On a device, Android and Linux: Wi-Fi screen (scan, connect, wrong password, forget, radio off and on) and Bluetooth screen (scan, pair, remove): messages and selection as before. Change the ES-DE theme while its sounds play.
+- [ ] CU-NANO-HEAP: Add or remove a game system while a library scan runs. This is fixed by code and was not driven.
+- [ ] CU-NANO-HEAP-2: On the ARC-D, development image: choose a game and `kill -SEGV` Nano as soon as `/run/thimsy/launch-pending.json` is there (a loop as root over ssh). The game must start once, with picture, sound, pad and the chosen performance mode. session.log must show the crash and "nano had a launch queued". Afterwards the home is back and the play count went up by one.
+- [ ] CU-NANO-HEAP-2: The same, killed after `/run/thimsy/launch.json` is new: the game starts, with one Nano start fewer in session.log. Then once with the browser or a port parked behind the home, and once with a Quick Resume launch at the boot.
+- [ ] CU-NANO-HEAP-2: An ordinary launch must not feel slower than before; compare the time from A to the game's first picture. Then start a game while a BIOS install runs.
+- [ ] CU-NANO-HEAP-2: On a development image, note the time from the `kill -SEGV` to "nano exited" in session.log, with the data partition on a slow card: writing the core is allowed 90 s from the choice of the game.
+- [ ] CU-NANO-HEAP-2: Music covers from a network share; take the server off the network while the covers load, then start a game from the card. It must start within about 20 s, without a message that it failed.
+- [ ] ARC-D: sleep and wake with a real press of Power, after a game, in a game, and for an hour; note the battery before and after (kernel 0107, CU-ARCD-SLEEP-2).
+- [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108; then `deep` once (the RK817's sleep pin polarity, register 0xf4).
+- [ ] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights` where `sync()` does not hang (in WSL it does).
+- [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
+- [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
+
+## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
+
+Checks on the corrected card:
+- [ ] Text the right way round on the home, in the Quick Menu over a game and in games; the full-screen effects the right way up.
+- [ ] Every printed button pressed and its code recorded (A, B, C, X, Y, Z, L1, R1, L2, R2, Select, Start, F, d-pad): printed A confirms, printed B goes back.
+- [ ] Setup's Scan with Wi-Fi never turned on: the searching page, then networks, and `persist.thimsy.wifi.enabled=1`. A network entered by hand with Wi-Fi off. D30net's lines in boot.log. Wi-Fi after a sleep.
+- [ ] F tapped over a game: Close Game, the emulator's menu row and the Button Map are there; the game pauses, and resumes every time the menu closes. Close Game, No and Yes.
+- [ ] F held 3 s over a game, over the Quick Menu, with Universal Hotkeys off and in Nano's menus: the home, with the game saved. F with another button does not go home. F held 10 s still recovers.
+- [ ] Sleep (s2idle): tap Power, wait 10 s, tap again; at the home, in a game, on the charger, after 10 minutes. If the screen stays dark, wait 90 s before holding Power, then read last-sleep.txt in the newest `/storage/.bootlog` folder, and pstore.
+- [ ] After s2idle works: `thimsy-prop set persist.thimsy.power.mem_sleep deep` on the test card, one sleep, the same file read, the key emptied again. If deep does not return, the RK817 sleep pin's polarity (register 0xf4, 0x18 under Android). `"mem_sleep": "s2idle"` leaves both ARC files only after repeated cycles. The battery drain of s2idle over a night.
+- [ ] USB file transfer: umtprd stays up, a file copied each way. No `//.cache` or `//.config` in nano.log or game.log.
+- [ ] Boot time: splash (expected 2.65 s) and menu (3.8 to 4.2 s) from nano.log; no stutter in the menu's first seconds, else raise `kAfterMenuMs`; Wi-Fi and Bluetooth come up when left on.
+
+Left to do:
+- [ ] A headless scenario of the setup's scan with the radio off. A device with no Wi-Fi adapter says so. No Wi-Fi country code is set (5 GHz may be limited). The Control Center tile does not hold the shown state.
+- [ ] Android: the Wi-Fi checks with Wi-Fi off, and one scan with it on. `functionIsHome` in `ThimsyDeviceKeys.java` when an Android device needs it; confirm that gamemt-e6max and mangmi-airx have a Back key. How long the home waits before `mlockall done` on a Cube.
+- [ ] Kill All Apps on Linux: from reading, the row may stop nothing.
+- [ ] Do other RK3566 devices need s2idle? None has been tested.
+- [ ] Boot time, next steps by expected saving: done in code, to be seen on the device: the panel's wake-up from a worker (patch 0106) and the SD card's real clock in U-Boot (patch 0004, instead of `MMC_IO_VOLTAGE` and `MMC_UHS_SUPPORT`, which FlipBase tried twice and dropped); then, with `linux/tools/boot_times.py`'s table of five cold starts in hand: the data cache before relocation (FlipBase 0005, on a second card), `init_on_free`, a smaller kernel, the panel's waits; the 1.0 to 1.6 s between Nano's 'entering main loop' and its first flip; fewer kernel messages on ttyS2 on development images (up to 0.29 s); Nano's emulator catalogue on the preload worker (0.11 s), its systems set-up (0.21 s) and the 0.31 s before its first line; thimsy-session's DualScreen and Jack work after Nano's start (0.08 s); `driver_async_probe=Goodix-TS` (up to 0.09 s). Nano's locked memory on Linux (`MCL_FUTURE` and thread stacks).
+
+For the owner:
+- [ ] Should Close Game let a game save first, as holding F does?
+- [ ] Should Wi-Fi be on from the first start?
+- [ ] Should Mega Drive and Saturn games follow the ARC's print (A B C, X Y Z)?
+
 ## 3DS Button Map "Not mapped in Azahar" over a bound Azahar (owner's Cube, test 56; branch bmapsize56): fixed in the code, host-tested only, not built or tried on the Cube
 Cause: Azahar keeps its game list in its SharedPreferences (`<set name="Games">`, 1,066,080 bytes for about 110 games on the owner's Cube). The Button Map's reader took at most 1 MB, so it read nothing, never found the user folder (CITRA_DIRECTORY) and its `config/config.ini`, and fell back to "Not mapped in Azahar". The app settings files that the Button Map's readers, hotkey provisioning, the arcade remap, the card walk (`emulator_config`) and the disc chooser (retroarch.cfg's save and state folders, 4 MB before) read whole now take `appdef::kMaxSettingsFile` (16 MB, NanoAppFiles.h), the same 16 MB the DS layouts, trigger pins and RetroArch config edits already had; the SD move's and BIOS installer's own reads (`sdReadFile`, `appFileRead`, `appPrefsRead`) keep their 64 MB. Hotkey provisioning reads Azahar's SharedPreferences (for `${azahar}` and the trigger pins) with `readSettingsFile`: bounded and through no link, where it had no bound and followed links. Per-game and per-pad files keep their small limits. A settings file that is there but can't be read (past the limit, unreadable, its app folder a link) logs `buttonmap: <path> could not be read (<n> bytes)` and the map says "<emulator>'s settings file could not be read" (translated), never its defaults, a first-run table or "not mapped" as the player's.
 - [ ] 1. 3DS Button Map over Azahar with a large library shows Azahar's binds: on the owner's Cube (or one with 100+ 3DS games in Azahar's list), `adb shell su -c "stat -c %s /data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml"` is over 1048576; start a 3DS game, open Quick Menu > Button Map. Pass: the badge says "From your Azahar settings" and the rows are config.ini's `[Controls]` binds (A, B, X, Y, the circle pad on the left stick, ZL/ZR on the triggers), and `adb logcat -d | grep "buttonmap:"` has no "could not be read".
@@ -1392,7 +1603,7 @@ What the merge of nano-144 (to 112f3fd, W34-nano144) leaves for the Linux build.
 
 ## Linux handhelds
 
-### Thimsy OS on Linux firmware (linux_handheld_plan.md): written, first image started in QEMU 2026-12-25, none on a device yet (user request, 2026-11-24; base changed 2026-11-25)
+### Thimsy OS on Linux firmware (linux_handheld_plan.md): written, first image started in QEMU 2026-12-25 and on an RG ARC-D 2026-12-26 (user request, 2026-11-24; base changed 2026-11-25)
 - **Goal:** a Linux build of Thimsy OS for handhelds with no Android 14 base, with the same Nano UI, one card profile that works in Android and Linux devices, an installer that writes bootable cards, and boot time tracked from the first build. **Coverage (owner, 2026-11-25):** the broadest device support, initially ROCKNIX's (16 families, about 83 products, 97 DTBs, AYN, Retroid and AYANEO included); devices that already boot Linux first; the Odin 2 not a focus.
 - **Features Linux is missing compared with Android (owner, OA-66 A76):** [`docs/linux/FEATURE-GAPS.md`](docs/linux/FEATURE-GAPS.md) lists each one with its Linux status (in v1, later, not planned, unknown), decision and plan, the two v1 must-haves (the Nano Quick Menu over a game, A75; ES-DE parity with Nano on Android, A78) and the open questions for the owner. Any change that drops or defers an Android feature on Linux adds a row there.
 - **Parity the other way (owner, OA-72):** [`docs/linux/PARITY.md`](docs/linux/PARITY.md) takes each behaviour decided for Linux and says whether Android has it, the change it needs and where; the Android changes not yet done are under "Android and Linux parity" below.
@@ -1855,7 +2066,8 @@ Design `docs/linux/design/parity-17-seedlessds-linux.md`; DECISIONS.md CU-SEEDLE
 - [ ] Before a whole image can build (found with `linux/build.sh --fetch thimsy_v8_0` on two runners, 2026-12-22): 49 other packages still have placeholder hashes, which a real build refuses (`--fetch` fills them; both runners computed the same values, listed in the pin's pull request); and the pack-in games' build stops when www.smspower.org refuses the download (403 on GitHub's runners). `--fetch` also stopped at `joey64`, whose release was not public yet; v0.2.18-linux1 is public since the same day and every hash of it is pinned (CU-JOEY64-LINUX-11).
 - [ ] Merge the forks' pull requests (`SeedlessDS-Core` #2, `SeedlessDS` #2 and #3) without squashing or rebasing (the pin names #3's head and the core's #2), or pin again.
 - [x] Pads that join or leave during an SDL game: `SDL_JOYSTICK_DISABLE_UDEV=1` in every game's environment (CU-SEEDLESS-PIN-5). *Tried with SDL and libudev-zero on a GitHub runner; no device has shown it: see that player 2 can join a running YabaSanshiro 2 game.*
-- [ ] Pads that join or leave during a RetroArch game, and a keyboard, mouse or touch screen connected during any game: RetroArch's udev driver and SDL's keyboard and mouse code hear of them only through `libudev-zero`'s monitor, which listens to the netlink group a helper repeats the kernel's messages to, and nothing in the image does (its README: `mdevd -O 4`, or its own helper from mdev). Until then they are found at the next start. Add the repeater (after the node's owner and mode are set, and with controls.md 4.3's guard, or RetroArch counts the nodes thimsy-padd hides), then check on a device.
+- [x] A keyboard, mouse or touch screen connected during any game: thimsy-session repeats the kernel's messages for libudev-zero's monitor (CU-ARCD-PAD-MENUS-4). *Proved on the host with SDL2, SDL3 and RetroArch's own code; on no device.*
+- [ ] Controllers that join or leave during a RetroArch game: the repeater leaves joysticks out, because RetroArch would count the nodes thimsy-padd hides (CU-PLAYERS57-11, controls.md 4.3).
 - [ ] Device checks on the RG ARC-D and ARC-S (design, Testing): 1 the DS pack-in starts in SeedlessDS with no BIOS installed; 2 Auto's stacked layout at 640x480, Side by Side and Swap applied at the next start (`ds layouts: com.seedlessds.app written` in `nano.log`); 3 frame rate in two 3D games against melonDS DS; 4 Function + R1 / L1 / R2 save, load and fast forward, L2/R2 press L/R while the key map binds them to nothing; L2 bound to Fast forward in the program's Key map only runs the game faster, and the Button Map says so; with "Analog triggers" off a bound L2/R2 works and an unbound one does nothing; 5 ARC-D touch on the bottom screen with and without swap; 6 `.dsv` saves and `.dss` states beside the game cross between an Android card and Linux both ways; 6b Android 1.0.1's `.dsv` and `.dss` (core 51443c7f) load on Linux, one 8 KiB EEPROM game included; 7 Install Your Own BIOS Files fills `/storage/.config/seedlessds/system` and a game boots with them; 8 Quick Menu pauses, Close Game writes the `.dsv`; 9 Button Map shows the bindings by position (X left, Y top).
 
 ### Catch-up MEDIA-CORE: the Linux media back end on FFmpeg (2026-12-08): written, uncompiled

@@ -3,6 +3,7 @@
 // fail-closed unknown rules, run on the host with the shipped profiles'
 // rules for tests/unit/test_padmerge56.py. THIMSY_HOTKEYS names the
 // profiles' folder (mods/hotkeys), THIMSY_WORK a scratch folder.
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include <stdlib.h>
@@ -502,7 +503,12 @@ TEST(LinuxPlayerProvision, RetroArchsSixteenPorts) {
                (n == 3 ? "2" : "0") + "\"\n" + p + "_analog_dpad_mode = \"0\"\n";
     }
     spit(file, cfg);
-    const auto rs = rules("linux/retroarch", "retroarch_cfg");
+    auto rs = rules("linux/retroarch", "retroarch_cfg");
+    // Not the menu combo's rule, which binds no player (ra_combo_test.cpp).
+    rs.erase(std::remove_if(rs.begin(), rs.end(), [](const njson::Value& r) {
+        const njson::Value* values = r.find("values");
+        return values && values->find("input_menu_toggle_gamepad_combo");
+    }), rs.end());
     int ran = 0;
     for (const auto& r : rs)
         if (r.getString("mode") == "onceIfDefault") { nanohotkeys::provisionFile(file, r, state(app)); ran++; }

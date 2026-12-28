@@ -8,19 +8,44 @@
 #   /storage/.bootlog/<n>/   the last five starts: the kernel's log, Thimsy's
 #                            logs, what was probed, and pstore's records of a
 #                            crash before this start. Root's, 0700.
+#   /storage/.bootlog/<n>/sound.txt  each time a sound device opens or closes:
+#                            its set-up, the mixer, the codec's paths. What
+#                            alsa-lib says of a failed open is in log/nano/
+#                            (game.log for a game).
+#   /storage/.bootlog/sleep.txt  where each sleep of this start is: thimsy-session
+#                            writes and fsyncs a line before the suspend, after
+#                            it and once the screen is back. The next start takes
+#                            it into its own folder (last-sleep.txt), so a device
+#                            that did not wake says where it stopped.
+#   /storage/.bootlog/sleep-test.txt  thimsy-sleep-test's steps; the next start
+#                            has a copy in its folder (last-sleep-test.txt).
 #   thimsy-boot-log.tar.gz   this start's folder where Windows can read it: on
 #                            the games drive once it is mounted, until then on
 #                            the info drive, which Windows shows until the
 #                            first boot has made the games drive.
 # It also turns on the kernel's write protection (force_ro) of every eMMC: the
 # image never writes internal storage, and this holds a person at a root shell
-# to that too. Only on development images, as S00devlog is.
+# to that too. Only on development images, as S00devlog is. And it has the kernel
+# say where a program crashed (debug.exception-trace; in dmesg.txt, not game.log):
+# the module, the offset of the pc in it and where it is mapped, the fault's kind
+# (ESR) and every register. A core_pattern helper would not run: the kernel starts
+# /sbin/usermode-helper in its place, and there is none (STATIC_USERMODEHELPER).
+# Nano's own crash is kept whole in a plain file (CU-NANO-HEAP):
+#   /storage/.nano-core/core.<program>  the memory of the Nano that crashed last,
+#                            which thimsy-session allows it (core/Accounts.h
+#                            nanoCoreBytes; never a game or an app the session
+#                            starts). The kernel puts the program's path in the
+#                            name, "!" for "/": the helpers Nano starts itself
+#                            inherit the limit, and theirs must not replace
+#                            Nano's. Nano's, 0700, and in none of the copies
+#                            above: Wi-Fi and scraper passwords can be in it.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S00devlog
 KEEP=5
 BASE=$R/storage/.bootlog
 PSTORE=$R/sys/fs/pstore
+thimsy_tool BOOT_CLOCK boot-clock
 
 # storage_kept: /storage is the data partition, not S00base's tmpfs.
 storage_kept() {
@@ -45,6 +70,23 @@ new_folder() {
 	(umask 077 && mkdir "$OUT") && printf '%s\n' "$n" > "$BASE/last"
 }
 
+# last_sleep: the start before this one's sleep.txt, and a warning when its last
+# sleep has no "screen:" line.
+last_sleep() {
+	[ -f "$BASE/sleep-test.txt" ] && cp "$BASE/sleep-test.txt" "$OUT/last-sleep-test.txt"
+	[ -f "$BASE/sleep.txt" ] || return 0
+	_last=
+	# The last line may be cut short, without its newline.
+	while read -r _line || [ -n "$_line" ]; do
+		[ -n "$_line" ] && _last=$_line
+	done < "$BASE/sleep.txt"
+	mv "$BASE/sleep.txt" "$OUT/last-sleep.txt"
+	case $_last in
+	'' | *" screen:"*) ;;
+	*) thimsy_warn $TAG "the last start did not come back from its sleep; it stopped at: $_last" ;;
+	esac
+}
+
 crash_records() {
 	[ -d "$PSTORE" ] || return 0
 	"$MOUNT" -t pstore pstore "$PSTORE" 2>/dev/null
@@ -53,6 +95,19 @@ crash_records() {
 		mkdir -p "$OUT/crash"
 		cp "$f" "$OUT/crash/" && rm -f "$f"
 	done
+}
+
+# loader_times: how long the start took before the kernel's clock began, into
+# <n>/bootstage/ and <n>/boot/clock for linux/tools/boot_times.py. U-Boot
+# leaves its stages in the device tree (CONFIG_BOOTSTAGE_FDT); boot-clock reads
+# the counter they are on beside the kernel's clock. One reading does for the
+# whole start; the boot screen may have made it already.
+loader_times() {
+	[ -d "$R/proc/device-tree/bootstage" ] && cp -R "$R/proc/device-tree/bootstage" "$OUT/bootstage"
+	[ -s "$R/run/thimsy/boot/clock" ] && return 0
+	_clock=$("$BOOT_CLOCK") || return 0
+	mkdir -p "$R/run/thimsy/boot"
+	printf '%s\n' "$_clock" > "$R/run/thimsy/boot/clock"
 }
 
 protect_emmc() {
@@ -67,6 +122,7 @@ protect_emmc() {
 copy_logs() {
 	dmesg > "$OUT/dmesg.new" 2>/dev/null && mv "$OUT/dmesg.new" "$OUT/dmesg.txt"
 	cp -R "$R/run/thimsy/log" "$OUT/" 2>/dev/null
+	[ -f "$BASE/sleep.txt" ] && cp "$BASE/sleep.txt" "$OUT/sleep.txt"
 	# boot/'s files only: D60firstboot mounts the new games drive on a folder in
 	# it while it copies the pack-in games there. Copying that folder too kept the
 	# drive in use, so it was not unmounted and not used until the next start
@@ -84,10 +140,86 @@ copy_logs() {
 		done
 		ls -l "$R/sys/class/drm" "$R/dev/dri"
 		cat "$R/sys/kernel/debug/devices_deferred"
+		cat "$R/proc/interrupts"	# does the touchscreen's count rise at a touch
 		ps
 	} > "$OUT/state.new" 2>/dev/null
 	mv "$OUT/state.new" "$OUT/state.txt"
 	"$SYNC"
+}
+
+# sound_params: _params, what each playback device is opened with ("closed"
+# when it is not). Read with the shell's own read: this runs at every pass.
+sound_params() {
+	_params=
+	for _f in "$R"/proc/asound/card[0-9]*/pcm*p/sub*/hw_params; do
+		[ -r "$_f" ] || continue
+		_params="$_params ${_f#"$R/proc/asound/"}:"
+		while read -r _line; do
+			_params="$_params $_line;"
+		done < "$_f"
+	done
+}
+
+# sound_ends: the card's own ends (Internal Speakers, Headphones), the speaker
+# amplifier and its enable line, on or off. dapm_widget has the codec's parts
+# only; these are in debugfs, mounted for the look.
+sound_ends() {
+	_d=$R/sys/kernel/debug
+	_mounted=
+	[ -d "$_d/asoc" ] || { "$MOUNT" -t debugfs debugfs "$_d" && _mounted=1; }
+	for _f in "$_d"/asoc/*/dapm/* "$_d"/asoc/*/*amplifier*/dapm/*; do
+		[ "${_f##*/}" != bias_level ] && [ -r "$_f" ] && read -r _line < "$_f" && echo "$_line"
+	done
+	[ -r "$_d/gpio" ] && grep -E "enable|hp-det" "$_d/gpio"
+	[ -z "$_mounted" ] || "$UMOUNT" "$_d"
+}
+
+# sound_log: sound.txt, what a start without sound needs to be explained. An
+# entry when the deferred services are done (D20sound has set the mixer) and
+# each time a playback device opens, closes or changes (a game's launch), with
+# the mixer and the codec's paths; then one more line of positions at the next
+# pass, which shows whether the hardware plays. 100 entries at most. The kernel
+# has hw_params only with SND_VERBOSE_PROCFS (linux-dev.fragment).
+SOUND_SEEN=none
+SOUND_AGAIN=
+SOUND_N=0
+sound_log() {
+	sound_params
+	_now=$_params
+	[ -e "$R/run/thimsy/boot/deferred-done" ] && _now="mixer set $_params"
+	if [ "$_now" = "$SOUND_SEEN" ]; then
+		[ -n "$SOUND_AGAIN" ] || return 0
+		SOUND_AGAIN=
+		{
+			echo "-- the same, at the next look"
+			grep -E "^(state|hw_ptr|appl_ptr|delay)" "$R"/proc/asound/card[0-9]*/pcm*p/sub*/status
+		} >> "$OUT/sound.txt" 2>/dev/null
+		return 0
+	fi
+	SOUND_SEEN=$_now
+	[ "$SOUND_N" -lt 100 ] || return 0
+	SOUND_N=$((SOUND_N + 1))
+	SOUND_AGAIN=1
+	{
+		read -r _up _rest < "$R/proc/uptime"
+		echo "== $_up"
+		for _f in "$R"/proc/asound/card[0-9]*/pcm*p/sub*/hw_params "$R"/proc/asound/card[0-9]*/pcm*p/sub*/status; do
+			[ -r "$_f" ] && { echo "-- ${_f#"$R"}"; cat "$_f"; }
+		done
+		for _f in "$R"/proc/asound/card[0-9]*; do
+			[ -d "$_f" ] || continue
+			echo "-- amixer -c ${_f##*card}"
+			"$AMIXER" -c "${_f##*card}"
+		done
+		for _f in "$R"/sys/devices/platform/*sound*/*/dapm_widget; do
+			[ -r "$_f" ] && { echo "-- ${_f#"$R"}"; cat "$_f"; }
+		done
+		echo "-- the ends"
+		sound_ends
+		for _f in sys.thimsy.audio.card sys.thimsy.audio.headphones; do
+			[ -r "$R/run/thimsy/props/$_f" ] && echo "$_f=$(cat "$R/run/thimsy/props/$_f")"
+		done
+	} >> "$OUT/sound.txt" 2>/dev/null
 }
 
 # for_windows: the archive on the games drive, else on the info drive, which
@@ -111,7 +243,23 @@ for_windows() {
 	"$SYNC"
 }
 
+crash_lines() {
+	[ -w "$R/proc/sys/debug/exception-trace" ] || return 0
+	echo 1 > "$R/proc/sys/debug/exception-trace"
+}
+
+# nano_core: before the session starts Nano, which looks at core_pattern then.
+# The folder is on nano's own partition only, never a tmpfs.
+nano_core() {
+	storage_kept && [ -w "$R/proc/sys/kernel/core_pattern" ] || return 0
+	_d=$R/storage/.nano-core
+	[ -L "$_d" ] && rm -f "$_d"
+	mkdir -p "$_d" && "$CHOWN" 1000:1000 "$_d" && chmod 0700 "$_d" || return 0
+	echo /storage/.nano-core/core.%E > "$R/proc/sys/kernel/core_pattern"
+}
+
 run() {
+	crash_lines
 	storage_kept && new_folder || {
 		thimsy_warn $TAG "no data partition: the logs of this start are not kept"
 		protect_emmc
@@ -120,9 +268,12 @@ run() {
 	# rcK's TERM: the last lines of this start, before /storage goes.
 	trap 'copy_logs; exit 0' TERM
 	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
+	last_sleep
 	crash_records
+	loader_times 2>/dev/null
 	if [ "$1" = once ]; then
 		protect_emmc
+		sound_log
 		copy_logs
 		for_windows
 		return 0
@@ -130,20 +281,32 @@ run() {
 	pass=0
 	while :; do
 		protect_emmc
+		sound_log
 		copy_logs
 		# About 6 s, 30 s, 1, 2 and 5 minutes into the start.
 		case $pass in
 		2 | 10 | 20 | 40 | 100) for_windows ;;
 		esac
 		pass=$((pass + 1))
-		if [ "$pass" -le 100 ]; then sleep 3 & else sleep 30 & fi
-		wait $!
+		# Later every 30 s, but a game's sound is looked for every 3 s still.
+		if [ "$pass" -le 100 ]; then naps=1; else naps=10; fi
+		while :; do
+			sleep 3 &
+			wait $!
+			naps=$((naps - 1))
+			[ "$naps" -gt 0 ] || break
+			sound_log
+		done
 	done
 }
 
 case ${1:-start} in
-start) run "$1" < /dev/null > /dev/null 2>&1 & ;;
-once) run once ;; # one copy, in the foreground, in a folder of its own
+start)
+	nano_core
+	run "$1" < /dev/null > /dev/null 2>&1 & ;;
+once)
+	nano_core
+	run once ;; # one copy, in the foreground, in a folder of its own
 stop) ;;
 *)
 	echo "usage: $0 start|once" >&2

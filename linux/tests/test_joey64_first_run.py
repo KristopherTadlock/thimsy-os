@@ -5,7 +5,7 @@ mods/joey64/seed.sh (the writers Android's setup hook uses), run under a POSIX s
 the games drive's plain paths under Android's key names; a used profile, a link or a FIFO gets nothing; no
 games drive gives internal storage's ROMs folder and no data folder; a second run changes nothing; every file
 is the caller's own with Android's modes; and root never seeds. JoeyRun runs joey64-run itself, under its own
-`set -u`, with a stand-in for Joey64 at the end.
+`set -u`, with a stand-in for Joey64 at the end, and holds Joey64's turn to all four corners of real panels.
 
 Standard library only; runs the scripts with the shell check_rcs.find_shells() finds (skipped without one).
 
@@ -38,6 +38,7 @@ RUN = LINUX / "package" / "joey64" / "joey64-run"
 HOOK = REPO / "mods" / "joey64-first-run.hook"
 SHELLS = check_rcs.find_shells()
 SH = SHELLS[0] if SHELLS else None
+PANELS = LINUX / "src/libthimsy-plane/tests/fixtures/panel_rotation.txt"
 HOME = "/storage/.local/share/joey64"
 DRIVE = "/storage/9602-C755"
 
@@ -464,6 +465,45 @@ class JoeyRun(FirstRunRoot):
             out, _ = self.start(**env)
             self.assertIn("JOEY64_ROTATION=unset", out)
             self.assertIn("THIMSY_SDL_ROTATE=unset", out)
+
+    def test_the_turned_picture_is_upright_on_every_panel(self):
+        """All four corners, from the session's value through joey64-run to Joey64's own quad and touch.
+
+        A panel line of panel_rotation.txt says where the picture's top-left corner lies on a real panel; the
+        first image for the RG ARC-D gave its programs 90 there, and Joey64 was upside down.
+        """
+        corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        # Joey64's quad (linuxApp/src/main/cpp/shell_jni.c, draw_quad, y up): the turn of a picture's corner; its
+        # game's pass (egl_context.cpp, panel_rotation.h) turns the same way.
+        quad = {0: lambda x, y: (x, y), 90: lambda x, y: (-y, x), 180: lambda x, y: (-x, -y), 270: lambda x, y: (y, -x)}
+        # Its touch (TouchDecoder.kt, logical): a point of the panel to the picture's. Only for a touchscreen that
+        # reports the panel's axes. The RG ARC-D's reports the picture's since kernel patch 0104; the pinned release
+        # knows it by its long side and leaves it as it is (CU-ARCD-JOEY64-2).
+        touch = {0: lambda u, v: (u, v), 90: lambda u, v: (1 - v, u), 180: lambda u, v: (1 - u, 1 - v),
+                 270: lambda u, v: (v, 1 - u)}
+
+        def on_panel(turn, picture):
+            x, y = quad[turn](picture[0] * 2 - 1, 1 - picture[1] * 2)
+            return (x + 1) // 2, (1 - y) // 2
+
+        # The panel's buffer is the upright picture turned clockwise by the device tree's rotation.
+        upright = {0: lambda x, y: (x, y), 90: lambda x, y: (1 - y, x), 180: lambda x, y: (1 - x, 1 - y),
+                   270: lambda x, y: (y, 1 - x)}
+        panels = [line.split() for line in PANELS.read_text(encoding="utf-8").splitlines() if line.startswith("panel ")]
+        self.assertIn("arc-d", [p[1] for p in panels])
+        cases = [(int(p[4]), p[6], (min(int(p[7]), 1), min(int(p[8]), 1))) for p in panels]
+        cases += [(0, "0", (0, 0)), (180, "180", (1, 1))]   # a landscape panel or a monitor; one upside down
+        for device_tree, value, top_left in cases:
+            out, _ = self.start(THIMSY_PANEL_ROTATION=value)
+            turn = int(next(line for line in out if line.startswith("JOEY64_ROTATION=")).split("=")[1])
+            self.assertEqual(on_panel(turn, (0, 0)), top_left, value)
+            for corner in corners:
+                self.assertEqual(on_panel(turn, corner), upright[device_tree](*corner), (value, corner))
+                self.assertEqual(touch[turn](*on_panel(turn, corner)), corner, (value, corner))
+        # What the first image did.
+        for corner in corners:
+            x, y = upright[90](*corner)
+            self.assertEqual(on_panel(90, corner), (1 - x, 1 - y))
 
     def test_panvk_is_turned_on_for_rk3566_alone(self):
         for family, want in (("rk3566", "1"), ("rk3326", "unset"), (None, "unset")):

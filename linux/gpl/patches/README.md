@@ -11,12 +11,17 @@ when it was not written for Thimsy. RetroArch's are in `retroarch/` (GPL-3.0, it
 CU-RA-PATCH). The bsnes core's (GPL-3.0) is in `libretro-bsnes/`: its link line
 without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-style licence) is in
 `libretro-picodrive/`: its MP3 decoder's file type (CU-FIRST-IMAGE-9). gst-libav's
-(LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. Planned: DRM fixes for PPSSPP.
+(LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. ScummVM's (GPL-3.0-or-later) is in
+`scummvm/`: the D-pad moves its pointer on a handheld without sticks (CU-ARCD-PAD-MENUS-1). PPSSPP's
+(GPL-2.0-or-later) is in `ppsspp/`: its default L and R are the buttons SDL sends (CU-ARCD-PAD-MENUS-3).
+Planned: DRM fixes for PPSSPP.
 
 Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are
 in `sdl2/<version>/` and `sdl3/<version>/`. Thimsy's own recipes
 (`package/thimsy-sdl2`, `package/thimsy-sdl3`) apply them; being in version
-folders, Buildroot's own `sdl2` and `sdl3` packages never read them.
+folders, Buildroot's own `sdl2` and `sdl3` packages never read them. `bluez5_utils/5.86/` holds
+one BlueZ fix (LGPL-2.1+): `bluetoothctl` prints its answer when it is run
+with a command, which is how Nano asks it.
 
 Mesa's patches are not here: Buildroot's own, for the version
 `linux/buildroot-overrides.mk` sets, are in `package/mesa3d/<version>/`

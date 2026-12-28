@@ -150,7 +150,7 @@ class Programs(util.TestCase):
         # so pause53's "the map asks again" is gone: the chord (bmapChordKey and its body bmapOpenHere,
         # wiibmap53) neither suspends nor raises anything.
         bmap_src = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
-        for fn in ("bool NanoMenu::bmapChordKey(", "bool NanoMenu::bmapOpenHere("):
+        for fn in ("bool NanoMenu::bmapChordKey(", "void NanoMenu::bmapChordRun(", "bool NanoMenu::bmapOpenHere("):
             bmap_open = bmap_src[bmap_src.index(fn):]
             bmap_open = bmap_open[:bmap_open.index("\n}\n")]
             self.assertNotIn("overlayPauseApp(", bmap_open, fn)
@@ -307,7 +307,11 @@ class NoAppLeft(dual.Sections):
         tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
         tick = tick[:tick.index("\n}\n")]
         # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
-        self.assertIn("} else if (fg.empty()) {\n        gone = overlayFgPublished();", tick)
+        # Where nothing publishes fg_pkg (Linux) the platform's own facts decide (CU-ARCD-4); on Android the
+        # first half answers and the second is not asked.
+        self.assertIn("} else if (fg.empty()) {\n", tick)
+        self.assertIn("gone = overlayFgPublished() ||\n"
+                      "               (!mOverlayLaunchPending && nanoclose::focusGone(mRaiseFocus, closeLiveFacts()));", tick)
         # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
         # front (an app kept behind whose task is the top one now), the noted process decides.
         # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read

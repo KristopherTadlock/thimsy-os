@@ -265,6 +265,7 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
     }
     *out = bm::pathsFor(ra, pad, nanolinux::launcher::Options().coreDir,
                         nanolinux::emulatorDefinitions().defs);
+    out->scummvmDpadPointer = prop("ro.thimsy.device.sticks") == "0";
 }
 
 // padd's trigger gate, on every player's device (core/TriggerGate.h, CU-PARITY-10).

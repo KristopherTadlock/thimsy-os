@@ -47,6 +47,13 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md
   CU-W40-D10-1, -2). Both start through package thimsy-portmaster's scripts.
 
+A definition Applications lists (kind `app`, a standalone with an `app` launch entry, or
+RetroArch's own, `"frontend": "libretro"`, which opens RetroArch's menu; the definitions of
+single cores are not listed) names its picture in `icon`: `/usr/share/thimsy/app-icons/<id>.png`, which the program's own
+package installs from its own source with `linux/tools/app_icon.py`. The image's build stops
+at one without it, and `linux/tests/test_app_icons.py` finds it first; credit the picture in
+`ATTRIBUTION.md` (docs/linux/DECISIONS.md CU-APP-ICONS).
+
 ## An emulator you install yourself
 
 An emulator Thimsy does not ship runs like any other from a definition of its
@@ -106,6 +113,12 @@ A web browser of your own has `"kind": "app"` and `"browser": true`, and an
 entry whose `argv` has the item `"{url}"`: Internet Browser and Internet Search
 open their page in that entry. An entry with the id `app` is its start from
 Applications, with no page.
+
+One that opens without a game (kind `app`, or a standalone with a second launch
+entry of id `app`) is in Applications too. `"icon"` gives it a picture there: a
+PNG of at most 1024 x 1024 in its own folder,
+`/storage/.config/thimsy/emulators/exampleds/icon.png`. Without one, Nano draws
+its own placeholder.
 
 `close.clean: true` is for a program that writes the end of a finished save
 only as it ends (Flycast's memory card). Close Game stops every other program

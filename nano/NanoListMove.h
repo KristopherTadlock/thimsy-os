@@ -66,5 +66,13 @@ inline bool gained(const std::vector<std::string>& before, const std::vector<std
     });
 }
 
+// A scan Nano started by itself found fewer games of a system than the list has: whether the list stays,
+// as on a drive that is not there yet. HAD and NOW: how many folders had games and have them now;
+// JUSTSTARTED: Nano has only just come up; EMPTY: no game was found; WHOLELIST: the games are an app's own
+// list, read whole (ScummVM's), so fewer were removed there, the last one too.
+inline bool keepsList(size_t had, size_t now, bool justStarted, bool empty, bool wholeList) {
+    return !wholeList && (now < had || (justStarted && empty));
+}
+
 }  // namespace listmove
 }  // namespace android

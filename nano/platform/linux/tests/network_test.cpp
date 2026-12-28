@@ -431,6 +431,28 @@ TEST_F(NetworkTest, JoinsANewNetwork) {
     EXPECT_EQ(n->checkWifiJoin("Caf\xc3\xa9"), Network::JoinCheck::Connected);
 }
 
+// The setup's scan: the first SCAN is lost while Wi-Fi is off; the same calls work once it is on. What
+// Nano's connects wait for (wifiConnectReady) turns true at the same moment.
+TEST_F(NetworkTest, AScanBeforeWpaSupplicantIsLostAndTheNextOneIsSent) {
+    auto n = make();
+    n->startWifiScan();
+    EXPECT_FALSE(n->wifiListRadio().on);
+    EXPECT_FALSE(n->wifiRadioEnabled());
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "STATUS") return "wpa_state=INACTIVE\n";
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "SCAN_RESULTS")
+            return std::string(kScanHeader) + "aa:bb:cc:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    EXPECT_TRUE(n->wifiListRadio().on);
+    EXPECT_TRUE(n->wifiRadioEnabled());
+    n->startWifiScan();
+    EXPECT_EQ(wpa.commands().back(), "SCAN");
+    EXPECT_EQ(n->wifiLists().scanned.size(), 1u);
+}
+
 // PR 160: a hidden network is found only by a scan that asks for its name, so one the scan does not name
 // (typed in under Enter Manually) is joined with scan_ssid; one it names is not asked for in every scan.
 TEST_F(NetworkTest, AHiddenNetworkIsAskedForByName) {

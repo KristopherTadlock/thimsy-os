@@ -274,7 +274,8 @@ private:
 // with the per-voice master baked into the PCM so it matches the DSi effects.
 class NanoSfxPlayer {
 public:
-    bool    load(const std::string& wavPath, float master);   // decode once (mono upmixed); cheap, bg-callable
+    // Decode a clip (mono upmixed), in place of the one there; cheap, bg-callable.
+    bool    load(const std::string& wavPath, float master);
     // Any audio file Android decodes (MP3, AAC, WAV...), at most maxMs of it, faded out over its last
     // 150 ms when cut short. Blocking; call it off the render thread.
     bool    loadMedia(const std::string& path, float master, int maxMs);
@@ -284,16 +285,14 @@ public:
     bool    loaded() const { return mLoaded.load(); }
     int32_t fillCb(void* audioData, int32_t numFrames);       // AAudio data callback (public for the trampoline)
 private:
+    void setClip(std::vector<int16_t> pcm, int rate);
     bool openStreamLocked();            // at the clip's rate
     void closeStreamLocked();
     void startThread(unsigned parkGen);   // trigger()'s: opens and starts the stream
     void recoverStream(unsigned serial);  // reopen on the new device after a route-change disconnect
-    void setClip(std::vector<int16_t>& pcm, int rate);   // takes pcm over
-    nanoaudio::CallbackGate mGate;      // the callback reads mPcm; it changes only under a Hold
     std::vector<int16_t> mPcm;          // stereo interleaved S16, master gain baked in
     int   mRate = 48000;                // the clip's
     void* mStream = nullptr;            // nanoplat::AudioStream*
-    int   mStreamRate = 0;              // what it was opened at
     unsigned mStreamSerial = 0;         // which stream that is, so a late recovery leaves the next one alone
     std::mutex mStreamM;                // guards all of the above
     nanoaudio::SfxVoices mVoices;

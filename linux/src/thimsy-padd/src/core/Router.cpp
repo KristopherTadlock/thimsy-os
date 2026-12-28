@@ -91,38 +91,42 @@ void Router::updateMouse() {
     // A launch in front: the stage's pid, else the game's (followGame), as the hotkey router has it.
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
-    if (on == mouse_.active()) return;
-    // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
-    releasePadTaps(/*all=*/true);
-    std::vector<OutEvent> out;
-    // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
-    if (on && !browser_.active()) host_->mouseDevice(true);
-    if (!on && !browser_.active()) settleXform(PadMode::Game);
-    mouse_.setActive(on, now_, &out);
-    if (!on && browser_.active()) {
-        // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
-        // browser's, and an axis put back here would stay deflected.
-        out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }),
-                  out.end());
+    if (on != mouse_.active()) {
+        // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
+        releasePadTaps(/*all=*/true);
+        std::vector<OutEvent> out;
+        // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
+        if (on && !browser_.active()) host_->mouseDevice(true);
+        if (!on && !browser_.active()) settleXform(PadMode::Game);
+        mouse_.setActive(on, now_, &out);
+        if (!on && browser_.active()) {
+            // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
+            // browser's, and an axis put back here would stay deflected.
+            out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }),
+                      out.end());
+        }
+        if (!out.empty()) host_->padEvents(out);
+        if (on) modeXform(PadMode::Mouse);
+        if (!on && !browser_.active()) host_->mouseDevice(false);
+        host_->route(on ? "mouse mode on" : "mouse mode off");
     }
-    if (!out.empty()) host_->padEvents(out);
-    if (on) modeXform(PadMode::Mouse);
-    if (!on && !browser_.active()) host_->mouseDevice(false);
-    host_->route(on ? "mouse mode on" : "mouse mode off");
+    tellMouse();
 }
 
-void Router::sayMouseMode() {
-    bool on = mouseSaidOn_;
-    if (mouse_.active()) {
-        // Nano's menu over the browser: Browser Mode only steps aside, and has the pad again as the menu closes.
-        if (!browserInFront_ || !intercept_) on = true;
-    } else if (!mouseWanted_ || !chords_.config().bindings || browser_.active()) {
-        on = false;
+void Router::tellMouse() {
+    // The session hears a changed value only, so a change without a word empties the key: the next is heard.
+    const auto tell = [this](bool on, const char* said) {
+        if (mouseTold_ == on) return;
+        mouseTold_ = on;
+        host_->set(pp::kMouseSaidKey, said);
+    };
+    if (hot_.launch().empty()) {
+        tell(false, "");   // the game went, and Mouse Mode with it: nothing to say at the home
+        return;
     }
-    // Else it waits, still switched on: no game is in front. Nano's home turns the switch off, which says it.
-    if (on == mouseSaidOn_) return;
-    mouseSaidOn_ = on;
-    host_->set(pp::kMouseSaidKey, on ? "on" : "off");
+    if (!chords_.config().bindings) tell(mouse_.active(), "");   // the Controller Bindings row says it
+    if (intercept_ || browserInFront_) return;
+    tell(mouse_.active(), mouse_.active() ? "on" : "off");
 }
 
 void Router::updateBrowser() {
@@ -194,6 +198,8 @@ KeyHook Router::builtInHook() {
         startSelect_.keys(Chords::kBuiltIn, rest);  // published after the call (runActions)
         const std::set<uint16_t> chordKeep = chords_.keys(Chords::kBuiltIn, rest, now_, &actions_);
         keep.insert(chordKeep.begin(), chordKeep.end());
+        const std::set<uint16_t> given = chords_.takeGiven(Chords::kBuiltIn);
+        if (!given.empty()) merger_->giveBack(given);
         return keep;
     };
 }
@@ -251,7 +257,11 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
         host_->route("docked and asleep: a controller's button wakes the device");
         host_->set(pp::kSessionRequestKey, pp::kDockWakeVerb);
     }
-    return v != DockWake::Verdict::Pass;
+    if (v != DockWake::Verdict::Pass) return true;
+    // A press while the screen is off and a game is frozen (a sleep without a suspend, a doze) would
+    // wait in the game's queue and reach it at the wake. Releases and sticks go on: the state is right
+    // when the game runs again.
+    return asleep_ && chords_.gameRunning() && e.type == EV_KEY && e.value == 1;
 }
 
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
@@ -780,7 +790,7 @@ void Router::begin(int64_t nowNs, bool scanning) {
     settling_ = scanning;
     // Mouse mode is off when padd starts (gammapad's main): a switch left on by an earlier padd goes.
     if (mouseWanted(host_->get(pp::kMouseActiveKey))) host_->set(pp::kMouseActiveKey, "0");
-    // What that padd said is no message of this one's, and must not hide the next.
+    // What that padd said must not hide this one's first word.
     if (!host_->get(pp::kMouseSaidKey).empty()) host_->set(pp::kMouseSaidKey, "");
     const std::string players = host_->playersTable();
     for (size_t at = 0; at < players.size();) {
@@ -1029,7 +1039,7 @@ void Router::applySettings(int64_t nowNs) {
     motor_ = motorLevelFrom(get);
     chords_.setConfig(chordConfigFrom([this](const std::string& k) { return host_->get(k); }, spec_.hotkey,
                                       stickClicks(), spec_.back, spec_.backFallback));
-    chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
+    chords_.setGame(host_->get(pp::kStagePidKey));
     chords_.setMenuShown(on);
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
@@ -1130,7 +1140,7 @@ int64_t Router::nextDeadlineNs() const {
     return next;
 }
 
-// ---- Back held 3 s (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
+// ---- Back held 3 s, or a lone function button 2 s (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
 
 void Router::goHome(bool quitSent) {
     namespace backhold = android::backhold;
@@ -1150,14 +1160,22 @@ void Router::goHome(bool quitSent) {
                         android::keeprule::listHas(get, pp::kKeepRunningPkgsKey, pkg);
     }
     const backhold::Plan p = backhold::plan(s);
-    if (p.raise) {
+    if (p.raise && !s.gameRunning) {
+        // Intercept left on after the game and its overlay ended: Nano's home is in front already. A raise
+        // would show a menu nobody draws; the pad goes back to the home.
+        host_->route("go-home: no game is running, Nano's home is in front");
+        leases_.clear();
+        setIntercept(false);
+    } else if (p.raise) {
         // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every
         // pop-up and menu on it and answers in home_ack (NanoMenuOverlay.cpp overlayGoHomeStep).
         for (int c : tapClients_) leases_.insert(c);
         if (!leases_.empty()) setIntercept(true);
-        host_->set(pp::kShowOverlayKey, "1");
+        // The request before the raise: a raise that finds it does not hold the game, which has to run
+        // to save as it closes (NanoMenuOverlay.cpp overlayShow).
         goHomeFails_ = 0;
         sendGoHome();
+        host_->set(pp::kShowOverlayKey, "1");
     }
     // ESC and STOP in one: the profile's quit (the emulator's own quit key, then the stage's close).
     if (p.quit) hot_.run("quit", now_, &hotOut_);
@@ -1175,16 +1193,20 @@ void Router::checkGoHome() {
     if (goHomeCheckAt_ < 0 || now_ < goHomeCheckAt_) return;
     goHomeCheckAt_ = -1;
     if (backhold::nanoUp(goHomeSeq_, host_->get(pp::kHomeAckKey))) return;
-    // The game has ended meanwhile (its quit took a while): Nano's home comes back by itself and no
-    // overlay is left to answer. Asked again, the home would take show_overlay for a menu over it and
-    // draw nothing until it drops the key.
-    const bool ended = !chords_.gameRunning();
-    switch (ended ? backhold::Fallback::Recover : backhold::fallbackFor(++goHomeFails_)) {
+    if (!chords_.gameRunning()) {
+        // The game ended, and its overlay with it, before the answer: Nano's home is what comes up. Asking
+        // again would raise a menu nobody draws.
+        host_->route("go-home: the game has ended, Nano's home is in front");
+        leases_.clear();
+        setIntercept(false);
+        return;
+    }
+    switch (backhold::fallbackFor(++goHomeFails_)) {
         case backhold::Fallback::None: break;
         case backhold::Fallback::Reassert:
             host_->route("go-home: no answer from Nano's overlay, asking again");
-            host_->set(pp::kShowOverlayKey, "1");
             sendGoHome();
+            host_->set(pp::kShowOverlayKey, "1");
             break;
         case backhold::Fallback::Recover:
             // As the 10 s emergency: the pad back to the game and the overlay reset by the stage.
@@ -1320,7 +1342,7 @@ void Router::followGame() {
     }
     hot_.setGame(definition, launch, now_, &hotOut_);
     hot_.setStage(!stagePid.empty());
-    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
+    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
     // itself (core/DockWake.h).
@@ -1489,7 +1511,6 @@ void Router::runActions() {
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     updateBrowser();
     updateMouse();
-    sayMouseMode();
     host_->deadline(nextDeadlineNs());
 }
 

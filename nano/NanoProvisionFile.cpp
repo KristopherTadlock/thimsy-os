@@ -17,6 +17,7 @@
 
 #include <utils/Log.h>
 
+#include "NanoHotkeyCombo.h"
 #include "NanoOwnedFiles.h"
 
 namespace android {
@@ -447,19 +448,23 @@ static bool namesPadByIds(const std::string& v) {
 }
 
 // The decision for one key of a "onceIfDefault" rule (player bindings,
-// padmerge56 section 15): recorded either way, written only where the key
+// padmerge56 section 15, and RetroArch's menu combo): recorded either way, written only where the key
 // is missing, empty, or still one of the rule's listed defaults for it, so
 // a value the user set is never replaced and a recorded key is never
 // written again. False to leave it (recorded before, no sidecar, or the
 // user's value stands); the key still joins *newly in the last case.
+// With "onlyDefaults" a missing key is left to the emulator (nothing is
+// recorded yet), and an empty one is the user's.
 static bool onceIfDefaultValue(const RuleState& st, const std::set<std::string>& done,
                         const njson::Value& rule, const std::string& key, bool present,
                         const std::string& cur, const std::string& want,
                         std::set<std::string>* newly, std::string* out) {
     const std::string rec = recordKeyFor(rule, key);
-    if (st.sidecar.empty() || done.count(rec)) return false;
+    const bool only = rule.getBool("onlyDefaults");
+    if (st.sidecar.empty() || done.count(rec) || (only && !present)) return false;
     newly->insert(rec);
     if (present && cur == want) return false;
+    if (only && cur.empty()) return false;
     if (!present || cur.empty()) {
         *out = want;
         return true;
@@ -471,7 +476,8 @@ static bool onceIfDefaultValue(const RuleState& st, const std::set<std::string>&
             const std::string dv = valueText(d);
             // XML values are compared as they sit in the file (escaped) and
             // as the rule lists them (raw): either spelling is the default.
-            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur))) {
+            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur)) ||
+                (dv == kRaMovedDefault && st.raComboMoved && cur == hkcombo::kRaComboMoved)) {
                 *out = want;
                 return true;
             }
@@ -490,7 +496,8 @@ bool validRule(const njson::Value& rule) {
     static const char* const kKeys[] = {"file", "format", "mode", "values", "defaults",
                                         "section", "type", "template", "mkdir", "always",
                                         "onceFile", "requires", "binds", "separator", "assign",
-                                        "freeKey", "stickClicks", "unique", "players", "slots"};
+                                        "freeKey", "stickClicks", "unique", "players", "slots",
+                                        "onlyDefaults"};
     for (const auto& kv : rule.obj) {
         bool known = false;
         for (const char* k : kKeys) known = known || kv.first == k;
@@ -580,6 +587,8 @@ bool validRule(const njson::Value& rule) {
                 sl.getString("name").empty())
                 return false;
     }
+    if (const njson::Value* o = rule.find("onlyDefaults"))
+        if (!o->isBool() || mode != "onceIfDefault" || format != "ini") return false;
     if (const njson::Value* t = rule.find("template"))
         if (!t->isString()) return false;
     if (const njson::Value* m = rule.find("mkdir")) {
@@ -607,10 +616,11 @@ bool validRule(const njson::Value& rule) {
 // and record nothing (ProvisionState::controllerEnable).
 bool playerRule(const njson::Value& rule) {
     const std::string format = rule.getString("format", "ini");
+    const njson::Value* values = rule.find("values");
+    if (values && values->isObject() && values->find(hkcombo::kRaComboKey)) return false;
     if (rule.getString("mode", "add") == "onceIfDefault" || format == "ini_section" ||
         format == "json_players" || format == "json_slots")
         return true;
-    const njson::Value* values = rule.find("values");
     return format == "xml_prefs" && values && values->isObject() &&
            (values->find("pref_player1_inputdevice") != nullptr || values->find("playerMap") != nullptr);
 }
@@ -673,6 +683,7 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
         if (t.substr(1, t.size() - 2) == section) { found = true; begin = i + 1; }
     }
     if (!found) {
+        if (rule.getBool("onlyDefaults")) return true;   // the emulator writes the whole section
         if (sticks && st.comboOnSticks) {   // nothing of Nano's to take off
             if (!owned.empty()) stickRecord(st, t.path, {});
             return true;

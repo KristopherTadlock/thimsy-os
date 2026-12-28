@@ -227,6 +227,18 @@ int main(int argc, char** argv) {
     if (overlayMode) return runOverlayInstance();
     nanolinux::controlkeys::setLaunchHandler(nanolinux::launcher::launchFromHandshake);  // G7-launch-b
 
+    // The Nano before this one crashed with a launch queued (CU-NANO-HEAP-2): this one hands it over and
+    // ends, with no menu and no screen. Always an exit: the session starts the home when the game ends, or
+    // at once when there was nothing to hand over.
+    if (envSet(nanolinux::launcher::kLaunchAgainVar)) {
+        const nanolinux::launcher::LinuxLauncher::Leave again =
+                nanolinux::launcher::launchAgain(getenv(nanolinux::launcher::kLaunchAgainVar));
+        nanolinux::controlkeys::uninstall();
+        nanocompat::endProcess(again == nanolinux::launcher::LinuxLauncher::Leave::NoLaunch
+                                       ? nanolinux::launcher::kExitNoLaunch
+                                       : nanolinux::launcher::kExitLaunchOver);
+    }
+
     ALOGI("Thimsy Nano starting (Linux)");
     sp<NanoMenu> nano = nanoBootSequence(nullptr);
     // The thread runs: nanoBootSequence() ends the process (status 1, a crash to the session) when it
@@ -239,24 +251,30 @@ int main(int argc, char** argv) {
     // A launch ends the menu thread (Nano's launch sites still exit); the launcher has queued the
     // game. A parked copy of its app that makes way is closed first, which can take many seconds, so
     // the menu is still there for the threads it leaves behind (settleParked(); the watchdog leaves a
-    // menu alone once a launch was asked for). Then drop the menu (~NanoMenu lets go of the pads
-    // threadLoop grabbed on its way out and closes them), hand the launch over and exit at once, as
-    // Android's home exits when it starts a game: threads ~NanoMenu leaves behind (the render
-    // watchdog, which reads NanoMenu every 2 s, and the detached scan workers) end with the process
-    // instead of reading the freed menu for as long as the game runs. leaveQueued() writes /run/thimsy/launch.json and sends
+    // menu alone once a launch was asked for). Then the launch is handed over, and only then the menu
+    // dropped (~NanoMenu lets go of the pads threadLoop grabbed on its way out, closes them, and writes a
+    // playlist just changed): it ends a dozen workers and frees everything, and a crash in there, when the
+    // screen is long given up, cost the launch (CU-NANO-HEAP-2). The session starts nothing before Nano has
+    // gone, however it goes. Nano exits at once after it, as Android's home exits when it starts a game:
+    // threads ~NanoMenu leaves behind (the render watchdog, which reads NanoMenu every 2 s, and the detached
+    // scan workers) end with the process instead of reading the freed menu for as long as the game runs.
+    // leaveQueued() writes /run/thimsy/launch.json and sends
     // thimsy-session the request "<seq>:launch" (CU-LAUNCH-NANO-1); Nano starts nothing. The session
     // holds Nano's restart from the request on, starts the game and sets sys.thimsy.game.pid, so
     // Nano never takes the panel or the pad from it, and starts Nano without a back-off when the
     // game ends or the launch is refused (kExitLaunchOver). Only under the test switch
     // THIMSY_LAUNCH_FORK=1 does Nano fork the game itself and leave it running with
-    // sys.thimsy.game.pid set (CU-LAUNCH-NANO-2; linux-host-impls-1, -2, -6).
+    // sys.thimsy.game.pid set (CU-LAUNCH-NANO-2; linux-host-impls-1, -2, -6): the menu goes first there,
+    // since that game starts at once and needs the pads.
     nanolinux::launcher::settleParked();
-    nano.clear();
+    const nanolinux::launcher::LinuxLauncher* launcher = nanolinux::launcher::linuxLauncher();
+    if (launcher && launcher->start() == nanolinux::launcher::Start::Fork) nano.clear();
     int gamePid = -1;
     const nanolinux::launcher::LinuxLauncher::Leave end = nanolinux::launcher::leaveQueued(&gamePid);
     if (end == nanolinux::launcher::LinuxLauncher::Leave::Started)
         ALOGI("Thimsy Nano: the launched game (pid %d) runs on; thimsy-session starts Nano when it ends",
               gamePid);
+    nano.clear();
     ALOGI("Thimsy Nano: menu thread ended, exiting");
     nanolinux::controlkeys::uninstall();
     // No return: the threads left behind must not see the globals destroyed. A crash there would be this

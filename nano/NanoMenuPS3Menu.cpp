@@ -34,6 +34,7 @@
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWizText.h"    // wiztext: where the texts of the network and Bluetooth wizard go
 #include "NanoOskText.h"    // nanoosk::visibleText: the end of a long value in the wizard's text field
 #include "NanoScraper.h"   // nanoscraper::cacheKey for the per-game custom boxart cache path
@@ -52,6 +53,7 @@
 #include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
+#include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoListMove.h"  // where each game of a changed list is now
 #include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
@@ -132,6 +134,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/OverlayLayer.h"  // appBehind: the return place is the home's where the overlay ends with the game
 #include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
@@ -157,10 +160,13 @@ static std::string ps3Fmt(const char* fmt, ...) {
 
 // english names the function button with one %s, or %1$s each time: translated, with the name this
 // device's button has (devkeys::functionPrompt), so prompts read "Mode + R1" on a device with a Mode
-// button. i18n_check holds each fnText key to that.
-static std::string fnText(const char* english) {
+// button. i18n_check holds each fnText key to that. holdMs: the text names the button's 3 s hold, shown
+// with this device's (devkeys::withHoldSeconds).
+static std::string fnText(const char* english, long holdMs = devkeys::kFunctionHoldMs) {
     const std::string name = devkeys::functionPrompt();
     const char* fmt = trDyn(english);
+    std::string held;
+    if (holdMs != devkeys::kFunctionHoldMs) fmt = (held = devkeys::withHoldSeconds(fmt, holdMs)).c_str();
     const int n = snprintf(nullptr, 0, fmt, name.c_str());
     if (n <= 0) return english;
     std::string out((size_t)n + 1, '\0');
@@ -379,28 +385,26 @@ static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     return tex;
 }
 
-// libpng loader -> full-COLOUR RGBA texture from an ABSOLUTE path. Used for the
-// real APK icons cached at /data/system/nano_app_icons/<pkg>.png. Same as
-// loadPs3IconTex but keeps the original RGB (no silvery-white force) and takes an
-// absolute path. Returns 0 on any failure (missing file / decode error).
-GLuint NanoMenu::loadColorIconTexAbs(const char* absPath) {
+// The pixels of a PNG as RGBA, 8 bits a channel; false on any failure. maxSide: larger is refused. The vectors are the caller's: libpng leaves a broken file by longjmp, which runs no destructor, so
+// ones made here would leak at every try.
+static bool readColorPng(const char* absPath, int maxSide, std::vector<unsigned char>& pixels,
+                         std::vector<png_bytep>& rows, int& w, int& h) {
     FILE* fp = fopen(absPath, "rb");
-    if (!fp) return 0;
+    if (!fp) return false;
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) { fclose(fp); return 0; }
+    if (!png) { fclose(fp); return false; }
     png_infop info = png_create_info_struct(png);
-    if (!info) { png_destroy_read_struct(&png, nullptr, nullptr); fclose(fp); return 0; }
-    if (setjmp(png_jmpbuf(png))) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return 0; }
+    if (!info) { png_destroy_read_struct(&png, nullptr, nullptr); fclose(fp); return false; }
+    if (setjmp(png_jmpbuf(png))) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false; }
     png_init_io(png, fp);
     png_read_info(png, info);
-    int w = png_get_image_width(png, info);
-    int h = png_get_image_height(png, info);
-    if (w > kIconSideMax || h > kIconSideMax) {
-        png_destroy_read_struct(&png, &info, nullptr); fclose(fp);
-        return 0;
-    }
+    w = png_get_image_width(png, info);
+    h = png_get_image_height(png, info);
     int color = png_get_color_type(png, info);
     int depth = png_get_bit_depth(png, info);
+    if (w > maxSide || h > maxSide) {
+        png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return false;
+    }
     if (depth == 16) png_set_strip_16(png);
     if (color == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
     if (color == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
@@ -410,20 +414,55 @@ GLuint NanoMenu::loadColorIconTexAbs(const char* absPath) {
         png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
     png_read_update_info(png, info);
     size_t rowbytes = png_get_rowbytes(png, info);
-    std::vector<unsigned char> pixels(rowbytes * (size_t)h);
-    std::vector<png_bytep> rows((size_t)h);
+    pixels.resize(rowbytes * (size_t)h);
+    rows.resize((size_t)h);
     for (int y = 0; y < h; y++) rows[(size_t)y] = pixels.data() + (size_t)y * rowbytes;
     png_read_image(png, rows.data());
     png_destroy_read_struct(&png, &info, nullptr);
     fclose(fp);
+    return true;
+}
+
+// libpng loader -> full-COLOUR RGBA texture from an ABSOLUTE path. Used for the
+// real APK icons cached at /data/system/nano_app_icons/<pkg>.png. Same as
+// loadPs3IconTex but keeps the original RGB (no silvery-white force) and takes an
+// absolute path. Returns 0 on any failure (missing file / decode error).
+// listed: an icon the platform's own app list names (CU-APP-ICONS). It is one size for
+// every screen, so it gets mipmaps, and a user's definition may name it, so a picture
+// larger than an icon is refused.
+GLuint NanoMenu::loadColorIconTexAbs(const char* absPath, bool listed) {
+    constexpr int kMaxListedIcon = 1024;
+    std::vector<unsigned char> pixels;
+    std::vector<png_bytep> rows;
+    int w = 0, h = 0;
+    if (!readColorPng(absPath, listed ? kMaxListedIcon : kIconSideMax, pixels, rows, w, h)) return 0;
     GLuint tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    // OpenGL ES 2 has mipmaps for power-of-two sizes only: the image's icons are 256, a user's may not be.
+    const bool mips = listed && w > 0 && h > 0 && (w & (w - 1)) == 0 && (h & (h - 1)) == 0;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (mips) glGenerateMipmap(GL_TEXTURE_2D);
+    return tex;
+}
+
+// An app's own icon, cached per package (successes only). The menus ask when they build their rows, so a
+// missing one is looked for at each open; a view drawn every frame says so and looks again after a while.
+GLuint NanoMenu::appIconTex(const std::string& pkg, bool everyFrame) {
+    auto cached = mPs3AppIcons.find(pkg);
+    if (cached != mPs3AppIcons.end()) return cached->second;
+    const std::string file = mAppIconSource.file(pkg);
+    if (file.empty()) return 0;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (everyFrame && !mAppIconMisses.due(pkg, now)) return 0;
+    const GLuint tex = loadColorIconTexAbs(file.c_str(), mAppIconSource.listed);
+    if (tex) mPs3AppIcons[pkg] = tex;
+    else     mAppIconMisses.missed(pkg, now);
     return tex;
 }
 
@@ -767,7 +806,8 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
         it.action = 0;
         it.value = "On";
         it.desc = fnText("On this device the %s button is the Home button, which can't be given to games. "
-                         "It always opens the Quick Menu, and holding it for 3 seconds returns to the home screen.");
+                         "It always opens the Quick Menu, and holding it for 3 seconds returns to the home screen.",
+                         devkeys::current().functionHoldMs());
     } else if (it.binding && !strcmp(it.binding->key, "persist.gammaos.nano.mode_quick_settings")
                && devkeys::current().sharedBack) {
         // Back is the button there: a tap stays Back, and the switch off leaves it plain Back.
@@ -784,24 +824,58 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
 // normal maps come back through nmapForIcon's cache (refilled on a miss). Callers that
 // copied the old handles into Ps3Cat/Ps3Item entries must rebuild them (buildPs3Cats).
 void NanoMenu::ps3LoadCatIcons() {
-    static const char* kCatIconFiles[6] = {
-        "xmb_icon_001.png", "xmb_icon_002.png", "xmb_icon_003.png",
-        "xmb_icon_004.png", "xmb_icon_005.png", "xmb_icon_006.png",
-    };
-    const int catCap = ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         if (mPs3CatTex[i]) glDeleteTextures(1, &mPs3CatTex[i]);
-        mPs3CatTex[i] = loadPs3IconTex(kCatIconFiles[i], catCap);
-        mPs3CatNmap[i] = nmapForIcon(i + 1);   // category icons are xmb_icon 1..6
+        mPs3CatTex[i] = 0;
+        ps3LoadCatIcon(i);
     }
-    // Quick Menu category icon (free slot 6): the xmb_icon_054 power glyph + its
-    // glass normal map, so the new category renders the live-wave glass effect.
-    if (mPs3CatTex[6]) glDeleteTextures(1, &mPs3CatTex[6]);
-    mPs3CatTex[6]  = loadPs3IconTex("xmb_icon_054.png", catCap);
-    mPs3CatNmap[6] = nmapForIcon(54);
 }
 
-void NanoMenu::initPs3Menu() {
+void NanoMenu::ps3LoadCatIcon(int i) {
+    // Category icons are xmb_icon 1..6. The Quick Menu category icon (free slot 6) is the
+    // xmb_icon_054 power glyph + its glass normal map, so the new category renders the live-wave
+    // glass effect.
+    static const int kCatIcons[7] = {1, 2, 3, 4, 5, 6, 54};
+    if (i < 0 || i >= 7 || mPs3CatTex[i]) return;
+    char file[32];
+    snprintf(file, sizeof(file), "xmb_icon_%03d.png", kCatIcons[i]);
+    mPs3CatTex[i] = loadPs3IconTex(file, ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512));
+    mPs3CatNmap[i] = nmapForIcon(kCatIcons[i]);
+}
+
+// The icons buildPs3Cats asks for, one at a time (512x512 PNGs, 10 to 30 ms each on an A55): the
+// overlay's build ahead fills the icon caches with them, and the build itself then finds them there.
+// An icon missing here is only loaded by the build instead.
+bool NanoMenu::ps3MenuIconAhead(int at) {
+    static const std::vector<int> icons = [] {
+        std::vector<int> v = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+        for (int c = 0; c < kPs3DataCatCount; c++)
+            for (int i = 0; i < kPs3DataCats[c].itemCount; i++) {
+                const int icon = kPs3DataCats[c].items[i].icon >= 0 ? kPs3DataCats[c].items[i].icon : 5;
+                if (std::find(v.begin(), v.end(), icon) == v.end()) v.push_back(icon);
+            }
+        return v;
+    }();
+    if (at < 0) return false;
+    if (at < (int)icons.size()) {
+        (void)iconTexForIcon(icons[at]);
+        (void)nmapForIcon(icons[at]);
+        return true;
+    }
+    at -= (int)icons.size();
+    static const int kBevels[] = {15, 16, 19, 20};   // Recently Played, a system without its own, Applications, Pinned Apps
+    if (at < 4) {
+        (void)bevelForIconIdx(kBevels[at]);
+        return true;
+    }
+    at -= 4;
+    if (at >= (int)mXmbSystems.size()) return false;
+    const XmbSystem& sys = mXmbSystems[at];
+    if (sys.enabled && !(sys.roms.empty() && sys.builtin)) resolveSystemIcon(sys.iconRef, nullptr, nullptr);
+    return true;
+}
+
+void NanoMenu::initPs3Menu(bool warmText) {
     if (mPs3MenuBuilt) return;
     // Clear any stale BT receive-mode flag left by a prior session that exited
     // mid-receive, so the BondStateMachine inbound branch can't suppress Settings
@@ -815,8 +889,31 @@ void NanoMenu::initPs3Menu() {
     if (mPs3UiScale < 0.5f || mPs3UiScale > 2.0f) mPs3UiScale = 1.12f;
     loadCatOrder();   // home category order + visibility (before buildPs3Cats below)
     initGlassIcons();
-    ps3LoadCatIcons();
+    for (int i = 0; i < 7; i++) ps3LoadCatIcon(i);
     buildPs3Cats();
+    if (warmText)
+        for (int part = 0; ps3MenuWarmText(part); part++) {}
+    loadPs3ThemeSettings();   // apply any saved Theme Settings (colour / day-night)
+    buildTimezoneList();      // populate mTzEntries + pre-select the current zone so
+                              // Settings -> Date and Time shows the live "Time Zone" value
+    mPs3MenuBuilt = true;
+    ALOGI("ps3menu: built %zu categories", mPs3Cats.size());
+    // DSi theme: after an app exit this is a fresh process, so replay the saved nav path to
+    // return to the exact card we launched from (one-shot; no-op when the prop is empty). Not in an
+    // overlay that ends with its game (Linux): the home that starts then is the one to return there, and
+    // the menu built behind the game would have taken the place away from it at every launch.
+    if (!mOverlayMode || mOverlayWallpaper ||
+        nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked)
+        ndsRestoreReturnPath();
+    returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
+}
+
+// initPs3Menu's pre-warm, a part at a time: a root row of the static tree with all below it, then a
+// built category, then a quarter of the keyboard at one size. Each part is a few milliseconds to a few
+// tens (on Mesa's Panfrost every new glyph is a GPU job of its own, so a part is kept small). The
+// overlay's build ahead runs them with rests between; everywhere else they run in one go.
+bool NanoMenu::ps3MenuWarmText(int part) {
+    if (part < 0) return false;
     // Pre-warm everything the first draw of any submenu would otherwise build
     // lazily inside a single frame: the glass normal maps for every icon in
     // the static DATA tree, and the glyph-atlas entries (+ width cache) for
@@ -861,19 +958,24 @@ void NanoMenu::initPs3Menu() {
                 }
             };
         for (int ci = 0; ci < kPs3DataCatCount; ci++) {
-            warmStr(kPs3DataCats[ci].name, sCat, 0.0f);
-            warm(kPs3DataCats[ci].items, kPs3DataCats[ci].itemCount);
+            const int n = kPs3DataCats[ci].itemCount > 0 ? kPs3DataCats[ci].itemCount : 1;
+            if (part >= n) { part -= n; continue; }
+            if (part == 0) warmStr(kPs3DataCats[ci].name, sCat, 0.0f);
+            if (part < kPs3DataCats[ci].itemCount) warm(kPs3DataCats[ci].items + part, 1);
+            return true;
         }
         // (b) Dynamically-built rows (console/system tiles, Recently Played,
         // Applications, Game Systems): their labels/values are NOT in the static
         // DATA tree, so without this they rasterize on demand on first scroll.
         for (const auto& cat : mPs3Cats) {
+            if (part-- > 0) continue;
             warmStr(cat.name.c_str(), sCat, 0.0f);
             for (const auto& it : cat.items) {
                 warmStr(it.label.c_str(), sLabel, sActive);
                 warmStr(it.desc.c_str(),  sDesc, 0.0f);
                 warmStr(it.value.c_str(), sLabel, 0.0f);
             }
+            return true;
         }
         // (c) On-screen keyboard glyphs. The OSK was the one screen NOT warmed
         // here, so opening it cold-rasterized ~95 printable ASCII at its own
@@ -891,26 +993,24 @@ void NanoMenu::initPs3Menu() {
             // keys 1.85/1.35, candidate 1.7, action 1.6, lang 1.5, superscript
             // 1.0/0.85).
             static const float oskMul[] = {2.0f, 1.85f, 1.7f, 1.6f, 1.5f, 1.35f, 1.0f, 0.85f};
-            char ch[2] = {0, 0};
-            for (float m : oskMul) {
-                const float sc = m * osf;
-                for (int c = 0x20; c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, sc); }
-            }
+            auto keysAt = [&](float sc) {   // true: it was this part's
+                for (int from = 0x20; from < 0x7f; from += 24) {
+                    if (part-- > 0) continue;
+                    char ch[2] = {0, 0};
+                    for (int c = from; c < from + 24 && c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, sc); }
+                    return true;
+                }
+                return false;
+            };
+            for (float m : oskMul)
+                if (keysAt(m * osf)) return true;
             const float tks = oskTouchKeyScale();   // the touch keyboard's keys
             if (tks != osf)
                 for (float m : {1.85f, 1.7f, 1.35f, 1.0f, 0.85f})
-                    for (int c = 0x20; c < 0x7f; c++) { ch[0] = (char)c; (void)measureText(ch, m * tks); }
+                    if (keysAt(m * tks)) return true;
         }
     }
-    loadPs3ThemeSettings();   // apply any saved Theme Settings (colour / day-night)
-    buildTimezoneList();      // populate mTzEntries + pre-select the current zone so
-                              // Settings -> Date and Time shows the live "Time Zone" value
-    mPs3MenuBuilt = true;
-    ALOGI("ps3menu: built %zu categories", mPs3Cats.size());
-    // DSi theme: after an app exit this is a fresh process, so replay the saved nav path to
-    // return to the exact card we launched from (one-shot; no-op when the prop is empty).
-    ndsRestoreReturnPath();
-    returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
+    return false;
 }
 
 // Theme Settings appearance rows that only affect one home theme are hidden in the others,
@@ -1367,15 +1467,8 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
         // (nmapTex=0 -> drawIconTex colour path, no glass). Only successes are
         // cached, so a cache that is not populated yet retries on the next open.
         const std::string& pkg = mAppEntries[i].packageName;
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) {
-            appTex = cached->second;
-        } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;   // cache successes only
-        }
+        // Linux's list names each icon's file (appIconTex, CU-APP-ICONS).
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) {
             it.iconTex = appTex; it.nmapTex = 0;          // flat, full-colour app icon
         } else {
@@ -1404,15 +1497,7 @@ void NanoMenu::buildPinnedAppsSubmenu(Ps3Level& out) {
         it.kind = PS3_APP; it.a = appIdx; it.payloadStr = pkg;
         it.iconR = it.iconG = it.iconB = 1.0f;
         // Same real-icon resolution as buildAppSubmenu (DE cache -> disk -> bevelled placeholder).
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) {
-            appTex = cached->second;
-        } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;
-        }
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) { it.iconTex = appTex; it.nmapTex = 0; }
         else { it.iconTex = mIconTextures[16]; it.nmapTex = bevel; }
         out.items.push_back(it);
@@ -1556,6 +1641,7 @@ enum {
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
     QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
     QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
+    QA_MOUSE_MODE,       // Quick Menu > Controller over an app: Mouse Mode On/Off (CU-ARCD-PAD-MENUS-5)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2146,7 +2232,7 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // (OWNER_DECISIONS_45.md wiibmap53-8).
     if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
     // The emulator's own menu (parity item 21, NanoQuickEmuMenu.h; DECISIONS.md CU-SEEDLESS-SCREENS-2):
-    // "SeedlessDS Menu" over a game whose profile says menu_row (Linux's only; Android opens it with
+    // "SeedlessDS Menu" over an emulator whose profile says menu_row (Linux's only; Android opens it with
     // Back). After Power and Button Map, so the cursor still lands where it did (D11, wiibmap53-8). The
     // label is translated here: "%s Menu" with the profile's name filled in, which the draw passes as is.
     {
@@ -2197,15 +2283,14 @@ bool NanoMenu::quickCloseRowShown() const {
 }
 
 // The Quick Menu's "<Emulator> Menu" row shows (parity item 21; NanoQuickEmuMenu.h): where Close shows,
-// over a game whose hotkey profile says menu_row and has a menu action, on a platform that can run that
+// over an emulator whose hotkey profile says menu_row and has a menu action, on a platform that can run that
 // action from here (nanoseam::gameMenuActionPresent: Linux). *name gets the profile's name for the label.
 // Read when the Quick Menu's rows are built, as bmapQuickRowShown is.
 bool NanoMenu::emuMenuRowShown(std::string* name) {
     if (!nanoseam::gameMenuActionPresent() || !quickCloseRowShown()) return false;
     const std::vector<nanohotkeys::Profile> profiles = nanohotkeys::loadProfiles();
-    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.game(), mRaiseFocus.pkg, profiles)) return false;
+    if (!nanoquick::emuMenuRowShown(true, mRaiseFocus.pkg, profiles)) return false;
     const nanohotkeys::Profile* p = nanoquick::emuMenuProfile(mRaiseFocus.pkg, profiles);
-    if (p == nullptr) return false;
     if (name) *name = nanoquick::emuMenuName(*p);
     return true;
 }
@@ -2217,7 +2302,7 @@ bool NanoMenu::emuMenuRowShown(std::string* name) {
 // not a Nano overlay: the Anbernic button opens the Quick Menu over it as over any game.
 void NanoMenu::emuMenuOpenFromQuickMenu() {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
-    if (!overGame) {   // the row shows only over a game; nothing to send the action to
+    if (!overGame) {   // the row shows only over a live app; nothing to send the action to
         showXmbMessage(trDyn("Unavailable"), std::string(), 200);
         return;
     }
@@ -2355,6 +2440,10 @@ static const char* const kAbxySwapDesc =
 static const char* const kControllerEnableDesc =
     "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them.";
 
+// Quick Menu > Controller's Mouse Mode row: what it is for, and the way without the menu.
+static const char* const kMouseModeDesc =
+    "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.";
+
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";
@@ -2365,6 +2454,15 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
                         "mode stop. %1$s opens this menu.")
             : fnText("Off until restart: browser controls and mouse mode stop. %s opens this menu.");
     quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings", bindingsDesc.c_str());
+    // Mouse Mode over an app or game, the Control Center tile's switch: that tile needs a second screen,
+    // and a device without sticks has no other pointer (CU-ARCD-PAD-MENUS-5). The value is read as the
+    // rows are built; the daemon turns the pointer on and off by the property.
+    if (menurows::mouseModeRowShown(quickAppBehind(), nanoseam::mouseModeRowOffered(), mRowCaps)) {
+        Ps3Item mm = quickActionItem("Mouse Mode", QA_MOUSE_MODE, 53);
+        mm.desc = kMouseModeDesc;
+        mm.value = property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0 ? "On" : "Off";
+        out.items.push_back(mm);
+    }
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
     // External Controllers (player_slots_plan.md section 10): Merge
     // Controllers, the built-in row, and each controller's player.
@@ -3811,7 +3909,7 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     if (gpLeaf(out, "Universal Hotkeys", nullptr, 5))
         out.items.back().desc = devkeys::current().sharedBack
             ? fnText("In a game, hold the %s button and press another button to save, load, fast forward or rewind. On its own, a tap is still Back, holding it for a second opens the Quick Menu, and holding it for 3 seconds closes the game.")
-            : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.");
+            : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.", devkeys::current().functionHoldMs());
     if (gpLeaf(out, "Hotkey Combo", nullptr, 5))
         out.items.back().desc = fnText("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.");
     if (gpLeaf(out, "Save State Button", nullptr, 5))
@@ -3823,7 +3921,8 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     if (gpLeaf(out, "Rewind Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button turns rewind on or off. Works where the emulator can rewind and rewind is turned on in its settings.");
     if (gpLeaf(out, "Quit Game Button", nullptr, 5))
-        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.");
+        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.",
+                                         devkeys::current().functionHoldMs());
     if (gpLeaf(out, "Hold to Quit", nullptr, 5))
         out.items.back().desc = "On: the quit button must be held for a second, so a slip cannot close the game.";
     if (gpLeaf(out, "Disc Swap Button", nullptr, 5))
@@ -4252,8 +4351,10 @@ void NanoMenu::renderColorPicker() {
     // Footer: confirm / cancel glyph hints + the hold-SELECT exit prompt & progress.
     float hintY = Y(905.0f);
     mTouch.block({0.0f, 0.0f, (float)mWidth, (float)mHeight});   // its hints are its only touch input
-    touchButtonZone(BTN_SOUTH, ps3DlgHint(XC(VW * 0.40f), true,  trDyn("Select"), hintY, S, ap));
-    touchButtonZone(BTN_EAST, ps3DlgHint(XC(VW * 0.60f), false, trDyn("Back"),   hintY, S, ap));
+    FooterHint foot[2] = {{XC(VW * 0.40f), 0, "Select", {}}, {XC(VW * 0.60f), 1, "Back", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+    touchButtonZone(BTN_SOUTH, foot[0].r);
+    touchButtonZone(BTN_EAST, foot[1].r);
     ps3DlgText(trDyn("Hold SELECT to exit"), XC(VW * 0.5f), Y(955.0f), FS(18.0f), 1.0f, 1.0f, 1.0f, 0.8f * ap, 1);
     if (mGpSelectDownMs) {
         float held = (float)((long)android::uptimeMillis() - mGpSelectDownMs) / 1000.0f;
@@ -4629,8 +4730,10 @@ void NanoMenu::renderGamepadCalib() {
         touchButtonZone(BTN_SOUTH, ps3DlgHint(XC(VW * 0.5f), true, "Done", hintY, S, ap));
     } else {
         float enterCX = XC(VW * 0.401f), cancelCX = XC(VW * 0.629f);
-        touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-        touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+        FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+        ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+        touchButtonZone(BTN_SOUTH, foot[0].r);
+        touchButtonZone(BTN_EAST, foot[1].r);
     }
 }
 
@@ -5231,14 +5334,7 @@ void NanoMenu::buildLaunchTargetAppSubmenu(Ps3Level& out) {
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_LAUNCH_PICK_APP;
         it.value = pkg; it.label = a.label;
         it.iconR = it.iconG = it.iconB = 1.0f;
-        GLuint appTex = 0;
-        auto cached = mPs3AppIcons.find(pkg);
-        if (cached != mPs3AppIcons.end()) appTex = cached->second;
-        else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-            appTex = loadColorIconTexAbs(path.c_str());
-            if (appTex != 0) mPs3AppIcons[pkg] = appTex;
-        }
+        const GLuint appTex = appIconTex(pkg);
         if (appTex != 0) { it.iconTex = appTex; it.nmapTex = 0; }
         else { it.iconTex = mIconTextures[16]; it.nmapTex = bevel; }
         out.items.push_back(it);
@@ -8371,6 +8467,9 @@ void NanoMenu::ps3XmbSelect() {
                     // Open the On/Off chooser (user: enter to see + choose the state, like the other
                     // settings) instead of flipping blind. applyThemeSetting case 33 commits it.
                     openOnOffChooser("Quick Resume", 8, mQuickResumeEnabled, 33);
+                    return;
+                case QA_MOUSE_MODE:   // applyThemeSetting case 37 commits it
+                    openOnOffChooser("Mouse Mode", 53, property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0, 37);
                     return;
                 case QA_SECONDARY_DISPLAY:
                     // On/Off chooser (consistent with the other Quick Settings tiles, which are
@@ -11725,6 +11824,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // External Controllers' rows carry their value (a player number, a controller's name): a pad's
     // name never matches a row below by chance.
     if (it.kind == PS3_QUICK && (it.a == QA_EXT_PAD || it.a == QA_EXT_PAD_SET)) return it.value;
+    if (it.kind == PS3_QUICK && it.a == QA_MOUSE_MODE) return it.value;   // read as the row was built
     const std::string& n = it.label;
     // Folder rows: show the current override (its folder name) or "Default" when unset. Read live
     // (no binding/cache) so it reflects a just-picked folder immediately.
@@ -12360,7 +12460,7 @@ TouchRect NanoMenu::ps3DlgHintG(float slotCxDev, int glyph, const char* label,
     // drawFaceGlyph opens its own solid batch for the vector glyphs so the feathered
     // primitives anti-alias even when the footer is drawn outside one.
     refreshFaceButtonPrefs();
-    if (glyph == 0 || glyph == 1) {
+    if (glyph != 2) {
         drawFaceGlyph(glyph, gcx, yDev, glyphR, lw, ap);
     } else {                     // Start: the real PlayStation Start glyph - a
                                  // right-pointing filled "play" triangle.
@@ -12376,6 +12476,18 @@ TouchRect NanoMenu::ps3DlgHintG(float slotCxDev, int glyph, const char* label,
     drawText(label, left + glyphR * 2.0f + gap, topY, fs, 1.0f, 1.0f, 1.0f, 0.95f * ap);
     const float h = fmaxf(glyphR * 2.0f, 16.0f * fs);
     return {left, yDev - h * 0.5f, groupW, h};
+}
+
+void NanoMenu::ps3DlgHintRow(FooterHint* h, int n, float frameCx, float yDev, float baseScale, float ap) {
+    const float sb = baseScale * ps3DlgFontBoost();   // ps3DlgHintG's sizes: glyph 24, gap 12, 22 px text
+    std::vector<float> cx, w;
+    for (int i = 0; i < n; i++) {
+        cx.push_back(h[i].cx);
+        w.push_back(sb * 36.0f + measureText(trDyn(h[i].label), sb * 22.0f / 16.0f));
+    }
+    const float half = ps3::gFrameW * 0.48f;
+    const float k = nanohelprow::fitSlots(cx, w, sb * 6.0f, frameCx - half, frameCx + half);
+    for (int i = 0; i < n; i++) h[i].r = ps3DlgHintG(cx[i], h[i].glyph, h[i].label, yDev, baseScale * k, ap);
 }
 
 // PS3 "diagram-style" vector illustrations (1:1 with web drawIllustration),
@@ -13812,6 +13924,15 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             mDisplayDirty = true;
             break;
         }
+        case 37: {  // Mouse Mode On/Off (sel 0 = On). The switch the Control Center tile writes.
+            const bool on = sel == 0;
+            property_set("sys.gammaos.gamepad.mouse_active", on ? "1" : "0");
+            for (auto& lvl : mPs3Stack)
+                for (auto& r : lvl.items)
+                    if (r.kind == PS3_QUICK && r.a == QA_MOUSE_MODE) r.value = on ? "On" : "Off";
+            mDisplayDirty = true;
+            break;
+        }
         case 34: {  // External Display On/Off (sel 0 = On). enable/disable display id 2 off-thread.
             mSecondaryDisplayOn = (sel == 0);
             bool on = mSecondaryDisplayOn;
@@ -14159,9 +14280,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     const std::string v = opts[mPs3DlgSel].value;
                     noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
-                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
-                    // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning
-                    // runs raComboSync first, then the rules.
+                    // RetroArch's own menu combo, where it is L3 + R3, moves off it while the hotkey combo
+                    // is L3 + R3, and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8):
+                    // provisioning runs the rules, then raComboSync.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
                         std::thread([] { nanohotkeys::provision(""); }).detach();
                     // Wii Layouts: Thimsy's game files written or removed now (provisioning runs the step).
@@ -14207,7 +14328,10 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             mNdsTheme = wantDsi;
                             mMinimaTheme = wantMin;
                             mEsdeTheme = wantEsde;
-                            for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);   // ES-DE favourites count only there
+                            // ES-DE favourites and DS banner titles count only in their theme.
+                            for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
+                            applyRomNameOverridesToRecents();
+                            mPs3CatsStale = true;
                             if (wantDsi) ensureNdsAssets();
                             if (wantEsde) {   // force a (re)load of the ES-DE theme set, reset its view
                                 mEsdeLoaded = false; mEsdeInGamelist = false;
@@ -17306,12 +17430,16 @@ void NanoMenu::renderPs3Dialog() {
             if (!mPs3DlgNotice.empty() && mPs3DlgType == 2) {
                 touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
             } else {
-                touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-                touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+                FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+                ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+                touchButtonZone(BTN_SOUTH, foot[0].r);
+                touchButtonZone(BTN_EAST, foot[1].r);
             }
         } else if (mPs3DlgType == 3) {
-            touchButtonZone(BTN_SOUTH, ps3DlgHint(enterCX, true, "Enter", hintY, S, ap));
-            touchButtonZone(BTN_EAST, ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap));
+            FooterHint foot[2] = {{enterCX, 0, "Enter", {}}, {cancelCX, 1, "Cancel", {}}};
+            ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+            touchButtonZone(BTN_SOUTH, foot[0].r);
+            touchButtonZone(BTN_EAST, foot[1].r);
         }
     }
 }
@@ -17615,11 +17743,9 @@ void NanoMenu::startNetWizard() {
     wizEnter(WS_INTRO, 1);
 }
 
-// Straight to the wizard's Wi-Fi scan (Quick Menu: Wi-Fi > Scan, or the network row), turning the
-// radio on first. Back from the network list closes the wizard.
+// Straight to the wizard's Wi-Fi scan (Quick Menu: Wi-Fi > Scan, or the network row), which turns
+// the radio on first (wizNeedWifi). Back from the network list closes the wizard.
 void NanoMenu::startWifiScanWizard() {
-    bool radioOn; { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOn = mWifiRadioOn; }
-    if (!radioOn) toggleWifiRadio(true);
     startNetWizard();
     mPs3WizConn = "Wireless";
     mPs3WizWlanMode = "Scan";
@@ -17832,11 +17958,25 @@ void NanoMenu::wizSaveRetry(nanowifi::Fail fail) {
     wizEnter(WS_SAVE, 0);
 }
 
+// A scan or a connect the player asked for needs the radio: a new Linux card has Wi-Fi off, and the
+// setup's scan then showed an empty list. Until the first poll has landed the cached state is only a
+// guess, so the radio is turned on then too (harmless when it is on).
+bool NanoMenu::wizNeedWifi(bool scan) {
+    bool radioOn;
+    { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOn = mNetPollInitialised && mWifiRadioOn; }
+    if (!radioOn) toggleWifiRadio(true, scan);
+    else if (scan) startWifiScanAsync();
+    return !radioOn;
+}
+
 // The Wi-Fi work a network wizard screen starts: the scan, the connect, the connectivity test.
 void NanoMenu::wizStartNetWork(int id) {
-    if (id == WS_SCANNING) startWifiScanAsync();
+    if (id == WS_SCANNING) mPs3WizScanTurnedOn = wizNeedWifi(true);
     if (id == WS_SAVE) {                                       // real connect (Wi-Fi only)
         if (mPs3WizConn == "Wireless" && !mPs3WizSsid.empty()) {
+            // A network entered by hand comes here without a scan. No scan beside the connect: it
+            // can end the association. The connect waits for the radio (wifiConnectReady).
+            wizNeedWifi(false);
             // Connect on a saved network (Manage > Connect): its saved key, no new profile.
             if (mPs3WizSavedNetId >= 0) {
                 connectToSavedWifi(mPs3WizSavedNetId, true);
@@ -18630,9 +18770,15 @@ void NanoMenu::renderNetWizard() {
         if (property_get_bool("sys.boot_completed", false)) { mPs3WizBootDeferred = 0; wizStartNetWork(mPs3WizId); }
         mPs3WizScreenStart = mEffectTime;   // the dwell starts with the work
     }
-    // Auto-advance for the timed progress screens (scan / wired check).
-    float shownFor = mEffectTime - mPs3WizScreenStart; if (shownFor < 0.0f) shownFor += 500.0f;   // it wraps
-    if (d.kind == WK_PROGRESS && d.autoMs > 0 && shownFor * 1000.0f >= (float)d.autoMs &&
+    // Auto-advance for the timed progress screens (scan / wired check). A scan that had to turn the
+    // radio on also waits for its first networks (NanoWifiRadio.h), within a limit.
+    float shownS = mEffectTime - mPs3WizScreenStart;
+    if (shownS < 0.0f) shownS += 500.0f;   // the effect clock starts over at 500 s
+    if (d.kind == WK_PROGRESS && d.autoMs > 0 &&
+        (mPs3WizId == WS_SCANNING
+             ? nanowifi::scanPageDone((int64_t)(shownS * 1000.0f), d.autoMs, mPs3WizScanTurnedOn,
+                                      mPs3WizScanTurnedOn ? wifiRealApCount(true) : 0, mWifiScanInProgress != 0)
+             : shownS * 1000.0f >= (float)d.autoMs) &&
         !(mPs3WizId == WS_DT_SVI_PROGRESS && sClockNetEnded.load() != sClockNetRun.load())) {   // still asking
         mPs3WizStack.push_back(mPs3WizId);
         wizEnter(d.autoNext, 1);
@@ -19204,30 +19350,19 @@ void NanoMenu::renderNetWizard() {
     } else if (mPs3WizId == WS_APLIST || mPs3WizId == WS_BT_DEVICE_LIST) {
         // Three slots: Enter (Confirm) / Cancel / Search. Search re-scans the list
         // and is bound to the top face button (BTN_NORTH = X / Triangle, wizRescan).
-        const wiztext::Slots at = hints({{0.34f, "Enter"}, {0.5f, "Cancel"}, {0.66f, "Search"}});
-        const TouchRect enter = ps3DlgHint(S * at.c[0] + offX, true, "Enter", hintY, S * at.k, ap);
-        const TouchRect cancel = ps3DlgHint(S * at.c[1] + offX, false, "Cancel", hintY, S * at.k, ap);
-        if (wizTouch) { touchButtonZone(BTN_SOUTH, enter); touchButtonZone(BTN_EAST, cancel); }
-        // Search badge: route through drawFaceGlyph(3) so it follows the Button
-        // Prompts theme (letters "X" / PlayStation triangle) and gets the same ring
-        // + anti-aliasing as the Enter/Cancel badges (was a hand-rolled raw square).
-        {
-            refreshFaceButtonPrefs();
-            const char* searchTxt = trDyn("Search");
-            float sb = S * fb * at.k;   // small-panel boost, matching ps3DlgHint
-            float fs = sb * 22.0f / 16.0f, glyphR = sb * 12.0f, gap = sb * 12.0f;
-            float lw = fmaxf(sb * 2.0f, 1.5f), tw = measureText(searchTxt, fs);
-            float groupW = glyphR * 2.0f + gap + tw, left = S * at.c[2] + offX - groupW * 0.5f, gcx = left + glyphR;
-            drawFaceGlyph(3, gcx, hintY, glyphR, lw, ap);
-            drawText(searchTxt, left + glyphR * 2.0f + gap, hintY - 0.45f * 16.0f * fs, fs, 1, 1, 1, 0.95f * ap);
-            const float h = fmaxf(glyphR * 2.0f, 16.0f * fs);
-            if (wizTouch) touchButtonZone(BTN_NORTH, {left, hintY - h * 0.5f, groupW, h});
+        const float e3 = XC(VW * 0.34f), c3 = XC(VW * 0.5f), s3 = XC(VW * 0.66f);
+        // The Search badge follows the Button Prompts theme (letter X / PlayStation triangle) like the others.
+        FooterHint foot[3] = {{e3, 0, "Enter", {}}, {c3, 1, "Cancel", {}}, {s3, 3, "Search", {}}};
+        ps3DlgHintRow(foot, 3, XC(VW * 0.5f), hintY, S, ap);
+        if (wizTouch) {
+            touchButtonZone(BTN_SOUTH, foot[0].r);
+            touchButtonZone(BTN_EAST, foot[1].r);
+            touchButtonZone(BTN_NORTH, foot[2].r);
         }
     } else {
-        const wiztext::Slots at = hints({{enterAt, "Enter"}, {cancelAt, "Cancel"}});
-        const TouchRect enter = ps3DlgHint(S * at.c[0] + offX, true, "Enter", hintY, S * at.k, ap);
-        const TouchRect cancel = ps3DlgHint(S * at.c[1] + offX, false, "Cancel", hintY, S * at.k, ap);
-        if (wizTouch) { touchButtonZone(BTN_SOUTH, enter); touchButtonZone(BTN_EAST, cancel); }
+        FooterHint foot[2] = {{XC(VW * enterAt), 0, "Enter", {}}, {XC(VW * cancelAt), 1, "Cancel", {}}};
+        ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+        if (wizTouch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
     }
 }
 
@@ -20114,21 +20249,22 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
     if (d.kind != WK_TEXT) {
         const float ph = rowH, py = g.footerTop, gap = 5.0f * sc, glyphR = MW_FONT_S * sc * 0.70f, lw = fmaxf(1.5f, 2.0f * sc);
         const bool okPill = d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending()), search = d.kind == WK_SCANLIST;
-        // The words get smaller when the pills would meet: half the bar holds a pill and half the middle one.
-        const float ends = fmaxf(meas.width(trDyn("Back"), pxHint), okPill ? meas.width(trDyn("OK"), pxHint) : 0.0f);
         const float pillFixed = glyphR * 2.0f + gap + btnPad * 2.0f;
-        const float pxLegend = pxHint * wiztext::barScale(rw * 0.5f, pad + pillFixed * (search ? 1.5f : 1.0f) + 4.0f * sc, ends,
-                                                          search ? meas.width(trDyn("Search"), pxHint) : 0.0f);
-        const float fsLegend = pxLegend / (float)FONT_CHAR_H;
         auto legend = [&](int role, const char* label, int align, uint16_t code){
-            const char* lbl = trDyn(label); float lblW = measureText(lbl, fsLegend);
+            const char* lbl = trDyn(label); float lpx = pxHint, lblW = meas.width(lbl, lpx);
+            if (align == 2) {   // between Back and OK: a long translation shrinks, as in the Minima list
+                const float side = fmaxf(meas.width(trDyn("Back"), pxHint), meas.width(trDyn("OK"), pxHint)) + pillFixed;
+                const float room = rw - pad * 2.0f - side * 2.0f - btnPad * 2.0f;
+                lpx *= fmaxf(0.5f, rowfit::shrink(room - pillFixed, lblW));
+                lblW = meas.width(lbl, lpx);
+            }
             float pw = pillFixed + lblW;
             float pxx = (align == 1) ? (rx + rw - pad - pw) : (align == 2) ? (cx - pw * 0.5f) : (rx + pad);
             drawRoundedRect(pxx, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);
             if (touchWiz) touchButtonZone(code, {pxx, py, pw, ph});
             float gcx = pxx + btnPad + glyphR, gcy = py + ph * 0.5f;
             drawFaceGlyph(role, gcx, gcy, glyphR, lw, 1.0f, atc, atc, atc);   // contrast the accent pill, like the label
-            drawText(lbl, gcx + glyphR + gap, py + (ph - pxLegend) * 0.5f, fsLegend, atc, atc, atc, 1.0f);
+            drawText(lbl, gcx + glyphR + gap, py + (ph - lpx) * 0.5f, lpx / (float)FONT_CHAR_H, atc, atc, atc, 1.0f);
         };
         legend(1, "Back", 0, BTN_EAST);                                // B Back (left)
         if (okPill) legend(0, "OK", 1, BTN_SOUTH);                     // A OK (right)
@@ -20411,9 +20547,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
 
     // Footer hints (X Enter / O Cancel).
     float hintY = Y(909.0f);
-    const TouchRect enterHint = ps3DlgHint(XC(VW * 0.401f), true,  "Enter",  hintY, S, alpha);
-    const TouchRect cancelHint = ps3DlgHint(XC(VW * 0.629f), false, "Cancel", hintY, S, alpha);
-    if (touch) { touchButtonZone(BTN_SOUTH, enterHint); touchButtonZone(BTN_EAST, cancelHint); }
+    FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Cancel", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, alpha);
+    if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
 
     mTextOutlineMode = savedMode;
     mTextOutlineRatio = savedRatio;
@@ -20557,9 +20693,9 @@ void NanoMenu::renderTimezoneGlobe() {
 
     // Footer hints: Enter (select) / Cancel (back), same slots as the wizard.
     float hintY = Y(909.0f);
-    const TouchRect enterHint = ps3DlgHint(XC(VW * 0.401f), true, "Enter", hintY, S, ap);
-    const TouchRect cancelHint = ps3DlgHint(XC(VW * 0.629f), false, "Cancel", hintY, S, ap);
-    if (touch) { touchButtonZone(BTN_SOUTH, enterHint); touchButtonZone(BTN_EAST, cancelHint); }
+    FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Cancel", {}}};
+    ps3DlgHintRow(foot, 2, XC(VW * 0.5f), hintY, S, ap);
+    if (touch) { touchButtonZone(BTN_SOUTH, foot[0].r); touchButtonZone(BTN_EAST, foot[1].r); }
 }
 
 } // namespace android

@@ -7,11 +7,12 @@ family. It follows FlipBase's layout and build (FlipBase arrives here by a
 subtree merge, decision D19) and takes each family's kernel patches and device
 facts from ROCKNIX (plan section 3).
 
-Status: **built, started in QEMU, not yet on a device**. The options, defconfigs, package recipes,
+Status: **built; runs on an RG ARC-D, on no other device yet**. The options, defconfigs, package recipes,
 init scripts, board files, card assembly and the build's entry point
 (`build.sh`) are here, and CI runs their host tests (`tests/run.sh`). The first
-image started in QEMU on 2026-12-25; none has run on a device yet. `TODO.md` at
-the repository root lists what is open.
+image started in QEMU on 2026-12-25 and on an RG ARC-D on 2026-12-26
+(`docs/linux/DECISIONS.md`, CU-ARCD). `TODO.md` at the repository root lists what
+is open.
 
 ## Layout
 
@@ -37,7 +38,7 @@ the repository root lists what is open.
 | `thimsy_v8_2` | tier userland, Cortex-A55 | common, tier-v8_2, userland, gpu-panfrost, apps-alpha, dev | no |
 | `thimsy_v8_0_release`, `thimsy_v8_2_release` | the same, as releases | ... release instead of dev | yes |
 | `thimsy_rk3566_hw` | hardware pack, RK3566 | common, hw-common, hw-rk3566, `generated/rk3566/defconfig.fragment` | yes |
-| `thimsy_rk3566_hw_dev` | the same pack for test cards, on the development tier `thimsy_v8_0` (SSH and a serial console) | the same | no |
+| `thimsy_rk3566_hw_dev` | the same pack for test cards, on the development tier `thimsy_v8_0` (SSH and a serial console) | the same, then hw-rk3566-dev (the kernel's sleep debugging) | no |
 | `thimsy_qemu_aarch64_hw` | hardware pack, QEMU virt (tests) | common, hw-common, hw-qemu-aarch64 | no |
 
 A tier is a CPU tier's userland, built with its GPU packs; a hardware pack is a

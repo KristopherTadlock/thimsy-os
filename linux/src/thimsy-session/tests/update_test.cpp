@@ -136,7 +136,7 @@ class UpdateModuleTest : public testing::Test {
     void SetUp() override {
         writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc\n");
         writeFile(services.root() + "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar", "tar");
-        services.store().set(update::kFirstFrameKey, "0");
+        services.store().set(update::kMenuShownKey, "0");
     }
     void TearDown() override {
         if (host) host->stop();
@@ -156,9 +156,9 @@ class UpdateModuleTest : public testing::Test {
         return host->request(r);
     }
 
-    void firstFrame() {
-        services.store().set(update::kFirstFrameKey, "1");
-        host->keyChanged(update::kFirstFrameKey);
+    void menuShown() {
+        services.store().set(update::kMenuShownKey, "1");
+        host->keyChanged(update::kMenuShownKey);
     }
 
     FakeServices services;
@@ -295,16 +295,16 @@ TEST_F(UpdateModuleTest, AChildThatDiesWithoutItsStateLeavesFailed) {
     EXPECT_EQ("failed:device", services.store().get(update::kStateKey));
 }
 
-TEST_F(UpdateModuleTest, FirstFrameSettlesOnAPlainBootOncePerSession) {
+TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {
     startHost();
     EXPECT_TRUE(services.spawned.empty());
-    firstFrame();
+    menuShown();
     ASSERT_EQ(1u, services.spawned.size());
     EXPECT_EQ("settle", services.spawned[0].argv[1]);
-    // Nano started again: its first frame goes 0 then 1 once more; nothing new.
-    services.store().set(update::kFirstFrameKey, "0");
-    host->keyChanged(update::kFirstFrameKey);
-    firstFrame();
+    // The key raised once more changes nothing.
+    services.store().set(update::kMenuShownKey, "0");
+    host->keyChanged(update::kMenuShownKey);
+    menuShown();
     EXPECT_EQ(1u, services.spawned.size());
     // While it settles, an apply is refused as busy.
     services.store().set(update::kStateKey, "queued");
@@ -314,16 +314,25 @@ TEST_F(UpdateModuleTest, FirstFrameSettlesOnAPlainBootOncePerSession) {
     EXPECT_EQ("ok", request("14:update:" + file));
 }
 
-TEST_F(UpdateModuleTest, FirstFrameCommitsATrialBoot) {
+TEST_F(UpdateModuleTest, TheMenuShownCommitsATrialBoot) {
     writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n");
     startHost();
-    firstFrame();
+    menuShown();
     ASSERT_EQ(1u, services.spawned.size());
     EXPECT_EQ("commit", services.spawned[0].argv[1]);
 }
 
-TEST_F(UpdateModuleTest, ASessionStartedAfterTheFirstFrameStillSettles) {
-    services.store().set(update::kFirstFrameKey, "1");
+TEST_F(UpdateModuleTest, NanoLightingTheScreenKeepsNoTrial) {
+    // Nano's splash (first_frame) came, the menu never did: the trial stays one, and the card goes back.
+    writeFile(services.root() + "/proc/cmdline", "root=PARTUUID=abc thimsy.slot=next\n");
+    startHost();
+    services.store().set("sys.thimsy.nano.first_frame", "1");
+    host->keyChanged("sys.thimsy.nano.first_frame");
+    EXPECT_TRUE(services.spawned.empty());
+}
+
+TEST_F(UpdateModuleTest, ASessionStartedAfterTheMenuShowedStillSettles) {
+    services.store().set(update::kMenuShownKey, "1");
     startHost();
     ASSERT_EQ(1u, services.spawned.size());
     EXPECT_EQ("settle", services.spawned[0].argv[1]);

@@ -238,7 +238,7 @@ bool loadInstallJson(const std::string& path, json::Value* out, int* warnings) {
 // device.json: explicit "props" (ro.* only), then the Android match keys from "product" (I24),
 // then ro.thimsy.device.<name> for top-level scalars, ro.thimsy.device.panel.<name> and
 // ro.thimsy.device.audio.<name> (the card D20sound waits for), then the keys derived from the
-// fan, leds, touch, sensors, slide and panels blocks.
+// fan, leds, touch, sensors, slide, pad and panels blocks.
 Source deviceSource(const json::Value& d, const std::string& path, int* warnings) {
     Source src;
     src.name = path;
@@ -320,6 +320,20 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     if (d["touch"]["present"].asBool()) addUnique(&src, "ro.thimsy.device.touch", "1");
     if (!d["sensors"]["accel"].isNull()) addUnique(&src, "ro.thimsy.device.accelerometer", "1");
     if (d["slide"].isObject()) addUnique(&src, "ro.thimsy.device.slide", "1");
+    // The function button's printed name, and that no Back button goes with it: Nano names it in its
+    // prompts, and holding it is then the way Home (NanoDeviceKeys.cpp fromDeviceProps), as thimsy-padd
+    // decides from the same block.
+    const json::Value& hotkey = d["pad"]["hotkey"];
+    if (hotkey["button"].isString()) {
+        const json::Value& label = d["pad"]["labels"][hotkey["button"].asString()];
+        if (label.isString()) addUnique(&src, "ro.thimsy.device.function_label", label.asString());
+        if (hotkey["back"].isNull()) addUnique(&src, "ro.thimsy.device.function_only", "1");
+    }
+    // How many analog sticks the handheld has, "0" too: a launch tells the program (THIMSY_PAD_STICKS,
+    // nano/platform/linux/Launcher.h), so ScummVM's D-pad moves its pointer where there is none. A pad
+    // block that does not say (pad.sticks left out) writes nothing: not known.
+    const json::Value& sticks = d["pad"]["sticks"];
+    if (sticks.isArray()) addUnique(&src, "ro.thimsy.device.sticks", std::to_string(sticks.size()));
     const json::Value& panelCount = d["panels"]["count"];
     if (panelCount.isInt() && panelCount.asInt() >= 1)
         addUnique(&src, "ro.thimsy.device.panels", std::to_string(panelCount.asInt()));

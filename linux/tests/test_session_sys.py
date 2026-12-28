@@ -3,8 +3,8 @@
 docs/init.md). The scripts run against test_rcs.py's fake root and fake tools:
 
   * the rk3566 hook's profiles (perf-stock, perf-max, perf-powersave: governors and clock limits,
-    the highest OPP under the powersave caps), its actions line, and its deferred action running the
-    profile thimsy-session published (sys.thimsy.perf.action) through D05family;
+    the highest OPP under the powersave caps), its actions line, and D05family leaving the
+    boot's full clock for thimsy-session's Perf module to end;
   * S00base's factory reset: the data partition's settings and state erased, the card's thimsy/
     folder kept, the tree made again, the flag removed last; nothing erased while a drive is mounted
     under /storage;
@@ -120,24 +120,20 @@ class TestPerfProfiles(WorldCase):
         self.w.run(HOOK, "perf-stock")
         self.assertEqual(self.w.read(CPU + "/scaling_max_freq").strip(), "1800000")   # cpuinfo_max_freq
 
-    def test_deferred_runs_the_published_profile(self) -> None:
+    def test_deferred_leaves_the_boot_clocks(self) -> None:
+        # Nano's splash starts D05family; the menu comes later, and the session's Perf module applies
+        # the profile then, whatever is published.
         self.w.write("run/thimsy/family", "rk3566\n")
-        cases = [("perf-powersave", ("schedutil", "1104000")), ("perf-max", ("performance", "1800000")),
-                 ("fixedperf-on", ("performance", "1800000")), ("bogus", ("schedutil", None)),
-                 (None, ("schedutil", None))]
-        for action, (gov, cpu_max) in cases:
+        for action in ("perf-powersave", "perf-stock", None):
             with self.subTest(action=action):
                 key = self.w.root / "run/thimsy/props/sys.thimsy.perf.action"
-                if action is None:
-                    if key.exists():
-                        key.unlink()
-                else:
+                if action is not None:
                     self.w.write("run/thimsy/props/sys.thimsy.perf.action", action)   # no newline, as the store
-                self.w.write(CPU + "/scaling_governor", "performance\n")   # the boot's
+                elif key.exists():
+                    key.unlink()
+                self.w.run(HOOK, "boot")
                 self.w.run(INITD + "/deferred/D05family", "start")
-                self.assertEqual(self.w.read(CPU + "/scaling_governor").strip(), gov)
-                if cpu_max:
-                    self.assertEqual(self.w.read(CPU + "/scaling_max_freq").strip(), cpu_max)
+                self.assertEqual(self.state()[:3], ("performance", "1800000", "performance"))
 
 
 # --- S00base's factory reset --------------------------------------------------------------------------

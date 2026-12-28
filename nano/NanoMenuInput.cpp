@@ -1332,7 +1332,9 @@ void NanoMenu::publishOwnTimeout(bool own) {
     nanoplat::get().power->setOwnTimeout(own);
 }
 
-bool NanoMenu::enterDrmSleep() {
+bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
+    nanoplat::Power& platformPower = *nanoplat::get().power;
+    platformPower.sleepBegins();
     // The render thread is about to block in the wait loop below, so the render
     // heartbeat stops. Tell the watchdog this is intentional: otherwise it aborts
     // the oneshot home process after ~8s, the panel never relights, the power
@@ -1406,7 +1408,7 @@ bool NanoMenu::enterDrmSleep() {
     // PowerManager.goToSleep dozes (display off via the framework) but the SoC stays
     // up and the decode/AAudio threads keep running. Without engaging the framework
     // the lights HAL re-asserts the backlight and the panel never actually turns off.
-    bool pmSleep = property_get_bool("sys.boot_completed", false);
+    bool pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
     if (keepAudio) {
         int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
         ssize_t n = (wl >= 0) ? write(wl, "nano_music", 10) : -1;
@@ -1416,10 +1418,10 @@ bool NanoMenu::enterDrmSleep() {
         else
             ALOGI("NanoMenu: screen off, music playing -- staying awake, audio continues");
         // Engage framework standby too (wakelock already held -> doze, not suspend).
-        if (pmSleep) property_set("sys.gammaos.nano.dosleep", "1");
+        if (pmSleep && !alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
     } else if (pmSleep) {
         ALOGI("NanoMenu: services up -> PowerManager system sleep");
-        property_set("sys.gammaos.nano.dosleep", "1");
+        if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
         releaseBtLpm();   // BT off: drop the bluesleep wakelock so suspend-to-RAM works
     }
 
@@ -1518,6 +1520,13 @@ bool NanoMenu::enterDrmSleep() {
         ev.data.fd = ueventFd;
         epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, ueventFd, &ev);
     }
+    if (alreadyAsleep) {
+        struct input_event d;
+        for (int dfd : mInputFds) {
+            while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); }
+        }
+        navRelease(NavDir::None);   // a direction held at the tap: its release is read, and dropped, here
+    }
     int64_t plugLookMs = android::uptimeMillis();
     while (asleep) {
         // Block on the input fds so the CPU can idle / suspend (a busy poll
@@ -1540,7 +1549,8 @@ bool NanoMenu::enterDrmSleep() {
             }
             timeoutMs = (int)left;
         }
-        if (timeoutMs < 0 || timeoutMs > 5000) timeoutMs = 5000;   // the dock look, at least this often
+        const int lookMs = platformPower.sessionSleeps() ? 300 : 5000;   // sleepEnded, or the dock look
+        if (timeoutMs < 0 || timeoutMs > lookMs) timeoutMs = lookMs;   // at least this often
         bool plugEvent = false;   // an input device came or went
         if (wakeEpoll >= 0) {
             struct epoll_event evs[16];
@@ -1600,6 +1610,12 @@ bool NanoMenu::enterDrmSleep() {
                 }
             }
         }
+        // Linux: the session woke the device for something this loop does not see (a charger).
+        if (asleep && platformPower.sleepEnded()) {
+            ALOGI("NanoMenu: the session woke the device -> waking");
+            asleep = false;
+            mLastInputMs = android::uptimeMillis();
+        }
         // Docks: looked at on a Type-C or DRM uevent, and every few seconds.
         bool dockEvent = false;
         if (ueventFd >= 0) {
@@ -1638,8 +1654,11 @@ bool NanoMenu::enterDrmSleep() {
                 if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                 ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
                 keepAudio = false;
-                pmSleep = property_get_bool("sys.boot_completed", false);
-                if (pmSleep) { property_set("sys.gammaos.nano.dosleep", "1"); releaseBtLpm(); }
+                pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
+                if (pmSleep) {
+                    if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
+                    releaseBtLpm();
+                }
                 sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
             }
         } else {
@@ -1702,14 +1721,15 @@ bool NanoMenu::enterDrmSleep() {
     // framework SystemSuspend AND the vendor forced-suspend handshake, so keep it
     // until sys.screen.state=on, re-injecting the wake key once if it stalls, with
     // a hard cap so a truly stuck framework can't pin the render thread forever.
-    if (pmSleep && wokeWakelock) {
+    // On Linux no framework publishes the key: the wait would be the whole cap, 8 s of a lit, black
+    // panel after each sleep of the screen timeout.
+    if (pmSleep && wokeWakelock && !platformPower.sessionSleeps()) {
         const int64_t waitStart = android::uptimeMillis();
         const int64_t maxWaitMs = 8000;
         bool reinjected = false;
         char ss[PROP_VALUE_MAX];
         for (;;) {
-            // Never set: no framework here to wait for (Linux), and the panel is already back.
-            property_get("sys.screen.state", ss, "on");
+            property_get("sys.screen.state", ss, "off");
             if (strcmp(ss, "on") == 0) {
                 ALOGI("NanoMenu: framework awake (screen on) after %lldms",
                       (long long)(android::uptimeMillis() - waitStart));
@@ -1928,6 +1948,31 @@ void NanoMenu::menuSummon(int which) {
     }
 }
 
+// A chord's button was let go, the Anbernic button still held or not: what the chord does.
+void NanoMenu::menuChordRun(int hotkey, int fd) {
+    if (hotkey == hkcombo::kSwitchScreen) {
+        screenSwap();
+    } else if (hotkey == hkcombo::kButtonMap) {
+        bmapChordRun(fd);
+    } else if (hotkey == hkcombo::kShader) {
+        const bool on = property_get_bool("persist.gammaos.shader.enable", false);
+        // A persist write waits for init's fsync: not on the render thread.
+        std::thread([on] { property_set("persist.gammaos.shader.enable", on ? "0" : "1"); }).detach();
+        ALOGI("NanoMenu: Anbernic+Select -> display shader %s", on ? "off" : "on");
+        mDisplayDirty = true;
+    } else if (hotkey == hkcombo::kApplications && mPs3Xmb && !bmapActive() && !mWaitForRelease
+               && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
+        // One overlay at a time over a game (single53): Applications never opens over the Quick Menu (or
+        // the keyboard); its own chord still closes it. The home is unchanged.
+        const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+        const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)
+                                             : nanogate::Verdict::Open;
+        if (v == nanogate::Verdict::Swallow) return;   // nothing opens, nothing closes
+        if (applicationsViewOpen()) closeApplicationsView();
+        else openApplicationsView();
+    }
+}
+
 // The pairs that open the Quick Menu now: Start + Select always, and the hotkey combo when it is
 // another pair (read on each of their buttons' keys). A pair that changed starts over.
 void NanoMenu::pairsRefresh() {
@@ -2045,6 +2090,7 @@ void NanoMenu::inputEventsLost(int fd) {
         mNavFd = -1;
     }
     if (mAnbernicFd == fd) mAnbernicHeld = mAnbernicArmed = false;
+    mChordWaits.dropDevice(fd);   // the release may be among those lost: nothing runs
     if (mTouchFromPointer && mTouchDown && mPointerFd == fd) {   // a held click whose release may be lost: let go unless still held
         constexpr size_t kBits = 8 * sizeof(unsigned long);
         unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
@@ -2420,7 +2466,7 @@ void NanoMenu::functionHomeTick() {
     // still opens the Quick Menu, which the pop-up yields to; NanoMenuPrompt.cpp promptKey).
     if (mPromptUp) mAnbernicHomeDownMs = 0;
     if (!mAnbernicArmed || mAnbernicHomeDownMs == 0
-        || android::uptimeMillis() - mAnbernicHomeDownMs < devkeys::kFunctionHoldMs) return;
+        || android::uptimeMillis() - mAnbernicHomeDownMs < devkeys::current().functionHoldMs()) return;
     mAnbernicArmed = false;
     mAnbernicHomeDownMs = 0;
     if (!anbernicPhysicallyDown()) return;   // its release was read elsewhere
@@ -3397,6 +3443,15 @@ void NanoMenu::powerHoldTick() {
 }
 
 void NanoMenu::pollInput() {
+    // Asleep without a suspend (Linux; NanoPlatform.h heldDark): the home stops in its sleep loop, so
+    // a button or a touch in a bag starts nothing, and nothing is drawn behind the dark screen. The
+    // overlay, over a frozen game, drops its input below.
+    const bool heldDark = nanoplat::get().power->heldDark();
+    if (heldDark && !mOverlayMode && sDrmActive && !mInDrmSleep.load(std::memory_order_relaxed)) {
+        ALOGI("NanoMenu: the session sleeps without a suspend -> waiting in the sleep loop");
+        enterDrmSleep(/*alreadyAsleep=*/true);
+        return;
+    }
     menuFeedPoll();
     if (!mOverlayMode) promptPoll();   // Nano mode's pop-ups; the overlay polls in overlayPoll
     powerHoldTick();
@@ -3409,7 +3464,7 @@ void NanoMenu::pollInput() {
     // The boot screen covers a home that is already live: nothing may drive it unseen.
     // The power button still works there, on a home that handles it itself (it grabs the input): its
     // press ends the boot screen and is handled as usual, its release left queued for that.
-    if ((mOverlayMode && mOverlayLaunchPending) || mBootScreenActive) {
+    if ((mOverlayMode && (mOverlayLaunchPending || heldDark)) || mBootScreenActive) {
         const bool bootPower = mBootScreenActive && !mOverlayMode
                                && android::base::GetBoolProperty("persist.gammaos.nano.grab_input", false);
         bool powerPressed = false;
@@ -3960,6 +4015,13 @@ void NanoMenu::pollInput() {
             }
             // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).
             if (!mKeyReplaying && fd != mMenuFeedFd) nanoabxy::unswap(fd, ev);   // the capture above records the raw code
+            // A chord's button let go: the chord acts now, below what takes every key (a pop-up that came up
+            // meanwhile takes this release and nothing runs). Pressed again, an old wait is over.
+            int chordLetGo = hkcombo::kNoHotkey;
+            if (!mKeyReplaying && ev.type == EV_KEY && !mChordWaits.empty()) {
+                if (ev.value == 0) chordLetGo = mChordWaits.letGo(fd, ev.code);
+                else if (ev.value == 1) mChordWaits.drop(fd, ev.code);
+            }
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.
@@ -4001,6 +4063,10 @@ void NanoMenu::pollInput() {
             const bool homeFnKey = ev.type == EV_KEY && devkeys::isHomeFunctionCode(ev.code);
             if (ev.type == EV_KEY && ev.code != KEY_F10 && devkeys::isFunctionCode(ev.code)) ev.code = KEY_F10;
             else if (ev.type == EV_KEY && ev.code != KEY_BACK && devkeys::current().isBack(ev.code)) ev.code = KEY_BACK;
+            if (chordLetGo != hkcombo::kNoHotkey) {
+                menuChordRun(chordLetGo, fd);
+                continue;
+            }
             // The button map takes every key while it is up, power and volume aside (NanoMenuButtonMap.cpp).
             if (mBmap && bmapKey(fd, ev.type, ev.code, ev.value)) continue;
             if (!mKeyReplaying) {
@@ -4017,7 +4083,7 @@ void NanoMenu::pollInput() {
             if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
                 && anbernicPhysicallyDown() && screenChordKey(fd, ev.code)) {
                 mAnbernicArmed = false;
-                screenSwap();
+                mChordWaits.add({ev.code, fd, hkcombo::kSwitchScreen, -1});
                 continue;
             }
             // Anbernic + the Button Map Button (the bottom button) opens the button map.
@@ -4027,33 +4093,14 @@ void NanoMenu::pollInput() {
                 continue;
             }
             // Anbernic + Select turns the display shader on or off (the selected shader is kept), and
-            // Anbernic + Start opens or closes the Applications view. The Quick Menu does not open on
-            // the Anbernic button's release; the button's release is taken by pairButtonKey.
+            // Anbernic + Start opens or closes the Applications view, each as Select or Start is let go
+            // (menuChordRun). The Quick Menu does not open on the Anbernic button's release.
             if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
                 && (ev.code == BTN_SELECT || ev.code == BTN_START)
                 && anbernicPhysicallyDown()) {
                 mAnbernicArmed = false;
-                if (ev.value == 1 && ev.code == BTN_SELECT) {
-                    const bool on = property_get_bool("persist.gammaos.shader.enable", false);
-                    // A persist write waits for init's fsync: not on the render thread.
-                    std::thread([on] { property_set("persist.gammaos.shader.enable", on ? "0" : "1"); }).detach();
-                    ALOGI("NanoMenu: Anbernic+Select -> display shader %s", on ? "off" : "on");
-                    mDisplayDirty = true;
-                } else if (ev.value == 1 && mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0
-                           && !(mPspClockOn || mPspClockReveal > 0.0f)) {
-                    // One overlay at a time over a game (single53): Applications never opens over the
-                    // Quick Menu (or the keyboard); its own chord still closes it. The home is unchanged.
-                    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
-                    const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)
-                                                         : nanogate::Verdict::Open;
-                    if (v == nanogate::Verdict::Swallow) {
-                        // taken: nothing opens, nothing closes
-                    } else if (applicationsViewOpen()) {
-                        closeApplicationsView();
-                    } else {
-                        openApplicationsView();
-                    }
-                }
+                if (ev.value == 1)
+                    mChordWaits.add({ev.code, fd, ev.code == BTN_SELECT ? hkcombo::kShader : hkcombo::kApplications, -1});
                 continue;
             }
             // A button pressed while the Anbernic button is held makes it a chord: the Quick Menu does
@@ -4270,6 +4317,12 @@ void NanoMenu::pollInput() {
                 // state for this report is in mTouchDown).
                 touchPanelsMirror();
                 touchVizFeed(fd);   // Show Touches / Pointer Location: the report (parity-13)
+                if (mTouchDown && !mTouchWasDown && !mTouchFromPointer) {
+                    nanoplat::InputPolicy* const policy = nanoplat::get().input.get();
+                    float atX = 0.0f, atY = 0.0f;
+                    if (policy->wantsTouchPress() && touchMapRaw(mTouchRawX, mTouchRawY, atX, atY))
+                        policy->touchPressed(mTouchRawX, mTouchRawY, atX, atY);
+                }
                 if (mTouchDown && !mTouchWasDown) mNdsDragMode = 0;
                 if (mPromptUp) promptTouchFrame();   // a Nano pop-up takes the touch
                 else if (dockNoticeShowing()) dockNoticeTouchFrame();   // so does a dock notice: a tap closes it
@@ -4611,7 +4664,8 @@ void NanoMenu::pollInput() {
                         const long held = (long)(android::uptimeMillis() - mAnbernicHomeDownMs);
                         mAnbernicHomeDownMs = 0;
                         // Past the hold, Home still runs if functionHomeTick has not got to it yet.
-                        if (devkeys::functionRelease(true, false, false, held) == devkeys::FunctionRelease::Nothing) {
+                        if (devkeys::functionRelease(true, false, false, held, devkeys::current().functionHoldMs())
+                            == devkeys::FunctionRelease::Nothing) {
                             functionHomeHeld();
                             break;
                         }

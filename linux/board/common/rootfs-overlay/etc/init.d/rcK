@@ -80,7 +80,8 @@ mounts=
 if [ -r "$R/proc/mounts" ]; then
 	while read -r _dev mnt _rest; do
 		case $mnt in
-		/storage/* | /run/thimsy/boot/firstboot.seed) mounts="$mnt $mounts" ;;
+		# The last: a new image for the ports, which thimsy-session was filling.
+		/storage/* | /run/thimsy/boot/firstboot.seed | /run/thimsy-ports/image) mounts="$mnt $mounts" ;;
 		esac
 	done < "$R/proc/mounts"
 fi

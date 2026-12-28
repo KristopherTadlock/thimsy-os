@@ -5,7 +5,7 @@ The routing PCM: an alsa-lib ioplug plugin, `type thimsy_route`, that plays into
 thimsy-session chose and moves an open stream to another card when that choice changes. It is the
 live switch of External Display > Audio Output on Linux (AUDIO-ROUTE; `docs/linux/DECISIONS.md`
 CU-AUDIO-ROUTE; FEATURE-GAPS D-8). C11, no libstdc++, MIT, no code from Nano (I5). GitHub's host
-tests build it and run its tests; it has not played on a device yet.
+tests build it and run its tests.
 
 ## Where it sits
 
@@ -39,11 +39,17 @@ plugin is not loaded.
   card still held (at most one buffer, about 43 ms with the conf's 2048 frames) is not played. A
   card that cannot be opened leaves the stream where it is and is tried again after 1, 2, 4, 8 and
   16 s (`TR_RETRY_MS`, `TR_RETRY_MAX`), then at the next change of the key or prepare.
-- The slave's underruns are recovered in the plugin; a slave that fails (a card gone before the key
-  moved) is replaced by the key's card, else the conf's.
-- A slave suspended by a sleep is recovered by the next write. A program that was waiting to write
-  is told to write (`tr_poll_events`): the slave's `POLLERR` would reach it as `-EIO`, after which
-  RetroArch and SDL play no more sound.
+- It offers mmap access as well as read/write. The EQ's extplug and every conversion of `plug` write
+  into their slave through mmap only; without it `default` cannot be opened ("Slave PCM not
+  usable"), which made the first RG ARC-D image silent.
+- The slave's underruns are recovered in the plugin, and a suspend by a sleep, also one found while the
+  application waits: the slave's `POLLERR` becomes "write now" (`tr_poll_events`), as an error there
+  would end the stream with `EIO`, after which RetroArch and SDL play no more sound. A slave
+  stopped under a running stream (an underrun, a pause the dmix cannot do, a card change) starts
+  again once it holds the stream's start threshold, at most half the buffer (`tr_restart_level`), or
+  after 50 ms with less: started on the first write it would hold one video frame's sound and underrun
+  again at the next late one. A slave that fails (a card gone before the key moved) is replaced by the
+  key's card, else the conf's.
 
 ## thimsy-btaudio: the Bluetooth output (AUDIO-BT)
 
@@ -132,6 +138,12 @@ and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin agains
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
 reached as the key moves (a card that is missing, one that opens late, `follow false`, the key
 unset). `tests/sleeper_pcm.c` is a card that a sleep suspends while the program waits to write.
+`tests/chain_test.c` opens the image's own `default` (the committed `10-thimsy-default.conf`,
+`20-route.conf` and `30-eq.conf`, with a file in the dmix's place) as RetroArch and as Nano open it,
+for live and launch routing, with and without the EQ. The EQ there is `tests/stub_eq.c`;
+`EQ_PLUGIN=<libasound_module_pcm_thimsyeq.so>` (thimsy-eq's `asan/` build) puts the real one in.
+`tests/underrun_test.c` plays over `tests/stub_card.c`, a card that underruns or goes away when the
+test says so, also in the middle of a wait, and refuses to pause, as a dmix does.
 `tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, where the sound goes
 when a sink comes, fails or stalls, silence, the clock keeping, the key written into a temporary
 directory) and, where the program was built, that it removes a key left over and ends on `SIGTERM`.

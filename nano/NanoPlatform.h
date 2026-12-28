@@ -102,6 +102,13 @@ class Display {
     // CU-DISP-OUT-8, CU-W40-D7-3). The host's keeps the ask and records each one.
     virtual bool panelAskedForNotice() = 0;
     virtual void askPanelForNotice(bool want) = 0;
+
+    // The boot screen. True when the platform shows its own until the menu's first frame (Linux:
+    // thimsy-splash and the picture in Nano's first buffer), so the menu draws none over itself
+    // (NanoBootScreen.cpp, the firmware's). bootStatus: the start's next step, a key of
+    // bootscreen/NanoBootStatus.h, for the line under that picture; nothing once the menu shows.
+    virtual bool drawsBootScreen() { return false; }
+    virtual void bootStatus(const char* /*key*/) {}
 };
 // --- end Display ---------------------------------------------------------------------------------
 
@@ -358,6 +365,28 @@ class Power {
     // fix-sto-3; DECISIONS.md W37-screen-1). The host's record each call.
     virtual void setScreenHold(bool overlay, bool hold) = 0;
     virtual void setOwnTimeout(bool own) = 0;
+
+    // Whether a suspend the kernel gave up half way counts as a resume for the panel's mode
+    // (NanoMenuDrm.cpp drmSuspendCycleDetected): the drivers it had already suspended come back as
+    // from a whole one, the display with no picture. Linux: yes, each one was asked for by the
+    // session, and a tap of Power while the device falls asleep gives it up. The firmware: no, its
+    // autosleep tries and gives up all the time with the screen on.
+    virtual bool countsGivenUpSuspends() const { return false; }
+
+    // Who sleeps the device, for the home's sleep loop (NanoMenuInput.cpp enterDrmSleep; render thread,
+    // CU-ARCD-SLEEP-8). The firmware keeps the defaults: PowerManager sleeps it, publishes
+    // sys.screen.state, and Nano reads the power key itself. Linux: thimsy-session does, and owns the key.
+    // sessionSleeps: true: nothing publishes sys.screen.state, so the loop does not wait for it at the
+    // wake, and it asks sleepEnded a few times a second.
+    virtual bool sessionSleeps() const { return false; }
+    // heldDark: the session holds the device asleep without a suspend (device.json power.mem_sleep
+    // "none"), so Nano runs on behind a dark screen: it must take no input and draw nothing. Asked at
+    // every input poll; an unchanged key is one compare.
+    virtual bool heldDark() { return false; }
+    // sleepBegins: the loop starts. sleepEnded: the session has woken the device since, by a charger,
+    // the lid or a key Nano did not see; the loop ends then, or the panel would stay dark.
+    virtual void sleepBegins() {}
+    virtual bool sleepEnded() { return false; }
 
     // idleSleepTick, every menu frame: a computer is using USB file transfer (MTP), so the screen
     // stays on and the timeout counts again from its end (fix-sto-4). The firmware's is
@@ -624,6 +653,12 @@ class InputPolicy {
     // Linux's comes from device.json's touch block, else the panel's rotation
     // (nanotouch::mountFromDevice). The host's is not known.
     virtual nanotouch::DigitizerMount digitizerMount() = 0;
+
+    // Render thread. Whether the platform wants the next touch's press told, and the press: the
+    // digitizer's own numbers and where in the picture they fall. Linux logs the first one, so that a
+    // log says whether a touch arrived and landed right (CU-APPS-TURN-3); the firmware asks for none.
+    virtual bool wantsTouchPress() const { return false; }
+    virtual void touchPressed(int /*rawX*/, int /*rawY*/, float /*x*/, float /*y*/) {}
 };
 // --- end InputPolicy -----------------------------------------------------------------------------
 
@@ -662,6 +697,12 @@ class Boot {
     // Non-blocking: the saved settings are readable now (startupPreloadStart preloads the fonts
     // only then).
     virtual bool savedSettingsLoaded() = 0;
+
+    // Render thread, once at start-up: true when the home locks its pages in memory (mlockall) before
+    // the menu's first frame, on the render thread, as nano-144 does (the firmware). False (Linux): on
+    // a thread of its own once the menu is up, since reading every mapped file in from a card held the
+    // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
+    virtual bool locksPagesBeforeMenu() = 0;
 
     // Non-blocking, any thread: the system service Nano's sound output goes through is up
     // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is
@@ -911,6 +952,7 @@ struct PadActionApp {
 struct ListedApp {
     std::string package;  // what launchInstalledApp starts: an Android package, or Linux's "emu:<id>"
     std::string label;    // its name in the list
+    std::string icon = std::string();   // its picture's file, a PNG; "" for none (Nano's placeholder)
 };
 
 // A browser the platform lists itself (CU-BROWSER): nano_browsers.txt's three fields.

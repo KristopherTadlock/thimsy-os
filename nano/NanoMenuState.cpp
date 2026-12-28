@@ -310,12 +310,16 @@ void NanoMenu::loadRecentPlaylist() {
 void NanoMenu::loadInstalledApps() {
     mAppEntries.clear();
     mAppsLoaded = false;
+    mAppIconSource = {};      // Android's icon folder, unless the platform's list names the files
+    mAppIconMisses.clear();   // the list may have changed: look for a missing icon again
 
     // W40-D10 (CU-W40-D10-1): a platform that lists its own applications (Linux: the emulator
     // definitions of kind app, PortMaster's browser first among them) gives the list; Android's
     // package list below is the firmware's (applications() is nullopt there).
     if (auto listed = nanoplat::get().emulators->applications()) {
+        mAppIconSource.listed = true;
         for (const auto& a : *listed) {
+            mAppIconSource.files[a.package] = a.icon;
             AppEntry app;
             app.packageName = a.package;
             app.label = a.label;

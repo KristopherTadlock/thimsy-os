@@ -148,6 +148,7 @@ TEST_F(FakeOverlayLayer, NotAvailableMakesCreateRefuse) {
     nanohost::setOverlayLayerAvailable(false);
     EXPECT_FALSE(ol::available());
     EXPECT_FALSE(ol::needsComposer());   // as Linux: nothing else to wait for
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::NotAsked);   // as Android: no menu built behind the app
     EXPECT_FALSE(create());
     EXPECT_FALSE(ol::ready());
     const std::vector<std::string> creates = ofOp("create");

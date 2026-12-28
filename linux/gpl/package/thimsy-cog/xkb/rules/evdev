@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The browser's keyboard (CU-APPS-TURN-4): one layout, US, for libxkbcommon.
+// WPE's libwpe asks for the rules "evdev", the model "pc105" and the layout
+// "us", and without a keymap Cog drops every key a page should have. Written
+// for Thimsy: Buildroot's xkeyboard-config needs X's xkbcomp on the build host.
+// linux/tests/test_cog_xkb.py compiles it.
+
+! model = keycodes
+  *     = evdev
+
+! model = types
+  *     = basic
+
+! model = compat
+  *     = basic
+
+! layout = symbols
+  *      = us

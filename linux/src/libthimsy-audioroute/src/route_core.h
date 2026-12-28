@@ -51,6 +51,22 @@ unsigned long tr_hw_pointer(unsigned long appl, unsigned long queued, unsigned l
  * LONG_MAX less the buffer (pcm.c's snd_pcm_hw_params). For a plugin that never saw its sw params. */
 unsigned long tr_boundary(unsigned long buffer);
 
+/* What an application that waits on the slave is told. slave_lost: the slave underran, was suspended
+ * or is gone, so it reports POLLERR and holds nothing. The next write makes it good again, so that
+ * is told as room to write (POLLOUT). alsa-lib would make POLLERR an I/O error, as the stream itself
+ * still runs, and a player ends its sound on one. Any other events pass unchanged. */
+unsigned short tr_poll_events(unsigned short revents, int slave_lost);
+
+/* How many frames a slave that lost what it held (an underrun, a pause, a card change) gets before it
+ * is started again while the stream runs. Started on the first write it would hold one write only,
+ * and a program that writes once a video frame underran again at the next late one. The program's own
+ * start threshold, but at most half the buffer (as it may be "never" or a full buffer), and never so
+ * many that a program could wait for avail_min frames of room with the slave still stopped. */
+unsigned long tr_restart_level(unsigned long start_threshold, unsigned long avail_min, unsigned long buffer);
+
+/* A slave below that level is started anyway after this: the last short piece of a sound. */
+#define TR_RESTART_MS 50
+
 /* Rate limit: 1 when now has reached *next, which then moves interval ms on; else 0. */
 int tr_due(long long now_ms, long long* next_ms, long long interval_ms);
 
@@ -67,13 +83,6 @@ void tr_retry_failed(tr_retry* t, int card, long long now_ms);
 int tr_retry_due(const tr_retry* t, long long now_ms);
 /* 1 when moving to card may be tried now: it did not just fail, or its time has come. */
 int tr_retry_may(const tr_retry* t, int card, long long now_ms);
-
-/* What a poll of the slave means to the application. While the application plays (playing), a slave
- * that reports an error (suspended by a sleep, stopped, gone: POLLERR, POLLHUP or POLLNVAL, or err,
- * a negative errno) is POLLOUT: the next write repairs or replaces it. Passed on, the error would
- * end the stream: snd_pcm_wait sees the plugin still running and answers -EIO, which
- * snd_pcm_recover does not take. Otherwise the slave's own events. */
-unsigned int tr_poll_events(int playing, int err, unsigned int revents);
 
 #ifdef __cplusplus
 }

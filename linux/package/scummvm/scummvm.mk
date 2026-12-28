@@ -18,7 +18,7 @@ SCUMMVM_LICENSE = GPL-3.0+
 SCUMMVM_LICENSE_FILES = COPYING
 # SDL through sdl2-config / pkg-config, as for ppsspp: Thimsy's SDL2 or
 # sdl2-compat (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-SCUMMVM_DEPENDENCIES = host-pkgconf thimsy-sdl2 libgles zlib libpng freetype \
+SCUMMVM_DEPENDENCIES = host-pkgconf host-python3 thimsy-sdl2 libgles zlib libpng freetype \
 	faad2 flac fluidsynth giflib jpeg libcurl libfribidi libmad libmpeg2 \
 	libogg libopenmpt libtheora libvorbis libvpx
 
@@ -74,5 +74,15 @@ endef
 define SCUMMVM_INSTALL_TARGET_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) DESTDIR=$(TARGET_DIR) install
 endef
+
+# ScummVM's own icon for Nano's Applications list (mods/emulators/scummvm.json's
+# icon; CU-APP-ICONS): icons/scummvm.svg as ScummVM itself renders it for its
+# snap, so nothing here has to draw an SVG.
+define SCUMMVM_INSTALL_APP_ICON
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/dists/snap/snap/gui/scummvm.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/scummvm.png
+endef
+SCUMMVM_POST_INSTALL_TARGET_HOOKS += SCUMMVM_INSTALL_APP_ICON
 
 $(eval $(generic-package))

@@ -10,11 +10,11 @@
 # pointed at the owner's core fork (KristopherTadlock/SeedlessDS-Core) at the
 # commit that carries the core's Linux platform layer
 # (SEEDLESS_PLATFORM=linux): core
-# 0a951ef28c324016b363ffcea0cef4576cdb1256 (CU-SEEDLESS-LINUX-2).
+# 61444507bfbdeccc0cb986027e78332fd2196fa8 (CU-SEEDLESS-LINUX-2).
 # thimsy-os keeps no SeedlessDS source: this recipe only builds the pinned
-# fork commit (branch linux/ui: the frontend with the app's menus, settings,
+# fork commit (branch linux/controller-menus: the frontend with the app's menus, settings,
 # touch controls and RetroAchievements, CU-SEEDLESS-PIN-6).
-SEEDLESSDS_VERSION = 18cd64b60b1040edda8a90749f69285c07688b7a
+SEEDLESSDS_VERSION = 7607c9a782a88fc3cfc109c1b7af1dd7f624cc00
 SEEDLESSDS_SITE = https://github.com/KristopherTadlock/SeedlessDS.git
 SEEDLESSDS_SITE_METHOD = git
 # The submodules come with the app: the core (with its own, Lua 5.3.0), Dear
@@ -70,7 +70,7 @@ SEEDLESSDS_LICENSE_FILES = \
 SEEDLESSDS_DEPENDENCIES = host-pkgconf host-python3 thimsy-sdl2 libegl libgles libcurl zlib
 
 # The core's third-party archives, which its CMake would fetch at configure
-# time (core/third_party/CMakeLists.txt, read at 0a951ef2 on 2026-12-22: the
+# time (core/third_party/CMakeLists.txt, read at 0a951ef2 on 2026-12-22, unchanged at 61444507: the
 # same URLs and SHA-256 pins). Buildroot builds offline, so they are
 # downloads of this package, hashed in seedlessds.hash, and copied into the
 # build folder, where the core's CMake checks their SHA-256 again and unpacks

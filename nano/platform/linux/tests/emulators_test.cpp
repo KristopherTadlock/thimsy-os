@@ -183,8 +183,8 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + "/usr/share/exampleds");
         mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
-    void define(const std::string& folder, const std::string& name, const char* text) {
-        writeText(root + folder + "/" + name + ".json", text);
+    void define(const std::string& folder, const std::string& name, const std::string& text) {
+        writeText(root + folder + "/" + name + ".json", text.c_str());
     }
     void install(const std::string& program) {
         mkdirs(root + program.substr(0, program.rfind('/')));
@@ -302,6 +302,41 @@ TEST_F(DefinitionsTest, ApplicationsListsTheAppDefinitionsThatRunHere) {
     EXPECT_EQ(got, (std::vector<std::string>{"org.example.tool=a Tool", "emu:portmaster-gui=PortMaster"}));
 }
 
+// CU-APP-ICONS: a listed app has its definition's icon while the file is there; without one it is still
+// listed, with "" (Nano's placeholder).
+TEST_F(DefinitionsTest, ApplicationsNamesEachAppsIcon) {
+    const auto app = [](const std::string& id, const std::string& icon) {
+        return R"({"schema": 1, "id": ")" + id + R"(", "name": ")" + id + R"(", "kind": "app", )" + icon +
+               R"("launch": {"linux": [{"id": "x", "argv": ["/usr/bin/tool"]}]}})";
+    };
+    define(emudefs::kImageDir, "a", app("a", R"("icon": "/usr/share/thimsy/app-icons/a.png", )"));
+    define(emudefs::kImageDir, "b", app("b", R"("icon": "/usr/share/thimsy/app-icons/b.png", )"));   // not installed
+    define(nanolinux::kUserDefinitionsDir, "c", app("c", ""));
+    install("/usr/bin/tool");
+    install("/usr/share/thimsy/app-icons/a.png");
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 3u);
+    const std::string end = "/usr/share/thimsy/app-icons/a.png";
+    ASSERT_GE((*apps)[0].icon.size(), end.size());
+    EXPECT_EQ((*apps)[0].icon.substr((*apps)[0].icon.size() - end.size()), end);
+    EXPECT_EQ(access((*apps)[0].icon.c_str(), R_OK), 0);
+    EXPECT_EQ((*apps)[1].icon, "");
+    EXPECT_EQ((*apps)[2].icon, "");
+    // The user's own picture, in their definition's folder; one from elsewhere leaves the app without one,
+    // while an image definition with such a mistake is refused.
+    const std::string user = nanolinux::kUserDefinitionsDir;
+    define(nanolinux::kUserDefinitionsDir, "c", app("c", R"("icon": ")" + user + R"(/c/icon.png", )"));
+    define(nanolinux::kUserDefinitionsDir, "d", app("d", R"("icon": ")" + user + R"(/c/icon.png", )"));
+    define(emudefs::kImageDir, "e", app("e", R"("icon": "/data/e.png", )"));
+    install(user + "/c/icon.png");
+    apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::ListedApp& a : *apps) got.push_back(a.label + (a.icon.empty() ? "" : "=icon"));
+    EXPECT_EQ(got, (std::vector<std::string>{"a=icon", "b", "c=icon", "d"}));
+}
+
 // Per-App Actions and Launch App listed PortMaster twice, its games and its browser: the games' row says so.
 TEST_F(DefinitionsTest, PerAppActionsTellsPortMastersGamesFromItsBrowser) {
     define(emudefs::kImageDir, "portmaster", kPortsDef);
@@ -349,6 +384,35 @@ TEST_F(DefinitionsTest, ApplicationsListsStandalonesThatStartWithoutAGame) {
     for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
     EXPECT_EQ(got, (std::vector<std::string>{"com.flycast.emulator=Flycast", "org.ppsspp.ppsspp=PPSSPP",
                                              "org.scummvm.scummvm=ScummVM"}));
+}
+
+// CU-ARCD-RA-MENU: RetroArch is in Applications under its package, once, with its icon. The definitions of
+// single cores start the same program and are not apps of their own.
+TEST_F(DefinitionsTest, ApplicationsListsRetroArchOnce) {
+    const std::string text = R"({"schema": 1, "id": "retroarch", "name": "RetroArch", "kind": "retroarch",
+  "icon": "/usr/share/thimsy/app-icons/retroarch.png", "packages": ["com.retroarch.aarch64", "com.retroarch"],
+  "systems": ["snes"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{"id": "retroarch", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core_file": "{core}_libretro.so", "frontend": "libretro"}]}})";
+    define(emudefs::kImageDir, "retroarch", text);
+    for (const char* id : {"bsnes", "swanstation"})
+        define(emudefs::kImageDir, id, R"({"schema": 1, "id": ")" + std::string(id) + R"(", "name": ")" + id +
+                                               R"(", "kind": "retroarch", "systems": ["snes"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{"id": ")" + id + R"(", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core": ")" + id + R"(", "core_file": "{core}_libretro.so"}]}})");
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    EXPECT_TRUE(apps->empty());   // its program is not in this image
+    install("/usr/bin/retroarch");
+    install("/usr/share/thimsy/app-icons/retroarch.png");
+    apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].package, "com.retroarch.aarch64");
+    EXPECT_EQ((*apps)[0].label, "RetroArch");
+    EXPECT_EQ((*apps)[0].icon, root + "/usr/share/thimsy/app-icons/retroarch.png");
 }
 
 TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
@@ -1674,9 +1738,10 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
         ASSERT_TRUE(apps && scopes && browsers);
         std::vector<std::string> got;
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
-        EXPECT_EQ(got, (std::vector<std::string>{"emu:cog=Cog", "com.flycast.emulator=Flycast",
-                                                 "com.joeysretro.joey64=Joey64", "emu:portmaster-gui=PortMaster",
-                                                 "org.ppsspp.ppsspp=PPSSPP", "org.scummvm.scummvm=ScummVM"}))
+        EXPECT_EQ(got, (std::vector<std::string>{"com.flycast.emulator=Flycast", "com.joeysretro.joey64=Joey64",
+                                                 "emu:portmaster-gui=PortMaster", "org.ppsspp.ppsspp=PPSSPP",
+                                                 "com.retroarch.aarch64=RetroArch", "org.scummvm.scummvm=ScummVM",
+                                                 "emu:cog=Web Browser"}))
             << f.family;
         got.clear();
         std::set<std::string> labels;   // no two rows alike
@@ -1684,9 +1749,9 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
             got.push_back(a.id);
             EXPECT_TRUE(labels.insert(a.label).second) << a.label;
         }
-        EXPECT_EQ(got, (std::vector<std::string>{"cog", "flycast", "joey64", "mupen64plus", "portmaster-gui",
+        EXPECT_EQ(got, (std::vector<std::string>{"flycast", "joey64", "mupen64plus", "portmaster-gui",
                                                  "portmaster", "ppsspp", "retroarch", "scummvm", "seedlessds",
-                                                 "yabasanshiro2"}))
+                                                 "cog", "yabasanshiro2"}))
             << f.family;
         ASSERT_EQ(browsers->size(), 1u);
         EXPECT_EQ((*browsers)[0].component, "emu:cog/browser");

@@ -31,6 +31,8 @@ constexpr const char* kStorageDir = "/storage";
 // Nano's config folder (S00base's THIMSY_CONFIG), covered in every launch.
 constexpr const char* kConfigFolder = "/storage/.config/thimsy";
 constexpr const char* kUserEmulatorFolder = "/storage/.config/thimsy/emulators";
+// The caches of Nano and its helpers, which every launch sees read-only.
+constexpr const char* kNanoCacheFolder = "/storage/.cache/thimsy";
 constexpr const char* kSyncthingHome = "/storage/.config/thimsy/syncthing";
 constexpr const char* kInternalStorage = "/storage/emulated/0";
 // The launch users' own /tmp folders: <kLaunchTmpRoot>/<uid>, bound over /tmp. One for each user, not
@@ -67,6 +69,13 @@ struct LaunchViewPlan {
 // The standalone emulators' and RetroArch's config folders (S00base's first_boot_tree makes the same
 // ones; linux/tests/test_launch_views.py compares the two).
 const std::vector<std::string>& emulatorConfigFolders();
+
+// HOME and the cache folder of Nano and what runs as Nano: the overlay, the rescue, the scraper, the
+// shader compiler. Init gives the session HOME=/, which is read-only: Mesa kept no shader cache and
+// Nano looked for RetroArch's files in //.config. The caches are not in ~/.cache itself, which a
+// game can write: Mesa loads what it finds there, and a game must not choose what Nano loads.
+// root: the test root, "" on a device.
+std::vector<std::string> nanoHomeEnvironment(const std::string& root);
 
 // The plan for a launch of this kind. userDefinition: the definition is the user's own (from
 // kUserEmulatorFolder), so its program folder there is opened to it. False for an unknown kind.

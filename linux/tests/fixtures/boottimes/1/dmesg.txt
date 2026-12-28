@@ -1,0 +1,6 @@
+[    0.842441] mmc1: new UHS-I speed SDR104 SDXC card at address 0001
+[    0.843627] mmcblk1: mmc1:0001 SD 116 GiB
+[    1.432861] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.499589] VFS: Mounted root (erofs filesystem) readonly on device 179:99.
+[    1.503023] Run /init as init process
+[    2.868256] thimsy: rcS done

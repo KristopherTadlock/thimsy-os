@@ -3,6 +3,7 @@
   "id": "portmaster-gui",
   "name": "PortMaster",
   "kind": "app",
+  "icon": "/usr/share/thimsy/app-icons/portmaster-gui.png",
   "launch": {
     "linux": [
       {

@@ -55,6 +55,7 @@ thimsy_tool BLUETOOTHD bluetoothd
 thimsy_tool FLOCK flock
 thimsy_tool SHA256SUM sha256sum
 thimsy_tool READFILE thimsy-readfile
+thimsy_tool SPLASH thimsy-splash
 
 # Tunables; /etc/thimsy/init.conf may override them.
 THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
@@ -67,6 +68,7 @@ THIMSY_FW_PATH_PARAM=/sys/module/firmware_class/parameters/path
 THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
+THIMSY_MODULES_WAIT_S=10
 THIMSY_EMMC_WAIT_CS=200
 THIMSY_EMMC_WAIT_POLLS=100000
 if [ -r "$R/etc/thimsy/init.conf" ]; then
@@ -119,6 +121,15 @@ thimsy_mark() {
 	thimsy_uptime
 	if [ -d "$R/run/thimsy/boot" ]; then
 		printf '%s\n' "$_up" > "$R/run/thimsy/boot/$1"
+	fi
+}
+
+# thimsy_status KEY: the boot screen's line, a key of
+# nano/bootscreen/NanoBootStatus.h, which thimsy-splash and Nano read in
+# /run/thimsy/boot (docs/init.md, "The boot screen").
+thimsy_status() {
+	if [ -d "$R/run/thimsy/boot" ]; then
+		printf '%s\n' "$1" > "$R/run/thimsy/boot/status"
 	fi
 }
 

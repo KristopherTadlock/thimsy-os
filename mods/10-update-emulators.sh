@@ -330,7 +330,11 @@ PY
 # (mods/hotkeys/retroarch.json, onceIfDefault). No hotkey or menu key is
 # touched: the menu combo, the Select hotkey binds and all_users_control_menu
 # stay as shipped (req 10), and input_playerN_joypad_index is left to
-# RetroArch's exit save.
+# RetroArch's exit save. The menu combo cannot be Linux's L1 + R1 + Start +
+# Select (3) while Select is RetroArch's hotkey button (input_enable_hotkey_btn
+# 109): RetroArch stops reading the pad's buttons 5 frames after Select goes
+# down, so that menu would not open, and Select + R1 toggles fast forward
+# (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3, the owner's decision).
 python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
 import re, sys
 path = sys.argv[1]

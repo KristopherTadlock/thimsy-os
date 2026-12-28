@@ -23,11 +23,13 @@ RowCaps capsWithout(const std::string& off) {
     if (off == "WebBrowser") c.webBrowser = false;
     if (off == "AppOrientation") c.appOrientation = false;
     if (off == "SlideSwitch") c.slideSwitch = false;
+    if (off == "MouseMode") c.mouseMode = false;
     if (off == "Wifi") c.wifi = false;
     return c;
 }
 
-const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "Wifi"};
+const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "MouseMode",
+                             "Wifi"};
 
 // The Home Categories order as mCatOrder holds it: id, Shown.
 using Order = std::vector<std::pair<std::string, bool>>;
@@ -113,6 +115,15 @@ TEST(MenuRowsCaps, AppOrientationNeedsTheCapAndAnApp) {
     EXPECT_FALSE(appOrientationRowShown(false, RowCaps{}));
 }
 
+// Quick Menu > Controller's Mouse Mode (CU-ARCD-PAD-MENUS-5): over an app or game, where the platform
+// offers it (Linux, not over its browser; Android never) and something answers the switch.
+TEST(MenuRowsCaps, MouseModeNeedsAnAppThePlatformAndTheCap) {
+    EXPECT_TRUE(mouseModeRowShown(true, true, RowCaps{}));
+    EXPECT_FALSE(mouseModeRowShown(false, true, RowCaps{}));   // at the home
+    EXPECT_FALSE(mouseModeRowShown(true, false, RowCaps{}));   // Android; Linux's browser
+    EXPECT_FALSE(mouseModeRowShown(true, true, capsWithout("MouseMode")));   // no thimsy-padd
+}
+
 // Slide Behaviour needs both: no_slide unset and Cap::SlideSwitch.
 TEST(MenuRowsCaps, SlideBehaviourNeedsNoSlideUnsetAndTheCap) {
     EXPECT_FALSE(slideBehaviourShown(false, capsWithout("SlideSwitch")));
@@ -131,6 +142,7 @@ TEST(MenuRowsCaps, EachCapHidesOnlyItsRows) {
         EXPECT_EQ(keepRunningOffered(c), o != "KeepRunning") << off;
         EXPECT_EQ(appOrientationRowShown(true, c), o != "AppOrientation") << off;
         EXPECT_EQ(slideBehaviourShown(false, c), o != "SlideSwitch") << off;
+        EXPECT_EQ(mouseModeRowShown(true, true, c), o != "MouseMode") << off;
         EXPECT_EQ(featureRowShown("Internet Connection", c), o != "Wifi") << off;
         // A row no capability gates always shows.
         EXPECT_TRUE(featureRowShown("System Information", c)) << off;

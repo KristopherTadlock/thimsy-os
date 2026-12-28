@@ -81,10 +81,11 @@ inline bool restoreDefaultsConfirmErases(int answer, bool wired) {
 
 // The confirm's text: what goes and what stays, where Yes erases (Linux); else the template's own,
 // Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). PortMaster's ports are listed as
-// games but are on the data partition (/roms/ports is a link to /storage/ports), so they go. So do the
-// saves of the emulators named: they are in the emulator's own folder under /storage/.config or
-// /storage/.local/share, wherever the game is (linux/tests/test_session_sys.py holds the list to
-// mods/emulators). In ps3xmb/i18n as this literal.
+// games but go where they are on the data partition (/roms/ports is a link to /storage/ports); in the image
+// file on the games drive (linux/docs/session.md, "The ports' image file") they stay, so the text then warns
+// of more than happens. The saves of the emulators named go too: they are in the emulator's own folder under
+// /storage/.config or /storage/.local/share, wherever the game is (linux/tests/test_session_sys.py holds the
+// list to mods/emulators). In ps3xmb/i18n as this literal.
 inline const char* restoreDefaultsText(const char* templateText, bool wired) {
     return wired
         ? "Erases the settings and data stored on this system, then restarts it.\n\n"

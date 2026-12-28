@@ -265,6 +265,22 @@ TEST(LaunchViewPlan, AParentComesBeforeItsChildrenAndTheConfigFolderIsNoView) {
     }
 }
 
+// Nano loads what is in its caches, so a game may read them and never write one.
+TEST(LaunchViewPlan, NanosHomeIsStorageAndItsCacheIsReadOnlyToAGame) {
+    EXPECT_EQ(nanoHomeEnvironment(""),
+              (std::vector<std::string>{"HOME=/storage", "XDG_CACHE_HOME=/storage/.cache/thimsy"}));
+    EXPECT_EQ(nanoHomeEnvironment("/r")[0], "HOME=/r/storage");
+    LaunchViewPlan p;
+    ASSERT_TRUE(planLaunchViews("retroarch", "retroarch", false, &p));
+    bool seen = false;
+    for (const LaunchView& v : p.views) {
+        if (v.path != kNanoCacheFolder) continue;
+        seen = true;
+        EXPECT_TRUE(v.access == ViewAccess::ReadOnly);
+    }
+    EXPECT_TRUE(seen);
+}
+
 TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
     EXPECT_EQ(Bench::plan("standalone", "mine", true).emulatorId, "mine");
     EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");
@@ -715,6 +731,37 @@ TEST(LaunchViewApply, TheOrder) {
         EXPECT_GT(at, last) << call;
         last = at;
     }
+}
+
+// The ports' image is a mount of its own at /storage/ports: the view takes its place, so the image is not
+// in use in the launch after an unmount in the session's namespace took what lay at that place.
+TEST(LaunchViewApply, AFolderThatIsAMountGoesBeforeItsView) {
+    Bench plain;
+    auto v = plain.prepare(Bench::plan("port"));
+    ASSERT_NE(v, nullptr) << plain.err;
+    ASSERT_TRUE(plain.apply(*v)) << plain.err;
+    EXPECT_EQ(plain.t.at("detach /storage/ports"), -1);
+    Bench b;
+    b.info.push_back(mountOf("/storage/ports", "rw", "ext4", "/dev/loop0"));
+    auto image = b.prepare(Bench::plan("port"));
+    ASSERT_NE(image, nullptr) << b.err;
+    ASSERT_TRUE(b.apply(*image)) << b.err;
+    EXPECT_GE(b.t.at("detach /storage/ports"), 0);
+    EXPECT_GT(b.t.at("attach /storage/ports /storage/ports"), b.t.at("detach /storage/ports"));
+    Bench bad;
+    bad.info = b.info;
+    auto refused = bad.prepare(Bench::plan("port"));
+    ASSERT_NE(refused, nullptr) << bad.err;
+    bad.t.failures = {{"detach /storage/ports", EPERM}};
+    EXPECT_FALSE(bad.apply(*refused));
+    // The card was pulled since the view was made: the launch goes on without the ports.
+    Bench pulled;
+    pulled.info = b.info;
+    auto without = pulled.prepare(Bench::plan("retroarch"));
+    ASSERT_NE(without, nullptr) << pulled.err;
+    pulled.t.failures = {{"detach /storage/ports", EINVAL}};
+    EXPECT_TRUE(pulled.apply(*without)) << pulled.err;
+    EXPECT_EQ(pulled.t.at("attach /storage/ports /storage/ports"), -1);
 }
 
 TEST(LaunchViewApply, SyncthingsHomeIsShownThroughTheCover) {

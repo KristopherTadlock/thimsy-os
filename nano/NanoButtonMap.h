@@ -521,6 +521,8 @@ struct ReaderPaths {
     bool sdlPads = false;
     std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
     std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
+    // The handheld has no stick, so ScummVM's D-pad moves its pointer too (gpl/patches/scummvm 0001).
+    bool scummvmDpadPointer = false;
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
     std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's

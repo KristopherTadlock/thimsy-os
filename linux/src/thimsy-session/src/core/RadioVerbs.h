@@ -31,6 +31,9 @@ constexpr int kBtNoneStatus = 3;
 // socket and udhcpc; D35bluetooth start waits up to 5 s for the controller; APPLY may wait for
 // udhcpc to end). Nano's own deadlines were 20 s and 30 s.
 constexpr int kScriptMs = 30000;
+// The Wi-Fi switch D30net follows, and Nano's first frame, after which rcD runs it.
+constexpr const char* kWifiSwitchKey = "persist.thimsy.wifi.enabled";
+constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
 
 struct Job {
     enum class Kind { WifiOn, WifiOff, WifiFollow, WifiApply, BtOn, BtOff };
@@ -45,6 +48,8 @@ struct Job {
 bool validIface(const std::string& name);
 // wpa-action's id: 1 to 64 lower-case hex digits (an SSID of up to 32 bytes).
 bool validNetId(const std::string& id);
+// "wlan0", "wlan1" ...: an interface D30net starts Wi-Fi on.
+bool wifiName(const std::string& name);
 
 // The job for a request: prefix is the claimed verb ("wifi:" or "bt:") and arg the text after it
 // ("on", "off", "apply:wlan0:6869"). False with *err (the answer's text after "error:").

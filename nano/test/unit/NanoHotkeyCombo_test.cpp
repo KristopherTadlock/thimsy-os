@@ -33,7 +33,9 @@ int linuxOf(const std::string& key) {
     if (key == "l3") return 317;
     if (key == "r3") return 318;
     if (key == "a") return 304;
+    if (key == "l1") return 310;
     if (key == "r1") return 311;
+    if (key == "l2") return 312;
     return -1;
 }
 
@@ -42,6 +44,8 @@ std::vector<std::string> acts(unsigned a) {
     if (a & hkcombo::kStopHold) out.push_back("stop_hold");
     if (a & hkcombo::kStartHold) out.push_back("start_hold");
     if (a & hkcombo::kHotkey) out.push_back("hotkey");
+    if (a & hkcombo::kWait) out.push_back("wait");
+    if (a & hkcombo::kGiveBack) out.push_back("give");
     return out;
 }
 
@@ -91,6 +95,7 @@ TEST(HotkeyCombo, ChordSharedCases) {
         const std::string name = seq.getString("name");
         hkcombo::ChordState s;
         std::string comboValue = seq.getString("combo");
+        bool shoulder[2] = {false, false};   // L1 and R1, as the steps hold them
         int n = 0;
         for (const auto& st : seq.find("steps")->arr) {
             if (st.find("combo")) comboValue = st.getString("combo");
@@ -104,7 +109,14 @@ TEST(HotkeyCombo, ChordSharedCases) {
             k.dev = st.getInt("dev", 0);
             k.canArm = st.getBool("can_arm", true);
             k.otherHeld = st.getBool("other_held", false);
-            k.hotkey = st.getBool("hotkey", false);
+            // Each key's hotkey is told by the key's own code, so the one a release runs is its own.
+            k.key = linuxOf(st.getString("key"));
+            k.hotkey = st.getBool("hotkey", false) ? k.key : hkcombo::kNoHotkey;
+            k.shoulder = k.key == 310 ? 0 : k.key == 311 ? 1 : -1;
+            if (k.shoulder >= 0) {
+                k.otherShoulder = shoulder[1 - k.shoulder];
+                shoulder[k.shoulder] = k.down;
+            }
             const bool same = s.pair == combo.value();
             for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
             if (const njson::Value* held = st.find("held")) {
@@ -115,6 +127,11 @@ TEST(HotkeyCombo, ChordSharedCases) {
             const unsigned got = hkcombo::step(s, combo, k);
             EXPECT_EQ(acts(got), want) << name << ", step " << n;
             EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
+            EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
+            if (got & hkcombo::kGiveBack) {
+                EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
+                EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;
+            }
             n++;
         }
     }
@@ -135,6 +152,42 @@ TEST(HotkeyCombo, ResetKeepsThePair) {
     EXPECT_FALSE(s.armed);
     EXPECT_FALSE(s.down[0]);
     EXPECT_EQ(s.pair, hkcombo::kDefault);
+}
+
+// The list both kinds of chord keep (the function button's too).
+TEST(HotkeyCombo, WaitsRunOnceAndForget) {
+    hkcombo::Waits w;
+    w.add({311, 0, hkcombo::kSaveState, 1});
+    w.add({311, 3, hkcombo::kLoadState, 1});
+    w.add({310, 0, hkcombo::kLoadState, 0});
+    w.add({311, 0, hkcombo::kRewind, 1});   // pressed again, its release missed: one wait, the last
+    EXPECT_EQ(w.list.size(), 3u);
+    EXPECT_EQ(w.letGo(0, 311), hkcombo::kRewind);
+    EXPECT_EQ(w.letGo(0, 311), hkcombo::kNoHotkey);   // once
+    EXPECT_EQ(w.letGo(3, 310), hkcombo::kNoHotkey);   // another controller's
+    hkcombo::Waits::Wait got;
+    EXPECT_FALSE(w.takeShoulder(-2, &got));
+    ASSERT_TRUE(w.takeShoulder(0, &got));
+    EXPECT_EQ(got.key, 310);
+    w.dropDevice(3);
+    EXPECT_TRUE(w.empty());
+    w.add({312, 0, hkcombo::kRewind, -1});
+    w.drop(0, 312);
+    EXPECT_EQ(w.letGo(0, 312), hkcombo::kNoHotkey);
+    w.add({312, 0, hkcombo::kRewind, -1});
+    w.clear();
+    EXPECT_TRUE(w.empty());
+}
+
+TEST(HotkeyCombo, ResetForgetsAWaitAndTheNoOp) {
+    hkcombo::ChordState s;
+    s.pair = hkcombo::kDefault;
+    s.armed = s.noop = true;
+    s.waits.add({311, 0, hkcombo::kSaveState, 1});
+    hkcombo::reset(s);
+    EXPECT_FALSE(s.armed);
+    EXPECT_FALSE(s.noop);
+    EXPECT_TRUE(s.waits.empty());
 }
 
 TEST(HotkeyCombo, RetroArchMenuComboSharedCases) {

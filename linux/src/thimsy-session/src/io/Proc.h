@@ -35,8 +35,18 @@ struct SpawnSpec {
 // the child exiting 127, with the reason in the log file.
 pid_t spawn(const SpawnSpec& spec, std::string* err = nullptr);
 
-// Starts and waits up to timeoutMs (then SIGKILL to its group, and a second at most for its end).
-// Returns the exit status, 128 + the signal for a signal death, or -1 if it could not be started.
+// Waits up to timeoutMs for a child. False when it has not ended by then: it is still a child, and
+// the session's reap collects it later. *status as waitpid gives it. True with *status -1 when it is
+// no child (any more).
+bool waitChild(pid_t pid, int timeoutMs, int* status);
+
+// How long runWait waits for a child to go after its SIGKILL. One stuck in the kernel (a driver that
+// did not wake up, a dead card) takes the signal only when its call returns, which may be never.
+constexpr int kKillWaitMs = 1000;
+
+// Starts and waits up to timeoutMs (then SIGKILL to its group, and kKillWaitMs at most for its end:
+// this never blocks for ever). Returns the exit status, 128 + the signal for a signal death or a
+// timeout, or -1 if it could not be started.
 int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err = nullptr);
 
 // For a child that never execs (a preExec that does the work and ends with _exit): closes the
@@ -47,6 +57,14 @@ void closeInherited();
 int exitCodeOf(int waitStatus);
 
 bool alive(pid_t pid);
+// The last line with text in it of a log a child wrote (its end is read, 4 KiB at most), cut to 300
+// characters and without control characters; "" when there is none.
+std::string lastLogLine(const std::string& path);
+// A log's length now, 0 without one; and what was written to it since it had that length, the last max
+// bytes of it at most (all of it when the log is shorter now: it was started anew). Neither follows a
+// link nor waits on a FIFO: the log may be in nano's own folder.
+off_t logSize(const std::string& path);
+std::string logSince(const std::string& path, off_t from, size_t max);
 // A pid read from a file ("123\n"); 0 when missing or malformed.
 pid_t readPidFile(const std::string& path);
 // /proc/<pid>/cmdline with NULs as spaces; empty if gone.
