@@ -1624,6 +1624,7 @@ private:
     std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
+    bool mGoHomeAckDue = false;          // done, and answered at the next poll (overlayGoHomeStep)
     bool mRaiseGoingHome = false;        // this raise is the way home: no Quick Menu on it (CU-ARCD-17)
     std::string mGoHomeSeq;              // its number, which home_ack answers
     std::atomic<uint32_t> mLaunchGen{0};     // review50: overlayLaunchCommand's launches; only the newest one's worker clears shared signals

@@ -485,6 +485,9 @@ class BackHoldWiring(util.TestCase):
         # The request number starts above every number the properties still hold.
         raise_ = arrangement.block(pm, "    private long nanoBackHoldRaise()", "\n    private void nanoBackHoldGoHome")
         self.assertIn("sys.gammaos.nano.home_ack", raise_)
+        # Written before the raise, whose first frame shows what the overlay read as it came up (CU-ARCD-17).
+        self.assertLess(raise_.index('SystemProperties.set("sys.gammaos.nano.go_home"'),
+                        raise_.index("nanoRaiseOverlayHome()"))
         # Another key down while Back is held cancels the 3 s hold.
         self.assertIn("nanoBackHoldCancel();", pm)
 

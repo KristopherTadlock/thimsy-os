@@ -2335,7 +2335,10 @@ void NanoMenu::overlayGoHomeStep() {
         } else {
             overlayGoToLauncher();
         }
-        property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
+        // Asked while the layer comes up: answered at the next poll, once its first frame is out, so a GPU
+        // that stops on that frame still fails whoever checks the answer. A park draws none.
+        if (!park && !mRaiseFirstFrameLogged) mGoHomeAckDue = true;
+        else property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
         mGoHomePending = false;
         if (park) overlayQuitToHome();
     } else if (uptimeMillis() - mGoHomeStartMs > 5000) {
@@ -3874,6 +3877,10 @@ void NanoMenu::overlayPoll() {
     }
     overlayOskPoll();
     overlayTouchOnlyReconcile();
+    if (mGoHomeAckDue) {
+        mGoHomeAckDue = false;
+        property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
+    }
     overlayReadGoHome();
     if (mGoHomePending) overlayGoHomeStep();
     if (mSwitchRefused.exchange(false)) {
@@ -4023,7 +4030,9 @@ void NanoMenu::overlayPoll() {
     bool want = (v[0] == '1' && v[1] == '\0');
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
-        // Raised to go home: answered before the first frame, which showed the Quick Menu for a moment.
+        // Raised to go home: everything is closed before the first frame, which showed the Quick Menu for a
+        // moment. Read again: the request can have come while the menu was prepared.
+        overlayReadGoHome();
         if (mOverlayShown && mGoHomePending) overlayGoHomeStep();
     } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
