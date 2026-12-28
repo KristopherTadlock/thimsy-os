@@ -45,6 +45,7 @@ typedef struct {
     GLsync fence;
     int w, h; /* the profiled region */
     int rows; /* 4, or PG_PASS_A_ROWS with the raw lines */
+    int asked; /* what the raw lines are for (pg_profile.asked) */
     uint64_t tag;
     uint64_t seq; /* 0: free */
 } readback;
@@ -775,6 +776,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     r->w = source_w;
     r->h = source_h;
     r->rows = rows;
+    r->asked = want_lines;
     r->tag = tag;
     r->seq = ++g->next_seq;
     return 1;
@@ -816,6 +818,7 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
                                 raw_lines);
     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    if (ok) horizontal->asked = vertical->asked = r->asked;
     *tag = r->tag;
     return ok;
 }

@@ -596,9 +596,10 @@ static void run_case(const char* dir, const ref_case* k, ts_grid* g) {
     tex = texture_rgba(SIZE, SIZE, frame);
 
     /* Pass A with the raw lines. */
-    CHECK(ts_grid_profile(g, tex, SIZE, SIZE, 1, 7), "%s: Pass A queued", cs);
+    CHECK(ts_grid_profile(g, tex, SIZE, SIZE, 5, 7), "%s: Pass A queued", cs);
     glFinish();
     CHECK(ts_grid_collect(g, px, py, &tag) && tag == 7, "%s: Pass A collected", cs);
+    CHECK(px->asked == 5 && py->asked == 5, "%s: what the raw lines were asked for comes with them", cs);
     ok = px->n == SIZE && py->n == SIZE && px->line_count == PG_EXACT_LINES && py->line_count == PG_EXACT_LINES;
     CHECK(ok, "%s: Pass A has %d and %d entries, %d and %d lines", cs, px->n, py->n, px->line_count, py->line_count);
     if (!ok) goto done;

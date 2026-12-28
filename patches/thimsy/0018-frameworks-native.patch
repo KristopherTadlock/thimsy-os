@@ -3098,7 +3098,7 @@ index 6707406864c..da356378d55 100644
  frameworks/native/services/surfaceflinger/
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
 new file mode 100644
-index 00000000000..e73d3184124
+index 00000000000..1c50994cb01
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
 @@ -0,0 +1,379 @@
@@ -3281,7 +3281,7 @@ index 00000000000..e73d3184124
 +    mHanded = 0;
 +    mSeed = false;
 +    mChangeX = mChangeY = Change();
-+    const bool wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
++    const int wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
 +    mView = GridView();
 +    mView.generation = b.generation;
 +    mView.wantLines = wantLines;
@@ -3320,7 +3320,7 @@ index 00000000000..e73d3184124
 +    mStale = true;
 +    mChangeX = mChangeY = Change();
 +    mView.x = mView.y = AxisLock();
-+    mView.wantLines = true;
++    mView.wantLines = kAskedAll;
 +    mView.grids = borderGrids(mView.border, mBuffer.region, mBuffer.imageW, mBuffer.imageH);
 +}
 +
@@ -3422,7 +3422,7 @@ index 00000000000..e73d3184124
 +        mChangeX = mChangeY = Change();
 +        mView.x = mView.y = AxisLock();
 +        mView.shownX = mView.shownY = false;
-+        mView.wantLines = true;
++        mView.wantLines = kAskedAll;
 +    }
 +}
 +
@@ -3483,7 +3483,7 @@ index 00000000000..e73d3184124
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
 new file mode 100644
-index 00000000000..68231ea34ac
+index 00000000000..40fae06d788
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
 @@ -0,0 +1,162 @@
@@ -3557,7 +3557,7 @@ index 00000000000..68231ea34ac
 +struct GridView {
 +    uint32_t generation = 0;
 +    AxisLock x, y;          // the tracker's; unlocked while the detector is off
-+    bool wantLines = true;  // the tracker wants Pass A's raw lines
++    int wantLines = kAskedAll;  // the tracker wants Pass A's raw lines: 0, or what for (wantsLines)
 +    tgb_plan plan{};        // the lines to read next, and whether the detector runs
 +    tgb_border border{};    // valid while there is one
 +    BorderGrids grids;      // its grid
@@ -3651,10 +3651,10 @@ index 00000000000..68231ea34ac
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
 new file mode 100644
-index 00000000000..759c0a873dc
+index 00000000000..4870e5a0875
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
-@@ -0,0 +1,1782 @@
+@@ -0,0 +1,1784 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -4077,6 +4077,7 @@ index 00000000000..759c0a873dc
 +            const int raw = published.wantLines ? kExactLines : 0;
 +            computeProfiles(image.px.data(), static_cast<size_t>(image.w) * 4, r.left, r.top, r.width(),
 +                            r.height(), Tuning(), &f.x, &f.y, raw);
++            f.x.asked = f.y.asked = published.wantLines;
 +            passA++;
 +            bytesA += 8L * std::max(r.width(), r.height()) * (4 + 2 * raw);
 +            flight.push_back(f);
@@ -4536,7 +4537,7 @@ index 00000000000..759c0a873dc
 +    std::vector<Image> c;
 +    for (uint32_t i = 0; i < 4; i++) c.push_back(shot(smooth(640, 480, i), at));
 +    PixelGridTracker plain;
-+    bool wantLines = true;
++    int wantLines = kAskedAll;
 +    Sim s;
 +    s.latency = 0;
 +    long frames = 0;
@@ -4549,6 +4550,7 @@ index 00000000000..759c0a873dc
 +            AxisProfile x, y;
 +            computeProfiles(image.px.data(), 720 * 4, 0, 0, 720, 720, Tuning(), &x, &y,
 +                            wantLines ? kExactLines : 0);
++            x.asked = y.asked = wantLines;
 +            plain.push(x, y, now);
 +            wantLines = plain.wantsLines();
 +            frames++;
@@ -9389,10 +9391,10 @@ index 00000000000..d7a513f50b2
 +}  // namespace
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
 new file mode 100644
-index 00000000000..1949f6eb1d2
+index 00000000000..64e818ea020
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,377 @@
 +#pragma once
 +
 +// A recording of what the pixel-grid worker sees, frame by frame, for replaying a device session on
@@ -9411,7 +9413,8 @@ index 00000000000..1949f6eb1d2
 +//   frame: "FRM1", u32 bytes that follow in this record,
 +//          i64 timeNs, u32 generation, i32 width, i32 height, i32 rows, u32 rowBytes, u8 turned,
 +//          u8 unpacked (unpackProfiles succeeded), u16 flags (bit 0: the tracker was reset before
-+//          this frame, as for a new buffer; the rest 0), u32 pixel bytes, the pixels,
++//          this frame, as for a new buffer; bits 1 to 3: what the raw lines were asked for,
++//          AxisProfile::asked, 0 in older recordings; the rest 0), u32 pixel bytes, the pixels,
 +//          then the horizontal and the vertical lock: u8 locked, u8 bob, u8 type, u8 smooth,
 +//          i32 n, f64 s, f64 origin, f64 ramp.
 +//   lines: "BRD1", u32 bytes that follow: a readback of the line pass, for the border's reader
@@ -9454,6 +9457,7 @@ index 00000000000..1949f6eb1d2
 +    bool turned = false;
 +    bool unpacked = false;
 +    bool reset = false;  // the tracker was reset before this frame
++    int32_t asked = 0;   // AxisProfile::asked
 +    std::vector<uint8_t> pixels;
 +    AxisLock x, y;
 +};
@@ -9597,7 +9601,7 @@ index 00000000000..1949f6eb1d2
 +        before.u32(f.rowBytes);
 +        before.u8(f.turned ? 1 : 0);
 +        before.u8(f.unpacked ? 1 : 0);
-+        before.u16(f.reset ? 1 : 0);
++        before.u16(static_cast<uint16_t>((f.reset ? 1 : 0) | ((f.asked & kAskedAll) << 1)));
 +        before.u32(static_cast<uint32_t>(f.pixels.size()));
 +        detail::Out after;
 +        after.lock(f.x);
@@ -9713,7 +9717,9 @@ index 00000000000..1949f6eb1d2
 +            f->rowBytes = in.u32();
 +            f->turned = in.u8() != 0;
 +            f->unpacked = in.u8() != 0;
-+            f->reset = (in.u16() & 1) != 0;
++            const uint16_t flags = in.u16();
++            f->reset = (flags & 1) != 0;
++            f->asked = (flags >> 1) & kAskedAll;
 +            const uint32_t pixelBytes = in.u32();
 +            if (!in.ok() || !in.bytes(f->pixels, pixelBytes)) return Kind::End;
 +            f->x = in.lock();
@@ -9768,10 +9774,10 @@ index 00000000000..1949f6eb1d2
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..2b6c786a671
+index 00000000000..a22d6f253f6
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3242 @@
+@@ -0,0 +1,3248 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -10339,6 +10345,7 @@ index 00000000000..2b6c786a671
 +    maxB.assign(n, 0.f);
 +    range.assign(n, 0.f);
 +    lines.clear();
++    asked = 0;
 +}
 +
 +int sampleLine(int r, int lines, int across) {
@@ -11891,13 +11898,16 @@ index 00000000000..2b6c786a671
 +    return mLock.locked && linesGrid(mLock.grid, mT);
 +}
 +
-+// What has a frame given to fine grids due: bit k for mFineWait[k], 4 for mFineAgain; 0 for nothing.
++// What has a frame given to fine grids due: bit k for mFineWait[k], kAskedAgain for mFineAgain; 0 for
++// nothing.
 +int AxisTracker::fineDue() const {
-+    return (mFineWait[0] == 0 ? 1 : 0) | (mFineWait[1] == 0 ? 2 : 0) | (mFineAgain > 0 ? 4 : 0);
++    return (mFineWait[0] == 0 ? 1 : 0) | (mFineWait[1] == 0 ? 2 : 0) |
++            (mFineAgain > 0 ? kAskedAgain : 0);
 +}
 +
-+bool AxisTracker::wantsLines() const {
-+    return fineLock() || (mFineRecent && fineDue() != 0);
++int AxisTracker::wantsLines() const {
++    if (fineLock()) return kAskedAll;
++    return mFineRecent ? fineDue() : 0;
 +}
 +
 +// Counts a try on the schedules whose turn the frame was (turns: fineDue).
@@ -12163,8 +12173,10 @@ index 00000000000..2b6c786a671
 +
 +    const size_t phases = mPhases.size();
 +    // This frame may try grids under exactBelow: it has the raw lines and it is their turn (whose:
-+    // fineDue).
-+    const int fineTurns = p.lineCount() > 0 ? fineDue() : 0;
++    // fineDue, of the schedules that asked for these lines).
++    const int fineTurns = p.lineCount() > 0
++            ? fineDue() & (p.asked != 0 ? p.asked | kAskedAgain : kAskedAll)
++            : 0;
 +    bool lockGood = true;
 +    bool against = false;
 +    bool moved = false;
@@ -13016,10 +13028,10 @@ index 00000000000..2b6c786a671
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..36a8a626f9e
+index 00000000000..f5c2b20c0f1
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,632 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -13129,6 +13141,9 @@ index 00000000000..36a8a626f9e
 +    // vertical one), spread evenly across it like the sample lines: line l's channel c at index j
 +    // is lines[(l * 3 + c) * size() + j]. Empty when Pass A didn't read them.
 +    std::vector<float> lines;
++    // What the raw lines were asked for: PixelGridTracker::wantsLines's answer that Pass A was drawn
++    // with, some frames before this one's push. 0: not known, taken as kAskedAll.
++    int asked = 0;
 +
 +    int size() const { return static_cast<int>(e.size()); }
 +    int lineCount() const { return size() > 0 ? static_cast<int>(lines.size() / (3 * size())) : 0; }
@@ -13137,6 +13152,11 @@ index 00000000000..36a8a626f9e
 +
 +// The raw lines Pass A reads per axis for the exact fit.
 +constexpr int kExactLines = 8;
++
++// What wants the raw lines: the tries of schedule [0] or [1] (AxisTracker's mFineWait), and all of it.
++// kAskedAgain: the frames after a grid was found (mFineAgain).
++constexpr int kAskedAgain = 4;
++constexpr int kAskedAll = 7;
 +
 +struct Span {
 +    int start = 0;
@@ -13319,8 +13339,9 @@ index 00000000000..36a8a626f9e
 +
 +    // Whether the next frames' profiles should have the raw lines: a lock under exactBelow is
 +    // checked on them on every frame, and grids under it are tried on the frames given to them.
-+    // Pass A reads them only then.
-+    bool wantsLines() const;
++    // Pass A reads them only then. 0, or what they are for (kAskedAll's bits), which goes with the
++    // frame's profiles (AxisProfile::asked).
++    int wantsLines() const;
 +
 +    const AxisLock& lock() const { return mLock; }
 +    const AxisFrame& lastFrame() const { return mFrame; }
@@ -13406,7 +13427,9 @@ index 00000000000..36a8a626f9e
 +    // Grids under exactBelow: after kFineTriesBeforeSpacing tries that found none, a try waits
 +    // kFineEvery - 1 distinct frames with candidates, and after kFineTriesBeforeBackoff,
 +    // kFineBackoffEvery - 1 (smooth 3D content never has a fine grid, and its exact fits would
-+    // otherwise run on every frame). A frame without the raw lines tries nothing and doesn't count.
++    // otherwise run on every frame). A frame without the raw lines tries nothing and doesn't count, nor
++    // does one whose lines only something else asked for: they come some frames after they were asked
++    // for, and a schedule tried on them before its own come would have all its next tries early.
 +    // Two such schedules run side by side, and a frame is tried when either is due: a grid found on
 +    // a try of [0] starts it over, and is one more try on [1], so that a frame that happens to show
 +    // the grid through what covers it doesn't move the spaced tries past a later one that shows it
@@ -13442,8 +13465,8 @@ index 00000000000..36a8a626f9e
 +    // held and judged from here on as the tracker's own.
 +    void hold(const AxisLock& horizontal, const AxisLock& vertical);
 +
-+    // Whether Pass A should read the raw lines for the next frames (either axis wants them).
-+    bool wantsLines() const { return mX.wantsLines() || mY.wantsLines(); }
++    // Whether Pass A should read the raw lines for the next frames, and what for (either axis's).
++    int wantsLines() const { return mX.wantsLines() | mY.wantsLines(); }
 +
 +    const AxisLock& horizontal() const { return mX.lock(); }
 +    const AxisLock& vertical() const { return mY.lock(); }
@@ -13643,10 +13666,10 @@ index 00000000000..36a8a626f9e
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..2e9d47625a9
+index 00000000000..1bdc75a6969
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2775 @@
+@@ -0,0 +1,2789 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14620,18 +14643,31 @@ index 00000000000..2e9d47625a9
 +// A menu over the picture for a few frames, then the picture again: its tries come as early as a lone
 +// find's or a lock's always did, whatever the frames before the menu counted. The rows took six frames
 +// more after 9 and 10 frames of menu while the finds that made the lock counted as tries that found
-+// none, and seven more after one frame of the picture.
++// none, and seven more after one frame of the picture. With the lines two frames after they were asked
++// for, as on a device, the rows took seven more after one frame of the picture and 11 or 20 of menu,
++// while a try on the lines something else had asked for counted.
 +TEST(ThimsyPixelGrid, FineGridLocksAgainAfterAMenu) {
-+    struct { int before, menu; } const cases[] = {{4, 9}, {4, 10}, {1, 10}};
++    struct { int before, menu; bool onlyAsked; } const cases[] = {
++            {4, 9, false}, {4, 10, false}, {1, 10, false}, {1, 11, true}, {1, 20, true}};
 +    for (const auto& c : cases) {
 +        PixelGridTracker t;
++        int asked = kAskedAll, askedBefore = kAskedAll;
 +        for (int i = 0; i < c.before + c.menu + 3; i++) {
 +            const int seed = 40000 + 100 * c.menu + i;
 +            Frame f = blank(720, 720);
 +            draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
 +            if (i >= c.before && i < c.before + c.menu) drawMenu(f, seed + 7, 90, 150, 540, 420);
-+            const Profiles p = profilesOf(f);
++            Profiles p = profilesOf(f);
++            if (c.onlyAsked) {
++                p.x.asked = p.y.asked = askedBefore;
++                if (askedBefore == 0) {
++                    p.x.lines.clear();
++                    p.y.lines.clear();
++                }
++            }
 +            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            askedBefore = asked;
++            asked = t.wantsLines();
 +            if (i != c.before + c.menu - 1) continue;
 +            EXPECT_FALSE(t.horizontal().locked || t.vertical().locked) << c.before << ", " << c.menu;
 +        }
@@ -14679,11 +14715,12 @@ index 00000000000..2e9d47625a9
 +// Pushes `n` frames with the raw lines only when the tracker asked for them, two frames before (Pass
 +// A of a frame is drawn before the worker has the frame before it). Returns the frames that had them.
 +int pushAsked(PixelGridTracker& t, const std::function<Frame(int)>& frame, int n, int64_t* now) {
-+    bool asked = true, askedBefore = true;
++    int asked = kAskedAll, askedBefore = kAskedAll;
 +    int with = 0;
 +    for (int i = 0; i < n; i++) {
 +        Profiles p = profilesOf(frame(i));
-+        if (!askedBefore) {
++        p.x.asked = p.y.asked = askedBefore;
++        if (askedBefore == 0) {
 +            p.x.lines.clear();
 +            p.y.lines.clear();
 +        } else {
@@ -16424,10 +16461,10 @@ index 00000000000..2e9d47625a9
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 00000000000..4957b3c3fe3
+index 00000000000..d849ec05fb0
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,1416 @@
+@@ -0,0 +1,1420 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
@@ -16948,6 +16985,7 @@ index 00000000000..4957b3c3fe3
 +    uint32_t frame = 0;   // the generation's new game frames, counted
 +    int64_t timeNs = 0;
 +    int rows = 4;         // rows read: Pass A's 4, or kPassARows with the raw lines; the plan's lines
++    int asked = 0;        // what the raw lines are for (AxisProfile::asked)
 +    bool lines = false;   // the line pass's
 +    bool custom = false;  // for a custom preset
 +    tgb_plan plan{};      // the line pass's plan
@@ -17047,6 +17085,7 @@ index 00000000000..4957b3c3fe3
 +                               &vertical, (r.rows - 4) / 2);
 +        LayerGrids::Analysed analysed;
 +        if (unpacked) {
++            horizontal.asked = vertical.asked = r.asked;
 +            analysed = a.grids.pushProfiles(r.buffer, r.frame, horizontal, vertical, r.timeNs);
 +            // Late: the border's grid is in use, or a newer buffer. Not recorded either, as a
 +            // replay would push it.
@@ -17107,6 +17146,7 @@ index 00000000000..4957b3c3fe3
 +        f.width = r.buffer.region.width();
 +        f.height = r.buffer.region.height();
 +        f.rows = r.rows;
++        f.asked = r.asked;
 +        f.rowBytes = static_cast<uint32_t>(job.rowBytes);
 +        f.turned = r.buffer.turned;
 +        f.unpacked = unpacked;
@@ -17336,9 +17376,9 @@ index 00000000000..4957b3c3fe3
 +    return true;
 +}
 +
-+// wantLines: the tracker wants the raw lines (PixelGridTracker::wantsLines).
++// wantLines: the tracker wants the raw lines, and what for (PixelGridTracker::wantsLines).
 +void runPassA(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s,
-+              bool wantLines) {
++              int wantLines) {
 +    ATRACE_NAME("ThimsyPassA");
 +    const Effects& fx = effects();
 +    if (!fx.profile || s.analysis->inFlight >= kMaxInFlight) return;
@@ -17372,6 +17412,7 @@ index 00000000000..4957b3c3fe3
 +    read->buffer = s.buffer;
 +    read->frame = s.frame;
 +    read->rows = rows;
++    read->asked = wantLines;
 +    read->timeNs = nowNs();
 +    s.analysis->inFlight++;
 +    tReading = read;

@@ -30,6 +30,7 @@ inline void toC(const AxisProfile& a, pg_profile* p) {
     p->line_count = p->lines != nullptr ? a.lineCount() : 0;
     for (size_t i = 0; p->lines != nullptr && i < a.lines.size() && i < static_cast<size_t>(PG_LINES_LEN); i++)
         p->lines[i] = a.lines[i];
+    p->asked = a.asked;
 }
 
 inline pg_grid_type toC(GridType t) {

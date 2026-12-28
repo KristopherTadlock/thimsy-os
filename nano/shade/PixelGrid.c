@@ -751,6 +751,7 @@ int pg_profile_resize(pg_profile* p, int n) {
     memset(p->max_b, 0, sizeof(float) * (size_t)n);
     memset(p->range, 0, sizeof(float) * (size_t)n);
     p->line_count = 0;
+    p->asked = 0;
     return 1;
 }
 
@@ -766,6 +767,7 @@ static void profile_copy(pg_profile* dst, const pg_profile* src) {
     memcpy(dst->range, src->range, bytes);
     dst->lines = NULL;
     dst->line_count = 0;
+    dst->asked = 0;
 }
 
 int pg_sample_line(int r, int lines, int across) {
@@ -2418,6 +2420,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->prev.n = 0;
     a->prev.lines = NULL;
     a->prev.line_count = 0;
+    a->prev.asked = 0;
     a->have_prev = 0;
     a->prev_scored = 0;
     a->distinct = 0;
@@ -2564,14 +2567,15 @@ static int exact_against(const pg_profile* p, pg_span span, const pg_grid* g, co
 /* fineLock(). */
 static int fine_lock(const pg_axis_tracker* a) { return a->lock.locked && lines_grid(&a->lock.grid, &a->t); }
 
-/* fineDue(): what has a frame given to fine grids due: bit k for fine_wait[k], 4 for fine_again; 0 for
- * nothing. */
+/* fineDue(): what has a frame given to fine grids due: bit k for fine_wait[k], PG_ASKED_AGAIN for
+ * fine_again; 0 for nothing. */
 static int fine_due(const pg_axis_tracker* a) {
-    return (a->fine_wait[0] == 0 ? 1 : 0) | (a->fine_wait[1] == 0 ? 2 : 0) | (a->fine_again > 0 ? 4 : 0);
+    return (a->fine_wait[0] == 0 ? 1 : 0) | (a->fine_wait[1] == 0 ? 2 : 0) | (a->fine_again > 0 ? PG_ASKED_AGAIN : 0);
 }
 
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a) {
-    return fine_lock(a) || (a->fine_recent && fine_due(a) != 0);
+    if (fine_lock(a)) return PG_ASKED_ALL;
+    return a->fine_recent ? fine_due(a) : 0;
 }
 
 /* fineTried(): counts a try on the schedules whose turn the frame was (turns: fine_due). */
@@ -2853,8 +2857,8 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
 
     phases = a->phase_count;
     /* This frame may try grids under exact_below: it has the raw lines and it is their turn (whose:
-     * fine_due). */
-    fine_turns = line_count_of(p) > 0 ? fine_due(a) : 0;
+     * fine_due, of the schedules that asked for these lines). */
+    fine_turns = line_count_of(p) > 0 ? fine_due(a) & (p->asked != 0 ? p->asked | PG_ASKED_AGAIN : PG_ASKED_ALL) : 0;
     if (a->lock.locked) {
         /* The picture moved or resized: content outside the lock, or at least a native pixel of the
          * lock empty at both ends (dark content at one edge keeps the lock). A moved picture is
@@ -3081,7 +3085,7 @@ int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profil
 }
 
 int pg_tracker_wants_lines(const pg_tracker* t) {
-    return pg_axis_tracker_wants_lines(&t->x) || pg_axis_tracker_wants_lines(&t->y);
+    return pg_axis_tracker_wants_lines(&t->x) | pg_axis_tracker_wants_lines(&t->y);
 }
 
 void pg_tracker_reset(pg_tracker* t) {

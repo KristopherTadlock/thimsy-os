@@ -183,7 +183,7 @@ struct Pair {
     // Pass A reads the raw lines only when the tracker asked for them, two frames before (Pass A of
     // a frame is drawn before the worker has the frame before it), as Android's pushAsked models.
     bool onlyAsked = false;
-    bool asked = true, askedBefore = true;
+    int asked = kAskedAll, askedBefore = kAskedAll;
     // Each copy unpacks its own profiles from Pass A's halves, as every frame on a device goes.
     bool readback = false;
     // The port's: the first frame both axes were locked on (0: none) and their locks then, and how often
@@ -237,7 +237,7 @@ struct Pair {
                 << where;
         EXPECT_TRUE(same(p.x, *px)) << where << ": horizontal profile differs";
         EXPECT_TRUE(same(p.y, *py)) << where << ": vertical profile differs";
-        const bool withLines = !onlyAsked || askedBefore;
+        const bool withLines = !onlyAsked || askedBefore != 0;
         if (readback) {
             const int lines = withLines ? kExactLines : 0;
             const size_t rowTexels = static_cast<size_t>(std::max(f.w, f.h)) + 3;
@@ -275,6 +275,7 @@ struct Pair {
                                          << ", C " << static_cast<int>(ce.evidence) << " s=" << ce.grid.s << ")";
             }
         }
+        if (onlyAsked) p.x.asked = p.y.asked = px->asked = py->asked = askedBefore;
         const bool changed = cpp.push(p.x, p.y, now);
         const bool cchanged = pg_tracker_push(c.get(), px.get(), py.get(), now) != 0;
         frames++;
@@ -304,9 +305,9 @@ struct Pair {
         overlayFrames += cpp.horizontalTracker().overlay() || cpp.verticalTracker().overlay();
         suspectFrames += (cpp.horizontal().locked && cpp.horizontalTracker().suspect()) ||
                          (cpp.vertical().locked && cpp.verticalTracker().suspect());
-        if (cpp.horizontalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->x) != 0) ||
-            cpp.verticalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->y) != 0) ||
-            cpp.wantsLines() != (pg_tracker_wants_lines(c.get()) != 0))
+        if (cpp.horizontalTracker().wantsLines() != pg_axis_tracker_wants_lines(&c->x) ||
+            cpp.verticalTracker().wantsLines() != pg_axis_tracker_wants_lines(&c->y) ||
+            cpp.wantsLines() != pg_tracker_wants_lines(c.get()))
             ok = false;
         askedBefore = asked;
         asked = cpp.wantsLines();
@@ -1105,7 +1106,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         const Game g = game(256, 200, m, 720, 450);
         // Android's CoarseGridInsideAWiderUnionTakesThePicturesBounds gives the game's first two frames
         // the raw lines; nearest goes on with what the menu's frames asked for.
-        if (m == Scale::Bilinear) pair.asked = pair.askedBefore = true;
+        if (m == Scale::Bilinear) pair.asked = pair.askedBefore = kAskedAll;
         const std::string label = std::string("coarse in the union ") + name(m);
         if (!runFrames(pair, [&](int i) { return g.frame(8600 + i); }, 6, &now, label)) continue;
         if (m == Scale::Bilinear) expectGrid(pair.c->y.lock, 200, 2.25, 135.0, label, 0.1);
@@ -1124,7 +1125,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         EXPECT_FALSE(pair.c->y.lock.locked) << label << " menu";
         // Android's FineGridLocksInsideAWiderUnion, as above; the other goes on with what was asked for.
         const bool asAndroid = vy == 108.0;
-        if (asAndroid) pair.asked = pair.askedBefore = true;
+        if (asAndroid) pair.asked = pair.askedBefore = kAskedAll;
         const auto ps1 = [&](int i) {
             Frame f = blank(720, 720);
             draw(f, pixelArt(512, 448, 8200 + i), Scale::Bilinear, 0, vy, 720, 504);
@@ -1181,13 +1182,16 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
 
 // A menu over the picture for a few frames, then the picture again (Android's
 // FineGridLocksAgainAfterAMenu): both axes lock by the third frame after it, whatever the finds before
-// the menu did to the schedule of the tries.
+// the menu did to the schedule of the tries, also with the lines two frames after they were asked for,
+// as on a device.
 TEST(PixelGridParity, AFineGridAgainAfterAMenu) {
-    struct { int before, menu; } const cases[] = {{4, 9}, {4, 10}, {1, 10}};
+    struct { int before, menu; bool onlyAsked; } const cases[] = {
+        {4, 9, false}, {4, 10, false}, {1, 10, false}, {1, 11, true}, {1, 20, true}};
     for (const auto& c : cases) {
         Pair pair;
         int64_t now = 0;
         const std::string label = std::to_string(c.menu) + " frames of menu after " + std::to_string(c.before);
+        pair.onlyAsked = c.onlyAsked;
         for (int i = 0; i < c.before + c.menu + 3; i++) {
             const int seed = 40000 + 100 * c.menu + i;
             Frame f = blank(720, 720);

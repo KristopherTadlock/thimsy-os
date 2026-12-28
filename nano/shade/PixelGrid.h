@@ -132,7 +132,15 @@ typedef struct {
      * NULL (a profile that never carries them); line_count is 0 when Pass A didn't read them. */
     float* lines;
     int line_count;
+    /* What the raw lines were asked for: pg_tracker_wants_lines's answer that Pass A was drawn with, some
+     * frames before this one's push. 0: not known, taken as PG_ASKED_ALL. */
+    int asked;
 } pg_profile;
+
+/* What wants the raw lines: the tries of schedule [0] or [1] (pg_axis_tracker's fine_wait), and all of
+ * it. PG_ASKED_AGAIN: the frames after a grid was found (fine_again). */
+#define PG_ASKED_AGAIN 4
+#define PG_ASKED_ALL 7
 
 /* n entries, all 0, and no raw lines (the storage stays). 0 when n is negative or over PG_MAX_LEN
  * (p->n is then 0). */
@@ -407,7 +415,9 @@ typedef struct {
 
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
-     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
+     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count, nor
+     * does one whose lines only something else asked for: they come some frames after they were asked
+     * for, and a schedule tried on them before its own come would have all its next tries early.
      * Two such schedules run side by side, and a frame is tried when either is due: a grid found on a
      * try of [0] starts it over, and is one more try on [1], so that a frame that happens to show the
      * grid through what covers it doesn't move the spaced tries past a later one that shows it well.
@@ -434,7 +444,8 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t time_n
 void pg_axis_tracker_verify(pg_axis_tracker* a);
 /* Whether the next frames' profiles should have the raw lines (wantsLines): a lock under exact_below
  * is checked on them on every frame, and grids under it are tried on the frames given to them. Pass A
- * reads them only then. */
+ * reads them only then. 0, or what they are for (PG_ASKED_ALL's bits), which goes with the frame's
+ * profiles (pg_profile.asked). */
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a);
 
 /* Both axes of one picture. Reset when the analysed region or buffer changes. */
@@ -451,7 +462,7 @@ void pg_tracker_init(pg_tracker* t, const pg_tuning* tuning);
 void pg_tracker_set_turned(pg_tracker* t, int turned);
 /* Returns 1 when either axis's lock changed. */
 int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profile* vertical, int64_t time_ns);
-/* Whether Pass A should read the raw lines for the next frames (either axis wants them). */
+/* Whether Pass A should read the raw lines for the next frames, and what for (either axis's). */
 int pg_tracker_wants_lines(const pg_tracker* t);
 void pg_tracker_reset(pg_tracker* t);
 /* Starts from these locks (after a reset; an unlocked axis stays so): grids known from elsewhere, held and
