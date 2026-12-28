@@ -1855,16 +1855,33 @@ protected:
     vita = media + "/Android/data/org.vita3k.emulator/files/vita";
     mkdirs(vita);
     font = vita + "/sa0/data/font/pvf/ltn0.pvf";   // the fixture's PSP2UPDAT.PUP is a font package
+    shell = vita + "/vs0/vsh/shell/shell.self";
   }
-  // Vita3K as the installer sees it: it writes the font and its work folder, and logs how it ended.
-  void playVita3k(const std::string& ending) {
-    env.run = [this, ending](const std::vector<std::string>& args, std::string* out, int) {
+  // The system software's package: one of 64 MB or more (sparse here).
+  void putSystemPackage() {
+    put(folder + "/PSVUPDAT.PUP", "SCEUF");
+    ASSERT_EQ(0, truncate((folder + "/PSVUPDAT.PUP").c_str(), 64 << 20));
+    env.freeSpace = [](const std::string&, uint64_t* bsize, uint64_t* avail) {
+      *bsize = 4096;
+      *avail = 1ull << 34;
+      return true;
+    };
+  }
+  // The next install only looks: Vita3K is open, so what is not there already is not installed.
+  void leaveVita3kOpen() {
+    env.keptOpen = [](const std::string& pkg) { return pkg == "org.vita3k.emulator"; };
+  }
+  // Vita3K as the installer sees it: it writes a file of the package and its work folder, and logs how it ended.
+  void playVita3k(const std::string& fontEnding, const std::string& systemEnding = "") {
+    env.run = [this, fontEnding, systemEnding](const std::vector<std::string>& args, std::string* out, int) {
       std::lock_guard<std::mutex> lk(rec.mu);
       rec.calls.push_back(args);
       if (args[0] == "/system/bin/pidof" && out) *out = "4321\n";
-      if (args[0] == "/system/bin/logcat" && out) *out = "Vita3K Android initialised\n" + ending + "\n";
+      if (args[0] == "/system/bin/logcat" && out) *out = "Vita3K Android initialised\n" + logged + "\n";
       if (args.size() > 1 && args[1] == "start-foreground-service") {
-        put(font, "font");
+        const bool system = args.back().find("PSVUPDAT.PUP") != std::string::npos;
+        put(system ? shell : font, system ? "shell" : "font");
+        logged = system ? systemEnding : fontEnding;
         put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
         put(vita + "/PUP_DEC/PUP_dec/sa0.img", "an image");
       }
@@ -1872,12 +1889,12 @@ protected:
     };
   }
   // The report calls the package already installed.
-  static bool already(const InstallProgress& p) {
-    return std::any_of(p.lines.begin(), p.lines.end(), [](const std::string& l) {
-      return l.find("PSP2UPDAT.PUP") != std::string::npos && l.find("already installed") != std::string::npos;
+  static bool already(const InstallProgress& p, const std::string& package = "PSP2UPDAT.PUP") {
+    return std::any_of(p.lines.begin(), p.lines.end(), [&](const std::string& l) {
+      return l.find(package) != std::string::npos && l.find("already installed") != std::string::npos;
     });
   }
-  std::string vita, font;
+  std::string vita, font, shell, logged;
 };
 
 }  // namespace
@@ -1913,6 +1930,49 @@ TEST_F(VitaE2e, AFailedInstallIsNotCalledInstalledLater) {
   p = install();
   EXPECT_FALSE(already(p)) << allLines(p);
   EXPECT_TRUE(hasLine(p, "Vita3K could not install PSP2UPDAT.PUP")) << allLines(p);
+}
+
+// Cut off before (which package, nothing says), then only the font package is installed: the system software
+// is still not whole.
+TEST_F(VitaE2e, AFontInstallDoesNotFinishACutOffSystemInstall) {
+  put(shell, "sh");
+  put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
+  playVita3k("Firmware installed successfully");
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
+  EXPECT_FALSE(exists(vita + "/PUP_DEC")) << allLines(p);
+  putSystemPackage();
+  leaveVita3kOpen();
+  p = install();
+  EXPECT_FALSE(already(p, "PSVUPDAT.PUP")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "PSVUPDAT.PUP could not be installed")) << allLines(p);
+  EXPECT_TRUE(already(p)) << allLines(p);
+}
+
+// Both in one run, the first one failing: the second does not make it count as installed.
+TEST_F(VitaE2e, ASystemInstallThatFailedBeforeTheFontIsNotCalledInstalledLater) {
+  putSystemPackage();
+  playVita3k("Firmware installed successfully", "Firmware installation failed");
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSVUPDAT.PUP")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
+  leaveVita3kOpen();
+  p = install();
+  EXPECT_FALSE(already(p, "PSVUPDAT.PUP")) << allLines(p);
+  EXPECT_TRUE(already(p)) << allLines(p);
+}
+
+// The other way round: a font package that keeps failing does not have the whole system software made again.
+TEST_F(VitaE2e, AFailedFontInstallLeavesTheSystemSoftwareInstalled) {
+  putSystemPackage();
+  playVita3k("Firmware installation failed", "Firmware installed successfully");
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "PS Vita system software installed in Vita3K")) << allLines(p);
+  EXPECT_TRUE(exists(vita + "/PUP_DEC")) << allLines(p);
+  leaveVita3kOpen();
+  p = install();
+  EXPECT_TRUE(already(p, "PSVUPDAT.PUP")) << allLines(p);
+  EXPECT_FALSE(already(p)) << allLines(p);
 }
 
 // The same PS Vita package downloaded twice: only one is given to Vita3K, and the other is not called
