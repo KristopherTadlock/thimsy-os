@@ -693,6 +693,77 @@ TEST(WpaJoinTally, AnAccessPointTurningTheDeviceAwayIsNoWrongPassword) {
     EXPECT_EQ(t.fail(), nanowifi::Fail::None);
 }
 
+// PR 160: after the join's own wait the other saved networks are tried too. A refusal or a connection of one
+// of them was taken for the network being joined.
+TEST(WpaJoinTally, AnotherNetworksEventsCountForNothing) {
+    const std::string wrongKey = "CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:01 auth_type=3 auth_transaction=2 status_code=15";
+    const std::string full = "CTRL-EVENT-ASSOC-REJECT bssid=02:00:00:00:00:01 status_code=17";
+    nanolinux::net::WpaJoinTally t("Home");
+    t.add(wrongKey, "Home-5G");
+    for (int i = 0; i < 3; i++) t.add(full, "Home-5G");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::None);
+    t.add(full, "Home");
+    t.add(full, "Home");
+    t.add(full, "Home-5G");   // in between: neither counted nor a new start
+    EXPECT_EQ(t.fail(), nanowifi::Fail::None);
+    t.add(full, "Home");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::AssocRejected);
+    t.add(wrongKey, "Home");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::WrongPassword);
+    t.add("CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:01 completed [id=1 id_str=]", "Home-5G");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::WrongPassword);   // the device went back to the other network
+    t.add("CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:02 completed [id=0 id_str=]", "Home");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::None);
+}
+
+TEST(WpaJoinTally, TheAccessPointAnEventNames) {
+    using nanolinux::net::bssidOfWpaEvent;
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-AUTH-REJECT 02:00:00:00:00:01 auth_type=0 auth_transaction=2 status_code=1"),
+              "02:00:00:00:00:01");
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-ASSOC-REJECT bssid=02:00:00:00:00:0a status_code=17"), "02:00:00:00:00:0a");
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:01 completed [id=0 id_str=]"),
+              "02:00:00:00:00:01");
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-ASSOC-REJECT status_code=1"), "");
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-AUTH-REJECT 02:00:00:00:00"), "");
+    EXPECT_EQ(bssidOfWpaEvent("CTRL-EVENT-DISCONNECTED bssid=02:00:00:00:00:01 reason=3"), "");
+}
+
+// The same from the events themselves: they give an address, wpa_supplicant its name, asked once for each. An
+// access point it does not know counts as the network's own, as before.
+TEST_F(NetworkTest, ARefusalBelongsToTheNetworkOfItsAccessPoint) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tCaf\\xc3\\xa9\tany\t\n1\tHome-5G\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        if (c == "BSS 02:00:00:00:00:01") return "id=4\nbssid=02:00:00:00:00:01\nssid=Home-5G\nsnr=30\n";
+        if (c == "BSS 02:00:00:00:00:02") return "id=5\nbssid=02:00:00:00:00:02\nssid=Caf\\xc3\\xa9\nsnr=30\n";
+        if (c.compare(0, 4, "BSS ") == 0) return "FAIL\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    const std::string name = "Caf\xc3\xa9";
+    auto n = make();
+    auto reasonSoon = [&](nanowifi::Fail want) {
+        for (int i = 0; i < 100; i++) {
+            if (n->wifiNetState(name).reason == want) return true;
+            usleep(10000);
+        }
+        return false;
+    };
+    auto wrongKey = [](const std::string& bssid) {
+        return "<3>CTRL-EVENT-AUTH-REJECT " + bssid + " auth_type=3 auth_transaction=2 status_code=15";
+    };
+    EXPECT_FALSE(n->joinWifi(name, 3, "password1", true));   // false: the command did not fail
+    for (int i = 0; i < 4; i++) ASSERT_TRUE(wpa.push(wrongKey("02:00:00:00:00:01")));
+    for (int i = 0; i < 3; i++) ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-ASSOC-REJECT bssid=02:00:00:00:00:02 status_code=17"));
+    EXPECT_TRUE(reasonSoon(nanowifi::Fail::AssocRejected));   // a wrong password, had the first four counted
+    EXPECT_EQ(wpa.count("BSS 02:00:00:00:00:01"), 1);
+    EXPECT_EQ(wpa.count("BSS 02:00:00:00:00:02"), 1);
+
+    EXPECT_FALSE(n->joinWifi(name, 3, "password1", true));
+    ASSERT_TRUE(wpa.push(wrongKey("02:00:00:00:00:03")));
+    EXPECT_TRUE(reasonSoon(nanowifi::Fail::WrongPassword));
+}
+
 // A wrong key is the cause at once and stays it: wpa_supplicant goes on trying during the join's wait, and
 // what follows (more refusals, the network disabled with CONN_FAILED) hid it.
 TEST(WpaJoinTally, AWrongKeyStaysTheCause) {
