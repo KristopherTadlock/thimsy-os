@@ -140,7 +140,12 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
     };
     stick(ABS_X, ABS_X);
     stick(ABS_Y, ABS_Y);
-    const bool rightStickRxRy = caps.abs.count(ABS_RX) > 0;
+    // A pad in DirectInput's order has its right stick on ABS_Z and ABS_RZ, whatever else it has. With ABS_RX and
+    // ABS_RY too it has a DualShock 4's own report, and those are its triggers; one of them alone (a Saitek
+    // Cyborg's fifth axis) is neither a stick nor a trigger of one side.
+    const bool directInput = codes == bmap::PadCodes::DirectInput && caps.abs.count(ABS_Z) && caps.abs.count(ABS_RZ);
+    const bool dualShock4 = directInput && caps.abs.count(ABS_RX) && caps.abs.count(ABS_RY);
+    const bool rightStickRxRy = caps.abs.count(ABS_RX) > 0 && !directInput;
     if (rightStickRxRy) {
         stick(ABS_RX, ABS_RX);
         stick(ABS_RY, ABS_RY);
@@ -149,8 +154,8 @@ MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int sour
         stick(ABS_RZ, ABS_RY);
     }
     // The triggers: left, then right.
-    const uint16_t left = rightStickRxRy ? ABS_Z : ABS_BRAKE;
-    const uint16_t right = rightStickRxRy ? ABS_RZ : ABS_GAS;
+    const uint16_t left = dualShock4 ? ABS_RX : rightStickRxRy ? ABS_Z : ABS_BRAKE;
+    const uint16_t right = dualShock4 ? ABS_RY : rightStickRxRy ? ABS_RZ : ABS_GAS;
     auto trigger = [&](uint16_t from, uint16_t axisTo, uint16_t keyTo) {
         if (!caps.abs.count(from)) {
             if (!layout.padAbs.count(axisTo)) return;

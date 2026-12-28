@@ -55,12 +55,6 @@ struct XformAxis {
 int32_t toNorm(const XformAxis& a, int32_t v);
 int32_t fromNorm(const XformAxis& a, int32_t n);
 
-// An external pad's axis as gammapad's space names its position: without ABS_RX (hid-microsoft's
-// Bluetooth Xbox layout) ABS_Z and ABS_RZ are the right stick (ABS_RX, ABS_RY) and ABS_BRAKE and
-// ABS_GAS the triggers (ABS_Z, ABS_RZ), as core/Merger.h's mergedRoutes reads them; any other axis
-// keeps its code.
-int positionalAxis(uint16_t code, const SourceCaps& caps);
-
 class XformStage {
  public:
     // The device: its keys and axes in its own codes, and its code family.

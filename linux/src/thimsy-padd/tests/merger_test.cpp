@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/PressWatch.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 
@@ -621,6 +622,42 @@ TEST(MergeRoom, ADirectInputPadsCaptureButtonIsNoStickClick) {
     EXPECT_EQ(to[308], (Target{TargetKind::PadKey, BTN_TL}));
     EXPECT_EQ(to[314], (Target{TargetKind::PadKey, BTN_THUMBL}));
     EXPECT_EQ(to.count(317), 0u);
+}
+
+// A HORIPAD 4 with its switch on PS4: a DualShock 4's report. Its right stick is ABS_Z and ABS_RZ though it has
+// ABS_RX and ABS_RY, which are its triggers, at 0 at rest.
+TEST(MergeRoom, ADirectInputPadWithADualShock4sAxes) {
+    SourceCaps hori;
+    for (uint16_t k = 304; k <= 317; ++k) hori.keys.insert(k);
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}) hori.abs[a] = range(0, 255);
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(hori, 2, android::bmap::PadCodes::DirectInput);
+    m.syncSource(x, {}, {{ABS_X, 128}, {ABS_Y, 128}, {ABS_Z, 128}, {ABS_RZ, 128}, {ABS_RX, 0}, {ABS_RY, 0}}, &out);
+    EXPECT_EQ(m.shown(EV_KEY, BTN_TR2), 0);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_Z), 0);
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 255}, {EV_ABS, ABS_RZ, 0}}),
+              (Strings{"pad ABS_RX 32767", "pad ABS_RY -32768", "pad SYN_REPORT 0"}));
+    // This device.json has a left trigger axis and no right one: BTN_TR2 past half travel.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RX, 255}, {EV_ABS, ABS_RY, 255}}),
+              (Strings{"pad BTN_TR2 1", "pad ABS_Z 255", "pad SYN_REPORT 0"}));
+
+    // The "press a button to find it" watch reads the same axes: a trigger pulled is a press, the stick is none.
+    PressWatch w = PressWatch::external(hori, android::bmap::PadCodes::DirectInput);
+    EXPECT_FALSE(w.event(EV_ABS, ABS_Z, 255));
+    EXPECT_TRUE(w.event(EV_ABS, ABS_RX, 255));
+
+    // A Saitek Cyborg with a fifth axis between them (SDL: the right stick on a2 and a4), and the HORIPAD on
+    // PS3 with none: the right stick as before, the triggers their keys.
+    hori.abs.erase(ABS_RY);
+    for (int pad = 0; pad < 2; ++pad) {
+        const MergedRoutes routes = mergedRoutes(hori, m.layout(), 4, android::bmap::PadCodes::DirectInput);
+        std::map<uint16_t, uint16_t> axes;
+        for (const AxisMap& a : routes.axes) axes[a.code] = a.to;
+        EXPECT_EQ(axes,
+                  (std::map<uint16_t, uint16_t>{{ABS_X, ABS_X}, {ABS_Y, ABS_Y}, {ABS_Z, ABS_RX}, {ABS_RZ, ABS_RY}}));
+        hori.abs.erase(ABS_RX);
+    }
 }
 
 // A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's
