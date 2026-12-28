@@ -1218,6 +1218,17 @@ TEST(RouterSwitch, AQuitHeldWhileTheOldGameClosesEndsTheSwitchAtOnce) {
     EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "keys KEY_F8 1"), 1);   // the first quit's
 }
 
+TEST(RouterSwitch, AQuitHeldBetweenTheGamesEndsTheSwitchAtOnce) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    a.set(pp::kGamePidKey, "", 5000);   // the old game is gone, the stage no longer says "closing"
+    a.fn(1, 6000);
+    a.router->tick(8000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+    EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "keys KEY_F8 1"), 1);   // the first quit's
+}
+
 TEST(RouterSwitch, AWaitingDiscSwapDoesNotReachTheNextGame) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     runWithProfile(&a);

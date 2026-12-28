@@ -504,9 +504,10 @@ void HotkeyRouter::run(const std::string& action, int64_t nowNs, std::vector<Hot
         return;
     }
     if (quit && closing_ && it->second.hasThen && it->second.then == HotkeyAction::Driver::Exit) {
-        // The game was told to end: its own key adds nothing, and the exit cannot wait for its time, as a
-        // switch may be all that waits for the game and the player wants out of that too.
-        note(action + " " + p.id + ": the game is closing, exit now", out);
+        // The game was told to end, or has gone and a switch's next is to come: its own key adds nothing,
+        // and the exit cannot wait for its time. A switch may be all that is under way, and the player
+        // wants out of that too.
+        note(action + " " + p.id + ": the game is closing or gone, exit now", out);
         runPlain(action, HotkeyAction::Driver::Exit, out);
         return;
     }

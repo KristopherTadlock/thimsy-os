@@ -46,7 +46,7 @@
 //   "then": "<driver>" with "timeout_ms": that driver runs once the time is up, if the same game of the
 //                    same launch still runs (Android: the app still in front) and the action sent
 //                    something. An "exit" is left out while the game is closing already, and a quit
-//                    pressed then goes to its "exit" at once.
+//                    pressed then, or between a switch's two games, goes to its "exit" at once.
 // A quit that can send nothing (a key or driver name not known, no stage for its command) closes the
 // game as "exit" does; "none" is taken at its word.
 //
@@ -181,8 +181,8 @@ class HotkeyRouter {
     // The game has gone and its launch goes on (a switch: the stage and its pid stay): what was pressed for
     // it is not the next game's, so all is let go and dropped as in setGame.
     void gameGone(std::vector<HotkeyOut>* out) { dropAll(out); }
-    // The game was asked to end and is still there (sys.thimsy.game.closing). Said right before a quit runs,
-    // and before a tick() for which thenDue().
+    // The game was asked to end and is still there (sys.thimsy.game.closing). Said right before a quit runs
+    // (then also between a switch's two games), and before a tick() for which thenDue().
     void setClosing(bool on) { closing_ = on; }
     // A "then" runs at this tick.
     bool thenDue(int64_t nowNs) const;

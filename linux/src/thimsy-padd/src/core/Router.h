@@ -475,7 +475,8 @@ class Router {
     // The game's pid as it is now. One that went or changed was another game's, under the same stage too (a
     // switch): its quit's "exit" to come and its waiting keys go with it.
     void followGamePid(const std::string& gamePid);
-    // A hotkey's action in the game's profile. For a quit the router first hears whether the game is closing.
+    // A hotkey's action in the game's profile. For a quit the router first hears whether the game is closing,
+    // or gone with a switch's next one still to come.
     void runHotkey(const std::string& action);
     // Keep Running (parity item 19): a parked launch is back (its stage's pid again): every device
     // lets go of what it holds into the game, as after a sleep's thaw (Merger::releaseHeld).

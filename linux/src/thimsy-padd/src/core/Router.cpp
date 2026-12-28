@@ -1312,7 +1312,13 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
 }
 
 void Router::runHotkey(const std::string& action) {
-    if (action == "quit") hot_.setClosing(host_->get(kGameClosingKey) == "1");
+    if (action == "quit") {
+        // Between a switch's two games the stage has cleared the key, and nothing is there to read the
+        // emulator's own quit key either. A launch whose first game is still to come is not that.
+        const bool between = !profilesGame_.empty() && host_->get(pp::kGamePidKey).empty() &&
+                             hot_.launch() == "stage " + host_->get(pp::kStagePidKey);
+        hot_.setClosing(between || host_->get(kGameClosingKey) == "1");
+    }
     hot_.run(action, now_, &hotOut_);
 }
 
