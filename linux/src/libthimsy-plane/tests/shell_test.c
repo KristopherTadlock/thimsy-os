@@ -152,7 +152,8 @@
  *                   the flip is made again on the new ids; the next flip needs nothing more; kept
  *                   running a second time, the game's old ids still name its framebuffers
  *   retarget_open   the card opened afresh on a revoked lease, with no flip before it: the open gets the
- *                   stage's new lease, and so does every later one; without one, the old lease as before
+ *                   stage's new lease, and so does every later one; without one, the old lease as before;
+ *                   on a screen the stage names, it hears `lease shown`
  *   retarget_moved  the new lease is of a TV: the game's CRTC, connector and mode become that screen's,
  *                   its frames go out as copies of the TV's size, and the stage hears `lease shown`; then
  *                   a lease of its own screen again: its own frames, and nothing of the copy left
@@ -3937,6 +3938,7 @@ static void scenario_retarget(void) {
 /* PortMaster's GUI, resumed, starts again after its own update: a new SDL opens the card, and no flip has
  * failed that would have moved anything. */
 static void scenario_retarget_open(void) {
+    char third_path[700];
     stage_lease st;
     struct pollfd p;
     pthread_t t;
@@ -3972,11 +3974,25 @@ static void scenario_retarget_open(void) {
     p.fd = st.listen_fd;
     p.events = POLLIN;
     p.revents = 0;
-    CHECK(poll(&p, 1, 0) == 0, "asks the stage nothing");
+    CHECK(poll(&p, 1, 0) == 0, "asks the stage nothing, and it was told nothing");
+    close(fd);
+
+    /* Parked again and resumed on a screen the session names: the stage waits to hear that it shows. */
+    fk_revoke_file(new_lease);
+    snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+    st.lease_fd = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    st.answer = "lease 0";
+    st.hears = 1;
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, &st) == 0, "the stage's thread");
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    pthread_join(t, NULL);
+    CHECK(fd >= 0 && same_file(fd, st.lease_fd), "the open gets that screen's lease");
+    CHECK(strcmp(st.told, "lease shown") == 0, "and the stage hears it: '%s'", st.told);
     close(fd);
     close(first);
     close(old_lease);
     close(new_lease);
+    close(st.lease_fd);
     close(st.listen_fd);
     no_violations();
 }

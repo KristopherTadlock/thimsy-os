@@ -276,10 +276,14 @@ void tp_retarget_reopen(int fd) {
         return;
     }
     flags = fcntl(fd, F_GETFD);
-    if (dup3(lease, fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0)
+    if (dup3(lease, fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0) {
         tp_log("the card opened again: dup3 onto descriptor %d failed: %s", fd, strerror(errno));
-    else
+    } else {
         tp_log("the card opened again: on the new lease");
+        /* The program finds that screen by itself, as at a launch, so no flip fails that tp_retarget would
+         * tell of: unheard, the stage would take a move to another screen for failed and close it. */
+        if (rotation >= 0 && !tell_stage(TP_RETARGET_SHOWN)) tp_log("the card opened again: the stage was not told");
+    }
     close(lease);
 }
 

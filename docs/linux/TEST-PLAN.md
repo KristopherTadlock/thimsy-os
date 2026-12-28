@@ -312,7 +312,7 @@ Round 2 (2026-12-14):
 - [ ] Cube check, brightness over a game: in Nano mode with a game in front, does Anbernic + Volume show a brightness bar on Android? Record it in PARITY.md section 3 (the row "Function + Volume over a game shows no brightness bar").
 - [ ] Phase 0, the power key (CU-SESSION-POWER-1, 10): on each device, hold Power and time the power chip's own cut-off (`device.json` `power.pmic_cutoff_ms`; at or under 7 s the orderly shutdown never runs: then lower the chip's setting in the family hook or U-Boot if it can be). Check that the power key's node is one the session reads (`linux/docs/session.md`, Keys) and that no process grabs it (`thimsy-session` logs "power hold: orderly" at 7 s with a game running, and the game's save survives).
 - [ ] Phase 0, the battery (CU-SESSION-POWER-7, 10): on an ARC, the `power_supply` names and types, whether `capacity` moves with a uevent (else the 60 s read carries it), and the voltage at which the RK817 gauge reads 0 % under load: set `power.shutdown_mv` per device if the gauge's 0 % comes too late.
-- [ ] Phase 0, wake on plug (CU-SESSION-POWER-9): on an ARC, whether the charger supplies have a `device/power/wakeup` node, whether turning it on lets a plug-in or an unplug wake the device from `deep`, and whether `wakeup_active_count` rises for it (`wakeup_count` stays as it is). If not, set `power.charger_wakeup` to the node that does, or `power.plug_wake` false for that device. Then the debounce: plug in after 30 s unplugged while asleep (the screen comes on), plug in 5 s after pulling (it stays off), pull at 100 % (it stays off), pull at 60 % and leave it out (the screen comes on after 10 s), pull and plug back within 10 s (it stays off). Then Power against it: pull at 100 % and tap Power at once, 1 s later and 3 s later (each time the screen comes on, the later taps after a few seconds at most), and tap Power alone 20 times on the charger (it comes on each time).
+- [ ] Phase 0, wake on plug (CU-SESSION-POWER-9): on an ARC, whether the charger supplies have a `device/power/wakeup` node, whether turning it on lets a plug-in or an unplug wake the device from `deep`, and whether `wakeup_active_count` rises for it (`wakeup_count` stays as it is). If not, set `power.charger_wakeup` to the node that does, or `power.plug_wake` false for that device. Then the debounce: plug in after 30 s unplugged while asleep (the screen comes on), plug in 5 s after pulling (it stays off), pull at 100 % (it stays off), pull at 60 % and leave it out (the screen comes on after 10 s), pull and plug back within 10 s (it stays off). Then Power against it: pull at 100 % and tap Power at once, 1 s later and 3 s later (each time the screen comes on, the later taps after a few seconds at most), pull at 60 % and, within the 10 s, put the cable back while tapping Power (it comes on), and tap Power alone 20 times on the charger (it comes on each time).
 
 ### Catch-up AUDIO-ROUTE: the sound card follows the route (2026-12-08): written, uncompiled
 
@@ -694,8 +694,9 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
   launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.
 - [ ] **2. Start it again from Applications.** It is where it was, with sound and input, within 2 s;
   the plane hook logs its re-target. Repeat with PPSSPP and a game. Then, resumed, let PortMaster update
-  itself or restart its GUI: the GUI shows again. (Checks 1 and 2 are Q7's test: if
-  they fail, the option stays off and PARITY records the gap.)
+  itself or restart its GUI: the GUI shows again. With a TV plugged in while it was parked, it stays open
+  there past 10 s (its picture is still turned for the panel: open, libthimsy-plane's README).
+  (Checks 1 and 2 are Q7's test: if they fail, the option stays off and PARITY records the gap.)
 - [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
   disk), then B starts. The same from the Quick Menu over a RetroArch game.
 - [ ] **3b. The same in SeedlessDS, with another DS layout (then a swap, then a dock to a TV) picked in Nano
