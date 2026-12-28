@@ -52,7 +52,8 @@
 O ?= $(HOME)/.cache/thimsy/libthimsy-shade
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
-TEST_TIMEOUT ?= 120
+# pixel_grid_parity alone takes about 70 s on GitHub and more than two minutes on a laptop.
+TEST_TIMEOUT ?= 400
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CC ?= cc

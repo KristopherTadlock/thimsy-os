@@ -163,6 +163,28 @@ TEST(Screenshot, TheFileIsOpaque) {
     EXPECT_EQ(px[(1 * w + 2) * 4 + 2], 3);
 }
 
+// The hook hands the picture over sealed against writing and resizing. A kernel before 6.7 refuses a
+// shared map of it (this test fails there if save() asks for one), as the vendor kernels do.
+TEST(Screenshot, ASealedPictureIsSaved) {
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    ScratchDir dir;
+    const uint32_t w = 4, h = 3, stride = w * 4;
+    const int fd = memfd_create("shot-sealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    ASSERT_GE(fd, 0);
+    const std::vector<uint8_t> grey(static_cast<size_t>(stride) * h, 0x55);
+    ASSERT_EQ(write(fd, grey.data(), grey.size()), static_cast<ssize_t>(grey.size()));
+    ASSERT_EQ(fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL), 0);
+    EXPECT_TRUE(shot::save(fd, w, h, stride, dir.path(), 1797775424));
+    close(fd);
+    uint32_t rw = 0, rh = 0;
+    const std::vector<uint8_t> px = readPng(dir.path() + "/" + shot::fileName(1797775424), &rw, &rh);
+    EXPECT_EQ(rw, w);
+    EXPECT_EQ(rh, h);
+    ASSERT_EQ(px.size(), grey.size());
+    EXPECT_EQ(px[0], 0x55);
+}
+
 // Two writers of the same second (two quick taps) each write their own temporary file: the PNG
 // that stays is whole, one of the two pictures, and no temporary is left.
 TEST(Screenshot, TwoWritersOfTheSameSecondLeaveAWholeFile) {
