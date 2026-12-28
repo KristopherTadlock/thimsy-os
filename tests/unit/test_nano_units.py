@@ -262,6 +262,7 @@ def sources_or_skip(case, rels, patch_text):
 # longer finds what it reads would pass by not running.
 MAY_SKIP = {
     "ButtonMapContext.EveryShippedSystemHasAMap": "needs the base's emulator catalogue: check-unit runs it",
+    "FileJob.ExplorerMoveToAFolderOfAnotherGroupCopies": "needs a user in a second group, or root",
     "FileJob.BackupToAnotherDriveIsFlushedBeforeTheOriginalGoes": "needs /dev/shm apart from the temporary folder",
     "EmuMove.AFailingCardDoesNotStopWhatGoesToAnotherDrive": "needs /dev/shm apart from the temporary folder",
     "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles": "needs a folder it cannot write in (not as root)",
