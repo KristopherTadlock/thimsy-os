@@ -2042,7 +2042,7 @@ The catch-up plan's wave 2 package DISP-OUT (FEATURE-GAPS D-2, D-8, D-10; DECISI
 
 ### Catch-up EQ: GammaEQ, the speaker EQ, as an alsa-lib plugin (2026-12-08): written, uncompiled
 
-The catch-up plan's wave 2 package EQ (DECISIONS.md CU-EQ-1 to 10; FEATURE-GAPS S-15; PARITY.md PA-150): `linux/src/thimsy-eq` (an alsa-lib extplug, Apache-2.0, compiling `nano/GammaEqDsp.h`), `linux/package/thimsy-eq` with the marker `speaker-eq`, `configs/fragments/features/eq.fragment`, `/etc/alsa/conf.d/30-eq.conf`, the session's Jack module (`sys.thimsy.audio.headphones`, `THIMSY_AUDIO_EQ`) and `nano/platform/linux/settings.d/eq.inc` (the 51 keys, gated by `Cap::SpeakerEq`). Nothing was compiled (OA-36). Android is unchanged.
+The catch-up plan's wave 2 package EQ (DECISIONS.md CU-EQ-1 to 10; FEATURE-GAPS S-15; PARITY.md PA-150): `linux/src/thimsy-eq` (an alsa-lib extplug, Apache-2.0, compiling `nano/GammaEqDsp.h`), `linux/package/thimsy-eq` with the marker `speaker-eq`, `configs/fragments/features/eq.fragment`, `/etc/alsa/conf.d/30-eq.conf`, the session's Jack module (`sys.thimsy.audio.headphones`, `THIMSY_AUDIO_EQ`) and `nano/platform/linux/settings.d/eq.inc` (the 34 keys, gated by `Cap::SpeakerEq`). Nothing was compiled (OA-36). Android is unchanged.
 
 - [ ] armhf: a 32-bit copy of the plugin in `/usr/lib32/alsa-lib` (a guessed path) once the 32-bit userland exists; the Jack module then gives armhf games `plugin` by itself.
 - [x] S-15/preview (MENU-A, written, uncompiled; CU-MENU-A-7): Audio Preview opens a `nanoplat::Audio` stream, which plays through this plugin on Linux.
