@@ -10,6 +10,13 @@
 # and what follows it wait here until that is done: D30net waits only 5 s
 # for a wlan interface, and D35bluetooth takes a kernel without Bluetooth for a
 # device without it. The scripts before D30net do not wait.
+#
+# Nano's first frame is the boot screen's; its menu shows about a second later.
+# Until then only what the menu uses is started (menu_needs): the family's
+# service, the drives and the sound. The rest would take the cores and the card
+# from it, so it starts once the menu is on the screen (BOOT-1500). Without a
+# Nano that has drawn its first frame there is no menu to wait for, and
+# everything starts in order at once.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 # late_modules_wait: until S03modules' background modules are loaded, at most
@@ -27,13 +34,49 @@ late_modules_wait() {
 	done
 }
 
-action=${1:-start}
-case $action in
-start)
-	thimsy_mark deferred-start
-	waited=
+# menu_needs SCRIPT: whether it is started before the menu shows.
+menu_needs() {
+	case $1 in
+	D05family | D10cards | D20sound) return 0 ;;
+	esac
+	return 1
+}
+
+# menu_coming: Nano has drawn its first frame, and not yet the menu's.
+menu_coming() {
+	_first=
+	if [ -r "$R/run/thimsy/props/sys.thimsy.nano.first_frame" ]; then
+		read -r _first < "$R/run/thimsy/props/sys.thimsy.nano.first_frame" || :
+	fi
+	[ "$_first" = 1 ] && ! thimsy_menu_shown
+}
+
+# menu_wait: until the menu shows and half a second more, for its first frames
+# to be smooth; at most THIMSY_MENU_WAIT_S seconds, as a Nano that hangs must
+# not keep the network and SSH away.
+menu_wait() {
+	i=0
+	while ! thimsy_menu_shown; do
+		if [ "$i" -ge $((THIMSY_MENU_WAIT_S * 10)) ]; then
+			thimsy_warn rcD "no menu after $THIMSY_MENU_WAIT_S s: starting the other services"
+			return 0
+		fi
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	sleep 0.5 2>/dev/null || sleep 1
+	thimsy_mark menu-wait-done
+}
+
+# start_all WHICH: the deferred scripts in order: "all", those the menu needs
+# ("menu") or the others ("rest").
+start_all() {
 	for s in "$R"/etc/init.d/deferred/D[0-9][0-9]*; do
 		[ -x "$s" ] || continue
+		case $1 in
+		menu) menu_needs "${s##*/}" || continue ;;
+		rest) menu_needs "${s##*/}" && continue ;;
+		esac
 		case ${s##*/} in
 		D[0-2]*) ;;
 		*)
@@ -43,6 +86,20 @@ start)
 		esac
 		"$s" start || thimsy_warn rcD "${s##*/} start failed ($?)"
 	done
+}
+
+action=${1:-start}
+case $action in
+start)
+	thimsy_mark deferred-start
+	waited=
+	if menu_coming; then
+		start_all menu
+		menu_wait
+		start_all rest
+	else
+		start_all all
+	fi
 	thimsy_mark deferred-done
 	thimsy_log rcD "deferred services started"
 	;;

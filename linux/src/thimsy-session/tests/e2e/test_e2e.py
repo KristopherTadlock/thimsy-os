@@ -1061,6 +1061,57 @@ class RespawnedAfterRcD(SessionCase):
         self.assertEqual(self.ran("rcD"), [])
 
 
+class DrivesScannedBeforeRcDEnds(SessionCase):
+    """rcD holds most of its scripts back until Nano's menu shows (BOOT-1500), so the session says that the
+    drives are listed when it has read D10cards' announcements, for a boot card that has its games drive."""
+
+    GAMES = True
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        # An rcD that still runs until the test lets it end.
+        r.write("/etc/init.d/rcD", '#!/bin/sh\nn=0\nwhile [ ! -e "$THIMSY_ROOT/run/rcd-end" ] && [ $n -lt 1200 ]; do\n'
+                                   "sleep 0.05; n=$((n + 1)); done\n", 0o755)
+        if cls.GAMES:
+            r.partition(SLOT1, "mmcblk1", 6, "games")
+            r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(6, BASIC_DATA, "games")]))
+            r.write("/dev/mmcblk1p6", exfat_image(0xAAAA0001, "THIMSY"))
+
+    def announce(self) -> None:
+        self.assertEqual(self.prop("sys.thimsy.boot.drives_scanned"), "0")
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.deferred_starts() == 1, what="rcD")
+        for n in (1, 2, 3, 4) + ((6,) if self.GAMES else ()):
+            self.uevent("add", "mmcblk1p%d" % n, "partition")
+        self.set_prop("sys.thimsy.boot.cards_sent", "1")   # D10cards' last line, right behind them
+
+    def end(self) -> None:
+        self.r.write("/run/rcd-end", "")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1", what="rcD's end")
+
+    def test_the_games_drive_is_there(self):
+        self.announce()
+        wait_for(lambda: self.prop("sys.thimsy.boot.drives_scanned") == "1", what="drives_scanned")
+        self.assertIsNotNone(self.volume("AAAA-0001"))   # the list held it before the key said so
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "0")
+        self.end()
+        self.assertEqual(self.prop("sys.thimsy.boot.drives_scanned"), "1")
+
+
+class FirstStartHasNoGamesDriveYet(DrivesScannedBeforeRcDEnds):
+    """D60firstboot, rcD's last but one, is still to make the games drive: nothing is said before its end."""
+
+    GAMES = False
+
+    def test_the_games_drive_is_there(self):
+        self.announce()
+        self.logs("no games drive on the boot card yet")
+        self.sync()
+        self.assertEqual(self.prop("sys.thimsy.boot.drives_scanned"), "0")
+        self.end()
+        self.assertEqual(self.prop("sys.thimsy.boot.drives_scanned"), "1")
+
+
 def boot_seconds() -> float:
     """The host's CLOCK_BOOTTIME in seconds, as thimsy_mark stamps its breadcrumbs."""
     with open("/proc/uptime") as f:

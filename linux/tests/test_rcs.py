@@ -2711,6 +2711,67 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual(order[2:], ["D30net", "D35bluetooth"])   # neither was early
         self.assertNotIn("still loading", self.w.boot_log())
 
+    def menu_world(self, first_frame: str = "1") -> None:
+        # Each deferred script writes its name, and " held" once the menu is there.
+        d = self.w.root / INITD / "deferred"
+        for p in d.glob("D*"):
+            p.unlink()
+        for name in ("D05family", "D10cards", "D15swap", "D20sound", "D30net", "D60firstboot"):
+            write_lf(d / name, '#!/bin/sh\ne=\n[ ! -e "$THIMSY_ROOT/%s" ] || e=" held"\n'
+                               'echo "${0##*/}$e" >> "$THIMSY_ROOT/order"\n' % self.MENU)
+            os.chmod(str(d / name), 0o755)
+        self.w.write("run/thimsy/props/sys.thimsy.nano.first_frame", first_frame)
+        (self.w.root / self.BOOT).mkdir(parents=True, exist_ok=True)
+
+    MENU = "run/thimsy/props/sys.thimsy.nano.menu_shown"
+
+    def test_rcd_holds_what_the_menu_does_not_need(self) -> None:
+        # BOOT-1500: the family's service, the drives and the sound at once, the rest when the menu shows.
+        self.menu_world()
+        order = self.w.root / "order"
+
+        def menu() -> None:   # it shows once the three have run, or never
+            end = time.monotonic() + 25
+            while time.monotonic() < end:
+                if order.exists() and "D20sound" in order.read_text():
+                    time.sleep(0.3)   # for what should have waited to give itself away
+                    self.w.write(self.MENU, "1")
+                    return
+                time.sleep(0.02)
+
+        t = threading.Thread(target=menu)
+        t.start()
+        try:
+            self.w.run(INITD + "/rcD", "start")
+        finally:
+            t.join()
+        self.assertEqual(self.w.read("order").splitlines(),
+                         ["D05family", "D10cards", "D20sound", "D15swap held", "D30net held", "D60firstboot held"])
+        self.assertTrue((self.w.root / self.BOOT / "menu-wait-done").exists())   # boot_times.py's row
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
+        self.assertNotIn("no menu", self.w.boot_log())
+
+    def test_rcd_goes_on_when_the_menu_never_shows(self) -> None:
+        self.menu_world()
+        self.w.write("etc/thimsy/init.conf", "THIMSY_MENU_WAIT_S=1\n")
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.read("order").splitlines(),
+                         ["D05family", "D10cards", "D20sound", "D15swap", "D30net", "D60firstboot"])
+        self.assertIn("no menu after 1 s", self.w.boot_log())
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
+
+    def test_rcd_does_not_wait_for_a_menu_that_is_not_coming(self) -> None:
+        # The session's fallback without a first frame (no Nano, a charge screen), and a menu there already.
+        in_order = ["D05family", "D10cards", "D15swap", "D20sound", "D30net", "D60firstboot"]
+        for first, menu in (("0", "0"), ("1", "1")):
+            with self.subTest(first_frame=first, menu_shown=menu):
+                self.menu_world(first)
+                self.w.write(self.MENU, menu)
+                self.w.write("order", "")
+                self.w.run(INITD + "/rcD", "start")
+                self.assertEqual([o.split()[0] for o in self.w.read("order").splitlines()], in_order)
+                self.assertFalse((self.w.root / self.BOOT / "menu-wait-done").exists())   # no wait at all
+
     def test_rcd_does_not_wait_without_radio_modules(self) -> None:
         self.stub_deferred()
         self.w.run(INITD + "/rcD", "start")
@@ -2777,6 +2838,12 @@ class TestPropsAndFamily(WorldCase):
         if table.is_file():
             routes = {r.get("route") for r in json.loads(table.read_text(encoding="utf-8"))["rows"]}
             self.assertLessEqual({"hook:fixedperf-on", "hook:fixedperf-off"}, routes)
+
+    def test_d10cards_says_when_all_is_sent(self) -> None:
+        self.w.standard()
+        self.w.run(INITD + "/deferred/D10cards", "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"],
+                         [["set", "sys.thimsy.boot.cards_sent", "1"]])
 
     def test_d10cards_skips_the_emmc(self) -> None:
         self.w.standard()

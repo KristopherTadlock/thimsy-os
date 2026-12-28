@@ -787,6 +787,24 @@ TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     EXPECT_FALSE(nanolinux::firstScanDoneIn(m));   // an unreadable stamp is no start
 }
 
+// BOOT-1500: the games drive is there already, so the session says the drives are listed while rcD still
+// waits for the menu with its other scripts.
+TEST_F(VolumesTest, TheGamesScanDoesNotWaitForTheRestOfTheDeferredServices) {
+    const std::string card = drive("AAAA-0001");
+    ASSERT_EQ(mkdir(marks.c_str(), 0755), 0);
+    writeText(marks + "/deferred-start", "2.08\n");
+    property_set("sys.thimsy.boot.deferred_done", "0");
+    property_set("sys.thimsy.boot.drives_scanned", "0");
+    auto v = make();
+    publish({entry("AAAA-0001", "checking", card, "sd", true)});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));
+    property_set("sys.thimsy.boot.drives_scanned", "1");
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // listed, and still being checked
+    publish({entry("AAAA-0001", "mounted", card, "sd", true)});
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));
+    property_set("sys.thimsy.boot.drives_scanned", "0");
+}
+
 TEST(VolumesJson, TheBootCardsGamesDrive) {
     std::vector<VolumeEntry> list(4);
     list[0] = {"AAAA-0002", "mounted", "/storage/AAAA-0002", "", "vfat", "", "sd", false, false, ""};
