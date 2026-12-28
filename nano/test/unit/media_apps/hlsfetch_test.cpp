@@ -1006,11 +1006,24 @@ TEST_F(HlsFetchTest, ListDownloads) {
 
 // What the player is told of a list that did not come: to connect only when nothing answered.
 TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
-    RouteServer s([](const std::string&, const std::string&) {
+    RouteServer s([](const std::string& path, const std::string&) {
         Reply r;
-        r.code = 404;
-        r.reason = "Not Found";
-        r.body = "<html><body>Not Found</body></html>";
+        if (path == "/shoutcast") {
+            r.statusLine = "ICY 200 OK";
+            r.body = bytes('m', 4096);
+        } else if (path == "/circle") {
+            r.code = 302;
+            r.reason = "Found";
+            r.headers = "Location: /circle\r\n";
+        } else if (path == "/icecast") {
+            r.block = bytes('m', 4096);
+            r.streamBytes = -1;
+            r.blockDelayMs = 20;
+        } else {
+            r.code = 404;
+            r.reason = "Not Found";
+            r.body = "<html><body>Not Found</body></html>";
+        }
         return r;
     });
     ASSERT_TRUE(s.ok());
@@ -1023,6 +1036,17 @@ TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
     EXPECT_FALSE(answered);
     EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
     EXPECT_TRUE(answered);
+    // A station's own address in place of a list's, and a page that leads to itself.
+    for (const char* path : {"/shoutcast", "/circle"}) {
+        answered = false;
+        EXPECT_FALSE(mf::fetchList(s.url(path), dst, mf::kRadioUserAgent, 16, true, stay, &answered)) << path;
+        EXPECT_TRUE(answered) << path;
+    }
+    // A stream that never ends takes the whole time limit: one second here.
+    const nanoseam::http::Response r =
+            nanoseam::http::download(mf::request(s.url("/icecast"), mf::kRadioUserAgent, 1), dst);
+    EXPECT_TRUE(r.status == nanoseam::http::Status::Timeout);
+    EXPECT_TRUE(mf::somethingAnswered(r));
 }
 
 // A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.

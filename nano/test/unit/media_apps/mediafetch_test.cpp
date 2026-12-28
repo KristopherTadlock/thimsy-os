@@ -158,6 +158,25 @@ TEST(MediaFetch, WhatIsAskedForAgain) {
     for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
 }
 
+// "No network connection" is for a list that nothing answered for.
+TEST(MediaFetch, WhatAnswered) {
+    // A station's "ICY 200 OK", and a redirect in a circle.
+    for (int code : {1, 47}) EXPECT_TRUE(mf::somethingAnswered(response(Status::Network, code))) << code;
+    // No name, no connection, a reset, a program that did not start.
+    for (int code : {6, 7, 56, 127, -1}) EXPECT_FALSE(mf::somethingAnswered(response(Status::Network, code))) << code;
+    // The time was up: while a station's stream was coming, or with nothing from the server.
+    Response r = response(Status::Timeout, 28);
+    EXPECT_FALSE(mf::somethingAnswered(r));
+    r.bytes = 480000;
+    EXPECT_TRUE(mf::somethingAnswered(r));
+    r.status = Status::Cancelled;
+    EXPECT_FALSE(mf::somethingAnswered(r));
+    EXPECT_FALSE(mf::somethingAnswered(response(Status::Tls, 60)));
+    for (Status s : {Status::Ok, Status::HttpError, Status::CapReached, Status::BadRequest, Status::Io}) {
+        EXPECT_TRUE(mf::somethingAnswered(response(s, 0)));
+    }
+}
+
 TEST(MediaFetch, UrlResolve) {
     const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
     EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");

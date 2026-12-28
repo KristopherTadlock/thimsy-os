@@ -819,13 +819,32 @@ inline Station askStation(const std::string& url, const nanoseam::http::CancelFn
     return s;
 }
 
+// Whether something answered a fetch that ended like this, so that a player whose list did not come is not
+// told to connect. Codes 1 (a station's "ICY 200 OK", a redirect to something else than http) and 47 (a
+// redirect in a circle) come from a server; so does a time limit with bytes before it: a station's stream,
+// which never ends. A stopped fetch and a program that did not start (-1) tell nothing.
+inline bool somethingAnswered(const nanoseam::http::Response& r) {
+    using nanoseam::http::Status;
+    switch (r.status) {
+        case Status::Network:
+            return r.transportCode == 1 || r.transportCode == 47;
+        case Status::Timeout:
+            return r.bytes > 0;
+        case Status::Tls:
+        case Status::Cancelled:
+            return false;
+        default:
+            return true;
+    }
+}
+
 // The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
 // True only when the download completed and a list that looks right arrived. `dst` is removed first,
 // so a stale file from an earlier run is never taken for this download. A download cut short (the
 // timeout, a dropped connection, the cap) or an answer of 400 or more is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 // `cancel` stops it (the menu goes). `answered` (may be null): whether it failed for another reason than
-// the network, so that the player is not told to connect: an error, a page that is no list, an address
-// that cannot be asked, a full card.
+// the network, so that the player is not told to connect: an error, a page that is no list, a station's
+// own address, an address that cannot be asked, a full card.
 inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
                       int64_t moreThanBytes, bool bareUrls,
                       const nanoseam::http::CancelFn& cancel = nanoseam::http::CancelFn(),
@@ -837,10 +856,7 @@ inline bool fetchList(const std::string& url, const std::string& dst, const char
     const nanoseam::http::Response r =
             nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
                                      cancel, kListCapBytes);
-    if (answered) {
-        *answered = r.status != Status::Network && r.status != Status::Timeout && r.status != Status::Tls &&
-                    r.status != Status::Cancelled;
-    }
+    if (answered) *answered = somethingAnswered(r);
     if (r.status != Status::Ok) {
         unlink(dst.c_str());
         return false;
