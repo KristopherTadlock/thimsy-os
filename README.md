@@ -3698,4 +3698,4 @@ logo and the pictures drawn from it are under
 and redistribute, with credit to the Thimsy OS project, but not for commercial
 use.
 [ATTRIBUTION.md](ATTRIBUTION.md) credits the art, fonts and sounds in the
-image.
+images.
