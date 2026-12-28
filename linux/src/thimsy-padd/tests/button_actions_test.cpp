@@ -323,6 +323,11 @@ TEST(ButtonActionsTest, AKeyActionMayTapEveryKeyTheEditorOffers) {
     for (uint16_t c : routerKeys()) EXPECT_TRUE(tap.count(c)) << c;
     EXPECT_FALSE(tap.count(BTN_SOUTH));
     EXPECT_FALSE(tap.count(BTN_MODE));
+    // The editor's "press to set" takes exactly these keys (NanoPadActions.h's isTapKey): a key added to
+    // the router's names goes into its kMoreTapKeys too.
+    for (int c = 0; c <= KEY_MAX; ++c) {
+        EXPECT_EQ(pa::isTapKey(c), tap.count(static_cast<uint16_t>(c)) > 0) << c;
+    }
 
     HotkeyRouter r;
     std::vector<HotkeyOut> out;

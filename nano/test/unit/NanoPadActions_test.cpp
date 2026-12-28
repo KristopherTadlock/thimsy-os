@@ -143,6 +143,34 @@ TEST(NanoPadActionsTest, PressesFireShortAndLongActions) {
     EXPECT_FALSE(p.held(400));
 }
 
+// The "press a button" screen on Linux: Add Mapping's button to map.
+TEST(NanoPadActionsTest, OnlyAGamepadsButtonIsTakenAsTheButtonToMap) {
+    for (int code : {304, 305, 307, 308, 310, 311, 312, 313, 315, 317, 318}) {
+        EXPECT_EQ(captureSource(code, false), Capture::Take) << code;
+    }
+    EXPECT_EQ(captureSource(306, false), Capture::Take);    // a pad's C button, sent as its own code
+    EXPECT_EQ(captureSource(0x2c0, false), Capture::Take);  // a pad's first extra button
+    // The device's volume buttons, a keyboard's Ctrl and Caps Lock, a mouse click, Voice Command.
+    for (int code : {115, 114, 29, 58, 272, 582}) EXPECT_EQ(captureSource(code, false), Capture::Refuse) << code;
+}
+
+TEST(NanoPadActionsTest, TheFunctionButtonPowerBackAndEscapeCloseTheButtonToMapScreen) {
+    EXPECT_EQ(captureSource(316, true), Capture::Leave);   // the RG ARC's F button
+    EXPECT_EQ(captureSource(316, false), Capture::Leave);
+    EXPECT_EQ(captureSource(68, true), Capture::Leave);    // a keyboard's F10, the function button there
+    for (int code : {116, 158, 1}) EXPECT_EQ(captureSource(code, false), Capture::Leave) << code;
+}
+
+// The same screen for what an action taps ("press to set").
+TEST(NanoPadActionsTest, TheTargetIsAnyKeyOrButtonThatCanBeTapped) {
+    // Volume, Ctrl, Shift, Alt, punctuation, Escape, the bottom button, Guide, Voice Command.
+    for (int code : {115, 29, 42, 56, 51, 12, 1, 304, 316, 582}) {
+        EXPECT_EQ(captureTarget(code), Capture::Take) << code;
+    }
+    // Caps Lock, Num Lock, the keypad's 7, the 102nd key, a mouse click: no key of Thimsy Keys.
+    for (int code : {58, 69, 71, 86, 272}) EXPECT_EQ(captureTarget(code), Capture::Refuse) << code;
+}
+
 TEST(NanoPadActionsTest, AForgottenPressFiresNothing) {
     Presses p;
     p.setRules({{311, rule(311, "key=304", "dpadswap=")}, {312, rule(312, "key=1", "key=2")}});
