@@ -630,7 +630,17 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str, bar: &mut B
         let mut from = std::fs::File::open(src)?;
         let size = from.metadata()?.len();
         bar.pass(2);
-        crate::util::copy_exact(&mut from, &mut to, size, &mut |d| bar.moved(d, size))?;
+        #[cfg(target_os = "linux")]
+        let out = &mut KeepUp {
+            file: &to,
+            step: 32 << 20,
+            written: 0,
+            sent: 0,
+            stored: 0,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let out = &mut to;
+        crate::util::copy_exact(&mut from, out, size, &mut |d| bar.moved(d, size))?;
         to.sync_all()?;
         // Read back from the card, not the page cache the copy just
         // filled: a fake-capacity card that drops writes would
@@ -709,6 +719,73 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str, bar: &mut B
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// Writes a new file from its start, never far ahead of the card. Linux takes
+/// gigabytes into memory much faster than a card stores them, and the bar,
+/// which follows the writes, then stood still for minutes in the sync at the
+/// end. Here each step is sent to the card while the next is written, so the
+/// card is never idle and only about two steps are left for that sync, which
+/// alone makes the file safe.
+#[cfg(target_os = "linux")]
+struct KeepUp<'a> {
+    file: &'a std::fs::File,
+    step: u64,
+    /// The file's bytes so far; those sent to the card; those it has taken.
+    written: u64,
+    sent: u64,
+    stored: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl KeepUp<'_> {
+    fn keep_up(&mut self) -> std::io::Result<()> {
+        if self.written - self.sent < self.step {
+            return Ok(());
+        }
+        let send = libc::SYNC_FILE_RANGE_WRITE;
+        let wait = libc::SYNC_FILE_RANGE_WAIT_BEFORE | send | libc::SYNC_FILE_RANGE_WAIT_AFTER;
+        self.range(self.sent, self.written, send)?;
+        self.range(self.stored, self.sent, wait)?;
+        self.stored = self.sent;
+        self.sent = self.written;
+        Ok(())
+    }
+
+    fn range(&self, from: u64, to: u64, flags: libc::c_uint) -> std::io::Result<()> {
+        use std::os::unix::io::AsRawFd;
+        // A length of 0 would mean all of the file.
+        if from == to {
+            return Ok(());
+        }
+        let (at, len) = (from as libc::off64_t, (to - from) as libc::off64_t);
+        // SAFETY: `file` is open; the call only writes out its cached pages.
+        if unsafe { libc::sync_file_range(self.file.as_raw_fd(), at, len, flags) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            // Not offered here: the sync at the end does it all.
+            Some(libc::ENOSYS | libc::EINVAL) => Ok(()),
+            // A write that failed. The sync might not name it again.
+            _ => Err(e),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl std::io::Write for KeepUp<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // Before the write: an error then never hides bytes that were taken.
+        self.keep_up()?;
+        let n = std::io::Write::write(&mut self.file, buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The sha256 of the first `len` bytes of `path`, read with
@@ -2262,6 +2339,28 @@ mod tests {
             *sink.0.lock().unwrap(),
             [(0, 16 * TB), (2 * TB, 16 * TB), (12 * TB, 16 * TB)]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_large_copy_never_runs_far_ahead_of_the_card() {
+        use std::io::Write;
+        let (d, _) = fixture();
+        let path = d.path().join("game.iso");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut out = KeepUp {
+            file: &file,
+            step: 4,
+            written: 0,
+            sent: 0,
+            stored: 0,
+        };
+        let game: Vec<u8> = (0..30).collect();
+        for part in game.chunks(3) {
+            out.write_all(part).unwrap();
+        }
+        assert_eq!((out.written, out.sent, out.stored), (30, 24, 18));
+        assert_eq!(std::fs::read(&path).unwrap(), game);
     }
 
     /// Keeps every progress event. It takes longer than the reporter's limit
