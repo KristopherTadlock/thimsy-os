@@ -1064,7 +1064,13 @@ class HostTests(util.TestCase):
                      "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace",
                      "Discs.AReplacedStatesThumbnailGoesWithIt", "Discs.ADiscInAFolderBelowKeepsItsPath",
                      "Discs.ALineWithALabelIsForTheCore", "Discs.AHashInADiscsNameIsNotAnArchivesMember",
-                     "Discs.AWindowsPlaylistsDiscsAreNamedByPathsThatExist"):
+                     "Discs.AWindowsPlaylistsDiscsAreNamedByPathsThatExist", "Discs.AsShippedTheStateIsInThePlaylistsEntry",
+                     "Discs.SortedByCoreEachCoreResumesItsOwnDisc",
+                     "Discs.WithSavesSortedAloneAnotherCoresStateIsKeptAside",
+                     "Discs.WithStatesSortedAloneTheOtherCoresSessionTellsNothing",
+                     "Discs.ASortedStatesDiscByWhenItWasSaved",
+                     "Discs.AnOlderEntrySaysNothingAboutASortedState",
+                     "Discs.SortingSwitchedOffAndOnAgainForgetsTheStatesDisc"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_settings_files_have_one_limit(self):
@@ -2572,20 +2578,20 @@ class ArcadeRemapWiring(util.TestCase):
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
         self.assertLess(settle.index("discWriteIndex(w, afterClose ?"), settle.index("nanodiscs::swapState("))
         # The states are read first: what a state's own content names beats the record and the file times.
-        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs)", settle)
+        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.sorted)", settle)
         self.assertIn("state says disc %d, record said disc %d", settle)
         self.assertIn("stateDisc = s.stateUsed;", settle)
         self.assertIn("t > w.writtenTime", settle)
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
-        self.assertIn("nanodiscs::stateDiscOf(", launch)
+        self.assertIn("nanodiscs::stateDiscNow(", launch)
         # No guess from the state's age: the call takes no state time, and the overlay path (which records
         # the disc before the game closes) reads the state's own content.
         self.assertNotIn("stateTime", launch)
         self.assertIn("nanodiscs::stateFileDisc(w.statePath, asCore)", launch)
         self.assertLess(launch.index("nanodiscs::stateFileDisc("), launch.index("discWriteIndex(w)"))
         # Read before the disc index file is rewritten, which would make its index the launch's.
-        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
-        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
+        self.assertLess(launch.index("nanodiscs::stateDiscNow("), launch.index("discSettle(w, false)"))
+        self.assertLess(launch.index("nanodiscs::stateDiscNow("), launch.index("discWriteIndex(w)"))
         overlay = nano_side(patch, "NanoMenuOverlay.cpp")
         worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         self.assertLess(worker.index("overlayCloseRunningApp(old, pkg, oldFromProps, held);"), worker.index("discSettle(discIndex, true)"))
@@ -2617,9 +2623,11 @@ class ArcadeRemapWiring(util.TestCase):
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
         early = launch[launch.index("                err = discWriteIndex(w);"):launch.index("*again = std::move(w);")]
         self.assertIn("w.writtenNs = discMtimeNs(w.path);", early)
-        self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,", early)
+        self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.sorted ? -1 : w.stateDisc,", early)
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
-        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;", settle)
+        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = idx; ldciTime = t; }", settle)
+        # Judged by the file times before Nano writes the disc index file again and moves the state.
+        self.assertLess(settle.index("nanodiscs::settledStateDisc("), settle.index("discWriteIndex(w, afterClose ?"))
         self.assertIn("discMtimeNs(w.path) != w.writtenNs", settle)
         self.assertIn("result = swapErr ? swapErr : EIO;", settle)
         self.assertIn("return result;", settle)

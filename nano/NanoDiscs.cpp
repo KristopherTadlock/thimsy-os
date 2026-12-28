@@ -208,6 +208,10 @@ void readSaveSettings(const std::string& cfgText, SaveDir* out) {
     }
 }
 
+bool besideContent(const SaveDir& in) {
+    return in.inContentDir || (in.savefileDirectory == "default" ? in.defaultDir : in.savefileDirectory).empty();
+}
+
 std::string saveFolder(const SaveDir& in, const std::string& contentPath) {
     auto trimSlash = [](std::string d) {
         while (d.size() > 1 && d.back() == '/') d.pop_back();
@@ -215,9 +219,11 @@ std::string saveFolder(const SaveDir& in, const std::string& contentPath) {
     };
     const std::string contentFolder = folderOf(contentPath);
     std::string dir = in.savefileDirectory == "default" ? in.defaultDir : in.savefileDirectory;
-    // Saving in the content's folder overrides the other save folder settings, sorting included.
-    if (dir.empty() || in.inContentDir) return trimSlash(contentFolder);
-    if (dir[0] != '/') return std::string();   // ":/saves", "~/...": relative to RetroArch itself
+    // The content's folder replaces the directory only: RetroArch 1.22.2 sorts below it too
+    // (arcade_controls_plan.md, docs/linux/DECISIONS.md CU-FIRST-IMAGE-3).
+    if (besideContent(in)) dir = contentFolder;
+    else if (dir[0] != '/') return std::string();   // ":/saves", "~/...": relative to RetroArch itself
+    if (dir.empty()) return dir;
     dir = trimSlash(dir);
     if (in.sortByContent) {
         const std::string name = baseName(contentFolder);
@@ -272,6 +278,27 @@ int stateDiscOf(const Recorded& recorded, int ldciIndex, long long ldciTime) {
     if (recorded.stateDisc < 0) return -1;
     if (ldciIndex >= 0 && recorded.ldciTime > 0 && ldciTime > recorded.ldciTime) return ldciIndex;
     return recorded.stateDisc;
+}
+
+static long long fileTime(const std::string& path) {   // in seconds; -1: not there
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? (long long)st.st_mtime : -1;
+}
+
+int stateDiscNow(const std::string& recordFile, LdciWrite* w) {
+    const int idx = readLdci(w->path, &w->ldciTime);
+    if (!w->sorted) return stateDiscOf(readRecordEntry(recordFile, w->m3u), idx, w->ldciTime);
+    Recorded r = readRecordEntry(recordFile, w->statePath);
+    w->savedDisc = r.stateDisc = r.disc;
+    w->savedTime = r.stateTime;
+    return r.ldci == recordKey(w->path) ? stateDiscOf(r, idx, w->ldciTime) : -1;
+}
+
+int settledStateDisc(const LdciWrite& w, int stateDisc, long long ldciTime) {
+    if (!w.sorted) return stateDisc;
+    const long long saved = fileTime(w.statePath);
+    if (saved == w.savedTime) return w.savedDisc;
+    return ldciTime > saved + 10 ? -1 : stateDisc;   // 10 s: RetroArch writes both as it closes, in either order
 }
 
 // ---- The disc a state was really made on ----
@@ -416,7 +443,8 @@ static std::string freePrevPath(const std::string& autoPath) {
     return std::string();
 }
 
-StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen, const std::vector<Disc>* discs) {
+StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen, const std::vector<Disc>* discs,
+                    bool keepUnknown) {
     StateSwap r;
     const std::string own = stashPath(autoPath, chosen);
     if (autoPath.empty() || own.empty() || chosen < 0) return r;
@@ -456,7 +484,9 @@ StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen, cons
     r.stateUsed = stateDisc;
     r.step = planState(fileExists(autoPath), stateDisc, chosen, ownUsable);
     if (r.step == StateStep::StashThenFresh || r.step == StateStep::StashThenRestore) {
-        const std::string dest = stashPath(autoPath, stateDisc);   // -1: the unknown one
+        const std::string dest = keepUnknown && stateDisc < 0 ? freePrevPath(autoPath)
+                                                              : stashPath(autoPath, stateDisc);   // -1: the unknown one
+        if (dest.empty()) { errno = EEXIST; r.ok = false; return r; }
         // review50: the place may hold a state that verifiably holds another disc (one relabelled to the
         // unknown place by an earlier pick, or one wrongly named): the rename would replace it, losing a
         // real resume point. It is moved out of the way first, to the place of the disc it holds or else
@@ -562,6 +592,9 @@ Recorded recordedEntry(const std::string& recordText, const std::string& m3uPath
         out.stateDisc = e.getInt("sd", -1);
         const njson::Value* lt = e.find("lt");
         if (lt && lt->isNumber() && lt->num > 0 && lt->num < 1e15) out.ldciTime = (long long)lt->num;
+        const njson::Value* st = e.find("st");
+        if (st && st->isNumber() && st->num > 0 && st->num < 1e15) out.stateTime = (long long)st->num;
+        out.ldci = e.getString("lp");
         return out;
     }
     return out;
@@ -572,7 +605,7 @@ int recordedDisc(const std::string& recordText, const std::string& m3uPath) {
 }
 
 std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time,
-                     int stateDisc, long long ldciTime) {
+                     int stateDisc, long long ldciTime, const LdciWrite* w) {
     njson::Value root;
     if (recordText.empty() || !njson::parse(recordText, &root) || !root.isObject()) root = njson::Value::makeObject();
     njson::Value& discs = root.set("discs");
@@ -589,8 +622,26 @@ std::string withDisc(const std::string& recordText, const std::string& m3uPath, 
         }
     if (sd == (int)kKeep) sd = -1;
     if (lt == kKeep) lt = 0;
-    for (auto& e : discs.arr)
-        if (e.isObject() && !e.getString("m3u").empty() && e.getString("m3u") != key) kept.push_back(std::move(e));
+    const std::string state = w ? recordKey(w->statePath) : std::string(), ldci = w ? recordKey(w->path) : std::string();
+    for (auto& e : discs.arr) {
+        if (!e.isObject() || e.getString("m3u").empty() || e.getString("m3u") == key) continue;
+        // The state's entry is made anew below, and a disc index file just written speaks for no other state.
+        if (w && (e.getString("m3u") == state || (!ldci.empty() && e.getString("lp") == ldci))) continue;
+        kept.push_back(std::move(e));
+    }
+    if (w && w->sorted) {
+        if (sd >= 0 && !state.empty()) {
+            njson::Value s = njson::Value::makeObject();
+            s.set("m3u") = njson::Value::makeString(state);
+            s.set("disc") = njson::Value::makeNumber(sd);
+            if (lt > 0) s.set("lt") = njson::Value::makeNumber((double)lt);
+            if (fileTime(w->statePath) > 0) s.set("st") = njson::Value::makeNumber((double)fileTime(w->statePath));
+            s.set("lp") = njson::Value::makeString(ldci);
+            kept.push_back(std::move(s));
+        }
+        sd = -1;
+        lt = 0;
+    }
     njson::Value e = njson::Value::makeObject();
     e.set("m3u") = njson::Value::makeString(key);
     e.set("disc") = njson::Value::makeNumber(index < 0 ? 0 : index);
@@ -614,11 +665,11 @@ int readRecord(const std::string& recordFile, const std::string& m3uPath) {
 }
 
 bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time,
-                 int stateDisc, long long ldciTime) {
+                 int stateDisc, long long ldciTime, const LdciWrite* w) {
     std::string text;
     readSmall(recordFile, kMaxSmallFile, &text);   // none yet, or unreadable: a new record
     const std::string next = withDisc(text, m3uPath, index, time < 0 ? (long long)::time(nullptr) : time, stateDisc,
-                                   ldciTime);
+                                   ldciTime, w);
     return android::atomicfile::writeFile(recordFile, next, 0600);
 }
 

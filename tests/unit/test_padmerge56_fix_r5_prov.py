@@ -81,7 +81,8 @@ class Provisioning(util.TestCase):
 
     def test_the_disc_index_writer_does_not_wait_without_end(self):
         """NanoMenu::discWriteIndex as shipped, with the shipped NanoRaConfig.cpp: a busy lock costs its bound
-        and no more, says EWOULDBLOCK and leaves the file; a free one writes it."""
+        and no more, says EWOULDBLOCK and leaves the file; a free one writes it, in the folder RetroArch
+        sorts saves into when that is not there yet."""
         patch = util.thimsy_patch(text=True)
         xmb = units.section_new_side(patch, f"{units.NANO}/NanoMenuXmb.cpp")
         body = units.SdAdoptWiring.body(xmb, "int NanoMenu::discWriteIndex(") + "\n}\n"
@@ -130,7 +131,7 @@ static std::string ldciText(int i, const std::string& p) { return std::to_string
 static std::string discReadText(const std::string& path, size_t) {
     std::ifstream f(path); std::ostringstream s; s << f.rdbuf(); return s.str();
 }
-struct DiscIndexWrite { std::string path; int disc = -1; std::vector<std::string> discs; };
+struct DiscIndexWrite { std::string path; int disc = -1; std::vector<std::string> discs; int sortedFolders = 0; };
 struct NanoMenu {
 %(waits)s
 %(decl)s
@@ -153,6 +154,12 @@ int main(int, char** argv) {
     CHECK(ms >= NanoMenu::kDiscLockWaitMs - 50 && ms < NanoMenu::kDiscLockWaitMs + 3000);
     CHECK(discReadText(w.path, 0) == "before");
     CHECK(flock(fd, LOCK_UN) == 0);
+    CHECK(NanoMenu::discWriteIndex(w) == 0);
+    CHECK(discReadText(w.path, 0) == "1 b.chd");
+    // The first game that saves there: RetroArch has not made its folders yet.
+    w.path = w.path.substr(0, w.path.find_last_of('/')) + "/psx/SwanStation/game.ldci";
+    CHECK(NanoMenu::discWriteIndex(w) == ENOENT);
+    w.sortedFolders = 2;
     CHECK(NanoMenu::discWriteIndex(w) == 0);
     CHECK(discReadText(w.path, 0) == "1 b.chd");
     puts("ok");

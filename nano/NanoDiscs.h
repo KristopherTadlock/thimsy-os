@@ -65,7 +65,7 @@ bool namesAFile(const Disc& disc);
 
 // The folder RetroArch saves a content's files in, which holds its disc index file too
 // (runloop_path_set_redirect): savefile_directory, the content's folder when that is empty or
-// savefiles_in_content_dir is on, then the content folder's name when
+// savefiles_in_content_dir is on, then, below either, the content folder's name when
 // sort_savefiles_by_content_enable, then the core's library name when sort_savefiles_enable.
 struct SaveDir {
     std::string savefileDirectory = "default";   // retroarch.cfg's value; "default" = defaultDir
@@ -77,6 +77,8 @@ struct SaveDir {
 };
 // Reads those settings from retroarch.cfg's text into *out (a setting it lacks keeps its default).
 void readSaveSettings(const std::string& cfgText, SaveDir* out);
+// Whether the save folder is the content's own, before any sorting.
+bool besideContent(const SaveDir& in);
 // The save folder for a content; "" when it cannot be known (a folder RetroArch reads relative to
 // itself, or sorting by core with no library name).
 std::string saveFolder(const SaveDir& in, const std::string& contentPath);
@@ -110,6 +112,13 @@ struct LdciWrite {
     int stateDisc = -1;
     long long writtenTime = -1;
     long long writtenNs = -1;
+    long long ldciTime = -1;   // the disc index file's time before Nano wrote it (stateDiscNow)
+    // Whether RetroArch sorts saves or states into folders: the record then has an entry for the state file
+    // itself. savedDisc and savedTime: that entry's disc, and the state's modification time then.
+    bool sorted = false;
+    int savedDisc = -1;
+    long long savedTime = -1;
+    int sortedFolders = 0;     // how many of path's last folders are RetroArch's sorting
 };
 // ldciIndex of the file at path; -1 when there is none. *time (when given): when the file was last
 // written, in seconds since the epoch (-1 when there is none).
@@ -131,7 +140,14 @@ struct Recorded {
     // A later change of that file's time is RetroArch writing it: a disc change or a close.
     int stateDisc = -1;
     long long ldciTime = 0;
+    // A sorted state's entry only: the disc index file ldciTime is about (recordKey), the state's time (-1: none).
+    std::string ldci;
+    long long stateTime = -1;
 };
+// Where RetroArch sorts saves or states, each state file has an entry of its own: "m3u" is the state's path,
+// "disc" the disc it is on, "st" its time, "lp" and "lt" the disc index file Nano last wrote for it and that
+// file's time. The playlist's entry then has the disc picked only. An older Nano never looks such an entry up,
+// and keeps it.
 Recorded recordedEntry(const std::string& recordText, const std::string& m3uPath);
 // The disc recorded for m3uPath in the record's text; -1 when none.
 int recordedDisc(const std::string& recordText, const std::string& m3uPath);
@@ -140,14 +156,17 @@ int recordedDisc(const std::string& recordText, const std::string& m3uPath);
 constexpr size_t kMaxRecords = 500;
 // stateDisc and ldciTime (kKeep: leave what the entry has) set the state disc and the disc index file's time.
 constexpr long long kKeep = -2;
+// w (with a stateDisc and ldciTime): the launch they are about. When it is sorted they go into its state's own
+// entry (none for a disc that is not known); entries another launch left for that state, or for another state
+// with this disc index file, go.
 std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time = 0,
-                     int stateDisc = (int)kKeep, long long ldciTime = kKeep);
+                     int stateDisc = (int)kKeep, long long ldciTime = kKeep, const LdciWrite* w = nullptr);
 // The same on the file at recordFile: read, and written whole (a temporary file renamed over it).
 // writeRecord records the time now unless given one.
 Recorded readRecordEntry(const std::string& recordFile, const std::string& m3uPath);
 int readRecord(const std::string& recordFile, const std::string& m3uPath);
 bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time = -1,
-                 int stateDisc = (int)kKeep, long long ldciTime = kKeep);
+                 int stateDisc = (int)kKeep, long long ldciTime = kKeep, const LdciWrite* w = nullptr);
 
 // The disc the chooser starts on: whichever of RetroArch's disc index file (ldciIndex, written at
 // ldciTime) and Nano's record entry is newer, RetroArch's on a tie or when the entry has no time;
@@ -184,6 +203,13 @@ std::string stashPath(const std::string& autoPath, int disc);
 // file on the disc it really runs, so a state newer than that file proves nothing (a disc 1 session
 // was once taken for disc 2's). Unknown is always safe: the state is put aside, never resumed.
 int stateDiscOf(const Recorded& recorded, int ldciIndex, long long ldciTime);
+// The disc w's state is believed to be on before a launch, by the playlist's entry; when sorted, by the state's
+// own, and -1 when that is about another disc index file (another core's). Fills in w's times and savedDisc.
+int stateDiscNow(const std::string& recordFile, LdciWrite* w);
+// The same once the game has closed, before the state is moved: stateDisc as shipped. When sorted, a state not
+// saved since its entry was made is on the entry's disc whatever was played since, and a disc index file
+// written (ldciTime) well after the state says nothing about it: another core or a session that saved none.
+int settledStateDisc(const LdciWrite& w, int stateDisc, long long ldciTime);
 
 // ---- Reading the disc a state was really made on ----
 //
@@ -218,6 +244,8 @@ StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStash
 // aside for the chosen disc that verifiably holds another disc is not restored: it is relabelled to
 // that disc's own place, or to the unknown one when that place is taken (relabelledTo: that disc,
 // -1 the unknown one, -2 none).
+// keepUnknown (sorted saves or states): a state on no known disc goes to a free "<name>.nano-prev<N>.state.auto",
+// so it never replaces another one.
 struct StateSwap {
     StateStep step = StateStep::None;
     bool ok = true;
@@ -228,7 +256,7 @@ struct StateSwap {
     int relabelledTo = -2;   // the chosen disc's put aside state, found to hold another disc
 };
 StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen,
-                    const std::vector<Disc>* discs = nullptr);
+                    const std::vector<Disc>* discs = nullptr, bool keepUnknown = false);
 
 // ---- The disc picker as a touch list (every theme) ----
 

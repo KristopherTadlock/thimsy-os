@@ -558,7 +558,10 @@ int raMakeDirLike(const std::string& path) {
             if (fstat(fd, &st) == 0) {
                 if ((st.st_uid != parent.st_uid || st.st_gid != parent.st_gid) && fchown(fd, parent.st_uid, parent.st_gid) != 0)
                     err = errno;
-                if (!err && (st.st_mode & 0777) != (parent.st_mode & 0777) && fchmod(fd, parent.st_mode & 0777) != 0)
+                // The set-group-ID bit the kernel gave it stays: Android's shared storage has it on every
+                // folder, and it puts the files an app makes there in the group media_rw.
+                if (!err && (st.st_mode & 0777) != (parent.st_mode & 0777) &&
+                    fchmod(fd, (parent.st_mode & 0777) | (st.st_mode & S_ISGID)) != 0)
                     err = errno;
             }
             close(fd);
