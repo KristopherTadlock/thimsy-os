@@ -565,6 +565,52 @@ TEST(SharefsFtp, UnixAndDosList) {
     EXPECT_EQ(e[7].mtime, static_cast<time_t>(1768491900));
 }
 
+// One blank parts the date from the name (" Aladdin.zip", a name made to sort first, keeps its own).
+TEST(SharefsFtp, UnixListKeepsANamesOwnBlanks) {
+    const time_t now = 1767323045;
+    std::vector<Entry> e = parseListing(
+        "-rw-r--r--    1 ftp      ftp             7 Jan  1 12:00  Aladdin.zip\r\n"
+        "-rw-r--r--    1 ftp      ftp             8 Jan  1 12:00 Aladdin.zip\r\n"
+        "drwxr-xr-x    2 ftp      ftp          4096 Jan  1  2020   PS1\r\n"
+        "lrwxrwxrwx    1 ftp      ftp             3 Jan  1  2020  roms -> /mnt/roms\r\n"
+        "-rw-r--r--    1 ftp      ftp             9 Jan  1 12:00 \r\n"
+        "01-15-26  03:45PM       <DIR>          Saturn\r\n",
+        false, now);
+    ASSERT_EQ(e.size(), 5u);
+    EXPECT_EQ(e[0].name, " Aladdin.zip");
+    EXPECT_EQ(e[0].size, 7u);
+    EXPECT_EQ(e[1].name, "Aladdin.zip");
+    EXPECT_EQ(e[1].size, 8u);
+    EXPECT_EQ(e[2].name, "  PS1");
+    EXPECT_TRUE(e[2].dir);
+    EXPECT_EQ(e[3].name, " roms");
+    EXPECT_TRUE(e[3].link);
+    EXPECT_EQ(e[4].name, "Saturn");   // the DOS layout is padded
+}
+
+// A server that pads the name column: the blanks every line has are no part of the names.
+TEST(SharefsFtp, UnixListWithAPaddedNameColumn) {
+    const time_t now = 1767323045;
+    std::vector<Entry> e = parseListing(
+        "drwxr-xr-x    2 ftp      ftp          4096 Jan  1 12:00   .\r\n"
+        "drwxr-xr-x    2 ftp      ftp          4096 Jan  1 12:00   ..\r\n"
+        "-rw-r--r--    1 ftp      ftp             7 Jan  1 12:00   Sonic.zip\r\n"
+        "lrwxrwxrwx    1 ftp      ftp             3 Jan  1  2020   roms -> /mnt/roms\r\n"
+        "-rw-r--r--    1 ftp      ftp             8 Jan  1  2020    Aladdin.zip\r\n",
+        false, now);
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].name, "Sonic.zip");
+    EXPECT_EQ(e[1].name, "roms");
+    EXPECT_EQ(e[2].name, " Aladdin.zip");
+    // "." names no file but shows that nothing is padded: the one file's blank is its own.
+    e = parseListing(
+        "drwxr-xr-x    2 ftp      ftp          4096 Jan  1 12:00 .\r\n"
+        "-rw-r--r--    1 ftp      ftp             7 Jan  1 12:00  Aladdin.zip\r\n",
+        false, now);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].name, " Aladdin.zip");
+}
+
 TEST(SharefsFtp, Replies) {
     // What a rename the server refused looks like: the old name taken, the new one not.
     const std::string refused = "250 CWD ok\r\n350 File exists, ready for destination\r\n550 x 350 : denied\r\n";

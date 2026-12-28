@@ -23,6 +23,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include <algorithm>
+
 namespace thimsysharefs {
 
 namespace {
@@ -51,12 +53,17 @@ std::string text(const std::string& line, const Token& t) {
     return line.substr(t.start, t.end - t.start);
 }
 
+// The blanks s starts with.
+size_t blanks(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    return i;
+}
+
 // What follows token t: the name, which may hold spaces (one separator is dropped; a name that
 // starts with a space keeps the rest).
 std::string rest(const std::string& line, const Token& t) {
-    size_t i = t.end;
-    while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) i++;
-    return line.substr(i);
+    return t.end < line.size() ? line.substr(t.end + 1) : std::string();
 }
 
 bool allDigits(const std::string& s) {
@@ -132,13 +139,15 @@ bool parseDos(const std::string& line, Entry* out) {
         return false;
     }
     e.name = rest(line, t[2]);
+    e.name.erase(0, blanks(e.name));   // the DOS layout pads "<DIR>" and the size
     if (!goodName(e.name)) return false;
     e.mtime = utcTime(year, month - 1, day, h, mi, 0);
     *out = e;
     return true;
 }
 
-bool parseUnix(const std::string& line, time_t now, Entry* out) {
+// *padding is lowered to the blanks the name starts with, when the line has a date and a name.
+bool parseUnix(const std::string& line, time_t now, size_t* padding, Entry* out) {
     const std::vector<Token> t = tokens(line, 9);
     if (t.size() < 6) return false;
     const std::string perms = text(line, t[0]);
@@ -167,6 +176,7 @@ bool parseUnix(const std::string& line, time_t now, Entry* out) {
         e.dir = type == 'd';
         if (e.dir) e.size = 0;
         e.name = rest(line, t[k + 2]);
+        if (blanks(e.name) < e.name.size()) *padding = std::min(*padding, blanks(e.name));
         if (type == 'l') {
             const size_t arrow = e.name.find(" -> ");
             if (arrow != std::string::npos) e.name.erase(arrow);
@@ -234,15 +244,18 @@ bool parseMlsdLine(const std::string& raw, Entry* out) {
     return true;
 }
 
-bool parseListLine(const std::string& raw, time_t now, Entry* out) {
+// One LIST line. A Unix date without a year is this year's, or last year's when that would put it
+// more than a day after now. A link is as MLSD's. padding: parseUnix's.
+static bool parseListLine(const std::string& raw, time_t now, size_t* padding, Entry* out) {
     const std::string line = stripCr(raw);
     if (line.empty() || line.compare(0, 6, "total ") == 0) return false;
     if (isdigit(static_cast<unsigned char>(line[0]))) return parseDos(line, out);
-    return parseUnix(line, now, out);
+    return parseUnix(line, now, padding, out);
 }
 
 std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t now) {
     std::vector<Entry> out;
+    size_t padding = std::string::npos;   // the fewest blanks a name of the Unix layout starts with
     size_t pos = 0;
     while (pos < listing.size()) {
         size_t eol = listing.find('\n', pos);
@@ -250,9 +263,14 @@ std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t no
         const std::string line = listing.substr(pos, eol - pos);
         pos = eol + 1;
         Entry e;
-        const bool ok = mlsd ? parseMlsdLine(line, &e) : parseListLine(line, now, &e);
+        const bool ok = mlsd ? parseMlsdLine(line, &e) : parseListLine(line, now, &padding, &e);
         if (ok) out.push_back(e);
     }
+    // Blanks before every name are the server's padding, not the names': left in, no file of such a
+    // share would open. A name with more of them than the rest keeps what it has over them.
+    if (padding == 0 || padding == std::string::npos) return out;
+    for (Entry& e : out) e.name.erase(0, std::min(padding, blanks(e.name)));
+    out.erase(std::remove_if(out.begin(), out.end(), [](const Entry& e) { return !goodName(e.name); }), out.end());
     return out;
 }
 

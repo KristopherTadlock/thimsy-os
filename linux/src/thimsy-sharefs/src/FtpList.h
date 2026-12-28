@@ -33,10 +33,8 @@ namespace thimsysharefs {
 // or a line that is not one. A link has link set and nothing else but its name and its own date: MLSD
 // and LIST do not say what it points to (FtpBackend asks).
 bool parseMlsdLine(const std::string& line, Entry* out);
-// One LIST line. A Unix date without a year is this year's, or last year's when that would put it
-// more than a day after now. A link is as MLSD's.
-bool parseListLine(const std::string& line, time_t now, Entry* out);
-// A whole listing (CR LF or LF lines).
+// A whole listing (CR LF or LF lines). In a Unix LIST one blank parts the date from the name, which may
+// start with more; blanks before every name of the listing are the server's padding and are dropped.
 std::vector<Entry> parseListing(const std::string& text, bool mlsd, time_t now);
 
 // Whether one of the server's reply lines has this code ("350 File exists, ready for destination").
