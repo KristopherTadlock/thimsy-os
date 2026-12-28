@@ -349,6 +349,9 @@ public final class PhoneWindowManager {
             } else if (w.equals("reset")) {
                 p.mNanoChordResetPending = true;
             } else if (w.equals("gone")) {
+                // The dispatcher lets go of a removed device's keys, and the app loses that pad.
+                HAS.clear();
+                IGNORES.clear();
                 p.mHeld.clear();
                 SystemProperties.P.put("pad1", "gone");
             } else if (w.equals("menu")) {
