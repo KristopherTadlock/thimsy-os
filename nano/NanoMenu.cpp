@@ -165,8 +165,6 @@ NanoMenu::NanoMenu()
       mScrollPause(0),
       mLastScrolledIdx(-1),
       mMenuScrollTop(0),
-      mStickYTriggered(false),
-      mStickXTriggered(false),
       mPowerPressTime(0),
       mBrightness(128), mMaxBrightness(255),
       mShowBrightnessBar(false), mBrightnessBarTimer(0),

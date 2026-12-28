@@ -1225,7 +1225,8 @@ bool isTouchCode(int type, int code) {
 }
 
 // A device whose ABS_X / ABS_Y is a stick: a touchscreen or touchpad also sends them, as the
-// finger's position on its own scale, which read as a stick would scroll on and on.
+// finger's position on its own scale, which read as a stick would scroll on and on. So do a pad's motion
+// sensors: gravity on a pad held on its side.
 bool isStickDevice(int fd) {
     constexpr size_t kBits = 8 * sizeof(unsigned long);
     unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
@@ -1234,7 +1235,7 @@ bool isStickDevice(int fd) {
     unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
     if (ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0) {
         auto has = [&](int b) { return ((props[b / kBits] >> (b % kBits)) & 1UL) != 0; };
-        if (has(INPUT_PROP_DIRECT) || has(INPUT_PROP_POINTER)) return false;
+        if (has(INPUT_PROP_DIRECT) || has(INPUT_PROP_POINTER) || has(INPUT_PROP_ACCELEROMETER)) return false;
     }
     return true;
 }

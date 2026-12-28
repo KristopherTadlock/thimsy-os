@@ -791,7 +791,9 @@ inline int16_t scaleStick(int value, int min, int max) {
 // built-in pad's, as before).
 struct StickRanges {
     bool read = false;
+    bool stick = true;   // false: ABS_X and ABS_Y are a touch panel's, a tablet's or a motion sensor's (nanoabxy::isStickFd)
     AbsRange x, y, z, rx, ry, rz;
+    bool pushedX = false, pushedY = false;   // the menus' state of this device's left stick (menuStickStep)
 };
 
 // Where a stick axis event goes: index 0 left / 1 right (RETRO_DEVICE_INDEX_ANALOG_*), id 0 X / 1 Y.
@@ -804,6 +806,7 @@ struct StickTarget {
 // they are bipolar (minimum below 0: the virtual pad's); unipolar they are triggers (NanoTriggerKeys
 // has taken those before this). ABS_RX/ABS_RY are the right stick of the pads that have them.
 inline bool stickEvent(const StickRanges& r, int code, int value, StickTarget* out) {
+    if (!r.stick) return false;
     const AbsRange* range = nullptr;
     switch (code) {
         case ABS_X:  range = &r.x;  out->index = 0; out->id = 0; break;
@@ -817,6 +820,27 @@ inline bool stickEvent(const StickRanges& r, int code, int value, StickTarget* o
     if ((code == ABS_Z || code == ABS_RZ) && range->min >= 0) return false;
     out->value = scaleStick(value, range->min, range->max);
     return true;
+}
+
+// ---- The left stick in the menus ----
+//
+// One step as an axis passes 90% of its throw, then none until it is back under it; the hold repeats
+// like a D-pad's until then. VALUE is stickEvent's, so a pad read directly (0..255, 0..65535) steps at
+// the same point as the virtual pad. PUSHED is that axis of that device: a second pad's stick at rest
+// neither ends nor repeats this one's push.
+constexpr int kMenuStickPush = 29490;   // 90% of 32767
+
+enum class StickStep { None, Minus, Plus, LetGo };
+
+inline StickStep menuStickStep(int16_t value, bool* pushed) {
+    if (value < -kMenuStickPush || value > kMenuStickPush) {
+        if (*pushed) return StickStep::None;
+        *pushed = true;
+        return value < 0 ? StickStep::Minus : StickStep::Plus;
+    }
+    if (!*pushed || value == kMenuStickPush || value == -kMenuStickPush) return StickStep::None;
+    *pushed = false;
+    return StickStep::LetGo;
 }
 
 }  // namespace nanoslots

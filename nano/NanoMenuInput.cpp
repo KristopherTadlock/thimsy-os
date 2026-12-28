@@ -2087,12 +2087,13 @@ void NanoMenu::inputEventsLost(int fd) {
     if (mLastKeyDownFd == fd) mLastKeyDownFd = -1;   // gone, or soon another device's number
     if (mNavFd == fd) {
         navRelease(NavDir::None);
-        mStickXTriggered = mStickYTriggered = false;
         mNavFd = -1;
     }
     if (mAnbernicFd == fd) mAnbernicHeld = mAnbernicArmed = false;
     mChordWaits.dropDevice(fd);   // the release may be among those lost: nothing runs
     if (mTouchFromPointer && mTouchDown && mPointerFd == fd) {   // a held click whose release may be lost: let go unless still held
+    auto stick = mFdStick.find(fd);
+    if (stick != mFdStick.end()) stick->second.pushedX = stick->second.pushedY = false;
         constexpr size_t kBits = 8 * sizeof(unsigned long);
         unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0 || !((keys[BTN_LEFT / kBits] >> (BTN_LEFT % kBits)) & 1UL)) {
@@ -3284,7 +3285,12 @@ int NanoMenu::fdPlayer(int fd) {
 // NR-5 (and NM-9): a device's stick axis ranges, read once per fd (EVIOCGABS), so the runner scales a
 // stick from what the axis really reports: the built-in pad's 0..255 and a slot device's -32768..32767
 // alike (nanoslots::stickEvent). Dropped with mFdPlayer when the fd closes or is reopened.
-const nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
+nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
+    if (fd == mMenuFeedFd) {   // padd's tap, no device to ask: Thimsy Gamepad's own scale (Calibrate.h)
+        r.x = r.y = {-32768, 32767};
+        return r;
+    }
+    r.stick = nanoabxy::isStickFd(fd);
     nanoslots::StickRanges& r = mFdStick[fd];
     if (r.read) return r;
     r.read = true;
@@ -3809,6 +3815,7 @@ void NanoMenu::pollInput() {
     const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
     for (int fd : inputFds) {
         // fdMenuAllowed(fd) for this fd, looked up when its first event of the pass arrives: a device's
+        nanoslots::StickRanges* stick = nullptr;   // stickRangesOf(fd), looked up once a pass likewise
         // player does not change inside a pass, and the lookup (a std::map find) must not run per event
         // (touch and stick bursts), nor on a pass with no event (NM-6). -1 = not asked yet.
         int menuFd = -1;
@@ -4238,7 +4245,7 @@ void NanoMenu::pollInput() {
             // wheel to list scrolling, and turn clicks into taps through the existing touch
             // hit-test. nano already opens+grabs any plugged-in mouse, so these events already
             // arrive here; without this they fall through unhandled. Standard relative mice use
-            // EV_REL (absolute pointers report ABS_X/Y and go through the stick path).
+            // EV_REL (an absolute pointer's ABS_X/Y do nothing: it is no stick, nanoabxy::isStickFd).
             // A touch-only pop-up, toast or clock that came by itself over a game (Dual Screen): the mouse
             // stays the game's (sys.gammaos.nano.mouse_hold 0, panelTouchSync), so Nano does not read it
             // too; a click would otherwise answer the pop-up and click the game (review51).
@@ -5122,32 +5129,18 @@ void NanoMenu::pollInput() {
                     if (ev.value < 0)      navPress(NavDir::Up);
                     else if (ev.value > 0) navPress(NavDir::Down);
                     else                   navRelease(NavDir::None);
-                } else if (ev.code == ABS_X) {
-                    // Left stick X: horizontal navigation
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickXTriggered) {
-                        navPress(NavDir::Left);
-                        mStickXTriggered = true;
-                    } else if (ev.value > threshold && !mStickXTriggered) {
-                        navPress(NavDir::Right);
-                        mStickXTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickXTriggered) navRelease(NavDir::None);
-                        mStickXTriggered = false;
-                    }
-                } else if (ev.code == ABS_Y) {
-                    // Left stick Y: signed range -32768..32767, 90% deadzone
-                    // Threshold naturally filters touchscreen ABS_Y (max ~960)
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickYTriggered) {
-                        navPress(NavDir::Up);
-                        mStickYTriggered = true;
-                    } else if (ev.value > threshold && !mStickYTriggered) {
-                        navPress(NavDir::Down);
-                        mStickYTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickYTriggered) navRelease(NavDir::None);
-                        mStickYTriggered = false;
+                } else if (ev.code == ABS_X || ev.code == ABS_Y) {
+                    // The left stick, on its own axis's range and only from a device that has one.
+                    if (!stick) stick = &stickRangesOf(fd);
+                    nanoslots::StickTarget at;
+                    if (nanoslots::stickEvent(*stick, ev.code, ev.value, &at)) {
+                        const bool x = ev.code == ABS_X;
+                        switch (nanoslots::menuStickStep(at.value, x ? &stick->pushedX : &stick->pushedY)) {
+                        case nanoslots::StickStep::Minus: navPress(x ? NavDir::Left : NavDir::Up); break;
+                        case nanoslots::StickStep::Plus:  navPress(x ? NavDir::Right : NavDir::Down); break;
+                        case nanoslots::StickStep::LetGo: navRelease(NavDir::None); break;
+                        case nanoslots::StickStep::None:  break;
+                        }
                     }
                 }
             }
