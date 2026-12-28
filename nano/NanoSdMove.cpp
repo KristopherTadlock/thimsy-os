@@ -3584,6 +3584,8 @@ static bool sdRawMounted(const std::string& card) {
 // The card emulator files are kept on is still mounting: a launch waits for it, 15 s at most, once
 // (nanomovegate::CardWait). The system says storage is ready seconds before a card mounts (test 43:
 // 7.7 s), and an emulator started then finds the links to its folders on the card broken.
+// With no card adopted (another card's adoption did not finish: emuSdAdoptBegin) they still point at
+// one, so the slot's card is waited for, whichever it is.
 bool NanoMenu::emuCardWaiting() const {
     char mode[PROPERTY_VALUE_MAX] = {}, id[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdProp, mode, "");
@@ -3604,11 +3606,16 @@ bool NanoMenu::emuCardWaiting() const {
         // Its own mount is there and /storage follows, or a card is on its way that may be this one;
         // else (no microSD card in, or only another one) there is nothing to wait for.
         if (!ready) expected = raw || sdSlotVolumeThere();
+    } else if (mode[0] == '1' && card.empty()) {
+        const std::string sd = sdCardRoot();
+        ready = !sd.empty() && sdIsSlot(sd);
+        // Mounted, it is no longer on its way, a moment before apps can reach it: a wait that began goes on.
+        expected = ready || sdSlotVolumeThere() || mEmuCardWait.waiting();
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
     if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
         mEmuCardWaitLogged = true;
-        ALOGW("sdmove: the card %s did not mount in %lld s; launches go on", card.c_str(),
+        ALOGW("sdmove: the card %s did not mount in %lld s; launches go on", card.empty() ? "in the slot" : card.c_str(),
               (long long)(nanomovegate::kCardWaitMs / 1000));
     }
     return waits;

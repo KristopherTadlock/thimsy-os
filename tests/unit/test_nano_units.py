@@ -1720,7 +1720,7 @@ class HostTests(util.TestCase):
                      "MoveGate.ABigQuietMoveIsOffered", "MoveGate.SmallGroupsMoveWhileTheTotalFits",
                      "MoveGate.AStalledMoveIsSlowOnlyWhileALaunchWaits", "MoveGate.ALongQuietMoveIsSlowEvenWhileItMoves",
                      "MoveGate.ALaunchWaitsForTheCardToMount", "MoveGate.TheCardWaitEndsAfter15Seconds",
-                     "MoveGate.NoCardExpectedNoWait"):
+                     "MoveGate.AWaitThatBeganIsKnownUntilItEnds", "MoveGate.NoCardExpectedNoWait"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_wifi_result(self):
@@ -2810,6 +2810,10 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
         self.assertIn("        if (!ready) expected = raw || sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
+        # No card adopted, while the emulators still point at one: an adoption that did not finish took the
+        # other card's name away (emuSdAdoptBegin), and every start until one did ran on broken links.
+        self.assertIn("    } else if (mode[0] == '1' && card.empty()) {\n", card)
+        self.assertIn("        expected = ready || sdSlotVolumeThere() || mEmuCardWait.waiting();\n", card)
         self.assertTrue(card.endswith("\n    return waits;"), card[-200:])
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
         # the empty directory before its check), and only a microSD card's volume is waited for (a USB
