@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
-index b7a0e41b738..b6d18a9c4b4 100644
+index b7a0e41b738..76c95f7c572 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
 @@ -18,19 +18,23 @@
@@ -515,7 +515,13 @@ index b7a0e41b738..b6d18a9c4b4 100644
  }
  
  bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex, double startSec,
-@@ -442,8 +329,14 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
+@@ -438,12 +325,19 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
+     stop();
+     mVideoSink = video;
+     mSink = audio;
+-    mAudioFedOpen = audioPreOpened;   // live (false): the demuxer opens the fed ring lazily
++    mFedRate = audioPreOpened ? kRecordingRate : 0;   // live (false): the demuxer opens the fed ring lazily
++    mFedChans = 2;
      // Arm gate: the caller already opened+prerolled the ring (file path) so the host may arm as
      // soon as the first frame lands; live defers until ensureAudioFed() finishes the lazy open.
      mLiveAudioReady.store(audio == nullptr || audioPreOpened);
@@ -532,7 +538,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      mPendSeek.store(-1.0);
      mStop.store(false);
      // Audio-master pacing: the picture follows the audio playback clock so the two stay in
-@@ -468,7 +361,12 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
+@@ -468,7 +362,12 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
  }
  
  void NanoTsDemux::stop() {
@@ -546,7 +552,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      if (mVideoSink) mVideoSink->setClockFn(nullptr);   // drop the audio-clock fn before audio is freed
      if (mVideoSink) mVideoSink->flushFed(0.0);   // unblock a feedVideo waiting on a full queue (worker or feeder)
      mLiveVidCv.notify_all();   // wake the live feeder + any worker push blocked on a full video queue
-@@ -480,10 +378,10 @@ void NanoTsDemux::stop() {
+@@ -480,14 +379,16 @@ void NanoTsDemux::stop() {
      if (mVidFeeder.joinable()) mVidFeeder.join();   // joins before mVideoSink is cleared below
      if (mAudDecoder.joinable()) mAudDecoder.join(); // joins before mSink/mAac/mAc3 are freed below
      if (mWorker.joinable()) mWorker.join();
@@ -559,9 +565,16 @@ index b7a0e41b738..b6d18a9c4b4 100644
 +    mAudioPes.free();
 +    mVideoPes.free();
      mAc3Buf.clear(); mAacBuf.clear();
++    std::vector<int16_t>().swap(mPcm);
++    std::vector<int16_t>().swap(mPcmAtRate);
      mAc3.free();                  // release the liba52 state (no idle audio-decoder footprint when closed)
      mAac.free();                  // release the AAC AMediaCodec (nothing resident when closed)
-@@ -498,28 +396,25 @@ void NanoTsDemux::stop() {
+-    mAudioFedOpen = false;
++    mFedRate = 0;
+     mLiveAudioReady.store(false);
+     mCea608.reset();             // drop caption state + cues (nothing resident when closed)
+     mCcReorder.clear();
+@@ -498,28 +399,25 @@ void NanoTsDemux::stop() {
  
  void NanoTsDemux::selectAudio(int audioIndex) {
      if (audioIndex < 0 || audioIndex >= (int)mAudio.size()) return;
@@ -600,7 +613,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      return true;
  }
  
-@@ -536,40 +431,16 @@ void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
+@@ -536,54 +434,40 @@ void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
      out = mCues;
  }
  
@@ -628,8 +641,8 @@ index b7a0e41b738..b6d18a9c4b4 100644
  // Open the audio fed ring lazily (live) once the decoder reports a real rate. No-op when the
  // caller already opened it (recorded-.ts path: audioPreOpened=true). See NanoTsDemux.h.
  void NanoTsDemux::ensureAudioFed(int rate, int channels) {
-     if (mAudioFedOpen || !mSink || rate <= 0) return;
-     if (mSink->openFed(rate, channels > 0 ? channels : 2)) {
+-    if (mAudioFedOpen || !mSink || rate <= 0) return;
+-    if (mSink->openFed(rate, channels > 0 ? channels : 2)) {
 -        // Start-together: hold the audio muted until the picture's first frame arms the shared origin.
 -        // DRAIN only for LIVE (discard the muted audio to stay at the live edge). For a RECORDED .ts,
 -        // HOLD (drain=false): leave the buffered audio intact so playback begins at content time 0 in
@@ -638,15 +651,20 @@ index b7a0e41b738..b6d18a9c4b4 100644
 -        // ahead of the video (the .ts lip-sync bug); the ~3s ring + the bounded video fed-queue mean
 -        // HOLD never overflows here (feedPcm just drops if it ever did - it never blocks the worker).
 -        mSink->setPrerollMute(true, /*drain=*/mLive);
++    if (mFedRate > 0 || !mSink || rate <= 0) return;
++    if (channels < 2) channels = 2;
++    if (mSink->openFed(rate, channels)) {
 +        // Start-together: the audio is held, muted, until the picture's first frame arms the shared
 +        // origin, so both begin at the same place. Discarding it meanwhile (~2s in a slow HW MPEG-2 cold
 +        // start) began the audio that far ahead of the picture (the .ts lip-sync bug); a channel is not
 +        // later for it, as the pictures of that time are all still to be shown.
 +        mSink->setPrerollMute(true);
          mSink->play();
-         mAudioFedOpen = true;
+-        mAudioFedOpen = true;
++        mFedRate = rate;
++        mFedChans = channels;
          mLiveAudioReady.store(true);   // AFTER preroll+play so the host's arm/un-mute always follows
-@@ -577,13 +448,21 @@ void NanoTsDemux::ensureAudioFed(int rate, int channels) {
+         TLOGI("NanoTsDemux: live audio fed ring opened %dHz x%d", rate, channels);
      }
  }
  
@@ -675,7 +693,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      if (mLive) {
          // Hand the audio ES to the audio decoder thread (audDecoderFunc) so the demux worker never
          // decodes inline. Decoding the AAC AMediaCodec on the worker (between video pushes) starved
-@@ -591,46 +470,109 @@ void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/
+@@ -591,46 +475,122 @@ void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/
          // Block only if the queue is huge (a genuinely stuck decoder), so the worker keeps reading.
          constexpr size_t kLiveAudQMax = 400;
          std::unique_lock<std::mutex> lk(mLiveAudMx);
@@ -708,7 +726,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
 +// track and the end cut it short. The ring holds its sound until the first picture, so where that one lies
 +// behind more sound than it has room for, the oldest goes.
 +size_t NanoTsDemux::feedSound(const int16_t* pcm, size_t n) {
-+    if (!mSink || !mAudioFedOpen) return n;
++    if (!mSink || mFedRate <= 0) return n;
 +    size_t off = 0;
 +    while (off < n && !mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) {
 +        const size_t w = mSink->feedPcm(pcm + off, n - off);
@@ -718,6 +736,16 @@ index b7a0e41b738..b6d18a9c4b4 100644
 +        usleep(2000);
 +    }
 +    return off;
++}
++
++// Writes mPcm into the fed ring, in the ring's format, and returns how many frames went in. In the usual
++// case, where it has that format, this is feedSound() alone.
++int64_t NanoTsDemux::feedDecoded(int rate, int channels) {
++    if (mFedRate > 0) nanoaudio::toChannels(mPcm, 0, channels, mFedChans);
++    const bool other = mFedRate > 0 && rate > 0 && rate != mFedRate;
++    if (other) mRateChange.convert(mPcm, mFedChans, rate, mFedRate, mPcmAtRate);
++    const std::vector<int16_t>& pcm = other ? mPcmAtRate : mPcm;
++    return (int64_t)(feedSound(pcm.data(), pcm.size()) / (size_t)mFedChans);
 +}
 +
 +// Puts the sound that starts at `t` where the clock will be then. False when it was heard already.
@@ -731,11 +759,11 @@ index b7a0e41b738..b6d18a9c4b4 100644
 +            return false;
 +        case Do::Fill: {
 +            const int rate = mSound.rate();
-+            const std::vector<int16_t> quiet(2048, 0);
-+            for (int64_t left = mSound.silence() * 2; left > 0;) {
++            const std::vector<int16_t> quiet(1024 * (size_t)mFedChans, 0);
++            for (int64_t left = mSound.silence() * mFedChans; left > 0;) {
 +                const size_t n = (size_t)std::min<int64_t>(left, (int64_t)quiet.size());
 +                const size_t fed = feedSound(quiet.data(), n);
-+                mSound.played((int64_t)(fed / 2), rate);
++                mSound.played((int64_t)(fed / (size_t)mFedChans), rate);
 +                if (fed < n) break;
 +                left -= (int64_t)n;
 +            }
@@ -756,6 +784,10 @@ index b7a0e41b738..b6d18a9c4b4 100644
 -    int sel = mSelPid.load();
 -    int stype = 0x81;
 -    for (const auto& t : mAudio) if (t.pid == sel) { stype = t.streamType; break; }
+-
+-    std::vector<int16_t> pcm;
+-    int rate = 0, chans = 2;
+-    if (stype == 0x0f) {                                   // AAC (ADTS) -> AMediaCodec
 +// The decoders and their buffers are that one thread's: a new track comes to it with the sound.
 +void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info) {
 +    if (info.fresh) {
@@ -767,27 +799,28 @@ index b7a0e41b738..b6d18a9c4b4 100644
 +    // sent after its picture) would hold all that follows back by as much.
 +    const bool first = mAudioOrigin.load() < 0;
 +    if (first && (!info.timed || info.t < 0)) return;
- 
-     std::vector<int16_t> pcm;
--    int rate = 0, chans = 2;
--    if (stype == 0x0f) {                                   // AAC (ADTS) -> AMediaCodec
-+    int rate = 0, chans = 2;                               // the rate is known when a frame was decoded
++
++    mPcm.clear();
++    int rate = 0;                                          // known when a frame was decoded
 +    if (info.type == 0x0f) {                               // AAC (ADTS) -> AMediaCodec
 +        mSound.forget();                                   // its samples come late: not to be counted here
 +        if (first) mAudioOrigin.store(info.t);
          mAacBuf.insert(mAacBuf.end(), es, es + esLen);
-         int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), pcm, rate, chans);
+-        int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), pcm, rate, chans);
++        int chans = mFedRate > 0 ? mFedChans : 0;          // the ring's; the first sound says how it is opened
++        int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), mPcm, rate, chans);
          if (consumed > 0) mAacBuf.erase(mAacBuf.begin(), mAacBuf.begin() + consumed);
 -        if (rate > 0) mStreamRate = rate;
 +        if (mAacBuf.size() > kMaxAudioRest) mAacBuf.clear();   // the decoder is stuck
 +        if (rate > 0) ensureAudioFed(rate, chans);
-+        feedSound(pcm.data(), pcm.size());
++        feedDecoded(rate, chans);
      } else {                                               // AC-3 -> liba52
 +        if (first) mSound.startAt(info.t);
 +        else if (info.timed && !placeSound(info.t)) return;
          mAc3Buf.insert(mAc3Buf.end(), es, es + esLen);
 -        rate = mStreamRate;
-         int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+-        int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
++        int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), mPcm, rate);
          if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
 -        if (rate > 0) mStreamRate = rate;
 -        chans = 2;
@@ -802,12 +835,14 @@ index b7a0e41b738..b6d18a9c4b4 100644
 -        }
 +        if (mAc3Buf.size() > kMaxAudioRest) mAc3Buf.clear();   // there is no decoder
 +        if (first && rate > 0) mAudioOrigin.store(info.t);     // before the host can hear of an open ring
-+        if (rate > 0) ensureAudioFed(rate, chans);
-+        mSound.played((int64_t)(feedSound(pcm.data(), pcm.size()) / 2), rate);
++        if (rate > 0) ensureAudioFed(rate, 2);
++        // Counted as it lies in the ring, where the silence for what is missing goes too.
++        const int64_t frames = feedDecoded(rate, 2);
++        mSound.played(frames, rate > 0 && mFedRate > 0 ? mFedRate : rate);
      }
  }
  
-@@ -638,40 +580,37 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
+@@ -638,40 +598,37 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
  // so the worker keeps reading + routing while the AAC/AC-3 decode runs at its own pace.
  void NanoTsDemux::audDecoderFunc() {
      while (!mStop.load()) {
@@ -864,7 +899,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      // Captions: decode when a CC track is selected; otherwise a BOUNDED presence probe
      // (first ~300 pictures) so a non-captioned stream costs nothing after a couple seconds.
      if (mCcEnable.load()) {
-@@ -718,7 +657,7 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
+@@ -718,7 +675,7 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
              }
              mVideoStartedFeed = true;
          }
@@ -873,7 +908,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
          // Hand the coded AU to the feeder thread (see vidFeederFunc) for BOTH live and recorded.
          // Block only if the queue is genuinely huge (a stuck decoder), so the demux worker keeps
          // feeding audio through the picture's cold-start decode-ahead instead of stalling on
-@@ -726,9 +665,11 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
+@@ -726,9 +683,11 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
          // (feedPcm) well before this 10s cap, so memory stays small; the cap only matters for live.
          constexpr size_t kLiveVidQMax = 300;   // ~10s of compressed video; drains to ~0 in steady state
          std::unique_lock<std::mutex> lk(mLiveVidMx);
@@ -886,7 +921,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
          mLiveVidCv.notify_one();
      }
  }
-@@ -744,6 +685,7 @@ void NanoTsDemux::vidFeederFunc() {
+@@ -744,6 +703,7 @@ void NanoTsDemux::vidFeederFunc() {
              if (mStop.load()) break;
              au = std::move(mLiveVidQ.front());
              mLiveVidQ.pop_front();
@@ -894,7 +929,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
              mLiveVidCv.notify_one();   // wake the demux worker if it was waiting on a full queue
          }
          // Drop a pre-seek AU still in flight: the worker bumps mVidFeedGen + clears the queue on a
-@@ -755,38 +697,58 @@ void NanoTsDemux::vidFeederFunc() {
+@@ -755,38 +715,58 @@ void NanoTsDemux::vidFeederFunc() {
  }
  
  void NanoTsDemux::flushVideoPes() {
@@ -978,7 +1013,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
      mAc3Buf.clear();
      mAc3.init();        // allocate the liba52 state (without this decode() no-ops -> silent audio)
      mAc3.reset();
-@@ -798,42 +760,44 @@ void NanoTsDemux::workerFunc(double startSec) {
+@@ -798,42 +778,44 @@ void NanoTsDemux::workerFunc(double startSec) {
  
      while (!mStop.load()) {
          // pending audio-track switch (O(1): flush + re-route, keep streaming).
@@ -1038,7 +1073,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
              // Signal EOS THROUGH the feeder queue (not directly) so every queued video AU is fed
              // before end-of-stream - feeding EOS directly would race the feeder still draining the
              // queue and drop the file's last seconds. The inner park (until seek/stop) means this
-@@ -843,7 +807,7 @@ void NanoTsDemux::workerFunc(double startSec) {
+@@ -843,7 +825,7 @@ void NanoTsDemux::workerFunc(double startSec) {
                  mLiveVidQ.push_back({ std::vector<uint8_t>(), 0, mVidFeedGen.load(), true });
                  mLiveVidCv.notify_one();
              }
@@ -1048,7 +1083,7 @@ index b7a0e41b738..b6d18a9c4b4 100644
          }
          pos += got;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
-index 10a0d896d33..5219e831f5e 100644
+index 10a0d896d33..eaec0d2c375 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.h
 @@ -7,8 +7,8 @@
@@ -1072,15 +1107,17 @@ index 10a0d896d33..5219e831f5e 100644
  // Lazy + self-contained: nothing is allocated until open(); stop()/close() join the
  // worker and free everything.
  #ifndef GAMMAOS_NANO_TS_DEMUX_H
-@@ -36,6 +39,7 @@
+@@ -35,7 +38,9 @@
+ 
  #include "NanoAc3.h"
  #include "NanoAacDec.h"
++#include "NanoAudioCore.h"
  #include "NanoCea608.h"
 +#include "NanoTsRead.h"
  
  class NanoVideo;   // defined at global scope (NanoVideo.h is outside any namespace)
  
-@@ -56,10 +60,13 @@ public:
+@@ -56,10 +61,13 @@ public:
      NanoTsDemux() = default;
      ~NanoTsDemux();
  
@@ -1097,7 +1134,7 @@ index 10a0d896d33..5219e831f5e 100644
      // Live variant: parse PAT/PMT from an HLS byte stream (NanoHls) instead of a file. The
      // HLS segments are MPEG-TS, so the same single-read-pointer demux feeds both the picture
      // and the audio - this is what locks live A/V together (vs the old two-connection path).
-@@ -68,6 +75,8 @@ public:
+@@ -68,6 +76,8 @@ public:
      // adopted (this object stops + deletes it in close()). Returns false if the stream is not
      // a parseable muxed MPEG-TS program (so the caller can fall back to the two-connection path).
      bool openFromHls(NanoHls* hls);
@@ -1106,7 +1143,24 @@ index 10a0d896d33..5219e831f5e 100644
      void close();
  
      const std::vector<AudioTrack>& audioTracks() const { return mAudio; }
-@@ -106,18 +115,18 @@ public:
+@@ -88,9 +98,13 @@ public:
+     // mode at the track rate/stereo). Either sink may be null. The worker paces itself on
+     // the sinks' bounded queues (blocks when full), so it never reads unboundedly ahead.
+     // Idempotent stop() joins it.
+-    // audioPreOpened: the caller already opened the audio fed ring (the recorded-.ts path, where
+-    // the format is known up front). false (live) defers it - the demuxer opens the fed ring lazily
+-    // once the audio decoder reports its true rate/channels (AAC: only after OUTPUT_FORMAT_CHANGED).
++    // audioPreOpened: the caller already opened the audio fed ring, at kRecordingRate and in stereo
++    // (the recorded-.ts path: a broadcast's format nearly always, and the output starts while the
++    // picture's decoder does). false (live) defers it - the demuxer opens the fed ring lazily once the
++    // audio decoder reports its true rate/channels (AAC: only after OUTPUT_FORMAT_CHANGED).
++    // The ring keeps its format while the title plays. Sound in another one, of this track, the next
++    // programme or a track chosen later, is converted to it; the clock goes on and nothing is cut.
++    static constexpr int kRecordingRate = 48000;
+     bool start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex, double startSec,
+                bool audioPreOpened = true);
+     void stop();
+@@ -106,18 +120,18 @@ public:
      // with no second arm. Set after preroll so the un-mute always follows it (race-free).
      bool liveAudioReady() const { return mLiveAudioReady.load(); }
  
@@ -1129,7 +1183,7 @@ index 10a0d896d33..5219e831f5e 100644
  
      // CEA-608 captions: enable extraction from the video PES user_data and decode the
      // given line-21 channel (0=CC1..3=CC4). Disabled by default (zero cost when off).
-@@ -129,26 +138,31 @@ public:
+@@ -129,26 +143,32 @@ public:
  
  private:
      // ---- demux internals ----
@@ -1155,6 +1209,7 @@ index 10a0d896d33..5219e831f5e 100644
 +    void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
 +    bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
 +    size_t feedSound(const int16_t* pcm, size_t n);
++    int64_t feedDecoded(int rate, int channels);   // mPcm, converted where the ring has another format
 +    bool pictureNeedsMore();
      void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
      void flushVideoPes();                  // feed whatever video PES is pending
@@ -1173,7 +1228,16 @@ index 10a0d896d33..5219e831f5e 100644
      // Read len bytes at byte offset `pos` from the active source (file fd or, for live, the
      // HLS byte stream). Returns bytes read, 0/-1 on EOF/teardown. The live read blocks until
      // bytes arrive at the live edge (NanoHls::readAt), so the worker paces to the stream.
-@@ -171,25 +185,32 @@ private:
+@@ -160,7 +180,7 @@ private:
+     void extractVideoCsd(const uint8_t* head, size_t n);
+     // Live: open the audio fed ring lazily once the decoder reports its true rate/channels
+     // (AAC: only known after OUTPUT_FORMAT_CHANGED; HE-AAC SBR doubles the ADTS base rate).
+-    // No-op when the sink ring is already open (the recorded-.ts path pre-opens it).
++    // Mono opens it in stereo. No-op when the sink ring is already open (the recorded-.ts path pre-opens it).
+     void ensureAudioFed(int rate, int channels);
+ 
+     std::string mPath;
+@@ -171,25 +191,32 @@ private:
      int mAlign = 0;                  // byte offset of the first 0x47 sync
  
      // program model (from PMT)
@@ -1214,7 +1278,7 @@ index 10a0d896d33..5219e831f5e 100644
      NanoAudioPlayer* mSink = nullptr;
      NanoVideo* mVideoSink = nullptr;         // picture sink (fed mode); null = audio-only
  
-@@ -207,6 +228,7 @@ private:
+@@ -207,6 +234,7 @@ private:
      // feeder drops pre-seek AUs already in flight (the worker also clears the queue on seek).
      struct LiveAu { std::vector<uint8_t> es; int64_t ptsUs; uint32_t gen; bool eos = false; };
      std::deque<LiveAu> mLiveVidQ;
@@ -1222,7 +1286,7 @@ index 10a0d896d33..5219e831f5e 100644
      std::mutex mLiveVidMx;
      std::condition_variable mLiveVidCv;
      std::thread mVidFeeder;
-@@ -215,23 +237,27 @@ private:
+@@ -215,23 +243,29 @@ private:
      // video pushes) starved it (the worker spends its time on video), so the worker routes audio ES
      // into this queue and a dedicated thread decodes it - the same way the file path runs audio on
      // its own decode thread. Keeps the audio decoder fed continuously regardless of the video pace.
@@ -1235,14 +1299,18 @@ index 10a0d896d33..5219e831f5e 100644
      std::thread mAudDecoder;
 +    // The decoding thread's (the worker for a file, mAudDecoder for live): the decoders, their buffers, mSound.
      NanoAc3 mAc3;
-     NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
+-    NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
 -    PidPes mAudioPes;
++    NanoAacDec mAac;                         // AAC decoder (ADTS AAC PID); idle for AC-3 streams
 +    nanots::TsSoundLine mSound;              // AC-3 only
 +    std::atomic<int64_t> mAudioOrigin{-1};   // ticks: the first sound's time since the open or a seek
 +    nanots::TsPes mAudioPes;
      std::vector<uint8_t> mAc3Buf;            // AC-3 ES accumulator across PES
      std::vector<uint8_t> mAacBuf;            // AAC (ADTS) ES accumulator across PES
-     bool mAudioFedOpen = false;              // worker-only: the fed ring has been opened (eager or lazy)
+-    bool mAudioFedOpen = false;              // worker-only: the fed ring has been opened (eager or lazy)
++    std::vector<int16_t> mPcm, mPcmAtRate;   // what one piece decoded to; the same at the ring's rate
++    nanoaudio::RateChange mRateChange;
++    int mFedRate = 0, mFedChans = 2;         // the fed ring's format; no rate: it is not open (eager or lazy)
      std::atomic<bool> mLiveAudioReady{false};// set after the fed ring is open+prerolled+playing (arm gate)
 -    int mStreamRate = 48000;
  

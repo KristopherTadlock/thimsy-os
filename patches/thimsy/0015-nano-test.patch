@@ -49141,6 +49141,170 @@ index 00000000000..4822e687e6f
 +    EXPECT_FALSE(exists(root + "/mini-es-de/half.xml"));
 +    EXPECT_FALSE(exists(root + "/.dl_stage"));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/aacdec_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/aacdec_test.cpp
+new file mode 100644
+index 00000000000..aa159c3e08c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/aacdec_test.cpp
+@@ -0,0 +1,158 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoAacDec over a codec that fails as Android's can: configure and start succeed, and it refuses the
++// format only afterwards, so that every call on it is an error from then on. FFmpeg's back end refuses at
++// start, so media_apps_ffmpeg_test cannot show this. The codec here takes frames and gives no sound.
++
++#include "NanoAacDec.h"
++
++#include <stdint.h>
++#include <string.h>
++#include <sys/types.h>
++
++#include <vector>
++
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaFormat.h>
++
++#include <gtest/gtest.h>
++
++struct AMediaFormat {
++    int configuration = -1;   // the channel configuration in its AudioSpecificConfig
++};
++
++struct AMediaCodec {
++    bool dead = false;
++    uint8_t in[256] = {};
++};
++
++namespace {
++
++int gMade = 0;          // codecs, since the test began
++int gTaken = 0;         // frames they took
++bool gBusy = false;     // no input slot is free
++
++using Bytes = std::vector<uint8_t>;
++
++// `count` ADTS frames of AAC LC at 48 kHz, 50 bytes each. 0 channels: listed inside the frame, as in
++// bilingual sound.
++constexpr int kFrame = 50;
++Bytes frames(int count, int channels) {
++    Bytes f((size_t)kFrame, 0x21);
++    f[0] = 0xFF;
++    f[1] = 0xF1;
++    f[2] = (uint8_t)(0x40 | (3 << 2) | (channels >> 2));
++    f[3] = (uint8_t)((channels & 3) << 6);
++    f[4] = (uint8_t)(kFrame >> 3);
++    f[5] = (uint8_t)(((kFrame & 7) << 5) | 0x1F);
++    f[6] = 0xFC;
++    Bytes all;
++    for (int i = 0; i < count; i++) all.insert(all.end(), f.begin(), f.end());
++    return all;
++}
++
++int decode(android::NanoAacDec& dec, const Bytes& es, int from = 0) {
++    std::vector<int16_t> pcm;
++    int rate = 0, channels = 2;
++    return dec.decode(es.data() + from, (int)es.size() - from, pcm, rate, channels);
++}
++
++}  // namespace
++
++const char* AMEDIAFORMAT_KEY_MIME = "mime";
++const char* AMEDIAFORMAT_KEY_SAMPLE_RATE = "sample-rate";
++const char* AMEDIAFORMAT_KEY_CHANNEL_COUNT = "channel-count";
++const char* AMEDIAFORMAT_KEY_CSD_0 = "csd-0";
++const char* AMEDIAFORMAT_KEY_PCM_ENCODING = "pcm-encoding";
++
++AMediaFormat* AMediaFormat_new(void) { return new AMediaFormat; }
++media_status_t AMediaFormat_delete(AMediaFormat* f) {
++    delete f;
++    return AMEDIA_OK;
++}
++bool AMediaFormat_getInt32(AMediaFormat*, const char*, int32_t*) { return false; }
++void AMediaFormat_setInt32(AMediaFormat*, const char*, int32_t) {}
++void AMediaFormat_setString(AMediaFormat*, const char*, const char*) {}
++void AMediaFormat_setBuffer(AMediaFormat* f, const char* name, const void* data, size_t size) {
++    if (strcmp(name, AMEDIAFORMAT_KEY_CSD_0) != 0 || size < 2) return;
++    f->configuration = (static_cast<const uint8_t*>(data)[1] >> 3) & 0xF;
++}
++
++AMediaCodec* AMediaCodec_createDecoderByType(const char*) {
++    gMade++;
++    return new AMediaCodec;
++}
++media_status_t AMediaCodec_delete(AMediaCodec* c) {
++    delete c;
++    return AMEDIA_OK;
++}
++media_status_t AMediaCodec_configure(AMediaCodec* c, const AMediaFormat* f, ANativeWindow*, AMediaCrypto*, uint32_t) {
++    c->dead = f->configuration <= 0;
++    return AMEDIA_OK;
++}
++media_status_t AMediaCodec_start(AMediaCodec*) { return AMEDIA_OK; }
++media_status_t AMediaCodec_stop(AMediaCodec*) { return AMEDIA_OK; }
++media_status_t AMediaCodec_flush(AMediaCodec*) { return AMEDIA_OK; }
++ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec* c, int64_t) {
++    if (c->dead) return AMEDIA_ERROR_UNKNOWN;
++    if (gBusy) return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
++    return 0;
++}
++uint8_t* AMediaCodec_getInputBuffer(AMediaCodec* c, size_t, size_t* size) {
++    *size = sizeof c->in;
++    return c->in;
++}
++media_status_t AMediaCodec_queueInputBuffer(AMediaCodec*, size_t, off_t, size_t size, uint64_t, uint32_t) {
++    if (size > 0) gTaken++;
++    return AMEDIA_OK;
++}
++ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec* c, AMediaCodecBufferInfo*, int64_t) {
++    if (c->dead) return AMEDIA_ERROR_UNKNOWN;
++    return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
++}
++uint8_t* AMediaCodec_getOutputBuffer(AMediaCodec*, size_t, size_t*) { return nullptr; }
++AMediaFormat* AMediaCodec_getOutputFormat(AMediaCodec*) { return nullptr; }
++media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec*, size_t, bool) { return AMEDIA_OK; }
++
++TEST(AacDec, ARefusedFormatDoesNotHoldUpTheNextProgramme) {
++    // A recording that begins in a bilingual programme and goes on into a stereo one.
++    gMade = gTaken = 0;
++    gBusy = false;
++    Bytes es = frames(20, 0);
++    const Bytes stereo = frames(3, 2);
++    es.insert(es.end(), stereo.begin(), stereo.end());
++    android::NanoAacDec dec;
++    const int used = decode(dec, es);
++    EXPECT_EQ(used, 20 * kFrame);   // up to the stereo programme, whose sound is the next call's
++    EXPECT_EQ(gMade, 1);            // not one codec for each frame it does not take
++    EXPECT_EQ(gTaken, 0);
++    EXPECT_EQ(decode(dec, es, used), 3 * kFrame);
++    EXPECT_EQ(gMade, 2);
++    EXPECT_EQ(gTaken, 3);
++}
++
++TEST(AacDec, ABusyCodecGetsTheSameFrameLater) {
++    gMade = gTaken = 0;
++    gBusy = true;
++    const Bytes es = frames(3, 2);
++    android::NanoAacDec dec;
++    EXPECT_EQ(decode(dec, es), 0);
++    gBusy = false;
++    EXPECT_EQ(decode(dec, es), 3 * kFrame);
++    EXPECT_EQ(gMade, 1);
++    EXPECT_EQ(gTaken, 3);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
 index 00000000000..34184a80fed
@@ -50300,10 +50464,10 @@ index 00000000000..34184a80fed
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
 new file mode 100644
-index 00000000000..575557a1426
+index 00000000000..bf4cbd18b11
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,130 @@
 +# Copyright (C) 2026 The Thimsy OS Project
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -50325,11 +50489,12 @@ index 00000000000..575557a1426
 +#   nice -n 19 make -f nano/test/unit/media_apps/media_apps.mk -j1 check
 +#
 +#   mediafetch_test        NanoMediaFetch.h's rules (no network, no outside library)
++#   aacdec_test            NanoAacDec over a codec that fails after its start (its own stand-in for the NDK's)
 +#   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 +#                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 +#   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
-+#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 6.1 or later
-+#                          (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
++#                          NanoHls feeding it, and NanoAacDec over it; built only when pkg-config finds
++#                          FFmpeg 6.1 or later (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
 +#                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
 +#
 +# With THIMSY_NEED_FFMPEG=1 (as on GitHub) check fails when media_apps_ffmpeg_test is left out.
@@ -50357,8 +50522,9 @@ index 00000000000..575557a1426
 +MA_NANO_WARN := -Wall -Werror -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation \
 +	-Wno-dangling-else -Wno-misleading-indentation
 +
-+MA_TESTS := mediafetch_test hlsfetch_test
++MA_TESTS := mediafetch_test aacdec_test hlsfetch_test
 +# MA_NANO_SRCS_<test>: files of nano/; MA_PLAT_SRCS_<test>: files of nano/platform/linux/.
++MA_NANO_SRCS_aacdec_test := NanoAacDec.cpp
 +MA_NANO_SRCS_hlsfetch_test := NanoHls.cpp
 +MA_PLAT_SRCS_hlsfetch_test := Http.cpp
 +MA_LIBS_hlsfetch_test := -lcurl
@@ -50367,7 +50533,7 @@ index 00000000000..575557a1426
 +MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
 +ifeq ($(MA_HAVE_FFMPEG),yes)
 +MA_TESTS += media_apps_ffmpeg_test
-+MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
++MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp NanoAacDec.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
 +MA_PLAT_SRCS_media_apps_ffmpeg_test := Http.cpp media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp \
 +	media/Ac3Frame.cpp media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp \
 +	media/PrimeFrame.cpp
@@ -50434,10 +50600,10 @@ index 00000000000..575557a1426
 +-include $(wildcard $(MA_O)/*/*.d $(MA_O)/*/*/*.d $(MA_O)/*/*/*/*.d $(MA_O)/*/*/*/*/*.d)
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
 new file mode 100644
-index 00000000000..595abc449c8
+index 00000000000..3514461ce00
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
-@@ -0,0 +1,754 @@
+@@ -0,0 +1,800 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50467,7 +50633,8 @@ index 00000000000..595abc449c8
 +//   - a streaming custom data source as NanoHls is to the extractor (no size, short reads, reads
 +//     with nothing yet): AAC in MPEG-TS (IPTV's audio), MP3 (a radio station), H.264 in MPEG-TS;
 +//   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
-+//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server.
++//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server;
++//   - NanoAacDec (a .ts track's AAC) across a change of the sound's format.
 +//
 +// A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with THIMSY_NEED_FFMPEG=1
 +// (as on GitHub). Hardware decoding is off. Built by media_apps.mk only when pkg-config finds FFmpeg
@@ -50502,7 +50669,9 @@ index 00000000000..595abc449c8
 +#include <media/NdkMediaExtractor.h>
 +#include <media/NdkMediaFormat.h>
 +
++#include "NanoAacDec.h"
 +#include "NanoHls.h"
++#include "NanoMediaFetch.h"
 +#include "compat_test_util.h"
 +#include "media/HwDecode.h"
 +#include "route_server.h"
@@ -51039,6 +51208,49 @@ index 00000000000..595abc449c8
 +    AMediaExtractor_delete(ex);
 +}
 +
++// The samples of an ADTS file, by its frames.
++int64_t adtsSamples(const std::vector<uint8_t>& es) {
++    int64_t n = 0;
++    android::mediafetch::AdtsFrame f;
++    for (size_t at = 0; at + 7 <= es.size() && android::mediafetch::readAdts(es.data() + at, &f); at += f.size) n += 1024;
++    return n;
++}
++
++TEST_F(MediaAppsTest, AacTrackThatChangesItsFormat) {
++    // One track of a recording: a stereo programme, then one in mono at another rate. Each is given at its
++    // own rate and whole, in the two channels asked for.
++    Tone stereo, mono;
++    stereo.encoders = mono.encoders = {"aac"};
++    stereo.format = mono.format = "adts";
++    mono.rate = 44100;
++    mono.channels = 1;
++    if (!writeTone(dir_ / "stereo.aac", stereo) || !writeTone(dir_ / "mono.aac", mono)) GTEST_SKIP();
++    std::vector<uint8_t> es = readBytes(dir_ / "stereo.aac");
++    const std::vector<uint8_t> second = readBytes(dir_ / "mono.aac");
++    const int64_t before = adtsSamples(es), after = adtsSamples(second);
++    ASSERT_GT(before, 40000);
++    ASSERT_GT(after, 40000);
++    es.insert(es.end(), second.begin(), second.end());
++
++    android::NanoAacDec dec;
++    std::vector<uint8_t> rest;
++    std::vector<int16_t> pcm;
++    std::map<int, int64_t> frames;   // by rate
++    for (size_t at = 0; at < es.size(); at += 700) {
++        rest.insert(rest.end(), es.begin() + (ptrdiff_t)at, es.begin() + (ptrdiff_t)std::min(es.size(), at + 700));
++        pcm.clear();
++        int rate = 0, channels = 2;
++        const int used = dec.decode(rest.data(), (int)rest.size(), pcm, rate, channels);
++        ASSERT_GE(used, 0);
++        rest.erase(rest.begin(), rest.begin() + used);
++        EXPECT_EQ(channels, 2);
++        if (!pcm.empty()) frames[rate] += (int64_t)(pcm.size() / 2);
++    }
++    EXPECT_EQ(frames.size(), 2u);
++    EXPECT_NEAR((double)frames[48000], (double)before, 1024);
++    EXPECT_NEAR((double)frames[44100], (double)after, 1024);
++}
++
 +TEST_F(MediaAppsTest, StreamingSourceMp3Station) {
 +    // A radio station's MP3 (NanoIcyDemux's probe sends it to the extractor).
 +    const std::string path = dir_ / "station.mp3";
@@ -51194,10 +51406,10 @@ index 00000000000..595abc449c8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
 new file mode 100644
-index 00000000000..fc01e48a328
+index 00000000000..70e84c4e1af
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,664 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51711,6 +51923,39 @@ index 00000000000..fc01e48a328
 +    ASSERT_TRUE(mf::readAdts(got[1].data(), &after));
 +    EXPECT_FALSE(mf::sameAdts(before, after));
 +    EXPECT_TRUE(mf::sameAdts(before, before));
++}
++
++// The same inside a .ts track, whose decoder gets the frames without their headers (NanoAacDec).
++TEST(MediaFetch, AnAacTrackTurnsToAnotherFormat) {
++    const Bytes stereo = adtsFrame(40, 3, 2);
++    const Bytes others[] = {adtsFrame(50, 4, 2), adtsFrame(50, 5, 2), adtsFrame(50, 3, 1), adtsFrame(50, 3, 6)};
++    for (const Bytes& other : others) {
++        const Bytes two = other + other;
++        EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), two.size()) == mf::AdtsTurn::kOther);
++        EXPECT_TRUE(mf::adtsTurn(two.data(), two.data(), two.size()) == mf::AdtsTurn::kNone);
++    }
++}
++
++TEST(MediaFetch, AnAacTurnWaitsForTheNextHeader) {
++    const Bytes stereo = adtsFrame(40, 3, 2), mono = adtsFrame(50, 3, 1), two = mono + mono;
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 50) == mf::AdtsTurn::kWait);
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 56) == mf::AdtsTurn::kWait);
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 57) == mf::AdtsTurn::kOther);
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), stereo.data(), 40) == mf::AdtsTurn::kNone);   // nothing to wait for
++}
++
++TEST(MediaFetch, OneOddAacHeaderIsNoTurn) {
++    const Bytes stereo = adtsFrame(40, 3, 2), chance = adtsFrame(50, 7, 5);
++    const Bytes alone = chance + stereo, damaged = chance + Bytes(20, 0x21);
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), alone.data(), alone.size()) == mf::AdtsTurn::kNone);
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), damaged.data(), damaged.size()) == mf::AdtsTurn::kNone);
++}
++
++TEST(MediaFetch, AacThatNamesNoChannelsKeepsItsDecoder) {
++    const Bytes stereo = adtsFrame(40, 3, 2), unnamed = adtsFrame(50, 3, 0);
++    const Bytes to = unnamed + unnamed, back = stereo + stereo;
++    EXPECT_TRUE(mf::adtsTurn(stereo.data(), to.data(), to.size()) == mf::AdtsTurn::kNone);
++    EXPECT_TRUE(mf::adtsTurn(unnamed.data(), back.data(), back.size()) == mf::AdtsTurn::kOther);
 +}
 +
 +TEST(MediaFetch, IcySniff) {
