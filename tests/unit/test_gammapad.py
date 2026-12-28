@@ -607,7 +607,7 @@ class PadAxesWiring(util.TestCase):
         self.assertIn("learnRestCentre(rest.learn, value, nowUs) == RestLearn::kFar", transform)
         self.assertIn("if (transform(again, deviceAbsInfo)) mExtraEvents.push_back(again);", transform)
         self.assertLess(transform.index("if (klIt->second == kAxisDropped) return false;"), centre)
-        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, value);"))
+        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, "))
         self.assertLess(centre, transform.index("value = applyCalibration(code, value);"))
 
     def test_old_stick_calibrations_are_moved_once_before_the_transformer_reads_them(self):

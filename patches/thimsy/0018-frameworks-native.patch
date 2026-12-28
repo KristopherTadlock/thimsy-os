@@ -22892,7 +22892,7 @@ index 2e09a0836ee..a322b260caf 100644
      void discoverDeviceKeys(int fd, std::set<int>& keys);
  
 diff --git a/frameworks/native/services/gammapad/InputTransformer.cpp b/frameworks/native/services/gammapad/InputTransformer.cpp
-index a387677..be0161b 100644
+index a387677..f1afcd7 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.cpp
 +++ b/frameworks/native/services/gammapad/InputTransformer.cpp
 @@ -2,6 +2,10 @@
@@ -23214,10 +23214,10 @@ index a387677..be0161b 100644
          bool suppressAxis = false;
          if (!mMouseModeActive) {
 -            suppressAxis = processAxisButton(code, value);
-+            // A d-pad of -1, 0 and 1 is not scaled above: pushed is full travel.
++            // A d-pad of -1, 0 and 1 is not scaled above: pushed is full travel, to a stick's ends.
 +            const bool dpadSteps = (code == ABS_HAT0X || code == ABS_HAT0Y) &&
 +                    (infoIt == deviceAbsInfo.end() || infoIt->second.max - infoIt->second.min <= 2);
-+            suppressAxis = processAxisButton(code, dpadSteps ? value * 32767 : value);
++            suppressAxis = processAxisButton(code, dpadSteps ? value * (value < 0 ? 32768 : 32767) : value);
          }
  
          // If a hijack-mode axis-to-button rule matched, suppress the ABS event
@@ -27339,7 +27339,7 @@ index 00000000000..13bc550bd8e
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 new file mode 100644
-index 00000000000..276dcead455
+index 00000000000..fc2348e1bd7
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 @@ -0,0 +1,350 @@
@@ -27652,7 +27652,7 @@ index 00000000000..276dcead455
 +}
 +
 +TEST(InputTransformerAxisButtons, TheDpadIsFullTravel) {
-+    for (int percent : {50, 80}) {
++    for (int percent : {50, 80, 100}) {
 +        AxisButtons right("16:304:" + std::to_string(percent) + ":40:h");
 +        AxisButtons left("16:304:-" + std::to_string(percent) + ":40:h");
 +        EXPECT_EQ(kNothing, right.axis(ABS_HAT0X, 0)) << percent;
