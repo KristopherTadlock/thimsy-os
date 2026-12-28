@@ -515,9 +515,9 @@ void NanoMenu::musicScanAsync() {
     // Copied here, not by the worker: the render thread replaces both lists meanwhile (a drain, a
     // folder added or removed), and the copy would read freed memory (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(2, mMusicFolders),
-                 known = mMusicTracks, unsaved, seq = mMusicEditSeq,
+                 known = mMusicTracks, unsaved, seq = mMusicEditSeq, gone = mMediaGone.count(),
                  reprobe = mMusicCfgVersion < kMusicMetaVersion] {
-        musicScanThreadFunc(folders, known, unsaved, seq, reprobe);
+        musicScanThreadFunc(folders, known, unsaved, seq, gone, reprobe);
     }).detach();
 }
 
@@ -532,7 +532,8 @@ void NanoMenu::musicRefresh() {
 
 // folders: the user's and the default media dirs. cacheVec: the library as it was at the start.
 void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                                   const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe) {
+                                   const MusicM3uEdits& unsaved, uint64_t editSeq, uint64_t gone,
+                                   bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When
     // the on-disk library predates the current metadata-parser version, drop the
     // cache so every track re-probes once and picks up the real container tags.
@@ -613,6 +614,7 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
         mMusicScanResults = std::move(results);
         mMusicScanPlaylists = std::move(m3uPlaylists);
         mMusicScanEditSeq = editSeq;
+        mMusicScanGone = gone;
         mMusicScanReady = true;
     }
     mMusicScanRunning = false;
@@ -630,6 +632,8 @@ void NanoMenu::musicDrainScanResults() {
         mMusicScanResults.clear();
         m3uPlaylists = std::move(mMusicScanPlaylists);
         mMusicScanPlaylists.clear();
+        mMediaGone.takeOut(&mMusicTracks, mMusicScanGone);
+        for (auto& p : m3uPlaylists) mMediaGone.takeOut(&p.files, mMusicScanGone);
         mMusicScanReady = false;
     }
     bool stillThere = false;   // a file whose deleting Nano did not see the end of
@@ -2422,7 +2426,7 @@ void NanoMenu::mpDeletedFile(const std::string& f) {
         mMusicCatsStale = true;      // rebuild the Music column (behind the player) on the next settle
     }
     if (mMpPlChooserActive && mMpPlChooserFile == f) mpPlChooserCancel();
-    // A scan under way, or whose result waits, has the song from before: once more, or it would come back.
+    // A scan under way, or whose result waits, had the song in its folder (mediaFileGone): once more.
     if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
     saveMusicConfig();               // persist the updated library (drops it from nano_music.json)
     int n = (int)mMpQueue.size();

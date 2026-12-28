@@ -428,8 +428,8 @@ void NanoMenu::videoScanAsync() {
     mVideoScanRunning = true;
     // Copied here, not by the worker, as in musicScanAsync (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),
-                 known = mVideos, version = mVideoCfgVersion] {
-        videoScanThreadFunc(folders, known, version);
+                 known = mVideos, version = mVideoCfgVersion, gone = mMediaGone.count()] {
+        videoScanThreadFunc(folders, known, version, gone);
     }).detach();
 }
 
@@ -442,7 +442,7 @@ void NanoMenu::videoRefresh() {
 }
 
 void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                                   int cfgVersion) {
+                                   int cfgVersion, uint64_t gone) {
     // What an older version found is read again: every file before 5, then only .avi (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
     for (const auto& v : cacheVec)
@@ -524,6 +524,7 @@ void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, cons
     {
         std::lock_guard<std::mutex> lk(mVideoScanMutex);
         mVideoScanResults = std::move(results);
+        mVideoScanGone = gone;
         mVideoScanReady = true;
     }
     mVideoScanRunning = false;
@@ -537,6 +538,7 @@ void NanoMenu::videoDrainScanResults() {
         std::lock_guard<std::mutex> lk(mVideoScanMutex);
         mVideos = std::move(mVideoScanResults);
         mVideoScanResults.clear();
+        mMediaGone.takeOut(&mVideos, mVideoScanGone);
         mVideoScanReady = false;
     }
     // The scan worked on a copy: a Resume position or a poster set meanwhile is kept, and so are the

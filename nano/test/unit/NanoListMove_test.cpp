@@ -9,6 +9,7 @@
 
 #include "NanoListMove.h"
 
+using android::listmove::DeletedFiles;
 using android::listmove::FilePlaces;
 using android::listmove::followFiles;
 using android::listmove::gained;
@@ -161,6 +162,46 @@ TEST(ListMove, TheHighlightStaysOnItsRowWhenAFileBeforeItGoes) {
     followFiles(&rows, &sel, kFilm, &gone);
     EXPECT_TRUE(rows.empty());
     EXPECT_EQ(0, sel);
+}
+
+std::vector<std::string> filesOf(const Films& films) {
+    std::vector<std::string> out;
+    for (const Film& f : films) out.push_back(f.file);
+    return out;
+}
+
+// Review round 2: a song deleted while a share was scanned was back in its album until the next scan had ended.
+TEST(ListMove, AScanDoesNotBringBackWhatWasDeletedMeanwhile) {
+    DeletedFiles gone;
+    const uint64_t began = gone.count();
+    gone.add("/share/b");
+    Films found = {{"/share/a"}, {"/share/b"}, {"/share/c"}};
+    std::vector<std::string> playlist = {"/share/b", "/share/c"};
+    gone.takeOut(&found, began);
+    gone.takeOut(&playlist, began);
+    EXPECT_EQ((std::vector<std::string>{"/share/a", "/share/c"}), filesOf(found));
+    EXPECT_EQ((std::vector<std::string>{"/share/c"}), playlist);
+}
+
+// Deleted, then copied back: the scan that began after the delete saw the new file.
+TEST(ListMove, ALaterScanBringsBackAFileThatIsThereAgain) {
+    DeletedFiles gone;
+    const uint64_t first = gone.count();
+    gone.add("/a");
+    const uint64_t second = gone.count();
+    gone.add("/b");
+    Films late = {{"/a"}, {"/b"}, {"/c"}}, early = late;
+    gone.takeOut(&late, second);
+    EXPECT_EQ((std::vector<std::string>{"/a", "/c"}), filesOf(late));
+    gone.takeOut(&early, first);   // the first scan's result, taken only now
+    EXPECT_EQ((std::vector<std::string>{"/c"}), filesOf(early));
+
+    gone.forget();
+    const uint64_t third = gone.count();
+    gone.add("/c");   // counted on, though the ones before are forgotten
+    Films last = {{"/a"}, {"/c"}};
+    gone.takeOut(&last, third);
+    EXPECT_EQ((std::vector<std::string>{"/a"}), filesOf(last));
 }
 
 // A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.

@@ -7,6 +7,8 @@
 // Header only and plain C++, for the unit tests.
 #pragma once
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <string>
 #include <unordered_map>
@@ -78,6 +80,32 @@ void followFiles(Rows* rows, int* sel, int kind, FilePlaces<List>* places) {
         if (*sel > i || *sel >= (int)rows->size()) *sel = std::max(0, *sel - 1);
     }
 }
+
+// The files deleted from the media libraries. A scan may have listed one just before it went: each scan takes
+// count() along when it begins, and what it found loses the files deleted after that.
+class DeletedFiles {
+public:
+    uint64_t count() const { return mCount; }
+    void add(const std::string& file) { mFiles[file] = ++mCount; }
+    void forget() { mFiles.clear(); }   // no scan runs or has a result that waits: the next one begins after them
+    // FOUND: songs, photos or videos (with a .file), or paths. BEGAN: count() when their scan began.
+    template <typename List>
+    void takeOut(List* found, uint64_t began) const {
+        if (mFiles.empty()) return;
+        found->erase(std::remove_if(found->begin(), found->end(), [this, began](const auto& f) {
+            const auto it = mFiles.find(fileOf(f));
+            return it != mFiles.end() && it->second > began;
+        }), found->end());
+    }
+
+private:
+    static const std::string& fileOf(const std::string& path) { return path; }
+    template <typename Item>
+    static const std::string& fileOf(const Item& item) { return item.file; }
+
+    uint64_t mCount = 0;   // of all deletes so far, the forgotten ones too
+    std::unordered_map<std::string, uint64_t> mFiles;
+};
 
 // The row of a list built again that the highlight goes to: the one with the game KEEP (PATHOF(row) is a
 // row's game, "" for none), else the row it was on, or the last. When several rows have it, the one it was

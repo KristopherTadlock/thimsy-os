@@ -371,8 +371,18 @@ void NanoMenu::feArcLoadTick() {
 // a directory tree, on the FUSE /storage mount or a raw /data/media path (nano runs as root).
 // True only when it is gone: the music player takes the track out of the playlists on that.
 bool NanoMenu::nanoRemovePath(const std::string& p) {
-    if (p.empty()) return false;
-    return nanofilejob::treeRemove(p);
+    if (p.empty() || !nanofilejob::treeRemove(p)) return false;
+    mediaFileGone(p);
+    return true;
+}
+
+// The scan asked for after a delete may have to wait for one that runs, minutes on a share. That one's result,
+// or one that waits to be taken in, may still have the file.
+void NanoMenu::mediaFileGone(const std::string& p) {
+    if (mMusicScanRunning || mMusicScanReady || mPhotoScanRunning || mPhotoScanReady || mVideoScanRunning || mVideoScanReady)
+        mMediaGone.add(p);
+    else
+        mMediaGone.forget();
 }
 
 // The same for the files of the media menus' and the players' delete question. What is on a network share
@@ -413,6 +423,7 @@ void NanoMenu::feRemoteDelTick() {
     const std::shared_ptr<fexp::ShareDelete> job = std::move(mFeRemoteJob);
     mFeRemoteJob.reset();
     if (!done || !job->ok) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);   // a banner, or in the music player
+    if (done) for (const std::string& p : job->gone) mediaFileGone(p);
     for (const std::string& p : job->paths) {   // one given up may still write job->gone
         if (mMpShareDel.erase(p) == 0) mFeRemoteScan = true;
         else if (done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end()) mpDeletedFile(p);

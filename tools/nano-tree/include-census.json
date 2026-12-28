@@ -847,6 +847,7 @@
     "nano:NanoLaunchGuard.h",
     "nano:NanoLibraryFile.h",
     "nano:NanoLibraryRead.h",
+    "nano:NanoListMove.h",
     "nano:NanoM3u.h",
     "nano:NanoManual.h",
     "nano:NanoMenuRowRules.h",
