@@ -22892,7 +22892,7 @@ index 2e09a0836ee..a322b260caf 100644
      void discoverDeviceKeys(int fd, std::set<int>& keys);
  
 diff --git a/frameworks/native/services/gammapad/InputTransformer.cpp b/frameworks/native/services/gammapad/InputTransformer.cpp
-index a387677..6281459 100644
+index a387677..f1afcd7 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.cpp
 +++ b/frameworks/native/services/gammapad/InputTransformer.cpp
 @@ -2,6 +2,10 @@
@@ -23209,7 +23209,19 @@ index a387677..6281459 100644
          }
  
          // 3. Process axis-to-button triggers (after normalization, before calibration)
-@@ -409,7 +620,7 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -390,7 +601,10 @@ bool InputTransformer::transform(struct input_event& ev,
+         // Skip in mouse mode — MouseMode handles all output directly.
+         bool suppressAxis = false;
+         if (!mMouseModeActive) {
+-            suppressAxis = processAxisButton(code, value);
++            // A d-pad of -1, 0 and 1 is not scaled above: pushed is full travel, to a stick's ends.
++            const bool dpadSteps = (code == ABS_HAT0X || code == ABS_HAT0Y) &&
++                    (infoIt == deviceAbsInfo.end() || infoIt->second.max - infoIt->second.min <= 2);
++            suppressAxis = processAxisButton(code, dpadSteps ? value * (value < 0 ? 32768 : 32767) : value);
+         }
+ 
+         // If a hijack-mode axis-to-button rule matched, suppress the ABS event
+@@ -409,7 +623,7 @@ bool InputTransformer::transform(struct input_event& ev,
          // of each axis. Radially scale so the circle maps to the full square.
          {
              int partner = getStickPartner(code);
@@ -23218,7 +23230,7 @@ index a387677..6281459 100644
                  mLastOutput[code] = value;
                  auto partnerIt = mLastOutput.find(partner);
                  if (partnerIt != mLastOutput.end()) {
-@@ -484,10 +695,23 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -484,28 +698,42 @@ bool InputTransformer::transform(struct input_event& ev,
      return true;
  }
  
@@ -23236,13 +23248,58 @@ index a387677..6281459 100644
      bool suppress = false;
      for (auto& trigger : mAxisButtons) {
          if (trigger.axisCode != axisCode) continue;
+-
+-        // Lazy-init: compute absolute thresholds from percentages.
+-        // Values arrive already normalized by the transform pipeline:
+-        //   triggers: 0..32767, sticks: -32768..32767
 +        // No L2/R2 key on a pad with analog triggers only: such a rule does nothing (and does not
 +        // hold the axis back), as the one-time rewrite (AnalogTriggers.h) removes it.
 +        if (mAnalogTriggers && isTriggerKey(trigger.buttonCode)) continue;
++
++        // Lazy-init: compute the thresholds from percentages, as distances from rest.
++        // Values arrive already normalized by the transform pipeline, 0 at rest:
++        //   triggers: 0..32767, sticks and the d-pad: -32768..32767
++        // The rule's range runs from rest to the end its on% points at: the maximum, or the
++        // minimum (a stick pushed left or up) for a negative one. thimsy-padd reads a rule the
++        // same way (NanoPadTransform.h, step 6). Over the whole range of a stick, 50% was its
++        // rest: the button was down with nobody touching it.
+         if (trigger.axisMin == 0 && trigger.axisMax == 0) {
+-            if (axisCode == ABS_Z || axisCode == ABS_RZ ||
+-                axisCode == ABS_GAS || axisCode == ABS_BRAKE) {
+-                trigger.axisMin = 0;
+-                trigger.axisMax = 32767;
+-            } else {
++            if (trigger.thresholdOn < 0) {
+                 trigger.axisMin = -32768;
++            } else {
+                 trigger.axisMax = 32767;
+             }
+             int range = trigger.axisMax - trigger.axisMin;
+-            int onPct = trigger.thresholdOn;
+-            int offPct = trigger.thresholdOff;
+-            trigger.thresholdOn = trigger.axisMin + (range * onPct / 100);
+-            trigger.thresholdOff = trigger.axisMin + (range * offPct / 100);
++            int onPct = std::abs(trigger.thresholdOn);
++            int offPct = std::abs(trigger.thresholdOff);
++            trigger.thresholdOn = range * onPct / 100;
++            trigger.thresholdOff = range * offPct / 100;
+             LOG(INFO) << "Axis-to-button init: axis=" << axisCode
+                       << " range=[" << trigger.axisMin << "," << trigger.axisMax << "]"
+                       << " threshOn=" << trigger.thresholdOn
+@@ -514,9 +742,10 @@ bool InputTransformer::processAxisButton(int axisCode, int value) {
+         }
  
-         // Lazy-init: compute absolute thresholds from percentages.
-         // Values arrive already normalized by the transform pipeline:
-@@ -560,6 +784,7 @@ int InputTransformer::getStickPartner(int axis) {
+         bool wantDown = trigger.pressed;
+-        if (value >= trigger.thresholdOn) {
++        const int travel = trigger.axisMin < 0 ? -value : value;
++        if (travel >= trigger.thresholdOn) {
+             wantDown = true;
+-        } else if (value <= trigger.thresholdOff) {
++        } else if (travel <= trigger.thresholdOff) {
+             wantDown = false;
+         }
+ 
+@@ -560,6 +789,7 @@ int InputTransformer::getStickPartner(int axis) {
  }
  
  int InputTransformer::applyCalibration(int axis, int value) {
@@ -23250,7 +23307,7 @@ index a387677..6281459 100644
      auto it = mCalibration.find(axis);
      if (it == mCalibration.end()) return value;
  
-@@ -582,7 +807,7 @@ int InputTransformer::applyCalibration(int axis, int value) {
+@@ -582,7 +812,7 @@ int InputTransformer::applyCalibration(int axis, int value) {
  
      // Apply deadzone: circular for paired stick axes, per-axis for triggers
      int partner = getStickPartner(axis);
@@ -23259,7 +23316,7 @@ index a387677..6281459 100644
          // Circular deadzone: use magnitude of both axes
          int partnerVal = 0;
          auto partnerIt = mLastNormalized.find(partner);
-@@ -786,6 +1011,7 @@ std::set<int> InputTransformer::getComboEmitCodes() const {
+@@ -786,6 +1016,7 @@ std::set<int> InputTransformer::getComboEmitCodes() const {
  
  void InputTransformer::applyPerAppOverrides(const std::string& btnRemapStr,
                                               const std::string& comboMapStr) {
@@ -23267,7 +23324,7 @@ index a387677..6281459 100644
      // Merge per-app button remaps (per-app wins on conflict with global)
      if (!btnRemapStr.empty()) {
          std::istringstream ss(btnRemapStr);
-@@ -838,6 +1064,7 @@ void InputTransformer::setButtonAction(int code, int holdMs,
+@@ -838,6 +1069,7 @@ void InputTransformer::setButtonAction(int code, int holdMs,
                                         const std::string& shortStr,
                                         const std::string& longStr) {
      if (code <= 0) return;
@@ -23276,7 +23333,7 @@ index a387677..6281459 100644
      a.shortType = parseActionSpec(shortStr, a.shortArg);
      a.longType = parseActionSpec(longStr, a.longArg);
 diff --git a/frameworks/native/services/gammapad/InputTransformer.h b/frameworks/native/services/gammapad/InputTransformer.h
-index 06d4733..2a32999 100644
+index 06d4733..bbf2995 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.h
 +++ b/frameworks/native/services/gammapad/InputTransformer.h
 @@ -1,6 +1,7 @@
@@ -23295,6 +23352,21 @@ index 06d4733..2a32999 100644
  };
  
  // Runtime per-button hold state for the action model.
+@@ -57,10 +59,10 @@ struct CalibrationData {
+ struct AxisButtonTrigger {
+     int axisCode;       // mapped axis code (matches virtual pad output)
+     int buttonCode;     // BTN to emit
+-    int thresholdOn;    // absolute value for press
+-    int thresholdOff;   // absolute value for release (hysteresis)
+-    int axisMin;        // axis range min (for percentage computation)
+-    int axisMax;        // axis range max
++    int thresholdOn;    // travel from rest for press (the rule's percentage until the first event)
++    int thresholdOff;   // travel from rest for release (hysteresis), the same way
++    int axisMin;        // the rule's range: 0 to 32767, or -32768 to 0 for a negative percentage
++    int axisMax;        // (both 0 until the first event)
+     bool pressed;       // current state
+     bool hijack;        // true = suppress ABS event, false = emit both
+ };
 @@ -71,6 +73,7 @@ struct ButtonAxisRule {
      int axis;           // target axis code (e.g. ABS_BRAKE / ABS_GAS)
      int value;          // value emitted on press (release always emits 0)
@@ -25647,7 +25719,7 @@ index 00000000000..53e1c43438d
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f0569..c12253a0e0c 100644
+index fff4b1f0569..c1a0e1b4ffa 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -25936,12 +26008,18 @@ index fff4b1f0569..c12253a0e0c 100644
  ### DPAD / Analog Conversion
  
  | Property | Type | Default | Description |
-@@ -195,7 +282,7 @@ Rule format:
- - **off%**: Release threshold (hysteresis) as percentage
+@@ -191,11 +278,11 @@ Fields:
+ Rule format:
+ - **axis**: Linux ABS code of the source axis (mapped code, not physical scancode)
+ - **btn**: Linux BTN code to emit
+-- **on%**: Press threshold as percentage of axis range
+-- **off%**: Release threshold (hysteresis) as percentage
++- **on%**: Press threshold as a percentage of the axis's travel from rest: a trigger's pull, a stick or the d-pad pushed right or down. Negative: pushed left or up (`-50`)
++- **off%**: Release threshold (hysteresis) as a percentage, measured the same way (its sign does not matter)
  - **mode**: `h` = hijack (suppress ABS event), `b` = broadcast both (default)
  
 -Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release at 60%; suppress the ABS_Z event.
-+Example: `0:304:90:80:b` — when ABS_X reaches 90% of its range, press BTN_A; release at 80%; the axis goes out as well. With analog triggers (see Triggers), a rule whose button is BTN_TL2/BTN_TR2 does nothing (and no longer holds the axis back).
++Example: `0:304:90:80:b` — when the left stick is pushed 90% of the way to the right, press BTN_A; release at 80%; the axis goes out as well. With analog triggers (see Triggers), a rule whose button is BTN_TL2/BTN_TR2 does nothing (and no longer holds the axis back).
  
  ### Button Blacklists
  
@@ -27261,10 +27339,10 @@ index 00000000000..13bc550bd8e
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 new file mode 100644
-index 00000000000..b874d3d7728
+index 00000000000..fc2348e1bd7
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,350 @@
 +// The face buttons through gammapad's virtual pad: every pad by position (the bottom button is A, as
 +// on an Xbox pad), and ABXY Swap swapping every pad's A/B and X/Y (the test 37 rule).
 +#include <gtest/gtest.h>
@@ -27499,6 +27577,118 @@ index 00000000000..b874d3d7728
 +        EXPECT_EQ(EV_KEY, e.type);
 +        EXPECT_EQ(code, e.code);
 +    }
++}
++
++// ---- Axis to Button (axis_btn): the percentage is the travel from rest ----
++
++// One pad under RULE: a stick (ABS_X), the right stick (ABS_Z on the fixed identity), a d-pad of -1, 0 and
++// 1, and a trigger (0..255, ABS_BRAKE on the virtual pad).
++struct AxisButtons : Triggers {
++    explicit AxisButtons(const std::string& rule) : Triggers(false, true, "", "", rule) {
++        t.setDeviceMaps({{ABS_RX, ABS_Z}, {ABS_RZ, ABS_BRAKE}}, {});
++        absInfo[ABS_X] = absInfo[ABS_RX] = range(-32768, 32767);
++        absInfo[ABS_HAT0X] = range(-1, 1);
++        absInfo[ABS_RZ] = range(0, 255);
++    }
++    static AxisInfo range(int min, int max) {
++        AxisInfo info;
++        info.min = min;
++        info.max = max;
++        return info;
++    }
++    Outs axis(int code, int value) { return send(EV_ABS, code, value); }
++};
++
++const Outs kNothing;
++const Outs kPress{{EV_KEY, BTN_A, 1}};
++const Outs kRelease{{EV_KEY, BTN_A, 0}};
++
++TEST(InputTransformerAxisButtons, AStickAtRestPressesNothing) {
++    // "Light (press at 50%)" on Left Stick X: half of the whole range is the stick's middle.
++    for (const char* rule : {"0:304:50:40:h", "0:304:80:60:h", "0:304:-50:40:h", "0:304:-80:60:h"}) {
++        AxisButtons p(rule);
++        for (int value : {0, 300, -300, 0}) EXPECT_EQ(kNothing, p.axis(ABS_X, value)) << rule << " at " << value;
++    }
++}
++
++TEST(InputTransformerAxisButtons, AStickPushedRight) {
++    AxisButtons light("0:304:50:40:h");
++    EXPECT_EQ(kNothing, light.axis(ABS_X, 16000));
++    EXPECT_EQ(kPress, light.axis(ABS_X, 16384));
++    EXPECT_EQ(kNothing, light.axis(ABS_X, 13200));
++    EXPECT_EQ(kRelease, light.axis(ABS_X, 13106));
++    EXPECT_EQ(kNothing, light.axis(ABS_X, -32768));   // the other way is another rule's
++    AxisButtons standard("0:304:80:60:h");
++    EXPECT_EQ(kNothing, standard.axis(ABS_X, 26000));
++    EXPECT_EQ(kPress, standard.axis(ABS_X, 26214));
++    EXPECT_EQ(kNothing, standard.axis(ABS_X, 19700));
++    EXPECT_EQ(kRelease, standard.axis(ABS_X, 19660));
++}
++
++TEST(InputTransformerAxisButtons, AStickPushedLeft) {
++    AxisButtons light("0:304:-50:40:h");
++    EXPECT_EQ(kNothing, light.axis(ABS_X, 32767));
++    EXPECT_EQ(kNothing, light.axis(ABS_X, -16000));
++    EXPECT_EQ(kPress, light.axis(ABS_X, -16384));
++    EXPECT_EQ(kNothing, light.axis(ABS_X, -13200));
++    EXPECT_EQ(kRelease, light.axis(ABS_X, -13107));
++    // off% with a minus is the same distance; across the middle in one step lets go too.
++    AxisButtons standard("0:304:-80:-60:h");
++    EXPECT_EQ(kNothing, standard.axis(ABS_X, -26000));
++    EXPECT_EQ(kPress, standard.axis(ABS_X, -26215));
++    EXPECT_EQ(kNothing, standard.axis(ABS_X, -19700));
++    EXPECT_EQ(kRelease, standard.axis(ABS_X, 32767));
++}
++
++TEST(InputTransformerAxisButtons, TheRightStickOnZ) {
++    AxisButtons right("2:304:50:40:h"), left("2:304:-50:40:h");
++    EXPECT_EQ(kNothing, right.axis(ABS_RX, 0));
++    EXPECT_EQ(kPress, right.axis(ABS_RX, 16384));
++    EXPECT_EQ(kRelease, right.axis(ABS_RX, 0));
++    EXPECT_EQ(kNothing, left.axis(ABS_RX, 0));
++    EXPECT_EQ(kNothing, left.axis(ABS_RX, 32767));
++    EXPECT_EQ(kPress, left.axis(ABS_RX, -16384));
++    EXPECT_EQ(kRelease, left.axis(ABS_RX, 0));
++}
++
++TEST(InputTransformerAxisButtons, TheDpadIsFullTravel) {
++    for (int percent : {50, 80, 100}) {
++        AxisButtons right("16:304:" + std::to_string(percent) + ":40:h");
++        AxisButtons left("16:304:-" + std::to_string(percent) + ":40:h");
++        EXPECT_EQ(kNothing, right.axis(ABS_HAT0X, 0)) << percent;
++        EXPECT_EQ(kNothing, right.axis(ABS_HAT0X, -1)) << percent;
++        EXPECT_EQ(kPress, right.axis(ABS_HAT0X, 1)) << percent;
++        EXPECT_EQ(kRelease, right.axis(ABS_HAT0X, 0)) << percent;
++        EXPECT_EQ(kNothing, left.axis(ABS_HAT0X, 1)) << percent;
++        EXPECT_EQ(kPress, left.axis(ABS_HAT0X, -1)) << percent;
++        EXPECT_EQ(kRelease, left.axis(ABS_HAT0X, 0)) << percent;
++    }
++    // A d-pad with a wide range is scaled as a stick is, and rests at -1 there: that is no push.
++    AxisButtons wide("16:304:-50:40:h");
++    wide.absInfo[ABS_HAT0X] = AxisButtons::range(-127, 127);
++    EXPECT_EQ(kNothing, wide.axis(ABS_HAT0X, 0));
++    EXPECT_EQ(kPress, wide.axis(ABS_HAT0X, -127));
++}
++
++TEST(InputTransformerAxisButtons, ATriggerPressesWhereItAlwaysDid) {
++    // 0..255 as 0..32767: 128 is 16447, 127 is 16319 (50%: 16383); 103 is 13235, 102 is 13106 (40%: 13106).
++    AxisButtons light("10:304:50:40:h");
++    EXPECT_EQ(kNothing, light.axis(ABS_RZ, 0));
++    EXPECT_EQ(kNothing, light.axis(ABS_RZ, 127));
++    EXPECT_EQ(kPress, light.axis(ABS_RZ, 128));
++    EXPECT_EQ(kNothing, light.axis(ABS_RZ, 103));
++    EXPECT_EQ(kRelease, light.axis(ABS_RZ, 102));
++    // 204 is 26213, 203 is 26085 (80%: 26213); 154 is 19788, 153 is 19660 (60%: 19660).
++    AxisButtons standard("10:304:80:60:h");
++    EXPECT_EQ(kNothing, standard.axis(ABS_RZ, 203));
++    EXPECT_EQ(kPress, standard.axis(ABS_RZ, 204));
++    EXPECT_EQ(kNothing, standard.axis(ABS_RZ, 154));
++    EXPECT_EQ(kRelease, standard.axis(ABS_RZ, 153));
++}
++
++TEST(InputTransformerAxisButtons, ARuleWithoutAModeKeepsTheAxis) {
++    AxisButtons p("0:304:50:40");
++    EXPECT_EQ((Outs{{EV_ABS, ABS_X, 32767}, {EV_KEY, BTN_A, 1}}), p.axis(ABS_X, 32767));
 +}
 +
 +}  // namespace
@@ -29390,10 +29580,10 @@ index 00000000000..9f5a0e6b566
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/SlotTransformer_test.cpp b/frameworks/native/services/gammapad/test/SlotTransformer_test.cpp
 new file mode 100644
-index 0000000..75edd9c
+index 0000000..dc50a96
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/SlotTransformer_test.cpp
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,413 @@
 +// One source stage per member (padmerge56 §7.3, §7.6): the real InputTransformer with the slot its
 +// member plays in. ABXY Swap, View-as-KEY_BACK, combos and press actions belong to slot 1; calibration to
 +// the built-in source; and two members never share a held button, a chord or a hat (the shared
@@ -29655,6 +29845,35 @@ index 0000000..75edd9c
 +    m.axis(ABS_X, 0);
 +    down = extras(m.t, down);
 +    EXPECT_TRUE(down.empty());
++}
++
++TEST(SlotTransformer, AnAxisButtonKeepsItsRuleAcrossAReload) {
++    // The thresholds are worked out in place: the rules as they were read are what a reload is compared with.
++    Props rules({{"axis_btn", "0:311:-50:40:b"}});   // stick left -> TR
++    InputTransformer master;
++    master.loadConfig();
++    Member m(1);
++    m.t.adoptConfig(master);
++    m.axis(ABS_X, -20000);
++    std::set<int> down = extras(m.t);
++    EXPECT_EQ(1u, down.size());
++    master.loadConfig();
++    EXPECT_FALSE(m.t.rulesChanged(master));
++    m.t.adoptConfig(master);
++    m.axis(ABS_X, -15000);   // over 40 percent: held
++    down = extras(m.t, down);
++    EXPECT_EQ(1u, down.size());
++    m.axis(ABS_X, 0);
++    down = extras(m.t, down);
++    EXPECT_TRUE(down.empty());
++    SetProperty("persist.gammaos.gamepad.axis_btn", "0:311:50:40:b");   // the other direction
++    master.loadConfig();
++    EXPECT_TRUE(m.t.rulesChanged(master));
++    m.t.adoptConfig(master);
++    m.axis(ABS_X, -32768);
++    EXPECT_TRUE(extras(m.t).empty());
++    m.axis(ABS_X, 32767);
++    EXPECT_EQ(1u, extras(m.t).size());
 +}
 +
 +TEST(SlotTransformer, RulesChangedMeansWhatAControlGoesOutAs) {

@@ -142,6 +142,15 @@ class HostTests(util.TestCase):
                      "CombosWithL2", "AnAxisBtnRuleMakingL2IsIgnored", "TheSwitchOnBringsTheOldBehaviourBack"):
             self.assertIn(f"[       OK ] InputTransformerTriggers.{name}", out)
 
+    def test_axis_to_button_measures_from_rest(self):
+        """axis_btn on a stick and the d-pad: nothing at rest, 50 and 80 percent of the travel in the rule's
+        direction (a negative percentage: left or up), as thimsy-padd reads it (padtransform/cases.json has the
+        same values); a trigger presses and lets go where it always did."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("AStickAtRestPressesNothing", "AStickPushedRight", "AStickPushedLeft", "TheRightStickOnZ",
+                     "TheDpadIsFullTravel", "ATriggerPressesWhereItAlwaysDid", "ARuleWithoutAModeKeepsTheAxis"):
+            self.assertIn(f"[       OK ] InputTransformerAxisButtons.{name}", out)
+
     def test_slot_rules_through_the_real_transformer(self):
         """padmerge56 §7.3, §7.6: each member has its own transformer; ABXY Swap, View-as-KEY_BACK, combos and
         press actions are slot 1's; calibration is the built-in source's; two members never share a held
@@ -152,6 +161,7 @@ class HostTests(util.TestCase):
                      "HatsDoNotMix", "CalibrationIsTheBuiltInSourcesOnly",
                      "AdoptingTheConfigCopiesItAndKeepsTheHeldStateWhenNothingChanged",
                      "AReloadThatChangesNoRuleLeavesAHeldComboAndAxisButtonTheirRelease",
+                     "AnAxisButtonKeepsItsRuleAcrossAReload",
                      "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
                      "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
@@ -597,7 +607,7 @@ class PadAxesWiring(util.TestCase):
         self.assertIn("learnRestCentre(rest.learn, value, nowUs) == RestLearn::kFar", transform)
         self.assertIn("if (transform(again, deviceAbsInfo)) mExtraEvents.push_back(again);", transform)
         self.assertLess(transform.index("if (klIt->second == kAxisDropped) return false;"), centre)
-        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, value);"))
+        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, "))
         self.assertLess(centre, transform.index("value = applyCalibration(code, value);"))
 
     def test_old_stick_calibrations_are_moved_once_before_the_transformer_reads_them(self):
