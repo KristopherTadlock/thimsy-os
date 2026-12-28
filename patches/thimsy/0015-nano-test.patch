@@ -34660,10 +34660,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..cd3c19fcc17
+index 00000000000..917c9976428
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,618 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -34961,6 +34961,111 @@ index 00000000000..cd3c19fcc17
 +    const sl::List tv = sl::parse(text, kTv);
 +    EXPECT_EQ(names(tv), Names({"Good"}));
 +    EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
++}
++
++// "Internet Radio Playlist URL" takes a .pls too.
++TEST(NanoStreamList, APlsIsAListOfStations) {
++    const std::string pls = "[playlist]\nNumberOfEntries=3\n"
++                            "File1=https://a.example/1\nTitle1=One\nLength1=-1\n"
++                            "File2=http://b.example:8000/2\nLength2=-1\n"
++                            "File3=http://c.example/3\nTitle3=Three = 3\nVersion=2\n";
++    Device d;
++    d.network = pls;
++    EXPECT_TRUE(d.open().refreshed);
++    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
++    // The saved copy opens without the network, after a restart too.
++    d.network.clear();
++    d.on.clear();
++    EXPECT_TRUE(d.open().shown);
++    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
++    EXPECT_EQ(d.fetches, 1);
++
++    const sl::List l = sl::parse(pls, kRadio);
++    ASSERT_EQ(l.entries.size(), 3u);
++    EXPECT_EQ(l.entries[0].url, "https://a.example/1");
++    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
++    ASSERT_EQ(l.groups.size(), 1u);
++    EXPECT_EQ(l.groups[0].title, "All Stations");
++    EXPECT_EQ(l.groups[0].total, 3);
++    EXPECT_TRUE(sl::parse(pls, kTv).entries.empty());   // IPTV takes none, as before
++}
++
++TEST(NanoStreamList, APlsTitleStandsBeforeOrAfterItsFile) {
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\nFile2=http://a.example/2\n"
++                              "Title2=Two\nTitle1=One\n", kRadio)), Names({"One", "Two"}));
++    EXPECT_EQ(names(sl::parse("[playlist]\nTitle1=One\nTitle2=Two\n"
++                              "File2=http://a.example/2\nFile1=http://a.example/1\n", kRadio)), Names({"Two", "One"}));
++}
++
++TEST(NanoStreamList, APlsAsPeopleWriteThem) {
++    // A Windows editor's mark and line ends, capitals, blanks, and no [playlist] line or last line end.
++    const sl::List l = sl::parse("\xEF\xBB\xBF" "file1 = http://a.example/1\r\nTITLE1\t=  One \r\n"
++                                 "FILE2=http://b.example/2\r\ntitle2=\r\n File3= http://c.example/3", kRadio);
++    EXPECT_EQ(names(l), Names({"One", "b.example", "c.example"}));
++    EXPECT_EQ(l.entries[0].url, "http://a.example/1");
++    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n", kRadio)), Names({"a.example"}));
++}
++
++TEST(NanoStreamList, APlsWithOddNumbers) {
++    const std::string huge(400, '9');
++    EXPECT_EQ(names(sl::parse("File0=http://a.example/0\nTitle0=Zero\nTitle" + huge + "=Huge\n"
++                              "File" + huge + "=http://a.example/h\nFile4294967296=http://a.example/w\n"
++                              "File-1=http://a.example/m\nFile=http://a.example/n\nFile7\nTitle7=No file\n", kRadio)),
++              Names({"Zero", "Huge", "a.example"}));
++    // Files this device cannot open: their titles name no other station.
++    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nFile1=C:\\Music\\a.mp3\nTitle1=Song\n"
++                              "File2=\nTitle2=Nothing\n", kRadio)), Names({"a.example"}));
++    EXPECT_TRUE(sl::parse("[playlist]\nTitle1=One\nNumberOfEntries=1\n", kRadio).entries.empty());
++}
++
++TEST(NanoStreamList, SeveralPlsPutTogetherKeepTheirTitles) {
++    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nTitle1=A\nFile1=http://b.example/1\nTitle1=B\n", kRadio)),
++              Names({"A", "B"}));
++    EXPECT_EQ(names(sl::parse("Title1=A\nFile1=http://a.example/1\nTitle1=B\nFile1=http://b.example/1\n", kRadio)),
++              Names({"A", "B"}));
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n"
++                              "[playlist]\nTitle1=B\nFile1=http://b.example/1\n", kRadio)), Names({"a.example", "B"}));
++}
++
++TEST(NanoStreamList, APlsTakesNoMoreThanTheListHolds) {
++    std::string files, titles;
++    for (int i = 1; i <= 150; i++) {
++        files += "File" + std::to_string(i) + "=http://a.example/" + std::to_string(i) + "\n";
++        titles += "Title" + std::to_string(i) + "=S" + std::to_string(i) + "\n";
++    }
++    for (const std::string& text : {files + titles, titles + files}) {
++        const sl::List l = sl::parse(text, kRadio);   // up to 100
++        ASSERT_EQ(l.entries.size(), 100u);
++        EXPECT_EQ(l.entries.front().name, "S1");
++        EXPECT_EQ(l.entries.back().name, "S100");
++        EXPECT_EQ(l.entries.back().url, "http://a.example/100");
++    }
++    std::string same;
++    for (int i = 0; i < 150; i++) same += "File1=http://a.example/\n";
++    EXPECT_EQ(sl::parse(same, kRadio).entries.size(), 100u);
++}
++
++TEST(NanoStreamList, AVeryLongPlsTitleIsCutBetweenCharacters) {
++    const auto nameFor = [](const std::string& title) {
++        const sl::List l = sl::parse("File1=http://a.example/1\nTitle1=" + title + "\n", kRadio);
++        return l.entries.size() == 1 ? l.entries[0].name : std::string();
++    };
++    EXPECT_EQ(nameFor(std::string(200, 'x')), std::string(200, 'x'));
++    EXPECT_EQ(nameFor(std::string(100000, 'x')), std::string(197, 'x') + "...");
++    EXPECT_EQ(nameFor(std::string(196, 'x') + "\xC3\x89" + std::string(50, 'x')), std::string(196, 'x') + "...");
++}
++
++// A file with anything an .m3u has gives what it gave before .pls was read.
++TEST(NanoStreamList, AnM3uWithPlsLinesInItIsReadAsAnM3u) {
++    const sl::List l = sl::parse("#EXTM3U\nFile1=http://no.example/1\nTitle1=No\n"
++                                 "#EXTINF:-1 group-title=\"News\",Lost\nFile2=http://no.example/2\n"
++                                 "http://bare.example/1\n"
++                                 "#EXTINF:-1 group-title=\"News\",Good\nhttp://a.example/2\n", kRadio);
++    EXPECT_EQ(names(l), Names({"bare.example", "Good"}));
++    ASSERT_EQ(l.groups.size(), 2u);
++    EXPECT_EQ(l.groups[0].title, "All Stations");
++    EXPECT_EQ(l.groups[1].title, "News");
 +}
 +
 +TEST(NanoStreamList, PagesOfYouTubeAndTwitchAreNoStreams) {
@@ -45093,10 +45198,10 @@ index 00000000000..3e711c2ec4e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
 new file mode 100644
-index 00000000000..9d0658310ca
+index 00000000000..97c47971dc6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,284 @@
 +// How a Wi-Fi connect attempt ended (NanoWifiResult.h): the reason Android gives for a saved
 +// network in `dumpsys wifi`, the verdict from what the watch saw, the words, and the Wireless
 +// Debugging switch's network check.
@@ -45337,10 +45442,31 @@ index 00000000000..9d0658310ca
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-SSID-TEMP-DISABLED id=0 reason=CONN_FAILED"), Fail::Unknown);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-NETWORK-NOT-FOUND"), Fail::NotFound);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-ASSOC-REJECT bssid=aa:bb status_code=17"), Fail::AssocRejected);
-+    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb auth_type=0 auth_transaction=2 status_code=1"),
-+              Fail::WrongPassword);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-CONNECTED - Connection to aa:bb completed"), Fail::None);
 +    EXPECT_EQ(failFromWpaEvent(""), Fail::None);
++}
++
++// PR 160: an access point with an address filter, or a full one, was called a wrong password, and the
++// new network was forgotten.
++TEST(WifiResult, AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey) {
++    auto reject = [](const std::string& rest) { return failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb" + rest); };
++    // Open System (open, WPA2 and OWE networks): no key was used.
++    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=1"), Fail::AssocRejected);    // address filter
++    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=17"), Fail::AssocRejected);   // full
++    // WPA3: the first step carries no proof of the key, the second does.
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=1"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=17"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=15"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=1"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=17"), Fail::AssocRejected);
++    // WEP's shared key: only the failed challenge.
++    EXPECT_EQ(reject(" auth_type=1 auth_transaction=4 status_code=15"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=1 auth_transaction=2 status_code=1"), Fail::AssocRejected);
++    // A line that leaves a number out proves nothing.
++    EXPECT_EQ(reject(""), Fail::AssocRejected);
++    EXPECT_EQ(reject(" status_code=15"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 status_code=15"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2"), Fail::AssocRejected);
 +}
 +
 +TEST(WifiResult, WirelessDebuggingNeedsANetworkToTurnOn) {
