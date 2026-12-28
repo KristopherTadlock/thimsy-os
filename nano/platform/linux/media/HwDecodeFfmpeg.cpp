@@ -119,6 +119,15 @@ ChromaSiting sitingOf(enum AVChromaLocation c) {
     }
 }
 
+// Bit depth and chroma from a pixel format; false when it is not known.
+bool samplesOf(int format, Stream* s) {
+    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get((enum AVPixelFormat)format);
+    if (!d || d->nb_components == 0) return false;
+    s->bitDepth = d->comp[0].depth;
+    s->chroma420 = d->nb_components < 3 || (d->log2_chroma_w == 1 && d->log2_chroma_h == 1);
+    return true;
+}
+
 }  // namespace
 
 Codec codecOf(enum AVCodecID id) {
@@ -138,12 +147,16 @@ Stream streamOf(const AVCodecParameters* par) {
     s.codec = codecOf(par->codec_id);
     s.width = par->width;
     s.height = par->height;
-    const AVPixFmtDescriptor* d = av_pix_fmt_desc_get((enum AVPixelFormat)par->format);
-    if (d && d->nb_components > 0) {
-        s.bitDepth = d->comp[0].depth;
-    } else if (par->bits_per_raw_sample > 0) {
-        s.bitDepth = par->bits_per_raw_sample;
-    }
+    if (!samplesOf(par->format, &s) && par->bits_per_raw_sample > 0) s.bitDepth = par->bits_per_raw_sample;
+    return s;
+}
+
+Stream streamOf(Codec c, const AVFrame* f) {
+    Stream s;
+    s.codec = c;
+    s.width = f->width;
+    s.height = f->height;
+    samplesOf(f->format, &s);
     return s;
 }
 

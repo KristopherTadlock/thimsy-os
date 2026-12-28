@@ -28,11 +28,13 @@
 //   avcodec_open2(ctx, codec, nullptr);
 //
 // then, for the first frame of a hardware open, !ff::isHardwareFrame(frame) means FFmpeg fell
-// back inside get_format (the hwaccel did not start): report kOpen and reopen in software, so
-// the software decoder gets its threads. A decode error on the hardware path: report kDecode and
-// reopen in software from that position. Each hardware frame goes to PrimeImporter::bind()
-// through ff::primeFrameOf() (kHardwareZeroCopy), or through ff::copyToSoftware() into the YUV
-// textures (kHardwareCopy, and when primeFrameOf or bind fails: report kImport).
+// back inside get_format (the hwaccel did not start): report kOpen if policy().takes() the
+// stream the frame shows, and reopen in software, so the software decoder gets its threads. A
+// decode error on the hardware path: reopen in software from that position, and report kDecode
+// when the software decoder takes what hardware refused (HwTrial). Each hardware frame goes to
+// PrimeImporter::bind() through ff::primeFrameOf() (kHardwareZeroCopy), or through
+// ff::copyToSoftware() into the YUV textures (kHardwareCopy, and when primeFrameOf or bind fails:
+// report kImport).
 //
 // Built only with NANO_MEDIA_FFMPEG, which cmake/features.d/media.cmake defines with
 // NANO_WITH_MEDIA=ON together with the libavcodec, libavformat, libavutil, libswresample and
@@ -57,8 +59,10 @@ namespace ff {
 
 Codec codecOf(enum AVCodecID id);
 
-// The stream as the policy sees it: codec, size, and luma bit depth from its pixel format.
+// The stream as the policy sees it: codec, size, and bit depth and chroma from its pixel format.
 Stream streamOf(const AVCodecParameters* par);
+// The same from a frame in memory, for a stream whose format was not known when it was opened.
+Stream streamOf(Codec c, const AVFrame* f);
 
 // Before avcodec_open2: the shared v4l2request device, a get_format that takes DRM_PRIME when it
 // is offered and a software format otherwise, one decoding thread (the VPU does the work) and four

@@ -1122,6 +1122,7 @@ struct AMediaCodec {
     nm::Codec hwCodec = nm::Codec::kOther;
     bool hardware = false;
     bool firstFrameSeen = false;
+    nm::HwTrial trial;          // whether hardware works, or the file is at fault
 
     struct InBuf {
         std::unique_ptr<uint8_t[]> data;
@@ -1378,14 +1379,26 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
         c->firstFrameSeen = true;
         if (!nm::ff::isHardwareFrame(f)) {
             // FFmpeg fell back inside get_format: the hwaccel did not start. This picture comes
-            // again from the software decoder, with its threads.
-            nm::policy().report(c->hwCodec, nm::Failure::kOpen);
+            // again from the software decoder, with its threads. A fed stream may show only now
+            // that no hardware decodes it (10-bit, 4:4:4, too large): the block is not at fault.
+            const nm::Stream s = nm::ff::streamOf(c->hwCodec, f);
+            if (nm::policy().takes(s)) {
+                nm::policy().report(c->hwCodec, nm::Failure::kOpen);
+            } else {
+                ALOGI("video: %s %dx%d, %d-bit%s: no hardware decoder takes it", nm::codecName(s.codec), s.width,
+                      s.height, s.bitDepth, s.chroma420 ? "" : ", not 4:2:0");
+            }
             reopenSoftware(c);
             return;
         }
     }
     c->firstFrameSeen = true;
     const int64_t us = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+    if (nm::ff::isHardwareFrame(f)) {
+        if (c->trial.hardwareFrame()) nm::policy().worked(c->hwCodec);
+    } else if (c->trial.softwareFrame(us)) {
+        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
+    }
     if (c->dropUntilUs != AV_NOPTS_VALUE) {
         if (us != AV_NOPTS_VALUE && us <= c->dropUntilUs) return;
         c->dropUntilUs = AV_NOPTS_VALUE;
@@ -1505,15 +1518,26 @@ bool emitEos(AMediaCodec* c) {
 
 void onDecodeError(AMediaCodec* c, int r) {
     if (c->video && c->hardware) {
-        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
+        // FFmpeg refuses a damaged packet with hardware as without. Software gets the same packets
+        // now, and what it makes of them says whether the block failed.
+        ALOGW("video: %s in hardware: %s", c->ffName.c_str(), errorText(r).c_str());
+        int64_t lastUs = AV_NOPTS_VALUE;
+        for (const AVPacket* p : c->replay) lastUs = std::max(lastUs, p->pts);
+        c->trial.failed(lastUs);
         reopenSoftware(c);
         return;
     }
+    if (c->trial.softwareError()) ALOGI("video: software refuses it too: the file is damaged, hardware stays in use");
     // Software decoders skip a broken packet and go on, as Android's do.
     if (c->errorsLogged < 5) {
         ALOGW("codec: %s: %s", c->ffName.c_str(), errorText(r).c_str());
         c->errorsLogged++;
     }
+}
+
+// Nothing more comes from the packets the hardware refused: without a word from software, it failed.
+void settleTrial(AMediaCodec* c) {
+    if (c->trial.ended()) nm::policy().report(c->hwCodec, nm::Failure::kDecode);
 }
 
 void keepForReplay(AMediaCodec* c, const AVPacket* p) {
@@ -1558,6 +1582,7 @@ void pump(AMediaCodec* c) {
                 continue;
             }
             if (r == AVERROR_EOF) {
+                settleTrial(c);
                 if (emitEos(c)) progress = true;
             } else if (r != AVERROR(EAGAIN)) {
                 onDecodeError(c, r);
@@ -1574,6 +1599,7 @@ void pump(AMediaCodec* c) {
             c->replayQueue.pop_front();
             av_packet_free(&p);
             progress = true;
+            if (r < 0 && r != AVERROR_EOF) onDecodeError(c, r);
         }
         if (c->replayQueue.empty()) {
             while (!c->inQueued.empty()) {
@@ -1611,6 +1637,7 @@ void pump(AMediaCodec* c) {
 
 // Empties every queue and returns every buffer to the codec (flush, stop).
 void resetBuffers(AMediaCodec* c) {
+    settleTrial(c);
     for (AMediaCodec::OutBuf& o : c->out) {
         av_frame_free(&o.frame);
         o.busy = false;
@@ -1730,6 +1757,7 @@ media_status_t AMediaCodec_configure(AMediaCodec* c, const AMediaFormat* format,
     }
     if (!c->frame) c->frame = av_frame_alloc();
     if (!c->packet) c->packet = av_packet_alloc();
+    c->trial = nm::HwTrial();
     if (!c->frame || !c->packet || !openDecoder(c, true)) {
         releaseAll(c);
         return AMEDIA_ERROR_UNKNOWN;

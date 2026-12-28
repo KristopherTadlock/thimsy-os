@@ -28,17 +28,21 @@
 // - kSoftware: FFmpeg's software decoders on the CPU, the fallback for everything else.
 //
 // Hardware is tried only when a probed decoder lists the codec's stateless format with the request
-// API, the stream fits its frame sizes, its bit depth is one the block decodes, and
-// persist.thimsy.video.hwdec is not "off". FFmpeg then picks the device itself (it walks the media
-// devices through libudev and takes the first that can decode the stream); the probe only decides
-// whether trying is worth it, and names the node Nano expects in the log.
+// API, the stream fits its frame sizes, its bit depth is one the block decodes, its chroma is
+// 4:2:0 or grey, and persist.thimsy.video.hwdec is not "off". FFmpeg then picks the device itself
+// (it walks the media devices through libudev and takes the first that can decode the stream); the
+// probe only decides whether trying is worth it, and names the node Nano expects in the log.
 //
 // What failed is reported back (report()), and the policy falls back:
 // - kOpen (the hwdevice or the hwaccel did not start, or the first frame came out in software):
 //   this video reopens in software; after kMaxOpenFailures for one codec, that codec stays in
-//   software for the rest of the run.
+//   software for the rest of the run. Not reported when the first frame shows a stream no decoder
+//   takes (takes()): that says nothing about the block.
 // - kDecode (decode errors on the hardware path): this video reopens in software from where it
-//   was; after kMaxDecodeFailures for one codec, the same.
+//   was; after kMaxDecodeFailures for one codec, the same. Not reported when the software decoder
+//   refuses the same packets: the file is damaged, not the block (HwTrial).
+// - worked() takes both counts of a codec back once a video has had HwTrial::kWorkedFrames frames
+//   from hardware, so failures spread over a session do not add up.
 // - kImport (the GPU refused a frame's dma-bufs): every later hardware video uses kHardwareCopy.
 //
 // No FFmpeg, EGL or kernel header here: the host tests build this file alone
@@ -101,6 +105,7 @@ struct Stream {
     int width = 0;
     int height = 0;
     int bitDepth = 8;               // luma bits per sample; 0 when unknown (taken as 8)
+    bool chroma420 = true;          // 4:2:0 or grey; true when unknown
 };
 
 enum class Output { kSoftware, kHardwareZeroCopy, kHardwareCopy };
@@ -133,7 +138,11 @@ class HwDecodePolicy {
     HwDecodePolicy(std::vector<Decoder> decoders, Settings settings);
 
     Choice choose(const Stream& s) const;
+    // Whether some decoder takes such a stream, whatever failed before.
+    bool takes(const Stream& s) const;
     void report(Codec c, Failure f);
+    // Hardware decoded this codec for a while: its failures so far no longer count.
+    void worked(Codec c);
 
     const std::vector<Decoder>& decoders() const { return decoders_; }
 
@@ -144,6 +153,44 @@ class HwDecodePolicy {
     int openFailures_[kCodecCount] = {};
     int decodeFailures_[kCodecCount] = {};
     bool importBroken_ = false;
+};
+
+// What one opened video says about the decoder block. No lock: it belongs to its decoder.
+class HwTrial {
+ public:
+    // Hardware frames after which the block counts as working. One that dies after a few frames
+    // never gets here.
+    static constexpr int kWorkedFrames = 100;
+
+    // A frame came out of the hardware decoder. True once per video: worked() is due.
+    bool hardwareFrame() { return frames_ < kWorkedFrames && ++frames_ == kWorkedFrames; }
+
+    // The hardware decoder gave an error, and software decodes the same packets again. lastUs is
+    // the latest time among them.
+    void failed(int64_t lastUs) {
+        waiting_ = true;
+        lastUs_ = lastUs;
+    }
+    // The software decoder refused a packet too: the file is damaged. True when that settled it.
+    bool softwareError() {
+        const bool settled = waiting_;
+        waiting_ = false;
+        return settled;
+    }
+    // A frame came out of the software decoder. True when it is past the packets in question, so
+    // software decoded them all: report kDecode.
+    bool softwareFrame(int64_t us) { return waiting_ && us > lastUs_ && ended(); }
+    // The video ended, was flushed or closed. True when nothing had settled it: report kDecode.
+    bool ended() {
+        const bool open = waiting_;
+        waiting_ = false;
+        return open;
+    }
+
+ private:
+    int frames_ = 0;
+    bool waiting_ = false;
+    int64_t lastUs_ = 0;
 };
 
 // Every V4L2 memory-to-memory decoder under root + /dev/video0 .. /dev/video63 that lists a
