@@ -34725,10 +34725,10 @@ index 00000000000..ef954eeb20b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
 new file mode 100644
-index 00000000000..d085e14554b
+index 00000000000..205907e4ff8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,300 @@
 +// NanoAbxy.h: Nano reading each pad's face buttons by its print (A confirms), from gammapad's source
 +// tag on Android and thimsy-padd's on Linux (docs/linux/controls.md 5.4). Driven through unswapWith
 +// with a fake pad check and a fake ABXY Swap, so no device and no property is needed: both builds run
@@ -35013,6 +35013,21 @@ index 00000000000..d085e14554b
 +    EXPECT_FALSE(menuEventAllowed(2, true));
 +    EXPECT_FALSE(menuEventAllowed(-1, true));
 +    EXPECT_TRUE(menuEventAllowed(-1, false));   // no slot device (Controller Enable off): every pad
++}
++
++// Which devices' ABS_X and ABS_Y move the menus (isStickFd's rule), as each one's bits give it.
++TEST(Abxy, OnlyAPadsAxesAreAStick) {
++    // A USB or built-in pad read directly: ABS_X and BTN_SOUTH.
++    EXPECT_TRUE(isRawStick(classifyPlayer("usb-1/input0", true, true), false, false, false));
++    // The touchscreen: ABS_X, BTN_TOUCH, INPUT_PROP_DIRECT, no pad button.
++    EXPECT_FALSE(isRawStick(classifyPlayer("goodix-ts/input0", true, false), true, true, false));
++    // A touchscreen driver that also sends keys of a pad.
++    EXPECT_FALSE(isRawStick(classifyPlayer("input/ts", true, true), true, false, false));
++    // QEMU's USB tablet, a drawing tablet: an absolute pointer with mouse or pen buttons.
++    EXPECT_FALSE(isRawStick(classifyPlayer("usb-2/input0", true, false), false, false, false));
++    // A DualSense's motion sensors: axes alone, INPUT_PROP_ACCELEROMETER.
++    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, false), false, false, true));
++    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, true), false, false, true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
@@ -43794,10 +43809,10 @@ index 00000000000..6bbbd64022c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..6ad933e1c3f
+index 00000000000..262927e837f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5306 @@
+@@ -0,0 +1,5350 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -44182,8 +44197,9 @@ index 00000000000..6ad933e1c3f
 +    const std::string card = "/storage/ABCD-1234/RetroArch";
 +    const std::string raw = r + "/mnt/media_rw/ABCD-1234/RetroArch";
 +    std::string cfg = slurp(r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg");
-+    cfg += "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n";
-+    cfg += "rgui_config_directory = \"" + card + "/config\"\n";
++    // In front of the shipped lines: of two lines with one key RetroArch keeps the first.
++    cfg = "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n"
++          "rgui_config_directory = \"" + card + "/config\"\n" + cfg;
 +    writeFile(raw + "/retroarch.cfg", cfg);
 +    writeFile(raw + "/config/Snes9x/Snes9x.cfg", "input_player1_l_btn = \"103\"\ninput_player1_r_btn = \"102\"\n");
 +    ReaderEnv e;
@@ -44274,6 +44290,49 @@ index 00000000000..6ad933e1c3f
 +    m = rows(r, pad);
 +    EXPECT_EQ("B", m["btn-a"]);
 +    EXPECT_EQ("A", m["btn-b"]);
++}
++
++// The fixture with one of retroarch.cfg's settings changed.
++MapResult withRaSetting(const std::string& fixture, const std::string& was, const std::string& is, const Context& c) {
++    nanotest::TempDir t("bmapraset");
++    const std::string r = realDir(t);
++    copyTree(nanotest::fixture("buttonmap/retroarch/" + fixture), r);
++    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
++    std::string cfg = slurp(path);
++    const size_t at = cfg.find(was);
++    if (at == std::string::npos) {
++        ADD_FAILURE() << "not in the fixture: " << was;
++        return MapResult();
++    }
++    cfg.replace(at, was.size(), is);
++    writeFile(path, cfg);
++    ReaderEnv e;
++    e.root = r;
++    e.dev = cubeDev();
++    return build(e, c, cube(), cat());
++}
++
++// Remap Binds off: the game's remap (L and R swapped, Select unmapped) moves nothing and is not named.
++TEST(ButtonMapRetroArch, RemapBindsOffMovesNoButton) {
++    const MapResult r = withRaSetting("remaps", "input_remap_binds_enable = \"true\"", "input_remap_binds_enable = \"false\"",
++                                      game("retroarch", "snes", "snes9x", "/storage/emulated/0/ROMs/SNES/Super Metroid (USA).sfc"));
++    auto m = rows(r, cube());
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("Select", m["btn-select"]);
++    for (const auto& n : r.notes) EXPECT_EQ(std::string::npos, n.find("remap")) << n;
++}
++
++// Analog to Digital Type "Right Analog": the right stick is the D-pad of a core that reads no stick, and
++// stays a stick for one that does.
++TEST(ButtonMapRetroArch, RightStickAsTheDpad) {
++    const std::string was = "input_player1_analog_dpad_mode = \"1\"", is = "input_player1_analog_dpad_mode = \"2\"";
++    MapResult r = withRaSetting("shipped", was, is, game("retroarch", "snes", "snes9x"));
++    auto m = rows(r, cube());
++    EXPECT_EQ("D-pad / Right stick", m["dpad"]);
++    r = withRaSetting("psx_dualshock", was, is, game("retroarch", "psx", "mednafen_psx_hw"));
++    m = rows(r, cube());
++    EXPECT_EQ("D-pad", m["dpad"]);
 +}
 +
 +TEST(ButtonMapRetroArch, DeviceTypeFromTheRemap) {

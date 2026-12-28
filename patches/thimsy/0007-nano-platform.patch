@@ -5525,7 +5525,7 @@ index 00000000000..b162074abf6
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 new file mode 100644
-index 00000000000..542ca11f152
+index 00000000000..1d2b3c01375
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 @@ -0,0 +1,150 @@
@@ -5672,7 +5672,7 @@ index 00000000000..542ca11f152
 +        ok = run(chown, opt.diagLog) == 0;
 +    }
 +    std::vector<std::string> label = {"/system/bin/restorecon"};
-+    if (recursive) label.push_back("-R");
++    if (recursive) label.push_back(inAppData(path) ? "-RD" : "-R");
 +    label.push_back(path);
 +    return run(label, opt.diagLog, opt.timeoutMs) == 0 && ok;
 +}
@@ -11807,10 +11807,10 @@ index 00000000000..7fa5d13cb5d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
 new file mode 100644
-index 00000000000..461ab9d0c61
+index 00000000000..7acbe981028
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11875,7 +11875,8 @@ index 00000000000..461ab9d0c61
 +bool moveTo(const std::string& from, const std::string& to, const Options& opt = {});
 +
 +// Gives `path` (and, with recursive, everything under it) the owner and label of the platform's
-+// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R].
++// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R],
++// with -D too for a folder in an app's private data (inAppData).
 +// Linux and the host: nothing, true.
 +bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Options& opt = {});
 +
@@ -11897,6 +11898,16 @@ index 00000000000..461ab9d0c61
 +        i = j;
 +    }
 +    return named;
++}
++
++// Something in an app's private data. Android's restorecon -R labels only the path it is given there
++// and goes no deeper without -D. Shared storage and the cards never need it.
++inline bool inAppData(const std::string& path) {
++    for (const char* root : {"/data/data/", "/data/user/"}) {
++        const std::string r = root;
++        if (path.size() > r.size() && path.compare(0, r.size(), r) == 0) return true;
++    }
++    return false;
 +}
 +
 +}  // namespace fileops

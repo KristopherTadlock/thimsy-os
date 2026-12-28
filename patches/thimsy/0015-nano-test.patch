@@ -5185,6 +5185,130 @@ index 00000000000..1f008cd916a
 +    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
 +    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp
+new file mode 100644
+index 00000000000..b56048d6095
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp
+@@ -0,0 +1,118 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What a physical keyboard types into the on-screen keyboard (NanoKeyboardText.h).
++#include <gtest/gtest.h>
++
++#include <linux/input.h>
++
++#include "NanoKeyboardText.h"
++
++using namespace android::nanokbd;
++
++namespace {
++Locks locks(bool caps, bool num) {
++    Locks l;
++    l.caps = caps;
++    l.num = num;
++    return l;
++}
++}  // namespace
++
++TEST(KeyboardText, CapsLockIsForLettersOnly) {
++    const Locks caps = locks(true, true);
++    EXPECT_EQ(codepoint(KEY_A, false, caps), 'A');
++    EXPECT_EQ(codepoint(KEY_Z, true, caps), 'z');       // Shift with it: small again
++    EXPECT_EQ(codepoint(KEY_1, false, caps), '1');
++    EXPECT_EQ(codepoint(KEY_1, true, caps), '!');
++    EXPECT_EQ(codepoint(KEY_MINUS, false, caps), '-');
++    const Locks none = locks(false, true);
++    EXPECT_EQ(codepoint(KEY_A, false, none), 'a');
++    EXPECT_EQ(codepoint(KEY_A, true, none), 'A');
++}
++
++TEST(KeyboardText, TheNumberPadTypesWithNumLockOn) {
++    const Locks on = locks(false, true);
++    const int keys[] = {KEY_KP0, KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5, KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9};
++    for (int i = 0; i < 10; i++) {
++        EXPECT_EQ(codepoint(keys[i], false, on), '0' + i);
++        EXPECT_EQ(keypadArrow(keys[i], on), 0);
++    }
++    EXPECT_EQ(codepoint(KEY_KPDOT, false, on), '.');
++}
++
++TEST(KeyboardText, WithNumLockOffItsDigitsAreArrowsOrNothing) {
++    const Locks off = locks(false, false);
++    for (int key : {KEY_KP0, KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5, KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9, KEY_KPDOT})
++        EXPECT_EQ(codepoint(key, false, off), 0) << key;
++    EXPECT_EQ(keypadArrow(KEY_KP8, off), KEY_UP);
++    EXPECT_EQ(keypadArrow(KEY_KP2, off), KEY_DOWN);
++    EXPECT_EQ(keypadArrow(KEY_KP4, off), KEY_LEFT);
++    EXPECT_EQ(keypadArrow(KEY_KP6, off), KEY_RIGHT);
++    EXPECT_EQ(keypadArrow(KEY_KP5, off), 0);
++    EXPECT_EQ(keypadArrow(KEY_A, off), 0);
++}
++
++TEST(KeyboardText, TheNumberPadsSignsNeedNoNumLock) {
++    for (const Locks& l : {locks(false, true), locks(false, false)}) {
++        EXPECT_EQ(codepoint(KEY_KPSLASH, false, l), '/');
++        EXPECT_EQ(codepoint(KEY_KPASTERISK, false, l), '*');
++        EXPECT_EQ(codepoint(KEY_KPMINUS, false, l), '-');
++        EXPECT_EQ(codepoint(KEY_KPPLUS, false, l), '+');
++    }
++    EXPECT_EQ(codepoint(KEY_KPENTER, false, locks(false, true)), 0);   // Enter: the caller's
++}
++
++// Nano's home has the keyboard to itself, or padd holds it: no lamp changes, the presses alone count.
++TEST(KeyboardText, APressSwitchesALockWithNobodyKeepingTheLamps) {
++    Locks l;
++    l.fromLamps(false, true, false);
++    l.event(EV_KEY, KEY_CAPSLOCK, 1);
++    l.event(EV_KEY, KEY_CAPSLOCK, 2);   // held
++    l.event(EV_KEY, KEY_CAPSLOCK, 0);
++    EXPECT_TRUE(l.caps);
++    l.event(EV_KEY, KEY_NUMLOCK, 1);
++    l.event(EV_KEY, KEY_NUMLOCK, 0);
++    EXPECT_TRUE(l.num);
++    l.event(EV_KEY, KEY_CAPSLOCK, 1);
++    EXPECT_FALSE(l.caps);
++}
++
++// The system keeps the lamps: Linux's console switches one at the press, Android at the release.
++TEST(KeyboardText, ALampThatFollowsThePressIsNotCountedTwice) {
++    Locks l;
++    l.fromLamps(false, true, false);
++    l.event(EV_KEY, KEY_CAPSLOCK, 1);
++    l.event(EV_LED, LED_CAPSL, 1);
++    l.event(EV_KEY, KEY_CAPSLOCK, 0);
++    EXPECT_TRUE(l.caps);
++    l.event(EV_KEY, KEY_CAPSLOCK, 1);
++    l.event(EV_KEY, KEY_CAPSLOCK, 0);
++    l.event(EV_LED, LED_CAPSL, 0);
++    EXPECT_FALSE(l.caps);
++}
++
++TEST(KeyboardText, TheLampsSayHowTheLocksStandAtFirst) {
++    Locks l;
++    l.fromLamps(true, true, false);    // plugged in, or left so by the game: Caps lit, Num Lock dark
++    EXPECT_TRUE(l.caps);
++    EXPECT_FALSE(l.num);
++    l.fromLamps(false, true, true);
++    EXPECT_FALSE(l.caps);
++    EXPECT_TRUE(l.num);
++    l.fromLamps(false, false, false);  // no Num Lock lamp at all: digits
++    EXPECT_TRUE(l.num);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
 new file mode 100644
 index 00000000000..24d1e4060bf
@@ -23244,10 +23368,10 @@ index 00000000000..38a2a9f604f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..05a539c3ce3
+index 00000000000..fb9bc27a3a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,248 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -23327,6 +23451,16 @@ index 00000000000..05a539c3ce3
 +    // The default range (a signed 16-bit stick) on another device.
 +    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, 30000, 0), Key::Right));
 +    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, -30000, 0), Key::Left));
++}
++
++// A USB touch monitor (0..32767) or a pad's motion sensors: nano_rescue gives what is no stick an empty range.
++TEST(RescueInput, AnEmptyRangeMovesNothing) {
++    Decoder d = decoder();
++    d.setRange(5, kAbsX, {0, 0});
++    d.setRange(5, kAbsY, {0, 0});
++    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 30000, 0).has_value());
++    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsY, 30000, 0).has_value());
++    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 0, 0).has_value());
 +}
 +
 +TEST(RescueInput, OtherAxesAndKeysAreIgnored) {
@@ -30265,10 +30399,10 @@ index 00000000000..f6cf9c351b5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
 new file mode 100644
-index 00000000000..3483d7f8c94
+index 00000000000..070765c32a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,765 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30856,6 +30990,69 @@ index 00000000000..3483d7f8c94
 +    // A pad whose ABS_Z is a unipolar trigger (0..255) is not given a stick it does not have.
 +    EXPECT_FALSE(stickEvent(builtin, ABS_Z, 200, &t));
 +    EXPECT_FALSE(stickEvent(builtin, ABS_RZ, 200, &t));
++}
++
++// The menus' steps from a left stick at VALUE on axis CODE of a device with ranges R.
++static StickStep menuStep(StickRanges& r, int code, int value) {
++    StickTarget t;
++    if (!stickEvent(r, code, value, &t)) return StickStep::None;
++    return menuStickStep(t.value, code == ABS_X ? &r.pushedX : &r.pushedY);
++}
++
++// Controller Enable off: a pad read directly reports its own range, which never reached the 29490 of the
++// virtual pad's.
++TEST(NanoSlots, AStickOf0To255MovesTheMenusAt90Percent) {
++    StickRanges pad;
++    pad.x = pad.y = {0, 255};
++    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_X, 242), StickStep::None);    // 89%
++    EXPECT_EQ(menuStep(pad, ABS_X, 243), StickStep::Plus);    // 90%
++    EXPECT_EQ(menuStep(pad, ABS_X, 255), StickStep::None);    // still held: the repeat is the menu's
++    EXPECT_EQ(menuStep(pad, ABS_X, 130), StickStep::LetGo);
++    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_X, 0), StickStep::Minus);
++    EXPECT_EQ(menuStep(pad, ABS_Y, 0), StickStep::Minus);     // up, beside the held left
++    EXPECT_EQ(menuStep(pad, ABS_Y, 128), StickStep::LetGo);
++}
++
++// An Xbox pad over Bluetooth, 0..65535: its rest, 32768, read as a push to the right and down.
++TEST(NanoSlots, AStickOf0To65535RestsInTheMiddle) {
++    StickRanges pad;
++    pad.x = pad.y = {0, 65535};
++    EXPECT_EQ(menuStep(pad, ABS_X, 32768), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_Y, 32768), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_X, 65535), StickStep::Plus);
++}
++
++// The virtual pad steps where it always did: past 29490, let go under it.
++TEST(NanoSlots, TheVirtualPadsStickMovesTheMenusAsBefore) {
++    StickRanges pad;
++    pad.x = pad.y = {-32768, 32767};
++    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_Y, 29491), StickStep::Plus);
++    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
++    EXPECT_EQ(menuStep(pad, ABS_Y, 29489), StickStep::LetGo);
++    EXPECT_EQ(menuStep(pad, ABS_Y, -29491), StickStep::Minus);
++}
++
++// Two pads, both allowed with Controller Enable off: the one lying still sends its noise all the time.
++TEST(NanoSlots, APadAtRestDoesNotEndAnothersPush) {
++    StickRanges a, b;
++    EXPECT_EQ(menuStep(a, ABS_X, 255), StickStep::Plus);
++    EXPECT_EQ(menuStep(b, ABS_X, 129), StickStep::None);
++    EXPECT_EQ(menuStep(a, ABS_X, 254), StickStep::None);
++    EXPECT_EQ(menuStep(a, ABS_X, 128), StickStep::LetGo);
++}
++
++// A finger on the right edge of a 0..719 panel, scaled, would be a full push.
++TEST(NanoSlots, ATouchPanelsPositionIsNoStick) {
++    StickRanges panel;
++    panel.x = {0, 719};
++    panel.stick = false;
++    EXPECT_EQ(menuStep(panel, ABS_X, 719), StickStep::None);
++    EXPECT_EQ(menuStep(panel, ABS_X, 0), StickStep::None);
++    StickTarget t;
++    EXPECT_FALSE(stickEvent(panel, ABS_X, 719, &t));   // nor the Quick Resume preview's left stick
 +}
 +
 +// NR-6: a core asking with the type its port was set to means the RetroPad underneath.
@@ -34384,10 +34581,10 @@ index 00000000000..76f50d9b871
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
 new file mode 100644
-index 00000000000..11f5da01739
+index 00000000000..9fbbcf8fa6f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,238 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34435,6 +34632,27 @@ index 00000000000..11f5da01739
 +}
 +
 +}  // namespace
++
++// The same place on a 720x480 built-in screen and on a USB monitor that counts to 4095.
++TEST(TouchMount, EachTouchscreenIsPlacedInItsOwnRange) {
++    const nanotouch::TouchRange builtIn{0, 720, 0, 480}, monitor{0, 4095, 0, 4095};
++    Pt p{};
++    ASSERT_TRUE(builtIn.place(180, 240, p.x, p.y));
++    expectPt(p, 0.25f, 0.5f);
++    ASSERT_TRUE(monitor.place(4095, 0, p.x, p.y));
++    expectPt(p, 1.0f, 0.0f);
++    const nanotouch::TouchRange fromMinus{-100, 100, 50, 150};   // a range need not start at 0
++    ASSERT_TRUE(fromMinus.place(0, 75, p.x, p.y));
++    expectPt(p, 0.5f, 0.25f);
++}
++
++TEST(TouchMount, NoRangeOrNoContactHasNoPlace) {
++    Pt p{0.3f, 0.4f};
++    EXPECT_FALSE(nanotouch::TouchRange{}.place(10, 10, p.x, p.y));
++    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 0}).place(10, 10, p.x, p.y));   // one axis unread
++    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 480}).place(-1, 10, p.x, p.y));
++    expectPt(p, 0.3f, 0.4f);
++}
 +
 +// nano-144's table, on a point near the digitizer's top-left corner (0.1, 0.2).
 +TEST(TouchMount, TurnBackIsNano144sTable) {
@@ -34607,10 +34825,10 @@ index 00000000000..11f5da01739
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
 new file mode 100644
-index 00000000000..1a2f115a962
+index 00000000000..ac2bc2881ea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,423 @@
 +// Show Touches and Pointer Location's model (NanoTouchViz.h, parity-13): contacts,
 +// the fade, trails kept after lift, velocity, the bar text and the layer rule.
 +
@@ -34888,6 +35106,108 @@ index 00000000000..1a2f115a962
 +    feedAbs(b, m, kAbsMtPositionX, 55);
 +    EXPECT_TRUE(syn(b, m, 30));
 +    EXPECT_TRUE(nearly(m.contact(1).x, 55));
++}
++
++TEST(TouchVizEvdev, AFingerHeldAsTheMenuOpensHasADot) {
++    Model m;
++    EvdevBatch b;
++    // The batch is made at the held finger's next move, and read from the device before it.
++    const int ids[2] = {5, -1}, xs[2] = {100, 0}, ys[2] = {200, 0};
++    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 2, 0, IdentityMap{}));
++    ASSERT_TRUE(m.contact(0).down);
++    // The kernel sends only the axis that moved, and no tracking id.
++    feedAbs(b, m, kAbsMtPositionX, 110, 16);
++    EXPECT_TRUE(syn(b, m, 16));
++    EXPECT_TRUE(m.contact(0).down);
++    EXPECT_TRUE(nearly(m.contact(0).x, 110));
++    EXPECT_TRUE(nearly(m.contact(0).y, 200));
++    EXPECT_EQ(m.contact(0).trail.size(), 2u);
++}
++
++TEST(TouchVizEvdev, ALiftLostInADrainIsFoundByResync) {
++    Model m;
++    EvdevBatch b;
++    feedAbs(b, m, kAbsMtTrackingId, 1);
++    feedAbs(b, m, kAbsMtPositionX, 10);
++    feedAbs(b, m, kAbsMtPositionY, 20);
++    syn(b, m, 0);
++    const int ids[1] = {-1}, xs[1] = {10}, ys[1] = {20};
++    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 1, 50, IdentityMap{}));
++    EXPECT_FALSE(m.contact(0).down);
++    EXPECT_EQ(m.contact(0).upMs, 50);
++    // Nothing changed since: no new frame.
++    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 60, IdentityMap{}));
++}
++
++TEST(TouchVizEvdev, TheIdResyncReadIsNoSecondTouchWhenItsEventComes) {
++    Model m;
++    EvdevBatch b;
++    // A new finger: its first event makes the batch, whose read of the device already has the finger.
++    const int ids[1] = {8}, xs[1] = {30}, ys[1] = {40};
++    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 1, 100, IdentityMap{}));
++    feedAbs(b, m, kAbsMtTrackingId, 8, 105);
++    feedAbs(b, m, kAbsMtPositionX, 30, 105);
++    feedAbs(b, m, kAbsMtPositionY, 40, 105);
++    EXPECT_FALSE(syn(b, m, 105));
++    EXPECT_EQ(m.contact(0).downMs, 100);
++    EXPECT_EQ(m.contact(0).trail.size(), 1u);
++    // Lifted and touched again: a new id, a new contact.
++    feedAbs(b, m, kAbsMtTrackingId, -1, 110);
++    EXPECT_TRUE(syn(b, m, 110));
++    feedAbs(b, m, kAbsMtTrackingId, 9, 120);
++    EXPECT_TRUE(syn(b, m, 120));
++    EXPECT_EQ(m.contact(0).downMs, 120);
++}
++
++TEST(TouchVizEvdev, ATouchAfterResyncAtTheSameXIsPlaced) {
++    Model m;
++    EvdevBatch b;
++    // Nothing down as the device is read; the slot's last touch was at (300, 50).
++    const int ids[1] = {-1}, xs[1] = {300}, ys[1] = {50};
++    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 0, IdentityMap{}));
++    feedAbs(b, m, kAbsMtTrackingId, 3, 10);
++    feedAbs(b, m, kAbsMtPositionY, 70, 10);   // X is the same: the kernel leaves it out
++    EXPECT_TRUE(syn(b, m, 10));
++    ASSERT_TRUE(m.contact(0).down);
++    EXPECT_TRUE(nearly(m.contact(0).x, 300));
++    EXPECT_TRUE(nearly(m.contact(0).y, 70));
++}
++
++TEST(TouchVizEvdev, TwoFingersLandingAsTheReaderStartsKeepTheirSlots) {
++    Model m;
++    EvdevBatch b;
++    // The read is made at the report's first event, slot 0's: the device already has both fingers, and
++    // the slot given is the one the queued events are at (0), not the device's last (1).
++    const int ids[2] = {5, 6}, xs[2] = {10, 50}, ys[2] = {20, 60};
++    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 2, 100, IdentityMap{}));
++    feedAbs(b, m, kAbsMtTrackingId, 5, 105);
++    feedAbs(b, m, kAbsMtPositionX, 10, 105);
++    feedAbs(b, m, kAbsMtPositionY, 20, 105);
++    feedAbs(b, m, kAbsMtSlot, 1, 105);
++    feedAbs(b, m, kAbsMtTrackingId, 6, 105);
++    feedAbs(b, m, kAbsMtPositionX, 50, 105);
++    feedAbs(b, m, kAbsMtPositionY, 60, 105);
++    EXPECT_FALSE(syn(b, m, 105));
++    EXPECT_EQ(m.downCount(), 2);
++    EXPECT_EQ(m.contact(0).downMs, 100);
++    EXPECT_EQ(m.contact(1).downMs, 100);
++    EXPECT_TRUE(nearly(m.contact(0).x, 10));
++    EXPECT_TRUE(nearly(m.contact(1).x, 50));
++}
++
++TEST(TouchVizEvdev, SlotlessFingerHeldAsTheReaderStartsIsLetGoByItsQueuedLift) {
++    Model m;
++    EvdevBatch b;
++    b.setSlotted(false);
++    // No slots to read; BTN_TOUCH is given as the events before this one left it.
++    EXPECT_FALSE(b.resync(m, 0, true, nullptr, nullptr, nullptr, 0, 0, IdentityMap{}));
++    feedAbs(b, m, kAbsMtPositionX, 7, 10);
++    feedAbs(b, m, kAbsMtPositionY, 9, 10);
++    EXPECT_TRUE(syn(b, m, 10));
++    ASSERT_TRUE(m.contact(0).down);
++    b.feed(m, kEvKey, kBtnTouch, 0, 20, IdentityMap{});
++    EXPECT_TRUE(syn(b, m, 20));
++    EXPECT_FALSE(m.contact(0).down);
 +}
 +
 +TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
@@ -44999,7 +45319,7 @@ index 00000000000..4822e687e6f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..750c2d910f0
+index 00000000000..0fd9f501e7d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 @@ -0,0 +1,746 @@
@@ -45029,9 +45349,9 @@ index 00000000000..750c2d910f0
 +// far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 +// IPTV and radio list downloads (mediafetch::fetchList).
 +//
-+// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
++// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the six calls
 +// NanoHls makes are defined below (the bytes are read with NanoHls::readAt, as NanoTsDemux and
-+// NanoIcyDemux read them). Written, not compiled yet (decision OA-36).
++// NanoIcyDemux read them).
 +
 +#include "NanoHls.h"
 +
@@ -50697,10 +51017,10 @@ index 00000000000..de5fc0268b2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
 new file mode 100644
-index 00000000000..4355a0a14f6
+index 00000000000..95d8d70ac37
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,413 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -50850,7 +51170,7 @@ index 00000000000..4355a0a14f6
 +    "layout(set = 0, binding = 4) uniform sampler2D OriginalHistory1;\n"
 +    "void main() {\n"
 +    "  vec4 c = texture(First, vTexCoord) * texture(mask, vTexCoord) + texture(OriginalHistory1, vTexCoord);\n"
-+    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * 0.0;\n"
++    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * global.OriginalHistorySize1.x;\n"
 +    "}\n";
 +
 +}  // namespace
@@ -50862,6 +51182,9 @@ index 00000000000..4355a0a14f6
 +    // K joins the pass's one push-constant block (slang allows one).
 +    std::string first = slangPass("#pragma parameter K \"Knob\" 0.5 0.0 1.0 0.1\n");
 +    first.replace(first.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float K; }");
++    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
++    first.replace(first.find(plain), plain.size(),
++                  "void main() { FragColor = texture(Source, vTexCoord) * params.K * params.SourceSize.x; }");
 +    put("crt/a.slang", first);
 +    put("crt/b.slang", kSecondPass);
 +    put("crt/mask.tga", tga2x2());
@@ -50890,6 +51213,7 @@ index 00000000000..4355a0a14f6
 +    EXPECT_EQ(1, m->fragcoord_last);
 +    EXPECT_TRUE(hasBind(m, 0, "TUV.MVP", SB_BIND_MVP));
 +    EXPECT_TRUE(hasBind(m, 0, "TPF.SourceSize", SB_BIND_SOURCE_SIZE));
++    EXPECT_TRUE(hasBind(m, 0, "TPF.K", SB_BIND_PARAM));
 +    EXPECT_TRUE(hasBind(m, 0, "Source", SB_BIND_SOURCE));
 +    EXPECT_TRUE(hasBind(m, 1, "First", SB_BIND_PASS_OUTPUT, 0));
 +    EXPECT_TRUE(hasBind(m, 1, "mask", SB_BIND_LUT));
@@ -50985,6 +51309,9 @@ index 00000000000..4355a0a14f6
 +    put("unknown.slangp", "shaders = 1\nshader0 = unknown.slang\n");
 +    std::string mystery = slangPass();
 +    mystery.replace(mystery.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float Mystery; }");
++    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
++    mystery.replace(mystery.find(plain), plain.size(),
++                    "void main() { FragColor = texture(Source, vTexCoord) * params.Mystery; }");
 +    put("unknown.slang", mystery);
 +    const CompileOutcome unk = compile("unknown.slangp");
 +    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, unk.status);
@@ -51014,6 +51341,50 @@ index 00000000000..4355a0a14f6
 +    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
 +    ASSERT_FALSE(out.messages.empty());
 +    EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
++}
++
++TEST_F(ShadercTool, OnlyTheMembersAStageReadsAreBound) {
++    // Twenty passes that each declare the preset's 200 parameters and read one, as the big bezel
++    // presets do: 8000 lines if every member were named, far over SB_MAX_BINDS.
++    const int passes = 20, count = 200;
++    std::string pragmas, block;
++    for (int i = 0; i < count; i++) {
++        const std::string id = "P" + std::to_string(i);
++        pragmas += "#pragma parameter " + id + " \"" + id + "\" 1.0 0.0 2.0 0.1\n";
++        block += " float " + id + ";";
++    }
++    std::string preset = "shaders = " + std::to_string(passes) + "\n";
++    for (int i = 0; i < passes; i++) {
++        const std::string n = std::to_string(i);
++        preset += "shader" + n + " = p" + n + ".slang\n";
++        std::string pass = slangPass(pragmas);
++        const std::string ubo = "uniform UBO { mat4 MVP; }";
++        // An unread member that maps to nothing (Leftover) does not refuse the pass: RetroArch looks
++        // only at the members that are read.
++        pass.replace(pass.find(ubo), ubo.size(), "uniform UBO { mat4 MVP;" + block + " float Leftover; }");
++        const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
++        pass.replace(pass.find(plain), plain.size(),
++                     "float level() { return global.P" + n + "; }\n"
++                     "void main() { FragColor = texture(Source, vTexCoord) * level(); }");
++        put("p" + n + ".slang", pass);
++    }
++    put("many.slangp", preset);
++    const CompileOutcome out = compile("many.slangp");
++    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
++    std::vector<sb_param> params(SB_MAX_PARAMS);
++    std::vector<sb_bind> binds(SB_MAX_BINDS);
++    std::unique_ptr<sb_manifest> m(new sb_manifest);
++    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
++    const std::string text = readFile(mCache + "/" + out.key + "/manifest");
++    char err[256];
++    ASSERT_EQ(SB_PARSE_OK, sb_manifest_parse(text.data(), text.size(), m.get(), err, sizeof(err))) << err;
++    EXPECT_EQ(passes * 3, m->bind_count);  // MVP, the one parameter, Source
++    EXPECT_TRUE(hasBind(m.get(), 7, "TUV.MVP", SB_BIND_MVP));
++    EXPECT_TRUE(hasBind(m.get(), 7, "TUF.P7", SB_BIND_PARAM));
++    EXPECT_TRUE(hasBind(m.get(), 7, "Source", SB_BIND_SOURCE));
++    // The player still gets every parameter.
++    EXPECT_EQ(count, m->param_count);
++    EXPECT_NE(std::string::npos, readFile(mMeta).find("P199|P199|1|0|2|0.1\n"));
 +}
 +
 +TEST_F(ShadercTool, LegacyGlslPreset) {

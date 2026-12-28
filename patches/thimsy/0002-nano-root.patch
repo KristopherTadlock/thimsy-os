@@ -20822,10 +20822,10 @@ index a3436ab84fa..330b507c3c2 100644
 +  changes brightness.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAbxy.h b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
 new file mode 100644
-index 00000000000..8a1f5f06abb
+index 00000000000..5586104fca6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,399 @@
 +// gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 +// built-in pad, which reports them by print) are swapped, and ABXY Swap
 +// (persist.gammaos.gamepad.abxy_swap) then swaps player 1's (padmerge56: players 2..16 always get
@@ -20994,6 +20994,28 @@ index 00000000000..8a1f5f06abb
 +            hasPadKey = has(keyBits, code);
 +    }
 +    return classifyPlayer(phys, hasAbs, hasPadKey);
++}
++
++// Whether a raw node's ABS_X and ABS_Y are a stick, from its class (classifyPlayer) and what else it is. A
++// touch panel, a tablet and a pad's motion sensors report the same two axes for a finger, a pen or gravity.
++inline bool isRawStick(int player, bool touchKey, bool directOrPointer, bool motionSensor) {
++    return player == -1 && !touchKey && !directOrPointer && !motionSensor;
++}
++
++// Whether fd's ABS_X and ABS_Y may move a menu: Thimsy's own pads', and a raw pad's (isRawStick). Reads
++// the device's bits: once per fd, cached by the caller.
++inline bool isStickFd(int fd) {
++    if (fd < 0) return false;
++    if (isGammapadPad(fd)) return true;
++    constexpr size_t kBits = 8 * sizeof(unsigned long);
++    unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
++    unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
++    auto has = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
++    const bool touchKey = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && has(keys, BTN_TOUCH);
++    const bool known = ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0;
++    return isRawStick(playerOfFd(fd), touchKey,
++                      known && (has(props, INPUT_PROP_DIRECT) || has(props, INPUT_PROP_POINTER)),
++                      known && has(props, INPUT_PROP_ACCELEROMETER));
 +}
 +
 +// held: per face button held (BTN_A..BTN_Y order), the code it was given, plus kFlip when it came from
@@ -48111,10 +48133,10 @@ index 00000000000..ad374c95611
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..4450519699a
+index 00000000000..3ff9bb7ed0f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4589 @@
+@@ -0,0 +1,4594 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49282,6 +49304,8 @@ index 00000000000..4450519699a
 +    std::string remapDir = raRawOf(env, get(cfg, "input_remapping_directory"));
 +    if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
 +    std::string remapPath, remapText;   // the effective remap file, "" none
++    // RetroArch's Remap Binds off: a remap file moves no button; its device type and stick mode still hold.
++    const bool remapBinds = cfgOn(cfg, "input_remap_binds_enable", true);
 +    if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
 +        std::vector<std::pair<std::string, std::string>> tries;
 +        if (safeName(romBase)) tries.emplace_back(romBase, "Game remap: ");
@@ -49294,10 +49318,11 @@ index 00000000000..4450519699a
 +            for (int s = 0; s < 24; s++) {
 +                const std::string key = std::string(s < 16 ? "input_player1_btn_" : "input_player1_stk_") + kRaRemapNames[s];
 +                int v;
-+                if (parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
++                if (remapBinds && parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
 +            }
 +            parseInt(get(rmp, "input_libretro_device_p1"), &device);
 +            parseInt(get(rmp, "input_player1_analog_dpad_mode", std::to_string(dpadMode)), &dpadMode);
++            if (!remapBinds) break;   // the rows are not from the file
 +            res.notes.push_back(t.second + t.first + ".rmp");
 +            remapPath = remapDir + "/" + lib + "/" + t.first + ".rmp";
 +            remapText = text;
@@ -49422,12 +49447,14 @@ index 00000000000..4450519699a
 +        if (!map.count(p + "y+")) map[p + "y+"] = a + ":down";
 +        if (!map.count(p + "y-")) map[p + "y-"] = a + ":up";
 +    }
-+    // Left stick as D-pad, for a core that never reads a stick (it turns off once one does).
++    // Left (1) or right (2) stick as D-pad, for a core that never reads a stick (it turns off once one
++    // does). The forced modes are not shown: their numbers are not checked against RetroArch's source.
 +    const bool coreUsesLeftStick = map.count("l_x+") && !map["l_x+"].empty();
-+    if (dpadMode == 1 && !coreUsesLeftStick) {
-+        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus
++    const bool coreUsesRightStick = map.count("r_x+") && !map["r_x+"].empty();
++    if ((dpadMode == 1 && !coreUsesLeftStick) || (dpadMode == 2 && !coreUsesLeftStick && !coreUsesRightStick)) {
++        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus; r_ 4 later
 +        for (int d = 0; d < 4; d++)
-+            for (const auto& in : phys[kFrom[d]]) addIn(&phys[4 + d], in);
++            for (const auto& in : phys[kFrom[d] + (dpadMode == 2 ? 4 : 0)]) addIn(&phys[4 + d], in);
 +    }
 +
 +    auto anchorLike = [](const std::string& v) {
