@@ -2444,6 +2444,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->bob_until = 0;
     a->fine_tries = 0;
     a->fine_wait = 0;
+    a->fine_again = 0;
     a->fine_recent = 1;
     a->shrink_since = -1;
     a->measured = make_span(0, 0);
@@ -2539,26 +2540,50 @@ static pg_span grid_own_span(pg_span span, const pg_grid* g) {
 
 /* exactAgainst(): whether a frame's lines (over the grid's own texels in the span) fit a grid
  * decisively badly, or fit it best half a pixel off (bob deinterlacing's other field). Not a frame
- * without the lines or without detail. */
+ * without the lines or without detail, nor one whose other lines show the grid (as for a held one). */
 static int exact_against(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, pg_workspace* ws) {
     const pg_fit_lines lines = prepare_lines(p, grid_own_span(span, g), ws);
-    const pg_exact f = hold_fit(&lines, g, ws);
-    return f.measured && (f.rms > t->exact_rms_against || f.origin != g->origin);
+    const pg_model model = model_of(g);
+    pg_line_fits fits;
+    double on, off;
+    if (lines.count < 3) return 0;
+    fits.count = 0;
+    fit_lines_to(&lines, PG_HOLD_LINES, &model, g->s, g->origin, lines.lo, lines.hi, &fits, ws);
+    on = fits_rms(&fits, worst_quarter(fits.count));
+    off = rms_over(&lines, PG_HOLD_LINES, &model, g->s, g->origin + 0.5 * g->s, lines.lo, lines.hi, 0, ws);
+    if (on <= off && on <= t->exact_rms_against) return 0;
+    return !holds_on_all_lines(&lines, &model, g, t, &fits, ws);
 }
 
 /* fineLock(). */
 static int fine_lock(const pg_axis_tracker* a) { return a->lock.locked && lines_grid(&a->lock.grid, &a->t); }
 
+/* fineDue(): whether a frame given to fine grids is due. */
+static int fine_due(const pg_axis_tracker* a) {
+    return a->fine_wait == 0 || a->fine_again > 0;
+}
+
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a) {
-    return fine_lock(a) || (a->fine_recent && a->fine_wait == 0);
+    return fine_lock(a) || (a->fine_recent && fine_due(a));
 }
 
 /* fineTried(). */
 static void fine_tried(pg_axis_tracker* a, int found) {
     if (found) {
-        a->fine_tries = 0;
-        a->fine_wait = 0;
+        a->fine_again = PG_FINE_TRIES_BEFORE_SPACING;
+        a->fine_tries = pg_mini(a->fine_tries + (a->fine_wait == 0), PG_FINE_TRIES_BEFORE_SPACING);
+        if (a->fine_wait > 0)
+            a->fine_wait = pg_mini(a->fine_wait, PG_FINE_EVERY) - 1;
+        else if (a->fine_tries == PG_FINE_TRIES_BEFORE_SPACING)
+            a->fine_wait = PG_FINE_EVERY - 1;
         return;
+    }
+    if (a->fine_again > 0) {
+        a->fine_again--;
+        if (a->fine_wait > 0) {
+            a->fine_wait--;
+            return;
+        }
     }
     a->fine_tries++;
     a->fine_wait = a->fine_tries < PG_FINE_TRIES_BEFORE_SPACING   ? 0
@@ -2817,7 +2842,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
 
     phases = a->phase_count;
     /* This frame may try grids under exact_below: it has the raw lines and it is their turn. */
-    fine_turn = a->fine_wait == 0 && line_count_of(p) > 0;
+    fine_turn = fine_due(a) && line_count_of(p) > 0;
     if (a->lock.locked) {
         /* The picture moved or resized: content outside the lock, or at least a native pixel of the
          * lock empty at both ends (dark content at one edge keeps the lock). A moved picture is
@@ -2876,8 +2901,8 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         if (est.evidence == PG_EVIDENCE_GRID) {
             if (a->phase_count == phases) push_phase(a, est.grid);
         }
-        /* A fine grid found starts the tries over; a frame with candidates but none found counts a try
-         * when it was the fine grids' turn, else brings the next try a frame closer. */
+        /* A fine grid found has the next frames try too; a frame with candidates but none found counts
+         * a try when it was the fine grids' turn, else brings the next try a frame closer. */
         if (est.evidence == PG_EVIDENCE_GRID && lines_grid(&est.grid, t)) {
             fine_tried(a, 1);
             a->fine_recent = 1;

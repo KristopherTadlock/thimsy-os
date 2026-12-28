@@ -115,6 +115,7 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (!same(a.mVerifyGrid, b.verify_grid)) return "verify_grid";
     if (a.mLockRho != b.lock_rho || a.mPairChecks != b.pair_checks) return "lock_rho, pair_checks";
     if (a.mFineTries != b.fine_tries || a.mFineWait != b.fine_wait) return "fine_tries, fine_wait";
+    if (a.mFineAgain != b.fine_again) return "fine_again";
     if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
     return nullptr;
 }
@@ -1149,26 +1150,32 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
             if (both && i >= 6) drawMenu(f, 8780 + i, 640, 640, 40, 40);
             return f;
         }, 12, &now, both ? "icons above and below" : "icon above");
-        // (Icons above and below cost the columns their lock.)
-        if (!both) expectPicture(icon, 512, 448, 0, 108, 720, 504, 3);
-        if (both && !icon.diverged) expectGrid(icon.c->y.lock, 448, 1.125, 108.0, "icons above and below y");
+        // (Each crosses one of the columns' lines, two together: the others keep the lock.)
+        expectPicture(icon, 512, 448, 0, 108, 720, 504, 3);
+        if (!icon.diverged) EXPECT_EQ(icon.drops, 0) << icon.last;
     }
     // Icons above and below from the first frame, so the span the fine lock was made on holds them;
     // once they go the content is inside that span at both ends, a move after snapBackNs (the clock
-    // jumps past it).
-    Pair icons;
-    int64_t now = 0;
-    for (int i = 0; i < 14; i++) {
-        Frame f = blank(720, 720);
-        draw(f, pixelArt(512, 448, 8700 + i), Scale::Bilinear, 0, 108, 720, 504);
-        if (i < 8) {
-            drawMenu(f, 8750 + i, 640, 40, 40, 40);
-            drawMenu(f, 8780 + i, 640, 640, 40, 40);
+    // jumps past it). Under the icons a frame now and then shows the columns' grid: that must not move
+    // the next spaced try past frame 11, nor may the frames whose lines the icons cross take the grid
+    // back (from 30800 it's found on two of the first four, and the first try without icons locks it).
+    struct { int seed, by; } const starts[] = {{8700, 13}, {25600, 13}, {30800, 11}};
+    for (const auto& c : starts) {
+        Pair icons;
+        int64_t now = 0;
+        const std::string label = "icons from the start" + (c.seed == 8700 ? "" : " " + std::to_string(c.seed));
+        for (int i = 0; i < 14; i++) {
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, c.seed + i), Scale::Bilinear, 0, 108, 720, 504);
+            if (i < 8) {
+                drawMenu(f, c.seed + 50 + i, 640, 40, 40, 40);
+                drawMenu(f, c.seed + 80 + i, 640, 640, 40, 40);
+            }
+            now += i == 10 ? 1100000000 : kFrameNs;
+            if (!icons.push(f, now, label + " frame " + std::to_string(i))) break;
         }
-        now += i == 10 ? 1100000000 : kFrameNs;
-        if (!icons.push(f, now, "icons from the start frame " + std::to_string(i))) break;
+        expectPicture(icons, 512, 448, 0, 108, 720, 504, c.by);
     }
-    expectPicture(icons, 512, 448, 0, 108, 720, 504, 13);
 }
 
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
