@@ -3601,9 +3601,13 @@ private:
     std::atomic<bool> mWpVideoOpenOk{false};      // worker result (stored before mWpVideoOpenDone)
     bool   mWpVideoAdopted = false;               // open succeeded + play() started
     bool   wpIsVideoPath(const std::string& p) const;  // true if the path looks like a video file (by extension)
+    bool   mWpVideoChosen = false;                // chosen or loaded and not opened yet: wpVideoTick opens it in any theme
+    int64_t mWpVideoWaitMs = 0;                   // since when it waits for the decoder (uptimeMillis), 0: it does not
+    void   wpVideoWant(const std::string& path);  // make this video the top wallpaper as soon as the decoder is free
     void   wpVideoStart(const std::string& path); // begin an async open of a video wallpaper (render thread)
     void   wpVideoStop();                          // tear the video wallpaper down (join worker, free decoder)
-    void   wpVideoTick();                          // per-frame: adopt a finished open, loop on end
+    bool   wpVideoClose();                         // wpVideoStop without a wait: false while its open still runs
+    void   wpVideoTick();                          // per-frame: open when its turn comes, adopt a finished open, loop on end
     bool   drawTopVideoWallpaper();                // draw the current video frame cover-fit; true if it drew
     // ES-DE theme background video: a <video> element with a fixed file path (Adroit's Animated
     // backgroundvideo -> background.mp4). A DEDICATED decoder so it does not entangle the user's video
@@ -3649,10 +3653,12 @@ private:
     std::atomic<bool> mVidPreviewOpenOk{false};
     bool   mVidPreviewAdopted = false;
     double mVidPreviewSettleT = 0.0;              // mEffectTime when mVidPreviewWant last changed (debounce)
+    int64_t mVidPreviewWaitMs = 0;                // since when it waits for the decoder (uptimeMillis), 0: it does not
     void   vidClockTick();                        // per-frame: moves the video stamps back when mEffectTime wraps
     float  mVidClockPrev = 0.0f;                  // mEffectTime at the last vidClockTick
     void   vidPreviewStart(const std::string& path);
     void   vidPreviewStop();
+    bool   vidPreviewClose();                     // vidPreviewStop without a wait: false while its open still runs
     void   vidPreviewTick();                       // per-frame (render thread): manage the focused-cell preview
     bool   drawVidPreviewInto(float x, float y, float w, float h);  // draw the live preview frame into a cell
     float  wallpaperScrimAlpha() const;           // adjustable wallpaper dimming (Theme Settings "Wallpaper Dimming")
@@ -6761,6 +6767,11 @@ private:
     // WORKER is not spawned until it is true: vidBeginOpen DEFERS the spawn (mVidOpenDeferred)
     // and videoTick spawns it once the decoder is free. Nothing blocks the render thread.
     std::atomic<bool> mVidPrevCodecFreed{true};
+    // The same for whoever is next, player, wallpaper, preview or theme video: nor is a poster's decoder or
+    // the picker's preview still open (each is closed by its own tick once something else is wanted).
+    bool vidDecoderFree() const {
+        return mVidPrevCodecFreed.load(std::memory_order_acquire) && !mVidPreviewDec && !mVidThumbDec;
+    }
     bool mVidOpenDeferred = false;     // open worker held until the prev codec frees the HW decoder
     void vidSpawnOpenWorker();         // spawn the blocking open worker (vidOpenTitle/StreamRun)
     // scan worker

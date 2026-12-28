@@ -10641,9 +10641,9 @@ void NanoMenu::loadWallpaperTextures() {
         std::string np(b);
         if (!np.empty() && wpIsVideoPath(np) && np != mWpVideoRefused) {
             if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; }
-            mWpTopW = 0; mWpTopH = 0; mWpPathTop = np;
-            mWpTopIsVideo = true;
-            if (mWpVideoPath != np) wpVideoStart(np);   // (re)open only on a real change
+            mWpTopW = 0; mWpTopH = 0;
+            mWpTopIsVideo = true; mWpPathTop = np;
+            if (mWpVideoPath != np) wpVideoWant(np);   // (re)open only on a real change
         } else if (!np.empty() && wpIsVideoPath(np)) {
             // Refused this session (too large for the device, or its decoder failed for
             // good): leave the video closed and show nothing extra; no re-open churn.

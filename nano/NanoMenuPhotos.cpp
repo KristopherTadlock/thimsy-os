@@ -2737,9 +2737,9 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
                 mPs3BindCache.erase("XMB Wave"); }   // this flips the wave outside the chooser: drop the cached row so it re-reads
     // A video file on the TOP panel drives the single video decoder instead of a still.
     if (video) {
-        if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; } mWpTopW = 0; mWpTopH = 0; mWpPathTop = file;
-        mWpTopIsVideo = true;
-        wpVideoStart(file);
+        if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; } mWpTopW = 0; mWpTopH = 0;
+        if (mWpVideoRefused == file) mWpVideoRefused.clear();   // chosen by hand: tried again
+        wpVideoWant(file);   // opens once the picker's preview has let go of the decoder
         mDisplayDirty = true;
         return true;
     }
@@ -2774,7 +2774,7 @@ void NanoMenu::openWallpaperPicker(int target) {
 
 // Theme Settings -> open the same album grid but listing the VIDEO library, to pick a video wallpaper for
 // the TOP screen (single HW decoder -> top only). Cells are film badges (no offline video thumbnails);
-// selecting one short-circuits straight into wallpaperApplyPick -> wpVideoStart (no crop/still viewer).
+// selecting one short-circuits straight into wallpaperApplyPick -> wpVideoWant (no crop/still viewer).
 void NanoMenu::openVideoWallpaperPicker() {
     videoEnsureLoaded();
     videoDrainScanResults();   // publish any already-finished video scan (see openWallpaperPicker)

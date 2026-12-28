@@ -21,6 +21,7 @@
 
 #include "NanoVideoGuard.h"
 
+using nanovideo::decoderTurn;
 using nanovideo::FilmEnd;
 using nanovideo::kBrokenSoundTries;
 using nanovideo::kSecNs;
@@ -400,6 +401,30 @@ TEST(NanoVideoTurn, TheCornersGoRoundClockwise) {
     EXPECT_EQ(storedCorner(0, 1), 3);
     EXPECT_EQ(storedCorner(2, 2), 0);
     EXPECT_EQ(storedCorner(3, 3), 0);
+}
+
+// The picker's next preview, or the wallpaper chosen in it, on a device with one decoder.
+TEST(NanoVideoDecoderTurn, AFreeDecoderIsTakenAtOnce) {
+    int64_t since = 0;
+    EXPECT_TRUE(decoderTurn(true, 1000, &since));
+    EXPECT_EQ(since, 0);
+}
+
+TEST(NanoVideoDecoderTurn, TheNextVideoWaitsUntilTheLastOneHasClosed) {
+    int64_t since = 0;
+    EXPECT_FALSE(decoderTurn(false, 1000, &since));
+    EXPECT_FALSE(decoderTurn(false, 3500, &since));
+    EXPECT_TRUE(decoderTurn(true, 3516, &since));
+    EXPECT_EQ(since, 0);
+}
+
+TEST(NanoVideoDecoderTurn, OneThatNeverClosesHoldsEachVideoUpForSixSeconds) {
+    int64_t since = 0;
+    EXPECT_FALSE(decoderTurn(false, 1000, &since));
+    EXPECT_FALSE(decoderTurn(false, 6999, &since));
+    EXPECT_TRUE(decoderTurn(false, 7000, &since));
+    EXPECT_FALSE(decoderTurn(false, 7016, &since));   // the one after it waits anew
+    EXPECT_TRUE(decoderTurn(false, 13016, &since));
 }
 
 TEST(NanoVideoPlane, ASoundFrameGetsAllItAsksFor) {
