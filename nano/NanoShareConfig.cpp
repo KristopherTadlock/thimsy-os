@@ -300,7 +300,8 @@ std::string shareProblem(const ShareConfig& cfg) {
         return "The name cannot contain a slash";
     if (cfg.type == ShareType::kUnknown) return "Choose a share type";
     if (cfg.host.empty()) return "Enter the server address";
-    if (cfg.type == ShareType::kSmb && cfg.path.empty())
+    // Only slashes (an NFS or WebDAV share's "/" kept by a change of type) name no share either.
+    if (cfg.type == ShareType::kSmb && cfg.path.find_first_not_of("/\\") == std::string::npos)
         return "Enter the share name on the server";
     if (cfg.type == ShareType::kNfs && cfg.path.empty())
         return "Enter the exported path on the server";

@@ -286,6 +286,20 @@ TEST(ShareConfigText, ProblemsAndMountInfo) {
     c = nas();
     c.host.clear();
     EXPECT_EQ(shareProblem(c), "Enter the server address");
+    // An SMB share name of slashes only is none, as thimsy-session sees it. The other types' root is a folder.
+    for (const char* path : {"", "/", "\\", "//", "\\/"}) {
+        c = nas();
+        c.path = path;
+        EXPECT_EQ(shareProblem(c), "Enter the share name on the server") << path;
+    }
+    c = nas();
+    c.path = "/media/";
+    EXPECT_EQ(shareProblem(c), "");
+    c.path = "/";
+    c.type = ShareType::kNfs;
+    EXPECT_EQ(shareProblem(c), "");
+    c.type = ShareType::kWebdav;
+    EXPECT_EQ(shareProblem(c), "");
 
     const std::string mi =
         "22 1 0:21 / / rw,relatime - ext4 /dev/root rw\n"
