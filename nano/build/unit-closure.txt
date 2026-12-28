@@ -120,6 +120,7 @@ NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoEarlyAudio_test	-	-
+NanoEffectSteps_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 NanoEsdeArt_test	-	-
 NanoMenuBackdrop_test	-	-

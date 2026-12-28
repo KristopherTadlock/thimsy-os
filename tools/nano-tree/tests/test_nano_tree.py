@@ -706,13 +706,19 @@ class Regen(Base):
         self.assertEqual(self.tool("regen", "--check")[0], 0)
         rc, out, err = self.tool("fetch", "--offline")  # complete: nothing to do
         self.assertEqual(rc, 0, err)
+        # Another worktree's cache made from this one, and one made from that.
+        near, far = (os.path.join(self.top, "%s%d" % (name, self.n)) for name in ("near", "far"))
+        nano_tree.fetch_from_cache(nano_tree.Cache(near), cache, self.u.base)
+        nano_tree.fetch_from_cache(nano_tree.Cache(far), near, self.u.base)
         # --force remakes the cache only once the new source is known to be good.
         for src, why in ((self.f, "does not hold the base commit"), (self.top, "is not a git repository"),
-                         (cache, "own cache")):
+                         (cache, "own cache"), (near, "borrows its objects"), (far, "borrows its objects")):
             rc, out, err = self.tool("fetch", "--force", "--from-cache", src)
             self.assertEqual(rc, 1)
             self.assertIn(why, err)
             self.assertEqual(self.tool("fetch", "--offline")[0], 0)
+        for lender in (near, far):
+            self.assertTrue(nano_tree.Cache(lender).has_commit(self.u.base))
         rc, out, err = self.tool("fetch", "--force", "--from-cache", self.u.dir)
         self.assertEqual(rc, 0, err)
         self.assertTrue(os.path.isfile(os.path.join(cache, ".git", "objects", "info", "alternates")))

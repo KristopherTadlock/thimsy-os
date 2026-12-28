@@ -24,7 +24,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
   player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
 - `NanoMenuShaders.cpp` / `.h` — GLES2 program sources + compilation.
-- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects.
+- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects; `NanoEffectSteps.h`: how far the particles move in a frame.
 - `NanoMenuOverlay.cpp` — in-game overlay lifecycle (blur capture, Z-order, translucency).
 - `NanoMenuUtils.h` — path/storage inline helpers.
 

@@ -839,6 +839,73 @@ TEST(Members, EachStickIsItsOwnAndTheHatsAdd) {
     EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_X 0", "pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
 }
 
+// Two people press opposite ways: the d-pad goes where it was pressed last, as a stick does, and back to the
+// one still held when that is let go. The built-in d-pad is buttons, a member's a hat.
+TEST(Members, TheDpadPressedLastWinsOverTheBuiltInOne) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    // Down on one pad and right on the other are both there.
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_DOWN, 1}}), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 0}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}}), (Strings{"pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
+    // The other way round.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    // Left with right on one pad is neither, and leaves the direction to the other.
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_DPAD_RIGHT, 1}}), (Strings{"pad ABS_HAT0X 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0X, 0}}), (Strings{"pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
+}
+
+TEST(Members, OfTwoHatsTheOnePressedLastWins) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2), y = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, -1}});
+    EXPECT_EQ(feed(m, y, {{EV_ABS, ABS_HAT0Y, 1}}), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, y, {{EV_ABS, ABS_HAT0Y, 0}}), (Strings{"pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, 0}});
+    feed(m, y, {{EV_ABS, ABS_HAT0Y, 1}});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_HAT0Y, -1}}), (Strings{"pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    std::vector<OutEvent> out;
+    m.detachMember(x, &out);  // switched off with its d-pad held: the other's direction is back
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_HAT0Y 1", "pad SYN_REPORT 0"}));
+}
+
+// A d-pad button held as a menu opens or closes is no press there, though it was pressed last.
+TEST(Members, ADpadButtonHeldAcrossTheMenuTakesNothingFromAHat) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_HAT0X, 1}});
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}});
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), -1);
+    std::vector<OutEvent> out;
+    m.setIntercept(true, &out);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), 1);
+    m.setIntercept(false, &out);
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), 1);
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 0}});
+    feed(m, kKeys, {{EV_KEY, BTN_DPAD_LEFT, 1}});
+    EXPECT_EQ(m.shown(EV_ABS, ABS_HAT0X), -1);
+}
+
+// Another player's device behind its gate: the order the d-pads moved in there counts as it opens.
+TEST(PlayerDevice, TheDpadPressedLastBehindTheGateWinsAsItOpens) {
+    Merger one(spec(), caps(), true);
+    Merger m(one.layout());
+    const int x = m.attachMember(xpadCaps(), 2), y = m.attachMember(xpadCaps(), 2);
+    std::vector<OutEvent> out;
+    m.setGated(true, &out);
+    feed(m, y, {{EV_ABS, ABS_HAT0X, 1}});
+    feed(m, x, {{EV_ABS, ABS_HAT0X, -1}});
+    feed(m, x, {{EV_ABS, ABS_HAT0Y, 1}});
+    feed(m, y, {{EV_ABS, ABS_HAT0Y, -1}});
+    m.setGated(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_HAT0X -1", "pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+}
+
 // The keys of a member are never pressed twice across a sync, and a member taken out mid-report is quiet.
 TEST(Members, EventsOfAFreePlaceGoNowhere) {
     Merger m(spec(), caps(), true);
