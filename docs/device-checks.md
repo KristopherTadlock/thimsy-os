@@ -577,6 +577,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **A PS4-style pad from another maker (Hori, Nacon), if you can get one.** Its right stick, L2/R2 and buttons may be mixed
   up, because Linux gives such pads no names for them. Record it with `evtest`: a layout for it can then be added.
 - [ ] **A card put into a USB reader that is already plugged in.** If it is not noticed, USB readers get looked at every 2 s.
+- [ ] **USB Debugging on, the cable in a computer, a network share mounted (R-443).** Wi-Fi off: the share reads unreachable
+  within about 5 s. Wi-Fi on: it connects within about 5 s of Wi-Fi having its address. Syncthing's Web Interface row shows
+  the Wi-Fi address, not 10.73.0.1.
 
 ## 5. Other devices
 
