@@ -11479,10 +11479,10 @@ index 00000000000..c9c8e9951b1
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
 new file mode 100644
-index 00000000000..fbfab105277
+index 00000000000..38dfc14812b
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11570,9 +11570,10 @@ index 00000000000..fbfab105277
 +    static String[] parse(String arg) {
 +        final String[] p = arg.split("\\|", -1);
 +        if (p.length != 3) return null;
-+        // XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 (the Cube's card).
++        // XXXX-XXXX, an NTFS drive's 16 hex digits, 32 of them, or a UUID's 8-4-4-4-12 (the Cube's card).
++        // Nano asks for these forms only (NanoRomSeed.cpp grantVolume, NanoHakuxSetup.cpp isVolumeUuid).
 +        final boolean volume = p[1].equals("primary") || p[1].matches("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}"
-+                + "|[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}");
++                + "|[0-9A-Fa-f]{16}|[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}");
 +        boolean app = false;
 +        for (String a : APPS) app = app || a.equals(p[0]);
 +        return app && volume && allowedFolder(p[0], p[2]) ? new String[] {p[0], p[1] + ":" + p[2]} : null;
@@ -15897,7 +15898,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      android.os.SystemProperties.set(
                              "sys.gammaos.nano.pending_exit", "1");
                  }
-@@ -6868,9 +8375,356 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8375,363 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -15923,6 +15924,14 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            if (keyCode == KeyEvent.KEYCODE_BACK || nanoKeys.isBack(keyCode)) {
 +                nanoBackHoldKey(down, nanoKeys.sharedBack, event.getRepeatCount() == 0);
 +            }
++        }
++        // Thimsy: any other key pressed while Back is held (Volume, a button of a chord) ends that hold,
++        // also where Back doubles as the function button and in Nano's menus, as on Linux
++        // (thimsy-padd's Chords::press). Back held alone always goes on.
++        if (nanoChordKey && down && event.getRepeatCount() == 0
++                && keyCode != KeyEvent.KEYCODE_BACK && !nanoKeys.isBack(keyCode)
++                && ThimsyBackHold.endsHold(event.getScanCode())) {
++            nanoBackHoldCancel();
 +        }
 +        // Thimsy: the Anbernic button, the device's function button (ThimsyDeviceKeys). The RG
 +        // Cube's pad reports it as F10 (a keyboard's F10 still reaches the app); other pads send
@@ -16008,7 +16017,6 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                mNanoBackUsed = true;
 +            }
 +            mHandler.removeCallbacks(mNanoBackLongPress);
-+            nanoBackHoldCancel();
 +        }
 +        if (nanoChordKey && nanoKeys.isBack(keyCode)
 +                && !(sharedBackKey && nanoAnbernicOverApp(policyFlags))) {
@@ -16256,7 +16264,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8910,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8917,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -16271,7 +16279,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +8918,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +8925,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -16313,7 +16321,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +9143,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +9150,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -16321,7 +16329,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9384,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9391,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -16335,7 +16343,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9754,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9761,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -16350,7 +16358,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +10105,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +10112,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -16366,7 +16374,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +10162,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +10169,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -16376,7 +16384,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10640,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10647,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -16385,7 +16393,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10681,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10688,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -16396,7 +16404,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11758,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11765,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -16407,10 +16415,10 @@ index 0d7e69d0a6b..081294be8ae 100644
  
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
 new file mode 100644
-index 00000000000..35aa75b0a56
+index 00000000000..72ffaacb18f
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,259 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -16463,6 +16471,20 @@ index 00000000000..35aa75b0a56
 +     * guarantee only follows it, so it does not race it.
 +     */
 +    static final long SHARED_BACK_DELAY_MS = 1500;
++
++    /**
++     * BTN_0: the second code the TrimUI Brick's and the MagicX handhelds' driver has for their Menu button,
++     * which is their Back (mods/device-keys.json).
++     */
++    private static final int MENU_SECOND_SCAN = 0x100;
++
++    /**
++     * Whether another key pressed while Back is held, by its scan code, ends the hold. Every key does but
++     * MENU_SECOND_SCAN: Menu held alone may send it beside KEY_BACK, and must still end in Nano.
++     */
++    static boolean endsHold(int scanCode) {
++        return scanCode != MENU_SECOND_SCAN;
++    }
 +
 +    /** The steps, in the order PhoneWindowManager runs them. */
 +    static final int STEP_CLEAR_LAUNCH = 2;     // the launch signals, before anything is stopped
@@ -17752,10 +17774,10 @@ index 00000000000..e02d7126546
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..c5e5d401d9d
+index 00000000000..425206994f0
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,576 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17864,7 +17886,7 @@ index 00000000000..c5e5d401d9d
 +    private final Map<Integer, Runnable> mTapUps = new HashMap<>();
 +
 +    // key_sequence: the gap between its taps unless the profile gives gap_ms, the taps still to come
-+    // ({key, meta, wait before it}, in order), and the app, launch and action they are for.
++    // ({key, meta, gap after it}, in order), and the app, launch and action they are for.
 +    static final long SEQUENCE_GAP_MS = 150;
 +    private static final int SEQUENCE_MAX_STEPS = 32;
 +    private final ArrayDeque<long[]> mSeqSteps = new ArrayDeque<>();
@@ -17872,6 +17894,11 @@ index 00000000000..c5e5d401d9d
 +    private String mSeqLaunch;
 +    private String mSeqAction;
 +    private final Runnable mSeqNext = this::sequenceStep;
++    // The last tap: its key, the gap after it, and when the next one may come, of this sequence or the one
++    // that follows it.
++    private int mSeqKey;
++    private long mSeqGap;
++    private long mSeqFreeAt;
 +    // A sequence cut short (reset: the overlay, quit, sleep) waits, its next tap held back, and goes on
 +    // once the app is back in front: checked every SEQUENCE_RESUME_POLL_MS, then the next tap after
 +    // SEQUENCE_RESUME_SETTLE_MS (the overlay thaws the app as it goes). Another app or launch, or half
@@ -18111,17 +18138,25 @@ index 00000000000..c5e5d401d9d
 +            for (int i = mods.length - 1; i >= 0; i--) {
 +                if ((meta & bits[i]) != 0) injectKey(mods[i], 0, false);
 +            }
++            // A sequence's key let go late (the handler was held up): the next tap still comes as long after
++            // it as when the handler is on time, never at the same instant.
++            if (key == mSeqKey) {
++                mSeqFreeAt = Math.max(mSeqFreeAt,
++                        SystemClock.uptimeMillis() + Math.max(0, mSeqGap - TAP_HOLD_MS));
++            }
 +        };
 +        mTapUps.put(key, up);
 +        mHandler.postDelayed(up, TAP_HOLD_MS);
 +    }
 +
 +    // {"driver": "key_sequence", "keys": ["F11", "F12", "F11"], "gap_ms": 150}: taps each key in
-+    // turn (as the key driver does, with "mods" on each), gap_ms apart. A press while one is still
-+    // going waits for it, so two presses are two whole sequences: RetroArch's disc swap opens the
-+    // tray, picks the next disc and closes it again, and half of that would leave the tray open. So
-+    // a sequence is never cut short: one the overlay, quit or sleep stopped waits (pauseSequence),
-+    // and a press of the same action while it waits sends its rest now rather than another.
++    // turn (as the key driver does, with "mods" on each), gap_ms apart. It ends a gap after its last
++    // tap, and a press while one is still going waits for it: an emulator that reads its keys once a
++    // frame does not see the same key let go and pressed again at once. So two presses are two whole
++    // sequences: RetroArch's disc swap opens the tray, picks the next disc and closes it again, and half
++    // of that would leave the tray open. So a sequence is never cut short: one the overlay, quit or sleep
++    // stopped waits (pauseSequence), and a press of the same action while it waits sends its rest now
++    // rather than another.
 +    private boolean sequence(JSONObject spec, String pkg, String action) {
 +        final JSONArray keys = spec.optJSONArray("keys");
 +        if (keys == null || keys.length() == 0) {
@@ -18148,7 +18183,7 @@ index 00000000000..c5e5d401d9d
 +        final long gap = Math.max(0, Math.min(spec.optLong("gap_ms", SEQUENCE_GAP_MS), 5000));
 +        final boolean idle = mSeqSteps.isEmpty();
 +        for (int i = 0; i < codes.length; i++) {
-+            mSeqSteps.add(new long[] {codes[i], meta, i == 0 && idle ? 0 : gap});
++            mSeqSteps.add(new long[] {codes[i], meta, gap});
 +        }
 +        mSeqPkg = pkg;
 +        if (idle) {
@@ -18160,7 +18195,8 @@ index 00000000000..c5e5d401d9d
 +    }
 +
 +    // The sequence's next tap, then the wait for the one after. It stops if the app left the front or
-+    // another launch replaced the game, and waits while the app is not in front.
++    // another launch replaced the game, and waits while the app is not in front or the last tap's gap
++    // is not over.
 +    private void sequenceStep() {
 +        if (mSeqSteps.isEmpty()) return;
 +        if (!sequenceAppStays()) {
@@ -18171,11 +18207,18 @@ index 00000000000..c5e5d401d9d
 +            pauseSequence();
 +            return;
 +        }
++        final long wait = mSeqFreeAt - SystemClock.uptimeMillis();
++        if (wait > 0) {
++            mHandler.postDelayed(mSeqNext, wait);
++            return;
++        }
 +        mSeqPaused = false;
 +        final long[] step = mSeqSteps.poll();
 +        tap((int) step[0], (int) step[1]);
-+        final long[] next = mSeqSteps.peek();
-+        if (next != null) mHandler.postDelayed(mSeqNext, next[2]);
++        mSeqKey = (int) step[0];
++        mSeqGap = step[2];
++        mSeqFreeAt = SystemClock.uptimeMillis() + mSeqGap;
++        if (!mSeqSteps.isEmpty()) mHandler.postDelayed(mSeqNext, mSeqGap);
 +    }
 +
 +    // The sequence's app is still in front, running the launch it was for.

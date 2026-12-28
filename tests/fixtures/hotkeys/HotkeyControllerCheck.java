@@ -13,8 +13,8 @@ import java.lang.reflect.Method;
  * Drives ThimsyHotkeyController's drivers on a virtual clock (the stub Handler and SystemClock) and
  * prints what it injected. Reads a script on stdin, {"steps": [{"at": ms, "run": {driver spec},
  * "action": name} | {"at": ms, "reset": true} | {"at": ms, "front": bool, "launch": id, "pkg":
- * name} (the host from then on: the app in front, the launch running, the foreground package), ...],
- * "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...]}.
+ * name} (the host from then on: the app in front, the launch running, the foreground package) |
+ * {"at": ms, "stall": ms} (the handler runs nothing until then), ...], "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...]}.
  */
 public final class HotkeyControllerCheck {
     static final class FakeHost implements ThimsyHotkeyController.Host {
@@ -66,6 +66,7 @@ public final class HotkeyControllerCheck {
                 host.launch = step.optString("launch", host.launch);
                 host.pkg = step.optString("pkg", host.pkg);
             }
+            if (step.has("stall")) handler.stallTo(step.getLong("stall"));
             if (step.optBoolean("reset")) {
                 c.reset();
             } else if (step.has("run")) {

@@ -49,4 +49,9 @@ public class Handler {
         }
         SystemClock.sNow = Math.max(SystemClock.sNow, ms);
     }
+
+    /** The thread is busy until ms: what falls due meanwhile runs late, at the next advanceTo. */
+    public void stallTo(long ms) {
+        SystemClock.sNow = Math.max(SystemClock.sNow, ms);
+    }
 }

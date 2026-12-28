@@ -173,6 +173,18 @@ class UriGrantArgs(util.TestCase):
         self.assertEqual(self.parse(f"com.rfandango.haku_x|{uuid}|ROMs/xbox"),
                          [("com.rfandango.haku_x", f"{uuid}:ROMs/xbox")])
 
+    def test_an_ntfs_drive(self):
+        """Android names an NTFS drive by its serial, 16 hex digits: its folders are given as a card's are."""
+        ntfs = "0123456789ABCDEF"
+        self.assertEqual(self.parse(f"com.rfandango.haku_x|{ntfs}|ROMs/xbox",
+                                    f"me.magnum.melondualds|{ntfs.lower()}|ROMs/nds"),
+                         [("com.rfandango.haku_x", f"{ntfs}:ROMs/xbox"),
+                          ("me.magnum.melondualds", f"{ntfs.lower()}:ROMs/nds")])
+        refused = [f"com.rfandango.haku_x|{v}|ROMs/xbox" for v in (
+            ntfs[:-1], ntfs + "0", ntfs[:-1] + "G", "01234567-89ABCDEF")]
+        refused += [f"com.rfandango.haku_x|{ntfs}|", f"com.rfandango.haku_x|{ntfs}|DCIM"]
+        self.assertEqual(self.parse(*refused), [None] * len(refused))
+
     def test_any_folder_but_the_protected_ones(self):
         self.assertEqual(self.parse("me.magnum.melondualds|primary|ROMs/nds",
                                     f"me.magnum.melondualds|{CARD}|BIOS",
