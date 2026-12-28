@@ -206,8 +206,9 @@ public final class PhoneWindowManager {
         return new ThimsyDeviceKeys.PlayerOneSnapshot(!"0".equals(SystemProperties.get("gammapad", "")), 0,
                 new int[0], new boolean[0]);
     }
-    // nanoHeldOnPlayerOne: any controller's with Controller Enable off.
+    // Any controller's with Controller Enable off.
     private boolean held(int keyCode) { return heldOn(nanoPlayerOneSnapshot().gammapadRunning ? PAD : -1, keyCode); }
+    private boolean nanoHeldOnPlayerOne(int keyCode) { return held(keyCode); }
     private boolean nanoOverApp(int policyFlags) { return !"1".equals(SystemProperties.get("show_overlay", "0")); }
     private boolean nanoFunctionOverApp(int policyFlags, boolean home) { return nanoOverApp(policyFlags); }
     private boolean nanoComboOverApp(int policyFlags) {
@@ -229,12 +230,6 @@ public final class PhoneWindowManager {
     }
     private int nanoPadDeviceFor(int deviceId) { return PAD; }
     private boolean nanoDualScreenPanelOn() { return true; }
-    private boolean nanoOtherPadButtonHeld(int[] combo) {
-        for (int k : ThimsyDeviceKeys.comboOtherButtons(combo)) {
-            if (held(k)) return true;
-        }
-        return false;
-    }
     private int[] nanoCombo() {
         return ThimsyDeviceKeys.hotkeyCombo(SystemProperties.get("combo", ""), "", true);
     }

@@ -140,8 +140,9 @@ METHODS = (
     "private void nanoChordKeyUp(KeyEvent event, int policyFlags, boolean nanoTrigger) {",
     "private void nanoComboKeyUp(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, boolean mayRun,",
     "private boolean nanoPassesCombo(KeyEvent event) {",
-    "private boolean nanoOtherController(int deviceId) {",
-    "private boolean nanoHeldOnComboController(int keyCode) {",
+    "private boolean nanoOtherController(int deviceId, int chordDevice) {",
+    "private boolean nanoHeldOnController(int keyCode, int chordDevice) {",
+    "private boolean nanoOtherPadButtonHeld(int[] combo, int deviceId) {",
     "private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {",
     "private void nanoRunHotkey(int hotkey, KeyEvent event, boolean nanoTrigger) {",
     "private void nanoPostAction(String action) {",
@@ -331,6 +332,10 @@ CASES = {
         (OFF + "+start +select +start@2 -start@2 +select@2 -select@2 3100",
          COMBO + " | +start@2 | -start@2 | +select@2 | -select@2 | quit"),
         (OFF + "+start@2 +start +select -start@2 3100", "+start@2 | " + COMBO + " | -start@2 | quit"),   # held before
+        # A button the other player held before is no part of it either: the combo is one.
+        (OFF + "+a@2 +start +select 3100 -a@2", "+a@2 | " + COMBO + " | quit | -a@2"),
+        (OFF + "+l1@2 +start +select +r1 -r1 -l1@2", "+l1@2 | " + COMBO + " | save | -l1@2"),
+        (OFF + "pad1=built_in +a@2 +start +select 3100", "+a@2 | " + COMBO + " | quit"),
         (OFF + "pad1=built_in +start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
         (OFF + "pad2=same_model +start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
         # Let go after the combo ended.
@@ -354,6 +359,12 @@ CASES = {
         (OFF + "+start +select +l1 gone +start@2 +select@2 +l1@2 -l1@2", COMBO + " | +start@2 | +select@2 | load"),
         (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select sys.gammaos.nano.drop_input=0 "
          "+start@2 +select@2 +r1@2 -r1@2", COMBO + " | +start@2 | +select@2 | save"),
+        # The other player holds Start and Select already as Nano's menu goes: the press and its release are both the
+        # combo's.
+        (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select +start@2 +select@2 "
+         "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2", COMBO + " | load"),
+        # A Start the other player holds, in a game's own use, keeps nobody from the combo.
+        (OFF + "+start +start@2 +select@2 +l1@2 -l1@2", "+start | +start@2 | +select@2 | load"),
         # The function button takes any controller's button, as before.
         (OFF + "+fn +l1@2 -l1@2 -fn", "load"),
     ],
@@ -362,11 +373,17 @@ CASES = {
         (OFF + "pad1=built_in pad2=built_in +start +select@2 +l1 -l1", "+start | +select@2 | load"),
         (OFF + "pad1=built_in pad2=built_in +start +select@2 +l1@2 -start -select@2 -l1@2",
          "+start | +select@2 | -start | -select@2 | load"),
+        # A button of its own held before still makes the combo part of a game's own combination.
+        (OFF + "+a +start +select 3100", "+a | " + COMBO),
+        (OFF + "pad2=node_of_1 +a@2 +start +select 3100", "+a@2 | " + COMBO),
+        (OFF + "pad1=built_in pad2=built_in +a@2 +start +select 3100", "+a@2 | " + COMBO),
         (OFF + "pad2=keyboard +start +select +vol@2 3100 -vol@2", COMBO + " | +vol@2 | -vol@2"),   # it ends the hold
     ],
     "with Controller Enable on player 2 has no part in it": [
         ("+start +select +l1@2 -l1@2 3100", COMBO + " | +l1@2 | -l1@2 | quit"),
         ("+start +select +l1 +l1@2 -l1 -l1@2", COMBO + " | +l1@2 | load | -l1@2"),
+        ("+a@2 +start +select 3100", "+a@2 | " + COMBO + " | quit"),
+        ("+a +start +select 3100", "+a | " + COMBO),
     ],
     # The game ends by itself during the hold, and the button is let go under Nano's menu, which no one here sees.
     "a hold to quit leaves a game started meanwhile alone": [
