@@ -128,15 +128,20 @@ Gate: no verified recovery PAC on disk = **no-go**. This is the
 
 ### 1.5 Download-mode capture rehearsal (handshake only, no stub)
 
-**Pre-test slice required (see §7): a `--probe` mode** in the tool —
-capture, sync byte, read `VER`, log descriptors, exit before any
-`START_DATA`. Today the tool has `--dry-run` (no device I/O) and the
-full run; there is no connect-only mode. Without `--probe`, capture
-rehearsal cannot be done safely, because the real run proceeds
-straight to the stub. Per the safety bar, that makes `--probe` a
-**go/no-go prerequisite**, not a nice-to-have.
+**`--probe` mode exists** in the tool and engine: capture exactly
+one download-mode device, sync byte, read `VER` (must be exactly
+`"SPRD3"`, else identity abort exit 10), log connection
+description/descriptors, VER and timing, exit before any
+`START_DATA` — nothing beyond the sync byte is ever sent, and a
+probe carrying the unlock sequence is refused as usage. It shares
+the run's capture + identity code path, so rehearsal exercises the
+same gates. Run it as `thimsy-installer unlock --device
+anbernic-rg-cube --identity "Anbernic RG Cube" --probe` (no erase
+consent or lock state needed; identity still required), or the tool
+directly. Mock tests assert zero data frames; hardware rehearsal
+below is still the go/no-go gate.
 
-With `--probe`, rehearse 2–3 times:
+Rehearse 2–3 times:
 
 1. Pre-arm probe (`--wait 300`), device off/unplugged, hold Back,
    plug in. Record: time-to-enumerate, COM port + driver name in
@@ -177,7 +182,8 @@ the run. Record the gate's inputs and verdict.
 4. ☐ Drivers: binding state known; driver-fix dry-run reviewed,
    only Unisoc-scoped packages targeted (or no fix needed).
 5. ☐ Probe rehearsal: ≥2 clean captures, `"SPRD3"` logged, stock
-   reboot verified after each. (`--probe` slice landed — §7.)
+   reboot verified after each. (`--probe` landed; rehearsal is the
+   gate, §1.5.)
 6. ☐ Exactly-one download-mode device possible in the test setup;
    no other Unisoc hardware plugged in; correct cable/port.
 7. ☐ Operator confirmation point A: "This is my RG Cube (serial …),
@@ -289,10 +295,11 @@ sprdvcom-clean.
 
 Needed before the run:
 
-1. **`--probe` handshake-only mode** in `thimsy-unlock-t820`
-   (capture → sync → `VER` check → log descriptors → exit 0/10,
-   never `START_DATA`), mock tests asserting zero data frames, engine
-   CLI exposure. Small slice; **go/no-go prerequisite** per §1.5.
+1. ~~**`--probe` handshake-only mode**~~ — landed: tool `--probe`
+   (capture → sync → `VER` check → log descriptors/timing → exit
+   0/10, never `START_DATA`, sequence tokens refused), mock tests
+   asserting zero data frames, engine `unlock --probe` exposure.
+   Hardware rehearsal (§1.5) remains the go/no-go gate.
 2. Confirm engine exposes driver-fix dry-run and unlock dry-run in
    the shipped artifact (not just dev CLI), or document exact
    commands for §1.4.

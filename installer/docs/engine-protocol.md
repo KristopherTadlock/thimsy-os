@@ -548,7 +548,7 @@ partitions and are kept even when flashing fails; one of the wrong size gets
 `device-partitions.xml` and `device.json` (`device`, `device_name`,
 `partition_table_sha256`, `time`, `mode`, `engine`).
 
-### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--consent-driver-fix] [--component-dir DIR] [--allow-unpinned-component] [--dry-run] --json`
+### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--consent-driver-fix] [--component-dir DIR] [--allow-unpinned-component] [--dry-run] [--probe] --json`
 For devices whose unlock is `automated` on this host (`guides.unlock`
 `method`/`hosts`/`automated_here` in the plan). For `guided` devices — and
 automated devices on a host where their unlock doesn't run — it returns
@@ -558,7 +558,10 @@ automated devices on a host where their unlock doesn't run — it returns
 {"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
 ```
 `outcome` is `not_needed`, `already_unlocked`, `unlocked`,
-`unlocked_unverified` or `dry_run`. `verified:false` means the tool
+`unlocked_unverified`, `dry_run` or `probe_ok` (`--probe`, spd-t820
+only: capture + BootROM VER check, nothing beyond the sync byte
+sent; needs `--identity`, no erase consent/lock state; the app never
+passes it). `verified:false` means the tool
 finished but no lock-flag signal was seen: the app asks the user to confirm
 the on-screen flag before installing; exit code alone is never success.
 

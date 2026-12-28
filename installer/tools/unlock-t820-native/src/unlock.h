@@ -96,10 +96,27 @@ int unlock_device_supported(const char *id);
 int unlock_plan_validate(const struct unlock_plan *plan, char *err,
                          size_t err_len);
 
+/* Validate a probe plan: device selection + wait only. A probe must
+ * carry no sequence (no exec_addr/fdl/exec), so it can never be a
+ * full run with a flag added. 0 ok; otherwise a message in err. */
+int unlock_probe_validate(const struct unlock_plan *plan, char *err,
+                          size_t err_len);
+
 /* Run the whole sequence over an open-or-waiting transport.
  * Payload files resolve relative to the working directory. */
 enum unlock_stage unlock_run(struct transport *t,
                              const struct unlock_plan *plan,
                              unlock_log_fn log, void *log_ctx);
+
+/* Handshake-only probe: capture exactly one download-mode device,
+ * send the sync byte, require the BootROM VER to be exactly
+ * "SPRD3" (else UNLOCK_ERR_IDENTITY), log the connection
+ * description, VER and timing, then close. Sends nothing beyond the
+ * sync byte — no START_DATA, no stub — so the device is untouched
+ * and can boot stock afterwards. Capture rehearsal for the test
+ * plan (installer/docs/unlock-test-plan.md section 1.5). */
+enum unlock_stage unlock_probe(struct transport *t,
+                               const struct unlock_plan *plan,
+                               unlock_log_fn log, void *log_ctx);
 
 #endif

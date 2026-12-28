@@ -25,7 +25,7 @@ static int parse_u32(const char *s, uint32_t *out) {
 
 int main(int argc, char **argv) {
     struct unlock_plan plan;
-    int i, dry_run = 0;
+    int i, dry_run = 0, probe = 0;
     char err[256];
     struct transport *t;
     enum unlock_stage stage;
@@ -37,6 +37,8 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dry-run")) {
             dry_run = 1;
+        } else if (!strcmp(argv[i], "--probe")) {
+            probe = 1;
         } else if (!strcmp(argv[i], "--wait") && i + 1 < argc) {
             plan.wait_seconds = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--device") && i + 1 < argc) {
@@ -62,21 +64,35 @@ int main(int argc, char **argv) {
             goto usage;
         }
     }
-    if (unlock_plan_validate(&plan, err, sizeof(err))) {
+    if (probe && dry_run) {
+        fprintf(stderr, "error: usage: --probe and --dry-run are "
+                        "different modes; pick one\n");
+        return UNLOCK_ERR_USAGE;
+    }
+    if ((probe ? unlock_probe_validate(&plan, err, sizeof(err))
+               : unlock_plan_validate(&plan, err, sizeof(err)))) {
         fprintf(stderr, "error: usage: %s\n", err);
         return UNLOCK_ERR_USAGE;
     }
-    printf("warning: this unlocks a Unisoc T820 device only, and "
+    printf(probe ? "warning: this probe only handshakes with a Unisoc "
+                   "T820 device in download mode, and "
+                 : "warning: this unlocks a Unisoc T820 device only, and "
            "download mode cannot tell Unisoc models apart. Proceed "
            "only if the device you plug in is the selected %s; "
            "unlocking a different Unisoc device by mistake could "
            "damage it.\n",
            plan.device);
-    printf("stage: plan device=%s wait=%d exec_addr=0x%08x\n", plan.device,
-           plan.wait_seconds, plan.exec_addr);
-    for (i = 0; i < plan.nfdl; i++)
-        printf("stage: plan fdl %s 0x%08x\n", plan.fdl[i].file,
-               plan.fdl[i].addr);
+    if (probe) {
+        printf("stage: plan probe device=%s wait=%d (handshake only; "
+               "nothing beyond the sync byte will be sent)\n",
+               plan.device, plan.wait_seconds);
+    } else {
+        printf("stage: plan device=%s wait=%d exec_addr=0x%08x\n",
+               plan.device, plan.wait_seconds, plan.exec_addr);
+        for (i = 0; i < plan.nfdl; i++)
+            printf("stage: plan fdl %s 0x%08x\n", plan.fdl[i].file,
+                   plan.fdl[i].addr);
+    }
     fflush(stdout);
     if (dry_run) {
         /* Payload presence is part of the plan check; no device I/O. */
@@ -98,13 +114,16 @@ int main(int argc, char **argv) {
     t = transport_platform();
     if (!t)
         return UNLOCK_ERR_CAPTURE;
-    stage = unlock_run(t, &plan, print_log, NULL);
+    stage = probe ? unlock_probe(t, &plan, print_log, NULL)
+                  : unlock_run(t, &plan, print_log, NULL);
     transport_platform_free(t);
     return stage;
 usage:
     fprintf(stderr,
             "usage: thimsy-unlock-t820 [--dry-run] --device <catalog-id> "
             "--confirm-device <same catalog-id> --wait N "
-            "exec_addr 0x65012f48 fdl <file> <addr> ... exec\n");
+            "exec_addr 0x65012f48 fdl <file> <addr> ... exec\n"
+            "   or: thimsy-unlock-t820 --probe --device <catalog-id> "
+            "--confirm-device <same catalog-id> --wait N\n");
     return UNLOCK_ERR_USAGE;
 }

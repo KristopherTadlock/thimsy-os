@@ -89,6 +89,9 @@ pub enum Command {
         /// package for download mode and installing Unisoc's driver.
         consent_driver_fix: bool,
         dry_run: bool,
+        /// Handshake-only probe (spd-t820): capture + VER check,
+        /// nothing beyond the sync byte sent.
+        probe: bool,
     },
     Drivers {
         device: String,
@@ -348,6 +351,7 @@ fn dispatch(
             allow_unpinned_component,
             consent_driver_fix,
             dry_run,
+            probe,
         } => {
             let opts = unlock::UnlockOptions {
                 device,
@@ -360,6 +364,7 @@ fn dispatch(
                 allow_unpinned_component,
                 consent_driver_fix,
                 dry_run,
+                probe,
             };
             let r = unlock::unlock(&cat, &opts, rep)?;
             out(json!({"type": "result", "ok": true, "outcome": r.outcome,

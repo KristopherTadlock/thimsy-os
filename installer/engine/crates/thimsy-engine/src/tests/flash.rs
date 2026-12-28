@@ -190,6 +190,7 @@ fn unlock_routes() {
         allow_unpinned_component: false,
         consent_driver_fix: false,
         dry_run: false,
+        probe: false,
     };
     // The Cube's automated SPD unlock is Windows-only: elsewhere guided.
     let err = crate::unlock::unlock(

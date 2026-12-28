@@ -180,6 +180,24 @@ static struct unlock_plan good_plan(const char *device) {
     return plan;
 }
 
+static enum unlock_stage probe_mock(struct mock *m, const char *device) {
+    struct transport t = {m, mock_wait_open, mock_write, mock_read,
+                          mock_close};
+    struct unlock_plan plan;
+    memset(&plan, 0, sizeof(plan));
+    snprintf(plan.device, sizeof(plan.device), "%s", device);
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             device);
+    plan.wait_seconds = 300;
+    memset(m->log, 0, sizeof(m->log));
+    m->rx_len = 0;
+    m->crc16 = 1;
+    m->execs = 0;
+    m->start_datas = 0;
+    m->last_start_addr = 0;
+    return unlock_probe(&t, &plan, collect_log, m);
+}
+
 static enum unlock_stage run_mock(struct mock *m, const char *device) {
     struct transport t = {m, mock_wait_open, mock_write, mock_read,
                           mock_close};
@@ -290,6 +308,55 @@ int main(void) {
           "identity limit logged");
     CHECK(strstr(m.log, "bootrom_ver=\"SPRD3\"") != NULL,
           "bootrom ver logged");
+
+    /* Probe: handshake only. Success sends zero START_DATA/exec
+     * frames; VER mismatch is the identity abort; capture failure
+     * stages as capture. The device is untouched either way. */
+    for (i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+        memset(&m, 0, sizeof(m));
+        CHECK(probe_mock(&m, devices[i]) == UNLOCK_OK, "probe ok");
+        CHECK(m.start_datas == 0, "probe sends no START_DATA");
+        CHECK(m.execs == 0, "probe sends no exec");
+        CHECK(strstr(m.log, "stage: probe-ok") != NULL, "probe-ok logged");
+        CHECK(strstr(m.log, "bootrom_ver=\"SPRD3\"") != NULL,
+              "probe logs VER");
+        CHECK(strstr(m.log, "capture-seconds") != NULL,
+              "probe logs timing");
+    }
+    memset(&m, 0, sizeof(m));
+    m.bootrom_ver = "SPRD4:AutoD";
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_ERR_IDENTITY,
+          "probe identity abort on VER mismatch");
+    CHECK(m.start_datas == 0 && m.execs == 0,
+          "probe mismatch sends nothing");
+    memset(&m, 0, sizeof(m));
+    m.fail_capture = 1;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_ERR_CAPTURE,
+          "probe capture stage");
+
+    /* Probe validation: selection only, no sequence allowed. */
+    plan = good_plan(devices[0]);
+    CHECK(unlock_probe_validate(&plan, err, sizeof(err)) != 0,
+          "probe with full sequence refused");
+    memset(&plan, 0, sizeof(plan));
+    snprintf(plan.device, sizeof(plan.device), "%s", devices[0]);
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             devices[0]);
+    plan.wait_seconds = 300;
+    CHECK(unlock_probe_validate(&plan, err, sizeof(err)) == 0,
+          "bare probe plan ok");
+    plan.confirm_device[0] = '\0';
+    CHECK(unlock_probe_validate(&plan, err, sizeof(err)) != 0,
+          "probe missing --confirm-device refused");
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             "anbernic-rg405m");
+    CHECK(unlock_probe_validate(&plan, err, sizeof(err)) != 0,
+          "probe mismatched --confirm-device refused");
+    snprintf(plan.device, sizeof(plan.device), "%s", "anbernic-rg405m");
+    snprintf(plan.confirm_device, sizeof(plan.confirm_device), "%s",
+             "anbernic-rg405m");
+    CHECK(unlock_probe_validate(&plan, err, sizeof(err)) != 0,
+          "probe non-T820 device refused");
 
     /* Plan validation refusals (identity + T820 parameters). */
     plan = good_plan("anbernic-rg405m"); /* T618, not supported */

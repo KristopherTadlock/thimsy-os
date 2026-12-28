@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 const struct t820_payload t820_payloads[T820_FDL_COUNT] = {
     {"fdl1-boot.bin", 0x65000800u},
@@ -80,9 +81,10 @@ size_t unlock_frame_encode(const uint8_t *packet, size_t len, int crc16,
     return o;
 }
 
-int unlock_plan_validate(const struct unlock_plan *plan, char *err,
-                         size_t err_len) {
-    int i;
+/* Selection checks shared by the full plan and the probe: one of
+ * the six devices, confirmed by name, sane wait. */
+static int validate_selection(const struct unlock_plan *plan, char *err,
+                              size_t err_len) {
     if (!unlock_device_supported(plan->device)) {
         snprintf(err, err_len, "%s is not a supported T820 device",
                  plan->device);
@@ -98,6 +100,31 @@ int unlock_plan_validate(const struct unlock_plan *plan, char *err,
                                           : "(missing)");
         return -1;
     }
+    if (plan->wait_seconds < 1 || plan->wait_seconds > 1800) {
+        snprintf(err, err_len, "wait must be 1..1800 seconds");
+        return -1;
+    }
+    return 0;
+}
+
+int unlock_probe_validate(const struct unlock_plan *plan, char *err,
+                          size_t err_len) {
+    if (validate_selection(plan, err, err_len))
+        return -1;
+    if (plan->exec_addr || plan->nfdl || plan->exec) {
+        snprintf(err, err_len,
+                 "a probe takes no exec_addr/fdl/exec sequence; it "
+                 "only captures and handshakes");
+        return -1;
+    }
+    return 0;
+}
+
+int unlock_plan_validate(const struct unlock_plan *plan, char *err,
+                         size_t err_len) {
+    int i;
+    if (validate_selection(plan, err, err_len))
+        return -1;
     if (plan->exec_addr != T820_EXEC_ADDR) {
         snprintf(err, err_len,
                  "exec_addr 0x%08x is not the T820 address 0x%08x",
@@ -121,10 +148,6 @@ int unlock_plan_validate(const struct unlock_plan *plan, char *err,
     }
     if (!plan->exec) {
         snprintf(err, err_len, "the T820 sequence ends with exec");
-        return -1;
-    }
-    if (plan->wait_seconds < 1 || plan->wait_seconds > 1800) {
-        snprintf(err, err_len, "wait must be 1..1800 seconds");
         return -1;
     }
     return 0;
@@ -360,35 +383,37 @@ static int send_file(struct session *s, const char *path, uint32_t addr) {
     return 0;
 }
 
-enum unlock_stage unlock_run(struct transport *t,
-                             const struct unlock_plan *plan,
-                             unlock_log_fn log, void *log_ctx) {
-    struct session s;
+/* Capture + handshake + pre-stub identity check, shared verbatim by
+ * the full run and the probe so rehearsal exercises exactly the
+ * gates the run does. On UNLOCK_OK the session is connected and the
+ * BootROM answered "SPRD3"; nothing beyond the sync byte was sent.
+ * On any other stage the transport is already closed. Logs the
+ * connection description (descriptors on libusb, COM port on
+ * Windows) and capture/handshake timing in whole seconds. */
+static enum unlock_stage capture_identity(struct session *s,
+                                          const struct unlock_plan *plan) {
     char describe[128] = "";
     char line[256];
-    int i, rc;
-    memset(&s, 0, sizeof(s));
-    s.t = t;
-    s.log = log;
-    s.log_ctx = log_ctx;
-    s.crc16 = 1;
-
-    slog(&s, "stage: capture");
-    if (t->wait_open(t->ctx, plan->wait_seconds, describe, sizeof(describe),
-                     log, log_ctx)) {
-        slog(&s, "error: capture: download-mode device did not appear");
+    time_t t0 = time(NULL);
+    slog(s, "stage: capture");
+    if (s->t->wait_open(s->t->ctx, plan->wait_seconds, describe,
+                        sizeof(describe), s->log, s->log_ctx)) {
+        slog(s, "error: capture: download-mode device did not appear");
         return UNLOCK_ERR_CAPTURE;
     }
     /* describe carries the engine's connection-evidence wording. */
-    slog(&s, describe);
+    slog(s, describe);
+    snprintf(line, sizeof(line), "stage: capture-seconds %ld",
+             (long)(time(NULL) - t0));
+    slog(s, line);
 
-    slog(&s, "stage: handshake");
+    slog(s, "stage: handshake");
     {
         char ver[128] = "";
-        if (handshake(&s, 10, ver, sizeof(ver))) {
-            slog(&s,
+        if (handshake(s, 10, ver, sizeof(ver))) {
+            slog(s,
                  "error: handshake: BootROM did not answer with its version");
-            t->close(t->ctx);
+            s->t->close(s->t->ctx);
             return UNLOCK_ERR_HANDSHAKE;
         }
         /* Pre-stub identity check, and its honest limit. The BootROM
@@ -411,7 +436,7 @@ enum unlock_stage unlock_run(struct transport *t,
         snprintf(line, sizeof(line),
                  "stage: identity bootrom_ver=\"%s\" selected=%s", ver,
                  plan->device);
-        slog(&s, line);
+        slog(s, line);
         if (strcmp(ver, "SPRD3")) {
             snprintf(line, sizeof(line),
                      "error: identity: connected device answered \"%s\", "
@@ -419,17 +444,60 @@ enum unlock_stage unlock_run(struct transport *t,
                      "to send the unlock stub to unidentified hardware; "
                      "nothing was erased",
                      ver[0] ? ver : "(empty)");
-            slog(&s, line);
-            t->close(t->ctx);
+            slog(s, line);
+            s->t->close(s->t->ctx);
             return UNLOCK_ERR_IDENTITY;
         }
         snprintf(line, sizeof(line),
                  "stage: identity-warning: download mode cannot tell a "
-                 "T820 from other Unisoc chips; proceeding only because "
+                 "T820 from other Unisoc chips; accepted only because "
                  "%s was explicitly confirmed as the connected device",
                  plan->device);
-        slog(&s, line);
+        slog(s, line);
     }
+    snprintf(line, sizeof(line), "stage: handshake-seconds %ld",
+             (long)(time(NULL) - t0));
+    slog(s, line);
+    return UNLOCK_OK;
+}
+
+enum unlock_stage unlock_probe(struct transport *t,
+                               const struct unlock_plan *plan,
+                               unlock_log_fn log, void *log_ctx) {
+    struct session s;
+    enum unlock_stage stage;
+    memset(&s, 0, sizeof(s));
+    s.t = t;
+    s.log = log;
+    s.log_ctx = log_ctx;
+    s.crc16 = 1;
+    slog(&s, "stage: probe (handshake only; nothing will be sent "
+             "beyond the sync byte)");
+    stage = capture_identity(&s, plan);
+    if (stage != UNLOCK_OK)
+        return stage;
+    slog(&s, "stage: probe-ok (device untouched; exit download mode "
+             "and boot stock to confirm)");
+    t->close(t->ctx);
+    return UNLOCK_OK;
+}
+
+enum unlock_stage unlock_run(struct transport *t,
+                             const struct unlock_plan *plan,
+                             unlock_log_fn log, void *log_ctx) {
+    struct session s;
+    char line[256];
+    int i, rc;
+    enum unlock_stage stage;
+    memset(&s, 0, sizeof(s));
+    s.t = t;
+    s.log = log;
+    s.log_ctx = log_ctx;
+    s.crc16 = 1;
+
+    stage = capture_identity(&s, plan);
+    if (stage != UNLOCK_OK)
+        return stage;
 
     /* Exec stub: load at the exec address and run it. The stub rewrites
      * the BootROM verify path; whether it ACKs the exec is unconfirmed

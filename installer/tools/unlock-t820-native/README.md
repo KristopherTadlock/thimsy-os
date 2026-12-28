@@ -17,7 +17,13 @@ Unix needs libusb-1.0 development files; Windows needs only the SDK
 (SetupAPI). The tool consumes the payload files beside it
 (`custom_exec_no_verify_65012f48.bin`, `fdl1-boot.bin`, …); it contains
 no payload bytes. `--dry-run` validates the plan and payload presence
-without touching a device.
+without touching a device. `--probe` (with `--device`,
+`--confirm-device`, `--wait`, and no sequence) captures exactly one
+download-mode device, sends only the sync byte, requires the BootROM
+`VER` to be exactly `"SPRD3"`, logs the connection description, VER
+and timing, and exits — capture rehearsal that leaves the device
+untouched (`installer/docs/unlock-test-plan.md` §1.5). A probe
+carrying `exec_addr`/`fdl`/`exec` is refused as usage.
 
 Mistaken-selection safety: `--device` must be one of the six T820
 catalog ids and `--confirm-device` must repeat it exactly, or the tool

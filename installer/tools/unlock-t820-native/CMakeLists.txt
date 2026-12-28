@@ -45,3 +45,22 @@ add_test(NAME cli_no_device_refused
 set_tests_properties(cli_non_t820_device_refused cli_missing_confirm_refused
                      cli_mismatched_confirm_refused cli_no_device_refused
                      PROPERTIES WILL_FAIL TRUE)
+
+# Probe refusal tests: same selection gates, and a probe carrying the
+# unlock sequence (or combined with --dry-run) is usage, never a run.
+add_test(NAME cli_probe_non_t820_refused
+  COMMAND thimsy-unlock-t820 --probe --device anbernic-rg405m
+          --confirm-device anbernic-rg405m --wait 1)
+add_test(NAME cli_probe_missing_confirm_refused
+  COMMAND thimsy-unlock-t820 --probe --device anbernic-rg-cube --wait 1)
+add_test(NAME cli_probe_with_sequence_refused
+  COMMAND thimsy-unlock-t820 --probe --device anbernic-rg-cube
+          --confirm-device anbernic-rg-cube ${UNLOCK_ARGS})
+add_test(NAME cli_probe_dry_run_refused
+  COMMAND thimsy-unlock-t820 --probe --dry-run --device anbernic-rg-cube
+          --confirm-device anbernic-rg-cube --wait 1)
+set_tests_properties(cli_probe_non_t820_refused
+                     cli_probe_missing_confirm_refused
+                     cli_probe_with_sequence_refused
+                     cli_probe_dry_run_refused
+                     PROPERTIES WILL_FAIL TRUE)

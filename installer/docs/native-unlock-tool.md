@@ -204,7 +204,16 @@ thimsy-unlock-t820 --device anbernic-rg-cube \
 ```
 
 Plus `--dry-run` (validate args + payload files present, print the plan,
-no device I/O) for engine/CLI parity checks. Payload paths resolve
+no device I/O) for engine/CLI parity checks, and `--probe`
+(`thimsy-unlock-t820 --probe --device <id> --confirm-device <id>
+--wait N`, no sequence tokens — a probe carrying them is usage):
+capture exactly one download-mode device, send only the sync byte,
+require `VER` exactly `"SPRD3"` (else identity abort, exit 10), log
+connection description/VER/timing, exit 0. It shares the run's
+capture + identity code path verbatim, so rehearsal exercises the
+same gates; the engine exposes it as `unlock --probe --identity
+<device>` (no erase consent or lock state needed, identity still
+required). Capture rehearsal per `docs/unlock-test-plan.md` §1.5. Payload paths resolve
 relative to the working directory (the engine runs the component in its
 folder, as today). Output is line-buffered staged markers the engine
 already parses, plus explicit stage lines:
