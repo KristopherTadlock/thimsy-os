@@ -197,6 +197,7 @@ public:
     std::unique_ptr<ForceFeedback> mForceFeedback = std::make_unique<ForceFeedback>();
     std::unique_ptr<Mode> mBrowserMode, mMouseMode = std::make_unique<Mode>(), mScreenMapMode;
     VirtualGamepad* mVirtualGamepad = &mPads[1];
+    android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
     bool mIdentifyActive = false, mF9Function = false;
     int mMapsGen = 1;
 
@@ -547,6 +548,34 @@ static void anAxisButtonWhileItsRuleChanges() {
     EXPECT(pad.down.empty());
 }
 
+static void anAxisRemapWhileItsRuleChanges() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 32767}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    {
+        Prop remap("remap_axis", "0:3");   // the left stick's X moves the right one's
+        m.changeRules();
+        EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    }
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
+}
+
+static void noAxisRemapWhileTheSticksAreCalibrated() {
+    Prop remap("remap_axis", "0:3");
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "1");
+    frame(fd, {{EV_ABS, ABS_X, 32767}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
+    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+}
+
 static void theDpadSwapWhileControlsAreHeld() {
     GamepadManager m;
     for (int slot : {1, 2}) {
@@ -623,6 +652,8 @@ int main() {
     aHeldComboAndChangesOfRules("");
     aHeldComboAndChangesOfRules("304,305");   // A and B are for the combo only
     anAxisButtonWhileItsRuleChanges();
+    anAxisRemapWhileItsRuleChanges();
+    noAxisRemapWhileTheSticksAreCalibrated();
     theDpadSwapWhileControlsAreHeld();
     aHeldStickIsNotUndoneByTheDpadOnIt();
     aChangeOfNoRuleLeavesHeldButtonsAlone();

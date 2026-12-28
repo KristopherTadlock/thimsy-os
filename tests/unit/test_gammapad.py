@@ -151,6 +151,18 @@ class HostTests(util.TestCase):
                      "TheDpadIsFullTravel", "ATriggerPressesWhereItAlwaysDid", "ARuleWithoutAModeKeepsTheAxis"):
             self.assertIn(f"[       OK ] InputTransformerAxisButtons.{name}", out)
 
+    def test_right_stick_rules_and_axis_remap(self):
+        """3 and 4 in the rules (the menu's Right Stick X and Y) are the pad's ABS_Z and ABS_RZ, and yield to a
+        rule by those codes; Axis Remap moves an axis to its target, the one further from rest counting."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("RightStickRules.AxisToButton", "RightStickRules.ARuleByTheAxissOwnCodeGoesFirst",
+                     "RightStickRules.ButtonToAxis", "AxisRemap.TheRightStickMovesTheLeftOne",
+                     "AxisRemap.TheLeftStickMovesTheRightOne", "AxisRemap.SticksAndTriggers", "AxisRemap.TheDpad",
+                     "AxisRemap.ComesAfterDpadToAnalog", "AxisRemap.ATriggerThatIsAKey",
+                     "AxisRemap.AxisToButtonReadsTheAxisItGoesOutOn", "AxisRemap.RulesThatNameNoAxisOfThePad",
+                     "AxisRemap.WaitsWhileTheSticksAreCalibrated", "AxisRemap.StartsAfreshAfterMouseMode"):
+            self.assertIn(f"[       OK ] InputTransformer{name}", out)
+
     def test_slot_rules_through_the_real_transformer(self):
         """padmerge56 §7.3, §7.6: each member has its own transformer; ABXY Swap, View-as-KEY_BACK, combos and
         press actions are slot 1's; calibration is the built-in source's; two members never share a held
@@ -163,7 +175,8 @@ class HostTests(util.TestCase):
                      "AReloadThatChangesNoRuleLeavesAHeldComboAndAxisButtonTheirRelease",
                      "AnAxisButtonKeepsItsRuleAcrossAReload",
                      "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
-                     "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange", "OffRestIsTheOutputsAndChangesNothing",
+                     "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange",
+                     "AnAxisRemapThatChangesLetsGoOfTheAxisButton", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
@@ -607,7 +620,7 @@ class PadAxesWiring(util.TestCase):
         self.assertIn("learnRestCentre(rest.learn, value, nowUs) == RestLearn::kFar", transform)
         self.assertIn("if (transform(again, deviceAbsInfo)) mExtraEvents.push_back(again);", transform)
         self.assertLess(transform.index("if (klIt->second == kAxisDropped) return false;"), centre)
-        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, "))
+        self.assertLess(centre, transform.index("suppressAxis = processAxisButton("))
         self.assertLess(centre, transform.index("value = applyCalibration(code, value);"))
 
     def test_old_stick_calibrations_are_moved_once_before_the_transformer_reads_them(self):
