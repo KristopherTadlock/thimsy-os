@@ -149,10 +149,10 @@ index 8ac0af47c64..8fd812ab011 100644
  }
 diff --git a/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h b/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h
 new file mode 100644
-index 00000000000..38fb2984ef9
+index 00000000000..862da8fd443
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,322 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -281,6 +281,53 @@ index 00000000000..38fb2984ef9
 +    return true;
 +}
 +
++// The preset's path that VALUE of persist.gammaos.shader.custom.preset stands for. A property holds
++// 91 bytes, so Nano keeps a longer path as the one line of GammaShader/.params/<32 hex digits>.path
++// and stores that file's path (gs_preset_value_is_file in nano's GlobalShaderModel.h). Any other
++// value is the path itself. A file that can't be read gives VALUE, which no chain can load, and is
++// tried again the next time: before the first unlock there is no shared storage. Never "": the
++// Vulkan chain then looks for a preset of its own. A file that was read isn't read again: its name
++// is made from its line, so the same name never holds another path.
++inline std::string presetPathOf(const std::string& value) {
++    static const std::string kDir = "/.params/", kExt = ".path";
++    constexpr size_t kName = 32;
++    const size_t tail = kDir.size() + kName + kExt.size();
++    if (value.size() < tail || value.front() != '/') return value;
++    const size_t at = value.size() - tail;
++    if (value.compare(at, kDir.size(), kDir) != 0 ||
++        value.compare(value.size() - kExt.size(), kExt.size(), kExt) != 0) {
++        return value;
++    }
++    for (size_t i = 0; i < kName; i++) {
++        const char c = value[at + kDir.size() + i];
++        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return value;
++    }
++    static std::mutex sMutex;
++    static std::string sValue, sPath;
++    std::lock_guard lock(sMutex);
++    if (value == sValue) return sPath;
++    std::string text;
++    if (!readWholeFile(storagePath(value), &text) || text.size() < 2 || text.front() != '/' ||
++        text.find('\n') != text.size() - 1) {
++        return value;
++    }
++    text.pop_back();
++    sValue = value;
++    sPath = text;
++    return text;
++}
++
++// Tells Nano whether the engine that is on follows such a file (sys.gammaos.shader.preset_files);
++// where none does, the menu refuses a long path. Written when it changes.
++inline void sayPresetFiles(bool read) {
++    static std::mutex sMutex;
++    static std::optional<bool> sSaid;
++    std::lock_guard lock(sMutex);
++    if (sSaid == read) return;
++    sSaid = read;
++    base::SetProperty("sys.gammaos.shader.preset_files", read ? "1" : "0");
++}
++
 +struct PresetInfo {
 +    std::optional<GammaShaderTarget> key;  // thimsy_target, from the outermost file that sets it
 +    std::vector<std::string> shaders;      // the passes' sources, from the first file listing them
@@ -400,8 +447,8 @@ index 00000000000..38fb2984ef9
 +    static GammaShaderTarget sTarget = GammaShaderTarget::Surface;
 +
 +    const std::string menu = base::GetProperty("persist.gammaos.shader.custom.target", "");
-+    const std::string preset =
-+            thimsytarget::storagePath(base::GetProperty("persist.gammaos.shader.custom.preset", ""));
++    const std::string preset = thimsytarget::storagePath(
++            thimsytarget::presetPathOf(base::GetProperty("persist.gammaos.shader.custom.preset", "")));
 +    const auto now = std::chrono::steady_clock::now();
 +    std::lock_guard lock(sMutex);
 +    const bool same = sValid && menu == sMenu && preset == sPreset;
@@ -430,10 +477,10 @@ index 00000000000..38fb2984ef9
 +} // namespace android::renderengine
 diff --git a/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
 new file mode 100644
-index 00000000000..4ae67bc3718
+index 00000000000..f41dd6e633e
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -507,7 +554,10 @@ index 00000000000..4ae67bc3718
 +    const std::string type = base::GetProperty("persist.gammaos.shader.type", "crt-simple");
 +    if (type == kGammaShader4x3Cropped) return GammaSurfaceShader{GammaSurfaceKind::Crop, GammaCrop::k4x3};
 +    if (type == kGammaShader8x7Cropped) return GammaSurfaceShader{GammaSurfaceKind::Crop, GammaCrop::k8x7};
-+    if (gammaIsCustomShaderType(type) && gammaCustomTarget() == GammaShaderTarget::Surface) {
++    if (!gammaIsCustomShaderType(type)) return std::nullopt;
++    // The SkSL engine (GammaCustomShader's ensurePresetLoaded) takes the property as the path.
++    thimsytarget::sayPresetFiles(type != "custom");
++    if (gammaCustomTarget() == GammaShaderTarget::Surface) {
 +        return GammaSurfaceShader{GammaSurfaceKind::Custom, gammaCustomCrop()};
 +    }
 +    return std::nullopt;
@@ -705,7 +755,7 @@ index 389e4d9..006f768 100644
  using base::StringAppendF;
  
  std::future<void> SkiaRenderEngine::primeCache(bool shouldPrimeUltraHDR) {
-@@ -666,6 +715,41 @@ void logSettings(const T& t) {
+@@ -666,6 +715,42 @@ void logSettings(const T& t) {
          pos = end + 1;
      }
  }
@@ -726,7 +776,8 @@ index 389e4d9..006f768 100644
 +    ThimsySurfaceScaler::NativeShader native;
 +    native.replay = display.thimsyMirrorReplay;
 +    const std::string type = GetProperty("persist.gammaos.shader.type", "");
-+    const std::string preset = GetProperty("persist.gammaos.shader.custom.preset", "");
++    const std::string preset =
++            thimsytarget::presetPathOf(GetProperty("persist.gammaos.shader.custom.preset", ""));
 +    if (type == "custom-vk") {
 +        // The Vulkan chain keeps its output copy: its image isn't a Skia texture the composition
 +        // can sample without a sync.
@@ -747,7 +798,7 @@ index 389e4d9..006f768 100644
  } // namespace
  
  // Helper class intended to be used on the stack to ensure that texture cleanup
-@@ -702,10 +786,10 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -702,10 +787,10 @@ void SkiaRenderEngine::drawLayersInternal(
      LOG_ALWAYS_FATAL_IF(grContext->abandoned(), "GrContext is abandoned/device lost at start of %s",
                          __func__);
   
@@ -761,7 +812,7 @@ index 389e4d9..006f768 100644
      if (CC_UNLIKELY(shaderPropNow != sPrevShaderOn)) {
          grContext->flushAndSubmit(GrSyncCpu::kYes);
          sPrevShaderOn = shaderPropNow;
-@@ -757,9 +841,10 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -757,9 +842,10 @@ void SkiaRenderEngine::drawLayersInternal(
      SkiaCapture::OffscreenState offscreenCaptureState;
        
      // GammaOS: if post-process shader is enabled, render into an offscreen surface
@@ -774,7 +825,7 @@ index 389e4d9..006f768 100644
      if (kGammaShaderOn && activeSurface == dstSurface) {
          gammaPostSurface = getOrMakeGammaScratch(dstSurface);
          // (gammaPostSurface != nullptr) expected; RE will still render if allocation fails.
-@@ -795,6 +880,34 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -795,6 +881,34 @@ void SkiaRenderEngine::drawLayersInternal(
          }
      }
  
@@ -809,7 +860,7 @@ index 389e4d9..006f768 100644
      AutoSaveRestore surfaceAutoSaveRestore(canvas);
      // Clear the entire canvas with a transparent black to prevent ghost images.
      canvas->clear(SK_ColorTRANSPARENT);
-@@ -859,6 +972,7 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -859,6 +973,7 @@ void SkiaRenderEngine::drawLayersInternal(
              canvas->drawAnnotation(SkRect::MakeEmpty(), layer.name.c_str(),
                                     SkData::MakeWithCString(layerSettings.str().c_str()));
          }
@@ -817,7 +868,7 @@ index 389e4d9..006f768 100644
          // Layers have a local transform that should be applied to them
          canvas->concat(getSkM44(layer.geometry.positionTransform).asM33());
  
-@@ -992,6 +1106,7 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -992,6 +1107,7 @@ void SkiaRenderEngine::drawLayersInternal(
  
          const ui::Dataspace layerDataspace = layer.sourceDataspace;
  
@@ -825,7 +876,7 @@ index 389e4d9..006f768 100644
          SkPaint paint;
          if (layer.source.buffer.buffer) {
              ATRACE_NAME("DrawImage");
-@@ -1005,35 +1120,12 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1005,35 +1121,12 @@ void SkiaRenderEngine::drawLayersInternal(
                  waitFence(grContext, layer.source.buffer.fence->get());
              }
  
@@ -865,7 +916,7 @@ index 389e4d9..006f768 100644
  
              SkMatrix matrix;
              if (!texMatrix.invert(&matrix)) {
-@@ -1046,7 +1138,25 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1046,7 +1139,25 @@ void SkiaRenderEngine::drawLayersInternal(
  
              sk_sp<SkShader> shader;
  
@@ -892,7 +943,7 @@ index 389e4d9..006f768 100644
                  shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                             SkSamplingOptions(
                                                     {SkFilterMode::kLinear, SkMipmapMode::kNone}),
-@@ -1170,15 +1280,25 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1170,15 +1281,25 @@ void SkiaRenderEngine::drawLayersInternal(
              }
          }
  
@@ -926,7 +977,7 @@ index 389e4d9..006f768 100644
          }
          if (kFlushAfterEveryLayer) {
              ATRACE_NAME("flush surface");
-@@ -1208,26 +1328,27 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1208,26 +1329,27 @@ void SkiaRenderEngine::drawLayersInternal(
      surfaceAutoSaveRestore.restore();
      mCapture->endCapture();
      // ---------------- GammaOS: global CRT/scanline post-process ------------------------------
@@ -972,7 +1023,7 @@ index 389e4d9..006f768 100644
          const bool debugLog = android::base::GetBoolProperty("persist.gammaos.shader.debug", false);
          const bool isProtected = (buffer->getBuffer()->getUsage() & GRALLOC_USAGE_PROTECTED) != 0;
  
-@@ -1362,6 +1483,8 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1362,6 +1484,8 @@ void SkiaRenderEngine::drawLayersInternal(
      }
      // ---------------------------------------------------------------------------------------
  
@@ -981,7 +1032,7 @@ index 389e4d9..006f768 100644
      // If we drew into an offscreen surface this frame, make sure we flush the real output
      // and not the scratch. Also end offscreen capture if it was left active (e.g. testOverlay).
      if (gammaPostSurface && activeSurface.get() != dstSurface.get()) {
-@@ -1372,8 +1495,9 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1372,8 +1496,9 @@ void SkiaRenderEngine::drawLayersInternal(
      }
  
      // If shader is OFF, free scratch; otherwise keep for reuse.
@@ -1670,7 +1721,7 @@ index f9d17cd5d31..bccde4eca54 100644
      if (presetPath.empty()) {
          ALOGE("GammaGLShader: no preset path configured");
          return false;
-@@ -1609,7 +1612,134 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1609,7 +1612,135 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
          return false;
      }
  
@@ -1799,14 +1850,15 @@ index f9d17cd5d31..bccde4eca54 100644
 +    std::lock_guard<std::mutex> lock(sMutex);
 +
 +    // Load / reload preset — normalize /sdcard/ to /data/media/0/
-+    const std::string presetPath = normalizeStoragePath(sPropCache.presetPath);
++    const std::string presetPath = normalizeStoragePath(
++            android::renderengine::thimsytarget::presetPathOf(sPropCache.presetPath));
 +    if (!ensurePreset(presetPath)) return false;
 +
 +    if (!gammaShaderReplay()) sFrameCount++;
  
      // Get canvas
      SkCanvas* dstCanvas = capture->tryCapture(dstSurface);
-@@ -1640,9 +1770,9 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1640,9 +1771,9 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
  
      // Flush the source surface so its contents are committed to the GPU texture.
      // Without this, the texture backing the SkImage may still be empty because
@@ -1818,7 +1870,7 @@ index f9d17cd5d31..bccde4eca54 100644
  
      // Extract GL texture from source (flush=true to ensure texture is populated)
      GrBackendTexture srcBackendTex;
-@@ -1800,68 +1930,16 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1800,68 +1931,16 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
          }
      }
  
@@ -1895,7 +1947,7 @@ index f9d17cd5d31..bccde4eca54 100644
  
      // Render the shader chain (in logical space; advW/advH are the advertised
      // effect source dims, which may be lower than the sampled texture)
-@@ -1901,22 +1979,7 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1901,22 +1980,7 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
      }
  
      // Wrap output texture as SkImage and draw to destination
@@ -1919,7 +1971,7 @@ index f9d17cd5d31..bccde4eca54 100644
      if (!outputSkImage) {
          if (debugLog) ALOGE("GammaGLShader: BorrowTextureFrom failed");
          return false;
-@@ -1941,6 +2004,116 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1941,6 +2005,117 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
      return true;
  }
  
@@ -1939,7 +1991,8 @@ index f9d17cd5d31..bccde4eca54 100644
 +    }
 +    const bool debugLog = sPropCache.debugLog;
 +    std::lock_guard<std::mutex> lock(sMutex);
-+    const std::string presetPath = normalizeStoragePath(sPropCache.presetPath);
++    const std::string presetPath = normalizeStoragePath(
++            android::renderengine::thimsytarget::presetPathOf(sPropCache.presetPath));
 +    if (!ensurePreset(presetPath)) return {};
 +
 +    sk_sp<SkImage> srcImage = src->makeImageSnapshot();
@@ -2342,8 +2395,10 @@ index f384a693df0..0caae016f9d 100644
 -static bool ensureChainLoaded(bool debugLog, int displayW = 1920, int displayH = 1080) {
 +static bool ensureChainLoaded(bool debugLog, const ChainSize& want) {
 +    (void)debugLog;
-     std::string presetPath = fixSdcardPath(
-             GetProperty("persist.gammaos.shader.custom.preset", ""));
+-    std::string presetPath = fixSdcardPath(
+-            GetProperty("persist.gammaos.shader.custom.preset", ""));
++    std::string presetPath = fixSdcardPath(android::renderengine::thimsytarget::presetPathOf(
++            GetProperty("persist.gammaos.shader.custom.preset", "")));
      if (presetPath.empty()) {
 @@ -2280,7 +2387,8 @@ static bool ensureChainLoaded(bool debugLog, int displayW = 1920, int displayH =
          };
@@ -2798,10 +2853,11 @@ index 6707406864c..da356378d55 100644
  | `persist.gammaos.shader.enable` | bool | Master on/off |
 -| `persist.gammaos.shader.type` | string | `crt-simple`, `lcd3x`, `lcd-shader`, `blur-fill`, `custom` |
 +| `persist.gammaos.shader.type` | string | `crt-simple`, `lcd3x`, `lcd-shader`, `blur-fill`, `4x3-cropped`, `8x7-cropped`, `custom` |
- | `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
+-| `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
++| `persist.gammaos.shader.custom.preset` | string | Path to the .slangp or .glslp file. For a path over 91 bytes, the path of `GammaShader/.params/<32 hex digits>.path`, whose one line is the preset's (`custom-vk` and `custom-gl` only) |
  | `persist.gammaos.shader.custom.res_scale` | string | Downscale factor: `1/2`, `1/3`, `1/4`, or decimal |
  | `persist.gammaos.shader.debug` | bool | Dump SkSL to `.shader_debug_sksl` |
-@@ -136,6 +136,223 @@ build dynamic UI sliders.
+@@ -136,6 +136,224 @@ build dynamic UI sliders.
  | `persist.gammaos.shader.lcd3x.*` | float | LCD3x parameters |
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
@@ -2812,6 +2868,7 @@ index 6707406864c..da356378d55 100644
 +| `persist.gammaos.shader.custom.target` | string | Where a custom preset draws, Nano's Apply To: `surface` (Just Games), `composition` (Whole Screen), or empty for the preset's own |
 +| `persist.gammaos.shader.custom.crop` | string | A custom preset on the game: `none` (the default), `4x3` or `8x7`, the crop 4:3 and 8:7 Cropped make |
 +| `persist.gammaos.shader.custom.fold` | string | `on` (the default) or `off`: a custom preset on the game has its last output evaluated in the composition (SkSL and GL chains) instead of drawn into an output surface and copied; `off` for a GPU whose driver mishandles the combined program |
++| `sys.gammaos.shader.preset_files` | bool | Whether the custom engine that is on follows a `.path` file (`custom` does not), for Nano, which refuses a long path otherwise |
 +| `sys.gammaos.shader.custom.target_now` | string | The custom preset's target as SurfaceFlinger resolved it (`surface` or `composition`), for Nano |
 +| `persist.gammaos.shader.crop.debug` | bool | Logs 4:3 and 8:7 Cropped's grid locks to `sys.gammaos.shader.crop.state` |
 +| `sys.gammaos.shader.crop.record` | string | `on` (userdebug): records every frame the grid worker analyses, and its locks, to `/data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>.tgr` for replay on the host (`ThimsyGridRecord.h`, `tools/pixel_grid/grid_replay.cpp`); `off` (the default) |
@@ -3025,7 +3082,7 @@ index 6707406864c..da356378d55 100644
  
  ## SELinux Policy
  
-@@ -162,6 +379,13 @@ frameworks/native/libs/renderengine/
+@@ -162,6 +380,13 @@ frameworks/native/libs/renderengine/
          ├── GammaLcdShader.cpp/.h       # built-in LCD + response time
          ├── GammaBlurFill.cpp/.h        # built-in background blur
          ├── GammaCustomShader.cpp/.h    # .slangp transpiler + runner
