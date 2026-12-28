@@ -16,7 +16,10 @@ if [ "$(uname -s)" != Linux ] && [ "${2:-}" != --list ]; then
   # Git Bash and the like: again inside WSL, on the same checkout, as tests/run.sh cxx does.
   win=$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })
   drive=$(printf '%s' "$win" | cut -c1 | tr 'A-Z' 'a-z')
-  WSLENV="${WSLENV:+$WSLENV:}THIMSY_TEST_JOBS:THIMSY_CXX_JOBS" MSYS_NO_PATHCONV=1 \
+  # What WSLENV does not name is ignored there; the THIMSY_NEED_* that every run sets are below. MSYS_NO_PATHCONV also
+  # keeps THIMSY_TEST_TMP the Linux path it is.
+  settings=THIMSY_TEST_JOBS:THIMSY_CXX_JOBS:THIMSY_TEST_TMP:THIMSY_NEED_VENDOR_MODULES:THIMSY_TEST_AOSP:THIMSY_REQUIRE_AOSP
+  WSLENV="${WSLENV:+$WSLENV:}$settings" MSYS_NO_PATHCONV=1 \
     exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "/mnt/$drive$(printf '%s' "$win" | cut -c3- | tr '\\' '/')/tests/image.sh" "$image"
 fi
 cd "$ROOT"
