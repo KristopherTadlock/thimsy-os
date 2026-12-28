@@ -38,14 +38,15 @@ def digest(obj):
 BASE_HOTKEYS = {
     "armsx2.json": ("36f4fdd136c77b57", ["67d601667a255c47"]),
     "azahar.json": ("1d2c9da53c0e05e4", ["6f152e48edc886db", "872e68d9880b3358"]),
-    "dolphin.json": ("f811799018320df4", ["da0f2a4347dba761", "da4058e8d317a70d", "82cd22b6481b4f5c",
+    # Dolphin's and Joey64's notes speak of the menu combo too (CU-ARCD-RA-MENU-8); the binds are as before.
+    "dolphin.json": ("4acb795a78af9f76", ["da0f2a4347dba761", "da4058e8d317a70d", "82cd22b6481b4f5c",
                                           "0c99537fddf0632e"]),
     "fallback.json": ("3584c06f92585d21", []),
     "flycast.json": ("fe175a6411859500", ["bd1e9a60e4b8ee53"]),
     "hakux.json": ("c7a5d5765ad171da", []),
     # Quit's time to close is 10 s on both builds since linux-next's Joey64 port (b8042e6d; nano-144 has 5 s):
     # its binds are nano-144's.
-    "joey64.json": ("a51bfca7d0491fb9", ["139c79d149517397"]),
+    "joey64.json": ("e48d8d58cd4d6b01", ["139c79d149517397"]),
     # The "Thimsy" profile is made with Universal Hotkeys off too ("always"; nano-144's rule is 0b7b24476f53d64c):
     # players 2-4 are given it then as well. What the rule writes is nano-144's.
     "mupen64plus-fz.json": ("a2606f7a9bea03a3", ["c1582bb98af4d63e", "8dfa0028e03e1e33"]),
@@ -60,17 +61,26 @@ BASE_HOTKEYS = {
     "yabasanshiro2.json": ("8a83b36dbce7dfa3", ["dd6372c1e48fa44a"]),
 }
 
+# The one action added since, for L1 + R1 + Start + Select (CU-ARCD-RA-MENU-8), checked apart from the digests.
+# RetroArch opens its menu itself; the fallback, for apps without a profile, sends nothing.
+MENU = {name: {"driver": "key", "key": "BACK"} for name in BASE_HOTKEYS if name not in ("fallback.json", "retroarch.json")}
+MENU["flycast.json"] = {"driver": "key", "key": "BACK", "own_button": "BUTTON_SELECT"}
+MENU["mupen64plus-fz.json"] = {"driver": "key", "key": "MENU"}
+MENU["scummvm.json"] = {"driver": "key", "key": "F5", "mods": ["CTRL"]}
+
 
 class EmulatorHotkeysAsShipped(util.TestCase):
     def test_hotkey_side_of_every_profile_is_unchanged(self):
         """Requirement 9: the hotkey binds, names, notes and packages of every shipped emulator profile
-        are what nano-144 shipped; only player-binding rules were added."""
+        are what nano-144 shipped; only player-binding rules and the menu combo's key were added."""
         names = sorted(f for f in os.listdir(HOTKEYS) if f.endswith(".json"))
         self.assertEqual(names, sorted(BASE_HOTKEYS), "a profile was added or removed: record its base digest")
         for name in names:
             with open(os.path.join(HOTKEYS, name), encoding="utf-8") as f:
                 now = json.load(f)
             head = {k: now[k] for k in ("id", "name", "packages", "note", "actions") if k in now}
+            head["actions"] = dict(head["actions"])
+            self.assertEqual(head["actions"].pop("menu", None), MENU.get(name), f"{name}: the menu combo's key")
             want_head, want_rules = BASE_HOTKEYS[name]
             self.assertEqual(digest(head), want_head, f"{name}: hotkeys, name, note or packages changed")
             have = [digest(r) for r in now.get("provision", [])]
