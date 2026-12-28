@@ -2510,7 +2510,8 @@ bool NanoMenu::threadLoop() {
                                            (ssize_t)sizeof(iev)) {
                                         nanotrig::observe(fd, iev);
                                         if (iev.type != EV_KEY || iev.value == 2 ||
-                                            (iev.code != KEY_BACK && !devkeys::current().isBack(iev.code)))
+                                            (iev.code != KEY_BACK && !devkeys::current().isBack(iev.code)) ||
+                                            !fdHotkeys(fd))   // another player's neither holds nor ends it
                                             continue;
                                         backPressStartMs = iev.value ? elapsedRealtime() : 0;
                                     }

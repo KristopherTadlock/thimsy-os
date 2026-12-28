@@ -161,8 +161,8 @@ class Wiring(dual.Sections):
         # (overApp) keep them. What a chord left held is let go there.
         bmap = self.left(REL_BMAP)
         key = dual.function(bmap, "bool NanoMenu::bmapKey(int fd, int type, int code, int value) {")
-        gate = key.index("if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && "
-                         "overlaypause::isPadEvent(type, code)) {")
+        gate = key.index("if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && overlaypause::isPadEvent(type, code)\n"
+                         "        && !(mAnbernicHeld && fdHotkeys(fd))) {")
         self.assertLess(key.index("if (isTouchCode(type, code)) return false;"), gate)
         self.assertLess(gate, key.index("if (ui->editOsk && mOskActive) {"))
         branch = key[gate:key.index("if (ui->editOsk && mOskActive) {")]

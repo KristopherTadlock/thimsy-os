@@ -292,9 +292,10 @@ class DualFocusReview49(dual.Sections):
         self.assertIn("((mPromptStandalone || mPromptRaise) && !mPromptToSecond)", game)
         prompt = self.left(PROMPT)
         self.assertLess(prompt.index("mPromptToSecond = promptToSecond(req);"), prompt.index("mPromptRaise = true;"))
-        # The pad under a touch-only pop-up is the game's: it never answers the pop-up.
-        self.assertIn("!(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))",
-                      self.left(INPUT))
+        # The pad under a touch-only pop-up is the game's: it never answers the pop-up. Nor another player's
+        # while player 1 holds the function button.
+        self.assertIn("!(mDualTouchOnly && !mKeyReplayTouch && overlaypause::isPadEvent(ev.type, ev.code)\n"
+                      "                  && !(mAnbernicHeld && fdHotkeys(fd)))", self.left(INPUT))
         # Pop-ups wait for a touch-only menu as for the Quick Menu.
         self.assertIn('if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";', prompt)
 

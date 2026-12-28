@@ -1298,8 +1298,9 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
     // A touch-only menu over a game in Dual Screen (the map opened from Nano's menus there, as Game
     // Options > Button Labels): the pad is the game's, so the map and its editor leave it to the pad gate
     // after this, as a pop-up does; touch drives them. The map raised over the game alone keeps the pad,
-    // and a press with the Anbernic button held is still a chord.
-    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(type, code)) {
+    // and a press with the Anbernic button held is still a chord (player 1's: fdHotkeys).
+    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && overlaypause::isPadEvent(type, code)
+        && !(mAnbernicHeld && fdHotkeys(fd))) {
         // A direction taken with the Anbernic button held, which was let go first, ends here: its release
         // is the game's, so nothing else would stop it repeating (review54).
         ui->input = bmap::NavInput(bmap::NavConfig());

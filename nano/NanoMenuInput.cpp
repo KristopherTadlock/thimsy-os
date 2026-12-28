@@ -2071,23 +2071,24 @@ bool NanoMenu::pairButtonKey(uint16_t code, int32_t value) {
 // Back is held back until it is let go (devkeys::backRelease): let go on its own it goes back then,
 // or, where Back doubles as the function button, a hold of 1 to 3 s opens the Quick Menu; with
 // another key pressed meanwhile it does nothing. Pressed while the Anbernic button is held it is a
-// chord, and neither acts. Returns true when the event is taken.
+// chord, and neither acts. Another player's Back (Controller Enable off, fdHotkeys) is no hotkey and no
+// part of player 1's hold: it goes back as it is pressed, as their other buttons act. A release goes by
+// its press. Returns true when the event is taken.
 bool NanoMenu::backKey(int32_t value) {
     if (value == 2) return true;
+    if (!fdHotkeys(mCurrentInputFd) && !(value == 0 && mBackHeld && mBackFd == mCurrentInputFd)) return false;
     const int64_t now = android::uptimeMillis();
     if (value == 1) {
         mBackHeld = true;
-        // Another player's Back goes back in the menu; it is no part of player 1's chord (fdHotkeys).
-        mBackUsed = mAnbernicArmed && fdHotkeys(mCurrentInputFd);
-        if (mBackUsed) mAnbernicArmed = false;
+        mBackUsed = mAnbernicArmed;
+        mAnbernicArmed = false;
         mBackFd = mCurrentInputFd;
         mBackDownMs = now;
         return true;
     }
     if (!mBackHeld) return true;   // its press was taken elsewhere, or before nano showed
     mBackHeld = false;
-    const bool shared = devkeys::current().sharedBack && fdHotkeys(mBackFd);
-    switch (devkeys::backRelease(shared, mBackUsed, (long)(now - mBackDownMs))) {
+    switch (devkeys::backRelease(devkeys::current().sharedBack, mBackUsed, (long)(now - mBackDownMs))) {
     case devkeys::BackRelease::Back:
         mKeyReplay.push_back({KEY_BACK, 1, false});
         mKeyReplay.push_back({KEY_BACK, 0, false});
@@ -3492,10 +3493,11 @@ bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
     return false;
 }
 
-// Back is down on a device, whichever player's: the Quick Resume splash asks before a hold counts, since
-// the release may be among lost events.
+// Player 1's Back is down (fdHotkeys): the Quick Resume splash asks before a hold counts, since the
+// release may be among lost events.
 bool NanoMenu::backPhysicallyDown() {
     for (int fd : mInputFds) {
+        if (!fdHotkeys(fd)) continue;
         unsigned char state[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
         for (int code = 0; code <= KEY_MAX; code++)
@@ -4097,9 +4099,11 @@ void NanoMenu::pollInput() {
             // KEY_F10 and KEY_BACK, as below.
             // Not the pad under a touch-only pop-up on the second screen (Dual Screen over a game): the game
             // has the pad, and the pad gate below drops it for Nano.
-            // A press with the Anbernic button held is a chord and still the pop-up's to swallow.
+            // A press with the Anbernic button held is a chord and still the pop-up's to swallow; another
+            // player's then is still the game's (fdHotkeys).
             if (!touchEv && (mPromptUp || !mPromptSwallowUp.empty()) &&
-                !(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))) {
+                !(mDualTouchOnly && !mKeyReplayTouch && overlaypause::isPadEvent(ev.type, ev.code)
+                  && !(mAnbernicHeld && fdHotkeys(fd)))) {
                 int pc = ev.code;
                 if (ev.type == EV_KEY && pc != KEY_F10 && devkeys::isFunctionCode(pc)) pc = KEY_F10;
                 else if (ev.type == EV_KEY && pc != KEY_BACK && devkeys::current().isBack(pc)) pc = KEY_BACK;
@@ -4183,7 +4187,7 @@ void NanoMenu::pollInput() {
             // A button pressed while the Anbernic button is held makes it a chord: the Quick Menu does
             // not open on its release, and the chord's button does nothing here. A Volume key still
             // goes on, as Anbernic + Volume (brightness).
-            if (mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
+            if (chordKey && mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
                 && (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN)) {
                 mAnbernicArmed = false;
             } else if (chordKey && mAnbernicArmed && ev.value != 0
@@ -4746,7 +4750,7 @@ void NanoMenu::pollInput() {
                 // the button's own events, and is cleared wherever its release can be missed
                 // (inputEventsLost, the overlay raise and hide), so plain volume stays volume.
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
-                    if (mAnbernicHeld && anbernicPhysicallyDown()) {   // a release can have been drained
+                    if (mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
                                                                       nanoseam::hud::present())) {
