@@ -554,6 +554,12 @@ static bool sdCardKey(const std::string& card, bool mayRead, std::string* key) {
     return known;
 }
 
+// Read here (a worker thread) so that sdCardKey knows it on the render thread.
+void sdCardSerialRead(const std::string& card) {
+    std::string key;
+    sdCardKey(card, true, &key);
+}
+
 // What system_server says of pkg's card groups (NanoPermGrantBridge's decision, emusync::kCardGroupsProp):
 // 1 yes, 0 no, -1 not published yet.
 static int sdCardGroups(const std::string& pkg) {
@@ -2649,7 +2655,9 @@ bool NanoMenu::emuMoveAuto() {
     if (sd.empty()) return false;
     property_set(kEmuSdProp, "1");
     mSdMoveRoot = sd;
-    sdCardKey(sd, false, &mEmuSdAdoptingId);   // adopted once the move is done (the home doesn't again); its sync read the serial
+    // Adopted once the move is done (the home doesn't again). Its sync read the serial: not known, it is
+    // another card than the one synced, and the home looks at it (emuSdTick).
+    if (!sdCardKey(sd, false, &mEmuSdAdoptingId)) { mEmuSdAdoptingId.clear(); return false; }
     emuMoveStart();
     if (mFileJobKind != 4) emuSdAdoptDone(!mEmuMoveBusy && !mEmuMoveRefused);
     return mFileJobKind == 4;
@@ -2666,6 +2674,7 @@ void NanoMenu::emuSettingsSyncAsync(const std::string& card, bool appWins, bool 
     mEmuSyncRunning++;
     std::thread([this, card, appWins, adopt]() {
         nanoThreadNormalPriority();   // not the render thread's real-time priority, nor its children's
+        sdCardSerialRead(card);   // also when the sync stops before it asks: setup adopts the card next (emuMoveAuto)
         mEmuSyncRestored += emuSettingsSync(card, std::string(), false, appWins, adopt);
         mEmuSyncRunning--;
         mEmuSyncDone = true;   // the home looks at once (an adoption's move waits on it)
@@ -4428,10 +4437,13 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     // keeping this device's settings: the move promised nothing is overwritten.
     if (kind == 4 && mEmuSdAdoptingId.empty() && !mSdMoveQuietJob && committed && !cancelled && !mSdMoveRoot.empty()
         && mSdMoveRoot == emuSdSlotCard()) {
-        sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId);
-        char adopted[PROPERTY_VALUE_MAX] = {};
-        property_get(kEmuSdCardProp, adopted, "");
-        if (!emusync::sameCard(mEmuSdAdoptingId, adopted)) property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());
+        if (sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId)) {   // the job read its serial
+            char adopted[PROPERTY_VALUE_MAX] = {};
+            property_get(kEmuSdCardProp, adopted, "");
+            if (!emusync::sameCard(mEmuSdAdoptingId, adopted)) property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());
+        } else {
+            mEmuSdAdoptingId.clear();   // another card is in by now: the home looks at it (emuSdTick)
+        }
     }
     if (kind == 4) emuSdAdoptDone(committed && !cancelled);
     if (kind == 4 && mSdMoveQuietJob) {   // the look after a game: what failed is not tried again this boot

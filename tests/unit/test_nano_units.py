@@ -2714,6 +2714,24 @@ class MoveGateWiring(util.TestCase):
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
 
+    def test_a_move_records_the_card_by_its_serial(self):
+        """The RG Cube gives every card the same id. A move from the menu with Keep Emulator Files on microSD
+        off, or setup's after a sync that stopped at once, adopted the card by the id alone, as nothing had
+        read its serial: the home then took it for the card synced before and asked about it. Both workers
+        read it first, and a card it is not known of is left to the home."""
+        folder, move = nano_sources(["NanoMenuPS3Folder.cpp", "NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        job = SdAdoptWiring.body(folder, "void NanoMenu::fileCopyThreadFunc(")
+        self.assertLess(job.index("    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);"),
+                        job.index("nanofilejob::run(std::move(pairs), h);"))
+        sync = SdAdoptWiring.body(move, "void NanoMenu::emuSettingsSyncAsync(")
+        self.assertLess(sync.index("sdCardSerialRead(card);"), sync.index("emuSettingsSync(card, "))
+        self.assertIn("    if (!sdCardKey(sd, false, &mEmuSdAdoptingId)) { mEmuSdAdoptingId.clear(); return false; }\n",
+                      SdAdoptWiring.body(move, "bool NanoMenu::emuMoveAuto()"))
+        finish = SdAdoptWiring.body(move, "void NanoMenu::sdMoveFinish(")
+        known = finish.index("if (sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId)) {")
+        self.assertLess(known, finish.index("property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());"))
+        self.assertLess(finish.index("mEmuSdAdoptingId.clear();", known), finish.index("emuSdAdoptDone("))
+
     def test_an_adoption_that_waits_for_the_home_holds_no_launch(self):
         """A new card's adoption goes on only at the home (emuSdTick), so under a browser opened meanwhile
         every emulator was refused, "Emulator files are moving...", until the browser was left. Its settings
