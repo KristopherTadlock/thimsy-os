@@ -66,7 +66,7 @@ reload, mirror `nano_systems.json`):
   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
   "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
 ```
-The library is written on a thread of its own (`mLibraryWriter`, the video library's too), the newest
+The library is written on a thread of its own (`mLibraryWriter`, the video and photo libraries' too), the newest
 state last (`NanoLibraryFile.h`), and the `.m3u` files on another (`mMusicM3uWriter`): a share that has
 stopped answering never holds up the library. `~NanoMenu` waits up to 3 s for the playlists, then up to 3 s
 for the library, which has the changes a playlist's file did not take. A sleep, a power-off and the start

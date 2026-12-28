@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-// A media library's file (nano_music.json, nano_video.json) as one of the two Nanos has it: the menu's
-// thread hands copies over, the writer's thread makes the newest into text and puts it on the drive. The
-// home's Nano and the menu over a game each have their own copy of the library, so a write that finds the
-// file changed since this process last read or wrote it is not made: the menu reads the file again.
+// A media library's file (nano_music.json, nano_video.json, nano_photo.json) as one of the two Nanos has
+// it: the menu's thread hands copies over, the writer's thread makes the newest into text and puts it on
+// the drive. The home's Nano and the menu over a game each have their own copy of the library, so a write
+// that finds the file changed since this process last read or wrote it is not made: the menu reads the
+// file again.
 // Header only, plain POSIX, no platform call.
 #pragma once
 

@@ -455,18 +455,16 @@ bool NanoMenu::musicEmbeddedArtPixels(const std::string& path, int maxDim,
 // ---------------------------------------------------------------------------
 // Config persistence (nano_photo.json, atomic write + mtime reload).
 // ---------------------------------------------------------------------------
-int64_t NanoMenu::photoConfigStamp() const {
-    struct stat st;
-    if (stat("/data/system/nano_photo.json", &st) != 0) return -1;
-    return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
-}
-
 bool NanoMenu::loadPhotoConfig() {
-    const char* path = "/data/system/nano_photo.json";
     mPhotoCfgLoadErr = false;
-    mPhotoCfgStamp = photoConfigStamp();   // before the read: a change during it is loaded again
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) { mPhotoCfgStamp = -1; return false; }   // absent: clean start, safe to save
+    int fd = open(mPhotoFile->path().c_str(), O_RDONLY);
+    if (fd < 0) {   // absent: clean start, safe to save; there but not readable: never written over
+        mPhotoCfgLoadErr = errno != ENOENT;
+        mPhotoFile->wasRead(-1);
+        return false;
+    }
+    struct stat st;
+    mPhotoFile->wasRead(fstat(fd, &st) == 0 ? libraryfile::stampOf(st) : -1);
     std::string content;
     char b[4096]; ssize_t n;
     bool readErr = false;
@@ -520,19 +518,14 @@ bool NanoMenu::loadPhotoConfig() {
     return true;
 }
 
-bool NanoMenu::savePhotoConfig() {
-    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
-    if (mPhotoCfgLoadErr) {
-        ALOGW("NanoMenu: NOT saving nano_photo.json - prior load failed (avoiding data loss)");
-        return false;
-    }
+std::string NanoMenu::photoLibraryText(const PhotoLibrary& lib) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(kPhotoMetaVersion);
     njson::Value folders = njson::Value::makeArray();
-    for (const auto& f : mPhotoFolders) folders.arr.push_back(njson::Value::makeString(f));
+    for (const auto& f : lib.folders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
     njson::Value photos = njson::Value::makeArray();
-    for (const auto& it : mPhotos) {
+    for (const auto& it : lib.photos) {
         njson::Value v = njson::Value::makeObject();
         v.set("file") = njson::Value::makeString(it.file);
         v.set("n") = njson::Value::makeString(it.name);
@@ -545,7 +538,7 @@ bool NanoMenu::savePhotoConfig() {
     }
     root.set("photos") = std::move(photos);
     njson::Value pls = njson::Value::makeArray();
-    for (const auto& p : mPhotoPlaylists) {
+    for (const auto& p : lib.playlists) {
         njson::Value v = njson::Value::makeObject();
         v.set("name") = njson::Value::makeString(p.name);
         njson::Value fs = njson::Value::makeArray();
@@ -554,17 +547,28 @@ bool NanoMenu::savePhotoConfig() {
         pls.arr.push_back(std::move(v));
     }
     root.set("playlists") = std::move(pls);
-    std::string text = njson::serialize(root, true);
-    const char* path = "/data/system/nano_photo.json";
-    if (!atomicfile::writeFile(path, text)) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+    return njson::serialize(root, true);
+}
+
+// Copied here, made into text and written on the writer's thread, as the music and video libraries: a scan
+// that a card starts by itself ends in a save while the menu is in use.
+bool NanoMenu::savePhotoConfig() {
+    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
+    if (mPhotoCfgLoadErr) {
+        ALOGW("NanoMenu: NOT saving nano_photo.json - prior load failed (avoiding data loss)");
         return false;
     }
-    (void)chown(path, 0, 0);
-    (void)chmod(path, 0644);
+    mPhotoFile->hand(std::make_unique<PhotoLibrary>(PhotoLibrary{mPhotoFolders, mPhotos, mPhotoPlaylists}));
     mPhotoCfgVersion = kPhotoMetaVersion;
-    mPhotoCfgStamp = photoConfigStamp();
-    ALOGD("NanoMenu: wrote nano_photo.json (%zu photos)", mPhotos.size());
+    mediaWorkerPost(mLibraryWriter,
+        [file = mPhotoFile](std::string&) {
+            return libraryPut(file->put(photoLibraryText), file->path());
+        },
+        [this](bool ok, const std::string&) {
+            if (ok) return;
+            if (mPvActive) pvShowMsg(trDyn("Save failed"), 1600.0f);
+            else photoShowBanner(trDyn("Save failed"));
+        });
     return true;
 }
 

@@ -4517,7 +4517,7 @@ bool NanoMenu::threadLoop() {
                     if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
                         musicScanAsync();
                     // Photo library: same external-reload / drain / pending-retry as music.
-                    if (mPhotoLoaded && photoConfigStamp() != mPhotoCfgStamp) {
+                    if (mPhotoLoaded && libraryWriterIdle() && mPhotoFile->changed()) {
                         if (mPhotoScanRunning || mPhotoScanReady) mPhotoScanPending = true;
                         loadPhotoConfig();
                         mPhotoCatsStale = true;

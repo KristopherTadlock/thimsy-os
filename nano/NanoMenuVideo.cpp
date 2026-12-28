@@ -297,20 +297,7 @@ void NanoMenu::saveVideoConfig() {
         VideoLibrary{mVideoCfgVersion, mVideoFolders, mVideos, mVideoResumeAway, mVideoPlaylists}));
     mediaWorkerPost(mLibraryWriter,
         [file = mVideoFile](std::string&) {
-            switch (file->put(videoLibraryText)) {
-            case libraryfile::Put::Written:
-                VLOGI("NanoMenu: wrote %s", file->path().c_str());
-                return true;
-            case libraryfile::Put::Nothing:
-                return true;
-            case libraryfile::Put::Changed:
-                VLOGW("NanoMenu: %s has been written by the other Nano; it is read again", file->path().c_str());
-                return false;
-            case libraryfile::Put::Failed:
-                break;
-            }
-            VLOGW("NanoMenu: cannot write %s (errno %d)", file->path().c_str(), errno);
-            return false;
+            return libraryPut(file->put(videoLibraryText), file->path());
         }, nullptr);
 }
 

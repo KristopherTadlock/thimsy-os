@@ -42,7 +42,7 @@
 
 #include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
-#include "NanoLibraryFile.h"   // nano_music.json and nano_video.json, written on a thread
+#include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
 #include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
@@ -5105,7 +5105,7 @@ private:
     std::vector<MusicPlaylist> mMusicDeleting;       // whose file is being deleted: out of the menu, but in
                                                      // nano_music.json until the file is gone
     std::set<std::string> mMusicDeleteUnsure;        // .m3u paths Nano ended on before it knew that
-    // The music and the video library are written on one thread, the .m3u playlists on another: a share
+    // The music, video and photo libraries are written on one thread, the .m3u playlists on another: a share
     // that has stopped answering holds up the playlists only. What waits is replaced by a newer state, so
     // many quick changes make few writes. Each is made at its first write.
     struct MusicWrites {
@@ -5114,7 +5114,7 @@ private:
         std::map<std::string, nanom3u::Written> written;         // what each file has of the changes
     };
     std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
-    std::unique_ptr<nanost::Worker<int>> mLibraryWriter;    // nano_music.json, nano_video.json
+    std::unique_ptr<nanost::Worker<int>> mLibraryWriter;    // nano_music.json, nano_video.json, nano_photo.json
     std::unique_ptr<nanost::Worker<int>> mMusicM3uWriter;   // the playlists' files, their deleting too
     int mMusicM3uWrites = 0;               // asked for and not answered yet
     bool mMusicTellUnsaved = false;        // a playlist may have saveFailed and not saveTold
@@ -5125,6 +5125,7 @@ private:
     void musicTellUnsaved();
     bool libraryWriterIdle() const { return !mLibraryWriter || mLibraryWriter->idle(); }
     bool musicWriterIdle() const { return libraryWriterIdle() && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
+    static bool libraryPut(libraryfile::Put did, const std::string& path);   // logs it; false: not in the file
     void libraryWriterFlush();             // waits for the library files (up to 3 s)
     void musicWriterFinish();              // ~NanoMenu: what waits is written first
     std::atomic<bool> mMusicScanReady{false};
@@ -6574,7 +6575,13 @@ private:
     std::vector<std::string>   mPhotoFolders;
     std::vector<PhotoItem>     mPhotos;
     std::vector<PhotoPlaylist> mPhotoPlaylists;
-    int64_t mPhotoCfgStamp = -1;          // mtime of nano_photo.json (cross-process reload)
+    struct PhotoLibrary {                 // what nano_photo.json holds
+        std::vector<std::string> folders;
+        std::vector<PhotoItem> photos;
+        std::vector<PhotoPlaylist> playlists;
+    };
+    std::shared_ptr<libraryfile::LibraryFile<PhotoLibrary>> mPhotoFile =
+        std::make_shared<libraryfile::LibraryFile<PhotoLibrary>>("/data/system/nano_photo.json");
     static const int kPhotoMetaVersion = 1;
     int  mPhotoCfgVersion = 0;
     bool mPhotoLoaded = false;            // library parsed once (lazy, first Photo entry)
@@ -6729,9 +6736,9 @@ private:
     bool photoStorageReady() const;
     void photoRefresh();
     // persistence + lazy load
-    int64_t photoConfigStamp() const;
     bool loadPhotoConfig();
-    bool savePhotoConfig();               // false: not written
+    static std::string photoLibraryText(const PhotoLibrary& lib);
+    bool savePhotoConfig();               // asks the writer thread, a failure is told later; false: not asked
     void photoLibraryChanged();           // mPhotos changed: drops what is kept by index into it
     void photoEnsureLoaded();
     void photoOnCatFocus();

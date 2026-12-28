@@ -277,6 +277,24 @@ void NanoMenu::mediaWorkerPost(std::unique_ptr<nanost::Worker<int>>& worker, nan
     worker->post(std::move(work), std::move(then));
 }
 
+// Writer's thread, right after put(): the log, and whether the library's change is in the file.
+bool NanoMenu::libraryPut(libraryfile::Put did, const std::string& path) {
+    switch (did) {
+    case libraryfile::Put::Written:
+        ALOGD("NanoMenu: wrote %s", path.c_str());
+        return true;
+    case libraryfile::Put::Nothing:
+        return true;
+    case libraryfile::Put::Changed:
+        ALOGW("NanoMenu: %s has been written by the other Nano; it is read again", path.c_str());
+        return false;
+    case libraryfile::Put::Failed:
+        break;
+    }
+    ALOGW("NanoMenu: cannot write %s (errno %d)", path.c_str(), errno);
+    return false;
+}
+
 // Before this process or the device may stop: what was changed last is on the drive. The panel is dark
 // or the game's start shown, never a menu in use.
 void NanoMenu::libraryWriterFlush() {
@@ -345,20 +363,7 @@ void NanoMenu::saveMusicConfig() {
     mMusicFile->hand(std::move(copy));
     mediaWorkerPost(mLibraryWriter,
         [file = mMusicFile](std::string&) {
-            switch (file->put(musicLibraryText)) {
-            case libraryfile::Put::Written:
-                ALOGD("NanoMenu: wrote %s", file->path().c_str());
-                return true;
-            case libraryfile::Put::Nothing:
-                return true;
-            case libraryfile::Put::Changed:
-                ALOGW("NanoMenu: %s has been written by the other Nano; it is read again", file->path().c_str());
-                return false;
-            case libraryfile::Put::Failed:
-                break;
-            }
-            ALOGW("NanoMenu: cannot write %s (errno %d)", file->path().c_str(), errno);
-            return false;
+            return libraryPut(file->put(musicLibraryText), file->path());
         },
         [this](bool ok, const std::string&) {
             if (!ok) mpShowMsg(trDyn("Save failed"), 1600.0f, 0);
