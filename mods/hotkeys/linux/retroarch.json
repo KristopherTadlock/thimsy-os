@@ -48,7 +48,7 @@
       "format": "retroarch_cfg",
       "mode": "once",
       "always": true,
-      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp", "contains": "shader0"},
       "values": {"video_shader_enable": "true"}
     },
     {
@@ -57,8 +57,8 @@
       "onceFile": true,
       "always": true,
       "mkdir": true,
-      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
-      "template": "#reference \"/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp\"\n"
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp", "contains": "shader0"},
+      "template": "#reference \"/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp\"\n"
     },
     {
       "file": "/storage/.config/retroarch/retroarch.cfg",

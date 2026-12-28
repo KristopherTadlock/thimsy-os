@@ -31,7 +31,7 @@ DEFS = REPO / "mods" / "emulators"
 RA_MENU_COMBO = "input_menu_toggle_gamepad_combo"
 # Thimsy's shaders as the retroarch package installs them (SYNC56, owner54-6; test_retroarch.py).
 SHIPPED_SHADERS = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/"
-SHIPPED_PRESET = SHIPPED_SHADERS + "sharp-bilinear-simple.glslp"
+SHIPPED_PRESET = SHIPPED_SHADERS + "thimsy-border.glslp"
 
 
 def _write(d: Path, name: str, obj) -> None:
@@ -117,8 +117,8 @@ class ShippedProfiles(unittest.TestCase):
 
     def test_ppsspp_provision_is_controls_and_shader(self):
         # Slice 4's non-leak pin: Linux PPSSPP gets the F-key binds in its own controls.ini,
-        # never the shared ppsspp.ini ExternalDisplay rule. SYNC56 (owner54-6): the Sharp Bilinear
-        # upscaler as the first post-shader, once, as on Android.
+        # never the shared ppsspp.ini ExternalDisplay rule. CU-BORDER-DEFAULT: Thimsy's border
+        # shader, which the ppsspp package installs, as the first post-shader, once.
         rules = self.profiles["ppsspp.json"]["provision"]
         self.assertEqual([r["file"] for r in rules],
                          ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
@@ -131,15 +131,16 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(shader["section"], "PostShaderList")
         self.assertEqual(shader["mode"], "once")
         self.assertIs(shader["always"], True)
-        self.assertEqual(shader["values"], {"PostShader1": "UpscaleSharpBilinear"})
+        self.assertEqual(shader["values"], {"PostShader1": "ThimsyBorder"})
         self.assertNotIn("template", shader)   # as Android's: PPSSPP makes ppsspp.ini itself
         self.assertNotIn("ExternalDisplay", json.dumps(rules))
-        # The same rule as Android's, on Linux's file.
+        # Android's rule on Linux's file, with the shader the Linux image adds to PPSSPP's own.
         android = [r for r in json.loads((BASE / "ppsspp.json").read_text(encoding="utf-8"))["provision"]
                    if r.get("mode") == "once"]
         self.assertEqual(len(android), 1)
-        self.assertEqual({k: v for k, v in android[0].items() if k != "file"},
-                         {k: v for k, v in shader.items() if k != "file"})
+        self.assertEqual({k: v for k, v in android[0].items() if k not in ("file", "values")},
+                         {k: v for k, v in shader.items() if k not in ("file", "values")})
+        self.assertEqual(android[0]["values"], {"PostShader1": "UpscaleSharpBilinear"})
 
     def test_ppsspp_shoulders_are_the_ones_sdl_sends(self):
         # CU-ARCD-PAD-MENUS-3: PPSSPP's default map had the PSP's L and R on button codes its SDL build
@@ -268,7 +269,7 @@ class ShippedProfiles(unittest.TestCase):
         # The preset is one the image ships: Android's own file (mods/shaders/thimsy), which the
         # retroarch package installs at SHIPPED_PRESET (test_retroarch.py ThimsyShaders), and it has a
         # shader0 for "requires" to find.
-        self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "sharp-bilinear-simple.glslp")
+        self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "thimsy-border.glslp")
                       .read_text(encoding="utf-8"))
 
     def test_retroarch_menu_combo_is_l1_r1_start_select_once(self):

@@ -266,19 +266,23 @@ class OfflineMods(ModCase):
                     self.assertIn("chown -R root:root /data/data/com.armsx2", result.calls)
 
     def test_54_shaders(self):
-        """sharp-bilinear-simple (glsl and slang presets) in /system/etc/nano_shaders, as in the repo (owner54-6)."""
+        """The border shader and sharp-bilinear-simple (glsl and slang presets) in /system/etc/nano_shaders, as in the
+        repo (owner54-6, CU-BORDER-DEFAULT)."""
         self.build(True)
         proc = self.assertOk(self.run_mod("54-shaders"))
         self.assertIn("installed the emulators' shaders in /system/etc/nano_shaders", proc.stdout)
         src = os.path.join(util.ROOT, "mods", "shaders", "thimsy")
         for rel in ("sharp-bilinear-simple.glslp", "sharp-bilinear-simple.slangp", "shaders/sharp-bilinear-simple.glsl",
-                    "shaders/sharp-bilinear-simple.slang"):
+                    "shaders/sharp-bilinear-simple.slang", "thimsy-border.glslp", "thimsy-border.slangp",
+                    "shaders/thimsy-border.glsl", "shaders/thimsy-border.slang"):
             got = f"{self.system}/etc/nano_shaders/thimsy/{rel}"
             self.assertEqual(util.slurp(got), util.slurp(os.path.join(src, rel)), rel)
             self.assertEqual(os.stat(got).st_mode & 0o777, 0o644, rel)
         # The presets name their shader relative to themselves, so the copy in GammaShader works.
         self.assertIn("shader0 = shaders/sharp-bilinear-simple.glsl", util.slurp(os.path.join(src, "sharp-bilinear-simple.glslp"), text=True))
         self.assertIn('shader0 = "shaders/sharp-bilinear-simple.slang"', util.slurp(os.path.join(src, "sharp-bilinear-simple.slangp"), text=True))
+        self.assertIn('shader0 = "shaders/thimsy-border.glsl"', util.slurp(os.path.join(src, "thimsy-border.glslp"), text=True))
+        self.assertIn('shader0 = "shaders/thimsy-border.slang"', util.slurp(os.path.join(src, "thimsy-border.slangp"), text=True))
         for rel in ("shaders/sharp-bilinear-simple.glsl", "shaders/sharp-bilinear-simple.slang"):
             self.assertIn("License: Public domain", util.slurp(os.path.join(src, rel), text=True))
         self.build(False)
