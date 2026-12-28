@@ -42,7 +42,8 @@ public:
     // duration (s), pixel size, and the video codec short name (e.g. "AVC"/"HEVC").
     struct Meta { double durationSec = 0.0; int width = 0; int height = 0; std::string vcodec; std::string acodec; };
     // The size and codec are the first video track's, the one that is played.
-    static bool probe(const std::string& path, Meta& out);
+    // longLook: as tsNeedsDescramble's (NanoTsDescramble.h), for a worker thread.
+    static bool probe(const std::string& path, Meta& out, bool longLook = false);
 
     // ---- Async open split (no UI freeze on warmup) ----
     // The blocking open work (network setDataSource/NanoHls, extractor build, codec
@@ -193,11 +194,11 @@ private:
     // MPEG-TS descramble path: HDHomeRun / ATSC captures carry a CA_descriptor in the
     // PMT even when the payload is clear, so Android's extractor reports the tracks as
     // "...scrambled" and they will not decode. For those files we feed the extractor a
-    // custom data source that rewrites the CA descriptor tag out of the PMT on the fly
+    // custom data source that takes the CA descriptors out of the PMT on the fly
     // (recomputing the section CRC), so the stream is seen as clear and the MPEG-2 video
     // decodes on the HW path. nullptr for normal files (which use setDataSourceFd).
     AMediaDataSource* mDataSource = nullptr;
-    void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + PMT pid) for mDataSource
+    void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + the program) for mDataSource
     void freeTsSource();             // delete the data source + free its userdata (after mEx)
     // IPTV: in-process HTTP/HLS fetcher backing the custom data source for openAsyncRunUrl(). Owns
     // the streaming temp file; freed after mEx in release()/releaseAsync (the extractor read

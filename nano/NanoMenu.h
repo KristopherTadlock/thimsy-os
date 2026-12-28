@@ -5889,8 +5889,9 @@ private:
     std::shared_ptr<libraryfile::LibraryFile<VideoLibrary>> mVideoFile =
         std::make_shared<libraryfile::LibraryFile<VideoLibrary>>("/data/system/nano_video.json");
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
-    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
-    static const int kVideoMetaVersion = 6;
+    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off);
+    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised)
+    static const int kVideoMetaVersion = 7;
     int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
@@ -6160,7 +6161,8 @@ private:
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks
     int mVidSubCur = -1;                     // -1 = Off, else index into mVidSubTracks
-    void vidBuildTracks(const std::string& file);   // enumerate audio + embedded text subs + sidecars
+    // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
+    void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
     void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
