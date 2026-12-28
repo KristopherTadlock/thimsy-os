@@ -745,7 +745,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    the other panel of Dual Screen, are dark until the next frame, as before (CU-ARCD-JOEY64-3).
    The file stays open when the launch is over, for the launcher's last picture on the way home:
    `sys.thimsy.launch.picture` tells Nano to go on from it. When no Nano has taken it after 10 s the
-   session closes the file, and the kernel's console replaces the picture. Between two games, and
+   session turns the planes and the CRTCs off and closes the file: the kernel's console replaces the
+   picture, unless a parked game has the card open too (the screen is dark then). Between two games, and
    before a launch that follows another, the session turns the overlay planes off that still show
    something (CU-ARCD-19).
 4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
