@@ -1664,6 +1664,7 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
         int64_t v = 0;
         if (d.partn == 0 && parseInt64(ev->get("PARTN"), &v)) d.partn = static_cast<int>(v);
         if (d.partName.empty()) d.partName = ev->get("PARTNAME");
+        if (d.partUuid.empty()) d.partUuid = ev->get("PARTUUID");
     }
     if (d.partition) {
         PartTable t;
@@ -1671,7 +1672,7 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
         if (readPartTableFile(P("/dev/" + d.disk), sysfs_.logicalBlockSize(d.disk), &t, &err)) {
             d.table = t.scheme;
             d.whereListed = partitionIsWhereListed(t, d.partn, d.startSector, d.sizeBytes / 512,
-                                                   sysfs_.logicalBlockSize(d.disk));
+                                                   sysfs_.logicalBlockSize(d.disk), d.partUuid);
             if (const PartEntry* e = t.entry(d.partn)) {
                 d.partType = e->type;
                 if (d.partName.empty()) d.partName = e->name;
