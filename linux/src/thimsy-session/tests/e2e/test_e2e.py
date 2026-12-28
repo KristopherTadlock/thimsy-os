@@ -1788,11 +1788,49 @@ class FullBatteryUnplugged(ChargerWakes):
         self.assertEqual(self.suspends(), before)
 
 
+# A family hook that holds a wake's last steps while /hold is there, and says so with /held.
+HOLD_THE_WAKE = ('[ "$1" = sleep-post ] && [ -e "$THIMSY_ROOT/hold" ] || exit 0\n'
+                 ': > "$THIMSY_ROOT/held"\n'
+                 'while [ -e "$THIMSY_ROOT/hold" ]; do sleep 0.05; done\n')
+
+
+class HeldDarkWake(ChargerWakes):
+    """No test of its own: the second session of UnplugCheckedInTheDark, whose power is in for the same
+    20 s. Its family hook holds a wake's last steps while /hold is there."""
+
+    PERCENT = "60"
+    started = 0.0
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/usr/share/thimsy/family/rk3566/hook", HOLD_THE_WAKE, 0o755)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.started = time.monotonic()
+
+
 class UnplugCheckedInTheDark(ChargerWakes):
     """Below 95 % the screen stays dark for the 10 s look at an unplug. Power lights it at once, also in
     the first second, when a press after a lit wake is ignored."""
 
     PERCENT = "60"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.addClassCleanup(HeldDarkWake.doClassCleanups)   # also when its start fails
+        HeldDarkWake.setUpClass()
+        SessionCase.running = cls
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            HeldDarkWake.tearDownClass()
+        finally:
+            super().tearDownClass()
 
     def test_01_power_lights_the_screen_during_the_look(self):
         # An unplug counts only once the power was in for 20 s, here since the session's start.
@@ -1801,9 +1839,16 @@ class UnplugCheckedInTheDark(ChargerWakes):
         self.r.write(self.AC + "/online", "0\n")
         self.count(4)
         self.logs("doze: PlugWake: an unplug is being checked")
+        self.sync()   # the doze has begun: the tap comes through the loop, and the next one is no wake's own
         self.assertEqual(self.level(), "0")
         self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
         self.wait_lit()
+        # Seen: the look is over, and the next tap suspends at once instead of dozing for it.
+        self.logs("PlugWake: the screen came on: the unplug is not checked any more")
+        self.sleep()
+        self.count(3)   # something else woke it: Power
+        self.wait_lit()
+        self.assertEqual(self.log().count("doze: PlugWake: an unplug is being checked"), 1)
         self.assertNotIn("the power is still out 10 s after the unplug", self.log())
 
     def test_02_a_tap_as_the_cable_goes_back_in_lights_the_screen(self):
@@ -1833,6 +1878,35 @@ class UnplugCheckedInTheDark(ChargerWakes):
         self.assertEqual(self.level(), "100")
         self.assertEqual(self.suspends(), before)
 
+    def test_03_a_tap_in_the_dark_wakes_last_steps_ends_the_look(self):
+        # The wake says "awake", the doze "sleeping" and the tap "awake" again in one turn of the loop.
+        # The earlier sleep and wake matter: the modules have heard "awake" before.
+        s = HeldDarkWake()
+        SessionCase.running = HeldDarkWake   # a wait that times out shows this session's log
+        self.addCleanup(setattr, SessionCase, "running", type(self))
+        s.sleep()
+        s.count(3)   # something else woke it: Power
+        s.wait_lit()
+        s.sync()
+        sleep_until(max(HeldDarkWake.started + 20.2, time.monotonic() + 1.2))
+        s.r.write("/hold", "")
+        s.sleep()
+        s.r.write(s.AC + "/online", "0\n")
+        s.count(4)   # the charger woke it
+        wait_for(lambda: os.path.exists(s.r.p("/held")), what="the wake's last steps")
+        s.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
+        os.unlink(s.r.p("/hold"))
+        s.logs("Power, pressed while the screen was kept dark, wakes the screen")
+        s.logs("PlugWake: the screen came on: the unplug is not checked any more")
+        s.wait_lit()
+        # The next tap suspends at once instead of dozing for the look.
+        sleep_until(time.monotonic() + 1.2)
+        s.sleep()
+        s.count(3)   # something else woke it: Power
+        s.wait_lit()
+        self.assertEqual(s.log().count("doze: PlugWake: an unplug is being checked"), 1)
+        self.assertNotIn("the power is still out 10 s after the unplug", s.log())
+
 
 class PowerAfterASecondDarkWake(ChargerWakes):
     """A press in the last steps of a dark wake that followed another one: the loop reads it before the
@@ -1841,10 +1915,7 @@ class PowerAfterASecondDarkWake(ChargerWakes):
     @classmethod
     def prepare(cls, r: Root) -> None:
         super().prepare(r)
-        r.write("/usr/share/thimsy/family/rk3566/hook",
-                '[ "$1" = sleep-post ] && [ -e "$THIMSY_ROOT/hold" ] || exit 0\n'
-                ': > "$THIMSY_ROOT/held"\n'
-                'while [ -e "$THIMSY_ROOT/hold" ]; do sleep 0.05; done\n', 0o755)
+        r.write("/usr/share/thimsy/family/rk3566/hook", HOLD_THE_WAKE, 0o755)
 
     def test_the_press_lights_the_screen(self):
         self.sleep()

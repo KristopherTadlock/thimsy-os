@@ -18538,10 +18538,10 @@ index 00000000000..23232f4370c
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java b/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java
 new file mode 100644
-index 00000000000..d5f1d6f3086
+index 00000000000..4ac913377d3
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,152 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18576,7 +18576,8 @@ index 00000000000..d5f1d6f3086
 + * <li>an unplug, or a change of the plug type (AC and USB), wakes it only when the power was steady
 + *     for {@link #WINDOW_MS} or longer, and never with the battery at {@link #FULL_LEVEL} % or more;
 + * <li>an unplug with the screen off wakes it {@link #UNPLUG_WAIT_MS} later, and only if the power is
-+ *     still out then, so a short blip never wakes it;
++ *     still out then, so a short blip never wakes it, and only if the screen stayed off: once it
++ *     came on, the unplug was seen ({@link #screenOn});
 + * <li>a change within {@link #WINDOW_MS} of the last one is no user activity either, so a source
 + *     that keeps flipping does not hold the screen on.
 + * </ul>
@@ -18664,6 +18665,16 @@ index 00000000000..d5f1d6f3086
 +        final long t = since(mLaterSinceMs, now);
 +        mLaterSinceMs = NEVER;
 +        return !powered && t >= 0 && t <= UNPLUG_WAIT_MS + WINDOW_MS;
++    }
++
++    /**
++     * The screen is on: an unplug that still waited has been seen, so it must not end a sleep the
++     * player asks for after that. Whether one waited.
++     */
++    boolean screenOn() {
++        final boolean waited = waiting();
++        mLaterSinceMs = NEVER;
++        return waited;
 +    }
 +
 +    /** Whether a {@link #WAKE_LATER} is waiting for {@link #takeLater}. */
@@ -18848,10 +18859,17 @@ index 1fed910a73b..2f204c70c19 100644
      /**
       * Updates the value of mStayOn.
       * Sets DIRTY_STAY_ON if a change occurred.
-@@ -3327,10 +3429,26 @@ public final class PowerManagerService extends SystemService
+@@ -3327,10 +3429,33 @@ public final class PowerManagerService extends SystemService
          }
          mHandler.removeMessages(MSG_USER_ACTIVITY_TIMEOUT);
  
++        // Thimsy: the screen came on while an unplug waited to wake it (every wake comes through
++        // here, DIRTY_WAKEFULNESS): the player saw it, so a sleep after that is not ended by it.
++        if (getGlobalWakefulnessLocked() == WAKEFULNESS_AWAKE && mGammaosPlugWake.screenOn()) {
++            mHandler.removeMessages(MSG_GAMMAOS_PLUG_WAKE);
++            setGammaosPlugSuspendBlockerLocked(false);
++        }
++
 +        // Thimsy: read Nano mode's pin once for the whole summary. When it has just ended (a game
 +        // exited, a video or a copy finished), the timeout counts from now in every awake group,
 +        // so the screen gets the full timeout, its dim included, instead of sleeping at once on
@@ -18876,7 +18894,7 @@ index 1fed910a73b..2f204c70c19 100644
          final long screenDimDuration = getScreenDimDurationLocked(screenOffTimeout);
          screenOffTimeout =
                  getScreenOffTimeoutWithFaceDownLocked(screenOffTimeout, screenDimDuration);
-@@ -3482,13 +3600,16 @@ public final class PowerManagerService extends SystemService
+@@ -3482,13 +3607,16 @@ public final class PowerManagerService extends SystemService
                  }
  
                  // GammaOS Nano: keep display always bright while nano forces it on
@@ -18898,7 +18916,7 @@ index 1fed910a73b..2f204c70c19 100644
                  }
  
                  hasUserActivitySummary |= groupUserActivitySummary != 0;
-@@ -3676,60 +3797,31 @@ public final class PowerManagerService extends SystemService
+@@ -3676,60 +3804,31 @@ public final class PowerManagerService extends SystemService
      }
  
      // GammaOS Nano: when to pin the display bright in nano mode, overriding the normal
@@ -18979,7 +18997,7 @@ index 1fed910a73b..2f204c70c19 100644
              return Long.MAX_VALUE;
          }
          long timeout = mScreenOffTimeoutSetting;
-@@ -5180,6 +5272,8 @@ public final class PowerManagerService extends SystemService
+@@ -5180,6 +5279,8 @@ public final class PowerManagerService extends SystemService
              pw.println("  mWakefulnessChanging=" + mWakefulnessChanging);
              pw.println("  mIsPowered=" + mIsPowered);
              pw.println("  mPlugType=" + mPlugType);
@@ -18988,7 +19006,7 @@ index 1fed910a73b..2f204c70c19 100644
              pw.println("  mBatteryLevel=" + mBatteryLevel);
              pw.println("  mDreamsBatteryLevelDrain=" + mDreamsBatteryLevelDrain);
              pw.println("  mDockState=" + mDockState);
-@@ -5891,6 +5985,9 @@ public final class PowerManagerService extends SystemService
+@@ -5891,6 +5992,9 @@ public final class PowerManagerService extends SystemService
                      cleanupProximity();
                      ((Runnable) msg.obj).run();
                      break;

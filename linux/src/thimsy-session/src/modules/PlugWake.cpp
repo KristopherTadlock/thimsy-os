@@ -101,8 +101,15 @@ class PlugWakeModule : public Module {
         return true;
     }
 
-    void onKeyChanged(Context&, const std::string& key, const std::string& value) override {
-        if (key == kPowerStateKey) powerState_ = value;
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
+        if (key != kPowerStateKey) return;
+        powerState_ = value;
+        // Lit before the 10 s were over (Power, the lid): the player has seen the unplug, and a sleep
+        // after that must not be ended by it. A wake kept dark says "awake" too: nobody saw that one.
+        if (value != "awake" || ctx.screenKeptOff() || !rule_.checkPending()) return;
+        ctx.log("the screen came on: the unplug is not checked any more");
+        rule_.cancelCheck();
+        releaseDoze(ctx);
     }
 
     void onUevent(Context& ctx, const Uevent&) override {

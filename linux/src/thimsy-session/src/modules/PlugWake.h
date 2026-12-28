@@ -15,7 +15,9 @@
 //     bank or dock that switches itself off and on at a full battery's small current);
 //   - an unplug wakes it only after the power was in for 20 s or more, never at 95 % or more, and
 //     with the screen off only if the power is still out 10 s later (the device dozes meanwhile: the
-//     screen off, a doze reason holding it up); a blip, the power back within 10 s, never wakes it;
+//     screen off, a doze reason holding it up); a blip, the power back within 10 s, never wakes it,
+//     and a screen lit meanwhile (Power, the lid) ends the check: the player has seen the unplug, and
+//     a sleep after that is theirs;
 //   - the times count deep sleep (CLOCK_BOOTTIME), so a device that slept unplugged for hours wakes
 //     when it is plugged in.
 //
@@ -70,6 +72,8 @@ class PlugWakeRule {
     PlugVerdict change(bool online, Ms now, bool screenOff, int level);
     // At checkAt(): Wake when the power is still out, else StayOff. None when nothing waits.
     PlugVerdict check(bool online, Ms now);
+    // The screen came on before checkAt(): the unplug has been seen, nothing waits any more.
+    void cancelCheck() { pending_ = false; }
     bool checkPending() const { return pending_; }
     Ms checkAt() const { return pending_ ? unplugAt_ + config_.unplugWaitMs : kNever; }
     bool online() const { return online_; }
