@@ -1571,7 +1571,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         // value right-aligned so the enable state reads at a glance (user 2026-07-30).
         const int  iconIdx     = items[i].data ? items[i].data->icon : -1;   // -1 = Quick/dynamic (no DATA node)
         const bool genericIcon = (iconIdx == 22);                            // shared placeholder settings glyph
-        const bool hasIcon     = items[i].iconTex && !genericIcon;
+        const GLuint rowIcon   = videoRowIcon(items[i]);
+        const bool hasIcon     = rowIcon && !genericIcon;
         const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                   || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
                                   || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
@@ -1621,7 +1622,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
             drawText(lbl.c_str(), labelLeft, Y(rowY + 6.0f), fs, ic, ic, ic, 1.0f);
         } else if (hasIcon) {
             float isz = S(18.0f);
-            drawIconTex(items[i].iconTex, X(bx + 8.0f), Y(rowY + (bh - 18.0f) * 0.5f), isz, isz, ic, ic, ic, 1.0f);
+            drawIconTex(rowIcon, X(bx + 8.0f), Y(rowY + (bh - 18.0f) * 0.5f), isz, isz, ic, ic, ic, 1.0f);
             float labelLeft = X(bx + 32.0f);                                 // label left-aligned after the icon
             float lmax = rightEdge - labelLeft;
             float lw = measureText(lbl.c_str(), fs);
@@ -2932,10 +2933,12 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
             }
         }
         NdsPal gp = ndsPal();
-        if (it->iconTex) {
-            if (it->flatOwnTint)  drawIconTex(it->iconTex, ix, iy, sz, sz, it->iconR, it->iconG, it->iconB, 1.0f);  // keep the item's own colour (e.g. the red loveheart)
-            else if (it->nmapTex) drawIconTex(it->iconTex, ix, iy, sz, sz, gp.glyphR, gp.glyphG, gp.glyphB, 1.0f);  // flat glyph (theme-tinted, dark on light / light on dark)
-            else                  drawIconTex(it->iconTex, ix, iy, sz, sz, 1.0f, 1.0f, 1.0f, 1.0f);      // colour art
+        GLuint iconNmap = 0;
+        const GLuint iconTex = videoRowIcon(*it, &iconNmap);
+        if (iconTex) {
+            if (it->flatOwnTint)  drawIconTex(iconTex, ix, iy, sz, sz, it->iconR, it->iconG, it->iconB, 1.0f);  // keep the item's own colour (e.g. the red loveheart)
+            else if (iconNmap)    drawIconTex(iconTex, ix, iy, sz, sz, gp.glyphR, gp.glyphG, gp.glyphB, 1.0f);  // flat glyph (theme-tinted, dark on light / light on dark)
+            else                  drawIconTex(iconTex, ix, iy, sz, sz, 1.0f, 1.0f, 1.0f, 1.0f);      // colour art
         }
         // Deliberately NO drawGlassIcon fallback on the DSi theme: the glass/normal-map relit look is
         // XMB-only. A builder that set only nmapTex (no colour tex) degrades to no icon, never glass.
@@ -4041,7 +4044,7 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
         if (s >= 0 && s < (int)its.size()) { sub = its[s].label; selItem = &its[s]; }
     }
     // For a focused item/app/game inside a category or submenu, use that item's own icon.
-    if (selItem) { hlIconTex = selItem->iconTex; hlNmapTex = selItem->nmapTex;
+    if (selItem) { hlIconTex = videoRowIcon(*selItem, &hlNmapTex);
                    hlIconR = selItem->iconR; hlIconG = selItem->iconG; hlIconB = selItem->iconB;
                    hlOwnTint = selItem->flatOwnTint; }
     if (head.empty()) head = "Thimsy";
@@ -7437,6 +7440,7 @@ void NanoMenu::render() {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
         musicWriterTick();       // the music library and playlists: what became of a save (same reason)
+        videoPosterTick(true);   // the video rows' posters
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home

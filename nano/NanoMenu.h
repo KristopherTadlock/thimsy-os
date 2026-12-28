@@ -44,6 +44,7 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json and nano_video.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
@@ -5853,7 +5854,6 @@ private:
     void saveVideoConfig();                 // asks the writer thread
     void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
-    GLuint videoIconRead(const std::string& videoPath);                                       // (def in NanoMenuPhotos.cpp)
     void videoScanAsync();
     void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
                              int cfgVersion);
@@ -5868,10 +5868,13 @@ private:
     // path) and show it as the video's column icon instead of the film badge.
     bool   videoIconWrite(const std::string& videoPath, const uint8_t* rgba, int w, int h);  // (def in NanoMenuPhotos.cpp: reaches the static cache helpers)
     bool   videoIconExists(const std::string& videoPath);   // 'v' poster present on disk? (def in NanoMenuPhotos.cpp)
-    GLuint videoIconTexCached(const std::string& videoPath);   // memoised (caches misses as 0 too)
+    GLuint videoPosterTex(const std::string& videoPath);       // to draw now; asks for it when it is not read yet (def in NanoMenuPhotos.cpp)
+    GLuint videoRowIcon(const Ps3Item& it, GLuint* nmap = nullptr);   // a row's icon, the poster for a video that has one; *nmap: 0 with a poster
+    void   videoPosterTick(bool frame);                        // uploads what the worker has read; frame: once per frame, lets go of what is over the limit
     void   videoIconInvalidate(const std::string& videoPath);  // drop + free a cached icon texture
     void   videoIconGrabCurrentFrame();                        // render thread, GL current: FBO grab of the live frame
-    std::map<std::string, GLuint> mVidCustomIconCache;         // custom Change-Icon poster: video path -> loaded tex (0 = miss)
+    PosterCache mVidPosters;                                   // the posters of the rows near the screen
+    std::unique_ptr<nanost::Worker<int>> mPosterReader;        // reads them; made at the first one
     bool mVidIconGrabPending = false;                          // a Change-Icon confirm is waiting for the next rendered frame
     std::string mVidIconGrabPath;                              // video PATH whose icon to set (re-resolved at grab time; index would go stale on a rescan)
     // Auto thumbnail generation: one-off decode of a single frame per fresh video, cached to the

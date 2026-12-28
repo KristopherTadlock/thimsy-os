@@ -4497,6 +4497,7 @@ bool NanoMenu::threadLoop() {
                     // scan's result is merged into the library and saved, which must be the newest.
                     // A scan begun from the older one is made once more.
                     musicWriterTick();   // the home that draws no frame tells the outcomes here
+                    videoPosterTick(false);
                     if (mMusicLoaded && musicWriterIdle() && mMusicFile->changed()) {
                         if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
                         loadMusicConfig();

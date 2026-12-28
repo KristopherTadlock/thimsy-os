@@ -712,10 +712,7 @@ void NanoMenu::buildVideoColumnItems(std::vector<Ps3Item>& out) {
         const VideoItem& v = mVideos[i];
         Ps3Item it; fillFileRow(it, v, (int)i);
         it.iconTex = iconTexForIcon(4); it.nmapTex = filmNmap; it.iconR = it.iconG = it.iconB = 1.0f;
-        if (v.hasIcon) {                        // custom Change-Icon poster -> flat full-colour icon (no film bevel)
-            GLuint t = videoIconTexCached(v.file);
-            if (t) { it.iconTex = t; it.nmapTex = 0; }
-        }
+        it.b = v.hasIcon ? 1 : 0;   // has a poster: read when the row is drawn (videoRowIcon)
         out.push_back(it);
     }
 }
@@ -738,27 +735,28 @@ void NanoMenu::buildVideoFolderSubmenu(const std::string& dir, Ps3Level& out) {
         if (v.w > 0 && v.h > 0) { char wh[32]; snprintf(wh, sizeof(wh), "%s%dx%d", sub.empty() ? "" : "  ", v.w, v.h); sub += wh; }
         it.value = sub;
         it.iconTex = iconTexForIcon(4); it.nmapTex = filmNmap; it.iconR = it.iconG = it.iconB = 1.0f;
-        if (v.hasIcon) { GLuint t = videoIconTexCached(v.file); if (t) { it.iconTex = t; it.nmapTex = 0; } }
+        it.b = v.hasIcon ? 1 : 0;
         out.items.push_back(it);
     }
 }
 
-// Memoise the per-video custom-icon load. A miss is cached as 0 too, so rebuilding the column does
-// not re-read the disk cache every time; videoIconGrabCurrentFrame drops the entry when it writes a
-// new icon so the fresh poster loads on the next rebuild.
-GLuint NanoMenu::videoIconTexCached(const std::string& videoPath) {
-    auto it = mVidCustomIconCache.find(videoPath);
-    if (it != mVidCustomIconCache.end()) return it->second;
-    GLuint t = videoIconRead(videoPath);
-    mVidCustomIconCache[videoPath] = t;
-    return t;
+// The poster is drawn flat and in its own colours, without the film glyph's bevel.
+GLuint NanoMenu::videoRowIcon(const Ps3Item& it, GLuint* nmap) {
+    const GLuint poster = it.kind == PS3_VIDEO_FILE && it.b == 1 ? videoPosterTex(it.payloadStr) : 0;
+    if (nmap) *nmap = poster ? 0 : it.nmapTex;
+    return poster ? poster : it.iconTex;
 }
+
+void NanoMenu::videoPosterTick(bool frame) {
+    while (mPosterReader && mPosterReader->deliver()) {}
+    if (!frame) return;
+    for (const GLuint t : mVidPosters.frame()) glDeleteTextures(1, &t);
+}
+
+// A new poster was written: the row reads it when it is next drawn.
 void NanoMenu::videoIconInvalidate(const std::string& videoPath) {
-    auto it = mVidCustomIconCache.find(videoPath);
-    if (it != mVidCustomIconCache.end()) {
-        if (it->second) glDeleteTextures(1, &it->second);
-        mVidCustomIconCache.erase(it);
-    }
+    const GLuint t = mVidPosters.forget(videoPath);
+    if (t) glDeleteTextures(1, &t);
 }
 
 // Render thread (GL context current), from renderVideoPlayer after updateFrame(): render the live

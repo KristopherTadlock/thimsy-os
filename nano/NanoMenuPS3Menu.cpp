@@ -9232,6 +9232,8 @@ void NanoMenu::renderPs3Xmb() {
                      && !mXmbRecent[it.a].romPath.empty()
                      && (mScrapeBoxartOn || romUsesCartArt(mXmbRecent[it.a].romPath)))
                 boxTex = romBoxartTex(mXmbRecent[it.a].romPath, &boxAR);   // boxart in Recently Played too
+            else if (it.kind == PS3_VIDEO_FILE && it.b == 1)
+                boxTex = videoPosterTex(it.payloadStr);
             if (isFolderKind) {
                 drawFolderIcon(ix, iy, dsz, alpha, folderCover);
             } else if (boxTex) {
@@ -9574,7 +9576,8 @@ void NanoMenu::renderPs3Xmb() {
                 ps3FillCircle(cxg, cyg, gr * 0.50f,  0.70f, 0.95f, 1.0f, gb);
             }
             GLuint albumArt = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.payloadStr)
-                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b) : 0;
+                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b)
+                            : (it.kind == PS3_VIDEO_FILE && it.b == 1) ? videoPosterTex(it.payloadStr) : 0;
             if (albumArt) {
                 drawIconStroke(albumArt, ix, iy, dsz, dsz, mPs3ShadowAlpha * 0.7f * a);
                 drawIconTex(albumArt, ix, iy, dsz, dsz, 1.0f, 1.0f, 1.0f, a);

@@ -1,3 +1,4 @@
-# The media libraries' files (NanoLibraryFile.h).
+# The media libraries' files (NanoLibraryFile.h) and the video rows' posters (NanoPosterCache.h).
 [test-unit]
 test/unit/NanoLibraryFile_test.cpp
+test/unit/NanoPosterCache_test.cpp

@@ -2052,6 +2052,7 @@ void NanoMenu::overlayGpuDrop() {
     scraperFreeBoxart();
     mpClearAlbumArt();
     photoFreeCovers();
+    for (const GLuint t : mVidPosters.clear()) glDeleteTextures(1, &t);
     iconGridResetCache();
     auto dropMap = [&keep](auto& m) {
         for (auto it = m.begin(); it != m.end();) {

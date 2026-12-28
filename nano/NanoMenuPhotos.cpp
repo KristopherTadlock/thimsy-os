@@ -277,23 +277,25 @@ static bool photoCacheWrite565(const std::string& file, const uint8_t* rgba, int
     // Written under a name of its own: the scan, the decode worker and the other Nano may make the same one.
     return atomicfile::writeFile(file, blob, 0644, atomicfile::Sync::None);
 }
-// 0 when there is none. A damaged one (a power cut while it was written) is deleted, to be made again.
-static GLuint photoCacheRead565(const std::string& file) {
+// The picture's pixels; false when there is none. A damaged one (a power cut while it was written) is
+// deleted, to be made again. Any thread.
+static bool photoCachePixels565(const std::string& file, std::vector<uint8_t>* px, int* w, int* h) {
     int fd = open(file.c_str(), O_RDONLY);
-    if (fd < 0) return 0;
+    if (fd < 0) return false;
     uint8_t hdr[8];
-    int w = 0, h = 0;
     bool ok = readFull(fd, hdr, 8) && hdr[0]=='N' && hdr[1]=='T' && hdr[2]=='C' && hdr[3]=='5';
-    if (ok) { w = hdr[4] | (hdr[5]<<8); h = hdr[6] | (hdr[7]<<8); }
-    ok = ok && w > 0 && h > 0 && w <= 4096 && h <= 4096;
-    std::vector<uint8_t> px;
+    if (ok) { *w = hdr[4] | (hdr[5]<<8); *h = hdr[6] | (hdr[7]<<8); }
+    ok = ok && *w > 0 && *h > 0 && *w <= 4096 && *h <= 4096;
     if (ok) {
-        px.resize((size_t)w * h * 2);
-        ok = readFull(fd, px.data(), px.size());
+        px->resize((size_t)*w * *h * 2);
+        ok = readFull(fd, px->data(), px->size());
     }
     close(fd);
-    if (!ok) { unlink(file.c_str()); return 0; }
+    if (!ok) { unlink(file.c_str()); return false; }
     utimensat(AT_FDCWD, file.c_str(), nullptr, 0);   // LRU touch (read = recently used)
+    return true;
+}
+static GLuint texFrom565(const std::vector<uint8_t>& px, int w, int h) {
     GLuint tex = 0; glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, px.data());
@@ -304,6 +306,11 @@ static GLuint photoCacheRead565(const std::string& file) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     return tex;
 }
+static GLuint photoCacheRead565(const std::string& file) {   // 0 when there is none
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    return photoCachePixels565(file, &px, &w, &h) ? texFrom565(px, w, h) : 0;
+}
 // --- Video custom icon cache (Change Icon). Reuses the photo thumb-cache dir + RGB565 blob
 // format, keyed on the video PATH only (kind 'v', mtime/sz 0) so a user-set icon survives an
 // mtime/size change. Defined here so they can reach the file-static photoCache* helpers. ---
@@ -311,9 +318,24 @@ bool NanoMenu::videoIconWrite(const std::string& videoPath, const uint8_t* rgba,
     if (videoPath.empty()) return false;
     return photoCacheWrite565(photoCacheFile(videoPath, 0, 0, 'v'), rgba, w, h);
 }
-GLuint NanoMenu::videoIconRead(const std::string& videoPath) {
+// The poster is read on a worker and comes a frame or two later; until then the row shows the film glyph.
+GLuint NanoMenu::videoPosterTex(const std::string& videoPath) {
     if (videoPath.empty()) return 0;
-    return photoCacheRead565(photoCacheFile(videoPath, 0, 0, 'v'));
+    uint64_t ticket = 0;
+    const GLuint tex = mVidPosters.draw(videoPath, &ticket);
+    if (ticket == 0) return tex;
+    struct Pixels { std::vector<uint8_t> px; int w = 0, h = 0; };
+    auto pic = std::make_shared<Pixels>();
+    mediaWorkerPost(mPosterReader,
+        [pic, file = photoCacheFile(videoPath, 0, 0, 'v')](std::string&) {
+            return photoCachePixels565(file, &pic->px, &pic->w, &pic->h);
+        },
+        [this, pic, ticket, videoPath](bool ok, const std::string&) {
+            if (mVidPosters.landed(videoPath, ticket) && ok)
+                mVidPosters.put(videoPath, texFrom565(pic->px, pic->w, pic->h));
+            mDisplayDirty = true;   // drawn, and the next rows ask for theirs
+        });
+    return tex;
 }
 // True if this video already has a 'v' poster blob on disk. Defined here (with the rest of the video-icon
 // helpers) so it can reach the file-static photoCacheFile; the auto-thumbnail machine calls it to decide
@@ -1548,7 +1570,7 @@ void NanoMenu::renderPhotoGrid() {
             else need.push_back(pIdx);
         } else {               // video cell: the auto-generated poster (kind 'v'), if it has been cached yet
             int vi = (idx < (int)mWpPickVidList.size()) ? mWpPickVidList[idx] : -1;
-            if (vi >= 0 && vi < (int)mVideos.size()) tex = videoIconTexCached(mVideos[vi].file);   // 0 until generated
+            if (vi >= 0 && vi < (int)mVideos.size()) tex = videoPosterTex(mVideos[vi].file);   // 0 until generated
         }
         // opaque base (drop-shadow substitute): a dark card behind the thumb
         drawQuad(x - 2, y - 2, w + 4, h + 4, 0.0f, 0.0f, 0.0f, (sel ? 0.8f : 0.6f) * a);
