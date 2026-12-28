@@ -556,7 +556,7 @@ class ChordHoldWiring(util.TestCase):
         self.assertIn("mNanoChordKeys.delete(kept.key);", back)
         self.assertIn("mHandler.removeCallbacks(mNanoQuitHold);", back)
         # Nothing for a button that is up by now: its release would never come, and it would stay pressed.
-        self.assertLess(back.index("if (!nanoKeyPhysicallyHeld(kept.key)) return;"), back.index("nanoSendKey(press, event);"))
+        self.assertLess(back.index("if (!nanoComboButtonHeld(kept.key, "), back.index("nanoSendKey(press, event);"))
         # Start and Select first: keeping the shoulder button let go of them in the app.
         self.assertIn("for (KeyEvent press : mNanoMenuKeys) {", back)
         keys = arrangement.new_file(util.thimsy_patch(text=True), PWM_REL.replace("PhoneWindowManager", "ThimsyDeviceKeys"))

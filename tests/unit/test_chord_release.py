@@ -143,6 +143,7 @@ METHODS = (
     "private boolean nanoOtherController(int deviceId, int chordDevice) {",
     "private boolean nanoHeldOnController(int keyCode, int chordDevice) {",
     "private boolean nanoOtherPadButtonHeld(int[] combo, int deviceId) {",
+    "private boolean nanoComboButtonHeld(int keyCode, int deviceId) {",
     "private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {",
     "private void nanoRunHotkey(int hotkey, KeyEvent event, boolean nanoTrigger) {",
     "private void nanoPostAction(String action) {",
@@ -350,6 +351,19 @@ CASES = {
         (OFF + MENU + "combo=NONE +start +select +start@2 -start@2 +l1 +r1 -r1 -l1",
          COMBO + " | +start@2 | -start@2 | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7 | menu"),
     ],
+    "another controller's button does not stand in for one let go": [
+        # Start is up: L1 is the game's, as with one controller, whether the other's Start went down before or after.
+        (OFF + "+start@2 +start +select -start +l1 -l1", "+start@2 | " + COMBO + " | -start | +l1 | -l1"),
+        (OFF + "+start +select -start +start@2 +r1 -r1", COMBO + " | -start | +start@2 | +r1 | -r1"),
+        # Nor is Start given back to the game then: no release of it would follow, and it would stay pressed.
+        (OFF + "+start +select +l1 -start +start@2 +r1 -r1 -l1",
+         COMBO + " | -start | +start@2 | +select given from 7 | +l1 given from 7 | +r1 | -r1 | -l1"),
+        # The second player's L1, let go during the first one's combo, is not down in his own.
+        (OFF + "+l1@2 +start +select -l1@2 -start -select +start@2 +select@2 +l1 +r1@2 -r1@2",
+         "+l1@2 | " + COMBO + " | -l1@2 | -start | -select | +start@2 | +select@2 | +l1 | save"),
+        (OFF + MENU + "+l1@2 +start +select -l1@2 -start -select +start@2 +select@2 +l1 +r1@2 -r1@2",
+         "+l1@2 | " + COMBO + " | -l1@2 | -start | -select | +start@2 | +select@2 | +l1 | save"),
+    ],
     "every controller still has the hotkeys with Controller Enable off": [
         (OFF + "+start@2 +select@2 +l1@2 -l1@2", "+start@2 | +select@2 | load"),
         # After the first player's combo, one whose controller went away and one let go under Nano's menu included.
@@ -363,6 +377,9 @@ CASES = {
         # combo's.
         (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select +start@2 +select@2 "
          "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2", COMBO + " | load"),
+        # And it is that player's combo from then on: the first player's buttons pass it by.
+        (OFF + "+start +select sys.gammaos.nano.drop_input=1 -start -select +start@2 +select@2 "
+         "sys.gammaos.nano.drop_input=0 +l1@2 -l1@2 +a -a +r1@2 -r1@2", COMBO + " | load | +a | -a | save"),
         # A Start the other player holds, in a game's own use, keeps nobody from the combo.
         (OFF + "+start +start@2 +select@2 +l1@2 -l1@2", "+start | +start@2 | +select@2 | load"),
         # The function button takes any controller's button, as before.
