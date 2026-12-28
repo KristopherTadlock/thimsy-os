@@ -2421,6 +2421,9 @@ void NanoMenu::mpDeletedFile(const std::string& f) {
         mpFreeArt();                 // the cover is kept by index
         mMusicCatsStale = true;      // rebuild the Music column (behind the player) on the next settle
     }
+    if (mMpPlChooserActive && mMpPlChooserFile == f) mpPlChooserCancel();
+    // A scan under way, or whose result waits, has the song from before: once more, or it would come back.
+    if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
     saveMusicConfig();               // persist the updated library (drops it from nano_music.json)
     int n = (int)mMpQueue.size();
     if (!queued) { mpShowMsg(trDyn("Track deleted"), 900.0f, 0); return; }   // closed, or on a radio station

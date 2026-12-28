@@ -414,10 +414,12 @@ void NanoMenu::feRemoteDelTick() {
     mFeRemoteJob.reset();
     if (!done || !job->ok) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);   // a banner, or in the music player
     for (const std::string& p : job->paths) {   // one given up may still write job->gone
-        if (mMpShareDel.erase(p) > 0 && done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end())
-            mpDeletedFile(p);
+        if (mMpShareDel.erase(p) == 0) mFeRemoteScan = true;
+        else if (done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end()) mpDeletedFile(p);
     }
     if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
+    if (!mFeRemoteScan) return;   // only songs, which mpDeletedFile took out
+    mFeRemoteScan = false;
     // The scan the delete asked for may have seen the files still there, or a failed one is back.
     if (mVideoLoaded) videoScanAsync();
     if (mPhotoLoaded) photoScanAsync();

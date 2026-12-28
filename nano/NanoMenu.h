@@ -4905,6 +4905,7 @@ private:
     std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
     std::set<std::string> mMpShareDel;   // of these, the music player's own: mpDeletedFile once one is gone
+    bool mFeRemoteScan = false;          // others were among them: photos and videos are scanned after the last
     void feRemoteDelStart();
     void feRemoteDelTick();
     bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
