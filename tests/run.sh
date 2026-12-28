@@ -81,6 +81,8 @@
 # (tests/parallel.py), and fails where they ran another number of tests than one after another would.
 # THIMSY_CXX_JOBS=<n> (as on GitHub) compiles n files at once in cxx, scenarios and nano's check-unit-0; the
 # C++ tests still run one after another. Both default to 1: elsewhere an Android build may share the machine.
+# THIMSY_TEST_TMP=<folder>, for example /dev/shm/thimsy, keeps the files that Nano's unit programs write there.
+# They sync each one, and on a USB hard disk that alone takes a program past its time limit.
 # THIMSY_CXX_PART=nano|services|screen runs one part of cxx's suites; GitHub runs each in a job of its own.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
