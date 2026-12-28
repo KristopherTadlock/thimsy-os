@@ -30,16 +30,20 @@ public:
     // codec has reported it via OUTPUT_FORMAT_CHANGED - the caller must wait for outRate > 0
     // before opening the fed ring), and returns the number of input bytes consumed (whole ADTS
     // frames only; a trailing partial frame is left for the next call). The codec is created
-    // lazily from the first valid ADTS header.
+    // lazily from the first valid ADTS header, and anew where the headers name another format: that
+    // call returns before the first frame of it, with the sound up to there, and the next one goes on.
     // `channels`: how many `out` is to have, whatever the stream has now or changes to. 0 leaves
     // it to the stream, mono as stereo, and is set to what that is once it is known.
     int decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate, int& channels);
 
 private:
     bool ensureCodec(const uint8_t* adtsHdr);   // create + configure + start from an ADTS header
-    void drain(std::vector<int16_t>& out, int& channels);   // pull all ready output buffers (non-blocking)
+    // Pull all ready output buffers, waiting `waitUs` for each. True when the codec's last one came.
+    bool drain(std::vector<int16_t>& out, int& channels, int64_t waitUs = 0);
+    void finish(std::vector<int16_t>& out, int& channels);   // pull what the codec still holds, to its end
 
     void* mCodec = nullptr;     // AMediaCodec*
+    uint8_t mMadeFrom[7] = {};  // the ADTS header it was made from
     int  mRate = 0;             // output sample rate (0 until OUTPUT_FORMAT_CHANGED)
     int  mChannels = 0;         // output channel count (0 until OUTPUT_FORMAT_CHANGED)
     int  mPcmEnc = 2;           // 2 = PCM_16BIT, 4 = PCM_FLOAT (from OUTPUT_FORMAT_CHANGED)

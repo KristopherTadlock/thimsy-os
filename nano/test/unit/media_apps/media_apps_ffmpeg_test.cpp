@@ -27,7 +27,8 @@
 //   - a streaming custom data source as NanoHls is to the extractor (no size, short reads, reads
 //     with nothing yet): AAC in MPEG-TS (IPTV's audio), MP3 (a radio station), H.264 in MPEG-TS;
 //   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
-//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server.
+//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server;
+//   - NanoAacDec (a .ts track's AAC) across a change of the sound's format.
 //
 // A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with THIMSY_NEED_FFMPEG=1
 // (as on GitHub). Hardware decoding is off. Built by media_apps.mk only when pkg-config finds FFmpeg
@@ -62,7 +63,9 @@ extern "C" {
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
 
+#include "NanoAacDec.h"
 #include "NanoHls.h"
+#include "NanoMediaFetch.h"
 #include "compat_test_util.h"
 #include "media/HwDecode.h"
 #include "route_server.h"
@@ -597,6 +600,49 @@ TEST_F(MediaAppsTest, StreamingSourceAacInTransportStream) {
     EXPECT_EQ(d.rate, 48000);
     EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.15);
     AMediaExtractor_delete(ex);
+}
+
+// The samples of an ADTS file, by its frames.
+int64_t adtsSamples(const std::vector<uint8_t>& es) {
+    int64_t n = 0;
+    android::mediafetch::AdtsFrame f;
+    for (size_t at = 0; at + 7 <= es.size() && android::mediafetch::readAdts(es.data() + at, &f); at += f.size) n += 1024;
+    return n;
+}
+
+TEST_F(MediaAppsTest, AacTrackThatChangesItsFormat) {
+    // One track of a recording: a stereo programme, then one in mono at another rate. Each is given at its
+    // own rate and whole, in the two channels asked for.
+    Tone stereo, mono;
+    stereo.encoders = mono.encoders = {"aac"};
+    stereo.format = mono.format = "adts";
+    mono.rate = 44100;
+    mono.channels = 1;
+    if (!writeTone(dir_ / "stereo.aac", stereo) || !writeTone(dir_ / "mono.aac", mono)) GTEST_SKIP();
+    std::vector<uint8_t> es = readBytes(dir_ / "stereo.aac");
+    const std::vector<uint8_t> second = readBytes(dir_ / "mono.aac");
+    const int64_t before = adtsSamples(es), after = adtsSamples(second);
+    ASSERT_GT(before, 40000);
+    ASSERT_GT(after, 40000);
+    es.insert(es.end(), second.begin(), second.end());
+
+    android::NanoAacDec dec;
+    std::vector<uint8_t> rest;
+    std::vector<int16_t> pcm;
+    std::map<int, int64_t> frames;   // by rate
+    for (size_t at = 0; at < es.size(); at += 700) {
+        rest.insert(rest.end(), es.begin() + (ptrdiff_t)at, es.begin() + (ptrdiff_t)std::min(es.size(), at + 700));
+        pcm.clear();
+        int rate = 0, channels = 2;
+        const int used = dec.decode(rest.data(), (int)rest.size(), pcm, rate, channels);
+        ASSERT_GE(used, 0);
+        rest.erase(rest.begin(), rest.begin() + used);
+        EXPECT_EQ(channels, 2);
+        if (!pcm.empty()) frames[rate] += (int64_t)(pcm.size() / 2);
+    }
+    EXPECT_EQ(frames.size(), 2u);
+    EXPECT_NEAR((double)frames[48000], (double)before, 1024);
+    EXPECT_NEAR((double)frames[44100], (double)after, 1024);
 }
 
 TEST_F(MediaAppsTest, StreamingSourceMp3Station) {

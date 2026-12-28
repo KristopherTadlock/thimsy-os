@@ -513,6 +513,39 @@ TEST(MediaFetch, AacOfAnotherRateIsTold) {
     EXPECT_TRUE(mf::sameAdts(before, before));
 }
 
+// The same inside a .ts track, whose decoder gets the frames without their headers (NanoAacDec).
+TEST(MediaFetch, AnAacTrackTurnsToAnotherFormat) {
+    const Bytes stereo = adtsFrame(40, 3, 2);
+    const Bytes others[] = {adtsFrame(50, 4, 2), adtsFrame(50, 5, 2), adtsFrame(50, 3, 1), adtsFrame(50, 3, 6)};
+    for (const Bytes& other : others) {
+        const Bytes two = other + other;
+        EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), two.size()) == mf::AdtsTurn::kOther);
+        EXPECT_TRUE(mf::adtsTurn(two.data(), two.data(), two.size()) == mf::AdtsTurn::kNone);
+    }
+}
+
+TEST(MediaFetch, AnAacTurnWaitsForTheNextHeader) {
+    const Bytes stereo = adtsFrame(40, 3, 2), mono = adtsFrame(50, 3, 1), two = mono + mono;
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 50) == mf::AdtsTurn::kWait);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 56) == mf::AdtsTurn::kWait);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), two.data(), 57) == mf::AdtsTurn::kOther);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), stereo.data(), 40) == mf::AdtsTurn::kNone);   // nothing to wait for
+}
+
+TEST(MediaFetch, OneOddAacHeaderIsNoTurn) {
+    const Bytes stereo = adtsFrame(40, 3, 2), chance = adtsFrame(50, 7, 5);
+    const Bytes alone = chance + stereo, damaged = chance + Bytes(20, 0x21);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), alone.data(), alone.size()) == mf::AdtsTurn::kNone);
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), damaged.data(), damaged.size()) == mf::AdtsTurn::kNone);
+}
+
+TEST(MediaFetch, AacThatNamesNoChannelsKeepsItsDecoder) {
+    const Bytes stereo = adtsFrame(40, 3, 2), unnamed = adtsFrame(50, 3, 0);
+    const Bytes to = unnamed + unnamed, back = stereo + stereo;
+    EXPECT_TRUE(mf::adtsTurn(stereo.data(), to.data(), to.size()) == mf::AdtsTurn::kNone);
+    EXPECT_TRUE(mf::adtsTurn(unnamed.data(), back.data(), back.size()) == mf::AdtsTurn::kOther);
+}
+
 TEST(MediaFetch, IcySniff) {
     std::vector<uint8_t> b(600, 0x20);
     EXPECT_EQ(mf::sniffIcy(b.data(), b.size()), mf::IcySniff::kUnknown);

@@ -39,6 +39,7 @@
    "includes": [
     "nano:NanoAacDec.h",
     "nano:NanoAudioCore.h",
+    "nano:NanoMediaFetch.h",
     "shim:compat/include/android/log.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -7656,7 +7657,9 @@
     "android:media/HwDecode.h",
     "gtest:gtest/gtest.h",
     "missing:compat_test_util.h",
+    "nano:NanoAacDec.h",
     "nano:NanoHls.h",
+    "nano:NanoMediaFetch.h",
     "nano:test/unit/media_apps/route_server.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",

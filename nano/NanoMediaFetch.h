@@ -591,6 +591,19 @@ inline bool sameAdts(const AdtsFrame& a, const AdtsFrame& b) {
     return a.profile == b.profile && a.rateIndex == b.rateIndex && a.channels == b.channels;
 }
 
+// Whether the frame at `p` (`n` bytes are there) begins sound in another format than the header `made`, which
+// a decoder was made from. It does when the next frame's header says the same, as bytes in damaged sound can
+// look like a header; kWait: that one is not there yet. A frame that names no channels (0: it lists them
+// inside, as bilingual sound does) is no change, for its header is not enough to make a decoder from.
+enum class AdtsTurn { kNone, kWait, kOther };
+inline AdtsTurn adtsTurn(const uint8_t* made, const uint8_t* p, size_t n) {
+    AdtsFrame now, f, behind;
+    readAdts(made, &now);
+    if (!readAdts(p, &f) || f.channels == 0 || sameAdts(now, f)) return AdtsTurn::kNone;
+    if (n < f.size + 7) return AdtsTurn::kWait;
+    return readAdts(p + f.size, &behind) && sameAdts(f, behind) ? AdtsTurn::kOther : AdtsTurn::kNone;
+}
+
 // The first whole ADTS frame. The sync code is short and stands in the sound too (a station is joined in
 // the middle of a frame), so a frame counts when the next one's header, of the same kind, is right behind it.
 inline Framed nextAdtsFrame(const uint8_t* b, size_t n) {

@@ -15,9 +15,9 @@
  */
 
 // NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
-// played, sound in another format than the output's, the sample ring, the position clock, the wait for a video's first picture, the gate that keeps
-// the audio callback out while they change, the menu sounds' voices, and WAV files. Header only, host-tested
-// (test/unit/NanoAudioCore_test.cpp).
+// played, sound in another format than the output's, the sample ring, the position clock, the wait for a
+// video's first picture, the gate that keeps the audio callback out while they change, the menu sounds'
+// voices, and WAV files. Header only, host-tested (test/unit/NanoAudioCore_test.cpp).
 #pragma once
 
 #include <stdint.h>

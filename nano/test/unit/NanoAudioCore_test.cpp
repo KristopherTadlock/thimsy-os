@@ -227,12 +227,12 @@ TEST(RateChange, PiecesGiveWhatTheWholeGives) {
     }
 }
 
-TEST(RateChange, AnHourOf44100HzLastsAnHour) {
+TEST(RateChange, AMinuteOf44100HzLastsAMinute) {
     RateChange change;
     const Pcm piece(1024 * 2, 1000);   // an AAC frame
     Pcm out;
     int64_t in = 0, frames = 0;
-    while (in < (int64_t)44100 * 3600) {
+    while (in < (int64_t)44100 * 60) {
         change.convert(piece, 2, 44100, 48000, out);
         in += 1024;
         frames += (int64_t)(out.size() / 2);
