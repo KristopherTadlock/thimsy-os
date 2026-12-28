@@ -43,7 +43,7 @@ CONFIG_MV=y
 # rcK waits in steps of "sleep 0.1".
 CONFIG_SLEEP=y
 CONFIG_FEATURE_FANCY_SLEEP=y
-CONFIG_FEATURE_FLOAT_SLEEP=y
+CONFIG_FLOAT_DURATION=y
 
 # Used by rcS, the S* and D* scripts and lib.sh's tool table.
 CONFIG_HOSTNAME=y

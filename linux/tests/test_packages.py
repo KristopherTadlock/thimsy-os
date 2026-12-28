@@ -3107,7 +3107,7 @@ class Fragments(unittest.TestCase):
                     'busybox.fragment"'):
             self.assertIn(sym, text.splitlines())
         bb = (LINUX / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8")
-        for opt in ("CONFIG_IP=y", "CONFIG_UDHCPC=y", "CONFIG_NTPD=y", "CONFIG_FEATURE_FLOAT_SLEEP=y",
+        for opt in ("CONFIG_IP=y", "CONFIG_UDHCPC=y", "CONFIG_NTPD=y", "CONFIG_FLOAT_DURATION=y",
                     "CONFIG_DD=y", "CONFIG_OD=y", "CONFIG_DESKTOP=y", "CONFIG_CHOWN=y"):
             self.assertIn(opt, bb.splitlines())
 

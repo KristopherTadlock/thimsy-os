@@ -903,6 +903,9 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
   make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
     ${SS_CREDS_H:+THIMSY_NANO_SS_CREDS_H="$SS_CREDS_H"} \
     $MAKE_TARGETS >"/images/$LOG_NAME" 2>&1 || { tail -40 "/images/$LOG_NAME" >&2; exit 1; }
+  # The kernel, BusyBox and U-Boot drop an option they do not know without a word: what our
+  # fragments ask for and the built ones lack is shown. A report: it stops nothing.
+  [ -n "${THIMSY_DEVICES:-}" ] || python3 /thimsy/tools/defconfig.py --compare-settings "$O" || true
   if [ "$full" = 1 ]; then
     mkdir -p "$O/images"
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \

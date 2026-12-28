@@ -33,10 +33,9 @@ CONFIG_CRYPTO_SHA512=y
 CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
 CONFIG_CRYPTO_GHASH_ARM64_CE=y
 
-# NFS 3 (as Android's libnfs) and 4.1. No rpc.statd on the image: the module
+# NFS 3 (as Android's libnfs) and 4.1, which has no option of its own in this
+# kernel: NFS_V4 is 4.1 (fs/nfs/Kconfig). No rpc.statd on the image: the module
 # mounts version 3 with nolock.
 CONFIG_NFS_FS=y
 CONFIG_NFS_V3=y
 CONFIG_NFS_V4=y
-# needs: CONFIG_NFS_V4
-CONFIG_NFS_V4_1=y

@@ -15,6 +15,10 @@ Usage:
   defconfig.py --verify-config DEFCONFIG CONFIG
                                      after Buildroot's make defconfig: every value
                                      DEFCONFIG sets must be in the .config it wrote
+  defconfig.py --compare-settings OUTPUT
+                                     after a build: names what our kernel, BusyBox and
+                                     U-Boot fragments ask for and the .config files
+                                     built in the output tree OUTPUT lack; stops nothing
   -v                                 also list the pending paths that do not exist yet
 
 Merging follows Buildroot's support/kconfig/merge_config.sh: fragments are read
@@ -77,6 +81,12 @@ when a value the defconfig sets (the last line for a symbol wins, as in
 Kconfig) is missing from the .config or differs there. A "# ... is not set"
 line that the .config has set (something selects it) is a warning only.
 
+--compare-settings: the kernel, BusyBox and U-Boot have .config files of their
+own, made by their own Kconfig, which drops a renamed or removed option of a
+fragment without a word when one of them is updated (BusyBox 1.38 has
+FLOAT_DURATION where FEATURE_FLOAT_SLEEP was). linux/build.sh runs this at its
+end and shows what it says. It is a report: the exit status is always 0.
+
 Exit status: 0 clean, 1 a merge error, a stale defconfig, a lint error or a value
 --verify-config did not find, 2 usage.
 Standard library only; runs on Python 3.8 and later.
@@ -123,6 +133,11 @@ KERNEL_SET_RE = re.compile(r'^(CONFIG_[A-Za-z0-9_]+)=(y|m|n|"(?:[^"\\]|\\.)*"|-?
 KERNEL_UNSET_RE = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
 KERNEL_NAMED_RE = re.compile(r"^(?:# )?(CONFIG_[A-Za-z0-9_]+)(?:=| is not set$)")
 KERNEL_NEEDS_RE = re.compile(r"^#\s*needs:\s*(CONFIG_[A-Za-z0-9_]+)$")
+# The packages with a .config of their own, for --compare-settings: a name to show, the package's
+# folder in OUTPUT/build without its version, and the Buildroot symbol that lists our fragments.
+KCONFIG_PACKAGES = (("the kernel", "linux", KERNEL_FRAGMENTS),
+                    ("BusyBox", "busybox", "BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES"),
+                    ("U-Boot", "uboot", "BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES"))
 KERNEL_PATCHED_IN_RE = re.compile(r"^\+(?:menu)?config\s+([A-Za-z0-9_]+)\s*$")
 # Config.in references (--buildroot): the symbols a line names outside its strings.
 STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -1012,6 +1027,47 @@ def verify_config(defconfig: Path, config: Path) -> Tuple[List[str], List[str]]:
     return errors, warnings
 
 
+def read_options(path: Path) -> Dict[str, Tuple[str, int]]:
+    """The CONFIG_ options of a kernel, BusyBox or U-Boot fragment or .config: option -> (value,
+    "n" for off; line). The last line for an option wins."""
+    out: Dict[str, Tuple[str, int]] = {}
+    for n, line in enumerate(read_lines(path), 1):
+        mo, off = KERNEL_SET_RE.match(line.rstrip()), KERNEL_UNSET_RE.match(line.rstrip())
+        if mo:
+            out[mo.group(1)] = (mo.group(2), n)
+        elif off:
+            out[off.group(1)] = ("n", n)
+    return out
+
+
+def compare_settings(linux: Path, output: Path) -> List[str]:
+    """What the fragments OUTPUT/.config names ask of the kernel, BusyBox and U-Boot, and the
+    .config each was built with in OUTPUT does not have."""
+    said: List[str] = []
+    config = read_config(output / ".config")
+    for shown, package, symbol in KCONFIG_PACKAGES:
+        fragments = ext_paths(config.get(symbol, (None, 0))[0])
+        if not fragments:
+            continue
+        # A folder of an earlier version may still be there: the last one built counts.
+        built = [p for p in output.glob("build/%s-[0-9]*/.config" % package) if p.is_file()]
+        if not built:
+            said.append("%s: no .config in %s/build/%s-*" % (shown, output, package))
+            continue
+        have = read_options(max(built, key=lambda p: p.stat().st_mtime))
+        want: Dict[str, Tuple[str, str]] = {}
+        for f in fragments:
+            for opt, (value, n) in read_options(linux / f).items():
+                want[opt] = (value, "%s:%d" % (f, n))
+        for opt, (value, where) in want.items():
+            got = have.get(opt, ("n", 0))[0]
+            if got != value:
+                there = "%s=%s" % (opt, got) if opt in have and got != "n" else (
+                    "it off" if opt in have else "no such line")
+                said.append("%s: %s asks for %s=%s, the finished .config has %s" % (shown, where, opt, value, there))
+    return said
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("targets", nargs="*")
@@ -1026,6 +1082,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out", type=Path, help="with --build: the file to write (default stdout)")
     ap.add_argument("--verify-config", nargs=2, type=Path, metavar=("DEFCONFIG", "CONFIG"),
                     help="check that the .config make defconfig wrote kept every value DEFCONFIG sets")
+    ap.add_argument("--compare-settings", type=Path, metavar="OUTPUT",
+                    help="name what our kernel, BusyBox and U-Boot fragments ask for and the build in OUTPUT lacks")
     ap.add_argument("-v", "--verbose", action="store_true", help="list each pending path")
     args = ap.parse_args(argv)
 
@@ -1045,6 +1103,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                   "--check --buildroot finds unknown symbols)" % (len(errors), defconfig, config),
                   file=sys.stderr)
             return 1
+        return 0
+
+    if args.compare_settings:
+        # The images are built: whatever goes wrong here is no reason to fail.
+        try:
+            for line in compare_settings(args.linux, args.compare_settings):
+                print("defconfig: warning: %s" % line, file=sys.stderr)
+        except (OSError, ValueError) as e:
+            print("defconfig: warning: the finished settings were not compared: %s" % e, file=sys.stderr)
         return 0
 
     try:

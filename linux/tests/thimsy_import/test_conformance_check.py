@@ -24,7 +24,7 @@ FUSE = "CONFIG_FUSE_FS=y\n"
 # H700 config may leave unset.
 EVERY_FAMILY = ("CONFIG_CGROUPS=y\nCONFIG_SND_DRIVERS=y\nCONFIG_SND_ALOOP=m\nCONFIG_CIFS=y\nCONFIG_NLS_UTF8=y\n"
                 "CONFIG_CRYPTO_CMAC=y\nCONFIG_CRYPTO_GCM=y\nCONFIG_CRYPTO_CCM=y\nCONFIG_NFS_FS=y\n"
-                "CONFIG_NFS_V3=y\nCONFIG_NFS_V4=y\nCONFIG_NFS_V4_1=y\n")
+                "CONFIG_NFS_V3=y\nCONFIG_NFS_V4=y\n")
 
 
 class ConformanceTest(unittest.TestCase):
