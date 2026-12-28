@@ -172,5 +172,9 @@ std::string boardStopModel() {
     return std::string();
 }
 
+bool olderEqInFastMixer() {
+    return true;
+}
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

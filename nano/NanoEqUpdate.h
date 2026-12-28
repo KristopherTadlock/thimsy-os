@@ -18,11 +18,20 @@
 // not any more: the Parametric EQs, which are gone, and the thresholds of Bass Limiter and Mid Protector,
 // which held nearly the whole sound. So the update would bring such a sound back at full level. Instead
 // Preamp goes down once, by about as much (NanoMenu::olderImageStateClear).
+//
+// Android had a second chain, in AudioFlinger's fast mixer, and games and most apps were heard through that
+// one. Its limiters held little but their own range, as the new ones do, so there they do not count for
+// Preamp. It also took some settings differently: fastMixerSettings.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace android {
 namespace nanoeq {
@@ -40,6 +49,7 @@ struct OldEq {
     OldFilter filter, filter2;
     bool bass = false, mid = false;
     double bassThr = 0.85, midThr = 0.90;
+    bool limitersHeldAll = true;      // false: the fast mixer's, see above
 };
 
 // How much louder the Parametric EQs made pink noise at 48 kHz, as a factor (24 third-octave points, as
@@ -68,12 +78,40 @@ inline bool preampAfterUpdate(const OldEq& o, int* preampDb) {
     const double before = loudest;
     const double gain = oldParametricGain(o);
     if (gain < 1.0) loudest *= gain;                 // also false for a gain that is no number
-    if (o.bass) loudest = std::min(loudest, o.bassThr);
-    if (o.mid) loudest = std::min(loudest, o.midThr);
+    if (o.bass && o.limitersHeldAll) loudest = std::min(loudest, o.bassThr);
+    if (o.mid && o.limitersHeldAll) loudest = std::min(loudest, o.midThr);
     const double db = loudest > 0.0 ? 20.0 * std::log10(loudest) : -24.0;
     if (!(loudest < before) || o.preampDb - db < 3.0) return false;
     *preampDb = static_cast<int>(std::lround(std::min(std::max(db, -24.0), 6.0)));
     return *preampDb < o.preampDb;
+}
+
+// The settings to write once so that the new chain plays what the fast mixer's older one played: key and
+// value. `get` reads a property, "" while it is unset.
+inline std::vector<std::pair<const char*, const char*>> fastMixerSettings(
+        const std::function<std::string(const char*)>& get) {
+    std::vector<std::pair<const char*, const char*>> out;
+    // It read Widener Pre-gain and Widener Limit and used neither. The menu's Pre-gain was in dB, 0 for no
+    // change; now it is a factor, and 0 would count as 0.1: 20 dB quieter.
+    for (const char* key : {"persist.sys.spk.wide.pre", "persist.sys.spk.wide.limit"}) {
+        if (!get(key).empty()) out.emplace_back(key, "1.00");
+    }
+    // A Mid Threshold below 0.50 counted as 0.50.
+    static constexpr const char* kMidThr = "persist.sys.spk.mp.thr";
+    const std::string midThr = get(kMidThr);
+    if (!midThr.empty() && std::strtod(midThr.c_str(), nullptr) < 0.5) out.emplace_back(kMidThr, "0.50");
+    // Its Crystalizer with untouched sliders was 4 to 9 dB quieter than the new one is.
+    if (get("persist.sys.spk.cryst") == "1") {
+        static constexpr std::pair<const char*, const char*> kCryst[] = {
+                {"persist.sys.spk.cryst.amount", "0.5"},      {"persist.sys.spk.cryst.mix", "1.00"},
+                {"persist.sys.spk.cryst.hz", "3500"},         {"persist.sys.spk.cryst.pregain_db", "-6"},
+                {"persist.sys.spk.cryst.postgain_db", "-6"},
+        };
+        for (const auto& setting : kCryst) {
+            if (get(setting.first).empty()) out.push_back(setting);
+        }
+    }
+    return out;
 }
 
 }  // namespace nanoeq

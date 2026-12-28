@@ -444,5 +444,9 @@ std::string boardStopModel() {
     return nanolinux::deviceinfo::boardStopModel("");
 }
 
+bool olderEqInFastMixer() {
+    return false;
+}
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

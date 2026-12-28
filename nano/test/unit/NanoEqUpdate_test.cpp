@@ -16,8 +16,12 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <string>
+
 #include "NanoEqUpdate.h"
 
+using android::nanoeq::fastMixerSettings;
 using android::nanoeq::OldEq;
 using android::nanoeq::preampAfterUpdate;
 
@@ -28,6 +32,20 @@ constexpr int kLeft = 99;   // Preamp stays as it is
 int preampOf(const OldEq& o) {
     int db = kLeft;
     return preampAfterUpdate(o, &db) ? db : kLeft;
+}
+
+using Props = std::map<std::string, std::string>;
+
+// What the update writes over these settings of the fast mixer's chain.
+Props written(const Props& props) {
+    Props out;
+    for (const auto& setting : fastMixerSettings([&props](const char* key) {
+             const auto it = props.find(key);
+             return it == props.end() ? std::string() : it->second;
+         })) {
+        out[setting.first] = setting.second;
+    }
+    return out;
 }
 
 }  // namespace
@@ -88,4 +106,46 @@ TEST(NanoEqUpdate, PreampNeverGoesUp) {
     EXPECT_EQ(preampOf(o), kLeft);
     o.filter = {1.0, 0.0, 0.0, -2.0, 1.0};   // no usable filter
     EXPECT_EQ(preampOf(o), kLeft);
+}
+
+// Android's fast mixer: its limiters left the rest of the sound at its level, its Parametric EQs did not.
+TEST(NanoEqUpdate, TheFastMixersLimitersLeavePreampAlone) {
+    OldEq o;
+    o.limitersHeldAll = false;
+    o.bass = o.mid = true;
+    o.bassThr = 0.3;
+    o.midThr = 0.2;
+    EXPECT_EQ(preampOf(o), kLeft);
+    o.peq = true;
+    o.filter.b0 = 0.5;
+    EXPECT_EQ(preampOf(o), -6);
+}
+
+TEST(NanoEqUpdate, TheFastMixerPlayedNoWidenerPreGainOrLimit) {
+    EXPECT_EQ(written({}), Props());
+    EXPECT_EQ(written({{"persist.sys.spk.wide", "1"}, {"persist.sys.spk.wide.mix", "0.60"}}), Props());
+    for (const char* db : {"0", "-3", "2", "6"}) {
+        EXPECT_EQ(written({{"persist.sys.spk.wide.pre", db}}), (Props{{"persist.sys.spk.wide.pre", "1.00"}})) << db;
+    }
+    EXPECT_EQ(written({{"persist.sys.spk.wide.limit", "0.30"}}), (Props{{"persist.sys.spk.wide.limit", "1.00"}}));
+}
+
+TEST(NanoEqUpdate, TheFastMixersMidThresholdEndedAtAHalf) {
+    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.20"}}), (Props{{"persist.sys.spk.mp.thr", "0.50"}}));
+    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.50"}}), Props());
+    EXPECT_EQ(written({{"persist.sys.spk.mp.thr", "0.92"}}), Props());
+}
+
+TEST(NanoEqUpdate, AnUntouchedCrystalizerKeepsTheFastMixersValues) {
+    EXPECT_EQ(written({{"persist.sys.spk.cryst", "0"}}), Props());
+    const Props all = {{"persist.sys.spk.cryst.amount", "0.5"},
+                       {"persist.sys.spk.cryst.mix", "1.00"},
+                       {"persist.sys.spk.cryst.hz", "3500"},
+                       {"persist.sys.spk.cryst.pregain_db", "-6"},
+                       {"persist.sys.spk.cryst.postgain_db", "-6"}};
+    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}}), all);
+    // A slider the player moved stays.
+    Props rest = all;
+    rest.erase("persist.sys.spk.cryst.amount");
+    EXPECT_EQ(written({{"persist.sys.spk.cryst", "1"}, {"persist.sys.spk.cryst.amount", "2.4"}}), rest);
 }

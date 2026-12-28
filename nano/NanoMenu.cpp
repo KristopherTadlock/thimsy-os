@@ -1164,7 +1164,8 @@ void NanoMenu::nanoRestorePerfClock() {
 //  - A Quick Resume prime whose core is not a libretro core's file: its player is gone, nothing resumes it.
 //  - The performance mode a DS game's own setting had parked: the raised mode would stay for good.
 //  - EQ settings that made every sound quieter and do not any more: Preamp goes down instead
-//    (NanoEqUpdate.h). The old keys stay, for whoever goes back to the older image.
+//    (NanoEqUpdate.h), and the settings Android's fast mixer took differently are written as they were
+//    heard. The old keys stay, for whoever goes back to the older image.
 void NanoMenu::olderImageStateClear() {
     static constexpr const char* kEqBands = "persist.gammaos.nano.eq_bands";
     if (!android::base::GetBoolProperty(kEqBands, false)) {
@@ -1181,7 +1182,9 @@ void NanoMenu::olderImageStateClear() {
             f.a2 = number(key + ".a2", f.a2);
             return f;
         };
+        const bool fastMixer = nanoseam::deviceinfo::olderEqInFastMixer();
         nanoeq::OldEq old;
+        old.limitersHeldAll = !fastMixer;
         old.preampDb = number("persist.sys.gammaeq.preamp_db", old.preampDb);
         old.peq = android::base::GetBoolProperty("persist.sys.spk.peq", false);
         old.peq2 = android::base::GetBoolProperty("persist.sys.spk.peq2", false);
@@ -1196,6 +1199,13 @@ void NanoMenu::olderImageStateClear() {
         if (nanoeq::preampAfterUpdate(old, &preampDb)) {
             ALOGI("NanoMenu: the EQ's Preamp is %d dB now, as quiet as its older settings made it", preampDb);
             property_set("persist.sys.gammaeq.preamp_db", std::to_string(preampDb).c_str());
+        }
+        if (fastMixer) {
+            const auto get = [](const char* key) { return android::base::GetProperty(key, ""); };
+            for (const auto& setting : nanoeq::fastMixerSettings(get)) {
+                ALOGI("NanoMenu: %s is %s now, as the older EQ played it", setting.first, setting.second);
+                property_set(setting.first, setting.second);
+            }
         }
         property_set(kEqBands, "1");
     }
