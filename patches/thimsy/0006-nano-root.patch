@@ -1254,12 +1254,348 @@ index 10a0d896d33..5219e831f5e 100644
      bool mVideoStartedFeed = false;          // worker-only: a sequence header has been fed (clean codec start)
      std::mutex mCueMx;
      std::vector<Cue> mCues;                  // shared snapshot (guarded by mCueMx); worker writes, UI reads
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.cpp b/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.cpp
+index d5c4ed7a571..6fe329dc31f 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.cpp
+@@ -1,243 +1,42 @@
+ // NanoTsDescramble - shared MPEG-TS descramble data source. See NanoTsDescramble.h.
+ #include "NanoTsDescramble.h"
+ 
++#include <sys/stat.h>
+ #include <unistd.h>
+-#include <cstring>
+ #include <cstdint>
+-#include <vector>
+ 
+ namespace android {
+ namespace {
+-constexpr int kTsPkt = 188;
+-
+-uint32_t mpegCrc32(const uint8_t* d, int n) {     // MPEG-2 systems CRC (poly 0x04C11DB7)
+-    uint32_t crc = 0xFFFFFFFFu;
+-    for (int i = 0; i < n; i++) {
+-        crc ^= (uint32_t)d[i] << 24;
+-        for (int b = 0; b < 8; b++)
+-            crc = (crc & 0x80000000u) ? ((crc << 1) ^ 0x04C11DB7u) : (crc << 1);
+-    }
+-    return crc;
+-}
+-
+-// Clean one TS packet on the PMT pid (188 bytes). Two jobs:
+-//  1. The real PMT (PUSI + table_id 0x02): rewrite any CA descriptor tag to 0xFF and
+-//     fix the section CRC, so Android sees a clear (non-scrambled) program.
+-//  2. ANY other packet on the PMT pid (a foreign table - HDHomeRun multiplexes a
+-//     proprietary table_id 0xc0 onto the PMT pid - or a continuation): rewrite its PID
+-//     to 0x1FFF (a null packet). Android's ATSParser parses every PUSI packet on the
+-//     PMT pid as a PMT and bails with "PMT data error!" the moment it sees a non-0x02
+-//     table_id, so those packets must not reach it. Returns true if the packet changed.
+-bool patchPmtPacket(uint8_t* p, int pmtPid) {
+-    if (p[0] != 0x47) return false;
+-    int pid = ((p[1] & 0x1f) << 8) | p[2];
+-    if (pid != pmtPid) return false;
+-    // Identify the real, single-packet PMT (PUSI + table_id 0x02 + section fits).
+-    bool isPmt = false;
+-    int off = 0, secEnd = 0, secLen = 0;
+-    if ((p[1] >> 6) & 1) {                              // PUSI
+-        int afc = (p[3] >> 4) & 3;
+-        if (afc != 0 && afc != 2) {                     // has payload
+-            off = 4;
+-            if (afc == 3) off += 1 + p[4];              // adaptation field
+-            if (off + 1 <= kTsPkt) {
+-                off += 1 + p[off];                      // pointer_field
+-                if (off + 3 <= kTsPkt && p[off] == 0x02) {
+-                    secLen = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
+-                    secEnd = off + 3 + secLen;          // includes the 4 CRC bytes
+-                    if (secEnd <= kTsPkt && secLen >= 13) isPmt = true;
+-                }
+-            }
+-        }
+-    }
+-    if (!isPmt) {
+-        // Foreign table / continuation on the PMT pid -> turn it into a null packet so
+-        // ATSParser only ever parses the real PMT on this pid.
+-        p[1] = (uint8_t)((p[1] & 0xE0) | 0x1F);
+-        p[2] = 0xFF;
+-        return true;
+-    }
+-    int pil = ((p[off + 10] & 0x0f) << 8) | p[off + 11];
+-    int pp = off + 12, piEnd = pp + pil;
+-    int crcStart = secEnd - 4;
+-    if (piEnd > crcStart) return false;                // malformed
+-    bool changed = false;
+-    while (pp + 2 <= piEnd) {                           // program-level descriptors
+-        int len = p[pp + 1];
+-        if (p[pp] == 0x09) { p[pp] = 0xFF; changed = true; }
+-        pp += 2 + len;
+-    }
+-    int es = piEnd;                                     // ES loop
+-    while (es + 5 <= crcStart) {
+-        int esil = ((p[es + 3] & 0x0f) << 8) | p[es + 4];
+-        int d = es + 5, dEnd = d + esil;
+-        if (dEnd > crcStart) break;
+-        while (d + 2 <= dEnd) {                         // ES-level descriptors
+-            int len = p[d + 1];
+-            if (p[d] == 0x09) { p[d] = 0xFF; changed = true; }
+-            d += 2 + len;
+-        }
+-        es = dEnd;
+-    }
+-    if (changed) {
+-        uint32_t crc = mpegCrc32(p + off, crcStart - off);
+-        p[crcStart]     = (crc >> 24) & 0xFF;
+-        p[crcStart + 1] = (crc >> 16) & 0xFF;
+-        p[crcStart + 2] = (crc >> 8) & 0xFF;
+-        p[crcStart + 3] = crc & 0xFF;
+-    }
+-    return changed;
+-}
+-
+-// Data source userdata: a dup'd fd + the file size + the PMT pid to patch + an optional
+-// set of audio PIDs to nullify (so the system extractor never parses the audio).
+-struct TsPatch { int fd; off64_t size; int pmtPid; std::vector<int> stripPids; };
+-
+-// Is `pid` in the strip set? (small set, linear scan is fine)
+-static inline bool inStrip(const std::vector<int>& s, int pid) {
+-    for (int p : s) if (p == pid) return true;
+-    return false;
+-}
+-
+-// Parse the PMT (one bounded head read) and collect the elementary-stream PIDs of audio
+-// types (MPEG audio / AAC / AC-3 / E-AC-3 / DTS) into `out`. Used to nullify them for the
+-// video-only system-extractor feed.
+-void parseAudioPids(int fd, int pmtPid, std::vector<int>& out) {
+-    const size_t kScan = (size_t)kTsPkt * 4000;
+-    std::vector<uint8_t> buf(kScan);
+-    ssize_t n = pread(fd, buf.data(), kScan, 0);
+-    if (n < kTsPkt) return;
+-    int base = -1;
+-    for (int o = 0; o < kTsPkt && o + 3 * kTsPkt < (int)n; o++)
+-        if (buf[o] == 0x47 && buf[o + kTsPkt] == 0x47 && buf[o + 2 * kTsPkt] == 0x47) { base = o; break; }
+-    if (base < 0) return;
+-    for (ssize_t i = base; i + kTsPkt <= n; i += kTsPkt) {
+-        uint8_t* p = &buf[i];
+-        if (p[0] != 0x47) continue;
+-        if ((((p[1] & 0x1f) << 8) | p[2]) != pmtPid) continue;
+-        if (((p[1] >> 6) & 1) == 0) continue;
+-        int afc = (p[3] >> 4) & 3, off = 4;
+-        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
+-        off += 1 + p[off];
+-        if (off + 12 > kTsPkt) continue;
+-        if (p[off] != 0x02) continue;
+-        int secLen = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
+-        int secEnd = off + 3 + secLen;
+-        if (secEnd > kTsPkt) continue;
+-        int pil = ((p[off + 10] & 0x0f) << 8) | p[off + 11];
+-        int es = off + 12 + pil, crcStart = secEnd - 4;
+-        while (es + 5 <= crcStart) {
+-            int stype = p[es];
+-            int epid = ((p[es + 1] & 0x1f) << 8) | p[es + 2];
+-            int esil = ((p[es + 3] & 0x0f) << 8) | p[es + 4];
+-            switch (stype) {
+-                case 0x03: case 0x04: case 0x0f: case 0x11:   // MP1/MP2/AAC-ADTS/AAC-LATM
+-                case 0x81: case 0x87: case 0x8a:              // AC-3 / E-AC-3 / DTS
+-                    out.push_back(epid); break;
+-                default: break;
+-            }
+-            es += 5 + esil;
+-        }
+-        return;
+-    }
+-}
++// The data source's userdata. Nothing in it changes: the extractor reads from its own threads.
++struct TsPatch {
++    int fd;                         // dup'd
++    off64_t size;
++    nanots::MarkedProgram program;
++    bool stripAudio;
++};
+ 
+ ssize_t tsReadAt(void* u, off64_t offset, void* buffer, size_t size) {
+-    TsPatch* t = (TsPatch*)u;
+-    if (size == 0) return 0;
+-    if (offset >= t->size) return -1;                  // EOF (API: -1 at end of stream)
+-    // Read the ENCLOSING 188-aligned window and patch every complete packet in it, then
+-    // copy out the requested sub-range. This guarantees every byte the extractor sees
+-    // comes from a fully-patched packet even when its reads are not packet-aligned.
+-    off64_t aStart = (offset / kTsPkt) * kTsPkt;
+-    off64_t aEnd = ((offset + (off64_t)size + kTsPkt - 1) / kTsPkt) * kTsPkt;
+-    if (aEnd > t->size) aEnd = ((t->size + kTsPkt - 1) / kTsPkt) * kTsPkt;
+-    size_t span = (size_t)(aEnd - aStart);
+-    std::vector<uint8_t> tmp(span);
+-    ssize_t got = pread(t->fd, tmp.data(), span, aStart);
+-    if (got <= 0) return got == 0 ? -1 : got;
+-    for (off64_t p = 0; p + kTsPkt <= got; p += kTsPkt) {
+-        uint8_t* pk = tmp.data() + (size_t)p;
+-        patchPmtPacket(pk, t->pmtPid);
+-        if (!t->stripPids.empty() && pk[0] == 0x47) {     // nullify audio PIDs (video-only)
+-            int pid = ((pk[1] & 0x1f) << 8) | pk[2];
+-            if (inStrip(t->stripPids, pid)) { pk[1] = (uint8_t)((pk[1] & 0xE0) | 0x1F); pk[2] = 0xFF; }
+-        }
+-    }
+-    off64_t skip = offset - aStart;
+-    if (skip >= got) return -1;
+-    size_t avail = (size_t)(got - skip);
+-    size_t n = avail < size ? avail : size;
+-    memcpy(buffer, tmp.data() + (size_t)skip, n);
+-    return (ssize_t)n;
++    const TsPatch* t = static_cast<const TsPatch*>(u);
++    const auto read = [t](uint8_t* to, size_t bytes, int64_t at) { return pread64(t->fd, to, bytes, (off64_t)at); };
++    return (ssize_t)nanots::readCleaned(read, t->size, t->program, t->stripAudio, offset,
++                                        static_cast<uint8_t*>(buffer), size);
+ }
+ ssize_t tsGetSize(void* u) { return (ssize_t)((TsPatch*)u)->size; }
+ void    tsCloseCb(void* /*u*/) {}   // fd is freed in tsFreeDataSource after the source is deleted
+ }  // namespace
+ 
+-bool tsNeedsDescramble(int fd, int& outPmtPid) {
+-    static const int kScan = kTsPkt * 4000;            // ~752 KB prefix
+-    std::vector<uint8_t> buf(kScan);
+-    ssize_t n = pread(fd, buf.data(), kScan, 0);
+-    if (n < kTsPkt * 8) return false;
+-    if (buf[0] != 0x47 || buf[kTsPkt] != 0x47 || buf[2 * kTsPkt] != 0x47) return false;  // need TS sync @0
+-    // PAT (pid 0) -> first program's PMT pid.
+-    int pmtPid = -1;
+-    for (ssize_t i = 0; i + kTsPkt <= n && pmtPid < 0; i += kTsPkt) {
+-        uint8_t* p = &buf[i];
+-        if (p[0] != 0x47) continue;
+-        if ((((p[1] & 0x1f) << 8) | p[2]) != 0) continue;     // PAT pid 0
+-        if (((p[1] >> 6) & 1) == 0) continue;                  // PUSI
+-        int afc = (p[3] >> 4) & 3, off = 4;
+-        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
+-        off += 1 + p[off];                                     // pointer_field
+-        if (off + 8 > kTsPkt) continue;
+-        int sl = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
+-        int end = off + 3 + sl - 4;                            // before CRC
+-        if (end > kTsPkt) end = kTsPkt;
+-        for (int j = off + 8; j + 4 <= end; j += 4) {
+-            int pn = (p[j] << 8) | p[j + 1];
+-            int ppid = ((p[j + 2] & 0x1f) << 8) | p[j + 3];
+-            if (pn != 0) { pmtPid = ppid; break; }
+-        }
+-    }
+-    if (pmtPid < 0) return false;
+-    // Scan PMT packets for a CA descriptor (program-level or ES-level).
+-    for (ssize_t i = 0; i + kTsPkt <= n; i += kTsPkt) {
+-        uint8_t* p = &buf[i];
+-        if (p[0] != 0x47) continue;
+-        if ((((p[1] & 0x1f) << 8) | p[2]) != pmtPid) continue;
+-        if (((p[1] >> 6) & 1) == 0) continue;
+-        int afc = (p[3] >> 4) & 3, off = 4;
+-        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
+-        off += 1 + p[off];
+-        if (off + 12 > kTsPkt) continue;
+-        if (p[off] != 0x02) continue;
+-        int secLen = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
+-        int secEnd = off + 3 + secLen;
+-        if (secEnd > kTsPkt) continue;
+-        int pil = ((p[off + 10] & 0x0f) << 8) | p[off + 11];
+-        int pp = off + 12, piEnd = pp + pil, crcStart = secEnd - 4;
+-        if (piEnd > crcStart) continue;
+-        while (pp + 2 <= piEnd) { if (p[pp] == 0x09) { outPmtPid = pmtPid; return true; } pp += 2 + p[pp + 1]; }
+-        int es = piEnd;
+-        while (es + 5 <= crcStart) {
+-            int esil = ((p[es + 3] & 0x0f) << 8) | p[es + 4];
+-            int d = es + 5, dEnd = d + esil;
+-            if (dEnd > crcStart) break;
+-            while (d + 2 <= dEnd) { if (p[d] == 0x09) { outPmtPid = pmtPid; return true; } d += 2 + p[d + 1]; }
+-            es = dEnd;
+-        }
+-    }
+-    return false;
++bool tsNeedsDescramble(int fd, nanots::MarkedProgram& out, bool longLook) {
++    struct stat st;
++    if (fstat(fd, &st) != 0) return false;
++    const auto read = [fd](uint8_t* to, size_t bytes, int64_t at) { return pread64(fd, to, bytes, (off64_t)at); };
++    return nanots::findMarked(read, (int64_t)st.st_size, longLook, out);
+ }
+ 
+-AMediaDataSource* tsMakeDataSource(int fd, off64_t size, int pmtPid, void** outUserdata,
+-                                   bool stripAudio) {
++AMediaDataSource* tsMakeDataSource(int fd, off64_t size, const nanots::MarkedProgram& program,
++                                   void** outUserdata, bool stripAudio) {
+     int dfd = dup(fd);
+     if (dfd < 0) return nullptr;
+-    TsPatch* t = new TsPatch{dfd, size, pmtPid, {}};
+-    if (stripAudio) parseAudioPids(dfd, pmtPid, t->stripPids);
++    TsPatch* t = new TsPatch{dfd, size, program, stripAudio};
+     AMediaDataSource* ds = AMediaDataSource_new();
+     if (!ds) { ::close(dfd); delete t; return nullptr; }
+     AMediaDataSource_setUserdata(ds, t);
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.h b/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.h
+index 27cc0979a56..6e533c70bb4 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoTsDescramble.h
+@@ -1,31 +1,36 @@
+ // NanoTsDescramble - shared MPEG-TS "descramble" data source.
+ //
+-// HDHomeRun / ATSC .ts captures carry a CA_descriptor (tag 0x09) in the PMT even
+-// though the payload is clear (transport_scrambling_control is 0), and they multiplex
+-// a proprietary table (table_id 0xc0) onto the PMT pid. Android's ATSParser then marks
++// HDHomeRun / ATSC .ts captures and set-top box recordings carry a CA_descriptor (tag
++// 0x09) in the PMT even though the payload is clear, and HDHomeRun multiplexes a
++// proprietary table (table_id 0xc0) onto the PMT pid. Android's ATSParser then marks
+ // every track scrambled and bails with "PMT data error!", so the file will not decode.
+ //
+-// makeTsDataSource() builds an AMediaDataSource that, on every read, works over the
+-// enclosing 188-aligned window and for each packet on the PMT pid either rewrites the
+-// real PMT's CA descriptor tags to 0xFF (recomputing the section CRC) or turns a foreign
+-// table / continuation packet into a null packet. The extractor then sees a clean,
++// tsMakeDataSource() builds an AMediaDataSource that gives the file with a PMT without CA
++// descriptors and with nothing else on the PMT pid. The extractor then sees a clean,
+ // clear program. Used by the video path (NanoVideo, vidBuildTracks) and the audio path
+-// (NanoAudio) so a scrambled-flagged .ts plays both picture and sound.
++// (NanoAudio) so a scrambled-flagged .ts plays both picture and sound. How the tables are
++// found and rewritten is in NanoTsRead.h, which the host tests build.
+ #ifndef GAMMAOS_NANO_TS_DESCRAMBLE_H
+ #define GAMMAOS_NANO_TS_DESCRAMBLE_H
+ 
+ #include <sys/types.h>
+ #include <media/NdkMediaDataSource.h>
+ 
++#include "NanoTsRead.h"
++
+ namespace android {
+ 
+ // Sniff a bounded prefix of `fd`: returns true if it is an MPEG-TS whose PMT carries a
+-// CA descriptor (so Android would flag it scrambled) and sets outPmtPid. Returns false
+-// for non-TS / clean-PMT files (which should use the plain fd data source).
+-bool tsNeedsDescramble(int fd, int& outPmtPid);
++// CA descriptor (so Android would flag it scrambled) and fills `out`. Returns false for
++// non-TS / clean-PMT files and for a recording that really is scrambled (which should use
++// the plain fd data source: the extractor then says that it is scrambled).
++//
++// longLook: read further when the prefix does not settle it (nanots::findMarked). For a
++// worker thread; the render thread leaves it out.
++bool tsNeedsDescramble(int fd, nanots::MarkedProgram& out, bool longLook = false);
+ 
+ // Build a descrambling AMediaDataSource for an already-detected TS fd (dup's fd). The
+-// returned source + its userdata must be freed with freeTsDataSource() AFTER the
++// returned source + its userdata must be freed with tsFreeDataSource() AFTER the
+ // AMediaExtractor that used them is deleted. Returns nullptr on failure (outUserdata
+ // untouched).
+ //
+@@ -33,10 +38,10 @@ bool tsNeedsDescramble(int fd, int& outPmtPid);
+ // those packets into null packets). The video path uses this so the system MPEG2TS
+ // extractor's ATSParser never parses the audio - on some HDHomeRun captures its AC-3 /
+ // E-AC-3 access-unit parser crashes (memcpy overflow in dequeueAccessUnitEAC3) on a
+-// seek, taking the process down. Audio for these files is decoded separately by
+-// NanoTsDemux, so the system extractor only needs the picture.
+-AMediaDataSource* tsMakeDataSource(int fd, off64_t size, int pmtPid, void** outUserdata,
+-                                   bool stripAudio = false);
++// seek, taking the process down. For whoever needs only the picture, or takes the sound
++// from NanoTsDemux: a list of the file's sound tracks made with it is empty.
++AMediaDataSource* tsMakeDataSource(int fd, off64_t size, const nanots::MarkedProgram& program,
++                                   void** outUserdata, bool stripAudio = false);
+ 
+ // Delete the data source + free its userdata (closes the dup'd fd). nullptr-safe.
+ void tsFreeDataSource(AMediaDataSource* ds, void* userdata);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsRead.h b/frameworks/base/cmds/gammaos-nano/NanoTsRead.h
 new file mode 100644
-index 00000000000..26eb6273545
+index 00000000000..453cf8552a2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTsRead.h
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,963 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1278,7 +1614,8 @@ index 00000000000..26eb6273545
 +
 +// NanoTsRead: how a broadcast recording or a live channel (MPEG-TS) is read. Plain C++ without a decoder
 +// or a player, so the host tests build it (test/unit/NanoTsRead_test.cpp). NanoTsDemux plays with it;
-+// NanoDvbSub shares the packets, the tables' sections and the clock's arithmetic.
++// NanoDvbSub shares the packets, the tables' sections and the clock's arithmetic, NanoTsDescramble the
++// packets and the tables.
 +//
 +// The bytes come from outside: no length in them is believed before it is checked against what is there.
 +#pragma once
@@ -1289,6 +1626,7 @@ index 00000000000..26eb6273545
 +
 +#include <algorithm>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +namespace nanots {
@@ -1584,15 +1922,17 @@ index 00000000000..26eb6273545
 +    }
 +};
 +
-+// Whether a section arrived whole: the CRC over all of it, its own CRC included, is 0.
-+inline bool sectionIntact(const std::vector<uint8_t>& s) {
++inline uint32_t sectionCrc(const uint8_t* s, size_t n) {
 +    uint32_t crc = 0xffffffffu;
-+    for (uint8_t b : s) {
-+        crc ^= (uint32_t)b << 24;
++    for (size_t k = 0; k < n; k++) {
++        crc ^= (uint32_t)s[k] << 24;
 +        for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
 +    }
-+    return crc == 0;
++    return crc;
 +}
++
++// Whether a section arrived whole: the CRC over all of it, its own CRC included, is 0.
++inline bool sectionIntact(const std::vector<uint8_t>& s) { return sectionCrc(s.data(), s.size()) == 0; }
 +
 +// The PMT PIDs a PAT section lists, in its order.
 +inline std::vector<int> patPrograms(const std::vector<uint8_t>& s) {
@@ -1742,6 +2082,293 @@ index 00000000000..26eb6273545
 +        tracks[t].pid = s.pid;
 +        tracks[t].type = s.type;
 +    }
++}
++
++// ---- a clear recording whose table says it is protected ----
++//
++// A tuner or a set-top box takes a channel's protection off and often leaves the CA descriptors in the
++// program's table (PMT). Android's extractor then takes the streams for scrambled ones and nothing plays, so
++// it is given the file with those descriptors gone. The pictures and the sound are never changed, and a
++// recording that really is scrambled is left as it is.
++
++constexpr int kLeastPmt = 16;                       // a PMT section without a stream
++
++inline int length12(const uint8_t* p) { return ((p[0] & 0x0f) << 8) | p[1]; }
++inline int pidAt(const uint8_t* p) { return ((p[0] & 0x1f) << 8) | p[1]; }
++
++// Calls fn(at, end) for each stream a PMT section of `size` bytes (its CRC included) lists.
++template <typename Fn>
++void eachStream(const uint8_t* s, int size, Fn&& fn) {
++    const int last = size - 4;
++    int at = 12 + length12(s + 10);
++    while (at + 5 <= last) {
++        const int end = at + 5 + length12(s + at + 3);
++        if (end > last) return;
++        fn(at, end);
++        at = end;
++    }
++}
++
++// Calls fn(at, len, lengthAt) for each CA descriptor in it, in their order: `lengthAt` is where the length
++// of the list it stands in is written.
++template <typename Fn>
++void eachCa(const uint8_t* s, int size, Fn&& fn) {
++    const auto list = [&](int from, int end, int lengthAt) {
++        for (int d = from; d + 2 <= end;) {
++            const int len = std::min(2 + (int)s[d + 1], end - d);
++            if (s[d] == 0x09) fn(d, len, lengthAt);
++            d += len;
++        }
++    };
++    const int streams = 12 + length12(s + 10);
++    if (streams > size - 4) return;
++    list(12, streams, 10);
++    eachStream(s, size, [&](int at, int end) { list(at + 5, end, at + 3); });
++}
++
++inline void putCrc(uint8_t* s, size_t size) {
++    const uint32_t crc = sectionCrc(s, size - 4);
++    for (size_t i = 0; i < 4; i++) s[size - 4 + i] = (uint8_t)(crc >> (24 - 8 * i));
++}
++
++// The PMT section without its CA descriptors, or nothing when it has none.
++inline std::vector<uint8_t> withoutCa(const std::vector<uint8_t>& table) {
++    struct Cut { int at, len, lengthAt; };
++    std::vector<Cut> cuts;
++    eachCa(table.data(), (int)table.size(),
++           [&](int at, int len, int lengthAt) { cuts.push_back({at, len, lengthAt}); });
++    if (cuts.empty()) return {};
++    std::vector<uint8_t> out = table;
++    const auto shorten = [&](int lengthAt, int by) {
++        uint8_t* const p = out.data() + lengthAt;
++        const int len = length12(p) - by;
++        p[0] = (uint8_t)((p[0] & 0xf0) | (len >> 8));
++        p[1] = (uint8_t)len;
++    };
++    for (auto c = cuts.rbegin(); c != cuts.rend(); ++c) {    // from the end: what is before stays where it is
++        out.erase(out.begin() + c->at, out.begin() + c->at + c->len);
++        shorten(c->lengthAt, c->len);
++        shorten(1, c->len);
++    }
++    putCrc(out.data(), out.size());
++    return out;
++}
++
++// What is needed to give such a recording as the clear one it is.
++struct MarkedProgram {
++    int pmtPid = -1;
++    std::vector<int> sound;          // the PIDs of its sound
++    std::vector<int> judged;         // those that tell whether it is scrambled: the picture, else every stream
++    // A table that goes on in further packets: as it is sent, where in it each packet's part begins, and
++    // without its CA descriptors.
++    std::vector<uint8_t> table, clean;
++    std::vector<size_t> parts;
++};
++
++// Of the pieces (PES) of `pids` that begin in these packets: how many more are clear than scrambled.
++inline int clearPieces(const uint8_t* d, size_t n, const std::vector<int>& pids) {
++    int more = 0;
++    TsPacket p;
++    for (size_t i = 0; i + kPacket <= n; i += kPacket) {
++        if (!readPacket(d + i, p) || !p.start) continue;
++        if (std::find(pids.begin(), pids.end(), p.pid) == pids.end()) continue;
++        const uint8_t* const b = p.payload;
++        if (p.len >= 3 && b[0] == 0 && b[1] == 0 && b[2] == 1) {
++            // Its header can be read, so the packet is clear, whatever its flags say; the rest may not be.
++            more += p.len >= 7 && (b[6] & 0xe0) == 0xa0 ? -1 : 1;
++        } else if (d[i + 3] & 0x80) {
++            more--;
++        }
++    }
++    return more;
++}
++
++enum class TableSays {
++    Nothing,         // no program's table is in there
++    Clear,
++    Marked,          // protected, and it is not scrambled
++    Scrambled,
++};
++
++// What the program's table in a file's first bytes says. The first program of the PAT whose table is there
++// counts: a recording may hold one program while its PAT still lists the channel's others.
++inline TableSays readMarks(const uint8_t* head, size_t n, MarkedProgram& out) {
++    std::vector<uint8_t> section;
++    std::vector<int> programs;
++    SectionAssembler parts;
++    TsPacket p;
++    for (size_t i = 0; i + kPacket <= n && programs.empty(); i += kPacket) {
++        if (readPacket(head + i, p) && p.pid == 0 && parts.feed(p.payload, p.len, p.start, section))
++            programs = patPrograms(section);
++    }
++    if (programs.size() > 64) programs.resize(64);
++    for (int pid : programs) {
++        out = MarkedProgram();
++        out.pmtPid = pid;
++        parts = SectionAssembler();
++        std::vector<size_t> begins;
++        bool there = false, marked = false;
++        for (size_t i = 0; i + kPacket <= n; i += kPacket) {
++            if (!readPacket(head + i, p) || p.pid != pid) continue;
++            if (p.start) begins.clear();
++            else if (parts.buf.empty()) continue;
++            begins.push_back(p.start ? 0 : parts.buf.size());
++            if (!parts.feed(p.payload, p.len, p.start, section)) continue;
++            if (section.size() < (size_t)kLeastPmt || section[0] != 0x02) continue;   // another table
++            const bool goesOn = begins.size() > 1;
++            if (goesOn && !sectionIntact(section)) continue;                          // a packet is missing
++            there = true;
++            eachStream(section.data(), (int)section.size(), [&](int at, int) {
++                switch (section[(size_t)at]) {
++                    case 0x03: case 0x04: case 0x0f: case 0x11:      // MP1, MP2, AAC (ADTS, LATM)
++                    case 0x81: case 0x87: case 0x8a: {               // AC-3, E-AC-3, DTS
++                        const int es = pidAt(&section[(size_t)at + 1]);
++                        if (std::find(out.sound.begin(), out.sound.end(), es) == out.sound.end()) out.sound.push_back(es);
++                        break;
++                    }
++                    default: break;
++                }
++            });
++            std::vector<uint8_t> clean = withoutCa(section);
++            if (clean.empty()) continue;
++            if (!marked) {
++                marked = true;
++                TsProgram named;
++                if (parseProgram(section, named) && named.video.pid >= 0) {
++                    out.judged.push_back(named.video.pid);
++                } else {
++                    eachStream(section.data(), (int)section.size(), [&](int at, int) {
++                        out.judged.push_back(pidAt(&section[(size_t)at + 1]));
++                    });
++                }
++            }
++            if (goesOn && out.table.empty()) {
++                out.table = section;
++                out.clean = std::move(clean);
++                out.parts = begins;
++            }
++        }
++        if (!there) continue;
++        if (!marked) return TableSays::Clear;
++        return clearPieces(head, n, out.judged) < 0 ? TableSays::Scrambled : TableSays::Marked;
++    }
++    return TableSays::Nothing;
++}
++
++// Whether the file is such a recording. read(to, bytes, at) is pread. A full channel may send more than the
++// first look reads before its table comes: with `longLook` a second one reads four times as much, when the
++// first found no table. Where the recording starts scrambled, as before a card is ready, it also looks at
++// three places further on. Off the render thread only.
++template <typename Read>
++bool findMarked(Read&& read, int64_t fileSize, bool longLook, MarkedProgram& out) {
++    std::vector<uint8_t> buf;
++    for (size_t packets : {4000, 16000}) {
++        buf.resize(packets * kPacket);
++        const int64_t n = read(buf.data(), buf.size(), (int64_t)0);
++        if (n < 8 * kPacket || buf[0] != 0x47 || buf[kPacket] != 0x47 || buf[2 * kPacket] != 0x47) return false;
++        const TableSays says = readMarks(buf.data(), (size_t)n, out);
++        if (says == TableSays::Marked) return true;
++        if (says == TableSays::Clear || !longLook) return false;
++        if (says == TableSays::Scrambled) {
++            for (int quarter = 1; quarter < 4; quarter++) {
++                const int64_t at = fileSize / 4 * quarter / kPacket * kPacket;
++                const int64_t got = read(buf.data(), (size_t)kPacket * 1000, at);
++                if (got > 0 && clearPieces(buf.data(), (size_t)got, out.judged) > 0) return true;
++            }
++            return false;
++        }
++        if (n < (int64_t)buf.size()) return false;           // that was all of it
++    }
++    return false;
++}
++
++// A null packet: every reader leaves it out.
++inline void nullPacket(uint8_t* p) {
++    p[1] = (uint8_t)((p[1] & 0xe0) | 0x1f);
++    p[2] = 0xff;
++}
++
++// Writes the clean table over the part of the marked one that begins at `from`, when that is what the `room`
++// bytes at `s` are. False too when nothing of the clean one is left for this packet.
++inline bool putClean(const MarkedProgram& m, size_t from, uint8_t* s, size_t room) {
++    if (from >= m.clean.size()) return false;                // it is shorter than the marked one
++    const size_t there = std::min(room, m.table.size() - from);
++    if (memcmp(s, m.table.data() + from, there) != 0) return false;
++    const size_t n = std::min(there, m.clean.size() - from);
++    memcpy(s, m.clean.data() + from, n);
++    memset(s + n, 0xff, room - n);
++    return true;
++}
++
++// One packet as the extractor may see it. A table that is whole in its packet stays where it is, its CA
++// descriptors get a tag nobody knows. Of a longer one the clean copy is given. Anything else on the table's
++// PID becomes a null packet: Android's parser gives up at another table there (HDHomeRun sends its own, 0xc0),
++// and at the rest of a table whose start it did not get.
++inline void cleanPacket(const MarkedProgram& m, uint8_t* p) {
++    if (p[0] != 0x47 || pidAt(p + 1) != m.pmtPid) return;
++    TsPacket t;
++    if (readPacket(p, t)) {
++        uint8_t* const payload = p + (kPacket - t.len);
++        if (t.start) {
++            const int skip = 1 + payload[0], room = t.len - skip;     // the pointer_field, and what is behind it
++            if (room >= 3 && payload[skip] == 0x02) {
++                uint8_t* const s = payload + skip;
++                const int size = 3 + length12(s + 1);
++                if (size >= kLeastPmt && size <= room) {
++                    bool changed = false;
++                    eachCa(s, size, [&](int at, int, int) {
++                        s[at] = 0xff;
++                        changed = true;
++                    });
++                    if (changed) putCrc(s, (size_t)size);
++                    return;
++                }
++                if (size > room && putClean(m, 0, s, (size_t)room)) return;
++            }
++        } else {
++            for (size_t k = 1; k < m.parts.size(); k++)
++                if (putClean(m, m.parts[k], payload, (size_t)t.len)) return;
++        }
++    }
++    nullPacket(p);
++}
++
++// The file as the extractor may see it: like pread, from any place, -1 at the end. With `noSound` the sound's
++// packets are null packets too. Several threads may read at once, and nothing is allocated.
++template <typename Read>
++int64_t readCleaned(Read&& read, int64_t fileSize, const MarkedProgram& m, bool noSound, int64_t offset,
++                    uint8_t* to, size_t bytes) {
++    if (bytes == 0) return 0;
++    if (offset < 0 || offset >= fileSize) return -1;
++    const auto clean = [&](uint8_t* p) {
++        cleanPacket(m, p);
++        if (noSound && p[0] == 0x47 && std::find(m.sound.begin(), m.sound.end(), pidAt(p + 1)) != m.sound.end())
++            nullPacket(p);
++    };
++    bytes = (size_t)std::min<int64_t>((int64_t)bytes, fileSize - offset);
++    size_t done = 0;
++    while (done < bytes) {
++        const int64_t at = offset + (int64_t)done;
++        const size_t into = (size_t)(at % kPacket), left = bytes - done;
++        if (into == 0 && left >= (size_t)kPacket) {
++            const int64_t got = read(to + done, left / kPacket * kPacket, at);
++            if (got <= 0) break;
++            const size_t whole = (size_t)got / kPacket * kPacket;
++            for (size_t i = 0; i < whole; i += kPacket) clean(to + done + i);
++            done += whole > 0 ? whole : (size_t)got;
++            if (whole == 0) break;                           // the file ends within a packet
++        } else {
++            uint8_t one[kPacket] = {};                       // the read begins or ends within a packet
++            const int64_t got = read(one, sizeof(one), at - (int64_t)into);
++            if (got <= (int64_t)into) break;
++            if (got == kPacket) clean(one);
++            const size_t n = std::min((size_t)got - into, left);
++            memcpy(to + done, one + into, n);
++            done += n;
++            if (got < kPacket) break;
++        }
++    }
++    return done > 0 ? (int64_t)done : -1;
 +}
 +
 +// ---- where a time is in the file ----
@@ -4102,7 +4729,7 @@ index 00000000000..70e885160cb
 +
 +}  // namespace vidbox
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-index 9fb770e4fa5..0c13e1ddadf 100644
+index 9fb770e4fa5..82a9a391789 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 @@ -1,9 +1,13 @@
@@ -4129,6 +4756,29 @@ index 9fb770e4fa5..0c13e1ddadf 100644
      return cached == 1;
  }
  
+@@ -79,7 +82,7 @@ static std::string codecShortName(const char* mime) {
+     return s;
+ }
+ 
+-bool NanoVideo::probe(const std::string& path, Meta& out) {
++bool NanoVideo::probe(const std::string& path, Meta& out, bool longLook) {
+     int fd = ::open(path.c_str(), O_RDONLY);
+     if (fd < 0) return false;
+     off_t len = lseek(fd, 0, SEEK_END);
+@@ -88,10 +91,10 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
+     // Scrambled-TS files (CA descriptor in the PMT) need the descramble data source or
+     // the extractor reports the tracks as "...scrambled". Use it for the probe too so
+     // the library shows the real codec/size, not SCRAMBLED.
+-    AMediaDataSource* ds = nullptr; void* ud = nullptr; int pmtPid = -1;
++    AMediaDataSource* ds = nullptr; void* ud = nullptr; nanots::MarkedProgram marked;
+     media_status_t st;
+-    if (tsNeedsDescramble(fd, pmtPid)) {
+-        ds = tsMakeDataSource(fd, (off64_t)len, pmtPid, &ud);
++    if (tsNeedsDescramble(fd, marked, longLook)) {
++        ds = tsMakeDataSource(fd, (off64_t)len, marked, &ud);
+         st = ds ? AMediaExtractor_setDataSourceCustom(ex, ds) : AMEDIA_ERROR_UNKNOWN;
+     } else {
+         st = AMediaExtractor_setDataSourceFd(ex, fd, 0, len);
 @@ -112,6 +115,7 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
              if (AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &durUs) && durUs / 1e6 > out.durationSec)
                  out.durationSec = durUs / 1e6;
@@ -4203,6 +4853,23 @@ index 9fb770e4fa5..0c13e1ddadf 100644
  
      mYuvMode = nanoVideoUseYuvPath();
      if (mYuvMode) {
+@@ -254,12 +240,12 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
+     lseek(fd, 0, SEEK_SET);
+ 
+     mEx = AMediaExtractor_new();
+-    int pmtPid = -1;
++    nanots::MarkedProgram marked;
+     media_status_t st;
+-    if (tsNeedsDescramble(fd, pmtPid)) {
+-        mDataSource = tsMakeDataSource(fd, (off64_t)len, pmtPid, &mTsPatch, /*stripAudio=*/true);
++    if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {
++        mDataSource = tsMakeDataSource(fd, (off64_t)len, marked, &mTsPatch, /*stripAudio=*/true);
+         st = mDataSource ? AMediaExtractor_setDataSourceCustom(mEx, mDataSource) : AMEDIA_ERROR_UNKNOWN;
+-        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", pmtPid, path.c_str());
++        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", marked.pmtPid, path.c_str());
+     } else {
+         st = AMediaExtractor_setDataSourceFd(mEx, fd, 0, len);
+     }
 @@ -285,6 +271,8 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
      AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h);
      AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
@@ -5214,7 +5881,7 @@ index 9fb770e4fa5..0c13e1ddadf 100644
      mVideoTrack = -1; mWidth = mHeight = 0; mDurationSec = 0.0; mPosSec = 0.0;
      mSeekPending = false; mAsyncReleasing = false;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.h b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
-index 49374e392a6..722ba02bb3d 100644
+index 49374e392a6..7116bd8d0ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
 @@ -12,9 +12,7 @@
@@ -5238,12 +5905,11 @@ index 49374e392a6..722ba02bb3d 100644
  
  class NanoVideo {
  public:
-@@ -41,59 +41,58 @@ public:
+@@ -41,59 +41,59 @@ public:
      // Lightweight metadata probe (extractor only, no codec/decode) for the library:
      // duration (s), pixel size, and the video codec short name (e.g. "AVC"/"HEVC").
      struct Meta { double durationSec = 0.0; int width = 0; int height = 0; std::string vcodec; std::string acodec; };
-+    // The size and codec are the first video track's, the one that is played.
-     static bool probe(const std::string& path, Meta& out);
+-    static bool probe(const std::string& path, Meta& out);
 -    // Probe a network URL (http/https, incl. HLS .m3u8). Same fields as probe(); duration
 -    // is 0 for live streams. Opens an extractor on the URL (one network connection), reads
 -    // the track formats, closes. Blocks while the manifest/first segment is fetched.
@@ -5257,6 +5923,9 @@ index 49374e392a6..722ba02bb3d 100644
 -    // extractor fetches the manifest/segments transparently. Live streams report duration 0
 -    // (no seek). Render thread, EGL current. false = failed.
 -    bool openUrl(const std::string& url);
++    // The size and codec are the first video track's, the one that is played.
++    // longLook: as tsNeedsDescramble's (NanoTsDescramble.h), for a worker thread.
++    static bool probe(const std::string& path, Meta& out, bool longLook = false);
  
      // ---- Async open split (no UI freeze on warmup) ----
      // The blocking open work (network setDataSource/NanoHls, extractor build, codec
@@ -5318,7 +5987,7 @@ index 49374e392a6..722ba02bb3d 100644
      void feedVideoEos();            // no more access units are coming
      void flushFed(double newBaseSec); // drop queued input + flush the codec + re-anchor (seek)
      bool isFed() const { return mFed; }
-@@ -126,18 +125,21 @@ public:
+@@ -126,18 +126,21 @@ public:
      void play();
      void pause();
      bool isPlaying() const { return mPlaying.load(); }
@@ -5344,7 +6013,7 @@ index 49374e392a6..722ba02bb3d 100644
      bool fatal() const { return mFatal.load(); }
      double firstFramePts() const; // PTS (s) of the first decoded frame (the shared origin)
  
-@@ -148,6 +150,8 @@ public:
+@@ -148,6 +151,8 @@ public:
      void getTransform(float m[16]);                          // UV transform from the decoder
      int width() const { return mWidth; }
      int height() const { return mHeight; }
@@ -5353,7 +6022,7 @@ index 49374e392a6..722ba02bb3d 100644
  
      // Set the intended display aspect ratio (DAR = display width / height) for anamorphic
      // content (e.g. SD broadcast MPEG-2 with non-square pixels). The browser the web XMB
-@@ -158,7 +162,7 @@ public:
+@@ -158,7 +163,7 @@ public:
  
      // Render thread: draw the current frame into the given screen-space rect (device px),
      // aspect-fit inside it, applying the decoder UV transform. fitMode: 0 = fit (letterbox),
@@ -5362,7 +6031,7 @@ index 49374e392a6..722ba02bb3d 100644
      // panel rotation+flip mat2 (sDrmRotMat), applied to the vertex positions exactly
      // like the UI shaders' uRotation; nullptr = identity (SF/overlay + non-rotated).
      void draw(int screenW, int screenH, float rx, float ry, float rw, float rh,
-@@ -180,6 +184,12 @@ private:
+@@ -180,16 +185,22 @@ private:
  
      AMediaExtractor* mEx = nullptr;
      AMediaCodec* mCodec = nullptr;
@@ -5375,16 +6044,20 @@ index 49374e392a6..722ba02bb3d 100644
      // MPEG-TS descramble path: HDHomeRun / ATSC captures carry a CA_descriptor in the
      // PMT even when the payload is clear, so Android's extractor reports the tracks as
      // "...scrambled" and they will not decode. For those files we feed the extractor a
-@@ -189,7 +199,7 @@ private:
+-    // custom data source that rewrites the CA descriptor tag out of the PMT on the fly
++    // custom data source that takes the CA descriptors out of the PMT on the fly
+     // (recomputing the section CRC), so the stream is seen as clear and the MPEG-2 video
+     // decodes on the HW path. nullptr for normal files (which use setDataSourceFd).
      AMediaDataSource* mDataSource = nullptr;
-     void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + PMT pid) for mDataSource
+-    void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + PMT pid) for mDataSource
++    void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + the program) for mDataSource
      void freeTsSource();             // delete the data source + free its userdata (after mEx)
 -    // IPTV: in-process HTTP/HLS fetcher backing the custom data source for openUrl(). Owns
 +    // IPTV: in-process HTTP/HLS fetcher backing the custom data source for openAsyncRunUrl(). Owns
      // the streaming temp file; freed after mEx in release()/releaseAsync (the extractor read
      // through its data source). null for local files.
      // Atomic so requestOpenCancel() (render thread) can read it race-free while the open
-@@ -197,7 +207,11 @@ private:
+@@ -197,7 +208,11 @@ private:
      std::atomic<android::NanoHls*> mHls{nullptr};
      void freeHls();
      int mVideoTrack = -1;
@@ -5397,7 +6070,7 @@ index 49374e392a6..722ba02bb3d 100644
      std::atomic<float> mDisplayAspect{0.0f};   // intended DAR; 0 = use the coded pixel ratio
      double mDurationSec = 0.0;
  
-@@ -263,25 +277,18 @@ private:
+@@ -263,25 +278,18 @@ private:
      // Seek request handed to the worker.
      std::atomic<bool> mSeekPending{false};
      std::atomic<double> mSeekTarget{0.0};
@@ -15031,10 +15704,10 @@ index 00000000000..b1d8dc3bf56
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
 new file mode 100644
-index 00000000000..288fc139d0c
+index 00000000000..df2c725cced
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
-@@ -0,0 +1,1953 @@
+@@ -0,0 +1,1955 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16440,14 +17113,16 @@ index 00000000000..288fc139d0c
 +        if (us != AV_NOPTS_VALUE && us <= c->dropUntilUs) return;
 +        c->dropUntilUs = AV_NOPTS_VALUE;
 +    }
-+    if (f->width != c->emittedW || f->height != c->emittedH) pushFormat(c, f->width, f->height, 0, 0);
++    // What the window shows: a hardware frame still has the stream's left and top crop.
++    const nm::ff::FrameSize size = nm::ff::visibleSizeOf(f);
++    if (size.width != c->emittedW || size.height != c->emittedH) pushFormat(c, size.width, size.height, 0, 0);
 +    const size_t slot = takeOutput(c);
 +    if (slot >= c->out.size()) return;
 +    AMediaCodec::OutBuf& o = c->out[slot];
 +    o.info.offset = 0;
 +    o.info.flags = 0;
 +    o.info.presentationTimeUs = us != AV_NOPTS_VALUE ? us : (c->lastQueuedUs != AV_NOPTS_VALUE ? c->lastQueuedUs : 0);
-+    const int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
++    const int cw = (size.width + 1) / 2, ch = (size.height + 1) / 2;
 +    if (c->hasWindow) {
 +        o.frame = av_frame_alloc();
 +        if (!o.frame) {
@@ -16455,7 +17130,7 @@ index 00000000000..288fc139d0c
 +            return;
 +        }
 +        av_frame_move_ref(o.frame, f);
-+        o.info.size = clampInt32((int64_t)o.frame->width * o.frame->height + 2LL * cw * ch);   // as a buffer's size
++        o.info.size = clampInt32((int64_t)size.width * size.height + 2LL * cw * ch);   // as a buffer's size
 +    } else {
 +        const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
 +        AVFrame* m = nm::memoryFrame(f, &i420, 1, AV_PIX_FMT_YUV420P, &c->sws);

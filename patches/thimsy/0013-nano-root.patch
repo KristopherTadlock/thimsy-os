@@ -904,7 +904,7 @@ index 00000000000..d6877ca58b2
 +#endif  // THIMSY_SHADERC_CACHE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp
 new file mode 100644
-index 00000000000..70718275dd8
+index 00000000000..73f09f0f6c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp
 @@ -0,0 +1,265 @@
@@ -1082,7 +1082,7 @@ index 00000000000..70718275dd8
 +                out_l.filter_linear = l.linear ? 1 : 0;
 +                out_l.wrap = l.wrap;
 +                out_l.mipmap = l.mipmap ? 1 : 0;
-+                files.push_back(std::make_pair(std::string(out_l.file), images[i].rgba));
++                files.push_back(std::make_pair(std::string(out_l.file), std::move(images[i].rgba)));   // up to 64 MB: no second copy
 +            }
 +            m->lut_count = static_cast<int>(f.preset.luts.size());
 +            for (const PassBuild& b : builds) {
