@@ -2801,6 +2801,10 @@ void Session::tick() {
         log("sleeping again after a wake kept dark");
         doSleep();
         if (dozing_ && screenDark_) {
+            // The dark wake said "awake" and this doze "sleeping". A press below, or read before the store's
+            // changes are, says "awake" again, and the modules would hear no change: PlugWake would go on
+            // checking an unplug the player has seen, and the LEDs would stay dark.
+            modules_.keyChanged("sys.thimsy.power.state");
             // No press began this doze, so none is ignored: one from the dark wake lights the screen
             // here, and any later one through the loop.
             const Ms looked = monoNow();

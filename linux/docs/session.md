@@ -682,8 +682,9 @@ saved (a later sleep does not read the dark panels' 0 over them), and once the w
 session sleeps again, as a doze while a module holds one. A module ends a doze with the screen on
 through `wakeScreen`, as Power does. Power lights the screen all the same: `powerPressed` reads the key's
 own device for a press since the sleep began, before a wake is kept dark, before the suspend that follows
-it (which is then left out) and as its doze begins. In that doze every later press wakes, a long one too,
-with no first second in which it is ignored.
+it (which is then left out) and as its doze begins. The modules hear of the doze (`sleeping`) before that
+last look, so a press found there reaches them as a change to `awake`. In that doze every later press
+wakes, a long one too, with no first second in which it is ignored.
 
 **The docked doze (DOZE's `Doze` module, W40-D7d).** Docked to a TV or monitor (`sys.thimsy.display.hdmi`
 or `.docked` is `1`) on outside power, a sleep is a doze, as nano-144's `nano_dock` wakelock keeps a
