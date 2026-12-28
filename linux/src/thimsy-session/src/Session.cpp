@@ -993,7 +993,8 @@ bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
 
 // overlay.md 8.1 (D13c): Android's init makes /dev/nano (gammaos-nano.rc); here /dev is devtmpfs,
 // so the session links it to a folder on /run every boot. A /dev/nano that is something else is left
-// alone and logged: the overlay then has no heartbeat and only the CPU Quick Menu setting acts.
+// alone and logged: the overlay then has no heartbeat, and from kFirstHeartbeatMs (RescueLinux.h) into a
+// game thimsy-rescue answers every Quick Menu request with the CPU menu.
 void Session::linkHeartbeatDir() {
     const std::string dir = P(kNanoShmDir);
     // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c). The

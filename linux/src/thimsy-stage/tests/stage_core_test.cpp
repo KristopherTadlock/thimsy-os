@@ -69,6 +69,7 @@ TEST(StageCore, NoOverlayWhenTheLaunchHasNone) {
     StageCore c(StageConfig(), setupFor(false, false));
     Acts a = c.start(0);
     EXPECT_EQ(count(a, ActKind::StartOverlay), 0);
+    EXPECT_EQ(count(a, ActKind::DropHeartbeat), 0);
     EXPECT_EQ(count(a, ActKind::SpawnGame), 1);
 }
 
@@ -794,6 +795,38 @@ TEST(StageCore, TheRescueStartsBesideTheOverlayAndClearsAStaleKey) {
     ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 1);
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueActive)].value, "0");
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey)].text, kKeyStageDisplay);   // still the first key
+}
+
+// The last game's overlay left its heartbeat: thimsy-rescue would call the new one, still starting, dead.
+TEST(StageCore, ALaunchStartsWithoutTheLastOverlaysHeartbeat) {
+    StageCore c(StageConfig(), withRescue());
+    Acts a = c.start(0);
+    ASSERT_EQ(count(a, ActKind::DropHeartbeat), 1);
+    EXPECT_LT(indexOf(a, ActKind::DropHeartbeat), indexOf(a, ActKind::StartOverlay));
+    EXPECT_LT(indexOf(a, ActKind::DropHeartbeat), indexOf(a, ActKind::StartRescue));
+}
+
+// One of the two started again: a crashed overlay still reads as dead, and a new rescue finds the heartbeat
+// of the overlay that runs.
+TEST(StageCore, AChildStartedAgainLeavesTheHeartbeat) {
+    Rescued x;
+    Running& r = x.r;
+    Acts all = r.core.overlayExited(1000);
+    Acts tick = r.core.onTick(2000);
+    ASSERT_EQ(count(tick, ActKind::StartOverlay), 1);
+    append(&all, tick);
+    append(&all, r.core.overlayStarted(2000, 51));
+    append(&all, r.verb(3000, "overlay-reset"));
+    append(&all, r.core.overlayExited(3010));
+    tick = r.core.onTick(3010);
+    ASSERT_EQ(count(tick, ActKind::StartOverlay), 1);
+    append(&all, tick);
+    append(&all, r.core.overlayStarted(3010, 52));
+    append(&all, r.core.rescueExited(4000));
+    tick = r.core.onTick(5000);
+    ASSERT_EQ(count(tick, ActKind::StartRescue), 1);
+    append(&all, tick);
+    EXPECT_EQ(count(all, ActKind::DropHeartbeat), 0);
 }
 
 TEST(StageCore, NoRescueWithoutTheOverlayOrWhenTheLaunchHasNone) {
@@ -1542,6 +1575,10 @@ TEST(StageCore, AParkIsAnsweredOnlyOnceTheGameIsFrozen) {
     EXPECT_EQ(count(u, ActKind::CgroupFreeze, 0), 1);
     EXPECT_EQ(count(u, ActKind::StartOverlay), 1);
     EXPECT_EQ(count(u, ActKind::StartRescue), 1);
+    // Another game's overlay, or this one's before the park, left its heartbeat.
+    ASSERT_EQ(count(u, ActKind::DropHeartbeat), 1);
+    EXPECT_LT(indexOf(u, ActKind::DropHeartbeat), indexOf(u, ActKind::StartOverlay));
+    EXPECT_LT(indexOf(u, ActKind::DropHeartbeat), indexOf(u, ActKind::StartRescue));
     EXPECT_EQ(count(u, ActKind::ChannelSend, "unparked"), 1);
     EXPECT_FALSE(c.parked());
     StageCore::Answer l = c.verb(70010, parseVerb("lease"), false);

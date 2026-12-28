@@ -166,6 +166,9 @@ class Stage:
         self.run_dir = os.path.join(d, "props")
         self.log_dir = os.path.join(d, "log")
         self.sock = os.path.join(d, "stage.sock")
+        self.overlay_hb = os.path.join(d, "overlay_hb")   # as the last game's overlay left it
+        with open(self.overlay_hb, "wb") as f:
+            f.write(bytes(64))
         self.game_log = os.path.join(d, "game-events.log")
         self.overlay_pids = os.path.join(d, "overlay.pids")
         self.rescue_pids = os.path.join(d, "rescue.pids")
@@ -205,6 +208,7 @@ class Stage:
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
                 "--overlay", overlay_script if overlay else "none",
                 "--rescue", rescue_script if rescue else "none", "--sock", self.sock,
+                "--overlay-hb", self.overlay_hb,
                 "--log-dir", self.log_dir, "--verbose"]
         if tv is None:
             args.append("--no-uevents")
@@ -591,10 +595,14 @@ class StageE2E(unittest.TestCase):
         s = self.start()
         s.spawn()
         first = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        self.assertFalse(os.path.exists(s.overlay_hb))   # the last game's heartbeat went before this overlay
+        with open(s.overlay_hb, "wb") as f:              # its own, which tells thimsy-rescue that it died
+            f.write(bytes(64))
         os.kill(first, signal.SIGKILL)
         pids = wait_for(lambda: len(s.overlay_pid_list()) >= 2 and s.overlay_pid_list(), timeout=3,
                         what="the overlay's restart")
         self.assertNotEqual(pids[1], first)
+        self.assertTrue(os.path.exists(s.overlay_hb))
 
     def test_the_overlay_inherits_the_second_screens_lease_each_time_it_starts(self):
         s = self.start(lease=True)

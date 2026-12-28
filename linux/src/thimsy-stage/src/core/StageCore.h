@@ -221,6 +221,10 @@ class StageCore {
     enum class Pending { None, Close, CloseSave, CloseNow };
 
     Acts startOverlay(Ms now);
+    // The overlay of a launch's start or an unpark. The heartbeat file is still the last overlay's, whose
+    // process has ended: thimsy-rescue would take this one, still starting, for dead and open the CPU Quick
+    // Menu at a summon. Not for an overlay started again after a crash: until it is up it is dead.
+    Acts startFirstOverlay(Ms now);
     // The game, when it was waiting for the overlay (gameHeldUntil_).
     Acts startHeldGame(const std::string& why);
     Acts resetOverlay(Ms now, const std::string& why);

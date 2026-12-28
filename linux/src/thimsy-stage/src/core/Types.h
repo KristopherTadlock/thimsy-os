@@ -45,6 +45,7 @@ enum class ActKind {
     // The clean close (CU-CLOSE58-1):
     ReadWork,       // read the processor time the launch has used, for Ladder::work
     ServeSock,      // num: 1 serve stage.sock (bind it again), 0 stop serving it (a parked launch)
+    DropHeartbeat,  // remove the heartbeat an earlier launch's overlay left (Options::overlayHb)
 };
 
 const char* toString(ActKind k);
@@ -77,6 +78,7 @@ struct Act {
     static Act checkCgroup() { return Act{ActKind::CheckCgroup, 0, {}, {}}; }
     static Act readWork() { return Act{ActKind::ReadWork, 0, {}, {}}; }
     static Act serveSock(bool on) { return Act{ActKind::ServeSock, on ? 1 : 0, {}, {}}; }
+    static Act dropHeartbeat() { return Act{ActKind::DropHeartbeat, 0, {}, {}}; }
 };
 
 using Acts = std::vector<Act>;
