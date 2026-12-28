@@ -201,10 +201,12 @@ int bmapPadTag(bmap::DeviceId* dev, int fd) {
 
 // The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
 // model for a slot device, whichever member pressed, because that is how modelCode names the buttons (bottom
-// 305, right 304). thimsy-padd's device (Linux) has its own codes in its model, bottom 304 and right 305.
+// 305, right 304). thimsy-padd's device (Linux) sends codes of its own, bottom 304 and right 305, after Button
+// Remap.
 int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-    const int code = bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
-    return bmap::paddPlayerOf(dev) != 0 ? nanoabxy::swappedAB(code) : code;
+    const bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
+    if (bmap::paddPlayerOf(dev) == 0) return bmap::buttonMapEvdev(setting, m);
+    return nanoabxy::swappedAB(bmap::paddButtonEvdev(setting, m, gp));
 }
 
 const char* trUi(const char* s) { return trDyn(s); }

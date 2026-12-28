@@ -86,6 +86,7 @@ static ssize_t fakeRead(int fd, void* out, size_t n) {
 #include "NanoAbxy.h"
 #include "NanoButtonMap.h"
 #include "NanoHotkeyCombo.h"
+#include "NanoPadRemap.h"
 #include "PadSlots.h"
 #include "NanoSystemsHeal.h"
 
@@ -254,7 +255,13 @@ static const int kApp[2][4] = {{96, 97, 100, 99}, {97, 96, 99, 100}};
 static const int kOwnEv[4] = {305, 304, 307, 308};
 
 static std::string gRemap;
-static int remap(int c) { return gRemap.empty() ? c : c == 304 ? 308 : c == 308 ? 304 : c; }
+// Button Remap: its rules name gammapad's codes, so padd turns its own (gamepad.rst) into those and back.
+static int remap(int c) {
+    const std::map<int, int> rules = padremap::parseRemap(gRemap);
+    const auto rule = rules.find(gPadd ? nanoabxy::ruleFromStandard(c) : c);
+    if (rule == rules.end()) return c;
+    return gPadd ? nanoabxy::ruleFromStandard(rule->second) : rule->second;
+}
 
 // What thimsy-padd sends for them, whatever pad is behind it (controls.md 5.5).
 static const int kPaddRaw[4] = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST};
@@ -427,8 +434,11 @@ static void chordsOnPadd() {
     gSlots.members[0].name = "Thimsy Gamepad";
     gFeed = gPadd = true;
     nanoabxy::forget(kFd);   // another device on the same number
-    for (bool swap : {false, true}) {
-        gProps = {{"persist.gammaos.gamepad.abxy_swap", swap ? "1" : "0"}};   // no gammapad
+    // Button Remap is on at the home too: none, the bottom and right buttons exchanged, the bottom and top.
+    for (const char* r : {"", "304:305,305:304", "304:308,308:304"}) for (bool swap : {false, true}) {
+        gRemap = r;
+        gProps = {{"persist.gammaos.gamepad.abxy_swap", swap ? "1" : "0"},   // no gammapad
+                  {"persist.gammaos.gamepad.remap_btn", gRemap}};
         for (const Pad* p : {&kCube, &kXbox})
             for (int i = 0; i < 4; i++) chords(swap, *p, i);
         gWhere = std::string("padd's L1") + (swap ? " swap" : " noswap");
@@ -437,6 +447,7 @@ static void chordsOnPadd() {
         check(menu.bmapChordKey(kFd, BTN_TL, 1) && menu.screenChordKey(kFd, BTN_TL), "a shoulder button is itself");
         check(!menu.bmapChordKey(kFd, BTN_TR, 1), "and no other");
     }
+    gRemap.clear();
     gSlots = before;
     gFeed = gPadd = false;
     nanoabxy::forget(kFd);

@@ -585,6 +585,37 @@ TEST(ButtonMapPad, PaddsPlayerOneIsNotTheFirstHandheld) {
     EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
 }
 
+// The chords at Nano's home on Linux: the code Nano reads for the button at a position, which padd sends after
+// ABXY Swap and Button Remap. With the bottom and right buttons exchanged by Button Remap, the bottom one did
+// not open the Button Map and the right one did.
+TEST(ButtonMapPad, PaddsButtonAfterButtonRemap) {
+    struct Want { const char* remap; bool swap; int south, east, north, west, l1; };
+    const Want kWant[] = {
+        {"", false, 304, 305, 307, 308, 310},
+        {"", true, 304, 305, 307, 308, 310},
+        {"304:305,305:304", false, 305, 304, 307, 308, 310},
+        {"304:305,305:304", true, 305, 304, 307, 308, 310},
+        // The rules' own codes: 308 is the top button, which padd sends as 307.
+        {"304:308,308:304", false, 307, 305, 304, 308, 310},
+        {"304:308,308:304", true, 304, 308, 307, 305, 310},   // after the swap: the right and left buttons
+        {"304:310,310:304", false, 310, 305, 307, 308, 304},
+    };
+    for (const Want& w : kWant) {
+        SCOPED_TRACE(std::string(w.remap) + (w.swap ? " swap" : ""));
+        GamepadState gp;
+        gp.axisHotkeys = true;   // Linux
+        gp.swap = w.swap;
+        gp.remap = w.remap;
+        const PadModel m = padModelFor(paddPlayerOne(), {cubeSpec()}, gp);
+        EXPECT_EQ(w.south, paddButtonEvdev("FACE_SOUTH", m, gp));
+        EXPECT_EQ(w.east, paddButtonEvdev("FACE_EAST", m, gp));
+        EXPECT_EQ(w.north, paddButtonEvdev("FACE_NORTH", m, gp));
+        EXPECT_EQ(w.west, paddButtonEvdev("FACE_WEST", m, gp));
+        EXPECT_EQ(w.l1, paddButtonEvdev("BUTTON_L1", m, gp));
+        EXPECT_EQ(0, paddButtonEvdev("NONE", m, gp));
+    }
+}
+
 // bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
 // descriptor with the saved one.
 TEST(ButtonMapPad, PaddNamesThePadThatPressed) {

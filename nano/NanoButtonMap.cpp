@@ -1928,6 +1928,14 @@ int buttonMapEvdev(const std::string& setting, const PadModel& m) {
     return in.kind == Input::kEvKey ? in.code : 0;
 }
 
+int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp) {
+    const Phys p = settingButton(setting, m);
+    const int rule = evdevOf(PadCodes::XInput, gp.swap ? swappedPhys(p) : p);   // Button Remap's code for it
+    if (rule < 0) return buttonMapEvdev(setting, m);
+    const int sent = toStandard(PadCodes::XInput, remapCode(gp.remap, rule));
+    return gp.swap ? swapAbxy(sent) : sent;
+}
+
 namespace {
 
 const std::pair<Phys, const char*> kFaceSettings[] = {
