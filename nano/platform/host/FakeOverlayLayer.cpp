@@ -79,6 +79,8 @@ bool available() { return nanohost::gOverlayLayerAvailable; }
 
 bool needsComposer() { return false; }   // as Linux
 
+AppBehind appBehind() { return AppBehind::NotAsked; }   // as Android: the scenarios' raises build as before
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

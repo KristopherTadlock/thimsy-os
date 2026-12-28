@@ -491,16 +491,28 @@ bool startsWithoutContent(const emudefs::Definition& def) {
         if (e.id == "app") return true;
     return false;
 }
+
+// The definition's icon file while it is there, else "" (Nano's placeholder, with no file to look for).
+std::string iconFile(const emudefs::Definition& def, const std::string& root) {
+    if (def.icon.empty()) return std::string();
+    const std::string path = root + def.icon;
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 ? path : std::string();
+}
 }  // namespace
 
 std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<emudefs::Definition>& defs,
                                                  const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::ListedApp> out;
+    // RetroArch starts in its own menu when no game is named (CU-ARCD-RA-MENU), and is there once: the
+    // definitions of single cores (bsnes, gpsp, SwanStation) start the same program.
+    const emudefs::Definition* retroarch = emudefs::libretroFrontend(defs);
     for (const emudefs::Definition& def : defs) {
-        const bool listed = def.kind == emudefs::Kind::App ||
+        const bool listed = def.kind == emudefs::Kind::App || &def == retroarch ||
                             (def.kind == emudefs::Kind::Standalone && startsWithoutContent(def));
         if (!listed || !runnableHere(def, facts, root)) continue;
-        out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name});
+        out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name,
+                       iconFile(def, root)});
     }
     std::stable_sort(out.begin(), out.end(), [](const nanoplat::ListedApp& a, const nanoplat::ListedApp& b) {
         return lower(a.label) < lower(b.label);
@@ -585,6 +597,9 @@ void publishAppsListed(nanoplat::Emulators& emulators) {
     const bool listed = apps && !apps->empty();
     property_set(kAppsListedKey, listed ? "1" : "0");
     ALOGI("applications: %zu listed", apps ? apps->size() : (size_t)0);
+    if (apps)
+        for (const nanoplat::ListedApp& a : *apps)
+            if (a.icon.empty()) ALOGW("applications: %s has no icon", a.label.c_str());
 }
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";

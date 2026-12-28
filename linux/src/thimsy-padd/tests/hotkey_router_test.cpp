@@ -131,6 +131,7 @@ TEST(HotkeyRouter, KeyNamesAreAndroidsKeyEventNames) {
     EXPECT_EQ(keyCodeOfName("DEL"), KEY_BACKSPACE);  // Android's DEL is Backspace
     EXPECT_EQ(keyCodeOfName("KEYCODE_F8"), KEY_F8);   // the prefix is allowed
     EXPECT_EQ(keyCodeOfName("f4"), KEY_F4);
+    EXPECT_EQ(keyCodeOfName("BACK"), KEY_BACK);  // Joey64's pause menu
     EXPECT_EQ(keyCodeOfName("NOPE"), -1);
     EXPECT_EQ(keyCodeOfName("BUTTON_A"), -1);  // a pad button is no keyboard key
     EXPECT_EQ(modifierCodeOfName("CTRL"), KEY_LEFTCTRL);
@@ -142,7 +143,8 @@ TEST(HotkeyRouter, KeyNamesAreAndroidsKeyEventNames) {
 TEST(HotkeyRouter, ThimsyKeysDeclaresEveryKeyTheRouterSends) {
     const std::set<uint16_t>& k = routerKeys();
     // The brief's list: F1-F12, Page Up and Down, Space, the letters, Ctrl and Alt.
-    for (uint16_t c : {KEY_F1, KEY_F12, KEY_PAGEUP, KEY_PAGEDOWN, KEY_SPACE, KEY_A, KEY_Z, KEY_LEFTCTRL, KEY_LEFTALT}) {
+    for (uint16_t c : {KEY_F1, KEY_F12, KEY_PAGEUP, KEY_PAGEDOWN, KEY_SPACE, KEY_A, KEY_Z, KEY_LEFTCTRL, KEY_LEFTALT,
+                       KEY_BACK}) {
         EXPECT_TRUE(k.count(c)) << c;
     }
     EXPECT_FALSE(k.count(BTN_SOUTH));
@@ -683,6 +685,43 @@ TEST(HotkeyRouter, AnActionAskedAsTheMenuClosesWaitsForTheThaw) {
     EXPECT_EQ(f.tick(2500), (Strings{"stage ra MENU_TOGGLE"}));
     EXPECT_EQ(f.r.actionWaiting(), "");
     EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+}
+
+// Each emulator's own menu as mods/hotkeys/linux/<id>.json gives it (CU-ARCD-PAD-MENUS-2; that the image
+// ships these is linux/tests/test_hotkey_profiles.py's): what the row sends, once the game has thawed.
+// RetroArch has no row (CU-ARCD-RA-MENU); its action is the function tap's while no Nano menu reaches the game.
+TEST(HotkeyRouter, EveryEmulatorsMenuActionReachesIt) {
+    const struct {
+        const char* id;
+        const char* menu;
+        Strings sent, after;
+    } cases[] = {
+        {"retroarch", R"({"driver": "retroarch_cmd", "command": "MENU_TOGGLE"})", {"stage ra MENU_TOGGLE"}, {}},
+        {"ppsspp", R"({"driver": "key", "key": "ESCAPE"})", {"keys KEY_ESC 1"}, {"keys KEY_ESC 0"}},
+        {"flycast", R"({"driver": "key", "key": "TAB"})", {"keys KEY_TAB 1"}, {"keys KEY_TAB 0"}},
+        {"scummvm", R"({"driver": "key", "key": "F5", "mods": ["CTRL"]})",
+         {"keys KEY_LEFTCTRL 1 KEY_F5 1"}, {"keys KEY_F5 0 KEY_LEFTCTRL 0"}},
+        {"joey64", R"({"driver": "key", "key": "BACK"})", {"keys KEY_BACK 1"}, {"keys KEY_BACK 0"}},
+        {"seedlessds", R"({"driver": "key", "key": "ESCAPE"})", {"keys KEY_ESC 1"}, {"keys KEY_ESC 0"}},
+    };
+    for (const auto& c : cases) {
+        HotkeyRouter r;
+        HotkeyProfiles set;
+        set.add(parsed(std::string(R"({"id": ")") + c.id + R"(", "packages": ["x"], "actions": {"menu": )" + c.menu + "}}"));
+        r.setProfiles(set);
+        r.setStage(true);
+        std::vector<HotkeyOut> out;
+        r.setGame(c.id, "stage 1", 0, &out);
+        r.setHeld(true, false, 1000 * kMs, &out);
+        r.setHeld(false, false, 2000 * kMs, &out);
+        r.runAfterThaw("menu", 2000 * kMs, &out);
+        EXPECT_EQ(lines(out), Strings{}) << c.id;
+        r.tick(2500 * kMs, &out);
+        EXPECT_EQ(lines(out), c.sent) << c.id;
+        out.clear();
+        r.tick(2700 * kMs, &out);
+        EXPECT_EQ(lines(out), c.after) << c.id;
+    }
 }
 
 TEST(HotkeyRouter, AnActionAskedWhileTheMenuIsShownWaitsForItToClose) {

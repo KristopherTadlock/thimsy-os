@@ -133,21 +133,32 @@ TEST(SyncthingRules, TheDaemonIsAUserOfItsOwn) {
 }
 
 TEST(SyncthingRules, OnlyADriveItHasNoViewOfIsNew) {
-    LaunchDrive a, b;
-    a.path = "/storage/A";
-    a.device = "/dev/sda1";
-    b.path = "/storage/B";
-    b.device = "/dev/sdb1";
-    std::vector<std::string> known = st::driveNames({a});
-    EXPECT_FALSE(st::newDrive({a}, &known));
-    EXPECT_TRUE(st::newDrive({a, b}, &known));
-    EXPECT_TRUE(st::newDrive({a, b}, &known));   // until a daemon is started with it
-    EXPECT_FALSE(st::newDrive({}, &known));      // ejected
-    EXPECT_TRUE(st::newDrive({a}, &known));      // and put in again: its view went with it
-    LaunchDrive moved = a;
-    moved.device = "/dev/sdc1";
-    known = st::driveNames({a});
-    EXPECT_TRUE(st::newDrive({moved}, &known));
+    const auto mounted = [](const std::string& at, const std::string& source, const std::string& fs) {
+        MountInfo m;
+        m.mountPoint = at;
+        m.source = source;
+        m.fsType = fs;
+        m.mountOptions = "rw";
+        return m;
+    };
+    const LaunchViewPlan plan = planSyncthingViews();
+    const MountInfo a = mounted("/storage/A", "/dev/sda1", "exfat");
+    const MountInfo b = mounted("/storage/B", "/dev/sdb1", "exfat");
+    const auto names = [&plan](const std::vector<MountInfo>& m) { return st::driveNames(m, plan); };
+    std::vector<std::string> known = names({a});
+    EXPECT_FALSE(st::newDrive(names({a}), &known));
+    EXPECT_TRUE(st::newDrive(names({a, b}), &known));
+    EXPECT_TRUE(st::newDrive(names({a, b}), &known));   // until a daemon is started with it
+    EXPECT_FALSE(st::newDrive({}, &known));             // ejected
+    EXPECT_TRUE(st::newDrive(names({a}), &known));      // and put in again: its view went with it
+    known = names({a});
+    EXPECT_TRUE(st::newDrive(names({mounted("/storage/A", "/dev/sdc1", "exfat")}), &known));
+    // The ports' image, mounted after the daemon had its view of the plain folder there.
+    known = names({a});
+    const MountInfo ports = mounted("/storage/ports", "/dev/loop0", "ext4");
+    EXPECT_TRUE(st::newDrive(names({a, ports}), &known));
+    known = names({a, ports});
+    EXPECT_FALSE(st::newDrive(names({a, ports}), &known));
 }
 
 // The store keeps a value of 91 bytes at most and refuses a longer one, so a longer problem would

@@ -70,7 +70,63 @@ class FifoSource : public UeventSource {
     std::string pending_;
 };
 
+class NetlinkSink : public UeventSink {
+ public:
+    explicit NetlinkSink(int fd) : fd_(fd) {}
+    ~NetlinkSink() override { close(fd_); }
+    bool send(const std::string& msg, std::string* err) override {
+        struct sockaddr_nl to;
+        memset(&to, 0, sizeof to);
+        to.nl_family = AF_NETLINK;
+        to.nl_groups = kUdevGroup;
+        ssize_t n;
+        do {
+            n = sendto(fd_, msg.data(), msg.size(), MSG_DONTWAIT, reinterpret_cast<struct sockaddr*>(&to), sizeof to);
+        } while (n < 0 && errno == EINTR);
+        // ECONNREFUSED: sent to the group, and nobody listens (no program runs).
+        if (n >= 0 || errno == ECONNREFUSED) return true;
+        if (err) *err = strerror(errno);
+        return false;
+    }
+
+ private:
+    int fd_;
+};
+
+class TextSink : public UeventSink {
+ public:
+    explicit TextSink(std::string path) : path_(std::move(path)) {}
+    bool send(const std::string& msg, std::string* err) override {
+        std::string text = msg;
+        for (char& c : text) {
+            if (c == '\0') c = '\n';
+        }
+        text += '\n';
+        const int fd = open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        const bool ok = fd >= 0 && write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+        if (!ok && err) *err = strerror(errno);
+        if (fd >= 0) close(fd);
+        return ok;
+    }
+
+ private:
+    std::string path_;
+};
+
 }  // namespace
+
+std::unique_ptr<UeventSink> openUdevSink(std::string* err) {
+    const int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    if (fd < 0) {
+        if (err) *err = std::string("socket: ") + strerror(errno);
+        return nullptr;
+    }
+    return std::unique_ptr<UeventSink>(new NetlinkSink(fd));
+}
+
+std::unique_ptr<UeventSink> openTextSink(const std::string& path) {
+    return std::unique_ptr<UeventSink>(new TextSink(path));
+}
 
 bool SubsystemFilter::wants(std::string_view subsystem) const {
     return wanted_.empty() || wanted_.count(std::string(subsystem)) > 0;

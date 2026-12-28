@@ -34,7 +34,7 @@ PLAYERS = [os.path.join(REPO, "mods", "gammapad", "players.txt"),
 
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
 SYN_DROPPED = 3
-BTN_SOUTH, BTN_EAST, BTN_START, BTN_BACK = 0x130, 0x131, 0x13b, 0x116
+BTN_SOUTH, BTN_START, BTN_BACK = 0x130, 0x13b, 0x116
 KEY_A, KEY_B, KEY_C = 30, 48, 46
 TAP_PAD_RECORD = 0xf6    # thimsy/padd_protocol.h's kTapPadRecord; player 0 is a keyboard
 EVENT = struct.Struct("llHHi")
@@ -324,12 +324,12 @@ def run(padd, made):
     made.append(one)
     first.key(BTN_SOUTH, 1)
     check("its press is player 1's", (EV_KEY, BTN_SOUTH, 1) in one.read(), "")
-    handheld.key(BTN_EAST, 1)  # the ARC's B: the bottom button, held by both now
+    handheld.key(BTN_SOUTH, 1)  # the ARC's B, the bottom button (CU-ARCD-2): held by both now
     time.sleep(0.1)  # two devices' events of one moment have no order: padd may read the release first
     first.key(BTN_SOUTH, 0)
     got = one.read(0.3)
     check("a button held by both is let go by the last", got == [], got)
-    handheld.key(BTN_EAST, 0)
+    handheld.key(BTN_SOUTH, 0)
     got = one.read(0.3, 9)
     check("and then once", got == [(EV_KEY, BTN_SOUTH, 0)], got)
 

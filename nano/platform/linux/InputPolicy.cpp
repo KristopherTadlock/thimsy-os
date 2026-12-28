@@ -215,6 +215,11 @@ nanotouch::DigitizerMount LinuxInputPolicy::digitizerMount() {
     return m;
 }
 
+void LinuxInputPolicy::touchPressed(int rawX, int rawY, float x, float y) {
+    touchLogged_ = true;
+    ALOGI("touch: the first one: the touchscreen's %d,%d is the picture's %.0f,%.0f", rawX, rawY, x, y);
+}
+
 bool LinuxInputPolicy::takeLeaseLocked() {
     // The standby connection, when there is one: what waited on it was sent before the menu
     // took the pad (a summon's record, a batch padd sent with a summon's lease), and is

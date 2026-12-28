@@ -68,14 +68,14 @@ caps event3 keys BTN_BACK
 100 event7 EV_SYN SYN_REPORT 0
 110 event8 EV_KEY BTN_SOUTH 1
 110 event8 EV_SYN SYN_REPORT 0
-120 event2 EV_KEY BTN_EAST 1
+120 event2 EV_KEY BTN_SOUTH 1
 120 event2 EV_SYN SYN_REPORT 0
 # ABXY Swap while both pads hold their bottom button: player 1's is released on its old code and pressed
 # on its new one in one batch, and let go on the new code. Player 2's stays as it is.
 130 swap 1
 140 event7 EV_KEY BTN_SOUTH 0
 140 event7 EV_SYN SYN_REPORT 0
-150 event2 EV_KEY BTN_EAST 0
+150 event2 EV_KEY BTN_SOUTH 0
 150 event2 EV_SYN SYN_REPORT 0
 160 swap 0
 # Intercept with the external pad's top button (Y: xpad sends it as BTN_WEST, 308) and stick held:

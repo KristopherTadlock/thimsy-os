@@ -974,14 +974,17 @@ void NanoMenu::drawSetupFooter(std::initializer_list<SetupFooterHint> hints, flo
     if (n == 0) return;
     const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
     const float y = S * 909.0f + offY;
+    FooterHint foot[2];
     int i = 0;
     for (const SetupFooterHint& h : hints) {
         if (i == n) break;
-        const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;
-        const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);
-        if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);
+        foot[i] = {S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX, h.glyph, h.label, {}};
         i++;
     }
+    ps3DlgHintRow(foot, n, S * ps3::XCF(ps3::VW * 0.5f) + offX, y, S, alpha);
+    if (touch)
+        for (i = 0; i < n; i++)
+            touchButtonZone(foot[i].glyph == 0 ? BTN_SOUTH : foot[i].glyph == 1 ? BTN_EAST : BTN_START, foot[i].r);
 }
 
 void NanoMenu::renderSetupBios() {

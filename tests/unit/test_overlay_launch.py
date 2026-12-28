@@ -234,11 +234,15 @@ class LinuxServices(util.TestCase):
     def test_the_session_takes_next_and_writes_the_notice(self):
         s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
         self.assertIn('d.verb("next");', s)
-        # The notice says which of the two did not start, by the kind the Launcher wrote (NanoLaunchGuard.h).
-        # With none written (Nano went before it could) the launch's own kind counts.
         notice = body(s, "void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {")
-        self.assertIn("ctx.store().get(kKeyLaunchNextKind)", notice)
-        self.assertIn('writeNanoNotice(ctx, "launch_failed", (named.empty() ? kind : named) == "app" ? "app" : "")', notice)
+        self.assertIn('writeNanoNotice(ctx, "launch_failed", kind == "app" ? "app" : "")', notice)
+        # The notice says which of the two did not start. After a failed switch that is the kind the Launcher
+        # wrote (NanoLaunchGuard.h), or with none written (Nano went before it could) the launch's own; a
+        # program that ended by itself is the launch's own kind, whatever the key says.
+        named = body(s, "std::string LaunchModule::failedKind(Context& ctx, const std::string& kind) const {")
+        self.assertIn("ctx.store().get(kKeyLaunchNextKind)", named)
+        self.assertIn("return named.empty() ? kind : named;", named)
+        self.assertIn("a_.switchFailed ? failedKind(ctx, a_.spec.kind) : a_.spec.kind", s)
 
     def test_padd_reads_the_profiles_once_per_game(self):
         s = read("linux", "src", "thimsy-padd", "src", "core", "Router.cpp")

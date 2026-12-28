@@ -103,13 +103,14 @@ std::vector<int> Map::modifierCodes() const {
 }
 
 bool Map::isHomeFunction(int linuxCode) const {
-    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [linuxCode](const Key& k) {
-        return k.linuxCode == linuxCode && k.android == "HOME";
+    return linuxCode >= 0 && std::any_of(function.begin(), function.end(), [this, linuxCode](const Key& k) {
+        return k.linuxCode == linuxCode && functionIsHome(k.android == "HOME", !back.empty());
     });
 }
 
 bool Map::hasHomeFunction() const {
-    return std::any_of(function.begin(), function.end(), [](const Key& k) { return k.android == "HOME"; });
+    return std::any_of(function.begin(), function.end(),
+                       [this](const Key& k) { return functionIsHome(k.android == "HOME", !back.empty()); });
 }
 
 std::string Map::functionPrompt() const {
@@ -124,6 +125,20 @@ Map builtin() {
     Map m;
     m.function = builtinFunction();
     m.back = builtinBack();
+    return m;
+}
+
+Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop) {
+    Map m = builtin();
+    const std::string label = prop("ro.thimsy.device.function_label");
+    if (!label.empty()) {
+        // First, so the prompts name it ("F + Start"). F10 stays for a keyboard.
+        m.function.erase(std::remove_if(m.function.begin(), m.function.end(),
+                                        [](const Key& k) { return k.linuxCode == 316; }),
+                         m.function.end());
+        m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
+    }
+    if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
     return m;
 }
 
@@ -160,8 +175,10 @@ const Map& current() {
     static const Map map = [] {
         std::string json;
         if (!base::ReadFileToString(kTablePath, &json)) {
-            ALOGI("devkeys: no %s, using the RG Cube's keys", kTablePath);
-            return builtin();
+            Map m = fromDeviceProps([](const std::string& name) { return base::GetProperty(name, ""); });
+            ALOGI("devkeys: no %s, function button %s%s", kTablePath, m.functionPrompt().c_str(),
+                  m.back.empty() ? ", no Back button: held it goes Home" : "");
+            return m;
         }
         Map m = resolve(json, [](const std::string& name) { return base::GetProperty(name, ""); });
         std::string fn;

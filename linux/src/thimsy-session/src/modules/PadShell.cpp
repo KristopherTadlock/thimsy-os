@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "core/LaunchViews.h"
 #include "io/Privileges.h"
 #include "thimsy/padd_protocol.h"
 
@@ -35,6 +36,7 @@ SpawnSpec padShellSpec(const std::string& binary, const std::string& command, co
                        bool dropToUser) {
     SpawnSpec s;
     s.argv = {binary, command};
+    s.env = {std::string("HOME=") + kStorageDir};   // init's "/" is read-only
     s.logFile = logFile;
     s.newSession = true;   // its own process group, so the timeout's kill reaches all of it
     s.nice = padshell::kNice;

@@ -52,6 +52,11 @@ TEST(LinuxOverlayLayer, NeedsNoComposer) {
     EXPECT_FALSE(ol::needsComposer());
 }
 
+// The menu is built ahead here (NanoOverlayRaise.h's Ahead), but not before a game's hook is there.
+TEST(LinuxOverlayLayer, NoAppBehindWithoutAPlane) {
+    EXPECT_EQ(ol::appBehind(), ol::AppBehind::Starting);
+}
+
 TEST(LinuxOverlayLayer, CreateRefusesAndClearsItsAnswer) {
     ol::Spec spec;
     spec.width = 1280;

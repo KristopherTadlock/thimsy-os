@@ -66,6 +66,7 @@ NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	-	-
 NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoPageLock_test	-	-
 NanoPowerHold_test	-	-
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
 NanoProvisionFile_test	NanoJson.cpp NanoOwnedFiles.cpp NanoProvisionFile.cpp	-
@@ -103,9 +104,11 @@ NanoTouch_test	NanoTouch.cpp	-
 NanoTypec_test	NanoTypec.cpp	-
 NanoUsbGuard_test	NanoUsbGuard.cpp	-
 NanoUtf8Case_test	NanoUtf8Case.cpp	-
+NanoWifiRadio_test	-	-
 NanoWifiResult_test	-	-
 NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
+NanoAppIcons_test	-	-
 NanoArchiveMem_test	-	-
 NanoAtomicFile_test	-	-
 NanoAudioCore_test	-	-
@@ -123,6 +126,8 @@ esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNa
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoFolderLister_test	-	-
+NanoHelpRow_test	-	-
+NanoRowFit_test	-	-
 NanoProxyKey_test	-	-
 NanoHudPark_test	-	-
 NanoIconGrid_test	-	-
@@ -134,6 +139,7 @@ menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
 NanoMenuSounds_test	-	-
+NanoRelaxed_test	-	-
 NanoSvg_test	-	-
 NanoNetLists_test	-	-
 NanoNetPoll_test	-	-

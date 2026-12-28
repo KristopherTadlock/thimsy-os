@@ -233,6 +233,12 @@ void NanoMenu::renderEffect() {
     }
     float yFlip = (sDrmYFlipForPrime ^ sDrmFlipV ^ fxRotYFlip) ? 1.0f : 0.0f;
     float xFlip = (sDrmFlipH ^ fxRotXFlip) ? 1.0f : 0.0f;
+    if (sDrmSampleByMatrix && (sDrmActive || nanoCanvasOwn())) {
+        const canvasturn::EffectSampling s = canvasturn::effectSamplingFor(sDrmRotMat);
+        coordSwap = s.swap ? 1.0f : 0.0f;
+        xFlip = s.xFlip ? 1.0f : 0.0f;
+        yFlip = s.yFlip ? 1.0f : 0.0f;
+    }
 
     if (eff >= 1 && eff <= 10) {
         // Batched particle rendering: build one vertex+color buffer, single draw call

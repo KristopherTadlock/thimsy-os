@@ -52,6 +52,7 @@ class LinuxBoot : public nanoplat::Boot {
     // main_linux.cpp has already logged).
     void awaitSavedSettings(SettingsReader) override {}
     bool savedSettingsLoaded() override { return true; }
+    bool locksPagesBeforeMenu() override { return false; }
     bool soundSystemReady() override { return true; }
 
     // Quick Resume (parity-07): no in-process preview on Linux; a prime resumes only when the

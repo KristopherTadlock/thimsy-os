@@ -16,7 +16,8 @@
 
 // Linux's Apps (platform/seams/Apps.h; CU-W40-C1). Linux has no Android packages: a launched game
 // runs only after Nano has exited (Launcher::nanoExitsOnLaunch), and thimsy-session owns it until it
-// ends (Close App is the GamePause seam's), so Nano has nothing of its own to stop; and every program
+// ends. So the one thing to stop is the launch in front, named by LaunchWatch's runningPackage: that is
+// the stage's `close` (Close Game is the GamePause seam's). Nothing else is Nano's; every program
 // may read the drives, so nothing is granted; and there is no Android app for the Control Center
 // to start on a panel (its compound command was refused by the shell gate before CU-W40-C1-4, so
 // nothing launched there either). Each call returns at once, as having worked.
@@ -25,10 +26,18 @@
 
 #include <string>
 
+#include "GamePause.h"
+#include "platform/seams/LaunchWatch.h"
+
 namespace nanoseam {
 namespace apps {
 
-void forceStop(const std::string& /*package*/) {}
+// The overlay's way home from an app it could not keep (overlayQuitToHome): without the close the menu
+// went away and the game ran on.
+void forceStop(const std::string& package) {
+    if (package.empty() || package != launchwatch::runningPackage()) return;
+    nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(), "close");
+}
 
 int forceStopWithin(const std::string& /*package*/, int /*timeoutMs*/) { return 0; }
 

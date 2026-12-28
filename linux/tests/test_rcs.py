@@ -36,7 +36,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -201,6 +203,17 @@ mount)
 	*" mount-exfat "*) [ "$1 $2" = "-t exfat" ] && exit 32 ;;
 	esac
 	;;
+modprobe)
+	# .hold-MODULE: the driver's load hangs while the file is there (10 s at most).
+	n=0
+	while [ -e "$R/.hold-$1" ] && [ "$n" -lt 100 ]; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	case " ${THIMSY_FAKE_FAIL:-} " in
+	*" $1 "*) exit 1 ;;
+	esac
+	;;
 chattr)
 	# "chattr -i DIR": the tests' immutable folder is one its owner cannot write.
 	[ "$1" = -i ] && chmod u+w "$2"
@@ -339,6 +352,9 @@ exit 0
                 text = self.SH_FAKE
             write_lf(p, text)
             os.chmod(str(p), 0o755)
+        # thimsy-splash runs beside the scripts, so it notes its start outside the calls' order.
+        write_lf(self.bin / "thimsy-splash", '#!/bin/sh\necho started 2>/dev/null >> "$THIMSY_ROOT/splash-started"\n')
+        os.chmod(str(self.bin / "thimsy-splash"), 0o755)
         # cryptpw: logged (its arguments only: the password comes on stdin), then a real
         # SHA-512 crypt with a fixed salt (sha_crypt.py). THIMSY_FAKE_FAIL=cryptpw: it fails.
         shutil.copy(str(HERE / "sha_crypt.py"), str(self.bin / "sha_crypt.py"))
@@ -2584,10 +2600,94 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual(self.w.read(cpu).strip(), "performance")
         self.assertEqual(self.w.read("sys/class/devfreq/fde60000.gpu/governor").strip(),
                          "performance")
+        # The full clock outlasts Nano's splash, which starts the deferred scripts: the session's
+        # Perf module ends it once the menu shows.
         self.w.run(INITD + "/deferred/D05family", "start")
-        self.assertEqual(self.w.read(cpu).strip(), "schedutil")
+        self.assertEqual(self.w.read(cpu).strip(), "performance")
         self.assertEqual(self.w.read("sys/class/devfreq/fde60000.gpu/governor").strip(),
-                         "simple_ondemand")
+                         "performance")
+
+    BOOT = "run/thimsy/boot/"
+
+    def modprobes(self) -> List[str]:
+        return [c["args"][0] for c in self.w.calls() if c["tool"] == "modprobe"]
+
+    def wait_for(self, rel: str) -> None:
+        end = time.monotonic() + 20
+        while not (self.w.root / rel).exists():
+            self.assertLess(time.monotonic(), end, "%s did not appear" % rel)
+            time.sleep(0.02)
+
+    def test_radio_modules_load_in_the_background(self) -> None:
+        # The ARC-D's list (0.9 s of rcS in its first starts): the GPU's driver is loaded when
+        # S03modules returns, the radios' are not waited for, and they load in the list's order.
+        self.w.run(INITD + "/S01props", "start",
+                   env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
+        self.w.write(".hold-rtw88_8821cs", "")
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertIn("panfrost", self.modprobes())
+        self.assertNotIn("hci_uart", self.modprobes())
+        self.assertTrue((self.w.root / self.BOOT / "s03-done").exists())
+        self.assertTrue((self.w.root / self.BOOT / "late-modules").exists())
+        self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
+        (self.w.root / ".hold-rtw88_8821cs").unlink()
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual([m for m in self.modprobes() if m != "panfrost"], ["rtw88_8821cs", "hci_uart"])
+
+    def test_a_radio_that_does_not_load_is_said(self) -> None:
+        self.w.run(INITD + "/S01props", "start",
+                   env={"THIMSY_FAKE_MODULES": "panfrost rtw88_8821cs hci_uart"})
+        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())
+        self.assertEqual(self.modprobes()[-1], "hci_uart")
+
+    def test_no_radio_module_leaves_no_mark(self) -> None:
+        # btrfs: a file system, though bt* are Bluetooth drivers.
+        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_MODULES": "panfrost btrfs"})
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertEqual(self.modprobes(), ["panfrost", "btrfs"])
+        self.assertFalse((self.w.root / self.BOOT / "late-modules").exists())
+
+    def stub_deferred(self) -> None:
+        # Each writes its name, and "early" when the radios' modules are not loaded yet.
+        d = self.w.root / INITD / "deferred"
+        for p in d.glob("D*"):
+            p.unlink()
+        for name in ("D05family", "D20sound", "D30net", "D35bluetooth"):
+            write_lf(d / name, '#!/bin/sh\n'
+                     'e=\n[ -e "$THIMSY_ROOT/run/thimsy/boot/late-modules-done" ] || e=" early"\n'
+                     'echo "${0##*/}$e" >> "$THIMSY_ROOT/order"\n')
+            os.chmod(str(d / name), 0o755)
+
+    def test_rcd_waits_for_the_radio_modules_before_d30net(self) -> None:
+        self.stub_deferred()
+        self.w.write(self.BOOT + "late-modules", "2.08\n")
+        timer = threading.Timer(0.6, lambda: self.w.write(self.BOOT + "late-modules-done", "2.94\n"))
+        timer.start()
+        try:
+            self.w.run(INITD + "/rcD", "start")
+        finally:
+            timer.join()
+        order = self.w.read("order").splitlines()
+        self.assertEqual([o.split()[0] for o in order], ["D05family", "D20sound", "D30net", "D35bluetooth"])
+        self.assertEqual(order[2:], ["D30net", "D35bluetooth"])   # neither was early
+        self.assertNotIn("still loading", self.w.boot_log())
+
+    def test_rcd_does_not_wait_without_radio_modules(self) -> None:
+        self.stub_deferred()
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(len(self.w.read("order").splitlines()), 4)
+        self.assertNotIn("still loading", self.w.boot_log())   # what a wait here would end in
+
+    def test_rcd_goes_on_when_a_radio_module_hangs(self) -> None:
+        self.stub_deferred()
+        self.w.write("etc/thimsy/init.conf", "THIMSY_MODULES_WAIT_S=1\n")
+        self.w.write(self.BOOT + "late-modules", "2.08\n")
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.read("order").splitlines()[2:], ["D30net early", "D35bluetooth early"])
+        self.assertEqual(self.w.boot_log().count("still loading after 1 s"), 1)   # one wait, not one a script
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
 
     @unittest.skipUnless(os.name == "posix", "signals a real process")
     def test_s02padd_stop(self) -> None:
@@ -2657,8 +2757,8 @@ class TestPropsAndFamily(WorldCase):
         (self.w.root / "run").mkdir()
         self.w.run(INITD + "/rcS", env={"THIMSY_FAKE_FAMILY": "rk3566"})
         marks = sorted(p.name for p in (self.w.root / "run/thimsy/boot").iterdir())
-        self.assertEqual(marks, ["rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done",
-                                 "s04-done"])
+        self.assertEqual(marks, ["lang", "rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done",
+                                 "s04-done", "status"])
         self.assertIn("thimsy: rcS done", self.w.read("dev/kmsg"))
         tools = [c["tool"] for c in self.w.calls()]
         self.assertLess(tools.index("mount"), tools.index("thimsy-prop"))
@@ -2724,7 +2824,7 @@ class TestSshStatic(unittest.TestCase):
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
                     "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y",
-                    "CONFIG_READLINK=y"):
+                    "CONFIG_READLINK=y", "CONFIG_TAIL=y"):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked(self) -> None:
@@ -2735,6 +2835,12 @@ class TestSshStatic(unittest.TestCase):
         self.assertEqual(sorted(check_rcs.HELPERS),
                          sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
                                 + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
+        # The programs run by hand need no init library, and are checked as scripts all the same.
+        self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
+        roles = check_rcs.scripts(LINUX)
+        self.assertEqual(roles["tool"], [LINUX / check_rcs.TOOLS[0]])
+        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.executables(LINUX, roles))
+        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.all_scripts(LINUX, roles))
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
 
@@ -3481,6 +3587,16 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], [seed], ["/storage"]])
 
+    def test_the_ports_image_goes_before_its_drive(self) -> None:
+        # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
+        fill = "/run/thimsy-ports/image"
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p5 /storage/1234-ABCD exfat rw 0 0\n"
+                     "/dev/loop0 /storage/ports ext4 rw 0 0\n/dev/loop1 %s ext4 rw 0 0\n" % fill)
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [[fill], ["/storage/ports"], ["/storage/1234-ABCD"], ["/storage"]])
+
 
 @needs_sh
 class DevLogTest(WorldCase):
@@ -3511,6 +3627,39 @@ class DevLogTest(WorldCase):
         self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
         self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
 
+    def test_the_kernel_says_where_a_program_crashed(self) -> None:
+        # CU-ARCD-7: also with no data partition, for the serial console and a shell.
+        for storage in ("/dev/mmcblk1p4 /storage ext4", "tmpfs /storage tmpfs"):
+            self.mounts(storage)
+            self.w.write("proc/sys/debug/exception-trace", "0\n")
+            self.once()
+            self.assertEqual(self.w.read("proc/sys/debug/exception-trace"), "1\n", storage)
+        self.assertIn("CONFIG_SYSCTL_EXCEPTION_TRACE=y\n",
+                      (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
+
+    def test_a_crash_of_nano_is_kept_whole_and_in_no_copy(self) -> None:
+        # CU-NANO-HEAP: the file thimsy-session allows Nano (core/Accounts.h), in a folder of nano's.
+        accounts = (LINUX / "src/thimsy-session/src/core/Accounts.h").read_text(encoding="utf-8")
+        core = re.search(r'kNanoCorePattern = "([^"]+)"', accounts).group(1)
+        self.assertIn("%E", core)   # by program: a helper Nano starts inherits the limit
+        self.w.write("proc/sys/kernel/core_pattern", "core\n")
+        self.mounts("tmpfs /storage tmpfs")
+        self.once()
+        self.assertEqual(self.w.read("proc/sys/kernel/core_pattern"), "core\n")   # never into RAM
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        (self.w.root / "run/thimsy/info").mkdir(parents=True)
+        self.w.write(core.lstrip("/"), "a password\n")
+        self.once()
+        self.assertEqual(self.w.read("proc/sys/kernel/core_pattern"), core + "\n")
+        folder = self.w.root / os.path.dirname(core).lstrip("/")
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertIn(["1000:1000", os.path.dirname(core)],
+                      [c["args"] for c in self.w.calls() if c["tool"] == "chown"])
+        with tarfile.open(self.w.root / "run/thimsy/info/thimsy-boot-log.tar.gz") as copy:
+            self.assertEqual([n for n in copy.getnames() if "core" in n], [])
+        self.assertIn("CONFIG_COREDUMP=y\n",
+                      (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
+
     def test_the_new_games_drive_is_not_copied(self) -> None:
         # CU-FIRST-BOOT-20: D60firstboot has it mounted on a folder in boot/ while it fills it.
         self.mounts("/dev/mmcblk1p4 /storage ext4")
@@ -3519,6 +3668,41 @@ class DevLogTest(WorldCase):
         self.once()
         boot = self.w.root / "storage/.bootlog/1/boot"
         self.assertEqual([p.name for p in boot.iterdir()], ["setup.log"])
+
+    CLOCK = "counter=48000000\nfrequency=24000000\nboottime_ns=1500000000\n"
+
+    def boot_clock(self, body: str) -> None:
+        write_lf(self.w.bin / "boot-clock", "#!/bin/sh\n" + body)
+        os.chmod(str(self.w.bin / "boot-clock"), 0o755)
+
+    def test_the_loaders_times_are_kept(self) -> None:
+        # tools/boot_times.py: U-Boot's stages from the device tree, and one reading of both clocks.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("proc/device-tree/bootstage/3/name", "board_init_f\0")
+        self.w.write("proc/device-tree/bootstage/3/mark", "\0\0\x01\x02")
+        self.boot_clock("printf 'counter=48000000\\nfrequency=24000000\\nboottime_ns=1500000000\\n'\n")
+        self.once()
+        out = self.w.root / "storage/.bootlog/1"
+        self.assertEqual((out / "bootstage/3/mark").read_bytes(), b"\0\0\x01\x02")
+        self.assertEqual((out / "bootstage/3/name").read_bytes(), b"board_init_f\0")
+        self.assertEqual((out / "boot/clock").read_text(encoding="utf-8"), self.CLOCK)
+
+    def test_a_clock_reading_already_made_is_kept(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("run/thimsy/boot/clock", self.CLOCK)
+        self.boot_clock("echo other\n")
+        self.once()
+        self.assertEqual(self.w.read("storage/.bootlog/1/boot/clock"), self.CLOCK)
+
+    def test_a_loader_without_times_leaves_nothing(self) -> None:
+        # An older U-Boot, and a machine without the ARM counter.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.boot_clock("echo 'boot-clock: no ARM counter on this machine' >&2\nexit 1\n")
+        self.once()
+        out = self.w.root / "storage/.bootlog/1"
+        self.assertTrue((out / "state.txt").is_file())
+        self.assertFalse((out / "bootstage").exists())
+        self.assertFalse((out / "boot/clock").exists())
 
     def test_nothing_is_written_to_a_tmpfs(self) -> None:
         self.mounts("tmpfs /storage tmpfs")
@@ -3539,7 +3723,7 @@ class DevLogTest(WorldCase):
         self.w.clear_calls()
         self.once()
         self.assertTrue((self.w.root / "storage/1234-ABCD/thimsy-boot-log.tar.gz").is_file())
-        self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"], [])
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount" and "debugfs" not in c["args"]], [])
 
     def test_the_emmc_is_write_protected_and_the_card_is_not(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
@@ -3549,6 +3733,100 @@ class DevLogTest(WorldCase):
         self.once()
         self.assertEqual(self.w.read("sys/class/block/mmcblk0/force_ro"), "1\n")
         self.assertEqual(self.w.read("sys/class/block/mmcblk1/force_ro"), "0\n")
+
+    def test_a_sleep_that_did_not_come_back_is_said_at_the_next_start(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        marks = "40.900 suspend: mem, mem_sleep [s2idle] deep\n"
+        self.w.write("storage/.bootlog/sleep.txt", marks)
+        self.once()
+        self.assertEqual(self.w.read("storage/.bootlog/1/last-sleep.txt"), marks)
+        self.assertFalse((self.w.root / "storage/.bootlog/sleep.txt").exists())
+        self.assertIn("did not come back from its sleep; it stopped at: 40.900 suspend: mem", self.w.read("dev/kmsg"))
+
+    def test_the_sleep_tests_steps_go_with_the_next_starts_logs(self) -> None:
+        # thimsy-sleep-test's file stays where it is: its "report" reads it after the restart.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep-test.txt", "9.1 begin devices 2/3\n")
+        self.once()
+        for p in ("storage/.bootlog/1/last-sleep-test.txt", "storage/.bootlog/sleep-test.txt"):
+            self.assertEqual(self.w.read(p), "9.1 begin devices 2/3\n", p)
+
+    def test_a_line_cut_short_by_the_power_still_counts(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep.txt", "41.1 screen: backlight at 128\n90.2 suspend: me")
+        self.once()
+        self.assertIn("it stopped at: 90.2 suspend: me", self.w.read("dev/kmsg"))
+
+    def test_a_sleep_that_came_back_is_kept_without_a_warning(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("storage/.bootlog/sleep.txt", "40.9 suspend: mem, mem_sleep [s2idle] deep\n"
+                     "41.0 resumed after 9.0 s: woken by irq 35 (rk817)\n41.1 screen: backlight at 128\n")
+        self.once()
+        self.assertIn("screen: backlight", self.w.read("storage/.bootlog/1/last-sleep.txt"))
+        self.assertNotIn("did not come back", self.w.read("dev/kmsg"))
+
+    def test_the_open_sound_device_and_the_mixer_are_kept(self) -> None:
+        # The RG ARC-D's silent first start: nothing on the card said whether a stream was open.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        pcm = "proc/asound/card1/pcm0p/sub0/"
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write("proc/asound/card0/pcm0p/sub0/hw_params", "closed\n")
+        self.w.write(pcm + "hw_params", "access: MMAP_INTERLEAVED\nformat: S16_LE\nrate: 48000 (48000/1)\n")
+        self.w.write(pcm + "status", "state: RUNNING\nhw_ptr      : 9600\n")
+        # The codec's widgets (sysfs); the card's ends and the amplifier (debugfs).
+        self.w.write("sys/devices/platform/sound/fe410000.i2s-rk817-hifi/dapm_widget", "DAC L: On\n")
+        debug = "sys/kernel/debug/"
+        self.w.write(debug + "asoc/rk817_ext/dapm/Internal Speakers", "Internal Speakers: On  in 1 out 1\n more\n")
+        self.w.write(debug + "asoc/rk817_ext/audio-amplifier/dapm/Speaker Amp DRV", "Speaker Amp DRV: Off  in 0 out 1\n")
+        self.w.write(debug + "gpio", " gpio-146 (                    |enable              ) out hi\n"
+                     " gpio-7   (                    |other               ) out lo\n")
+        self.w.write("run/thimsy/props/sys.thimsy.audio.card", "1")
+        self.once()
+        sound = self.w.read("storage/.bootlog/1/sound.txt")
+        for want in ("== 41.25\n", "-- /proc/asound/card0/pcm0p/sub0/hw_params\nclosed\n",
+                     "-- /proc/asound/card1/pcm0p/sub0/hw_params\naccess: MMAP_INTERLEAVED\n",
+                     "hw_ptr      : 9600\n", "-- amixer -c 1\n", "DAC L: On\n",
+                     "Internal Speakers: On  in 1 out 1\n",
+                     "Speaker Amp DRV: Off  in 0 out 1\n", "|enable              ) out hi\n",
+                     "sys.thimsy.audio.card=1\n"):
+            self.assertIn(want, sound)
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "amixer"],
+                         [["-c", "0"], ["-c", "1"]])
+        self.assertNotIn("|other", sound)
+        self.assertNotIn("debugfs", [a for c in self.w.calls() if c["tool"] == "mount" for a in c["args"]])
+
+    def test_debugfs_is_mounted_for_the_look_only(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write("proc/asound/card1/pcm0p/sub0/hw_params", "closed\n")
+        self.once()
+        calls = [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in ("mount", "umount")]
+        at = [i for i, (tool, args) in enumerate(calls) if tool == "mount" and "debugfs" in args]
+        self.assertEqual(len(at), 1, calls)
+        self.assertEqual(calls[at[0] + 1][0], "umount", calls)
+        self.assertTrue(calls[at[0] + 1][1][-1].endswith("/sys/kernel/debug"), calls)
+
+    def test_sound_is_written_when_it_changes_and_no_more(self) -> None:
+        # sound_log as run() calls it, once a pass: an entry, the positions once more, silence, an
+        # entry for a game that opens the device.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        pcm = "proc/asound/card1/pcm0p/sub0/"
+        self.w.write("proc/uptime", "41.25 100.00\n")
+        self.w.write(pcm + "hw_params", "closed\n")
+        script = (LINUX / "board/common/rootfs-overlay-dev/etc/init.d/S00devlog").read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.w.write("etc/init.d/devlog-test", body + '\nOUT=$R/out\nmkdir -p "$OUT"\n'
+                     "sound_log; sound_log; sound_log; sound_log\n"
+                     'printf "rate: 48000\\n" > "$R/%shw_params"\n'
+                     'printf "state: RUNNING\\nhw_ptr      : 512\\n" > "$R/%sstatus"\n'
+                     "sound_log; sound_log; sound_log\n" % (pcm, pcm))
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        self.w.run("etc/init.d/devlog-test")
+        sound = self.w.read("out/sound.txt")
+        self.assertEqual((sound.count("== 41.25"), sound.count("-- the same, at the next look")), (2, 2), sound)
+        self.assertEqual(sound.count("hw_ptr      : 512"), 2, sound)
+        self.assertEqual(sum(1 for c in self.w.calls() if c["tool"] == "amixer"), 2)
 
     def test_a_crash_record_is_kept_once(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")

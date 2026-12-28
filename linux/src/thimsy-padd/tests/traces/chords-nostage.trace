@@ -4,7 +4,8 @@
 # the game's own menu (the profile's "menu" action, run by the hotkey router: none in the router's
 # built-in fallback profile, which this trace uses) and Applications opens nothing; once the
 # overlay reports its path the tap opens the Quick Menu. Toolbox's "%s Button Opens Quick Menu" off
-# (S-9) gives the function button to the game, and function + Select still turns the shader (C-9a).
+# (S-9) does not give this device's function button to the game: with no Back button it is the only way
+# to the menus and Home. Function + Select still turns the shader (C-9a).
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT

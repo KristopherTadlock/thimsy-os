@@ -30,9 +30,11 @@ except:
   licence (GPL-2.0 for the kernel, U-Boot and device-tree patches and for the
   files imported from ROCKNIX, GPL-3.0 for the RetroArch patches, zlib for the
   SDL patches; see linux/gpl/README.md and linux/gpl/COPYING);
+- the patches copied from FlipBase (MIT, LICENSE.FlipBase) under linux/gpl/, each
+  of which names its origin;
 - files that FlipBase brings with its subtree merge (decisions D19 and I42).
-  FlipBase's own licence and notice files are kept beside this one at that
-  merge, as LICENSE.FlipBase and NOTICE, because MIT requires its notice in
+  FlipBase's own licence and notice files are kept beside this one, as
+  LICENSE.FlipBase (here already) and NOTICE (at that merge), because MIT requires its notice in
   every copy; the BaseOS-derived files that FlipBase's NOTICE names are under
   the licences that NOTICE gives, not under this file.
 

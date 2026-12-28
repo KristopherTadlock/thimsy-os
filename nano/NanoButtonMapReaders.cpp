@@ -1440,9 +1440,9 @@ const std::pair<const char*, const char*> kPspHotkeys[] = {
     {"Previous Slot", "Previous state slot"}, {"Reset", "Reset"}, {"Exit App", "Quit PPSSPP"}};
 
 // PPSSPP's SDL build (Linux) stores the game controller's buttons as NKCODE_BUTTON_n and its axes as
-// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and the axis switch, as remembered for
-// the version linux/package/ppsspp builds: a Phase 0 check, TODO.md "BMAP"): a = BUTTON_2, b =
-// BUTTON_3, x = BUTTON_4, y = BUTTON_1, the shoulders BUTTON_5 and 6, back BUTTON_9, start BUTTON_10,
+// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and getAxisForGamepadAxis, read in the
+// version linux/package/ppsspp builds, 30ac244e): a = BUTTON_2, b = BUTTON_3, x = BUTTON_4, y =
+// BUTTON_1, the right shoulder BUTTON_5 and the left one BUTTON_6, back BUTTON_9, start BUTTON_10,
 // guide BACK, the stick clicks THUMBL and THUMBR; rightx is AXIS_Z, righty AXIS_RZ. Each becomes what
 // Thimsy Gamepad sends for that element (sdlInputs); a code no element gives is nothing.
 std::vector<Input> ppssppSdlIn(const Input& in) {
@@ -1452,8 +1452,8 @@ std::vector<Input> ppssppSdlIn(const Input& in) {
             case 189: return sdlInputs(Sdl::A);
             case 190: return sdlInputs(Sdl::B);
             case 191: return sdlInputs(Sdl::X);
-            case 192: return sdlInputs(Sdl::LShoulder);
-            case 193: return sdlInputs(Sdl::RShoulder);
+            case 192: return sdlInputs(Sdl::RShoulder);
+            case 193: return sdlInputs(Sdl::LShoulder);
             case 196: return sdlInputs(Sdl::Back);
             case 197: return sdlInputs(Sdl::Start);
             case akey::kBack: return sdlInputs(Sdl::Guide);
@@ -1534,8 +1534,9 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
         res.source = Source::kDefaults;
         auto key = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
         if (env.paths.sdlPads) {
-            // PPSSPP's non-Android pad defaults (KeyMap.cpp defaultPadMap, as remembered: the same
-            // Phase 0 check as ppssppSdlIn): the buttons by position, the left stick, Guide the menu.
+            // PPSSPP's non-Android pad defaults (KeyMapDefaults.cpp defaultPadMap, with L and R as
+            // gpl/patches/ppsspp 0001 sets them): the buttons by position, the left stick, the left
+            // trigger the menu; Guide is PPSSPP's Back, which opens it too.
             key("btn-cross", sdlInputs(Sdl::A));
             key("btn-circle", sdlInputs(Sdl::B));
             key("btn-square", sdlInputs(Sdl::X));
@@ -1552,6 +1553,8 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
             key("stick-l:down", {sdlStick(false, true, 1)});
             key("stick-l:left", {sdlStick(false, false, -1)});
             key("stick-l:right", {sdlStick(false, false, 1)});
+            // Its axis and its key are alternatives, not a chord: one row each.
+            for (const Input& in : sdlInputs(Sdl::LTrigger)) res.hotkeys.push_back({"Pause menu", {in}});
             res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
             return res;
         }
@@ -3788,8 +3791,25 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
     }
     EmuBind* mouse = bindFor(&res.binds, "", "Move the pointer");
     if (sdl) {
-        for (Input in : {sdlStick(false, false, -1), sdlStick(false, false, 1), sdlStick(false, true, -1), sdlStick(false, true, 1)})
-            addIn(&mouse->in, in);
+        // The stick, and the d-pad on a handheld without one, unless the user set a direction's own.
+        static const struct { const char* key; Sdl dpad; bool vertical; int dir; } kMouse[] = {
+            {"keymap_global_VMOUSELEFT", Sdl::DLeft, false, -1}, {"keymap_global_VMOUSERIGHT", Sdl::DRight, false, 1},
+            {"keymap_global_VMOUSEUP", Sdl::DUp, true, -1}, {"keymap_global_VMOUSEDOWN", Sdl::DDown, true, 1}};
+        for (const auto& m : kMouse) {
+            if (km != ini.end()) {
+                auto it = km->second.find(m.key);
+                if (it != km->second.end()) {
+                    for (const auto& id : split(it->second, ' ')) {
+                        const std::string hwId = trim(id);
+                        if (hwId.compare(0, 15, "JOY_LEFT_STICK_") == 0) addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
+                        else addAll(&mouse->in, hwSdl(hwId));
+                    }
+                    continue;
+                }
+            }
+            if (env.paths.scummvmDpadPointer) addAll(&mouse->in, sdlInputs(m.dpad));
+            addIn(&mouse->in, sdlStick(false, m.vertical, m.dir));
+        }
     } else {
         for (Input in : {Input::axis(aaxis::kX, -1), Input::axis(aaxis::kX, 1), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kY, 1)})
             addIn(&mouse->in, in);
@@ -3878,8 +3898,9 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
         if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
     }
     // The functions (fast forward, quick save ...) are no rows here; a code one has is still taken.
+    // The tenth is the Linux program's touch pointer.
     std::set<int> functions;
-    for (int i = 1; i <= 9; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
+    for (int i = 1; i <= 10; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
     // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
     static const struct { int i; int axis; int dir; } kFixed[] = {
         {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},

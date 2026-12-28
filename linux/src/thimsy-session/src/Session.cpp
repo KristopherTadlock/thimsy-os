@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
@@ -31,10 +32,14 @@
 #include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
 #include "core/InputNodes.h"
+#include "core/InputRepeater.h"
 #include "core/KeyMachine.h"
+#include "core/LaunchAgain.h"
+#include "core/LaunchViews.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/NodePolicy.h"
+#include "core/PortsImage.h"
 #include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -49,8 +54,10 @@
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
+#include "io/SleepLog.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
+#include "modules/Perf.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/boot_marks.h"
 #include "thimsy/config.h"
@@ -150,6 +157,11 @@ constexpr const char* kKeyPaddFn = "sys.thimsy.padd.fn";
 constexpr const char* kKeyPaddFnUsed = "sys.thimsy.padd.fn_used";
 // The Quick Menu raised over a game (padd mirrors it, overlay.md 4.2): Nano's menu is in front.
 constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
+// "1" while the device sleeps without a suspend (holdScreenOff), "0" once it wakes: Nano runs on
+// meanwhile, and stops taking input and drawing on it (nano's Power::heldDark).
+constexpr const char* kKeyPowerHeld = "sys.thimsy.power.held";
+// "1" once a lit wake has let the game run (execStep); padd's kGameWokenKey.
+constexpr const char* kKeyGameWoken = "sys.thimsy.game.woken";
 // Nano's brightness record (1-255), which its own brightness bar reads and writes.
 constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
 // The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
@@ -267,6 +279,7 @@ class Session : public Services {
     std::vector<std::string> gpuEnvironment() const override { return gpuEnv_; }
     std::string holdNanoForLaunch() override;
     void cancelLaunch() override;
+    bool killNano() override;
     void launchEnded() override;
     bool watchFd(int fd, bool priorityOnly = false) override;
     void unwatchFd(int fd) override;
@@ -305,6 +318,9 @@ class Session : public Services {
     void delFd(int fd);
     // The evdev nodes (core/InputNodes.h): their owner and mode, and which of them this session reads.
     void updateInputNodes(bool settle);
+    // The uevent file of the input device above an event node ("/devices/.../input12/event7").
+    std::map<std::string, std::string> inputDeviceOf(const std::string& eventDevpath) const;
+    void tellPrograms(const std::string& msg);   // core/InputRepeater.h; "" sends nothing
     void readInputList();
     void registerEvdev();
     void adoptMounts();
@@ -330,6 +346,7 @@ class Session : public Services {
     int gamePid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
+    void notePendingLaunch(pid_t nano, bool crashed, bool wroteCore);
     void clearNanoState(const char* why);
     std::vector<std::string> nanoEnvironment();
     void addProxyEnvironment(Env& env);
@@ -342,6 +359,8 @@ class Session : public Services {
     void wakeFromDoze();
     void finishDoze();
     void finishDozeIfFree();
+    void holdScreenOff(const SleepPlan& plan);
+    void wakeAfterACrash();
     void execStep(const Step& s);
     void stepVolume(int dir);
     void setVolumeLevel(int percent);
@@ -368,11 +387,15 @@ class Session : public Services {
     std::unique_ptr<ConfigStore> store_;
     KeyMachine keys_;
     Supervisor sup_;
+    PendingLaunch launchAgain_;   // what the Nano that crashed last had queued, until the next one starts
+    bool homeAsked_ = false;      // restart-nano: the next Nano is the home, whatever this one has queued
     VolumeManager vols_;
     RequestFilter reqFilter_;
     std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
+    std::unique_ptr<UeventSink> udevSink_;   // null when it could not be opened
+    InputRepeater repeater_;
     // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
     std::vector<NodeRule> nodeRules_;
     Accounts accounts_;
@@ -446,6 +469,9 @@ class Session : public Services {
     // reports how the close ended after that, and the Launch module writes Quick Resume's record from
     // it at the launch's end (parity-07). shutdownWaitUntil_ caps the wait.
     std::function<Ms(int pgid)> closeGame_;
+    // The marks of each sleep on the card, on a development image (io/SleepLog.h).
+    bool devImage_ = false;
+    SleepLog sleepLog_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -462,6 +488,9 @@ class Session : public Services {
     Ms dozeAt_ = 0;                 // when the doze began
     std::vector<Step> dozeWake_;    // the doze's wake, for the power key
     bool dozeCheck_ = false;        // what held the doze has changed: tick() looks who still holds it
+    // The doze is the whole sleep of a device that must not suspend (power.mem_sleep "none",
+    // SleepPlan.h): nothing ends it but a wake.
+    bool holding_ = false;
 
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
@@ -591,6 +620,7 @@ void Session::addProxyEnvironment(Env& env) {
 std::vector<std::string> Session::nanoEnvironment() {
     Env env;
     for (const std::string& kv : gpuEnv_) env.setEntry(kv);
+    for (const std::string& kv : nanoHomeEnvironment(opts_.root)) env.setEntry(kv);
     env.unset("ALSA_CARD");   // the session's choice, not the GPU pack's
     modules_.nanoEnvironment(env);
     const bool moduleCard = env.has("ALSA_CARD");
@@ -619,6 +649,15 @@ std::string Session::holdNanoForLaunch() {
 }
 
 void Session::cancelLaunch() { sup_.cancelLaunch(); }
+
+bool Session::killNano() {
+    const pid_t pid = sup_.nanoPid();
+    if (pid <= 1) return true;
+    std::string status;
+    if (readFile("/proc/" + std::to_string(pid) + "/status", &status) && writingCore(status)) return false;
+    kill(-pid, SIGKILL);
+    return true;
+}
 
 void Session::launchEnded() {
     clearAppState("the launch ended");
@@ -702,6 +741,8 @@ void Session::loadDeviceFacts() {
     }
     device_ = dj;
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
+    devImage_ = store_->get("ro.thimsy.build.type") == "dev";
+    sleepLog_.start(sysfs_, devImage_);
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -998,7 +1039,7 @@ void Session::checkNanoJail() {
     log("eMMC nodes appeared after Nano started (" + list + "): starting Nano again so its namespace masks them");
     kmsg("restarting nano: eMMC nodes appeared after it started");
     jailRestartPending_ = true;
-    runSup(sup_.restartNano(monoNow()));
+    runSup(sup_.restartNano(monoNow()));   // not homeAsked_: a launch this Nano has queued goes on
 }
 
 bool Session::addFd(int fd, Tag t) {
@@ -1035,8 +1076,21 @@ void Session::updateInputNodes(bool settle) {
             log("input " + n.event + " (" + n.input + ") is the port's own: Nano and the session do not read it");
         }
         applyNodePolicyTo("input/" + n.event, settle);
+        if (use != NodeUse::Later) tellPrograms(repeater_.ready("input/" + n.event));
     }
     registerEvdev();
+}
+
+std::map<std::string, std::string> Session::inputDeviceOf(const std::string& eventDevpath) const {
+    const size_t slash = eventDevpath.rfind('/');
+    if (slash == std::string::npos || eventDevpath.find("..") != std::string::npos) return {};
+    return sysfs_.readUevent("/sys" + eventDevpath.substr(0, slash) + "/uevent");
+}
+
+void Session::tellPrograms(const std::string& msg) {
+    std::string err;
+    if (msg.empty() || !udevSink_ || udevSink_->send(msg, &err)) return;
+    log("telling the programs of " + msg.substr(0, msg.find('\0')) + ": " + err);
 }
 
 void Session::portRuns(bool on) {
@@ -1070,6 +1124,7 @@ void Session::adoptMounts() {
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
+        if (m.mountPoint == portsimage::kPortsDir) continue;   // the ports' image: the PortsImage module's
         // A mount its device knows nothing of is of a card pulled while no session ran: the card, put
         // in again, is another device. Taken for that card's, it would take saves and lose them.
         if (!opts_.fakeHw && deviceHold(P(m.source)) == DeviceHold::Free) {
@@ -1157,6 +1212,7 @@ bool Session::init() {
         return false;
     }
     addFd(inofd_, kTagInotify);
+    wakeAfterACrash();
     startModules();
 
     if (!opts_.fakeHw) {
@@ -1221,8 +1277,12 @@ bool Session::init() {
     if (opts_.fakeHw) {
         makeDirs(P("/run/fake-hw"));
         uevents_ = openUeventFifo(P("/run/fake-hw/uevent"), &uerr);
+        udevSink_ = openTextSink(P("/run/fake-hw/udev"));
     } else {
         uevents_ = openNetlink(&uerr);
+        std::string serr;
+        udevSink_ = openUdevSink(&serr);
+        if (!udevSink_) log("running programs hear of no new input device: " + serr);
     }
     if (uevents_) {
         // The session's own subsystems and the modules' (io/Netlink.h): the rest are dropped unread.
@@ -1237,6 +1297,9 @@ bool Session::init() {
         log("no uevents: " + uerr);
     }
     updateInputNodes(/*settle=*/true);
+    for (const InputNode& n : inputNodes(sysfs_)) {
+        repeater_.present("input/" + n.event, sysfs_.readUevent("/sys/class/input/" + n.event + "/device/uevent"));
+    }
     checkNanoJail();   // an eMMC that appeared between Nano's start and the uevent socket
 
     // The volumes file exists from the start, so Nano can read it at once.
@@ -1304,13 +1367,20 @@ void Session::runSup(const std::vector<SupAction>& acts) {
         Ms now = monoNow();
         switch (a.kind) {
             case SupKind::SpawnNano: {
+                // The Nano before this one crashed with a launch queued: this one hands it over and exits
+                // (core/LaunchAgain.h). Once, and any other note is stale.
+                const PendingLaunch again = launchAgain_.stands(bootNow()) ? launchAgain_ : PendingLaunch();
+                launchAgain_ = PendingLaunch();
+                homeAsked_ = false;
+                if (again.pid <= 0) unlink(P(kPendingLaunchJson).c_str());
                 // Nano starts only with no game of its own running (the supervisor holds it until
                 // the game ends), so an app_launched left at 1 (a crash, an earlier session) is stale.
-                if (gamePid() == 0) clearAppState("before Nano starts");
+                // With a launch to hand over it is not: the keys stay as after a clean exit.
+                if (gamePid() == 0 && again.pid <= 0) clearAppState("before Nano starts");
                 clearNanoState("before Nano starts");   // left by a Nano an earlier session had
                 // Each Nano sets it to 1 at its own first frame (once per process): from 0, the
                 // change is seen, and the supervisor knows when this Nano was first on screen.
-                store_->set(kKeyFirstFrame, "0");
+                if (again.pid <= 0) store_->set(kKeyFirstFrame, "0");
                 SpawnSpec s;
                 s.argv = {tool(opts_.nanoPath)};
                 // The GPU pack's environment (the games Nano starts inherit it), the card
@@ -1318,6 +1388,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // card, or the HDMI card by External Display > Audio Output), and the modules'
                 // contributions.
                 s.env = nanoEnvironment();
+                if (again.pid > 0) s.env.push_back(std::string(kLaunchAgainVar) + "=" + std::to_string(again.pid));
                 s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
                 s.logMustExist = giveNanoLog("nano.log");   // root never makes it in nano's folder
                 std::vector<std::string> plan = jailPlan();
@@ -1336,7 +1407,11 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     // The jail as root, then Nano's user (io/Privileges.h); either failing stops the
                     // start (the child exits 126, and the supervisor's back-off applies).
                     const bool asNano = kNanoRunsAsNano;
-                    const UserCreds creds = nanoCredsLogged("Nano");
+                    UserCreds creds = nanoCredsLogged("Nano");
+                    std::string corePattern;
+                    if (readFile(P("/proc/sys/kernel/core_pattern"), &corePattern)) {
+                        creds.limits.coreBytes = nanoCoreBytes(corePattern);
+                    }
                     s.preExec = [plan, dirs, asNano, creds](std::string* err) {
                         return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));
                     };
@@ -1385,6 +1460,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     s.preExec = [creds](std::string* err) { return dropToUser(creds, err); };
                 }
                 Env env;
+                for (const std::string& kv : nanoHomeEnvironment(opts_.root)) env.setEntry(kv);
                 addProxyEnvironment(env);   // its libcurl reads the proxy variables (CU-W40-D15-1)
                 s.env = env.entries();
                 pid_t pid = spawnChild(s, Role::Scrape);
@@ -1434,6 +1510,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 break;
             }
             case SupKind::BeginLaunch:
+                launchAgain_ = PendingLaunch();
                 log("Nano has gone: the launch starts");
                 modules_.launchReady();
                 break;
@@ -1638,6 +1715,11 @@ void Session::handleUevent(const Uevent& ev) {
             }
         }
     } else if (ev.subsystem == "input") {
+        if (ev.action == "add" && InputRepeater::isEventNode(ev.devname)) {
+            repeater_.added(ev, inputDeviceOf(ev.devpath));
+        } else if (ev.action == "remove") {
+            tellPrograms(repeater_.removed(ev));
+        }
         updateInputNodes(false);
     }
     modules_.uevent(ev);   // the modules that declared its subsystem
@@ -1666,6 +1748,20 @@ void Session::gameEnded(Ms now) {
     gameWatchPid_ = 0;
     clearAppState("the game ended");
     runSup(sup_.gameExited(now));
+}
+
+// Nano has ended, and what it asked for has been read (reap), which takes the note away (handleRequest). A
+// note that is still there after a crash: the next Nano asks (core/LaunchAgain.h). After any other end it goes.
+void Session::notePendingLaunch(pid_t nano, bool crashed, bool wroteCore) {
+    launchAgain_ = PendingLaunch();
+    const std::string path = P(kPendingLaunchJson);
+    std::string text;
+    if (crashed && !homeAsked_ && readFile(path, &text)) launchAgain_ = pendingLaunchOf(text, nano, wroteCore);
+    if (launchAgain_.pid > 0) {
+        kmsg("nano had a launch queued: the next one hands it over");
+    } else {
+        unlink(path.c_str());
+    }
 }
 
 // What Android's framework does when an app returns to the home: app_launched (and app_drawn) back
@@ -1717,8 +1813,10 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
         switch (a) {
             case KeyAction::Sleep:
                 // While dozing, Power wakes. Not the press that began the doze (Nano's own sleep
-                // request for it can come first), and not with the lid closed.
-                if (dozing_ && !keys_.lidClosed() && monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs) {
+                // request for it can come first), and not with the lid closed. The sleep without a
+                // suspend dropped that press itself (KeyMachine::noteScreenOff): each one wakes it.
+                if (dozing_ && !keys_.lidClosed() &&
+                    (holding_ || monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs)) {
                     wakeFromDoze();
                 } else {
                     doSleep();
@@ -1729,6 +1827,11 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 if (!dozing_) doSleep();
                 break;
             case KeyAction::PowerLongPress: {
+                // A device that seems not to wake gets a long press sooner or later: it wakes too.
+                if (holding_) {
+                    if (!keys_.lidClosed()) wakeFromDoze();
+                    break;
+                }
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
                 // Who should act on the count (parity plan item 5): the home Nano opens Quick
                 // Menu > Power, the overlay over a game toggles the Quick Menu, and a game whose
@@ -1741,10 +1844,12 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 log(std::string("key: power long press for ") + who);
                 break;
             }
-            case KeyAction::VolumeUp: stepVolume(+1); break;
-            case KeyAction::VolumeDown: stepVolume(-1); break;
-            case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;
-            case KeyAction::BrightnessDown: stepBrightnessKey(-1); break;
+            // A suspended device hears no volume key, and neither does one that sleeps without a
+            // suspend: in a bag they get pressed, and the brightness chord would light the screen.
+            case KeyAction::VolumeUp: if (!holding_) stepVolume(+1); break;
+            case KeyAction::VolumeDown: if (!holding_) stepVolume(-1); break;
+            case KeyAction::BrightnessUp: if (!holding_) stepBrightnessKey(+1); break;
+            case KeyAction::BrightnessDown: if (!holding_) stepBrightnessKey(-1); break;
             case KeyAction::LidOpen:
                 // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
                 // already woken the device; a doze keeps it up, so the session wakes it here, or the
@@ -2032,14 +2137,25 @@ void Session::runPowerWatch(Ms now) {
 
 void Session::execStep(const Step& s) {
     switch (s.kind) {
-        case StepKind::SetProp: store_->set(s.target, s.value); break;
-        case StepKind::SignalGroup: kill(-s.pgid, s.signal); break;
+        case StepKind::SetProp:
+            // First: padd drops presses over the game from "sleeping" until a wake says woken.
+            if (s.target == "sys.thimsy.power.state" && s.value == "sleeping") store_->set(kKeyGameWoken, "0");
+            store_->set(s.target, s.value);
+            break;
+        case StepKind::SignalGroup:
+            // The game is seen again and runs: presses count from here, not only from "awake", which waits
+            // for Wi-Fi. In a wake kept dark (keepScreenOff) nobody sees it, and the device sleeps again.
+            if (s.signal == SIGCONT && !keepDark_) store_->set(kKeyGameWoken, "1");
+            kill(-s.pgid, s.signal);
+            break;
         case StepKind::Script: {
             SpawnSpec sp;
             sp.argv = {P("/etc/init.d/deferred/" + s.target), s.value};
             sp.env = childEnv();
             sp.logFile = P(std::string(kLogDir) + "/deferred.log");
-            runWait(sp, 10000);
+            std::string err;
+            runWait(sp, 10000, &err);
+            if (!err.empty()) log("  " + s.target + " " + s.value + ": " + err);
             break;
         }
         case StepKind::Hook: {
@@ -2047,7 +2163,9 @@ void Session::execStep(const Step& s) {
             sp.argv = {"sh", P("/usr/share/thimsy/family/" + family_ + "/hook"), s.value};
             sp.env = childEnv();
             sp.logFile = P(std::string(kLogDir) + "/session-tools.log");
-            runWait(sp, 5000);
+            std::string err;
+            runWait(sp, 5000, &err);
+            if (!err.empty()) log("  hook " + s.value + ": " + err);
             break;
         }
         case StepKind::BacklightOff: {
@@ -2068,18 +2186,35 @@ void Session::execStep(const Step& s) {
         case StepKind::BacklightRestore: {
             if (keepDark_) {   // this wake stays dark (keepScreenOff); the level stays saved
                 screenDark_ = true;
+                sleepLog_.screen("kept dark");
                 break;
             }
             for (const auto& saved : savedBrightness_) sysfs_.write(saved.first + "/brightness", saved.second);
             screenDark_ = false;
+            sleepLog_.screen("");
             break;
         }
         case StepKind::Sync: sync(); break;
         case StepKind::Module: modules_.runSleepStep(s.hook); break;
-        case StepKind::WriteSysfs:
-        case StepKind::Suspend: {
+        case StepKind::WriteSysfs: {
             std::string err;
             if (!sysfs_.write(s.target, s.value, &err)) log("  " + s.target + ": " + err);
+            break;
+        }
+        case StepKind::Suspend: {
+            std::string err;
+            // A card that does not come back must not keep the screen dark: the wake's code, which may
+            // never have run in this start, is read from it now, and given back once the screen is lit.
+            if (!opts_.fakeHw && mlockall(MCL_CURRENT) != 0) log(std::string("  mlockall: ") + strerror(errno));
+            sleepLog_.beforeSuspend(s.value);
+            if (!sysfs_.write(s.target, s.value, &err)) {
+                const std::string where = suspendFailure(sysfs_);
+                log("  " + s.target + ": " + err + (where.empty() ? "" : ", " + where));
+            } else {
+                const std::string why = wakeReason(sysfs_);
+                if (!why.empty()) log("  woken by " + why);
+            }
+            sleepLog_.resumed(err);
             break;
         }
     }
@@ -2091,10 +2226,14 @@ SleepContext Session::sleepContext() {
     pid_t wpa = readPidFile(P("/run/wpa_supplicant.pid"));
     ctx.wifiRunning = wpa > 1 && (opts_.fakeHw || alive(wpa));
     ctx.hasFamilyHook = !family_.empty() && sysfs_.exists("/usr/share/thimsy/family/" + family_ + "/hook");
+    std::string hook;
+    if (ctx.hasFamilyHook && sysfs_.readAll("/usr/share/thimsy/family/" + family_ + "/hook", &hook))
+        ctx.hookSavesPower = perf::hookActions(hook).count("perf-powersave") > 0;
     ctx.hasBacklight = !sysfs_.backlight().empty();
     sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
-    ctx.preferredMemSleep = memSleepPref_;
+    ctx.preferredMemSleep =
+        preferredMemSleep(memSleepPref_, devImage_ ? store_->get(kTestMemSleepKey) : std::string(), devImage_);
     ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
@@ -2128,12 +2267,58 @@ void Session::doSleep() {
         }
         return;
     }
+    if (sleepsWithoutSuspend(ctx)) {
+        holdScreenOff(planScreenOff(ctx));
+        return;
+    }
     runSleep(planSleep(ctx));
+}
+
+// The sleep of a device that must not suspend (SleepPlan.h): everything off and frozen, and the
+// session in its loop, where Power, the lid and the modules wake it as they do a doze.
+void Session::holdScreenOff(const SleepPlan& plan) {
+    // As in runSleep: while the steps run, a module's wakeScreen must not put the wake between them.
+    sleeping_ = true;
+    dozeAt_ = monoNow();
+    dozeWake_ = plan.wake;
+    keys_.noteScreenOff(dozeAt_);
+    store_->set(kKeyPowerHeld, "1");   // first: Nano stops taking input and drawing
+    kmsg("sleep without a suspend");
+    log("sleep: device.json power.mem_sleep is none: the screen is off and the kernel stays up");
+    for (const Step& s : plan.sleep) {
+        log("sleep: " + describe(s));
+        execStep(s);
+    }
+    sleeping_ = false;
+    dozing_ = true;
+    holding_ = true;
+}
+
+// A session that ended with the screen off (a doze, or a sleep without a suspend) took the levels to
+// give back with it: this one would find a dark panel, and no press would light it again. The key is
+// a runtime one, so a fresh start never has it.
+void Session::wakeAfterACrash() {
+    if (store_->get("sys.thimsy.power.state") != "sleeping") return;
+    int64_t level = 0;
+    if (!parseInt64(store_->get(kKeyNanoBrightness), &level) || level < kBrightnessMin || level > kBrightnessMax)
+        level = (kBrightnessMin + kBrightnessMax) / 2;
+    store_->set(kKeyPowerHeld, "0");
+    log("the session before this one ended with the screen off: waking");
+    setBrightness(brightnessPercent(static_cast<int>(level)));
+    const int pg = gamePgid();
+    if (pg > 0) kill(-pg, SIGCONT);
+    store_->set("sys.thimsy.power.state", "awake");
 }
 
 void Session::wakeFromDoze() {
     if (!dozing_) return;
     dozing_ = false;
+    if (holding_) {
+        // Its wake steps take longer than a doze's: a second, impatient tap is not a sleep.
+        holding_ = false;
+        keys_.noteResumed(monoNow());
+        store_->set(kKeyPowerHeld, "0");   // Nano's home relights its own panel on it
+    }
     for (const Step& s : dozeWake_) {
         log("wake: " + describe(s));
         execStep(s);
@@ -2149,13 +2334,18 @@ void Session::finishDoze() {
     dozing_ = false;
     dozeWake_.clear();
     log("doze: nothing holds the device up any more; sleeping");
-    runSleep(planSleepAfterDoze(sleepContext()));
+    const SleepContext ctx = sleepContext();
+    if (sleepsWithoutSuspend(ctx)) {
+        holdScreenOff(planScreenOffAfterDoze(ctx));
+        return;
+    }
+    runSleep(planSleepAfterDoze(ctx));
 }
 
 // The scraper exited, or a module's doze reason changed (dozeReasonsChanged): finish the doze when
 // nothing else holds it. From the loop only, once every module has heard what changed.
 void Session::finishDozeIfFree() {
-    if (!dozing_ || sup_.shuttingDown()) return;
+    if (!dozing_ || holding_ || sup_.shuttingDown()) return;
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
         log("doze: still held (" + held + ")");
@@ -2187,6 +2377,8 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
+    sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
+    if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
     sleeping_ = false;
     if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop
@@ -2209,6 +2401,9 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     }
     switch (r.verb) {
         case Verb::Module:
+            // Nano has asked for its launch, or says there is none: taken or refused, no other Nano asks again.
+            // Not for launch:close:<n>, which comes before it asks.
+            if (r.name == "launch" && (r.arg.empty() || r.arg == "failed")) unlink(P(kPendingLaunchJson).c_str());
             // A module's verb (core/Module.h): its answer, or "" when it answers later
             // (Context::answer, which writes the done key only for a request Nano is waiting on).
             result = modules_.request(r);
@@ -2252,7 +2447,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
             break;
         }
         case Verb::Scrape: runSup(sup_.scrapeRequested(monoNow())); break;
-        case Verb::RestartNano: runSup(sup_.restartNano(monoNow())); break;
+        case Verb::RestartNano:
+            homeAsked_ = true;
+            launchAgain_ = PendingLaunch();
+            runSup(sup_.restartNano(monoNow()));
+            break;
         case Verb::Brightness: result = setBrightness(std::stoi(r.arg)); break;
         case Verb::Volume: setVolumeLevel(std::stoi(r.arg)); break;
         case Verb::TakeOwnership: {
@@ -2403,8 +2602,10 @@ void Session::reap() {
                 unlink(P("/run/thimsy/nano.pid").c_str());
                 int game = gamePid();
                 if (game == pid) game = 0;
-                kmsg("nano exited (" + how + ")");
+                kmsg("nano exited (" + how + ")" +
+                     (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
+                notePendingLaunch(pid, WIFSIGNALED(st) && game == 0, WIFSIGNALED(st) && WCOREDUMP(st));
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
                 break;

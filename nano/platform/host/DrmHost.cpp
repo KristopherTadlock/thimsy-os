@@ -23,7 +23,8 @@
 //
 // It defines what the shared code uses of that header. Left out are the platform's output and hooks
 // (sDrmPlatform*, sDrmOutput*, sDrmPanel*Pick, sDrmPanel*Hook, sDrmDisplaysChangedHook), which only
-// Linux's display sets and only NanoMenuDrm.cpp reads, and blitAhbToDrmBuffer, which only
+// Linux's display sets and only NanoMenuDrm.cpp reads (sDrmPlatformLeavePictureHook, which NanoMenu.cpp
+// reads, is defined by the header itself), and blitAhbToDrmBuffer, which only
 // NanoMenuDrm.cpp calls. Shared code that starts to use one fails nano-headless' link, by name.
 //
 // What the shared code sees, kept as on a device with the PRIME path (B.8):
@@ -81,6 +82,7 @@ bool sDrmGlRotation = false;
 bool sDrmYFlipForPrime = false;
 bool sDrmFlipH = false;
 bool sDrmFlipV = false;
+bool sDrmSampleByMatrix = false;
 bool sDrmVblankBroken = false;
 int sDrmSecondaryRotDeg = 0;
 int sDrmVp1DisplayIdx = -1;

@@ -20,10 +20,12 @@ What it does:
   `sys.thimsy.stage.display=kms`, and clears it when it exits. For Nano's launch guard (C3) it also
   writes `sys.thimsy.game.start_ms` (its start on `CLOCK_BOOTTIME`) and clears
   `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
-  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit
+  game's first frame; the overlay's `path none no-hook` is not one). `sys.thimsy.game.closing` is `1`
+  from any `close` until the game is gone: a menu raised then does not hold it, and `pause` for a menu
+  is answered `error the game is closing`. All are cleared at its exit, with the menu's own requests
+  (`show_overlay`, `qs_summon`), or the home would wait behind a menu that ended with the game
   (or at a park, after which they are the next launch's and a parked launch's end leaves them alone).
-  `sys.thimsy.game.ending` is `1` while a game that was asked to end is still there: the Quick Menu then
-  opens without holding it, and a CPU Quick Menu opened over it is ended, so that the game can save.
+  A CPU Quick Menu opened over a game that was asked to end is ended, so that the game can save.
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
@@ -31,7 +33,8 @@ What it does:
   called `setsid`). A game counts as ended by an empty cgroup only once it has been in it: the
   session moves the game in before it sends `spawned`, but where that write failed the child joins by
   itself, after its jail is set up. When the cgroup is empty, the overlay and `thimsy-rescue` get
-  SIGTERM (SIGKILL after 1 s) and the stage exits 0.
+  SIGTERM (SIGKILL after 1 s) and the stage exits 0, or 5 when the game ended by itself, soon after its
+  start, without a frame (CU-ARCD-APPS-PM-2).
 - **Lets the overlay leave the card first** (CU-FIRST-BOOT-3). With `LIBGL_ALWAYS_SOFTWARE=1` in its
   environment (the software GPU pack, QEMU) the overlay's EGL opens the card itself. The game is then
   asked for only at the overlay's `card-free`, when the overlay is given up, or after 20 s.
@@ -192,7 +195,7 @@ stops the count, and the next `unpark` starts it again.
 ## Between games (parity item 4)
 
 `close keep` runs the save ladder and, when the game is gone, enters `Between` instead of
-finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms` and
+finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms`/`.closing` and
 `sys.thimsy.overlay.path`/`.layout` cleared, overlay and rescue kept, `between` sent on the launch
 channel, 20 s timer. In Between, an overlay exit (no respawn), `close`, `close now` or the timer
 ends the launch with exit status **4**; so does an overlay that exits while `close keep` is still

@@ -30,13 +30,11 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1200 chord menu player 1
 1200 set sys.thimsy.padd.fn="0"
 1200 route menu fallback: not available
-1500 pad EV_KEY BTN_MODE 1
-1500 pad EV_SYN SYN_REPORT 0
 1500 set sys.thimsy.padd.fn="1"
-1600 chord shader player 1
-1600 set persist.gammaos.shader.enable="1"
-1700 pad EV_KEY BTN_MODE 0
-1700 pad EV_SYN SYN_REPORT 0
+1500 set sys.thimsy.padd.fn_hold="1500"
+1600 set sys.thimsy.padd.fn_hold="0"
+1650 chord shader player 1
+1650 set persist.gammaos.shader.enable="1"
 1700 set sys.thimsy.padd.fn="0"
 1900 pad EV_KEY BTN_MODE 1
 1900 pad EV_SYN SYN_REPORT 0

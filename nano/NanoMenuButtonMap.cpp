@@ -26,6 +26,7 @@
 #include "NanoAbxy.h"
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
+#include "platform/seams/LaunchWatch.h"  // the launch that runs in front (Linux)
 
 #include <GLES2/gl2.h>
 #include <fcntl.h>
@@ -513,6 +514,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
     bmap::OverAppState s;
     s.fgPkg = fgPkg;
     bmap::launchStateFrom(prop, &s, readPathFile(kLaunchGameFile));
+    // Linux's launcher clears launch_app at the hand-off: the launch that runs is the app Nano launched, so
+    // the map shows its console and game.
+    if (s.launchApp.empty()) s.launchApp = nanoseam::launchwatch::runningPackage();
     if (fgPkg == "com.retroarch.aarch64") {
         const std::string history = raHistoryPath(places);
         bmap::ReaderEnv env;
@@ -674,23 +678,24 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     const bmap::DeviceId dev = deviceOfFd(fd);
     const int want = chordCode(setting, dev, gamepadState());
     if (want <= 0 || padModelCode(fd, code) != want) return false;
-    if (bmapActive()) {
-        bmapClose(true, "the chord again");
-        mBmap->swallowUp.insert(code);
-        return true;
-    }
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     const bool notAnbernic = !(mAnbernicHeld && anbernicPhysicallyDown());   // a pair's chord, not Anbernic's
-    if (notAnbernic && overGame) return false;   // the hotkey combo + bottom is the game's over a game
-    bmapOpenForChord(fd, code, dev, notAnbernic);
+    if (!bmapActive() && notAnbernic && overGame) return false;   // the hotkey combo + bottom is the game's over a game
+    mBmapChordPair = notAnbernic;
+    mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});   // it acts when the button is let go (bmapChordRun)
     return true;
+}
+
+void NanoMenu::bmapChordRun(int fd) {
+    if (bmapActive()) bmapClose(true, "the chord again");
+    else bmapOpenForChord(fd, 0, deviceOfFd(fd), mBmapChordPair);
 }
 
 void NanoMenu::bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic) {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     // The chord is taken whether or not there is a map: the button never also goes back or confirms.
-    mBmap->swallowUp.insert(code);
+    if (code) mBmap->swallowUp.insert(code);
     bmapOpenHere(fd, dev, notAnbernic, overGame);
 }
 
@@ -1275,10 +1280,11 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;
         if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {
             if (value != 1) return true;
-            ui->swallowUp.insert(code);
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (setting != "NONE" && padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp))
-                bmapClose(true, "the chord again");
+                mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});   // closed as it is let go (bmapChordRun)
+            else
+                ui->swallowUp.insert(code);
             return true;
         }
         return false;
@@ -1359,12 +1365,11 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
                 if (!ps.empty()) p = ps[0];
             }
         }
-        // The chord again closes, as B and Start do.
+        // The chord again closes, as B and Start do, when its button is let go (bmapChordRun).
         if (down && mAnbernicHeld && anbernicPhysicallyDown()) {
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp)) {
-                bmapClose(true, "the chord again");
-                ui->swallowUp.insert(code);
+                mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});
                 return true;
             }
         }

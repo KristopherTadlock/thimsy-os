@@ -397,6 +397,10 @@ HL_PLATFORM_SRCS += platform/host/FakeLauncher.cpp NanoLaunchCommit.cpp
 # The fake audio (G7-audio).
 HL_TESTS += fake_audio_test
 HL_PLATFORM_SRCS += platform/host/FakeAudio.cpp
+# The sound effects' player (NanoAudio.cpp) on the fake audio (CU-NANO-HEAP), with the media stubs;
+# the test defines the music player's own sources, which no sound effect reaches.
+HL_TESTS += sfx_player_test
+hl_extra_sfx_player_test := $(HL_O)/obj/NanoAudio.o
 # The fake volumes (G7-volumes).
 HL_TESTS += fake_volumes_test
 HL_PLATFORM_SRCS += platform/host/FakeVolumes.cpp
@@ -503,6 +507,12 @@ hl_objs_firmware_http_test := $(HL_O)/obj/platform/firmware/Http.o
 # The fake PDF renderer (CU-PDF), linked into its own test only.
 HL_TESTS += fake_pdf_test
 hl_extra_fake_pdf_test := $(HL_O)/obj/platform/host/Pdf.o
+
+$(call hl_bin,sfx_player_test): NANOCOMPAT_ASAN_LIBS := $(NANOSTUBS_ASAN_LIB) $(NANOCOMPAT_ASAN_LIBS)
+$(call hl_bin,sfx_player_test): $(NANOSTUBS_ASAN_LIB)
+$(HL_O)/obj/NanoAudio.o $(HL_O)/obj/test/host/headless/tests/sfx_player_test.o: HL_CPPFLAGS += $(NANOSTUBS_CPPFLAGS) \
+	-I$(NANO)/liba52/include
+$(HL_O)/obj/NanoAudio.o: HL_WARN := $(UNIT_WARN)
 
 $(HL_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)

@@ -93,6 +93,10 @@ class KeyMachine {
 
     // The device has just resumed at `now` (the write to /sys/power/state returned).
     void noteResumed(Ms now);
+    // The screen went off at `now` for a sleep without a suspend (SleepPlan.h). A press from before
+    // it asked for that sleep: its release, or its long press, does not wake the device. Any later
+    // press is a new one.
+    void noteScreenOff(Ms now);
 
     bool lidClosed() const { return lidClosed_; }
     bool powerHeld() const { return powerDown_; }
@@ -107,6 +111,7 @@ class KeyMachine {
     bool longFired_ = false;
     Ms pressAt_ = 0;
     Ms resumedAt_ = -1;
+    Ms screenOffAt_ = -1;
     bool lidClosed_ = false;
 };
 

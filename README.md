@@ -107,7 +107,7 @@ used keeps everything it has, and an updated Cube keeps its saved N64 emulator
 (M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
 `OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. On the Linux build Joey64 is the N64 and 64DD
 default on every device, the 1 GB ones included: the image carries the Linux build of Kristopher's
-Joey64 fork (its release 0.2.18-linux1, pinned by SHA-256; not an official Joey64 release). Its first start
+Joey64 fork (its release 0.2.18-linux2, pinned by SHA-256; not an official Joey64 release). Its first start
 gives it the same controls and hotkeys, the games drive's `ROMs/n64` and, on a boot card, its data
 folder in `emulator_config/joey64` on the games drive, so saves and states travel with the card
 between Android and Linux; Joey64's own library is in Applications; Install Your Own BIOS Files
@@ -1219,18 +1219,18 @@ It also changes Nano:
   keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
   SurfaceFlinger publishes the target it resolved in
   `sys.gammaos.shader.custom.target_now`.
-- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default),
-  L3 + R3, or Off. In a game the combo works like the Anbernic button for
-  hotkeys (Start + Select + R1 saves), but never opens the Quick Menu, and the
-  game still sees both buttons. Both must come from one controller. L3 + R3 is
-  offered only where the built-in controller has stick clicks, and makes a
-  chord only when both go down within 200 ms. With L3 + R3, RetroArch's own
-  menu moves from L3 + R3 to holding Start, and Start + Select is the game's
-  again. A game that needs the combo's buttons gets them with another combo,
-  Off, or Controller Bindings off (Quick Menu). In Nano's menus Start and
-  Select act when released, and both pressed together open or close the
-  Quick Menu, whatever the setting; the chosen combo does too. See
-  [HOTKEYS.md](HOTKEYS.md).
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default), L3 +
+  R3, or Off. In a game the combo works like the Anbernic button for hotkeys
+  (Start + Select + R1 saves, as R1 is let go), but never opens the Quick Menu,
+  and the game still sees both buttons. Both must come from one controller. L3
+  + R3 is offered only where the built-in controller has stick clicks, and
+  makes a chord only when both go down within 200 ms. With L3 + R3, Start +
+  Select is the game's again, and RetroArch's own menu moves from L3 + R3 to
+  holding Start. L1 + R1 + Start + Select is never a hotkey. A game that needs
+  the combo's buttons gets them with another combo, Off, or Controller Bindings
+  off (Quick Menu). In Nano's menus Start and Select act when released, and
+  both pressed together open or close the Quick Menu, whatever the setting; the
+  chosen combo does too. See [HOTKEYS.md](HOTKEYS.md).
 - **Hold to quit:** holding the Anbernic button, or the hotkey combo, on its
   own for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and

@@ -46,6 +46,7 @@
 #include "NanoHotkeys.h"   // nanohotkeys::arcadeRemap before a RetroArch launch
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoMenuShaders.h"
 #include "NanoJson.h"
 #include "NanoLaunch.h"
@@ -547,9 +548,11 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
     }
     if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
     size_t n = roms.size() < displayNames.size() ? roms.size() : displayNames.size();
+    const bool banners = mNdsTheme && ndsRomTitleEnabled();
     for (size_t i = 0; i < n; i++) {
         // Priority: a manual Rename/Edit Title wins; otherwise, once a game has been scraped, show its
-        // matched title instead of the ROM filename; otherwise keep the scanned basename. Games with
+        // matched title instead of the ROM filename; otherwise the basename, also in place of a title
+        // that no longer applies (the DSi theme left, Titles From ROM off, an edit undone). Games with
         // no Display Name therefore keep the file name and sort alongside the named ones below.
         const std::string* ov = romNameOverrideFor(roms[i]);
         if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -561,10 +564,9 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
         if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
         // DSi theme: the title from the DS cartridge's own banner, when the user has not
         // named the game and it has not been scraped (persist.gammaos.nano.nds.romtitle).
-        if (mNdsTheme && ndsRomTitleEnabled()) {
-            const std::string bt = ndsBannerTitleFor(roms[i]);
-            if (!bt.empty()) displayNames[i] = bt;
-        }
+        std::string bt;
+        if (banners) bt = ndsBannerTitleFor(roms[i]);
+        displayNames[i] = bt.empty() ? romDisplayName(roms[i]) : bt;
     }
     sortRomEntriesByDisplayName(roms, displayNames);
     favoritesFirst(roms, displayNames);
@@ -628,6 +630,7 @@ void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
 // keep the old name in Recently Played + search until it is played again; this re-derives
 // them from the override map. Called at load and after a rename.
 void NanoMenu::applyRomNameOverridesToRecents() {
+    const bool banners = ndsTitlesShown();
     for (auto& e : mXmbRecent) {
         // Match the game list: with Display Names off, Recently Played shows the raw file name too.
         if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
@@ -639,8 +642,8 @@ void NanoMenu::applyRomNameOverridesToRecents() {
         }
         const ScrapeEntry* se = scrapeEntryFor(e.romPath);
         if (se && !se->title.empty()) { e.displayName = se->title; continue; }
-        if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-            const std::string bt = ndsBannerTitleFor(e.romPath);
+        if (e.systemName == "NDS") {   // without banner titles, the one saved at the launch goes too
+            const std::string bt = banners ? ndsBannerTitleFor(e.romPath) : romDisplayName(e.romPath);
             if (!bt.empty()) e.displayName = bt;
         }
     }
@@ -1833,7 +1836,7 @@ void NanoMenu::splitFoldersHealTick() {
         const std::map<std::string, std::string> exts = emuPlatformExts();
         const std::vector<std::string> ids = mSplitHealIds, shares = mountedShareNames();
         mSplitHealScan.store(1, std::memory_order_release);
-        std::thread([this, ids, exts, shares]() {
+        std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), ids, exts, shares]() {
             std::vector<std::string> roots = {"/storage/emulated/0/ROMs"};
             if (DIR* d = opendir("/storage")) {
                 for (struct dirent* e; (e = readdir(d)) != nullptr;) {
@@ -1852,6 +1855,7 @@ void NanoMenu::splitFoldersHealTick() {
                 const auto it = exts.find(ids[pi]);
                 return it == exts.end() ? std::string() : it->second;
             });
+            if (quit()) return;   // ~NanoMenu: what is written next is going
             { std::lock_guard<std::mutex> lk(mSplitHealLock); mSplitHealFound = std::move(found); }
             mSplitHealScan.store(2, std::memory_order_release);
             FrameFlag::wake();
@@ -2009,7 +2013,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
     }
     const std::map<std::string, std::string> exts = emuPlatformExts();
 
-    std::thread([this, root, catIds, exts]() {
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), root, catIds, exts]() {
         std::vector<BulkAddCand> cands;
         std::vector<std::string> ids;
         for (const auto& kv : catIds) ids.push_back(kv.first);
@@ -2017,7 +2021,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
         if (d) {
             struct dirent* de;
             int examined = 0;
-            while ((de = readdir(d)) != nullptr && examined < 4000) {
+            while (!quit() && (de = readdir(d)) != nullptr && examined < 4000) {
                 if (de->d_name[0] == '.') continue;
                 examined++;
                 std::string name = de->d_name;
@@ -2038,6 +2042,7 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
             }
             closedir(d);
         }
+        if (quit()) return;   // ~NanoMenu: what is written next is going
         {
             std::lock_guard<std::mutex> lk(mBulkAddLock);
             mBulkAddResults = std::move(cands);
@@ -2603,23 +2608,26 @@ static std::map<std::string, int> folderScanDepths(const NanoMenu::XmbSystem& sy
 // A ScummVM system's game files brought up to ScummVM's game list, before the system is scanned
 // (NanoScummvmList.h). A list that can't be read (ScummVM not started yet) or is caught while
 // ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none. Where its settings
-// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24).
-static void syncScummvmList(const NanoMenu::XmbSystem& sys) {
-    if (!scummvmListed(sys.romDir, sys.launchPkg)) return;
+// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24). True when the files
+// are now exactly that list, read whole: a game that is not among them was removed in ScummVM.
+static bool syncScummvmList(const NanoMenu::XmbSystem& sys) {
+    if (!scummvmListed(sys.romDir, sys.launchPkg)) return false;
     const std::string dir = nanoscummvm::mirrorDir(sys.launchPkg);
     const std::string iniPath = nanoseam::scummvmIniPath(sys.launchPkg);
     std::string ini;
     if (!iniPath.empty() && nanobios::appFileRead(iniPath, &ini)) {
         // ScummVM rewrites the whole file in place (it does on quitting): one changed in the last
-        // seconds, or cut off before its [scummvm] section, may be half written, so its games are
-        // added but none taken away until a scan reads it whole.
+        // seconds, or cut short (iniComplete), may be half written, so its games are added but none
+        // taken away until a scan reads it whole.
         struct stat ist;
         const bool settled = stat(iniPath.c_str(), &ist) == 0
                              && time(nullptr) - ist.st_mtime >= 3;
-        nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), settled && nanoscummvm::iniComplete(ini));
-        return;
+        const bool whole = settled && nanoscummvm::iniComplete(ini);
+        const bool written = nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), whole);
+        if (!written) ALOGW("NanoMenu: ScummVM's games could not all be written to %s", dir.c_str());
+        return whole && written;
     }
-    if (nanoseam::scummvmGone(sys.launchPkg)) nanoscummvm::syncDir(dir, {});
+    return nanoseam::scummvmGone(sys.launchPkg) && nanoscummvm::syncDir(dir, {});
 }
 
 static bool romM3uGroupEnabled() {
@@ -2645,25 +2653,26 @@ void NanoMenu::forceRescanAllSystems() {
     if (!mLibraryRead.known()) mLibraryRead.scanStarted(nanoseam::romFoldersReady());
     mBgScanThreadRunning = true;
     ALOGI("NanoMenu: launching background scan thread");
-    // What the scan reads of each system, copied here: the menu may add, remove or edit one while the
-    // thread runs. The game lists stay behind (a library is thousands of paths).
-    std::vector<XmbSystem> inputs;
-    inputs.reserve(mXmbSystems.size());
-    for (const auto& sys : mXmbSystems) {
-        XmbSystem in;
-        in.id = sys.id;
-        in.enabled = sys.enabled;
-        in.name = sys.name;
-        in.romDir = sys.romDir;
-        in.launchPkg = sys.launchPkg;
-        in.scanSources = sys.scanSources;
-        in.deviceSources = sys.deviceSources;
-        in.disabledDefaultFolders = sys.disabledDefaultFolders;
-        in.acceptExts = sys.acceptExts;
-        in.scanInputsGen = sys.scanInputsGen;
-        inputs.push_back(std::move(in));
+    // What the scan reads of each system, copied here: a system added, removed, moved or edited in
+    // the menu meanwhile would otherwise be read half changed, or from freed memory (CU-NANO-HEAP).
+    // The game lists stay behind (a library is thousands of paths).
+    std::vector<XmbSystem> systems(mXmbSystems.size());
+    for (size_t i = 0; i < systems.size(); i++) {
+        const XmbSystem& from = mXmbSystems[i];
+        XmbSystem& to = systems[i];
+        to.id = from.id;
+        to.enabled = from.enabled;
+        to.scanInputsGen = from.scanInputsGen;
+        to.romDir = from.romDir;
+        to.launchPkg = from.launchPkg;
+        to.acceptExts = from.acceptExts;
+        to.scanSources = from.scanSources;
+        to.deviceSources = from.deviceSources;
+        to.disabledDefaultFolders = from.disabledDefaultFolders;
     }
-    std::thread(&NanoMenu::bgScanThreadFunc, this, std::move(inputs)).detach();
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems)]() mutable {
+        bgScanThreadFunc(std::move(systems), quit);
+    }).detach();
 }
 
 // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
@@ -2679,21 +2688,24 @@ void NanoMenu::romRescanFromSettings() {
 }
 
 // Background thread: scans all systems and stores results for the render
-// thread to pick up. Never touches sys.roms/displayNames directly -- only
-// writes to mBgScanResults behind a mutex.
-void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
+// thread to pick up. Never touches mXmbSystems, which is the render thread's: it reads
+// forceRescanAllSystems's copy of what a scan needs, and writes to mBgScanResults behind a mutex.
+// quit is true once ~NanoMenu runs (a launch while a scan is on): the scan ends without its results,
+// since what it would write them to is going (CU-NANO-HEAP).
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit) {
     int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
     for (int si = 0; si < numSys; si++) {
-        const auto& sys = systems[si];
+        if (quit()) return;
+        const XmbSystem& sys = systems[si];
         auto& res = results[si];
         res.valid = false;
         res.scanInputsGen = sys.scanInputsGen;
         res.id = sys.id;
         if (!sys.enabled) continue;   // disabled systems are never scanned
 
-        syncScummvmList(sys);
+        res.wholeList = syncScummvmList(sys);
         std::vector<std::string> scanPaths = buildScanCandidates(sys);
         const std::map<std::string, int> folderDepths = folderScanDepths(sys);
 
@@ -2744,6 +2756,7 @@ void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems) {
     }
 
     // Publish results for the render thread
+    if (quit()) return;
     {
         std::lock_guard<std::mutex> lock(mBgScanMutex);
         mBgScanResults = std::move(results);
@@ -5036,9 +5049,10 @@ void NanoMenu::renderXmb() {
     const char* footer = mSearchActive
         ? trDyn("Up/Dn: Browse | A: Launch | B: Clear | Y: Refine")
         : trDyn("L/R: System | Up/Dn: Game | A: Play | Y: Search | X: FX | L1: List | R1: QR");
-    float fW = measureText(footer, footScale);
+    const float fSc = footScale * rowfit::shrinkLine(mWidth, measureText(footer, footScale));
+    float fW = measureText(footer, fSc);
     if (!mOskActive)   // the OSK draws its own footer on top
-        drawText(footer, (mWidth - fW) / 2.0f, footY, footScale, 0.35f, 0.35f, 0.4f, 0.8f);
+        drawText(footer, (mWidth - fW) / 2.0f, footY, fSc, 0.35f, 0.35f, 0.4f, 0.8f);
 
     // Search indicator
     if (mSearchActive && !mOskActive) {

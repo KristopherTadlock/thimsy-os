@@ -43,6 +43,7 @@
 #include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
 #include "NanoLibraryRead.h"
+#include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
@@ -76,7 +77,10 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
+#include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
+#include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
+#include "NanoHelpRow.h"     // which prompts a row of button hints shows, and how it fits (CU-HELP-ROW)
 #include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
@@ -453,7 +457,9 @@ private:
     // re-commit the modeset and restore. Shared by the power short-press
     // and the lid-close handlers. Returns false if the legacy
     // pre-boot_completed timeout initiated a shutdown (caller returns).
-    bool enterDrmSleep();
+    // alreadyAsleep: the platform sleeps already (nanoplat::Power::heldDark), so nothing is asked of
+    // it, and what is queued on the inputs is the press that asked for the sleep: not a wake.
+    bool enterDrmSleep(bool alreadyAsleep = false);
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
     void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
@@ -777,11 +783,12 @@ private:
     // Wi-Fi screen state + helpers
     void openWifiScreen();
     void closeWifiScreen();
-    void refreshWifiList();              // blocking: list-networks + scan + list-scan-results
+    bool refreshWifiList();              // blocking: list-networks + scan + list-scan-results; true: the radio is on
     void publishWifiList(bool radioOn, std::vector<WifiNetEntry> body);   // the on/off row and the networks
     void startWifiScanAsync();           // kick a background scan thread
     void wifiScanThreadFunc(int run);
-    int  wifiRealApCount();              // count of real (non-toggle) Wi-Fi entries in the live list
+    // count of real (non-toggle) Wi-Fi entries in the live list; inRange: not the saved ones out of range
+    int  wifiRealApCount(bool inRange = false);
     void renderWifiScreen();
     void handleWifiScreenSelect();
     void handleWifiScreenUp();
@@ -802,6 +809,7 @@ private:
     // nothing is new); the wizard's Save page reads it while it draws.
     enum WifiAttemptState { WAS_IDLE = 0, WAS_PENDING, WAS_CONNECTED, WAS_FAILED };
     int  wifiAttemptBegin(const std::string& ssid, int security, bool wizard);
+    bool wifiConnectReady(int gen);     // on a connect's worker: waits for a radio still coming on; false: a newer attempt took over
     void wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten);
     void wifiAttemptCancel(const std::string& ssid);   // radio off, or the network forgotten
     void wifiAttemptApply();
@@ -841,7 +849,11 @@ private:
     void wifiManageClose();
     bool wifiTouchStep(int dir);        // a drag along the Wi-Fi list moves the selection
     void renderWifiManage();            // themed overlay (XMB dark panel / DSi glossy card)
-    void toggleWifiRadio(bool on);
+    void toggleWifiRadio(bool on, bool scan = true);   // scan: look for networks once it is on
+    // The state to show while the radio follows its switch (NanoWifiRadio.h), from the one just read.
+    // With mNetStateMutex held, so that a switch made meanwhile is not undone by an older look.
+    bool wifiRadioShown(bool reported);
+    bool wifiRadioAwaited();             // switched on, and not on yet
     bool wifiRadioEnabled();   // live Wi-Fi radio state (for the Internet Connection toggle)
     // Network Settings dialogs backed by the live system state:
     std::string buildNetStatusBody();    // real SSID/IP/gateway/DNS/MAC for the status list
@@ -859,7 +871,6 @@ private:
     void startBtDiscoveryAsync();
     void btScanThreadFunc(int run);
     void btDiscoveryThreadFunc(int run);
-    void btSetStatus(const char* english, int ms);   // the screen's message, from any thread
     void renderBtScreen();
     void handleBtScreenSelect();
     void handleBtScreenUp();
@@ -1189,6 +1200,21 @@ private:
                            const std::string& contentUri, bool tabbed, std::string& out);
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
+    void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
+    // The menu built behind the running app, ahead of its first raise, where the platform asks for it
+    // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
+    void overlayAheadTick();
+    bool overlayAheadPart();          // the next part; false once all is built
+    int64_t overlayAheadWaitMs(int64_t idleMs) const;
+    overlayraise::Ahead mAhead;
+    int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    int mAheadAt = 0;                 // and which one of them
+    int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
+    int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
+    long mAheadFreeMb = 0;            // free RAM at its first part
+    // This raise's parts, for its one log line (after its first frame).
+    int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
+    const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -1472,6 +1498,7 @@ private:
     overlaypause::RaiseKind mRaiseKind = overlaypause::RaiseKind::PowerHold;   // this raise's kind
     int64_t mImeAwayCheckMs = 0;
     // Back held 3 s (PhoneWindowManager's go_home request): Nano's menu on top with nothing open on it.
+    void overlayReadGoHome();         // reads the request (go_home) by its serial
     void overlayGoHomeStep();         // the request seen: close everything now, or once the layer is up
     void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
@@ -1773,7 +1800,7 @@ private:
     bool mDrmBootPath; // headless EGL + DRM direct (SF deferred until app launch)
 
     // Submenu state
-    MenuState mMenuState;
+    NanoRelaxed<MenuState> mMenuState;   // the network poll reads it too
     std::vector<RecentEntry> mRecentEntries;
     int mRecentSelectedIndex;
     bool mRecentLoaded;  // true if playlist file was readable
@@ -1848,7 +1875,7 @@ private:
     // uptimeMillis() of the last user input (any button event, a dpad/stick
     // direction press, or a scripted nav injection). The PS3 XMB idle frame-
     // rate drop in threadLoop only engages a full minute after this stamp.
-    int64_t mLastInputMs = 0;
+    NanoRelaxed<int64_t> mLastInputMs{0};   // the network poll reads it too
     int64_t mLastPressMs = 0;     // a button, D-pad or touch press (not a release or focus change)
     int mLastKeyDownFd = -1;      // the device of the last pad key pressed (not touch): the pad a menu row that
                                   // opens the Button Map was pressed with (wiibmap53)
@@ -1887,13 +1914,18 @@ private:
     int mVolumePollTicks = 0;  // frames until next volume-prop resync (DSi status-bar icon)
 
     // Network state (cached, refreshed from netPollThreadFunc every 2 to 8 s).
-    // All fields are guarded by mNetStateMutex; copy into locals before use.
+    // All fields are guarded by mNetStateMutex; copy into locals before use. The two a theme's status
+    // icons read at each frame (mWifiRadioOn, mBtLevel) may be read without it.
     std::mutex mNetStateMutex;
     WifiLevel mWifiLevel;
-    bool mWifiRadioOn = true;      // cached radio on/off for the Internet Connection row (no per-frame query)
+    NanoRelaxed<bool> mWifiRadioOn{true};   // cached radio on/off for the Internet Connection row (no per-frame query)
+    // Wi-Fi just switched on (1) or off (0): shown at once, and kept until the radio reports it or
+    // mWifiWantUntilMs (steady clock ms) passes, as Bluetooth below.
+    std::atomic<int> mWifiWant{-1};
+    std::atomic<int64_t> mWifiWantUntilMs{0};
     int mWifiBars;                 // 0..4 signal strength, meaningful only if Connected
     std::string mWifiSsid;         // connected SSID, empty otherwise
-    BtLevel mBtLevel;
+    NanoRelaxed<BtLevel> mBtLevel;
     int mBtConnectedCount;         // bonded AND currently connected devices
     // Bluetooth just turned on (1) or off (0) from the chooser: shown at once, and kept until the
     // radio reports it or mBtWantUntilMs (uptime ms) passes.
@@ -2512,7 +2544,8 @@ private:
     void drawEsdeInfoPanel(float a, bool inViewer);   // mEsdeInfoRom's details (the viewer's first page too)
     bool esdeOverlayKey(int code);        // a key while the viewer or info panel is up; true = consumed
     bool esdeOverlayNav(NavDir dir);      // a direction while one is up; true = consumed
-    void esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a);
+    void esdeDrawPlainHelp(const std::vector<std::pair<std::string, std::string>>& prompts, float a,
+                           float rightEdge = 0.0f);
     void esdeViewerMediaHelp(std::vector<std::pair<std::string, std::string>>& prompts) const;
     // PDF reader (NanoMenuPdf.cpp) for game manuals, over the media viewer.
     struct PdfShared;
@@ -2562,7 +2595,14 @@ private:
     bool pairLive(int i) const { return mPairs[0].has(i) || mPairs[1].has(i); }
     bool pairAnyHeld() const;
     void pairMarkUsed(int except);      // another key went down: every pair with a held button (but one with button `except`)
-    void pairHeldReset() { for (bool& h : mPairHeld) h = false; }
+    void pairHeldReset() { for (bool& h : mPairHeld) h = false; mChordWaits.clear(); }
+    // A chord with the Anbernic button (or a pair, for the button map) acts when its button is let go, in
+    // the menus as over a game (hkcombo::Waits; the owner, 2026-12-27: "hotkeys are always on key
+    // release"). dev: the input device. Forgotten wherever a release can be missed (pairHeldReset,
+    // inputEventsLost), and by the same button pressed again.
+    hkcombo::Waits mChordWaits;
+    bool mBmapChordPair = false;        // the button map's waiting chord is a pair's, not Anbernic's
+    void menuChordRun(int hotkey, int fd);   // the waiting chord's button was let go
     // Back acts when it is let go, so a Back that becomes a chord or a hold never also goes back.
     bool mBackHeld = false;             // down, with the press held back
     bool mBackUsed = false;             // another key went down while it was held
@@ -2676,7 +2716,7 @@ private:
     void esdeOpenNanoSettings();
     void renderEsdeMenu();
     // ES-DE menu help prompts (icon id, label) for the focused row - rendered as glyphs by
-    // esdeDrawHelp at the bottom help bar when the menu is open, matching the control's help bar.
+    // esdeDrawMenuHelp at the bottom help bar when the menu is open, matching the control's help bar.
     void esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const;
     // Theme downloader: fetch a themes list, install a chosen theme (zip archive of the repo)
     // under the data theme root, on a worker polled per frame. See NanoMenuEsdeMenu.cpp.
@@ -2780,17 +2820,35 @@ private:
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).
     void esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, float cw, float ch);
     std::string esdeHelpIconPath(const std::string& id);
-    // menuOverlayPass=false is the normal home element pass. When the options menu is open the
-    // menu's help bar must draw ON TOP of the dim/blur, so that pass only caches the matching
-    // helpsystem element + view context (mEsdeHelp*) and renderEsdeMenu calls back with
-    // menuOverlayPass=true to actually draw the menu legend over the panel.
+    // The home element pass. When the options menu is open the menu's help bar must draw ON TOP of
+    // the dim/blur, so that pass only caches the matching helpsystem element + view context
+    // (mEsdeHelp*) and renderEsdeMenu draws the menu legend over the panel with esdeDrawMenuHelp.
+    // A theme may split its prompts over several elements: the first one drawn lays them all out, so
+    // that none shows a prompt twice or runs into another (NanoHelpRow.h).
     void esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
-                      const nanoesde::Element* primary, bool menuOverlayPass = false);
+                      const nanoesde::Element* primary, const nanoesde::View* view);
+    void esdeDrawMenuHelp();
+    void esdeViewPrompts(bool gamelist, const nanoesde::Element* primary, nanohelprow::Prompts& prompts);
+    void esdeHelpLayout(const std::vector<const nanoesde::Element*>& elems, bool gamelist,
+                        const nanoesde::Element* primary, const nanoesde::View* view, bool menu);
+    void esdeDrawHelpBar(size_t i, bool zones);
+    struct EsdeHelpBar {   // one element's row; its places are in mEsdeHelpRows
+        struct Entry { std::string id, label; GLuint tex = 0; float iw = 0.0f, ih = 0.0f; };
+        const nanoesde::Element* e = nullptr;
+        std::vector<Entry> entries;
+        bool echo = false;     // repeats an earlier element's row (a glow or a shadow)
+        int face = -1;
+        float sc = 0.0f, glyphH = 0.0f, iconBox = 0.0f, posY = 0.0f, originY = 0.0f;
+        float iconC[4] = {}, textC[4] = {};
+    };
+    std::vector<EsdeHelpBar> mEsdeHelpBars;       // the view being drawn; cleared by each renderEsde
+    std::vector<nanohelprow::Row> mEsdeHelpRows;
     const nanoesde::Element* mEsdeHelpElem = nullptr;     // helpsystem matching the current view
     const nanoesde::Element* mEsdeHelpPrimary = nullptr;  // its view primary (icon selection)
     bool mEsdeHelpGamelist = false;                       // cached view flag for the deferred draw
-    void esdeDrawSystemStatus(const nanoesde::Element* e);
-    void esdeDrawClock(const nanoesde::Element* e);
+    // measure: say where it would be drawn, and draw nothing.
+    void esdeDrawSystemStatus(const nanoesde::Element* e, TouchRect* measure = nullptr);
+    void esdeDrawClock(const nanoesde::Element* e, TouchRect* measure = nullptr);
     // The theme's clock and status icons over Nano's own menus, as ES-DE draws them over its menus.
     void esdeDrawStatusBar();
     void esdeNav(int dx, int dy);
@@ -3163,7 +3221,7 @@ private:
     // action='dialog' DATA leaves open either a side-panel chooser (Theme
     // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
     // dialog (System Update, System Information, Format Utility, ...).
-    bool   mPs3DlgActive = false;
+    NanoRelaxed<bool> mPs3DlgActive{false};   // with mPs3DlgBtRows: the network poll reads them too
     bool   mPs3DlgKeepOpen = false; // set by an accept handler that reconfigured the dialog in place (uninstall progress); closePs3Dialog then leaves it up
     int    mPs3DlgKind = 0;        // 0 = fullscreen message/chooser, 1 = side-panel theme chooser
     int    mPs3DlgThemeKey = 0;    // 0 none, 1 theme, 2 colour, 3 background, 4 font, 5 day/night
@@ -3660,10 +3718,14 @@ private:
     TouchRect ps3DlgHint(float slotCxDev, bool cross, const char* label,   // returns where it drew
                          float yDev, float baseScale, float ap);
     // Like ps3DlgHint but selects the button glyph: 0 = cross (X)/Confirm,
-    // 1 = ring (O)/Cancel, 2 = Start (pill + play arrow). ps3DlgHint forwards to
+    // 1 = ring (O)/Cancel, 2 = Start (pill + play arrow), 3 = Triangle (X). ps3DlgHint forwards to
     // this. The Confirm/Cancel glyphs follow the user's Button Prompts theme.
     TouchRect ps3DlgHintG(float slotCxDev, int glyph, const char* label,
                           float yDev, float baseScale, float ap);
+    // A footer's hints on their slots, moved apart (then smaller) when long labels would run into each
+    // other on a narrow screen. frameCx: the dialog's middle. r: where each was drawn.
+    struct FooterHint { float cx; int glyph; const char* label; TouchRect r; };
+    void ps3DlgHintRow(FooterHint* h, int n, float frameCx, float yDev, float baseScale, float ap);
     // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
     // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
     // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
@@ -3898,6 +3960,10 @@ private:
     // lazily when the Applications submenu is built; only successes are cached so a
     // not-yet-populated cache is retried on the next open.
     std::map<std::string, GLuint> mPs3AppIcons;
+    // Where those files are (loadInstalledApps sets it from the platform's list, else Android's folder
+    // above), and the ones that did not load, for the views drawn every frame.
+    nanoappicons::Source mAppIconSource;
+    nanoappicons::Misses mAppIconMisses;
     // Icon-glass shader (distinct from the frosted-glass blur chain's mGlass*).
     GLuint mIconGlassProgram = 0;
     GLint  mIconGlassLocPos = -1, mIconGlassLocIconUV = -1, mIconGlassLocBgUV = -1, mIconGlassLocRot = -1;
@@ -3912,7 +3978,9 @@ private:
     bool   mIconGlassReady = false;
     bool   mIconGlassTried = false;
 
-    void initPs3Menu();
+    void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
+    bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
+    bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
     void buildPs3Cats();
     // Rebuild the cats after a background rescan changed ROM lists, re-finding
     // each category's selected item by label (no selection yank). Driven by
@@ -4028,7 +4096,7 @@ private:
     // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
     // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
     // when the bonded list refreshes.
-    bool mPs3DlgBtRows = false;
+    NanoRelaxed<bool> mPs3DlgBtRows{false};
     int mPs3DlgBtBase = 0, mPs3DlgBtGen = -1;
     std::vector<BtDevEntry> mPs3DlgBtDevs;
     void ps3DlgBtAppendRows();
@@ -4071,10 +4139,11 @@ private:
     void bmapOpenOverApp(const bmap::DeviceId* rowDev = nullptr);   // rowDev: the Quick Menu row's pad
     // Over an app the map alone was up: resume it. why: what closed it (logged).
     void bmapClose(bool resumeApp = true, const char* why = "the overlay");
-    bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken
+    bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken (it acts on release)
+    void bmapChordRun(int fd);                       // that chord's button let go: the map opens, or closes
     // bmapChordKey's open, once its button matched: fd is the device it came from (-1: a chord the
-    // compositor saw), for which of its slot's members pressed; code the chord's button (its release is
-    // swallowed; 0: none to swallow), dev the device's id, notAnbernic a pair's chord.
+    // compositor saw), for which of its slot's members pressed; code a button whose release is still to be
+    // swallowed (0: none), dev the device's id, notAnbernic a pair's chord.
     void bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
@@ -4098,7 +4167,7 @@ private:
     void bmapEditKeyboardDrop();                     // that keyboard gone at once, nothing submitted (bmapClose)
     std::string bmapGameTitle(const std::string& romPath);   // the title Nano's lists show for a game
     bool bmapQuickRowShown();                        // the Quick Menu's Button Map row shows (over a game, emulator or browser)
-    // The Quick Menu's "<Emulator> Menu" row (parity item 21, NanoQuickEmuMenu.h): shown over a game whose
+    // The Quick Menu's "<Emulator> Menu" row (parity item 21, NanoQuickEmuMenu.h): shown over an emulator whose
     // hotkey profile says menu_row (*name: the profile's name); chosen, the Quick Menu closes and the
     // platform runs the profile's menu action (nanoseam::runGameMenuAction).
     bool emuMenuRowShown(std::string* name);
@@ -4550,6 +4619,7 @@ private:
     std::vector<EmuCatEntry> mEmuCatalog;      // all players across all bundled platforms (loaded once)
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
+    static std::vector<std::string> emuCatalogFiles();   // their paths: the user's, else the image's
     void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
@@ -5373,30 +5443,25 @@ private:
     // ---- DSi theme: DS ROM banner icon + title (NanoMenuNdsBanner.cpp) ----
     // The banner every DS cartridge carries (32x32 icon + title) stands in for the
     // generic cartridge glyph and the file name on the DSi carousel when nothing scraped
-    // exists. Parsed once per ROM (disk cache keyed by path/size/mtime), titles by the
-    // scan thread before the list is sorted, icons uploaded lazily on first draw.
-    struct NdsBannerTexEntry { GLuint tex = 0; };
-    std::unordered_map<std::string, NdsBannerTexEntry> mNdsBannerTex;   // render thread only
-    std::mutex mNdsBannerMu;                                             // guards the three below
-    std::unordered_map<std::string, std::string> mNdsBannerTitle;        // path -> title ("" = none/failed)
-    std::unordered_map<std::string, std::vector<uint8_t>> mNdsBannerPix; // path -> RGBA awaiting upload
-    std::deque<std::string> mNdsBannerQueue;                             // draw-time requests for the worker
-    std::unordered_map<std::string, uint64_t> mNdsBannerIdent;           // path -> size/mtime the result belongs to
-    std::unordered_map<std::string, int64_t> mNdsBannerRetryAt;          // path unreachable: uptime ms of the next try
-    std::vector<std::string> mNdsBannerTexDrop;                          // paths whose uploaded icon is stale (render thread drains)
+    // exists. Parsed once per ROM (disk cache keyed by path/size/mtime) by a worker; the list is
+    // sorted again when its titles land, icons are uploaded lazily on first draw.
+    struct NdsBannerTexEntry { GLuint tex = 0; uint64_t used = 0; };     // tex 0: no usable banner
+    std::unordered_map<std::string, NdsBannerTexEntry> mNdsBannerTex;    // render thread only
+    uint64_t mNdsBannerDraws = 0;                                        // counts draws, for `used`
+    std::mutex mNdsBannerMu;                                             // guards the book
+    NdsBannerBook mNdsBannerBook;                                        // titles, icons to upload, the worker's queue
     std::condition_variable mNdsBannerCv;
     bool mNdsBannerWorkerUp = false;
-    std::atomic<bool> mNdsBannerLanded{false};                            // worker finished something: names may change
+    std::atomic<bool> mNdsBannerLanded{false};                           // a title changed: names are to be derived again
+    std::atomic<bool> mNdsBannerStale{false};                            // an uploaded icon is an old one
     void ndsBannerStartWorkerLocked();                                   // mNdsBannerMu held
-    bool ndsBannerWantsParseLocked(const std::string& rom);              // mNdsBannerMu held
     void ndsBannerTick();                                                // render thread, per frame
+    bool ndsTitlesShown();                                               // the DSi theme with Titles From ROM
     bool ndsRomTitleEnabled();                                           // persist.gammaos.nano.nds.romtitle (default on)
     bool ndsIsDsRomItem(const Ps3Item& it, std::string* romPath);        // DS system ROM or DS recent entry
-    void ndsBannerLoad(const std::string& romPath);                      // sync parse via disk cache (any thread)
-    void ndsBannerPrefetch(const std::vector<std::string>& roms);        // scan thread: titles before sorting
+    void ndsBannerPrefetch(const std::vector<std::string>& roms);        // queues them for the worker
     std::string ndsBannerTitleFor(const std::string& romPath);           // "" if unknown or none
     GLuint ndsBannerTex(const std::string& romPath);                     // render thread; 0 until ready
-    void ndsBannerFreeAll();                                             // drop GL textures (theme/GL teardown)
     bool scraperFanartEnabled();           // persist.gammaos.scraper.fanart
     nanoscraper::Credentials scraperCredsFor(int sysIdx);   // global + per-system override
     nanoscraper::Engine scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred);
@@ -6919,7 +6984,12 @@ private:
     void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
     void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
     void   ccEnsureAppList();              // (re)load the installed-app list + apps_generation gate
-    GLuint loadColorIconTexAbs(const char* absPath);  // full-colour PNG -> GL texture (real APK icons)
+    // Full-colour PNG -> GL texture (real APK icons). listed: an icon the platform's own app list names
+    // (mipmaps for the small places it is drawn in, and no picture larger than an icon).
+    GLuint loadColorIconTexAbs(const char* absPath, bool listed = false);
+    // An app's own icon, loaded once per package; 0 for none (the caller draws its placeholder).
+    // everyFrame: the caller draws each frame, so a file that did not load is not opened each time.
+    GLuint appIconTex(const std::string& pkg, bool everyFrame = false);
     int    ccAppAt(float px, float py);    // app-grid hit-test (design space) -> app index or -1
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
@@ -7130,6 +7200,7 @@ private:
         bool valid;              // true if scan found at least one path
         uint32_t scanInputsGen = 0;  // the system's scanInputsGen when the scan read it
         std::string id;              // the system scanned (a delete or reorder moves systems)
+        bool wholeList = false;      // the games are ScummVM's own list, read whole (syncScummvmList)
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
@@ -7138,7 +7209,7 @@ private:
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
-    void bgScanThreadFunc(std::vector<XmbSystem> systems);   // the thread entry point, on copies of the systems
+    void bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit);   // the thread entry point, on copies of the systems
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
@@ -7149,7 +7220,7 @@ private:
 
     // Wi-Fi sub-screen state
     std::vector<WifiNetEntry> mWifiEntries;
-    std::atomic<int> mWifiEntrySelected;
+    NanoRelaxed<int> mWifiEntrySelected;   // a fresh list, from a worker, clamps it
     int mWifiScrollTop;
     int64_t mWifiLastScanMs;
     std::atomic<int> mWifiScanInProgress;   // the running scan's number, 0 = none
@@ -7157,8 +7228,7 @@ private:
     std::atomic<int> mWifiSwitches{0};      // switches begun so far, for the net poll
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
-    std::string mWifiStatusMsg;
-    int64_t mWifiStatusMsgUntilMs;
+    NanoStatusText mWifiStatus;
     // Pending new-network add: when the user picks an unsaved SSID we pop
     // the OSK password prompt, and stash the SSID+security here so the
     // callback can finish the `cmd wifi connect-network` invocation.
@@ -7222,6 +7292,8 @@ private:
     float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
     int    mPs3WizBootDeferred = 0;   // the scan / connect / test screen (id) waiting for sys.boot_completed
     void   wizStartNetWork(int id);
+    bool   wizNeedWifi(bool scan);    // turns Wi-Fi on when it is off (true), then scans if SCAN
+    bool   mPs3WizScanTurnedOn = false;   // the scan page's scan had to turn Wi-Fi on
     int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
     std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
     // Collected values (mirror web wizState.values):
@@ -7284,14 +7356,14 @@ private:
 
     // Bluetooth sub-screen state
     std::vector<BtDevEntry> mBtEntries;
-    std::atomic<int> mBtEntrySelected;
+    NanoRelaxed<int> mBtEntrySelected;   // a fresh list, from a worker, clamps it
     int mBtScrollTop;
     int64_t mBtLastScanMs;
     std::atomic<int> mBtScanInProgress;        // the running one's number, 0 = none
     std::atomic<int> mBtDiscoveryInProgress;
     bool mBtListDirty;
-    std::mutex mBtListMutex;                   // guards mBtEntries and the message
-    std::string mBtStatusMsg;
+    std::mutex mBtListMutex;
+    NanoStatusText mBtStatus;
 
     // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
     // screen machinery (WS_BT_* screens, renderNetWizard, wizConfirm/Nav/Back)
@@ -7330,7 +7402,6 @@ private:
     void btWizStartReceive();                 // discoverable + open inbound bridge
     void btWizStopReceive();                  // stop discoverable + close inbound bridge
     void btWizInboundAcceptAsync(const std::string& addr, int variant);  // confirm + await bond
-    int64_t mBtStatusMsgUntilMs;
 
     // OSK password mode: when active, keystrokes append to mOskQuery, but
     // the HUD renders masked chars. On Enter, mOskPasswordCallback fires
@@ -7367,6 +7438,7 @@ private:
     // Icon rendering
     void initIconTextures();
     void ps3LoadCatIcons();          // (re)load the 7 category icon textures + their glass normal maps
+    void ps3LoadCatIcon(int i);      // one of them, if it is not loaded yet
     void drawIcon(int iconIdx, float x, float y, float size,
                   float r, float g, float b, float a);
     // Draw an arbitrary GL texture handle (PS3 category icons live outside
@@ -7749,7 +7821,7 @@ private:
     int64_t mSetupLogRowsForLines = -1;
     float mSetupLogRowsForW = -1.0f;
     int mSetupLogScrollTop;
-    std::atomic<bool> mSetupScriptRunning;
+    std::atomic<bool> mSetupScriptRunning;   // with mSetupResult: set by the log-tail thread too
     std::atomic<nanoseam::setupinstall::Result> mSetupResult{nanoseam::setupinstall::Result{}};   // Running
     // Defer startSetupScript() until the enter-transition into the installing step
     // has fully faded in AND a short grace period has passed, so setup.sh's CPU

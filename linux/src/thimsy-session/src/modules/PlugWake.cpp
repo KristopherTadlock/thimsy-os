@@ -86,8 +86,8 @@ class PlugWakeModule : public Module {
         d.watch(kPowerStateKey);
         // After the family hook's sleep-pre (which may set its own wake sources), before mem_sleep.
         d.sleepStep(SleepPhase::PreSuspend, 650, "charger-wakeup");
-        // After the hook's sleep-post, before the backlight comes back (sleeprank::kWakeBacklight):
-        // a wake that must stay dark is decided here.
+        // The wake's first step, before the backlight comes back (sleeprank::kWakeBacklight): a wake
+        // that must stay dark is decided here. It reads sysfs only, so it does not hold the screen.
         d.sleepStep(SleepPhase::PostWake, 150, "plug-check");
     }
 

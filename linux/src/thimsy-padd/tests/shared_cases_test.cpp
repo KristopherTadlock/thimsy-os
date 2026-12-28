@@ -9,23 +9,29 @@
 // file does not know fails: a case written for Android is run here too, or named as Android's own.
 //   function_release   the function button pressed at t and let go at t + held ("used": another key
 //                      between); want quick_menu is a summon 1
-//   function_hold      the function button held on its own for devkeys::kFunctionHoldMs; want quit
+//   function_hold      the function button held on its own for devkeys::kFunctionHoldMs; want quit or
+//                      home (go-home)
+//   function_is_home   whether that hold is the way Home, and how long it is, from the buttons the device
+//                      declares
 //   hotkey_combo       the store's values through chordConfigFrom to the combo in effect
 //   combo_step         key sequences through the combo over a game; start_hold is the hold to quit
-//                      pending 3 s on, stop_hold a hold cancelled, hotkey a hotkey run and its key
-//                      kept from the game
+//                      pending 3 s on, stop_hold a hold cancelled, wait a press kept from the game,
+//                      hotkey its hotkey run as it is let go, give the other shoulder button's kept
+//                      press the game gets after all
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in PhoneWindowManager and ThimsyHotkeyController, by
-//                     position; to_game: the keys the game gets
+//                     position; to_game: the keys the game gets; a step's acts: its own actions, and
+//                     given: the kept presses the game gets with it
 //   back_release      Back let go after held (devkeys::backRelease, nano/NanoDeviceKeysRules.h,
 //                     the one copy Android's Nano and padd compile): the rule, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
 // nano/test/fixtures/players/cases.json, the player slots' cases (nano/NanoPadMerge.h, which gammapad and
 // Nano's host tests run as well), through the Router; and the drivers' code families (OA-76 Q10):
 // nano/test/fixtures/padcodes/drivers.json through the hotkey layer and another player's device.
-// Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
-// alone: padd has no HOME key, and hears every edge of every pad. They are not run.
+// The home cases run with ChordConfig::holdHome and Android's HOME key's 3 s; the 2 s of a device with no
+// Back button are chords_test.cpp's (HoldHomeTest). Cases about repeats or key-ups that went missing are
+// Android's alone: padd hears every edge of every pad. They are not run.
 #include <linux/input.h>
 #include <stdlib.h>
 
@@ -158,8 +164,8 @@ ChordConfig withFunction() {
 
 TEST(SharedCases, TheFileLoads) {
     ASSERT_TRUE(cases().isObject()) << fixturesDir() << "/devkeys/cases.json";
-    const std::set<std::string> run = {"back_release", "function_release",    "function_hold", "hotkey_combo",
-                                       "combo_step",   "combo_other_buttons", "chords"};
+    const std::set<std::string> run = {"back_release", "function_release", "function_hold",       "function_is_home",
+                                       "hotkey_combo", "combo_step",       "combo_other_buttons", "chords"};
     // The Android device table, its keycode of the Button Map Button and RetroArch's own combo: Nano's
     // tests and test_device_keys.py run them.
     const std::set<std::string> others = {"table", "cases", "button_map", "ra_combo", "hotkey_combo_note",
@@ -170,18 +176,16 @@ TEST(SharedCases, TheFileLoads) {
 }
 
 TEST(SharedCases, FunctionRelease) {
-    int run = 0, androidOnly = 0;
+    int run = 0;
     for (const Value& c : cases()["function_release"].elements()) {
         EXPECT_EQ(misfit(c, {"home", "hotkeys", "used", "held", "want"}), "");
-        if (c["home"].asBool()) {
-            ++androidOnly;  // Android's HOME key: no function key on Linux is one
-            continue;
-        }
         const int64_t held = c["held"].asInt();
-        SCOPED_TRACE("hotkeys " + std::to_string(c["hotkeys"].asBool()) + " used " +
+        SCOPED_TRACE("home " + std::to_string(c["home"].asBool()) + " hotkeys " +
+                     std::to_string(c["hotkeys"].asBool()) + " used " +
                      std::to_string(c["used"].asBool()) + " held " + std::to_string(held));
         ChordConfig cfg = withFunction();
         cfg.hotkeysEnabled = c["hotkeys"].asBool();
+        cfg.holdHome = c["home"].asBool();
         Chords chords(cfg);
         chords.setGameRunning(true);
         std::vector<ChordAction> out;
@@ -197,36 +201,58 @@ TEST(SharedCases, FunctionRelease) {
         Strings all;
         // Held that long on its own, the hold itself acted before the release.
         if (!c["used"].asBool()) {
-            if (cfg.hotkeysEnabled && held >= android::devkeys::kFunctionHoldMs) all.push_back("quit");
-            if (!cfg.hotkeysEnabled && held >= android::devkeys::kRecoveryHoldMs) all.push_back("emergency");
+            const bool hold = cfg.holdHome || cfg.hotkeysEnabled;
+            if (hold && held >= cfg.functionHoldMs) all.push_back(cfg.holdHome ? "go-home" : "quit");
+            if ((cfg.holdHome || !cfg.hotkeysEnabled) && held >= android::devkeys::kRecoveryHoldMs)
+                all.push_back("emergency");
         }
         if (want == "quick_menu") all.push_back("summon 1");
         EXPECT_EQ(acted(out), all);
         ++run;
     }
-    EXPECT_GE(run, 7);
-    EXPECT_GE(androidOnly, 1);
+    EXPECT_GE(run, 14);
 }
 
 TEST(SharedCases, FunctionHold) {
     int run = 0;
     for (const Value& c : cases()["function_hold"].elements()) {
         EXPECT_EQ(misfit(c, {"home", "hotkeys", "want"}), "");
-        if (c["home"].asBool()) continue;  // Android's HOME key
-        SCOPED_TRACE("hotkeys " + std::to_string(c["hotkeys"].asBool()));
+        SCOPED_TRACE("home " + std::to_string(c["home"].asBool()) + " hotkeys " +
+                     std::to_string(c["hotkeys"].asBool()));
         ChordConfig cfg = withFunction();
+        cfg.holdHome = c["home"].asBool();
         cfg.hotkeysEnabled = c["hotkeys"].asBool();
         Chords chords(cfg);
         chords.setGameRunning(true);
         std::vector<ChordAction> out;
         chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
-        chords.tick(android::devkeys::kFunctionHoldMs * kMs, &out);
+        chords.tick(cfg.functionHoldMs * kMs, &out);
         const std::string& want = c["want"].asString();
-        EXPECT_TRUE(want == "quit" || want == "nothing") << want;
-        EXPECT_EQ(acted(out), want == "quit" ? Strings{"quit"} : Strings{});
+        EXPECT_TRUE(want == "home" || want == "quit" || want == "nothing") << want;
+        EXPECT_EQ(acted(out), want == "home"   ? Strings{"go-home"}
+                              : want == "quit" ? Strings{"quit"}
+                                               : Strings{});
         ++run;
     }
-    EXPECT_EQ(run, 2);
+    EXPECT_EQ(run, 4);
+}
+
+TEST(SharedCases, FunctionIsHome) {
+    int run = 0;
+    for (const Value& c : cases()["function_is_home"].elements()) {
+        SCOPED_TRACE(c["name"].asString());
+        EXPECT_EQ(misfit(c, {"name", "android_home", "back", "want", "hold_ms"}), "");
+        EXPECT_EQ(android::devkeys::functionIsHome(c["android_home"].asBool(), c["back"].asBool()),
+                  c["want"].asBool());
+        if (!c["android_home"].asBool()) {
+            const auto none = [](const std::string&) { return std::string(); };
+            const ChordConfig cfg = chordConfigFrom(none, BTN_MODE, false, c["back"].asBool() ? KEY_BACK : -1);
+            EXPECT_EQ(cfg.holdHome, c["want"].asBool());
+            EXPECT_EQ(cfg.functionHoldMs, c["hold_ms"].asInt());
+        }
+        ++run;
+    }
+    EXPECT_EQ(run, 4);
 }
 
 TEST(SharedCases, HotkeyComboFromTheStore) {
@@ -262,7 +288,9 @@ TEST(SharedCases, ComboStep) {
                 << name;
             for (const Value& w : st["want"].elements()) {
                 const std::string& word = w.asString();
-                EXPECT_TRUE(word == "start_hold" || word == "stop_hold" || word == "hotkey") << name << ": " << word;
+                EXPECT_TRUE(word == "start_hold" || word == "stop_hold" || word == "hotkey" || word == "wait" ||
+                            word == "give")
+                    << name << ": " << word;
             }
             if (st.find("held") || (st.find("fresh") && !st["fresh"].asBool())) skip = true;
         }
@@ -272,14 +300,28 @@ TEST(SharedCases, ComboStep) {
         }
         ChordConfig cfg = withFunction();
         ASSERT_TRUE(android::hkcombo::parse(seq["combo"].asString(), &cfg.combo)) << name;
-        // A step's hotkey: true key must be a hotkey's button (R1 is Save State's by default; any
-        // other is made Load State's), and no other key may be one.
+        // A step's hotkey: true key must be a hotkey's button, and no other key may be one: R1 is Save
+        // State's, L2 Rewind's and any other Load State's.
+        std::set<std::string> hot;
         for (const Value& st : seq["steps"].elements()) {
-            if (st["hotkey"].asBool() && physOf(st["key"].asString()) != cfg.save) cfg.load = physOf(st["key"].asString());
+            if (st["hotkey"].asBool()) hot.insert(st["key"].asString());
+        }
+        cfg.save = cfg.load = cfg.fastForward = cfg.rewind = cfg.disc = Phys::kCount;
+        std::map<std::string, std::string> runs;
+        for (const std::string& key : hot) {
+            if (key == "r1") {
+                cfg.save = Phys::R1;
+                runs[key] = "hotkey save_state";
+            } else if (key == "l2") {
+                cfg.rewind = Phys::L2;
+                runs[key] = "hotkey rewind";
+            } else {
+                cfg.load = physOf(key);
+                runs[key] = "hotkey load_state";
+            }
         }
         Chords chords(cfg);
         chords.setGameRunning(true);
-        std::map<int, std::set<int>> held;  // what the test's pads hold, by controller
         int64_t quitAt = -1;                // when the hold to quit the steps left running ends
         int n = 0;
         for (const Value& st : seq["steps"].elements()) {
@@ -300,30 +342,16 @@ TEST(SharedCases, ComboStep) {
                 all.push_back("quit");
                 quitAt = -1;
             }
-            // other_held false: no pad button other than the combo's is held (the case's state is
-            // the chord's alone); padd's is what the pads hold, so the test lets go of the rest.
-            for (auto& c : held) {
-                for (auto it = c.second.begin(); it != c.second.end();) {
-                    const int k = *it;
-                    if (cfg.combo.slotOfLinux(k) >= 0 || (c.first == controller && k == code)) {
-                        ++it;
-                        continue;
-                    }
-                    chords.keys(c.first, {{static_cast<uint16_t>(k), false}}, t * kMs, &out);
-                    it = c.second.erase(it);
-                }
-            }
             if (st["other_held"].asBool()) chords.keys(controller, {{BTN_WEST, true}}, t * kMs, &out);
             const std::set<uint16_t> keep = chords.keys(controller, {{static_cast<uint16_t>(code), down}}, t * kMs, &out);
-            if (down) held[controller].insert(code);
-            else held[controller].erase(code);
             const Value& want = st["want"];
             EXPECT_EQ(chords.comboArmed(), st["armed"].asBool());
             std::set<uint16_t> kept;
-            if (contains(want, "hotkey")) {
-                all.push_back(physOf(st["key"].asString()) == cfg.save ? "hotkey save_state" : "hotkey load_state");
-                kept.insert(static_cast<uint16_t>(code));
-            }
+            if (contains(want, "hotkey")) all.push_back(runs[st["key"].asString()]);
+            if (contains(want, "wait")) kept.insert(static_cast<uint16_t>(code));
+            std::set<uint16_t> given;
+            if (contains(want, "give")) given.insert(static_cast<uint16_t>(code == BTN_TL ? BTN_TR : BTN_TL));
+            EXPECT_EQ(chords.takeGiven(controller), given);
             EXPECT_EQ(acted(out), all);
             EXPECT_EQ(keep, kept);
             if (contains(want, "stop_hold")) quitAt = -1;
@@ -336,7 +364,7 @@ TEST(SharedCases, ComboStep) {
         }
         ++run;
     }
-    EXPECT_GE(run, 12);
+    EXPECT_GE(run, 27);
     EXPECT_GE(androidOnly, 1);
 }
 
@@ -456,22 +484,42 @@ TEST(SharedCases, Chords) {
             auto it = p.find(k);
             return it == p.end() ? std::string() : it->second;
         };
-        Chords chords(chordConfigFrom(prop, BTN_MODE, true));
+        // A device with a Back button, as every Android one has: without it holding the button goes Home.
+        Chords chords(chordConfigFrom(prop, BTN_MODE, true, KEY_BACK));
         chords.setGameRunning(c["game"].asBool(true));
         chords.setMenuShown(c["menu"].asBool(false));
         std::vector<ChordAction> out;
         Strings toGame;
         for (const Value& st : c["steps"].elements()) {
-            EXPECT_EQ(st.find("tick") ? misfit(st, {"t", "tick"}) : misfit(st, {"t", "key", "down"}), "");
+            EXPECT_EQ(st.find("tick") ? misfit(st, {"t", "tick"}, {"acts"})
+                                      : misfit(st, {"t", "key", "down"}, {"acts", "given"}),
+                      "");
             const int64_t t = st["t"].asInt();
+            SCOPED_TRACE("t " + std::to_string(t));
+            const size_t before = out.size();
+            // A step's own actions, where the case gives them.
+            auto stepActs = [&]() {
+                if (!st.find("acts")) return;
+                Strings l;
+                for (const Value& v : st["acts"].elements()) l.push_back(v.asString());
+                EXPECT_EQ(acted(std::vector<ChordAction>(out.begin() + static_cast<long>(before), out.end())), l);
+            };
             if (st["tick"].asBool()) {
                 chords.tick(t * kMs, &out);
+                stepActs();
                 continue;
             }
             const int code = codeOf(st["key"].asString());
             ASSERT_GE(code, 0) << st["key"].asString();
             const std::set<uint16_t> keep =
                 chords.keys(kPad, {{static_cast<uint16_t>(code), st["down"].asBool()}}, t * kMs, &out);
+            stepActs();
+            std::set<uint16_t> given;
+            for (const Value& v : st["given"].elements()) {
+                given.insert(static_cast<uint16_t>(codeOf(v.asString())));
+                toGame.push_back(v.asString());
+            }
+            EXPECT_EQ(chords.takeGiven(kPad), given);
             if (st["down"].asBool() && keep.empty()) toGame.push_back(st["key"].asString());
         }
         auto texts = [](const Value& list) {
@@ -485,7 +533,7 @@ TEST(SharedCases, Chords) {
         }
         ++run;
     }
-    EXPECT_GE(run, 20);
+    EXPECT_GE(run, 48);
 }
 
 // Back's release: devkeys::backRelease (nano/NanoDeviceKeysRules.h, the copy Nano compiles too, since
@@ -833,6 +881,7 @@ TEST(SharedCases, EveryDriversButtonsByPosition) {
             chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
             out.clear();  // the function button's own state and clean hold (padd's own output)
             EXPECT_TRUE(chords.keys(2, {{c.second, true}}, 10 * kMs, &out).count(c.second));
+            chords.keys(2, {{c.second, false}}, 20 * kMs, &out);
             // The chord ends the clean hold too; the summon is the shared case's action.
             std::vector<ChordAction> shared;
             for (const ChordAction& a : out)

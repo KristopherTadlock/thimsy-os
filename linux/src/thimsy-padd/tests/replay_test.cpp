@@ -76,7 +76,7 @@ TEST(Replay, GoldensMatch) {
 TEST(Replay, LabelsBindBySourceIdWithoutNodeLines) {
     std::string err;
     std::string got = replay(kArc +
-                                 "10 gpio-keys-control EV_KEY BTN_EAST 1\n"
+                                 "10 gpio-keys-control EV_KEY BTN_SOUTH 1\n"
                                  "10 gpio-keys-control EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
@@ -328,8 +328,8 @@ TEST(Replay, TheMergedPadIsPlayerOne) {
                                      "50 xbox EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("30 chord summon 3 player 1\n"
-                       "30 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
+    EXPECT_NE(got.find("40 chord summon 3 player 1\n"
+                       "40 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
               std::string::npos)
             << got;
     EXPECT_NE(got.find("50 pad EV_KEY BTN_TR2 1\n50 pad EV_ABS ABS_RX 32767\n50 pad EV_SYN SYN_REPORT 0\n"),
@@ -382,7 +382,7 @@ TEST(Replay, TheEmergencyHoldDropsEveryLease) {
 TEST(Replay, InterceptIsALeaseNotTheKey) {
     std::string err;
     std::string got = replay(kArc +
-                                 "10 gpio-keys-control EV_KEY BTN_EAST 1\n"
+                                 "10 gpio-keys-control EV_KEY BTN_SOUTH 1\n"
                                  "10 gpio-keys-control EV_SYN SYN_REPORT 0\n"
                                  "20 set sys.thimsy.padd.intercept=1\n"
                                  "30 tap 4 intercept on\n"
@@ -413,7 +413,7 @@ TEST(Replay, ANumberThatDoesNotFitIsAnError) {
     EXPECT_EQ(err, "line 2: unknown statement '99999999999999999999'");
 }
 
-// The daemon's one loop wakes for its timers as they run out: the hold to quit at 3.1 s before the effect that
+// The daemon's one loop wakes for its timers as they run out: the ARC's hold Home at 2.1 s before the effect that
 // ends at 5.02 s, though both run out after the last line.
 TEST(Replay, TimersRunOutInTheOrderOfTheirTimes) {
     std::string err;
@@ -425,11 +425,11 @@ TEST(Replay, TimersRunOutInTheOrderOfTheirTimes) {
                                  "100 adc-keys-home EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    const size_t quit = got.find("3100 chord quit player 1\n");
+    const size_t home = got.find("2100 chord go-home player 1\n");
     const size_t off = got.find("5020 vib pwm-vibrator off\n");
-    ASSERT_TRUE(quit != std::string::npos) << got;
+    ASSERT_TRUE(home != std::string::npos) << got;
     ASSERT_TRUE(off != std::string::npos) << got;
-    EXPECT_LT(quit, off) << got;
+    EXPECT_LT(home, off) << got;
 }
 
 TEST(Replay, ALabelIsOneNodeAndReadOnlyWhileItIsThere) {

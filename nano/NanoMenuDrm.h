@@ -154,6 +154,9 @@ extern bool sDrmYFlipForPrime;
 // instead of the panel (the flips correct the panel, never a monitor).
 extern bool sDrmFlipH;
 extern bool sDrmFlipV;
+// The full-screen effects sample by the matrix the picture is drawn with (canvasturn::effectSamplingFor)
+// instead of nano-144's per-turn table. Set by a platform that wants it (Linux's Display); false on Android.
+extern bool sDrmSampleByMatrix;
 extern bool sDrmVblankBroken;
 extern int sDrmSecondaryRotDeg;      // physical mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
 extern int sDrmVp1DisplayIdx;
@@ -236,6 +239,10 @@ extern void (*sDrmPlatformFrameHook)();
 // at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
 // and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
 extern void (*sDrmPlatformStopHook)();
+// The platform keeps the picture Nano last showed on the screen after drmStop() and Nano's exit, until the
+// program it hands the card to draws (never set by the firmware, where SurfaceFlinger has the next picture).
+// Called on the render thread when a launch ends the menu, with the last flip queued and sDrmFd still Nano's.
+inline bool (*sDrmPlatformLeavePictureHook)() = nullptr;
 // The platform's two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1; never set by the firmware, which
 // reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
 // of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none
@@ -250,6 +257,10 @@ extern int (*sDrmPanelMountTurnHook)(int port);
 // publish what is lit now (Linux: sys.thimsy.display.panel_main, which the splash wrote when only
 // one panel was up and nothing rewrote until the next take-back).
 extern void (*sDrmDisplaysChangedHook)();
+// The platform's splash picture (never set by the firmware): paints the first buffer of a display
+// drmTryAddDisplay is about to light, w x h XRGB8888, in place of its plain dark fill (Linux: the boot
+// screen's picture at a start, display/BootPicture.h). sDrmDisplays does not hold the display yet.
+extern void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer& buffer, uint32_t w, uint32_t h);
 
 // ---------------------------------------------------------------------------
 // DRM function declarations
@@ -376,7 +387,8 @@ void nanoTargetViewport(int logicalW, int logicalH);
 void drmResumeRecommit();
 // True once per completed kernel suspend cycle (/sys/power/suspend_stats/success
 // advanced since the last look; polled at most every 500 ms, so safe to call per
-// frame). A caller that ran its own sleep/wake path calls drmSuspendMarkSeen() on
+// frame), and on Linux per suspend the kernel gave up half way (suspend_stats/fail).
+// A caller that ran its own sleep/wake path calls drmSuspendMarkSeen() on
 // wake so that cycle is not reported again.
 bool drmSuspendCycleDetected();
 void drmSuspendMarkSeen();

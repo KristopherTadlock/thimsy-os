@@ -18,7 +18,7 @@ RETROARCH_SITE = $(call github,libretro,RetroArch,v$(RETROARCH_VERSION))
 # saves their archives with the package's other downloads.
 RETROARCH_LICENSE = GPL-3.0+ (RetroArch), per-file licences (glsl-shaders and slang-shaders)
 RETROARCH_LICENSE_FILES = COPYING
-RETROARCH_DEPENDENCIES = \
+RETROARCH_DEPENDENCIES = host-python3 \
 	host-pkgconf \
 	libegl \
 	libgles \
@@ -269,5 +269,14 @@ define RETROARCH_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(RETROARCH_PKGDIR)/retroarch-default.cfg \
 		$(TARGET_DIR)/usr/share/thimsy/retroarch.cfg
 endef
+
+# RetroArch's icon in Nano's Applications list (CU-APP-ICONS, CU-ARCD-RA-MENU). Not one of media/icons:
+# those are under a licence for non-commercial use.
+define RETROARCH_INSTALL_APP_ICON
+	$(HOST_DIR)/bin/python3 -B -I $(BR2_EXTERNAL_THIMSY_PATH)/tools/app_icon.py \
+		$(@D)/media/ico_src/icon256.png \
+		$(TARGET_DIR)/usr/share/thimsy/app-icons/retroarch.png
+endef
+RETROARCH_POST_INSTALL_TARGET_HOOKS += RETROARCH_INSTALL_APP_ICON
 
 $(eval $(generic-package))

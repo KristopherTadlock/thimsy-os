@@ -50,7 +50,9 @@ using namespace nanolinux::display;
 namespace {
 
 // Records every call as one word; "rot=<deg>" for setRotationDeg, "turn=<deg>" for a setHomeTurnDeg
-// that turns (0, the default, is not a word).
+// that turns (0, the default, is not a word). The panel's flips read after a splash or a take-back are
+// not a word either: `flips` has the last, "<on the panel> <install turn>", and only an overlay's, which
+// splashes nothing, is one.
 struct Recorder {
     std::vector<std::string> calls;
     bool active = true;
@@ -60,6 +62,8 @@ struct Recorder {
     int takeBackTimeout = -1;
     std::string orientation;
     int homeTurn = -1;  // the last setHomeTurnDeg; -1: none
+    std::string flips;  // the last readPanelFlips
+    bool splashed = false;
     std::string output;       // the last useOutput
     std::string panelMain;    // what the splash or the take-back lit: the main panel of two, else ""
     bool outputLights = true;  // a named output lights at the splash and the take-back
@@ -68,6 +72,7 @@ struct Recorder {
     int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
+    std::vector<std::string> boot;  // the boot picture's calls: a status key, "over"
     void (*stopHook)() = nullptr;    // run by stop() while the card is still Nano's, as drmStop does
     std::function<void()> onSplash;  // what the session does meanwhile
 
@@ -84,6 +89,8 @@ class FakeKms : public Kms {
     void earlySplash(int fd) override {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
         r_->active = r_->splashFindsDisplay && r_->splashesWithout-- <= 0;
+        r_->splashed = true;
+        r_->flips.clear();   // the splash reads the keys afresh
         if (r_->onSplash) r_->onSplash();
     }
     void useOutput(const std::string& connector) override {
@@ -101,8 +108,9 @@ class FakeKms : public Kms {
         r_->homeTurn = deg;
         if (deg != 0) r_->calls.push_back("turn=" + std::to_string(deg));
     }
-    void readPanelFlips(bool onPanel) override {
-        r_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
+    void readPanelFlips(bool onPanel, int installDeg) override {
+        r_->flips = std::string(onPanel ? "panel " : "monitor ") + std::to_string(installDeg);
+        if (!r_->splashed) r_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
     }
     std::string panelOrientation() override {
         r_->calls.push_back("orientation");
@@ -119,6 +127,8 @@ class FakeKms : public Kms {
     bool takeBack(int timeoutMs) override {
         r_->calls.push_back("takeBack");
         r_->takeBackTimeout = timeoutMs;
+        r_->splashed = true;
+        r_->flips.clear();   // its own splash read them
         if (r_->takeBackOk) r_->active = true;
         return r_->takeBackOk;
     }
@@ -130,6 +140,8 @@ class FakeKms : public Kms {
         if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
     }
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
+    void bootStatus(const char* key) override { r_->boot.push_back(key); }
+    void bootPictureOver() override { r_->boot.push_back("over"); }
     void setStopHook(void (*hook)()) override { r_->stopHook = hook; }
 
  private:
@@ -291,6 +303,37 @@ TEST_F(DisplayTest, RotationFromThePanelOrientationFirst) {
     rec.orientation = "Right Side Up";
     make()->startScanout(-1, false, nullptr);
     EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=90");
+}
+
+// The RG ARC-D's first start (CU-ARCD-1): every picture of Nano's was mirrored on its panel, which is
+// mounted turned, because the scanout's y-flip was left out there. The flips are read for the install
+// turn after the splash, again after a take-back, and by the overlay over a game; never on a monitor.
+TEST_F(DisplayTest, ATurnedPanelTakesTheScanoutFlip) {
+    EXPECT_FALSE(nanolinux::display::turnedPanelFlipsV(0));    // the shared matrix has it at 0
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(90));
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(180));
+    EXPECT_TRUE(nanolinux::display::turnedPanelFlipsV(270));
+    EXPECT_FALSE(nanolinux::display::turnedPanelFlipsV(360));
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.flips, "panel 90");
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.flips, "panel 90");
+}
+
+TEST_F(DisplayTest, TheOverlayTakesTheTurnedPanelsFlip) {
+    property_set("sys.thimsy.display.shown", "panel");
+    property_set("sys.thimsy.display.rotation", "90");   // as the home left it
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.flips, "panel 90");
+    property_set("sys.thimsy.display.shown", "HDMI-A-1");
+    property_set("sys.thimsy.display.rotation", "0");
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.flips, "monitor 0");
+    property_set("sys.thimsy.display.shown", "");
+    property_set("sys.thimsy.display.rotation", "");
 }
 
 TEST_F(DisplayTest, RotationFromDeviceJsonWithoutTheProperty) {
@@ -1198,6 +1241,43 @@ TEST_F(FindConnectorTest, ByTheKernelsName) {
     EXPECT_FALSE(card.probed);  // never an EDID read for a name
 }
 
+// "Starting..." outlives Nano (CU-ARCD-JOEY64-3): the framebuffer on the CRTC, and no other, stops being
+// the file's. Without one there, or on a kernel without CLOSEFB, nothing is left.
+namespace leavepicture {
+uint32_t gShown = 0, gClosed = 0;
+bool gKernelHasIt = true;
+int card(int fd, unsigned long request, void* arg) {
+    if (fd != 9) return -1;
+    if (request == DRM_IOCTL_MODE_GETCRTC) {
+        auto* c = static_cast<drm_mode_crtc*>(arg);
+        if (c->crtc_id != 85) return -1;
+        c->fb_id = gShown;
+        return 0;
+    }
+    if (request == _IOWR(DRM_IOCTL_BASE, 0xD0, uint64_t) && gKernelHasIt) {   // DRM_IOCTL_MODE_CLOSEFB
+        gClosed = static_cast<uint32_t*>(arg)[0];
+        return static_cast<uint32_t*>(arg)[1] == 0 ? 0 : -1;   // its padding must be zero
+    }
+    return -1;
+}
+}  // namespace leavepicture
+
+TEST(LeavePicture, OnlyWhatTheScreenShowsStays) {
+    using namespace leavepicture;
+    gShown = 101;
+    EXPECT_TRUE(leavePicture(9, 85, card));
+    EXPECT_EQ(gClosed, 101u);
+    gClosed = 0;
+    EXPECT_FALSE(leavePicture(9, 86, card));   // another CRTC
+    EXPECT_FALSE(leavePicture(-1, 85, card));
+    gShown = 0;
+    EXPECT_FALSE(leavePicture(9, 85, card));   // a dark screen
+    gShown = 101;
+    gKernelHasIt = false;
+    EXPECT_FALSE(leavePicture(9, 85, card));
+    EXPECT_EQ(gClosed, 0u);
+}
+
 // DUAL-PANEL-b (CU-DUAL-PANEL-5): the main panel's connector, named for the session only when Nano
 // lit two panels and no output.
 TEST_F(FindConnectorTest, TheMainPanelOfTwo) {
@@ -1578,6 +1658,91 @@ class ColourDisplayTest : public DisplayTest {
     }
     FakeColourCard card;
 };
+
+// The menu's first frame on the screen (kMenuShownKey): the second present, which waited for the first
+// one's flip; once, and the hook afterwards is the colour's alone.
+TEST_F(ColourDisplayTest, TheMenuShownKeyComesWithTheFirstLandedFlip) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_TRUE(d->drawsBootScreen());
+    d->startScanout(-1, false, nullptr);
+    d->bootStatus("theme");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"theme"});
+    void (*first)() = rec.hook;
+    present();                                // the first frame goes out: not on the screen yet
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    EXPECT_TRUE(rec.hook == first);
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "1");
+    EXPECT_EQ(rec.boot, (std::vector<std::string>{"theme", "over"}));
+    void (*later)() = rec.hook;
+    EXPECT_TRUE(later != nullptr && later != first);
+    property_set(kMenuShownKey, "0");
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "0");    // never written again
+    // A take-back in this process (the test switch's in-place launch) does not count again.
+    EXPECT_TRUE(d->releaseForChild());
+    EXPECT_TRUE(d->reacquire());
+    EXPECT_TRUE(rec.hook == later);
+}
+
+// A Quick Resume draws one frame and leaves for its game (NanoMenu.cpp's splash loop): the display's
+// stop ends the boot screen then, or the logo and later "could not start" came back after the game.
+TEST_F(ColourDisplayTest, ASingleFrameBeforeAGameEndsTheBootScreenToo) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    property_set("sys.gammaos.nano.drm_active", "0");   // the process's first steps, before any frame
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.gammaos.nano.drm_active", "1");
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    present();
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+    property_set("sys.gammaos.nano.drm_active", "0");   // drmStop
+    EXPECT_EQ(propOr(kMenuShownKey), "1");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    property_set(kMenuShownKey, "0");
+    property_set("sys.gammaos.nano.drm_active", "1");
+    property_set("sys.gammaos.nano.drm_active", "0");
+    EXPECT_EQ(propOr(kMenuShownKey), "0");              // once
+}
+
+// Nano gives the display up before it drew anything (EGL failed): the start is not over.
+TEST_F(ColourDisplayTest, NoFrameNoMenu) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.gammaos.nano.drm_active", "1");
+    property_set("sys.gammaos.nano.drm_active", "0");
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+}
+
+TEST_F(ColourDisplayTest, ANanoBackFromAGameDoesNotCountAgain) {
+    property_set(kMenuShownKey, "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    present();
+    EXPECT_TRUE(rec.boot.empty());
+}
+
+TEST_F(ColourDisplayTest, TheBootPictureEndsBeforeItsBuffersGo) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->bootStatus("menu");                    // no display yet: nothing to paint
+    rec.active = false;
+    d->bootStatus("menu");
+    rec.boot.clear();
+    rec.active = true;
+    d->startScanout(-1, false, nullptr);
+    EXPECT_TRUE(d->releaseForChild());
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    d->bootStatus("theme");
+    EXPECT_EQ(rec.boot, std::vector<std::string>{"over"});
+    EXPECT_EQ(propOr(kMenuShownKey), "<unset>");
+}
+
+TEST_F(ColourDisplayTest, TheOverlayProcessPaintsNoBootStatus) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, true, nullptr);
+    d->bootStatus("theme");
+    EXPECT_TRUE(rec.boot.empty());
+}
 
 TEST_F(ColourDisplayTest, TheCapabilityFollowsTheCrtc) {
     std::unique_ptr<nanoplat::Display> d = make();

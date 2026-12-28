@@ -1,0 +1,5 @@
+# Rows of button prompts and hint lines (CU-HELP-ROW): the unit tests of NanoHelpRow.h and NanoRowFit.h, headers
+# with no production file.
+[test-unit]
+test/unit/NanoHelpRow_test.cpp
+test/unit/NanoRowFit_test.cpp

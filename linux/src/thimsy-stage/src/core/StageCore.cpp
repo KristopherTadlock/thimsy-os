@@ -75,9 +75,9 @@ Acts StageCore::start(Ms now) {
     out.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
     // The launch guard's start (C3): nothing drawn yet, and when this launch began.
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
-    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     // A "1" left by a stage that was killed would leave this game running under every menu.
-    out.push_back(Act::setKey(kKeyGameEnding, ""));
+    out.push_back(Act::setKey(kKeyGameClosing, ""));
+    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
     if (setup_.overlay) {
         // The overlay leaves a raise to the CPU Quick Menu only while this reads "running": a value
@@ -287,6 +287,7 @@ Acts StageCore::setRescueActive(bool on) {
 Acts StageCore::gameSpawned(Ms now, int pid) {
     if (done_ || state_ != GameState::Starting) return {};
     gamePid_ = pid;
+    gameSince_ = now;
     state_ = GameState::Running;
     Acts out{Act::log("game running, pid " + std::to_string(pid))};
     const Pending p = pending_;
@@ -357,6 +358,7 @@ Acts StageCore::enterBetween(Ms now) {
     state_ = GameState::Between;
     betweenUntil_ = now + config_.betweenMs;
     gamePid_ = 0;
+    gameSince_ = kNever;
     mainExited_ = false;
     stateSaved_ = false;
     drawn_ = false;
@@ -366,6 +368,7 @@ Acts StageCore::enterBetween(Ms now) {
     out.push_back(Act::log("between games: the overlay is kept for the switch"));
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    out.push_back(Act::setKey(kKeyGameClosing, ""));
     out.push_back(Act::setKey(kKeyOverlayPath, ""));
     out.push_back(Act::setKey(kKeyOverlayLayout, ""));
     out.push_back(Act::channel("between"));
@@ -395,7 +398,6 @@ Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     runState_.resetForNext(info.retroarch());
     unplug_.reset(isExternalConnector(info.output));
     Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
-    setEnding(false, &out);
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     out.push_back(Act::setKey(kKeyOverlayPath, ""));
@@ -427,10 +429,9 @@ void StageCore::endMenus(bool own, Acts* out) {
     }
 }
 
-void StageCore::setEnding(bool on, Acts* out) {
-    if (on == ending_ || (on && keysGivenUp_)) return;
-    ending_ = on;
-    out->push_back(Act::setKey(kKeyGameEnding, on ? "1" : ""));
+void StageCore::sayClosing(Acts* out) {
+    // Since a park the keys are the next launch's, which is not the one that closes.
+    if (!keysGivenUp_) out->push_back(Act::setKey(kKeyGameClosing, "1"));
 }
 
 Acts StageCore::close(Ms now, bool own, bool save) {
@@ -445,7 +446,7 @@ Acts StageCore::close(Ms now, bool own, bool save) {
         case GameState::Running: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
-            setEnding(true, &out);
+            sayClosing(&out);
             endMenus(own, &out);
             if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
@@ -473,10 +474,8 @@ Acts StageCore::closeNow(Ms now, bool own) {
         case GameState::Ending: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
-            if (ladder_.clean()) {   // a kill needs nobody's leave
-                setEnding(true, &out);
-                endMenus(own, &out);
-            }
+            sayClosing(&out);
+            if (ladder_.clean()) endMenus(own, &out);   // a kill needs nobody's leave
             parked_ = false;
             // cgroup.kill kills a frozen cgroup too; a program that is asked first must run to end itself.
             append(&out, runState_.dropHolds(ladder_.clean()));
@@ -500,22 +499,31 @@ Acts StageCore::closeKeep(Ms now) {
         return {Act::log("close keep: the game is ending itself; the next one starts once it has")};
     }
     Acts out;
-    setEnding(true, &out);
+    sayClosing(&out);
     append(&out, runState_.dropHolds(true));
     ladder_.hold(now, false);
     append(&out, ladder_.close(now));
     return out;
 }
 
+// The overlay reports the first frame (the hook talks to it), so without a running one nothing is known.
+// It still waits for that frame while the path is unknown (first_frame_timeout_s, 60 s for PortMaster,
+// which unpacks itself first); after its "no-hook" a program may have shown what no hook saw.
+bool StageCore::neverDrew(Ms now) const {
+    const bool starting = now - gameSince_ < config_.startWatchMs || path_ == "unknown";
+    return gameSince_ != kNever && starting && !drawn_ && !parked_ && closedStep_ == Ladder::Step::Idle &&
+           overlay_.running();
+}
+
 Acts StageCore::finish(Ms now, int status) {
     if (stopping_ || done_) return {};
-    exitStatus_ = status;
+    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
+    exitStatus_ = status == kExitDone && neverDrew(now) ? kExitNeverDrew : status;
     betweenUntil_ = kNever;
     gameHeldUntil_ = kNever;
     keepOverlay_ = false;
     state_ = GameState::Gone;
     stopping_ = true;
-    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();
@@ -558,8 +566,14 @@ Acts StageCore::exitNow() {
         out.push_back(Act::setKey(kKeyStageDisplay, ""));
         out.push_back(Act::setKey(kKeyGameDrawn, ""));
         if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+        out.push_back(Act::setKey(kKeyGameClosing, ""));
+        // A menu that ended with its game (the way home: it stays up until then) leaves its request. The
+        // home would take it for an app in front of it and wait, and the next game would start under it.
+        if (setup_.overlay) {
+            out.push_back(Act::setKey(padd::kSummonKey, "0"));
+            out.push_back(Act::setKey(padd::kShowOverlayKey, "0"));
+        }
     }
-    setEnding(false, &out);
     if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -581,6 +595,11 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::Pause:
             if (state_ == GameState::Gone || state_ == GameState::Ending || state_ == GameState::Between) {
                 a.reply = "error no game";
+                break;
+            }
+            // Asked to end, RetroArch must not be toggled into its pause by a menu: it would not save.
+            if ((v.reason & kOverlayReasons) && ladder_.running()) {
+                a.reply = "error the game is closing";
                 break;
             }
             a.acts = runState_.add(now, v.reason);

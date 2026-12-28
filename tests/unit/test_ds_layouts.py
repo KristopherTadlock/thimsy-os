@@ -116,8 +116,8 @@ class Rules(util.TestCase):
         self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_[458]"')
 
     def test_l3_r3_follow_the_combo(self):
-        """The hotkey combo's own change runs provisioning (RetroArch's menu combo first, then the rules,
-        which read the combo themselves), so the L3/R3 binds come off the moment the combo becomes L3 + R3,
+        """The hotkey combo's own change runs provisioning (the rules, which read the combo themselves,
+        then RetroArch's menu combo), so the L3/R3 binds come off the moment the combo becomes L3 + R3,
         and back when it changes again. The launch-time run (hkfirst53, provisionForLaunch) gives the rules
         the same state."""
         menu = shipped("NanoMenuPS3Menu.cpp")
@@ -125,8 +125,10 @@ class Rules(util.TestCase):
         self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
         src = shipped("NanoHotkeys.cpp")
         prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
-        self.assertLess(prov.index("raComboSyncLocked(skip, ra, profiles);"), prov.index("provisionState();"))
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);", prov)
+        self.assertIn("provisionState();", prov)
+        # After the rules: they bring RetroArch's menu combo to Thimsy's default (CU-ARCD-RA-MENU).
+        self.assertLess(prov.index("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);"),
+                        prov.index("raComboSyncLocked(runningNow(), ra, profiles);"))
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("provisionFile(real, rule, state);", rules)
         launch = re.search(r"\nLaunchRun provisionForLaunch\(.*?\n\}\n", src, re.S).group(0)

@@ -50,6 +50,11 @@
 //   the start fails. A started child's pid is sys.thimsy.game.pid (kGamePidKey,
 //   linux/docs/session.md), which the session watches (CU-SESSION-LAUNCH-9); pollChild clears it
 //   when it reports the child's end. startQueued() (the resident contract, below) always forks.
+// - A Nano that crashes on its way out (CU-NANO-HEAP-2): launch() also notes the queued request in
+//   /run/thimsy/launch-pending.json (kPendingLaunchFile), which goes once the launch is handed over or did
+//   not start. When Nano ends by a signal with the note still there, thimsy-session starts the next Nano
+//   with kLaunchAgainVar, and main_linux.cpp then only hands that launch over (launchAgain): no menu, no
+//   screen. Once: the note is taken before it is used, and that Nano makes none.
 // - pollChild: waitpid(WNOHANG) on the child. requestChildQuit: SIGTERM to its process group.
 // - The launch's end (a hand-off made, pollChild reports the child's end, or a requested launch did
 //   not start): the launcher clears launch_app, launch_intent, launch_core and launch_rom, as
@@ -115,6 +120,12 @@ extern const char kLaunchVerb[];
 // 4.17) and the autoconfig folder the append config names (prepareAutoconfig).
 extern const char kLaunchJsonFile[];
 extern const char kAppendFile[];
+// Under Options::runDir: the launch queued here and not handed over yet, for the Nano after a crash
+// (linux/docs/session.md, "Launches", is the contract): version 1, pid (this Nano's), queued_ms
+// (CLOCK_BOOTTIME), the request's fields, resume (the boot's Quick Resume launch) and state_settled.
+extern const char kPendingLaunchFile[];
+// In Nano's environment, from the session: the pid of the crashed Nano whose noted launch this one hands over.
+inline constexpr char kLaunchAgainVar[] = "THIMSY_LAUNCH_AGAIN";
 // Thimsy's SDL turns the picture for the panel unless this is 0 (the SDL patch): set for a config
 // rotation, whose emulator turns its own picture (W40-D2e).
 extern const char kSdlRotateVar[];
@@ -163,7 +174,8 @@ struct Options {
     std::string inputDir = thimsy::padd::kInputDir;
     std::string shippedAutoconfigDir = kShippedAutoconfigDir;
     // What the image has for RetroArch's system folder: <core>/ holds that core's files (C-BIOS for
-    // bluemsx, linux/package/cbios), copied where they are missing (copySystemFiles).
+    // bluemsx, linux/package/cbios), copied where they are missing (copySystemFiles); every core's when
+    // RetroArch starts in its own menu, with no core named.
     std::string shippedSystemDir = "/usr/share/thimsy/retroarch-system";
     // The emulator definitions; nullptr: the process's own (Emulators.h emulatorDefinitions()). Must
     // outlive the launcher.
@@ -238,8 +250,9 @@ struct GameFacts {
     // .output names a connector): never docked, but the game takes Nano's place on that monitor
     // (the session leases it the main screen, core/DualScreen.h), so it is launched as a docked one is.
     bool dualMonitor = false;
+    int sticks = -1;             // the handheld's analog sticks (ro.thimsy.device.sticks); -1 not known
     std::string output;          // that connector ("HDMI-A-1") while docked or dualMonitor, else ""
-    int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
+    int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation), clockwise
     std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
     // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
     // package is here spans both panels of a two-panel device (DUAL-PANEL-c, CU-DUAL-PANEL-8).
@@ -282,6 +295,11 @@ std::string posixLocale(const std::string& androidLocale);
 //   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   the players' mappings, which thimsy-padd writes;
 //   SDL_JOYSTICK_DEVICE=<nodes>               the players' devices that stand now, player 1 first
 //                                             (sdlDeviceOrder); left out when padd publishes none;
+//   THIMSY_PAD_STICKS=<0, 1 or 2>             how many analog sticks the handheld has (device.json's
+//                                             pad.sticks), for a program whose own defaults need one:
+//                                             with 0 ScummVM's D-pad moves its pointer (its patch 0001)
+//                                             and PortMaster's ports take their files for no stick
+//                                             (mod_Thimsy.txt); left out when not known;
 //   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
 //                                             has no image locale;
 //   THIMSY_OUTPUT=<connector>                 on a monitor (onMonitor: docked, or Dual Screen's main
@@ -332,7 +350,8 @@ struct LaunchPlan {
     int firstFrameTimeoutS = 20;
     std::string exitKey;
     std::string rotationMode = "none";
-    // A config rotation (W40-D2e): the emulator's settings file (filled) and the settings for each
+    // A config rotation (W40-D2e), or an sdl one with settings (CU-APPS-TURN-5): the emulator's
+    // settings file (filled) and the settings for each
     // launch rotation, written before the game starts (applyRotationSettings).
     std::string rotationFile;
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
@@ -418,6 +437,13 @@ bool acceptsContent(const android::nanoemudefs::Definition& def, const android::
 // (nanoautostate::appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
+// More lines for the append config: the folders in retroarch.cfg's text that were saved while a game's HOME was
+// "/" (images before CU-ARCD-5). RetroArch saves a path under its HOME as "~/...", so "/usr/share/libretro/info"
+// went into the user's file as "~/usr/share/libretro/info" and, with HOME=/storage, names a folder that is not
+// there: no core information, no menu assets, no shaders (CU-ARCD-7). Each is given as the folder it was;
+// RetroArch saves it so at its next exit. "" for a file with none, and never a key `append` already sets.
+std::string retroarchOldHomeFolders(const std::string& cfgText, const std::string& append);
+
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
 // .thimsy-linked records it) and to each player's profile in paddDir ("<playerDeviceName(N)>.cfg", made
 // again each time, so a profile padd wrote later is seen). RetroArch reads one autoconfig folder, and its udev subfolder
@@ -466,9 +492,10 @@ std::string parkedCloseVerb(int n);
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
-// launch.json's rotation: 0 on a monitor (onMonitor, never turned), else the panel's rotation plus
-// the orient token's turn (parity item 20; "auto" takes facts.accelTurn, read at the launch, not
-// followed after it), normalized to 0, 90, 180 or 270.
+// launch.json's rotation, which the session passes on as THIMSY_PANEL_ROTATION: 0 on a monitor
+// (onMonitor, never turned), else the panel's rotation plus the orient token's turn (parity item 20;
+// "auto" takes facts.accelTurn, read at the launch, not followed after it) as programs are given it,
+// counter-clockwise from the picture to the panel (PanelTurn.h): 0, 90, 180 or 270.
 int launchRotation(const GameFacts& facts);
 // The token for a launch of `package` (launch.json's package): an app launch (kind "app") resolves
 // rule 3, a ROM launch rule 4 (its emulator package's entry, else Nano's setting), Force
@@ -478,8 +505,8 @@ std::string orientTokenFor(const std::string& package, bool appLaunch);
 
 // A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for
 // `rotation` (launchRotation's degrees) as provision rules, one ini set rule a section in the
-// definition's order (nanoprovision::iniSetRule). None for any other mode or a rotation the
-// definition does not name.
+// definition's order (nanoprovision::iniSetRule). None for a definition with no settings or a
+// rotation it does not name.
 std::vector<android::njson::Value> rotationRules(const LaunchPlan& plan, int rotation);
 // Writes them into the plan's settings file before the game starts, with the provisioning lock at
 // lockPath held: the file's folder is made when missing (the emulator's first start), the file too,
@@ -557,6 +584,11 @@ class LinuxLauncher : public nanoplat::Launcher {
     // child is left running (pollChild() no longer reports it; sys.thimsy.game.pid stays set for the
     // session) and *pid is its pid. Either way the launch is over for Nano: the handshake is cleared.
     virtual Leave startAndLeave(int* pid, std::string* error) = 0;
+    // Queues the launch the Nano with this pid had noted (kPendingLaunchFile) when it crashed. The note is
+    // removed first, whatever it holds, and none is made for this one, so a launch is tried again once at
+    // most. With a note, what the menu's exit leaves behind is made sure of too: app_launched, the card
+    // given up (drm_active), the user's performance mode. False with *error: no note of that Nano's, or launch() would refuse it.
+    virtual bool queueAgain(const std::string& fromPid, std::string* error) = 0;
     // How this launcher starts a launch (Options::start with Auto resolved).
     virtual Start start() const = 0;
     // Parity item 4: start the committed launch as the running launch's next game (the overlay
@@ -601,9 +633,14 @@ std::optional<nanoplat::ChildExit> runQueued(int pollMs = 100);
 // workers) read NanoMenu until the process ends, so nothing may wait for seconds once it is freed.
 void settleParked();
 
-// main_linux.cpp, after settleParked(), when NanoMenu is gone: the installed launcher's
+// main_linux.cpp, after settleParked(): the installed launcher's
 // startAndLeave() (a launch that does not start is logged); *pid is the child left running, or -1.
 LinuxLauncher::Leave leaveQueued(int* pid);
+
+// main_linux.cpp, in a Nano started with kLaunchAgainVar=fromPid, in place of the menu: the launch that
+// Nano had queued when it crashed (queueAgain), handed over as leaveQueued() does. NotStarted, with its
+// notice, when it is refused now; NoLaunch when there is no note of that Nano's.
+LinuxLauncher::Leave launchAgain(const std::string& fromPid);
 
 }  // namespace launcher
 }  // namespace nanolinux

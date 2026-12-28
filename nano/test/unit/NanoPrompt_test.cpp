@@ -623,6 +623,22 @@ TEST(Prompt, TheLaunchFailedNoticeIsShownAtTheHomesStartOnce) {
     EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
 }
 
+// PortMaster's image file on the card has its own words in the same notice (thimsy-session's PortsImage).
+TEST(Prompt, TheLaunchFailedNoticeSaysWhatIsWrongWithPortMastersFiles) {
+    Banner b;
+    b.notice = true;
+    b.key = kLaunchFailedKey;
+    EXPECT_EQ(portsFilesText(b), nullptr);         // "The game did not start"
+    b.arg = "app";
+    EXPECT_EQ(portsFilesText(b), nullptr);
+    b.arg = "ports_room";
+    EXPECT_STREQ(portsFilesText(b), "PortMaster needs at least 1 GB of free space on the card");
+    b.arg = "ports_damaged";
+    EXPECT_STREQ(portsFilesText(b), "PortMaster's files on the card could not be repaired");
+    b.key = "battery_low";
+    EXPECT_EQ(portsFilesText(b), nullptr);
+}
+
 // Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
 // takes to its first look, and if it ends before it, the home that looks first says it, once.
 TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {

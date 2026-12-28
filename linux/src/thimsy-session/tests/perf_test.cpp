@@ -3,7 +3,7 @@
 //
 // The Perf module (modules/Perf.h): Performance Mode's perf:<mode> verbs and the fixed mode through
 // the family hook, the hook's actions line, Battery Saver (on, off, refused and turned off by a
-// charger, as on Android), the boot waiting for D05family, a respawn applying at once, the re-apply
+// charger, as on Android), the boot waiting for the menu (30 s at most), a respawn applying at once, the re-apply
 // after a wake, and one hook run at a time with only the newest profile waiting.
 #include <memory>
 #include <set>
@@ -52,7 +52,7 @@ class PerfTest : public testing::Test {
         ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/online", "0\n"));
     }
     void start() { rig.start(makePerfModule()); }
-    void deferredRan() { ASSERT_TRUE(rig.svc.write("/run/thimsy/session/deferred-started", "1\n")); }
+    void menuShown() { rig.svc.store().set(perf::kMenuShownKey, "1"); }
     std::string key(const char* k) { return rig.svc.store().get(k); }
     // Ends every hook run in turn (each end may start the next).
     void finishAll() {
@@ -111,8 +111,8 @@ TEST(PerfRules, ChargerOnlineIgnoresBatteries) {
     EXPECT_TRUE(perf::chargerOnline(s.sysfs()));
 }
 
-// The boot keeps the hook's full clocks until D05family, whose deferred action runs the published one.
-TEST_F(PerfTest, BootPublishesAndWaitsForD05family) {
+// The boot keeps the hook's full clocks until the menu's first frame, and applies the mode then.
+TEST_F(PerfTest, TheBootHoldsTheFullClockUntilTheMenuShows) {
     rig.svc.store().set(perf::kUserModeKey, "max");   // Nano's key from the last boot
     start();
     ASSERT_TRUE(rig.running("Perf"));
@@ -120,11 +120,57 @@ TEST_F(PerfTest, BootPublishesAndWaitsForD05family) {
     EXPECT_EQ(key(perf::kModeKey), "max");
     EXPECT_EQ(key(perf::kActionKey), "perf-max");
     EXPECT_EQ(key(perf::kFixedKey), "");
-    EXPECT_TRUE(rig.svc.logged("applies after D05family"));
+    rig.setKey(perf::kFirstFrameKey, "0");   // the session started Nano
+    rig.setKey(perf::kFirstFrameKey, "1");   // Nano lit the screen
+    rig.advance(5000);
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.setKey(perf::kMenuShownKey, "1");
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max"}));
+    rig.advance(60000);            // no second run from the 30 s
+    EXPECT_EQ(actions(rig.svc).size(), 1u);
+}
+
+TEST_F(PerfTest, AMenuThatNeverComesEndsTheFullClockAfterThirtySeconds) {
+    start();
+    rig.setKey(perf::kFirstFrameKey, "0");
+    rig.advance(20000);
+    rig.setKey(perf::kFirstFrameKey, "1");   // Nano's own frame does not start the time again
+    rig.advance(9999);
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.advance(1);
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-stock"}));
+    EXPECT_TRUE(rig.svc.logged("no menu 30 s after Nano started"));
+    finishAll();
+    rig.setKey(perf::kMenuShownKey, "1");    // late after all: nothing more to do
+    EXPECT_EQ(actions(rig.svc).size(), 1u);
+}
+
+TEST_F(PerfTest, TheChargeScreenKeepsTheFullClock) {
+    start();                                  // Nano has not started: no time runs
+    rig.advance(600000);
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
+TEST_F(PerfTest, ASessionStartedAgainBeforeTheMenuCountsFromItsStart) {
+    rig.svc.store().set(perf::kFirstFrameKey, "1");
+    start();
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.advance(30000);
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-stock"}));
+}
+
+TEST_F(PerfTest, AModeAskedForBeforeTheMenuAppliesAtOnceAndOnce) {
+    start();
+    rig.setKey(perf::kFirstFrameKey, "0");
+    EXPECT_EQ(rig.ask("1:perf:powersave"), "ok");
+    finishAll();
+    rig.setKey(perf::kMenuShownKey, "1");
+    rig.advance(60000);
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-powersave"}));
 }
 
 TEST_F(PerfTest, RespawnAppliesAtOnceFromItsOwnKeys) {
-    deferredRan();
+    menuShown();
     rig.svc.store().set(perf::kModeKey, "powersave");   // published by the session before it died
     rig.svc.store().set(perf::kUserModeKey, "max");
     start();
@@ -162,7 +208,7 @@ TEST_F(PerfTest, BadModesAreRefused) {
 }
 
 TEST_F(PerfTest, FixedModeRunsFixedperfThenTheModeAgain) {
-    deferredRan();
+    menuShown();
     rig.svc.store().set(perf::kUserModeKey, "powersave");
     start();
     finishAll();
@@ -182,8 +228,28 @@ TEST_F(PerfTest, FixedModeRunsFixedperfThenTheModeAgain) {
     EXPECT_EQ(key(perf::kActionKey), "perf-max");
 }
 
+// Close Game in Nano's menu ends the menu with the game, so nobody lets the fixed mode go (CU-ARCD-SLEEP-9).
+TEST_F(PerfTest, TheFixedModeEndsWithTheProgram) {
+    menuShown();
+    start();
+    finishAll();
+    rig.setKey(perf::kGamePidKey, "4711");
+    rig.setKey(perf::kGameDrawnKey, "retroarch");
+    finishAll();
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    finishAll();
+    rig.setKey(perf::kGamePidKey, "");
+    finishAll();
+    EXPECT_EQ(key(perf::kFixedKey), "");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    const std::vector<std::string> ran = actions(rig.svc);
+    ASSERT_GE(ran.size(), 2u);
+    EXPECT_EQ(ran[ran.size() - 2], "fixedperf-off");
+    EXPECT_EQ(ran.back(), "perf-stock");
+}
+
 TEST_F(PerfTest, BatterySaverOverridesTheModeAndGivesItBack) {
-    deferredRan();
+    menuShown();
     start();
     finishAll();
     rig.setKey(perf::kSaverKey, "1");
@@ -200,7 +266,7 @@ TEST_F(PerfTest, BatterySaverOverridesTheModeAndGivesItBack) {
 }
 
 TEST_F(PerfTest, AChargerTurnsBatterySaverOff) {
-    deferredRan();
+    menuShown();
     start();
     finishAll();
     rig.setKey(perf::kSaverKey, "1");
@@ -274,6 +340,73 @@ TEST_F(PerfTest, NoFamilyHookAtAll) {
     EXPECT_EQ(rig.ask("perf:max"), "error:no family hook");
     EXPECT_EQ(key(perf::kModeKey), "max");   // kept all the same
     EXPECT_EQ(rig.ask("perf:fixed-on"), "error:no family hook");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
+TEST_F(PerfTest, AStartingProgramGetsTheFullClocksUntilItsFirstFrame) {
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    EXPECT_EQ(key(perf::kModeKey), "stock");   // the user's mode is not touched
+    finishAll();
+    rig.setKey(perf::kGameDrawnKey, "joey64");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    finishAll();
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max", "perf-stock"}));
+    rig.advance(perf::kStartBoostMs);          // the timer went with it
+    // The next program of a switch: the stage clears the frame, the session names the new process.
+    rig.setKey(perf::kGameDrawnKey, "");
+    rig.setKey(perf::kGamePidKey, "");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    rig.setKey(perf::kGamePidKey, "4712");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+}
+
+// Quick Resume: the game starts before the menu ever shows, while the boot's clocks still hold.
+TEST_F(PerfTest, AProgramBeforeTheMenuEndsTheBootsHold) {
+    start();
+    rig.setKey(perf::kFirstFrameKey, "0");
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    finishAll();
+    rig.setKey(perf::kMenuShownKey, "1");      // Nano hands over
+    rig.setKey(perf::kGameDrawnKey, "retroarch");
+    finishAll();
+    rig.advance(perf::kStartOverMs + perf::kStartBoostMs);   // neither timer is left
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max", "perf-stock"}));
+}
+
+TEST_F(PerfTest, AStartWithoutAFrameGivesTheClocksBack) {
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    rig.setKey(perf::kGamePidKey, "");         // it ended
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    rig.setKey(perf::kGamePidKey, "4712");
+    rig.advance(perf::kStartBoostMs - 1);
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    rig.advance(1);                            // or nobody reports its frame
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+}
+
+TEST_F(PerfTest, AStartLeavesEveryOtherModeAlone) {
+    start();
+    EXPECT_EQ(rig.ask("perf:powersave"), "ok");
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    EXPECT_EQ(rig.ask("perf:stock"), "ok");    // Nano's own request may come after the process
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    rig.setKey(perf::kSaverKey, "1");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    rig.setKey(perf::kSaverKey, "0");
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    EXPECT_EQ(key(perf::kActionKey), "fixedperf-on");
+}
+
+TEST_F(PerfTest, AFamilyWithoutPerfMaxStartsProgramsAsBefore) {
+    ASSERT_TRUE(rig.svc.write(kHook, "#!/bin/sh\n# thimsy-hook-actions: perf-stock\n"));
+    start();
+    rig.setKey(perf::kGamePidKey, "4711");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
     EXPECT_TRUE(rig.svc.spawned.empty());
 }
 

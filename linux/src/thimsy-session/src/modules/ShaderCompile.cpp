@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/LaunchViews.h"
 #include "io/Cgroup.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
@@ -143,6 +144,7 @@ class SystemShaderCompileIo : public ShaderCompileIo {
         SpawnSpec s;
         s.argv.push_back(job.binary);
         for (const std::string& a : shade::shadercArgs(job)) s.argv.push_back(a);
+        s.env = nanoHomeEnvironment(ctx_.path(""));   // it runs as Nano's user
         s.newSession = true;   // its own process group, so a kill reaches all of it
         s.nice = job.nice;
         s.oomScoreAdj = kOomScoreAdj;

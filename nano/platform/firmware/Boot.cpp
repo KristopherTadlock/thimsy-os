@@ -213,6 +213,9 @@ class FirmwareBoot : public nanoplat::Boot {
         return strcmp(ready, "true") == 0;
     }
 
+    // nano-144's order. What it costs there has not been measured.
+    bool locksPagesBeforeMenu() override { return true; }
+
     bool soundSystemReady() override {
         auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
         return audioUp();

@@ -219,6 +219,26 @@ TEST_F(InputPolicyTest, TheTouchBlocksFlagsAreTheCalibration) {
     EXPECT_FALSE(m.flipY);
 }
 
+// The RG ARC-D's: three written flags, all false, are a calibration too, not "nothing written": the
+// kernel reports the picture's axes, and turning them back with the panel would be a quarter turn off.
+TEST_F(InputPolicyTest, ThreeFalseFlagsAreTheUnturnedPicture) {
+    property_set(kTouchKey, "1");
+    property_set(kTouchSwapKey, "false");
+    property_set(kTouchInvertXKey, "false");
+    property_set(kTouchInvertYKey, "false");
+    const nanotouch::DigitizerMount m = make()->digitizerMount();
+    EXPECT_TRUE(m.known);
+    EXPECT_FALSE(m.turnWithPanel);
+    EXPECT_FALSE(m.swap || m.flipX || m.flipY);
+}
+
+TEST_F(InputPolicyTest, OnlyTheFirstTouchIsAskedFor) {
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    EXPECT_TRUE(p->wantsTouchPress());
+    p->touchPressed(10, 20, 10.0f, 20.0f);
+    EXPECT_FALSE(p->wantsTouchPress());
+}
+
 // The intercept is a lease on the tap connection (CU-W40-D3-1): sys.thimsy.padd.intercept is padd's
 // mirror and Nano never writes it, at start, while silenced or at the end.
 TEST_F(InputPolicyTest, CreateLeavesTheMirrorAlone) {

@@ -89,6 +89,17 @@ class TestExitThreads(unittest.TestCase):
         self.assertIn("startBtScanAsync();", poll)
         self.assertRegex(poll, r"if \(mNetPollExitRequested\) break;")
 
+    def test_a_scan_asked_for_by_two_threads_has_no_handle_to_share(self) -> None:
+        # The render thread, the network poll and the connect workers all start these scans (CU-NANO-HEAP).
+        # A std::thread member assigned by two of them at once ends the process or leaks a running thread;
+        # the flag's exchange (the scan's number, 0 = none) lets one through, and its worker is detached at once.
+        for name, flag in (("startWifiScanAsync", "mWifiScanInProgress"), ("startBtScanAsync", "mBtScanInProgress"),
+                           ("startBtDiscoveryAsync", "mBtDiscoveryInProgress")):
+            body = self.bodies[name]
+            self.assertRegex(body, r"int idle = 0;\s*const int run = nextRun\(\);\s*"
+                                   r"if \(!%s\.compare_exchange_strong\(idle, run\)\) return;" % flag)
+            self.assertRegex(body, r"std::thread\(\[this, run\]\(\) \{ \w+\(run\); \}\)\.detach\(\);")
+
     def test_the_theme_download_never_touches_the_menu(self) -> None:
         # Let go of, it goes on past ~NanoMenu: its lambdas hold the shared state (EsdeDlShared) and
         # neither the menu nor a member of it.

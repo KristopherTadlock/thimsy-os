@@ -6,16 +6,16 @@ node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
 caps event3 keys BTN_BACK
 node event4 name="pwm-vibrator" bus=0x19
 caps event4 ff FF_RUMBLE
-# A: the key the kernel calls BTN_SOUTH; the pad shows it as BTN_EAST (South and East swapped).
-100 event2 EV_KEY BTN_SOUTH 1
+# A: the kernel's BTN_EAST, passed through: the right button's place (CU-ARCD-2).
+100 event2 EV_KEY BTN_EAST 1
 100 event2 EV_SYN SYN_REPORT 0
-150 event2 EV_KEY BTN_SOUTH 0
+150 event2 EV_KEY BTN_EAST 0
 150 event2 EV_SYN SYN_REPORT 0
 # B -> BTN_SOUTH; MSC_SCAN is dropped
 200 event2 EV_MSC MSC_SCAN 17
-200 event2 EV_KEY BTN_EAST 1
+200 event2 EV_KEY BTN_SOUTH 1
 200 event2 EV_SYN SYN_REPORT 0
-250 event2 EV_KEY BTN_EAST 0
+250 event2 EV_KEY BTN_SOUTH 0
 250 event2 EV_SYN SYN_REPORT 0
 # C and Z: the stick clicks, in one batch
 300 event2 EV_KEY BTN_C 1
@@ -47,16 +47,16 @@ caps event4 ff FF_RUMBLE
 620 event2 EV_KEY BTN_DPAD_DOWN 0
 620 event2 EV_SYN SYN_REPORT 0
 # A held while the menu closes reaches the game only when pressed again.
-700 event2 EV_KEY BTN_SOUTH 1
+700 event2 EV_KEY BTN_EAST 1
 700 event2 EV_SYN SYN_REPORT 0
 710 intercept 0
 720 event3 EV_KEY BTN_BACK 0
 720 event3 EV_SYN SYN_REPORT 0
-740 event2 EV_KEY BTN_SOUTH 0
+740 event2 EV_KEY BTN_EAST 0
 740 event2 EV_SYN SYN_REPORT 0
-760 event2 EV_KEY BTN_SOUTH 1
+760 event2 EV_KEY BTN_EAST 1
 760 event2 EV_SYN SYN_REPORT 0
-770 event2 EV_KEY BTN_SOUTH 0
+770 event2 EV_KEY BTN_EAST 0
 770 event2 EV_SYN SYN_REPORT 0
 # A game rumbles: effect 0, 200 ms; the pwm-vibrator node plays it and stops at 1000.
 800 ff upload 0 0x8000 0x2000 200

@@ -1079,23 +1079,8 @@ bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
     }
     ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu samp, master %.2f)", wavPath.c_str(), clip.rate, clip.channels,
           clip.pcm.size(), master);
-    setClip(clip.pcm, clip.rate);
+    setClip(std::move(clip.pcm), clip.rate);
     return true;
-}
-
-// The new clip takes the last one's place, also while that one is heard.
-void NanoSfxPlayer::setClip(std::vector<int16_t>& pcm, int rate) {
-    {
-        std::lock_guard<std::mutex> lk(mStreamM);
-        {
-            nanoaudio::CallbackGate::Hold hold(mGate);
-            mPcm.swap(pcm);
-            mVoices.stopAll();
-        }
-        mRate = rate;
-        if (mStream && mStreamRate != rate) closeStreamLocked();   // it would play at the wrong pitch
-    }
-    mLoaded.store(true);
 }
 
 bool NanoSfxPlayer::loadMedia(const std::string& path, float master, int maxMs) {
@@ -1189,9 +1174,21 @@ bool NanoSfxPlayer::loadMedia(const std::string& path, float master, int maxMs) 
             out[i * 2 + c] = (int16_t)lrintf((float)std::clamp(v, -32768, 32767) * f);
         }
     }
-    setClip(out, rate);
+    setClip(std::move(out), rate);
     ALOGI("NanoSfx: loaded %s (%dHz %dch, %zu frames of it, master %.2f)", path.c_str(), rate, ch, frames, master);
     return true;
+}
+
+// The clip's samples, put in place of the old ones. The output's thread reads them without a lock
+// (fillCb), so a stream left open by the old clip is closed first, which waits for that thread; it
+// also ran at the old clip's rate. The next trigger opens one again.
+void NanoSfxPlayer::setClip(std::vector<int16_t> pcm, int rate) {
+    std::lock_guard<std::mutex> lk(mStreamM);
+    closeStreamLocked();
+    mPcm = std::move(pcm);
+    mRate = rate;
+    mVoices.stopAll();
+    mLoaded.store(true);
 }
 
 bool NanoSfxPlayer::prepare() {
@@ -1202,13 +1199,7 @@ bool NanoSfxPlayer::prepare() {
 
 int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
     int16_t* out = (int16_t*)audioData;
-    if (!mGate.enter()) {   // another clip is just being put in
-        std::fill(out, out + (size_t)numFrames * 2, (int16_t)0);
-        return nanoplat::Audio::kFillContinue;
-    }
-    const bool any = mVoices.mix(out, numFrames, mPcm.data(), mPcm.size());
-    mGate.leave();
-    if (any) {
+    if (mVoices.mix(out, numFrames, mPcm.data(), mPcm.size())) {
         mIdleCb = 0;
     } else if (++mIdleCb > 150) {   // ~1.5s idle -> stop
         mIdleCb = 0;
@@ -1222,8 +1213,7 @@ int32_t NanoSfxPlayer::fillCb(void* audioData, int32_t numFrames) {
 }
 
 bool NanoSfxPlayer::openStreamLocked() {        // mStreamM held
-    if (mStream && mStreamRate == mRate) return true;
-    closeStreamLocked();
+    if (mStream) return true;                   // at the clip's rate: a new clip closes the last one's
     nanoplat::AudioFormat format;   // usage MEDIA, as every stream: follow STREAM_MUSIC == the DSi sounds
     format.name = "NanoSfx";
     format.rate = mRate;
@@ -1238,7 +1228,6 @@ bool NanoSfxPlayer::openStreamLocked() {        // mStreamM held
         [this, serial]() { std::thread(&NanoSfxPlayer::recoverStream, this, serial).detach(); }).release();
     if (!s) return false;
     mStream = s;
-    mStreamRate = mRate;
     mStreamSerial = serial;
     return true;
 }

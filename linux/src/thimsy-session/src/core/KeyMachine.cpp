@@ -58,6 +58,10 @@ std::vector<KeyAction> KeyMachine::onEvent(const KeyEvent& ev, const KeyContext&
     switch (ev.code) {
         case KEY_POWER:
             if (ev.value == 1) {
+                if (screenOffAt_ >= 0 && ev.time <= screenOffAt_) {
+                    powerDown_ = false;   // read late: the press that asked for the sleep
+                    return out;
+                }
                 if (resumedAt_ >= 0 && ev.time <= resumedAt_ + config_.resumeIgnoreMs) {
                     powerDown_ = false;  // the wake press: its release is ignored too
                     return out;
@@ -115,6 +119,12 @@ Ms KeyMachine::nextDeadline() const {
 
 void KeyMachine::noteResumed(Ms now) {
     resumedAt_ = now;
+    powerDown_ = false;
+    longFired_ = false;
+}
+
+void KeyMachine::noteScreenOff(Ms now) {
+    screenOffAt_ = now;
     powerDown_ = false;
     longFired_ = false;
 }

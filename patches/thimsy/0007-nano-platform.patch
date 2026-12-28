@@ -1187,10 +1187,10 @@ index 00000000000..3dc81d3d91b
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
 new file mode 100644
-index 00000000000..560a05a8f33
+index 00000000000..c793d233414
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,237 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -1405,6 +1405,9 @@ index 00000000000..560a05a8f33
 +        property_get("ro.persistent_properties.ready", ready, "");
 +        return strcmp(ready, "true") == 0;
 +    }
++
++    // nano-144's order. What it costs there has not been measured.
++    bool locksPagesBeforeMenu() override { return true; }
 +
 +    bool soundSystemReady() override {
 +        auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
@@ -3366,10 +3369,10 @@ index 00000000000..542ca11f152
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GameMenu.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GameMenu.cpp
 new file mode 100644
-index 00000000000..96575e26573
+index 00000000000..d17caad8d36
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GameMenu.cpp
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,37 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3398,6 +3401,8 @@ index 00000000000..96575e26573
 +namespace nanoseam {
 +
 +bool gameMenuActionPresent() { return false; }
++
++bool mouseModeRowOffered() { return false; }
 +
 +bool runGameMenuAction() {
 +    ALOGW("game menu: no profile action request on this platform; nothing sent");
@@ -4863,10 +4868,10 @@ index 00000000000..7bbbec569c3
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp
 new file mode 100644
-index 00000000000..74f5de7711d
+index 00000000000..07795a87e4a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/LaunchWatch.cpp
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4924,6 +4929,8 @@ index 00000000000..74f5de7711d
 +    f.prevGone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "");
 +    return f;
 +}
++
++std::string runningPackage() { return ""; }   // system_server's fg_pkg names the app in front
 +
 +}  // namespace launchwatch
 +}  // namespace nanoseam
@@ -5934,10 +5941,10 @@ index 00000000000..f0ad50296c8
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
 new file mode 100644
-index 00000000000..383aa7ed5c8
+index 00000000000..8a310d8a6e0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6006,6 +6013,8 @@ index 00000000000..383aa7ed5c8
 +bool available() { return true; }
 +
 +bool needsComposer() { return true; }
++
++AppBehind appBehind() { return AppBehind::NotAsked; }   // the overlay lives across launches
 +
 +bool create(const Spec& spec, Created* out) {
 +    if (out == nullptr) return false;
@@ -9571,10 +9580,10 @@ index 00000000000..461ab9d0c61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h b/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h
 new file mode 100644
-index 00000000000..130b78d5271
+index 00000000000..5f98502fae6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/GameMenu.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,58 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9612,6 +9621,10 @@ index 00000000000..130b78d5271
 +//     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true. A scenario can have the
 +//     function button pressed right then (sys.thimsy.host.game_menu_raise).
 +//
++// Beside it, Quick Menu > Controller's Mouse Mode row (CU-ARCD-PAD-MENUS-5): Linux offers it over any
++// app or game but its browser (padd's Browser Mode has the cursor there, and Mouse Mode is off). Android
++// has gammapad's Quick Settings tile and does not: its Quick Menu is unchanged.
++//
 +// Threads: the main loop (the Quick Menu's row). Neither function blocks: the requests are
 +// non-blocking sends on a local socket.
 +#pragma once
@@ -9620,6 +9633,9 @@ index 00000000000..130b78d5271
 +
 +// Whether this platform can run a game's profile action from the Quick Menu: the row shows only then.
 +bool gameMenuActionPresent();
++
++// Whether the Mouse Mode row is offered over what is in front now.
++bool mouseModeRowOffered();
 +
 +// Asks for the focused game's "menu" profile action, giving the menu's hold on the pad back first.
 +// False when it could not be asked (no padd, the firmware); the caller tells the user.
@@ -10114,10 +10130,10 @@ index 00000000000..06f09c97303
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h
 new file mode 100644
-index 00000000000..9c430409d5f
+index 00000000000..4c237e46b4d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/LaunchWatch.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,84 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10189,6 +10205,12 @@ index 00000000000..9c430409d5f
 +    std::string prevGone;
 +};
 +LiveFacts liveFacts(const std::string& pkg);
++
++// The launch that runs in front, where the platform itself runs the launches, for the overlay's focus
++// (NanoFocus.h's runningPkg) and the over-game Button Map. Linux: sys.thimsy.game.package while the
++// game's pid lives, else its definition, as thimsy-padd's Router::frontPackage has it; "" with no
++// game. "" on Android and the host, where fg_pkg names the app in front.
++std::string runningPackage();
 +
 +// current().drawn alone: one key read, for the overlay's launch check, which runs while a start is
 +// watched.
@@ -10433,10 +10455,10 @@ index 00000000000..412f06e35f2
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..7c35c601a7c
+index 00000000000..f0a267ca67b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,254 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10542,6 +10564,16 @@ index 00000000000..7c35c601a7c
 +// without one is only early and NanoMenu goes on to wait for SurfaceFlinger. Linux and the host false: a
 +// create() that fails there leaves nothing to draw on, and the overlay instance ends (CU-FIRST-IMAGE-6).
 +bool needsComposer();
++
++// The app the parked layer waits behind, for the menu built ahead of its first raise
++// (NanoOverlayRaise.h's Ahead). Render thread, at each pass of the parked loop: it never waits.
++//   - NotAsked: this platform does not build ahead; the overlay warms at its start and keeps or drops
++//     the menu by the device's RAM alone (Android, whose overlay lives across launches; the host).
++//   - Starting: it does, but the app has no picture yet, so it is still loading.
++//   - Up: the app's picture is on the screen (Linux: the hook in the game has sent its buffers, which
++//     it makes once the game has set its video mode).
++enum class AppBehind { NotAsked, Starting, Up };
++AppBehind appBehind();
 +
 +// Makes the layer, hidden and translucent. false (and *out cleared) when the platform has no layer,
 +// when it could not be made, or when this process already has one.

@@ -76,6 +76,10 @@
 #   own tag, which must be v and a digit, and refuses an override that differs.
 # Both a dry run and a build say what System Information will show (the
 #   "version" step: "Thimsy 0.1.0 test 48" and "Commit 4bf96ed").
+# THIMSY_PANEL_CONSOLE=1, for a *_hw_dev target only: a test card whose panel
+#   shows the kernel's text (board/rk3566/post-image.d/25-boot-img.sh), to see
+#   why a card stops before init. Without it the panel stays black then and the
+#   card keeps no log: that text is on the serial port only.
 # THIMSY_SS_CREDS names the ScreenScraper developer credentials file (default
 #   <repo>/keys/screenscraper_dev.local.txt, gitignored; an ext4 clone has no
 #   keys/, so name the Windows checkout's file): when it exists, Nano gets the
@@ -643,6 +647,7 @@ fi
 # -- Buildroot in Docker. -----------------------------------------------------
 envtxt=""
 [ -z "$DEVICES" ] || envtxt=" THIMSY_DEVICES=\"$DEVICES\""
+[ "${THIMSY_PANEL_CONSOLE:-0}" != 1 ] || envtxt="$envtxt THIMSY_PANEL_CONSOLE=1"
 LOG_NAME="build.log"
 if [ "$fetch" = 1 ]; then
   LOG_NAME="fetch.log"
@@ -662,7 +667,7 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
   -e THIMSY_COMMIT="$COMMIT" -e THIMSY_RELEASE="$RELEASE" -e THIMSY_OS_VERSION="$OS_VERSION" \
-  -e THIMSY_BUILD_EPOCH="$BUILD_EPOCH" \
+  -e THIMSY_BUILD_EPOCH="$BUILD_EPOCH" -e THIMSY_PANEL_CONSOLE="${THIMSY_PANEL_CONSOLE:-0}" \
   -e DEFCONFIG_NAME="$DEFCONFIG_NAME" -e FETCH="$fetch" -e OUT_NAME="$OUT_NAME" -e LOG_NAME="$LOG_NAME" \
   -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" -e REBUILD="$REBUILD" -e STATE_NAME="$STATE_NAME" \
   "$DOCKER_IMAGE" sh -euc '

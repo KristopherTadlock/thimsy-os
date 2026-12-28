@@ -165,6 +165,65 @@ TEST(Radios, AScriptThatRunsTooLongIsAnsweredAndTheNextRuns) {
     EXPECT_EQ(rig.svc.answers, (std::vector<std::string>{"1:error:timed out", "2:ok"}));
 }
 
+namespace {
+
+void netEvent(Rig& rig, const char* action, const std::string& name) {
+    Uevent ev;
+    ev.action = action;
+    ev.subsystem = "net";
+    ev.devpath = "/devices/platform/fe000000.mmc/mmc_host/mmc3/net/" + name;
+    rig.host->uevent(ev);
+}
+
+}  // namespace
+
+TEST(RadioVerbs, WifiNames) {
+    EXPECT_TRUE(radios::wifiName("wlan0"));
+    EXPECT_TRUE(radios::wifiName("wlan10"));
+    for (const char* n : {"wlan", "wlanx", "wlan0x", "eth0", "p2p-dev-wlan0", "phy0", ""}) EXPECT_FALSE(radios::wifiName(n)) << n;
+}
+
+// D30net gave up on the interface after 5 s; it came later.
+TEST(Radios, ALateWlanStartsWifiWhenTheSwitchIsOn) {
+    Rig rig;
+    rig.start(makeRadiosModule());
+    rig.setKey(radios::kFirstFrameKey, "1");
+    rig.setKey(radios::kWifiSwitchKey, "1");
+    netEvent(rig, "add", "wlan0");
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_NE(rig.svc.spawned[0].argv[1].find("D30net"), std::string::npos);
+    EXPECT_EQ(rig.svc.spawnedArgs(2), (std::vector<std::string>{"start"}));
+    // Nano's own request waits its turn, and only it is answered.
+    EXPECT_EQ(rig.ask("4:wifi:off"), "");
+    ASSERT_TRUE(rig.svc.finish(0, 1));
+    EXPECT_TRUE(rig.svc.answers.empty());
+    EXPECT_TRUE(rig.svc.logged("wifi:on: exit 1"));
+    ASSERT_TRUE(rig.svc.finish(1, 0));
+    EXPECT_EQ(rig.svc.answers, (std::vector<std::string>{"4:ok"}));
+}
+
+TEST(Radios, ALateWlanStartsNothingWhileTheSwitchIsOff) {
+    Rig rig;
+    rig.start(makeRadiosModule());
+    rig.setKey(radios::kFirstFrameKey, "1");
+    netEvent(rig, "add", "wlan0");   // never set, as on a new card
+    rig.setKey(radios::kWifiSwitchKey, "0");
+    netEvent(rig, "add", "wlan0");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
+TEST(Radios, OnlyAWlanInterfaceThatComesCounts) {
+    Rig rig;
+    rig.start(makeRadiosModule());
+    rig.setKey(radios::kWifiSwitchKey, "1");
+    netEvent(rig, "add", "wlan0");   // before Nano's first frame: rcD runs D30net itself
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.setKey(radios::kFirstFrameKey, "1");
+    netEvent(rig, "remove", "wlan0");
+    netEvent(rig, "add", "eth0");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
 TEST(Radios, AScriptThatCannotStartIsAnswered) {
     Rig rig;
     rig.start(makeRadiosModule());

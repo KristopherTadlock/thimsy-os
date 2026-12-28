@@ -35,6 +35,10 @@
 //     {"ev":"sys"} event) and answers true; gameMenuActionPresent() is true. A scenario can have the
 //     function button pressed right then (sys.thimsy.host.game_menu_raise).
 //
+// Beside it, Quick Menu > Controller's Mouse Mode row (CU-ARCD-PAD-MENUS-5): Linux offers it over any
+// app or game but its browser (padd's Browser Mode has the cursor there, and Mouse Mode is off). Android
+// has gammapad's Quick Settings tile and does not: its Quick Menu is unchanged.
+//
 // Threads: the main loop (the Quick Menu's row). Neither function blocks: the requests are
 // non-blocking sends on a local socket.
 #pragma once
@@ -43,6 +47,9 @@ namespace nanoseam {
 
 // Whether this platform can run a game's profile action from the Quick Menu: the row shows only then.
 bool gameMenuActionPresent();
+
+// Whether the Mouse Mode row is offered over what is in front now.
+bool mouseModeRowOffered();
 
 // Asks for the focused game's "menu" profile action, giving the menu's hold on the pad back first.
 // False when it could not be asked (no padd, the firmware); the caller tells the user.

@@ -115,5 +115,6 @@ linux    suite:overlay-z
 linux    suite:overlay-z-programs
 linux    suite:gpu-lock-test                              # linux/tools/gpu-lock-test
 linux    suite:gpu-lock-test-program
+linux    suite:boot-clock                                 # linux/tools/boot-clock
 linux    suite:shade-gl                                   # libthimsy-shade on Mesa
 linux    suite:cmake                                      # the image's CMake projects, Nano's unit tests optimised

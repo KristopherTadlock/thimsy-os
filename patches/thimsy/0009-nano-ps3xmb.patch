@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..6d646fe7d86 100644
+index fabc43cd0d8..de76cd001b8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1081,7 +1081,7 @@ index fabc43cd0d8..6d646fe7d86 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1754,2143 @@
+@@ -1827,82 +1754,2148 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -1841,6 +1841,7 @@ index fabc43cd0d8..6d646fe7d86 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Off: Nano ignora il touchscreen e accetta solo input da controller (e mouse). Giochi e app ricevono comunque il tocco.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Off fino al riavvio: i giochi ricevono %2$s. Scorciatoie, tieni premuto per uscire, browser e modalità mouse si fermano. %1$s apre questo menu.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Off fino al riavvio: browser e modalità mouse si fermano. %s apre questo menu.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "Il D-Pad o una levetta muove un puntatore del mouse, per i programmi che lo richiedono. Anche Select + R1 per 2 secondi lo attiva o disattiva.",
 + "Games get %s": "I giochi ricevono %s",
 + "On Slide Down": "Allo scorrimento in basso",
 + "On Slide Up": "Allo scorrimento in alto",
@@ -2583,6 +2584,7 @@ index fabc43cd0d8..6d646fe7d86 100644
 + "Close the game first: installing BIOS files restarts emulators.": "Chiudi prima il gioco: l'installazione dei file BIOS riavvia gli emulatori.",
 + "Close the game first.": "Chiudi prima il gioco.",
 + "Finishing an earlier BIOS install...": "Completamento di un'installazione BIOS precedente...",
++ "Finishing the update": "Completamento dell'aggiornamento",
 + "A BIOS install is running. Try again when it finishes.": "È in corso un'installazione BIOS. Riprova quando è finita.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: un'altra copia delle cartelle di blueMSX è stata ignorata.",
 + "BIOS (256 KB flash)": "BIOS (flash da 256 KB)",
@@ -3129,6 +3131,8 @@ index fabc43cd0d8..6d646fe7d86 100644
 + "The game list changed. Select the game again.": "L'elenco dei giochi è cambiato. Seleziona di nuovo il gioco.",
 + "The game did not start": "Il gioco non si è avviato",
 + "The app did not start": "L'app non si è avviata",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster richiede almeno 1 GB di spazio libero sulla scheda",
++ "PortMaster's files on the card could not be repaired": "Impossibile riparare i file di PortMaster sulla scheda",
 + "It was stopped. You can try again.": "È stato interrotto. Puoi riprovare.",
 + "Incompatible (this device)": "Incompatibile (questo dispositivo)",
 + "Native pixels not available on this GPU": "Pixel nativi non disponibili su questa GPU",
@@ -3149,6 +3153,7 @@ index fabc43cd0d8..6d646fe7d86 100644
 + "The updater stopped unexpectedly.": "Il programma di aggiornamento si è interrotto in modo imprevisto.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nessun file di aggiornamento trovato.\nCopia un file di aggiornamento Thimsy (.update.tar) nella cartella principale di un'unità o della scheda e riprova.",
 + "Thimsy %s is installed.": "Thimsy %s è installato.",
++ "Thimsy could not start. Hold Power to switch off.": "Impossibile avviare Thimsy. Tieni premuto Power per spegnere.",
 + "The system update is installed.": "L'aggiornamento di sistema è installato.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Impossibile avviare l'aggiornamento a Thimsy %s. Il sistema non è stato modificato.",
 + "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato.",
@@ -3288,7 +3293,7 @@ index fabc43cd0d8..6d646fe7d86 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..d91aa63ed4b 100644
+index 727476b8ab2..fcc8cff778f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4350,7 +4355,7 @@ index 727476b8ab2..d91aa63ed4b 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5110,6 +5115,7 @@ index 727476b8ab2..d91aa63ed4b 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "オフ: Nano はタッチスクリーンを無視し、コントローラー (とマウス) の入力のみを受け付けます。ゲームやアプリにはタッチが引き続き届きます。",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "再起動までオフ: ゲームが %2$s を受け取ります。ショートカット、長押しで終了、ブラウザー操作、マウスモードは停止。%1$s でこのメニューを開きます。",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "再起動までオフ: ブラウザー操作とマウスモードは停止。%s でこのメニューを開きます。",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "マウスが必要なプログラムのために、十字キーまたはスティックでポインターを動かします。Select + R1 を2秒間押し続けてもオン/オフできます。",
 + "Games get %s": "%s をゲームへ",
 + "On Slide Down": "スライドを下げたとき",
 + "On Slide Up": "スライドを上げたとき",
@@ -5852,6 +5858,7 @@ index 727476b8ab2..d91aa63ed4b 100644
 + "Close the game first: installing BIOS files restarts emulators.": "先にゲームを終了してください。BIOS ファイルをインストールするとエミュレーターが再起動します。",
 + "Close the game first.": "先にゲームを終了してください。",
 + "Finishing an earlier BIOS install...": "前回の BIOS インストールを完了しています...",
++ "Finishing the update": "更新を仕上げています",
 + "A BIOS install is running. Try again when it finishes.": "BIOS をインストール中です。終わってからもう一度お試しください。",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: blueMSX フォルダーの別のコピーは無視されました。",
 + "BIOS (256 KB flash)": "BIOS（256 KB フラッシュ）",
@@ -6398,6 +6405,8 @@ index 727476b8ab2..d91aa63ed4b 100644
 + "The game list changed. Select the game again.": "ゲームリストが変わりました。もう一度ゲームを選択してください。",
 + "The game did not start": "ゲームを起動できませんでした",
 + "The app did not start": "アプリを起動できませんでした",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMasterにはカードに1 GB以上の空き容量が必要です",
++ "PortMaster's files on the card could not be repaired": "カード上のPortMasterのファイルを修復できませんでした",
 + "It was stopped. You can try again.": "停止しました。もう一度お試しください。",
 + "Incompatible (this device)": "互換性なし (このデバイス)",
 + "Native pixels not available on this GPU": "このGPUではネイティブピクセルを使用できません",
@@ -6418,6 +6427,7 @@ index 727476b8ab2..d91aa63ed4b 100644
 + "The updater stopped unexpectedly.": "更新プログラムが予期せず停止しました。",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "更新ファイルが見つかりませんでした。\nThimsy の更新ファイル (.update.tar) をドライブまたはカードの最上位にコピーして、もう一度お試しください。",
 + "Thimsy %s is installed.": "Thimsy %s がインストールされました。",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy を開始できませんでした。Power を長押しすると電源が切れます。",
 + "The system update is installed.": "システム更新がインストールされました。",
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s への更新を開始できませんでした。システムは変更されていません。",
 + "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。",
@@ -6557,7 +6567,7 @@ index 727476b8ab2..d91aa63ed4b 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..ee0ea407c49 100644
+index 88e9a1716f1..63ef42b6a03 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7619,7 +7629,7 @@ index 88e9a1716f1..ee0ea407c49 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8379,6 +8389,7 @@ index 88e9a1716f1..ee0ea407c49 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "끄기: Nano가 터치스크린을 무시하고 컨트롤러(및 마우스) 입력만 받습니다. 게임과 앱에는 터치가 계속 전달됩니다.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "다시 시작할 때까지 끄기: 게임이 %2$s 버튼을 받습니다. 단축키, 길게 눌러 종료, 브라우저 조작, 마우스 모드가 멈춥니다. %1$s 버튼으로 이 메뉴를 엽니다.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "다시 시작할 때까지 끄기: 브라우저 조작과 마우스 모드가 멈춥니다. %s 버튼으로 이 메뉴를 엽니다.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "마우스가 필요한 프로그램에서 D-Pad나 스틱으로 포인터를 움직입니다. Select + R1을 2초 동안 눌러도 켜거나 끌 수 있습니다.",
 + "Games get %s": "게임이 %s 버튼을 받음",
 + "On Slide Down": "슬라이드를 내렸을 때",
 + "On Slide Up": "슬라이드를 올렸을 때",
@@ -9121,6 +9132,7 @@ index 88e9a1716f1..ee0ea407c49 100644
 + "Close the game first: installing BIOS files restarts emulators.": "먼저 게임을 종료하세요. BIOS 파일을 설치하면 에뮬레이터가 다시 시작됩니다.",
 + "Close the game first.": "먼저 게임을 종료하세요.",
 + "Finishing an earlier BIOS install...": "이전 BIOS 설치를 마무리하는 중...",
++ "Finishing the update": "업데이트 마무리 중",
 + "A BIOS install is running. Try again when it finishes.": "BIOS 설치가 진행 중입니다. 끝난 뒤 다시 시도하세요.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: blueMSX 폴더의 다른 사본은 무시되었습니다.",
 + "BIOS (256 KB flash)": "BIOS (256 KB 플래시)",
@@ -9667,6 +9679,8 @@ index 88e9a1716f1..ee0ea407c49 100644
 + "The game list changed. Select the game again.": "게임 목록이 바뀌었습니다. 게임을 다시 선택하세요.",
 + "The game did not start": "게임이 시작되지 않았습니다",
 + "The app did not start": "앱이 시작되지 않았습니다",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster를 사용하려면 카드에 1 GB 이상의 여유 공간이 필요합니다",
++ "PortMaster's files on the card could not be repaired": "카드에 있는 PortMaster 파일을 복구할 수 없습니다",
 + "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다.",
 + "Incompatible (this device)": "호환되지 않음 (이 기기)",
 + "Native pixels not available on this GPU": "이 GPU에서는 원본 픽셀을 사용할 수 없습니다",
@@ -9687,6 +9701,7 @@ index 88e9a1716f1..ee0ea407c49 100644
 + "The updater stopped unexpectedly.": "업데이트 프로그램이 예기치 않게 중지되었습니다.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "업데이트 파일을 찾을 수 없습니다.\nThimsy 업데이트 파일(.update.tar)을 드라이브나 카드의 최상위에 복사한 후 다시 시도하세요.",
 + "Thimsy %s is installed.": "Thimsy %s이(가) 설치되었습니다.",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy를 시작할 수 없습니다. 전원을 끄려면 Power를 길게 누르세요.",
 + "The system update is installed.": "시스템 업데이트가 설치되었습니다.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s(으)로의 업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
 + "The update could not start. The system was not changed.": "업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
@@ -9827,10 +9842,10 @@ index 88e9a1716f1..ee0ea407c49 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..814352a146d
+index 00000000000..82ab276299d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3896 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -11267,6 +11282,7 @@ index 00000000000..814352a146d
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Av: Nano ignorerer berøringsskjermen og tar bare imot inndata fra kontroller (og mus). Spill og apper får fortsatt berøring.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Av til omstart: spill får %2$s. Hurtigtaster, hold for å avslutte, nettleserkontroller og musemodus stopper. %1$s åpner denne menyen.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Av til omstart: nettleserkontroller og musemodus stopper. %s åpner denne menyen.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad eller en spak flytter en musepeker for programmer som trenger det. Select + R1 holdt i 2 sekunder slår det også av eller på.",
 + "Games get %s": "Spill får %s",
 + "On": "På",
 + "On Slide Down": "Ved skyv ned",
@@ -13023,6 +13039,7 @@ index 00000000000..814352a146d
 + "Close the game first: installing BIOS files restarts emulators.": "Lukk spillet først: installering av BIOS-filer starter emulatorene på nytt.",
 + "Close the game first.": "Lukk spillet først.",
 + "Finishing an earlier BIOS install...": "Fullfører en tidligere BIOS-installasjon...",
++ "Finishing the update": "Fullfører oppdateringen",
 + "A BIOS install is running. Try again when it finishes.": "En BIOS-installasjon pågår. Prøv igjen når den er ferdig.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: en annen kopi av blueMSX-mappene ble ignorert.",
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
@@ -13569,6 +13586,8 @@ index 00000000000..814352a146d
 + "The game list changed. Select the game again.": "Spillisten er endret. Velg spillet på nytt.",
 + "The game did not start": "Spillet startet ikke",
 + "The app did not start": "Appen startet ikke",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster trenger minst 1 GB ledig plass på kortet",
++ "PortMaster's files on the card could not be repaired": "PortMasters filer på kortet kunne ikke repareres",
 + "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen.",
 + "Incompatible (this device)": "Inkompatibel (denne enheten)",
 + "Native pixels not available on this GPU": "Opprinnelige piksler er ikke tilgjengelige på denne GPU-en",
@@ -13589,6 +13608,7 @@ index 00000000000..814352a146d
 + "The updater stopped unexpectedly.": "Oppdateringsprogrammet stoppet uventet.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Fant ingen oppdateringsfiler.\nKopier en Thimsy-oppdateringsfil (.update.tar) til øverste nivå på en stasjon eller kortet, og prøv igjen.",
 + "Thimsy %s is installed.": "Thimsy %s er installert.",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy kunne ikke starte. Hold Power for å slå av.",
 + "The system update is installed.": "Systemoppdateringen er installert.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Oppdateringen til Thimsy %s kunne ikke starte. Systemet ble ikke endret.",
 + "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret.",
@@ -13728,7 +13748,7 @@ index 00000000000..814352a146d
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..30fc93fbadf 100644
+index 4b29a41811b..374bea3625f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14790,7 +14810,7 @@ index 4b29a41811b..30fc93fbadf 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -15550,6 +15570,7 @@ index 4b29a41811b..30fc93fbadf 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Uit: Nano negeert het touchscreen en accepteert alleen invoer van controller (en muis). Games en apps krijgen nog wel aanraking.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Uit tot herstart: games krijgen %2$s. Sneltoetsen, vasthouden om te stoppen, browserbediening en muismodus staan uit. %1$s opent dit menu.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Uit tot herstart: browserbediening en muismodus staan uit. %s opent dit menu.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "De D-Pad of een stick beweegt een muisaanwijzer, voor programma's die er een nodig hebben. Select + R1 2 seconden ingedrukt houden zet het ook aan of uit.",
 + "Games get %s": "Games krijgen %s",
 + "On Slide Down": "Bij omlaag schuiven",
 + "On Slide Up": "Bij omhoog schuiven",
@@ -16292,6 +16313,7 @@ index 4b29a41811b..30fc93fbadf 100644
 + "Close the game first: installing BIOS files restarts emulators.": "Sluit eerst het spel: het installeren van BIOS-bestanden herstart emulators.",
 + "Close the game first.": "Sluit eerst het spel.",
 + "Finishing an earlier BIOS install...": "Een eerdere BIOS-installatie wordt afgerond...",
++ "Finishing the update": "Update voltooien",
 + "A BIOS install is running. Try again when it finishes.": "Er loopt een BIOS-installatie. Probeer het opnieuw als die klaar is.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: een andere kopie van de blueMSX-mappen is genegeerd.",
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
@@ -16838,6 +16860,8 @@ index 4b29a41811b..30fc93fbadf 100644
 + "The game list changed. Select the game again.": "De gamelijst is gewijzigd. Selecteer de game opnieuw.",
 + "The game did not start": "De game is niet gestart",
 + "The app did not start": "De app is niet gestart",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster heeft minstens 1 GB vrije ruimte op de kaart nodig",
++ "PortMaster's files on the card could not be repaired": "De bestanden van PortMaster op de kaart konden niet worden hersteld",
 + "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen.",
 + "Incompatible (this device)": "Incompatibel (dit apparaat)",
 + "Native pixels not available on this GPU": "Native pixels niet beschikbaar op deze GPU",
@@ -16858,6 +16882,7 @@ index 4b29a41811b..30fc93fbadf 100644
 + "The updater stopped unexpectedly.": "Het updateprogramma is onverwacht gestopt.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Er zijn geen updatebestanden gevonden.\nKopieer een Thimsy-updatebestand (.update.tar) naar het hoogste niveau van een schijf of de kaart en probeer het opnieuw.",
 + "Thimsy %s is installed.": "Thimsy %s is geïnstalleerd.",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy kon niet starten. Houd Power ingedrukt om uit te schakelen.",
 + "The system update is installed.": "De systeemupdate is geïnstalleerd.",
 + "The update to Thimsy %s could not start. The system was not changed.": "De update naar Thimsy %s kon niet starten. Het systeem is niet gewijzigd.",
 + "The update could not start. The system was not changed.": "De update kon niet starten. Het systeem is niet gewijzigd.",
@@ -16997,7 +17022,7 @@ index 4b29a41811b..30fc93fbadf 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..6e06e5a919e 100644
+index 15afaff1086..c0d4af25fdb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18060,7 +18085,7 @@ index 15afaff1086..6e06e5a919e 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18820,6 +18845,7 @@ index 15afaff1086..6e06e5a919e 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Wyłączone: Nano ignoruje ekran dotykowy i przyjmuje tylko dane z kontrolera (i myszy). Gry i aplikacje nadal otrzymują dotyk.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Wyłączone do restartu: gry dostają %2$s. Skróty, przytrzymanie, by wyjść, sterowanie przeglądarką i tryb myszy nie działają. %1$s otwiera to menu.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Wyłączone do restartu: sterowanie przeglądarką i tryb myszy nie działają. %s otwiera to menu.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad lub drążek porusza wskaźnikiem myszy w programach, które go wymagają. Przytrzymanie Select + R1 przez 2 sekundy też go włącza lub wyłącza.",
 + "Games get %s": "Gry dostają %s",
 + "On Slide Down": "Przy przesunięciu w dół",
 + "On Slide Up": "Przy przesunięciu w górę",
@@ -19562,6 +19588,7 @@ index 15afaff1086..6e06e5a919e 100644
 + "Close the game first: installing BIOS files restarts emulators.": "Najpierw zamknij grę: instalacja plików BIOS uruchamia emulatory ponownie.",
 + "Close the game first.": "Najpierw zamknij grę.",
 + "Finishing an earlier BIOS install...": "Kończenie wcześniejszej instalacji BIOS...",
++ "Finishing the update": "Kończenie aktualizacji",
 + "A BIOS install is running. Try again when it finishes.": "Trwa instalacja BIOS. Spróbuj ponownie, gdy się zakończy.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: pominięto inną kopię folderów blueMSX.",
 + "BIOS (256 KB flash)": "BIOS (flash 256 KB)",
@@ -20108,6 +20135,8 @@ index 15afaff1086..6e06e5a919e 100644
 + "The game list changed. Select the game again.": "Lista gier się zmieniła. Wybierz grę ponownie.",
 + "The game did not start": "Gra się nie uruchomiła",
 + "The app did not start": "Aplikacja się nie uruchomiła",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster potrzebuje co najmniej 1 GB wolnego miejsca na karcie",
++ "PortMaster's files on the card could not be repaired": "Nie udało się naprawić plików PortMaster na karcie",
 + "It was stopped. You can try again.": "Została zatrzymana. Możesz spróbować ponownie.",
 + "Incompatible (this device)": "Niekompatybilny (to urządzenie)",
 + "Native pixels not available on this GPU": "Natywne piksele niedostępne na tym GPU",
@@ -20128,6 +20157,7 @@ index 15afaff1086..6e06e5a919e 100644
 + "The updater stopped unexpectedly.": "Program aktualizacji nieoczekiwanie się zatrzymał.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nie znaleziono plików aktualizacji.\nSkopiuj plik aktualizacji Thimsy (.update.tar) do katalogu głównego dysku lub karty i spróbuj ponownie.",
 + "Thimsy %s is installed.": "Thimsy %s jest zainstalowany.",
++ "Thimsy could not start. Hold Power to switch off.": "Nie udało się uruchomić Thimsy. Przytrzymaj Power, aby wyłączyć.",
 + "The system update is installed.": "Aktualizacja systemu jest zainstalowana.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji do Thimsy %s. System nie został zmieniony.",
 + "The update could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji. System nie został zmieniony.",
@@ -20267,7 +20297,7 @@ index 15afaff1086..6e06e5a919e 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..b3f26537933 100644
+index 319c4a507b1..b631075eae2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21329,7 +21359,7 @@ index 319c4a507b1..b3f26537933 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22089,6 +22119,7 @@ index 319c4a507b1..b3f26537933 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Desligado: o Nano ignora a tela sensível ao toque e aceita só entrada de controle (e mouse). Jogos e apps ainda recebem o toque.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Desligado até reiniciar: os jogos recebem %2$s. Atalhos, segurar para sair, controles do navegador e modo mouse param. %1$s abre este menu.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Desligado até reiniciar: controles do navegador e modo mouse param. %s abre este menu.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "O D-Pad ou um analógico move um ponteiro de mouse, para programas que precisam dele. Segurar Select + R1 por 2 segundos também o liga ou desliga.",
 + "Games get %s": "Os jogos recebem %s",
 + "On Slide Down": "Ao deslizar para baixo",
 + "On Slide Up": "Ao deslizar para cima",
@@ -22831,6 +22862,7 @@ index 319c4a507b1..b3f26537933 100644
 + "Close the game first: installing BIOS files restarts emulators.": "Feche primeiro o jogo: instalar ficheiros BIOS reinicia os emuladores.",
 + "Close the game first.": "Feche primeiro o jogo.",
 + "Finishing an earlier BIOS install...": "A concluir uma instalação de BIOS anterior...",
++ "Finishing the update": "Concluindo a atualização",
 + "A BIOS install is running. Try again when it finishes.": "Está a decorrer uma instalação de BIOS. Tente novamente quando terminar.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: outra cópia das pastas do blueMSX foi ignorada.",
 + "BIOS (256 KB flash)": "BIOS (flash de 256 KB)",
@@ -23377,6 +23409,8 @@ index 319c4a507b1..b3f26537933 100644
 + "The game list changed. Select the game again.": "A lista de jogos mudou. Selecione o jogo novamente.",
 + "The game did not start": "O jogo não iniciou",
 + "The app did not start": "O app não iniciou",
++ "PortMaster needs at least 1 GB of free space on the card": "O PortMaster precisa de pelo menos 1 GB de espaço livre no cartão",
++ "PortMaster's files on the card could not be repaired": "Não foi possível reparar os arquivos do PortMaster no cartão",
 + "It was stopped. You can try again.": "Foi interrompido. Você pode tentar de novo.",
 + "Incompatible (this device)": "Incompatível (este dispositivo)",
 + "Native pixels not available on this GPU": "Píxeis nativos não disponíveis nesta GPU",
@@ -23397,6 +23431,7 @@ index 319c4a507b1..b3f26537933 100644
 + "The updater stopped unexpectedly.": "O atualizador parou inesperadamente.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nenhum arquivo de atualização foi encontrado.\nCopie um arquivo de atualização do Thimsy (.update.tar) para a raiz de uma unidade ou do cartão e tente novamente.",
 + "Thimsy %s is installed.": "Thimsy %s está instalado.",
++ "Thimsy could not start. Hold Power to switch off.": "Não foi possível iniciar o Thimsy. Mantenha Power pressionado para desligar.",
 + "The system update is installed.": "A atualização do sistema está instalada.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Não foi possível iniciar a atualização para o Thimsy %s. O sistema não foi alterado.",
 + "The update could not start. The system was not changed.": "Não foi possível iniciar a atualização. O sistema não foi alterado.",
@@ -23536,7 +23571,7 @@ index 319c4a507b1..b3f26537933 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..50da4650528 100644
+index 82805fed7da..f29280f17ab 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24598,7 +24633,7 @@ index 82805fed7da..50da4650528 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1754,2143 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25358,6 +25393,7 @@ index 82805fed7da..50da4650528 100644
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Выключено: Nano игнорирует сенсорный экран и принимает ввод только с контроллера (и мыши). Игры и приложения по-прежнему получают касания.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Выключено до перезапуска: %2$s получают игры. Не работают горячие клавиши, выход удержанием, браузер и мышь. %1$s открывает это меню.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Выключено до перезапуска: не работают браузер и мышь. %s открывает это меню.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad или стик двигает указатель мыши для программ, которым он нужен. Удержание Select + R1 в течение 2 секунд тоже включает и выключает его.",
 + "Games get %s": "Игры получают %s",
 + "On Slide Down": "При сдвиге вниз",
 + "On Slide Up": "При сдвиге вверх",
@@ -26100,6 +26136,7 @@ index 82805fed7da..50da4650528 100644
 + "Close the game first: installing BIOS files restarts emulators.": "Сначала закройте игру: установка файлов BIOS перезапускает эмуляторы.",
 + "Close the game first.": "Сначала закройте игру.",
 + "Finishing an earlier BIOS install...": "Завершается предыдущая установка BIOS...",
++ "Finishing the update": "Завершение обновления",
 + "A BIOS install is running. Try again when it finishes.": "Идёт установка BIOS. Повторите попытку, когда она закончится.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: другая копия папок blueMSX была пропущена.",
 + "BIOS (256 KB flash)": "BIOS (флеш 256 КБ)",
@@ -26646,6 +26683,8 @@ index 82805fed7da..50da4650528 100644
 + "The game list changed. Select the game again.": "Список игр изменился. Выберите игру ещё раз.",
 + "The game did not start": "Игра не запустилась",
 + "The app did not start": "Приложение не запустилось",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster требуется не менее 1 ГБ свободного места на карте",
++ "PortMaster's files on the card could not be repaired": "Не удалось восстановить файлы PortMaster на карте",
 + "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова.",
 + "Incompatible (this device)": "Несовместимо (это устройство)",
 + "Native pixels not available on this GPU": "Исходные пиксели недоступны на этом GPU",
@@ -26666,6 +26705,7 @@ index 82805fed7da..50da4650528 100644
 + "The updater stopped unexpectedly.": "Программа обновления неожиданно остановилась.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Файлы обновления не найдены.\nСкопируйте файл обновления Thimsy (.update.tar) в корень накопителя или карты и повторите попытку.",
 + "Thimsy %s is installed.": "Thimsy %s установлена.",
++ "Thimsy could not start. Hold Power to switch off.": "Не удалось запустить Thimsy. Удерживайте Power, чтобы выключить.",
 + "The system update is installed.": "Обновление системы установлено.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Не удалось запустить обновление до Thimsy %s. Система не изменена.",
 + "The update could not start. The system was not changed.": "Не удалось запустить обновление. Система не изменена.",
@@ -26806,10 +26846,10 @@ index 82805fed7da..50da4650528 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..7f6b2274df3
+index 00000000000..4385ae11ff6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3896 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -28246,6 +28286,7 @@ index 00000000000..7f6b2274df3
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "Av: Nano ignorerar pekskärmen och tar bara emot inmatning från handkontroll (och mus). Spel och appar får fortfarande touch.",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "Av till omstart: spel får %2$s. Snabbtangenter, håll för att avsluta, webbläsarkontroller och musläge stoppas. %1$s öppnar den här menyn.",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "Av till omstart: webbläsarkontroller och musläge stoppas. %s öppnar den här menyn.",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad eller en spak flyttar en muspekare, för program som behöver en. Select + R1 nedtryckt i 2 sekunder slår också på eller av det.",
 + "Games get %s": "Spel får %s",
 + "On": "På",
 + "On Slide Down": "Vid skjutning ned",
@@ -30002,6 +30043,7 @@ index 00000000000..7f6b2274df3
 + "Close the game first: installing BIOS files restarts emulators.": "Stäng spelet först: installation av BIOS-filer startar om emulatorerna.",
 + "Close the game first.": "Stäng spelet först.",
 + "Finishing an earlier BIOS install...": "Slutför en tidigare BIOS-installation...",
++ "Finishing the update": "Slutför uppdateringen",
 + "A BIOS install is running. Try again when it finishes.": "En BIOS-installation pågår. Försök igen när den är klar.",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: en annan kopia av blueMSX-mapparna ignorerades.",
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
@@ -30548,6 +30590,8 @@ index 00000000000..7f6b2274df3
 + "The game list changed. Select the game again.": "Spellistan har ändrats. Välj spelet igen.",
 + "The game did not start": "Spelet startade inte",
 + "The app did not start": "Appen startade inte",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster behöver minst 1 GB ledigt utrymme på kortet",
++ "PortMaster's files on the card could not be repaired": "PortMasters filer på kortet kunde inte repareras",
 + "It was stopped. You can try again.": "Den stoppades. Du kan försöka igen.",
 + "Incompatible (this device)": "Inkompatibel (den här enheten)",
 + "Native pixels not available on this GPU": "Ursprungliga pixlar är inte tillgängliga på denna GPU",
@@ -30568,6 +30612,7 @@ index 00000000000..7f6b2274df3
 + "The updater stopped unexpectedly.": "Uppdateringsprogrammet stoppades oväntat.",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Inga uppdateringsfiler hittades.\nKopiera en Thimsy-uppdateringsfil (.update.tar) till översta nivån på en enhet eller kortet och försök igen.",
 + "Thimsy %s is installed.": "Thimsy %s är installerat.",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy kunde inte starta. Håll ned Power för att stänga av.",
 + "The system update is installed.": "Systemuppdateringen är installerad.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Uppdateringen till Thimsy %s kunde inte starta. Systemet ändrades inte.",
 + "The update could not start. The system was not changed.": "Uppdateringen kunde inte starta. Systemet ändrades inte.",
@@ -30708,10 +30753,10 @@ index 00000000000..7f6b2274df3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..5df28ee0cf5
+index 00000000000..653fdb8faa7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3896 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -32148,6 +32193,7 @@ index 00000000000..5df28ee0cf5
 + "Off: Nano ignores the touchscreen and takes only controller (and mouse) input. Games and apps still get touch.": "ปิด: Nano จะไม่สนใจหน้าจอสัมผัสและรับอินพุตจากคอนโทรลเลอร์ (และเมาส์) เท่านั้น เกมและแอปยังรับการสัมผัสได้",
 + "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.": "ปิดจนกว่าจะรีสตาร์ท: เกมได้รับ %2$s ปุ่มลัด การกดค้างเพื่อออก ตัวควบคุมเบราว์เซอร์ และโหมดเมาส์จะหยุด %1$s เปิดเมนูนี้",
 + "Off until restart: browser controls and mouse mode stop. %s opens this menu.": "ปิดจนกว่าจะรีสตาร์ท: ตัวควบคุมเบราว์เซอร์และโหมดเมาส์จะหยุด %s เปิดเมนูนี้",
++ "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.": "D-Pad หรือแท่งอนาล็อกจะเลื่อนตัวชี้เมาส์ สำหรับโปรแกรมที่ต้องใช้ กด Select + R1 ค้างไว้ 2 วินาทีเพื่อเปิดหรือปิดได้เช่นกัน",
 + "Games get %s": "เกมได้รับ %s",
 + "On": "เปิด",
 + "On Slide Down": "เมื่อเลื่อนลง",
@@ -33904,6 +33950,7 @@ index 00000000000..5df28ee0cf5
 + "Close the game first: installing BIOS files restarts emulators.": "ปิดเกมก่อน: การติดตั้งไฟล์ BIOS จะรีสตาร์ทอีมูเลเตอร์",
 + "Close the game first.": "ปิดเกมก่อน",
 + "Finishing an earlier BIOS install...": "กำลังเสร็จสิ้นการติดตั้ง BIOS ก่อนหน้า...",
++ "Finishing the update": "กำลังดำเนินการอัปเดตให้เสร็จ",
 + "A BIOS install is running. Try again when it finishes.": "กำลังติดตั้ง BIOS ลองอีกครั้งเมื่อเสร็จแล้ว",
 + "MSX: another copy of the blueMSX folders was ignored.": "MSX: ข้ามสำเนาอื่นของโฟลเดอร์ blueMSX",
 + "BIOS (256 KB flash)": "BIOS (แฟลช 256 KB)",
@@ -34450,6 +34497,8 @@ index 00000000000..5df28ee0cf5
 + "The game list changed. Select the game again.": "รายการเกมเปลี่ยนไป เลือกเกมอีกครั้ง",
 + "The game did not start": "เกมไม่เริ่มทำงาน",
 + "The app did not start": "แอปไม่เริ่มทำงาน",
++ "PortMaster needs at least 1 GB of free space on the card": "PortMaster ต้องการพื้นที่ว่างในการ์ดอย่างน้อย 1 GB",
++ "PortMaster's files on the card could not be repaired": "ไม่สามารถซ่อมแซมไฟล์ของ PortMaster ในการ์ดได้",
 + "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้",
 + "Incompatible (this device)": "เข้ากันไม่ได้ (อุปกรณ์นี้)",
 + "Native pixels not available on this GPU": "ไม่สามารถใช้พิกเซลดั้งเดิมบน GPU นี้",
@@ -34470,6 +34519,7 @@ index 00000000000..5df28ee0cf5
 + "The updater stopped unexpectedly.": "โปรแกรมอัปเดตหยุดทำงานโดยไม่คาดคิด",
 + "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "ไม่พบไฟล์อัปเดต\nคัดลอกไฟล์อัปเดต Thimsy (.update.tar) ไปไว้ที่ระดับบนสุดของไดรฟ์หรือการ์ด แล้วลองอีกครั้ง",
 + "Thimsy %s is installed.": "ติดตั้ง Thimsy %s แล้ว",
++ "Thimsy could not start. Hold Power to switch off.": "Thimsy เริ่มต้นไม่ได้ กด Power ค้างไว้เพื่อปิดเครื่อง",
 + "The system update is installed.": "ติดตั้งการอัปเดตระบบแล้ว",
 + "The update to Thimsy %s could not start. The system was not changed.": "การอัปเดตเป็น Thimsy %s เริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
 + "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",

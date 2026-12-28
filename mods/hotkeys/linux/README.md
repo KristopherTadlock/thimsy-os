@@ -27,16 +27,28 @@ an Android emulator's and is not installed on Linux.
 - `menu_row`: `true` adds a "`<name>` Menu" row to Nano's Quick Menu over the
   profile's games, which closes the Quick Menu and runs the profile's `menu`
   action (parity item 21, `nano/NanoQuickEmuMenu.h`; thimsy-padd runs it once
-  the game has resumed). For an emulator whose own menu opens with a key the
+  the game has resumed), over a game and over the emulator opened from
+  Applications. For an emulator whose own menu opens with a key the
   handheld lacks (SeedlessDS: Android's Back). A JSON boolean, and only with a
   `menu` action, here or in the shared profile. Linux only: a shared profile
   never has it, so Android's Quick Menu is unchanged.
+- `no_menu`: `{definition: why}`, for a program with no menu of its own to open
+  (Mupen64Plus). Not in the image's profiles.
+- `menu_elsewhere`: `{definition: how}`, for a program with a menu that the
+  handheld's buttons open without Nano: the Quick Menu has no row for it.
+  RetroArch's opens with its own L1 + R1 + Start + Select, over a game and in
+  RetroArch started from Applications (docs/linux/DECISIONS.md CU-ARCD-RA-MENU).
+  Not in the image's profiles.
+
+Every definition has `menu_row` or a line in `no_menu` or `menu_elsewhere`, which
+`linux/tests/test_hotkey_profiles.py` checks (CU-ARCD-PAD-MENUS-2).
 
 A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
 `"requires"` only when it is set once (`"mode": "once"` or `"onceIfDefault"`,
 or `"onceFile": true`): the sharp bilinear defaults (owner54-6,
 docs/linux/DECISIONS.md CU-SYNC56-7), PPSSPP's own update check turned off
-(CU-IMAGE-APPS-4) and the players' bindings (OA-86).
+(CU-IMAGE-APPS-4), PPSSPP's shoulder buttons (CU-ARCD-PAD-MENUS-3) and the
+players' bindings (OA-86).
 Its `requires` names a file the image installs under `/usr/share/`, Thimsy's
 shaders in `/usr/share/retroarch/shaders/shaders_glsl/thimsy/` (the retroarch
 package's copy of `mods/shaders/thimsy`), never a user's file;

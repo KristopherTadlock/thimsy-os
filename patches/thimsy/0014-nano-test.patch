@@ -7950,10 +7950,10 @@ index 00000000000..f5a58db3c12
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..8cfcc2a30b8
+index 00000000000..cdef8759df3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,2796 @@
+@@ -0,0 +1,2810 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -7963,6 +7963,7 @@ index 00000000000..8cfcc2a30b8
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
++#include <link.h>
 +#include <signal.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -8073,6 +8074,19 @@ index 00000000000..8cfcc2a30b8
 +};
 +
 +}  // namespace
++
++// The copy buffers were thread_local arrays: 384 KB in every thread of Nano's, and no thread with a
++// small stack could start (the home's page lock ran before the menu on the RG ARC-D). What each thread
++// is given for this program's thread_local variables stays small.
++TEST(FileJobThreads, NoCopyBufferInEveryThread) {
++  size_t block = 0;
++  dl_iterate_phdr([](dl_phdr_info* info, size_t, void* out) {
++    for (int i = 0; i < info->dlpi_phnum; i++)
++      if (info->dlpi_phdr[i].p_type == PT_TLS) *static_cast<size_t*>(out) = info->dlpi_phdr[i].p_memsz;
++    return 1;   // the first is the program itself
++  }, &block);
++  EXPECT_LT(block, 16u * 1024);
++}
 +
 +// ---- never overwrites ----
 +
@@ -15252,7 +15266,7 @@ index 00000000000..14a4eeba0fd
 +deadzone_mode = scaled_radial
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini
 new file mode 100644
-index 00000000000..4e3316f309e
+index 00000000000..618931a460b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ppsspp/storage/~2econfig/ppsspp/PSP/SYSTEM/controls.ini
 @@ -0,0 +1,21 @@
@@ -15267,8 +15281,8 @@ index 00000000000..4e3316f309e
 +Triangle = 10-188
 +Start = 10-197
 +Select = 10-196
-+L = 10-192
-+R = 10-193
++L = 10-193
++R = 10-192
 +An.Up = 10-4003
 +An.Down = 10-4002
 +An.Left = 10-4001
@@ -15276,7 +15290,7 @@ index 00000000000..4e3316f309e
 +Pause = 10-4
 +Fast-forward = 10-4034
 +Save State = 1-131
-+Load State = 10-196:10-192
++Load State = 10-196:10-193
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg
 new file mode 100644
 index 00000000000..8b51540d4c1
@@ -17158,10 +17172,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..6363e181c3e
+index 00000000000..4173a4d686f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,267 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -17252,6 +17266,12 @@ index 00000000000..6363e181c3e
 +    {"home": true, "hotkeys": true, "want": "home"},
 +    {"home": true, "hotkeys": false, "want": "home"}
 +  ],
++  "function_is_home": [
++    {"name": "Android's HOME key, a Back button too", "android_home": true, "back": true, "want": true, "hold_ms": 3000},
++    {"name": "Android's HOME key alone", "android_home": true, "back": false, "want": true, "hold_ms": 2000},
++    {"name": "a function button and a Back button: Back's hold goes home", "android_home": false, "back": true, "want": false, "hold_ms": 3000},
++    {"name": "a single function button (RG ARC-D, RG ARC-S)", "android_home": false, "back": false, "want": true, "hold_ms": 2000}
++  ],
 +  "button_map": [
 +    {"name": "bottom on the built-in pad, gammapad off", "setting": "FACE_SOUTH", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 96},
 +    {"name": "right on the built-in pad", "setting": "FACE_EAST", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 97},
@@ -17293,7 +17313,7 @@ index 00000000000..6363e181c3e
 +    {"name": "one button: the old switch", "combo": "BUTTON_THUMBL", "legacy": "0", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
 +    {"name": "none in lower case is not Off", "combo": "none", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"}
 +  ],
-+  "combo_step_note": "Keys through the chord over a game (NanoHotkeyCombo.h step, ThimsyDeviceKeys.comboStep). A step's fresh defaults to down, dev to 0, can_arm to true, other_held and hotkey to false; held to the chord's own down state with this key's; combo to the sequence's, and a step's stays for the rest.",
++  "combo_step_note": "Keys through the chord over a game (NanoHotkeyCombo.h step, ThimsyDeviceKeys.comboStep). A step's fresh defaults to down, dev to 0, can_arm to true, other_held and hotkey to false; held to the chord's own down state with this key's; combo to the sequence's, and a step's stays for the rest. A hotkey runs as its button is let go: want wait (its press is kept from the game until then), hotkey (run it now), give (the other shoulder button's press was kept: the game gets it now). l1 and r1 are the shoulder buttons by position, and the other one is held when the steps hold it; keys the steps do not let go stay held.",
 +  "combo_step": [
 +    {"name": "Start + Select: the second press arms, both up ends it", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 600, "want": ["stop_hold"], "armed": false}]},
 +    {"name": "Start + Select has no window", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 2000, "want": ["stop_hold", "start_hold"], "armed": true}]},
@@ -17303,7 +17323,7 @@ index 00000000000..6363e181c3e
 +    {"name": "not over a game, or Controller Bindings off: no chord", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "can_arm": false, "want": [], "armed": false}]},
 +    {"name": "both from one controller", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "dev": 3, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "dev": 4, "want": [], "armed": false}, {"key": "start", "down": false, "t": 100, "dev": 3, "want": [], "armed": false}, {"key": "start", "down": true, "t": 150, "dev": 4, "want": ["stop_hold", "start_hold"], "armed": true}]},
 +    {"name": "Off: nothing", "combo": "NONE", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}]},
-+    {"name": "a hotkey button runs its hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "hotkey"], "armed": true}]},
++    {"name": "a hotkey button's release runs its hotkey, once", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["hotkey"], "armed": true}, {"key": "select", "down": false, "t": 400, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 450, "want": ["stop_hold"], "armed": false}]},
 +    {"name": "a button that is no hotkey's ends the hold and goes on", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "a", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}]},
 +    {"name": "a combo button set as a hotkey's is never combo + itself", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r3", "down": false, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r3", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold"], "armed": true}]},
 +    {"name": "held past the hold: the quit runs, release cancels nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 3100, "want": [], "armed": true}, {"key": "start", "down": false, "t": 3200, "want": [], "armed": false}]},
@@ -17311,15 +17331,40 @@ index 00000000000..6363e181c3e
 +    {"name": "key-ups that went missing drop the chord", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 500, "held": [false, false], "hotkey": true, "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": true, "t": 600, "hotkey": true, "want": [], "armed": false}]},
 +    {"name": "pressed again with the other's key-up missing: no chord", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": true, "t": 600, "held": [false, true], "want": [], "armed": false}]},
 +    {"name": "the combo changed while armed: dropped", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "a", "down": true, "t": 100, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": [], "armed": false}]},
-+    {"name": "the combo changed while not armed: starts over", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "l3", "down": true, "t": 50, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": [], "armed": false}, {"key": "r3", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}]}
++    {"name": "the combo changed while not armed: starts over", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "l3", "down": true, "t": 50, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": [], "armed": false}, {"key": "start", "down": false, "t": 70, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}]},
++    {"name": "Start let go before the hotkey's button: it still runs", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 200, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["hotkey"], "armed": true}, {"key": "select", "down": false, "t": 400, "want": ["stop_hold"], "armed": false}]},
++    {"name": "both combo buttons let go before the hotkey's: it still runs, once", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 200, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 220, "want": ["stop_hold"], "armed": false}, {"key": "l1", "down": false, "t": 300, "want": ["hotkey"], "armed": false}, {"key": "l1", "down": true, "t": 400, "hotkey": true, "want": [], "armed": false}, {"key": "l1", "down": false, "t": 450, "want": [], "armed": false}]},
++    {"name": "a held hotkey button's repeats run nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 600, "fresh": false, "hotkey": true, "want": [], "armed": true}, {"key": "r1", "down": true, "t": 650, "fresh": false, "hotkey": true, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 700, "want": ["hotkey"], "armed": true}]},
++    {"name": "L1 let go, then R1: two hotkeys, one after the other", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 200, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": ["hotkey"], "armed": true}]},
++    {"name": "another hotkey's button pressed meanwhile: each runs at its own release", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": false, "t": 200, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": false, "t": 250, "want": ["hotkey"], "armed": true}]},
++    {"name": "Start + Select + L1 + R1 runs nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 900, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "l1", "down": false, "t": 1000, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 1100, "want": [], "armed": true}, {"key": "select", "down": false, "t": 1200, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 1250, "want": ["stop_hold"], "armed": false}]},
++    {"name": "Start + Select + R1 + L1 runs nothing either", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": true, "t": 140, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "r1", "down": false, "t": 200, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 220, "want": [], "armed": true}]},
++    {"name": "after L1 + R1 no hotkey runs until Start and Select are let go", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 120, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "r1", "down": false, "t": 200, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 210, "want": [], "armed": true}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": false, "t": 350, "want": [], "armed": true}, {"key": "l2", "down": true, "t": 400, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "l2", "down": false, "t": 450, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": true, "t": 600, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 700, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": false, "t": 750, "want": [], "armed": true}, {"key": "start", "down": false, "t": 800, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 820, "want": ["stop_hold"], "armed": false}, {"key": "start", "down": true, "t": 900, "want": [], "armed": false}, {"key": "select", "down": true, "t": 950, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 1000, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 1100, "want": ["hotkey"], "armed": true}]},
++    {"name": "L1 with no hotkey, then R1: still nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": false, "t": 250, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 260, "want": [], "armed": true}]},
++    {"name": "R1, then L1 with no hotkey: still nothing, and R1 is the game's", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": true, "t": 150, "want": ["stop_hold", "give"], "armed": true}, {"key": "r1", "down": false, "t": 250, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 260, "want": [], "armed": true}]},
++    {"name": "a third button that waited runs nothing once L1 + R1 are both down", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 310, "want": [], "armed": true}, {"key": "l2", "down": false, "t": 320, "want": [], "armed": true}, {"key": "start", "down": false, "t": 400, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 410, "want": ["stop_hold"], "armed": false}]},
++    {"name": "the same with R2 first, and L1 without a hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r2", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": true, "t": 150, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 310, "want": [], "armed": true}, {"key": "r2", "down": false, "t": 320, "want": [], "armed": true}]},
++    {"name": "L1 waits, Start let go, then R1: nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 150, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 310, "want": [], "armed": true}, {"key": "select", "down": false, "t": 400, "want": ["stop_hold"], "armed": false}]},
++    {"name": "L1 waits, Start and Select let go, then R1: nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 150, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 160, "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["give"], "armed": false}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": false}, {"key": "r1", "down": false, "t": 310, "want": [], "armed": false}]},
++    {"name": "L1 and R1 held, then Start + Select: no chord, nothing runs", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "l1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 20, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 50, "other_held": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 90, "other_held": true, "want": [], "armed": false}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": false}, {"key": "r1", "down": false, "t": 310, "want": [], "armed": false}]},
++    {"name": "with L3 + R3 as the combo L1 + R1 are two hotkeys", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 200, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": false, "t": 250, "want": ["hotkey"], "armed": true}]},
++    {"name": "no longer over the game at the release: forgotten", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 200, "can_arm": false, "want": [], "armed": true}]},
++    {"name": "the combo changed while a hotkey waits: forgotten", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 200, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": ["stop_hold"], "armed": false}]},
++    {"name": "key-ups that went missing drop a waiting hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": true, "t": 500, "hotkey": true, "held": [false, false], "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": false, "t": 600, "want": [], "armed": false}]}
 +  ],
 +  "combo_other_buttons_note": "The pad buttons (Android keycodes) whose being held keeps the combo from chording (ThimsyDeviceKeys.comboOtherButtons)",
 +  "combo_other_buttons": [
 +    {"combo": "BUTTON_START+BUTTON_SELECT", "lacks": [108, 109], "has": [96, 97, 99, 100, 102, 103, 104, 105, 106, 107, 19, 20, 21, 22]},
 +    {"combo": "BUTTON_THUMBL+BUTTON_THUMBR", "lacks": [106, 107], "has": [96, 97, 99, 100, 102, 103, 104, 105, 108, 109, 19, 20, 21, 22]}
 +  ],
-+  "ra_combo_note": "RetroArch's input_menu_toggle_gamepad_combo over the config files one sync covers, by their values (\"\" for none or not readable), with one marker for all of them (NanoHotkeyCombo.h raComboPass). A card copy of a moved file carries Nano's 7: [\"2\", \"7\"] with the marker is put back",
++  "ra_combo_note": "RetroArch's input_menu_toggle_gamepad_combo over the config files one sync covers, by their values (\"\" for none or not readable), with one marker for all of them (NanoHotkeyCombo.h raComboPass). A card copy of a moved file carries Nano's 7: [\"2\", \"7\"] with the marker is put back. 3 (L1 + R1 + Start + Select) is Thimsy's default on Linux, which its file got once (the profile's onceIfDefault rule, before the pass): never moved, and the marker goes with the last 7",
 +  "ra_combo": [
++    {"active": true, "marked": false, "cur": ["3"], "write": [""], "marked_after": false},
++    {"active": true, "marked": true, "cur": ["3"], "write": [""], "marked_after": false},
++    {"active": false, "marked": true, "cur": ["3"], "write": [""], "marked_after": false},
++    {"active": true, "marked": true, "cur": ["3", "7"], "write": ["", ""], "marked_after": true},
++    {"active": false, "marked": true, "cur": ["3", "7"], "write": ["", "2"], "marked_after": false},
++    {"active": true, "marked": false, "cur": ["3", "2"], "write": ["", "7"], "marked_after": true},
 +    {"active": true, "marked": false, "cur": ["2"], "write": ["7"], "marked_after": true},
 +    {"active": true, "marked": true, "cur": ["7"], "write": [""], "marked_after": true},
 +    {"active": true, "marked": true, "cur": ["2"], "write": ["7"], "marked_after": true},
@@ -17343,7 +17388,7 @@ index 00000000000..6363e181c3e
 +    {"active": false, "marked": true, "cur": ["7", ""], "write": ["2", ""], "marked_after": true},
 +    {"active": false, "marked": true, "cur": ["7", "4"], "write": ["2", ""], "marked_after": false}
 +  ],
-+  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true: the Quit Game Button must be held 1 s; off, its press quits; the 3 s holds do not read it), save, load, fastforward, rewind, quit, buttonmap, disc (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, quit or emergency. to_game, where given: the keys whose press the game gets, in order. thimsy-padd's shared_cases_test runs these; no Android test does, so a change here is read against PhoneWindowManager's chord detector (interceptKeyBeforeQueueing, nanoHotkey, mNanoHoldQuit).",
++  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). Every hotkey runs as its button is let go. A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true: the Quit Game Button must be held 1 s; off, its release quits; the 3 s holds do not read it), save, load, fastforward, rewind, quit, buttonmap, disc (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, shader, quit or emergency; a step's acts, where given: those of that step alone. to_game, where given: the keys whose press the game gets, in order, a kept one it gets after all (a step's given) as it gets it. thimsy-padd's shared_cases_test runs these; no Android test does, so a change here is read against PhoneWindowManager's chord detector (interceptKeyBeforeQueueing, nanoHotkey, mNanoHoldQuit).",
 +  "chords": [
 +    {"name": "a tap opens the Quick Menu", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "function + Start: Applications", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "start", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
@@ -17366,7 +17411,7 @@ index 00000000000..6363e181c3e
 +    {"name": "the Quit Game Button let go sooner: nothing", "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 900, "key": "north", "down": false}, {"t": 2000, "tick": true}, {"t": 2100, "key": "function", "down": false}], "want": []},
 +    {"name": "the function button held 3 s on its own quits; its release opens nothing", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 2999, "tick": true}, {"t": 3000, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"]},
 +    {"name": "another key during the hold cancels it", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 200, "key": "north", "down": false}, {"t": 3000, "tick": true}, {"t": 5000, "key": "function", "down": false}], "want": [], "to_game": []},
-+    {"name": "Hold to Quit off: the Quit Game Button quits at once", "quithold": false, "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 150, "key": "north", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
++    {"name": "Hold to Quit off: the Quit Game Button quits without a hold", "quithold": false, "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 150, "key": "north", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
 +    {"name": "Hold to Quit off: the function button held 3 s on its own still quits", "quithold": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 2999, "tick": true}, {"t": 3000, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"]},
 +    {"name": "Universal Hotkeys off: held 10 s is the emergency", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 9999, "tick": true}, {"t": 10000, "tick": true}, {"t": 10100, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "Universal Hotkeys off: no hold to quit, and a tap within 10 s opens the Quick Menu", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 5000, "tick": true}, {"t": 9000, "key": "function", "down": false}], "want": ["summon 1"]},
@@ -17375,7 +17420,27 @@ index 00000000000..6363e181c3e
 +    {"name": "menu shown: a tap closes it", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "menu shown: held 10 s is the emergency, never a quit", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "menu shown: a key with the function button goes to the menu, and the release opens nothing", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
-+    {"name": "menu shown and no game (intercept left on): the 10 s hold still gives the pad back", "menu": true, "game": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]}
++    {"name": "menu shown and no game (intercept left on): the 10 s hold still gives the pad back", "menu": true, "game": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]},
++    {"name": "a hotkey runs as its button is let go, not at the press", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true, "acts": []}, {"t": 900, "tick": true, "acts": []}, {"t": 1000, "key": "r1", "down": false, "acts": ["hotkey save_state"]}, {"t": 1100, "key": "function", "down": false, "acts": []}], "want": ["hotkey save_state"], "to_game": []},
++    {"name": "the function button let go first: the hotkey still runs, and no Quick Menu opens", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "function", "down": false, "acts": []}, {"t": 300, "key": "r1", "down": false, "acts": ["hotkey save_state"]}], "want": ["hotkey save_state"], "to_game": []},
++    {"name": "function + Start: Applications as Start is let go, the function button already up or not", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true, "acts": []}, {"t": 150, "key": "function", "down": false, "acts": []}, {"t": 200, "key": "start", "down": false, "acts": ["summon 2"]}], "want": ["summon 2"], "to_game": []},
++    {"name": "function + the Button Map Button: the button map as that button is let go", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "south", "down": true, "acts": []}, {"t": 200, "key": "south", "down": false, "acts": ["summon 3"]}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"], "to_game": []},
++    {"name": "function + Select: the shader as Select is let go", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "select", "down": true, "acts": []}, {"t": 200, "key": "select", "down": false, "acts": ["shader"]}, {"t": 300, "key": "function", "down": false}], "want": ["shader"], "to_game": []},
++    {"name": "function + L1 + R1: two hotkeys, each at its own release", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 150, "key": "r1", "down": true}, {"t": 200, "key": "r1", "down": false, "acts": ["hotkey save_state"]}, {"t": 250, "key": "l1", "down": false, "acts": ["hotkey load_state"]}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey save_state", "hotkey load_state"], "to_game": []},
++    {"name": "Hold to Quit off: the Quit Game Button quits as it is let go", "quithold": false, "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true, "acts": []}, {"t": 3000, "tick": true, "acts": []}, {"t": 3100, "key": "north", "down": false, "acts": ["quit"]}, {"t": 3200, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
++    {"name": "Start + Select + R1: save state as R1 is let go", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true, "acts": []}, {"t": 300, "key": "r1", "down": false, "acts": ["hotkey save_state"]}, {"t": 400, "key": "start", "down": false}, {"t": 420, "key": "select", "down": false}], "want": ["hotkey save_state"], "to_game": ["start", "select"]},
++    {"name": "Start + Select + L1, Start and Select let go first: load state as L1 is let go", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "start", "down": false}, {"t": 210, "key": "select", "down": false}, {"t": 300, "key": "l1", "down": false, "acts": ["hotkey load_state"]}], "want": ["hotkey load_state"], "to_game": ["start", "select"]},
++    {"name": "Start + Select + the Disc Swap Button: the next disc as it is let go", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "west", "down": true, "acts": []}, {"t": 200, "key": "west", "down": false, "acts": ["hotkey disc_next"]}], "want": ["hotkey disc_next"], "to_game": ["start", "select"]},
++    {"name": "Start + Select + L1 + R1: nothing runs and the game gets all four", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true, "given": []}, {"t": 700, "key": "r1", "down": true, "given": ["l1"]}, {"t": 5000, "tick": true}, {"t": 5100, "key": "r1", "down": false}, {"t": 5150, "key": "l1", "down": false}, {"t": 5200, "key": "start", "down": false}, {"t": 5250, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "Select + Start + R1 + L1: the same", "steps": [{"t": 0, "key": "select", "down": true}, {"t": 50, "key": "start", "down": true}, {"t": 60, "key": "r1", "down": true}, {"t": 75, "key": "l1", "down": true, "given": ["r1"]}, {"t": 200, "key": "select", "down": false}, {"t": 210, "key": "start", "down": false}, {"t": 220, "key": "l1", "down": false}, {"t": 230, "key": "r1", "down": false}], "want": [], "to_game": ["select", "start", "r1", "l1"]},
++    {"name": "L1 + R1 first, then Start + Select: nothing runs and the game gets all four", "steps": [{"t": 0, "key": "l1", "down": true}, {"t": 20, "key": "r1", "down": true}, {"t": 50, "key": "start", "down": true}, {"t": 90, "key": "select", "down": true}, {"t": 4000, "tick": true}, {"t": 4100, "key": "l1", "down": false}, {"t": 4110, "key": "r1", "down": false}, {"t": 4120, "key": "start", "down": false}, {"t": 4130, "key": "select", "down": false}], "want": [], "to_game": ["l1", "r1", "start", "select"]},
++    {"name": "L1 and R1 with no hotkeys of their own: the four buttons still run nothing", "save": "NONE", "load": "NONE", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 120, "key": "r1", "down": true}, {"t": 200, "key": "l1", "down": false}, {"t": 210, "key": "r1", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "Start + Select + L1 + R1 with L2 caught on the way: rewind does not run", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 120, "key": "l2", "down": true}, {"t": 150, "key": "r1", "down": true, "given": ["l1"]}, {"t": 300, "key": "r1", "down": false}, {"t": 310, "key": "l1", "down": false}, {"t": 320, "key": "l2", "down": false}, {"t": 400, "key": "start", "down": false}, {"t": 410, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "the Quit Game Button on R2, held before L1 + R1: its 1 s does not quit", "fastforward": "NONE", "quit": "BUTTON_R2", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r2", "down": true}, {"t": 200, "key": "l1", "down": true}, {"t": 300, "key": "r1", "down": true, "given": ["l1"]}, {"t": 1100, "tick": true}, {"t": 5000, "tick": true}, {"t": 5100, "key": "r1", "down": false}, {"t": 5110, "key": "l1", "down": false}, {"t": 5120, "key": "r2", "down": false}, {"t": 5200, "key": "start", "down": false}, {"t": 5210, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "a button that is both the Quit Game Button and Fast Forward quits", "quit": "BUTTON_R2", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r2", "down": true}, {"t": 1100, "tick": true, "acts": ["quit"]}, {"t": 1200, "key": "r2", "down": false, "acts": []}, {"t": 1300, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
++    {"name": "the Quit Game Button on R1: Start + Select + R1 held 1 s quits, not once L1 is pressed too", "save": "NONE", "quit": "BUTTON_R1", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 600, "key": "l1", "down": true, "given": ["r1"]}, {"t": 1100, "tick": true}, {"t": 5000, "tick": true}, {"t": 5100, "key": "r1", "down": false}, {"t": 5200, "key": "l1", "down": false}, {"t": 5300, "key": "start", "down": false}, {"t": 5310, "key": "select", "down": false}, {"t": 6000, "key": "start", "down": true}, {"t": 6050, "key": "select", "down": true}, {"t": 6100, "key": "r1", "down": true}, {"t": 7100, "tick": true, "acts": ["quit"]}, {"t": 7200, "key": "r1", "down": false, "acts": []}], "want": ["quit"]},
++    {"name": "Universal Hotkeys off: Start + Select + R1 is the game's", "hotkeys": false, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 300, "key": "r1", "down": false}], "want": [], "to_game": ["start", "select", "r1"]},
++    {"name": "menu shown: function + Start as Start is let go", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true, "acts": []}, {"t": 200, "key": "start", "down": false, "acts": ["summon 2"]}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]}
 +  ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
@@ -30742,10 +30807,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..305ca5a8fca
+index 00000000000..801661d12f3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,798 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -31458,6 +31523,27 @@ index 00000000000..305ca5a8fca
 +            if not (conv == ['%s'] or (conv and all(c == '%1$s' for c in conv))):
 +                probs.append('%r (%s): %s' % (k, where, conv))
 +        self.assertFalse(probs, report(probs, 'fnText keys without one %s (or %1$s throughout)'))
++
++    def test_hold_texts_name_the_seconds_once(self):
++        """fnText(key, holdMs) names the function button's hold: the digit 3, once, in English and in every
++        translation, since devkeys::withHoldSeconds puts this device's seconds in its place."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        keys, probs = set(), []
++        for f in source_files(nano):
++            src = stripped_source(nano, f)
++            for m in re.finditer(r'\bfnText\s*\(\s*(?=")', src):
++                arg = first_arg(src, src.index('(', m.start()))
++                rest = src[src.index('(', m.start()) + 1 + len(arg):]
++                if rest.startswith(','):
++                    keys.update(literal_groups(arg))
++        self.assertTrue(keys, 'no fnText(key, holdMs) found')
++        for k in sorted(keys):
++            for lang, text in [('en', k)] + [(lang, self.t.tables[lang].get(k) or '3') for lang in self.t.langs]:
++                if text.count('3') != 1:
++                    probs.append('%s: %r' % (lang, text))
++        self.assertFalse(probs, report(probs, 'texts that do not name the 3 s hold once, with the digit'))
 +
 +    def test_combo_placeholders(self):
 +        """comboName names the hotkey combo (one %s, or %1$s throughout); comboText the function button
@@ -35104,6 +35190,59 @@ index 00000000000..1697ecf6a39
 +  EXPECT_EQ("/mnt/shares/nas", sdLexical("/storage/nas", shares));
 +  EXPECT_EQ("/mnt/media_rw/nas2/media", sdLexical("/storage/nas2/media", shares));
 +  EXPECT_EQ("/data/media/0/ES-DE", sdLexical("/storage/emulated/0/ES-DE", shares));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp
+new file mode 100644
+index 00000000000..cbd4e7317f8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppIcons_test.cpp
+@@ -0,0 +1,47 @@
++// NanoAppIcons: which file an app's icon is, and when a missing one is looked for again.
++
++#include <gtest/gtest.h>
++
++#include "NanoAppIcons.h"
++
++using namespace android::nanoappicons;
++
++// Android has no list of its own: the system server's file for every package, as before.
++TEST(NanoAppIcons, AndroidsIconIsTheSystemServersFile) {
++    Source s;
++    EXPECT_EQ(s.file("org.ppsspp.ppsspp"), "/data/system/nano_app_icons/org.ppsspp.ppsspp.png");
++}
++
++// A platform's list names each icon; an app it names none for has no file to look for.
++TEST(NanoAppIcons, AListedAppsIconIsTheListsFile) {
++    Source s;
++    s.listed = true;
++    s.files["org.ppsspp.ppsspp"] = "/usr/share/thimsy/app-icons/ppsspp.png";
++    s.files["emu:exampleds"] = "";
++    EXPECT_EQ(s.file("org.ppsspp.ppsspp"), "/usr/share/thimsy/app-icons/ppsspp.png");
++    EXPECT_EQ(s.file("emu:exampleds"), "");
++    EXPECT_EQ(s.file("not.listed"), "");
++}
++
++// Drawn at 60 frames a second, a missing icon is opened once in kRetryMs, not every frame.
++TEST(NanoAppIcons, AMissingIconIsNotLookedForEveryFrame) {
++    Misses m;
++    int opens = 0;
++    for (int64_t t = 0; t < 10000; t += 16) {
++        if (!m.due("a", t)) continue;
++        opens++;
++        m.missed("a", t);
++    }
++    EXPECT_EQ(opens, 5);
++    EXPECT_TRUE(m.due("b", 0));   // each app for itself
++}
++
++// A changed app list looks again at once, and a clock that went back does not hold an icon off.
++TEST(NanoAppIcons, AChangedListLooksAgainAtOnce) {
++    Misses m;
++    m.missed("a", 5000);
++    EXPECT_FALSE(m.due("a", 5001));
++    EXPECT_TRUE(m.due("a", 100));
++    m.clear();
++    EXPECT_TRUE(m.due("a", 5001));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp
 new file mode 100644
@@ -43045,10 +43184,10 @@ index 00000000000..6bbbd64022c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..b72ebec40a5
+index 00000000000..e29a95a8254
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5205 @@
+@@ -0,0 +1,5243 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -43396,24 +43535,28 @@ index 00000000000..b72ebec40a5
 +    for (const auto& n : rr.notes) EXPECT_EQ(std::string::npos, n.find("Pad profile")) << n;
 +}
 +
-+// While the hotkey combo is L3 + R3, Nano moves RetroArch's own menu combo to Hold Start (7), which
-+// the map shows as such (hotkey_combo_plan.md D6).
-+TEST(ButtonMapRetroArch, HoldStartMenuCombo) {
-+    nanotest::TempDir t("bmaphold");
-+    const std::string r = realDir(t);
-+    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
-+    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
-+    std::string cfg = slurp(path);
-+    const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
-+    const size_t at = cfg.find(shipped);
-+    ASSERT_NE(std::string::npos, at);
-+    cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"7\"");
-+    writeFile(path, cfg);
-+    ReaderEnv e;
-+    e.root = r;
-+    e.dev = cubeDev();
-+    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
-+    EXPECT_EQ("Hold Start", h["RetroArch menu"]);
++// What the map shows for RetroArch's menu besides the shipped L3 + R3: Linux's default, L1 + R1 + Start +
++// Select (3); and Hold Start (7), where Nano moves L3 + R3 while the hotkey combo is L3 + R3 too
++// (hotkey_combo_plan.md D6). None (0) has no line.
++TEST(ButtonMapRetroArch, MenuCombos) {
++    for (const auto& [value, want] : std::vector<std::pair<std::string, std::string>>{
++             {"3", "L1 + R1 + Start + Select"}, {"7", "Hold Start"}, {"0", ""}}) {
++        nanotest::TempDir t("bmapmenu");
++        const std::string r = realDir(t);
++        copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
++        const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
++        std::string cfg = slurp(path);
++        const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
++        const size_t at = cfg.find(shipped);
++        ASSERT_NE(std::string::npos, at);
++        cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"" + value + "\"");
++        writeFile(path, cfg);
++        ReaderEnv e;
++        e.root = r;
++        e.dev = cubeDev();
++        auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
++        EXPECT_EQ(want, h["RetroArch menu"]) << value;
++    }
 +}
 +
 +// RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it
@@ -46728,7 +46871,10 @@ index 00000000000..b72ebec40a5
 +    auto m = rows(r, pad);
 +    EXPECT_EQ("Bottom", m["btn-cross"]);
 +    EXPECT_EQ("Top", m["btn-triangle"]);
-+    EXPECT_EQ("Home", hotkeys(r)["Pause menu"]);
++    // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("L2 / Home", hotkeys(r)["Pause menu"]);
 +}
 +
 +// ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
@@ -46747,6 +46893,30 @@ index 00000000000..b72ebec40a5
 +    EXPECT_EQ("\xE2\x80\x94", m["Virtual keyboard"]);
 +    EXPECT_EQ("Left stick", m["Move the pointer"]);
 +    EXPECT_EQ(0u, m.count("Slow mouse"));
++}
++
++// On a handheld without a stick the D-pad moves ScummVM's pointer (gpl/patches/scummvm 0001), a
++// connected controller's stick too; a direction the user bound shows the user's.
++TEST(ButtonMapLinux, ScummvmPointerWithoutAStick) {
++    const PadModel pad = thimsyPad();
++    {
++        ReaderEnv e = linuxEnv("scummvm");
++        e.paths.scummvmDpadPointer = true;
++        auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
++        EXPECT_NE(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
++        EXPECT_NE(std::string::npos, m["Move the pointer"].find("Left stick")) << m["Move the pointer"];
++    }
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/scummvm/scummvm.ini",
++              "[keymapper]\nkeymap_global_VMOUSEUP=JOY_Y\nkeymap_global_VMOUSEDOWN=JOY_A\n"
++              "keymap_global_VMOUSELEFT=JOY_X\nkeymap_global_VMOUSERIGHT=JOY_B\n");
++    ReaderEnv e = linuxEnvAt(r);
++    e.paths.scummvmDpadPointer = true;
++    auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
++    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
++    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("stick")) << m["Move the pointer"];
++    EXPECT_NE(std::string::npos, m["Move the pointer"].find("Top")) << m["Move the pointer"];
 +}
 +
 +// SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on
@@ -46909,6 +47079,13 @@ index 00000000000..b72ebec40a5
 +    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
 +    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
 +    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToTheTouchPointerIsNotR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_10", 105), kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);   // the app has no touch pointer
 +}
 +
 +TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
@@ -50227,10 +50404,10 @@ index 00000000000..a19e8ab5495
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..22c82a65310
+index 00000000000..dc744a4408d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,510 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50683,6 +50860,63 @@ index 00000000000..22c82a65310
 +    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_portrait")), 180);
 +    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_landscape")), 270);
 +    EXPECT_EQ(ct::contentTurn(0, ct::homeTurnFor("portrait")), 270);
++}
++
++// The RG ARC-D's first start (CU-ARCD-1): the picture was upright and mirrored, text reading backwards.
++// A frame is scanned out from its first row, NDC y -1, at the top, so the panel's top-right corner is
++// NDC (1, -1). Where the picture's corners must land is linux/src/libthimsy-plane/tests/fixtures/
++// panel_rotation.txt's: top-left at the top right of a panel turned 90 (the ARC's 480,0 of 480x640) and
++// at the bottom left of one turned 270 (320x480's 0,480). A turned install takes flip_v (Linux's
++// Display adds it, turnedPanelFlipsV), a panel at 0 has the flip in the matrix already.
++TEST(CanvasTurn, ATurnedPanelsPictureIsNotMirroredWithTheScanoutFlip) {
++    const Ndc topLeft{-1.0f, 1.0f}, topRight{1.0f, 1.0f};
++    struct { int deg; Ndc tl, tr; } rows[] = {
++            {0, {-1.0f, -1.0f}, {1.0f, -1.0f}},
++            {90, {1.0f, -1.0f}, {1.0f, 1.0f}},     // the ARC-D and the ARC-S
++            {180, {1.0f, 1.0f}, {-1.0f, 1.0f}},
++            {270, {-1.0f, 1.0f}, {-1.0f, -1.0f}},
++    };
++    for (const auto& r : rows) {
++        float m[4];
++        install(r.deg, m, false, r.deg != 0);
++        const Ndc tl = times(m, topLeft), tr = times(m, topRight);
++        EXPECT_FLOAT_EQ(tl.x, r.tl.x) << r.deg;
++        EXPECT_FLOAT_EQ(tl.y, r.tl.y) << r.deg;
++        EXPECT_FLOAT_EQ(tr.x, r.tr.x) << r.deg;
++        EXPECT_FLOAT_EQ(tr.y, r.tr.y) << r.deg;
++    }
++}
++
++// The full-screen effects sampled by the matrix: a logical point gets the colour the unturned picture
++// has there, (x + 1) / 2 and (y + 1) / 2, at every install, home turn and flip, on the home and on the
++// overlay's canvas.
++TEST(CanvasTurn, EffectSamplingForTheMatrixIsTheUnturnedPictures) {
++    auto check = [](const float m[4], const char* what, int deg, int home) {
++        const ct::EffectSampling s = ct::effectSamplingFor(m);
++        for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
++            const Ndc t = times(m, p);
++            const float u = (t.x + 1.0f) / 2.0f, v = (t.y + 1.0f) / 2.0f;   // gl_FragCoord
++            float x = s.swap ? v : u, y = s.swap ? 1.0f - u : v;            // NanoMenuShaders.cpp
++            if (s.xFlip) x = 1.0f - x;
++            if (s.yFlip) y = 1.0f - y;
++            EXPECT_FLOAT_EQ(x, (p.x + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
++            EXPECT_FLOAT_EQ(y, (p.y + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
++        }
++    };
++    for (int deg : {0, 90, 180, 270}) {
++        for (int home : {0, 90, 180, 270}) {
++            for (bool flipH : {false, true}) {
++                for (bool flipV : {false, true}) {
++                    float m[4], c[4] = {1.0f, 0.0f, 0.0f, 1.0f};
++                    install(deg, m, flipH, flipV);
++                    ct::turnedFirst(m, home, m);
++                    check(m, "home", deg, home);
++                    ct::canvasMatrixFor(deg, home, flipH, flipV, c);
++                    check(c, "canvas", deg, home);
++                }
++            }
++        }
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanyonGround_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanyonGround_test.cpp
 new file mode 100644
@@ -52145,10 +52379,10 @@ index 00000000000..367b6a91f9c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..488c066678a
+index 00000000000..e05d0ec2d40
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,332 @@
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -52251,10 +52485,18 @@ index 00000000000..488c066678a
 +        EXPECT_EQ(backLinux, ints(c, "back_linux")) << name;
 +        EXPECT_EQ(m.sharedBack, c.getBool("shared_back")) << name;
 +        EXPECT_EQ(m.modifierCodes(), ints(c, "modifiers")) << name;
-+        EXPECT_EQ(m.hasHomeFunction(), c.getBool("home_function")) << name;
-+        std::vector<int> homeLinux;
++        // The cases name Android's HOME keys, which ThimsyDeviceKeys.java is held to. Nano also takes every
++        // function key as the way Home where the device has no Back (functionIsHome).
++        std::vector<int> homeLinux, wantHome = ints(c, "home_linux");
++        bool wantHasHome = c.getBool("home_function");
++        if (m.back.empty()) {
++            wantHasHome = !m.function.empty();
++            wantHome.clear();
++            for (int code : fnLinux) if (code >= 0) wantHome.push_back(code);
++        }
++        EXPECT_EQ(m.hasHomeFunction(), wantHasHome) << name;
 +        for (int code : fnLinux) if (m.isHomeFunction(code)) homeLinux.push_back(code);
-+        EXPECT_EQ(homeLinux, ints(c, "home_linux")) << name;
++        EXPECT_EQ(homeLinux, wantHome) << name;
 +        ASSERT_TRUE(c.find("function_prompt")) << name;
 +        EXPECT_EQ(m.functionPrompt(), c.getString("function_prompt")) << name;
 +        EXPECT_EQ(m.stickClicks, c.getBool("stick_clicks", true)) << name;   // a device without L3 and R3
@@ -52296,6 +52538,73 @@ index 00000000000..488c066678a
 +        "back": [{"linux": 172, "android": "HOME"}]}})", props({}));
 +    EXPECT_FALSE(back.hasHomeFunction());
 +    EXPECT_FALSE(back.isHomeFunction(172));
++}
++
++// The owner's rule: a single function button and no Back button, so holding it is the way Home.
++TEST(DeviceKeys, WithNoBackButtonTheFunctionButtonIsTheWayHome) {
++    njson::Value doc;
++    ASSERT_TRUE(njson::parse(slurp(nanotest::fixture("devkeys/cases.json")), &doc));
++    const njson::Value* cases = doc.find("function_is_home");
++    ASSERT_TRUE(cases && cases->isArray() && !cases->arr.empty());
++    for (const auto& c : cases->arr) {
++        EXPECT_EQ(devkeys::functionIsHome(c.getBool("android_home"), c.getBool("back")), c.getBool("want"))
++                << c.getString("name");
++        EXPECT_EQ(devkeys::functionHoldMs(c.getBool("back")), c.getInt("hold_ms")) << c.getString("name");
++    }
++    const devkeys::Map one = devkeys::resolve(
++            R"({"default": {"function": [{"label": "F", "linux": 316, "android": "BUTTON_MODE"}], "back": []}})",
++            props({}));
++    EXPECT_TRUE(one.hasHomeFunction());
++    EXPECT_TRUE(one.isHomeFunction(316));
++    EXPECT_FALSE(one.isHomeFunction(158));
++    EXPECT_EQ(one.functionHoldMs(), 2000);
++}
++
++// The owner, after the RG ARC-D's second run: 2 s is enough there. Back's own hold, and the hold of a
++// function button beside a Back button, stay 3 s, and the recovery hold 10 s.
++TEST(DeviceKeys, TheLoneFunctionButtonsHoldIsTwoSeconds) {
++    using R = devkeys::FunctionRelease;
++    const long lone = devkeys::functionHoldMs(false);
++    for (const bool hotkeys : {false, true}) {
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 1999, lone), R::QuickMenu);
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, false, 2000, lone), R::Nothing);
++        EXPECT_EQ(devkeys::functionRelease(true, hotkeys, true, 100, lone), R::Nothing);
++    }
++    EXPECT_EQ(devkeys::functionHoldMs(true), devkeys::kFunctionHoldMs);
++    EXPECT_EQ(devkeys::kFunctionHoldMs, 3000);
++    EXPECT_EQ(devkeys::kSharedBackMenuMs, 3000);
++    EXPECT_EQ(devkeys::kRecoveryHoldMs, 10000);
++    EXPECT_EQ(devkeys::builtin().functionHoldMs(), 3000);   // the RG Cube's
++}
++
++// The menu's texts name the hold; a device that holds it for less says so, in every language.
++TEST(DeviceKeys, TheTextsNameThisDevicesHold) {
++    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 2000), "holding it for 2 seconds");
++    EXPECT_EQ(devkeys::withHoldSeconds("%1$s 3\xe7\xa7\x92", 2000), "%1$s 2\xe7\xa7\x92");
++    EXPECT_EQ(devkeys::withHoldSeconds("holding it for 3 seconds", 3000), "holding it for 3 seconds");
++    EXPECT_EQ(devkeys::withHoldSeconds("no hold here", 2000), "no hold here");
++}
++
++// Linux has no table: thimsy-prop's word on device.json's pad.
++TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
++    const devkeys::Map arc = devkeys::fromDeviceProps(
++            props({{"ro.thimsy.device.function_label", "F"}, {"ro.thimsy.device.function_only", "1"}}));
++    EXPECT_EQ(arc.functionPrompt(), "F");
++    EXPECT_TRUE(arc.isHomeFunction(316));
++    EXPECT_TRUE(arc.isFunction(68));   // a keyboard's F10
++    EXPECT_FALSE(arc.isBack(158));
++    EXPECT_EQ(arc.functionHoldMs(), 2000);
++    EXPECT_EQ(arc.modifierCodes(), (std::vector<int>{316, 68}));
++    const devkeys::Map withBack = devkeys::fromDeviceProps(props({{"ro.thimsy.device.function_label", "M"}}));
++    EXPECT_EQ(withBack.functionPrompt(), "M");
++    EXPECT_FALSE(withBack.hasHomeFunction());
++    EXPECT_TRUE(withBack.isBack(158));
++    // Neither key (Android with no table): the RG Cube's, as before.
++    const devkeys::Map none = devkeys::fromDeviceProps(props({}));
++    EXPECT_EQ(none.modifierCodes(), devkeys::builtin().modifierCodes());
++    EXPECT_EQ(none.functionPrompt(), "Anbernic");
++    EXPECT_FALSE(none.hasHomeFunction());
++    EXPECT_TRUE(none.isBack(158));
 +}
 +
 +// The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
@@ -59519,10 +59828,10 @@ index 00000000000..f5bbfebfc10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..e1824607779
+index 00000000000..f82ae488d76
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,648 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -59757,6 +60066,35 @@ index 00000000000..e1824607779
 +    // It never changes where libraries come from.
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::User));
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::Image));
++}
++
++// The picture Applications shows (CU-APP-ICONS).
++TEST(NanoEmuDefs, AnIconIsAPngOfTheImagesOrTheUsersOwn) {
++    const auto with = [](const std::string& icon) {
++        return R"({"schema": 1, "id": "tool", "name": "Tool", "kind": "app", )" + icon +
++               R"("launch": {"linux": [{"id": "tool", "argv": ["/usr/bin/tool"]}]}})";
++    };
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(with(R"("icon": "/usr/share/thimsy/app-icons/tool.png", )"), defs::Origin::Image, &d,
++                            &error)) << error;
++    EXPECT_EQ("/usr/share/thimsy/app-icons/tool.png", d.icon);
++    ASSERT_TRUE(defs::parse(with(""), defs::Origin::Image, &d, &error)) << error;
++    EXPECT_EQ("", d.icon);
++    // The image's is checked at the build; a bad one there is a mistake to hear of.
++    for (const char* bad : {R"("icon": "tool.png", )", R"("icon": "/usr/share/tool.svg", )", R"("icon": 3, )",
++                            R"("icon": "/data/tool.png", )", R"("icon": "/usr/../data/tool.png", )"})
++        EXPECT_NE("(accepted)", refusal(with(bad))) << bad;
++    // A user's may be in its own folder; one that breaks the rule is left out, and the app stays.
++    const std::string own = "/storage/.config/thimsy/emulators/tool/icon.png";
++    ASSERT_TRUE(defs::parse(with(R"("icon": ")" + own + R"(", )"), defs::Origin::User, &d, &error,
++                            kUserDir)) << error;
++    EXPECT_EQ(own, d.icon);
++    EXPECT_TRUE(d.notes.empty());
++    ASSERT_TRUE(defs::parse(with(R"("icon": "/storage/.config/thimsy/emulators/other/icon.png", )"),
++                            defs::Origin::User, &d, &error, kUserDir)) << error;
++    EXPECT_EQ("", d.icon);
++    EXPECT_EQ(1u, d.notes.size());
 +}
 +
 +TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
@@ -60068,6 +60406,17 @@ index 00000000000..e1824607779
 +    EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
 +}
 +
++// CU-APPS-TURN-5: SDL turns the window, and the program's own turn is written as off.
++TEST(NanoEmuDefs, ReadsAnSdlRotationWithSettings) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )") + kFourRotations + "}"),
++                            defs::Origin::Image, &d, &error)) << error;
++    EXPECT_EQ("sdl", d.launch[0].rotation.mode);
++    EXPECT_EQ("{config}", d.launch[0].rotation.file);
++    EXPECT_EQ(4u, d.launch[0].rotation.values.size());
++}
++
 +TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
 +    // Every rotation given; only the four.
 +    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
@@ -60087,7 +60436,13 @@ index 00000000000..e1824607779
 +    // The file: an absolute path or a placeholder's.
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
-+    // Another mode takes neither key; a user definition never writes a settings file.
++    // Modes none and hook take neither key, sdl only a whole set; a user definition never writes a file.
++    for (const char* mode : {"none", "hook"})
++        EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": ")") + mode
++                                                     + R"(", "values": )" + kFourRotations + "}"))) << mode;
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "file": "/x.ini"})")));
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )")
++                                                 + kFourRotations + "}"), defs::Origin::User));
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
 +    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
@@ -63022,1276 +63377,4 @@ index 00000000000..34681e3f656
 +    EXPECT_EQ(std::vector<std::string>{"a"}, tried);
 +    EXPECT_TRUE(job.done.load());
 +    EXPECT_FALSE(job.ok);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
-new file mode 100644
-index 00000000000..b3e8f42f98f
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
-@@ -0,0 +1,378 @@
-+// Who has focus when an overlay is raised (NanoFocus.h, PLAN.md section 2.0, D13): the app really in
-+// front, however it got there, decides the Close row, what is suspended and what is closed. Nano's
-+// own launch flag only knows the apps Nano started.
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoFocus.h"
-+
-+using namespace android::nanofocus;
-+
-+namespace {
-+const char* const kRetroArch = "com.retroarch.aarch64";
-+const char* const kBrave = "com.brave.browser";
-+
-+// A RetroArch ROM launched by Nano, RetroArch in front.
-+FocusInputs romInRetroArch() {
-+    FocusInputs in;
-+    in.fgPkg = kRetroArch;
-+    in.launchedPkg = kRetroArch;
-+    in.romHostPkg = kRetroArch;
-+    in.romLaunch = true;
-+    return in;
-+}
-+}  // namespace
-+
-+TEST(Focus, AGameNanoLaunchedIsTheGame) {
-+    const Focus f = resolve(romInRetroArch());
-+    EXPECT_TRUE(f.kind == FocusKind::Game);
-+    EXPECT_EQ(f.pkg, kRetroArch);
-+    EXPECT_TRUE(f.any());
-+    EXPECT_TRUE(f.game());
-+}
-+
-+TEST(Focus, ABrowserTheGameOpenedIsAnAppNotTheGame) {
-+    // The launch signals still name the game (launch_rom set, launched_pkg RetroArch), but the browser
-+    // is in front: it is what gets suspended and closed, and it is an app.
-+    FocusInputs in = romInRetroArch();
-+    in.fgPkg = kBrave;
-+    const Focus f = resolve(in);
-+    EXPECT_TRUE(f.kind == FocusKind::App);
-+    EXPECT_EQ(f.pkg, kBrave);
-+    EXPECT_FALSE(f.game());
-+}
-+
-+TEST(Focus, AnAppStartedOutsideNanosLauncherHasFocus) {
-+    // At Nano's home nothing was launched (app_launched=0, no launched_pkg), then adb, a USB-attach
-+    // intent or a notification brought an app up; the overlay is hidden, not up as the launcher.
-+    FocusInputs in;
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    const Focus f = resolve(in);
-+    EXPECT_TRUE(f.kind == FocusKind::App);
-+    EXPECT_EQ(f.pkg, "org.ppsspp.ppsspp");
-+}
-+
-+TEST(Focus, NanosMenusHaveFocusAtTheHomeEvenWithAStaleForegroundPackage) {
-+    // fg_pkg keeps naming the last activity after it went away: the home decides first.
-+    FocusInputs in = romInRetroArch();
-+    in.coldBootHome = true;
-+    EXPECT_FALSE(resolve(in).any());
-+    in.coldBootHome = false;
-+    in.nanoShownAsHome = true;
-+    EXPECT_FALSE(resolve(in).any());
-+    EXPECT_TRUE(resolve(in).pkg.empty());
-+}
-+
-+TEST(Focus, ANativeSessionIsTheNativeGame) {
-+    FocusInputs in;
-+    in.nativeSession = true;
-+    in.fgPkg = kBrave;   // stale: a native game draws on its own layer, no activity
-+    const Focus f = resolve(in);
-+    EXPECT_TRUE(f.kind == FocusKind::NativeGame);
-+    EXPECT_TRUE(f.pkg.empty());
-+    EXPECT_TRUE(f.game());
-+    // The home still comes first.
-+    in.nanoShownAsHome = true;
-+    EXPECT_FALSE(resolve(in).any());
-+}
-+
-+TEST(Focus, SystemPackagesNeverHaveFocus) {
-+    for (const char* pkg : {"android", "com.android.systemui", "com.android.launcher3", "com.gammaos.shadercontrol",
-+                            "", "nodots", "launcher"}) {
-+        SCOPED_TRACE(pkg);
-+        FocusInputs in;
-+        in.fgPkg = pkg;
-+        EXPECT_FALSE(resolve(in).any());
-+        EXPECT_TRUE(isSystemPkg(pkg));
-+    }
-+    // Real apps, including Thimsy's own app packages, are apps.
-+    for (const char* pkg : {"com.android.settings", "com.android.tv.settings", "com.example.gamehost", kRetroArch}) {
-+        SCOPED_TRACE(pkg);
-+        EXPECT_FALSE(isSystemPkg(pkg));
-+        FocusInputs in;
-+        in.fgPkg = pkg;
-+        EXPECT_TRUE(resolve(in).kind == FocusKind::App);
-+    }
-+}
-+
-+TEST(Focus, ThePhotoPickerIsNeverSuspendedOrClosed) {
-+    // A browser Nano launched opened Android's photo picker: fg_pkg names MediaProvider, whose process
-+    // serves /storage to every app.
-+    for (const char* pkg : {"com.android.providers.media.module", "com.google.android.providers.media.module"}) {
-+        SCOPED_TRACE(pkg);
-+        FocusInputs in;
-+        in.fgPkg = pkg;
-+        in.launchedPkg = kBrave;
-+        in.appLaunched = true;
-+        EXPECT_FALSE(resolve(in).any());
-+        EXPECT_TRUE(resolve(in).pkg.empty());
-+        // Resume still shows the picker again, not Nano's home, whoever started the app under it (the
-+        // overlay is up over it, not as the home: the next test).
-+        ReturnInputs r;
-+        r.fgPkg = pkg;
-+        r.fgPublished = true;
-+        EXPECT_TRUE(appToReturnTo(r));
-+        r.appLaunched = true;
-+        EXPECT_TRUE(appToReturnTo(r));
-+    }
-+}
-+
-+TEST(Focus, TheMenuGoesOverThePhotoPicker) {
-+    // An app Nano launched (a browser) or one it did not (a USB attach, adb) opened the picker: the menu
-+    // goes over it as over an app, with nothing to suspend or close, and Resume goes back to it.
-+    for (bool launched : {true, false}) {
-+        SCOPED_TRACE(launched);
-+        FocusInputs in;
-+        in.fgPkg = "com.google.android.providers.media.module";
-+        in.appLaunched = launched;
-+        if (launched) in.launchedPkg = kBrave;
-+        const Focus f = resolve(in);
-+        EXPECT_TRUE(f.storageUi);
-+        EXPECT_TRUE(f.shownKind() == FocusKind::App);
-+        EXPECT_FALSE(f.any());
-+        EXPECT_FALSE(f.game());
-+        EXPECT_TRUE(f.pkg.empty());
-+        ReturnInputs r;
-+        r.fgPkg = in.fgPkg;
-+        r.fgPublished = true;
-+        r.appLaunched = launched;
-+        r.raisePkg = f.pkg;
-+        r.asLauncher = !launched && f.shownKind() == FocusKind::None;   // overlayShow's appBehind
-+        EXPECT_TRUE(appToReturnTo(r));
-+    }
-+}
-+
-+TEST(Focus, AtNanosHomeThePhotoPickerIsNotInFront) {
-+    FocusInputs in;
-+    in.fgPkg = "com.google.android.providers.media.module";
-+    FocusInputs home = in;
-+    home.nanoShownAsHome = true;
-+    FocusInputs cold = in;
-+    cold.coldBootHome = true;
-+    FocusInputs gone = in;   // closed: fg_pkg still names it, with no task or no process
-+    gone.fgGone = true;
-+    for (const FocusInputs& i : {home, cold, gone}) {
-+        const Focus f = resolve(i);
-+        EXPECT_FALSE(f.storageUi);
-+        EXPECT_TRUE(f.shownKind() == FocusKind::None);
-+    }
-+    // Up as the home, nothing is returned to, whatever fg_pkg names.
-+    ReturnInputs r;
-+    r.fgPkg = in.fgPkg;
-+    r.fgPublished = true;
-+    r.asLauncher = true;
-+    EXPECT_FALSE(appToReturnTo(r));
-+}
-+
-+TEST(Focus, WhatIsShownIsTheFocusForEverythingElse) {
-+    for (FocusKind k : {FocusKind::None, FocusKind::App, FocusKind::Game, FocusKind::NativeGame}) {
-+        Focus f;
-+        f.kind = k;
-+        EXPECT_TRUE(f.shownKind() == k);
-+    }
-+    // SystemUI in front is Nano's home, not a screen to go over.
-+    FocusInputs in;
-+    in.fgPkg = "com.android.systemui";
-+    EXPECT_TRUE(resolve(in).shownKind() == FocusKind::None);
-+}
-+
-+TEST(Focus, RetroArchFromItsOwnIconIsAnApp) {
-+    FocusInputs in;
-+    in.fgPkg = kRetroArch;
-+    in.launchedPkg = kRetroArch;   // launched as an app: no ROM signals
-+    EXPECT_TRUE(resolve(in).kind == FocusKind::App);
-+}
-+
-+TEST(Focus, AStaleRomFromAnEarlierLaunchDoesNotMakeAnotherPackageAGame) {
-+    FocusInputs in;
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    in.romHostPkg = kRetroArch;    // the earlier launch's game
-+    in.romLaunch = true;
-+    EXPECT_TRUE(resolve(in).kind == FocusKind::App);
-+    // And a ROM launch with no host package recorded is not a game either.
-+    in.fgPkg = kRetroArch;
-+    in.romHostPkg.clear();
-+    EXPECT_TRUE(resolve(in).kind == FocusKind::App);
-+}
-+
-+TEST(Focus, StandaloneEmulatorRomsAreGames) {
-+    FocusInputs in;
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    in.romHostPkg = "org.ppsspp.ppsspp";
-+    in.romLaunch = true;
-+    EXPECT_TRUE(resolve(in).kind == FocusKind::Game);
-+}
-+
-+TEST(Focus, FrontPkgFallsBackToTheLaunchOnlyBeforeFgPkgIsPublished) {
-+    // system_server not up yet: the app Nano launched stands in.
-+    EXPECT_EQ(frontPkg("", false, true, kRetroArch), kRetroArch);
-+    // Published and empty (the last app exited): no app, whatever app_launched still says (test 47).
-+    EXPECT_EQ(frontPkg("", true, true, kRetroArch), "");
-+    // Nothing launched: nothing.
-+    EXPECT_EQ(frontPkg("", false, false, kRetroArch), "");
-+    // A published package wins.
-+    EXPECT_EQ(frontPkg(kBrave, true, true, kRetroArch), kBrave);
-+    // And nothing has focus when no app is in front.
-+    FocusInputs in = romInRetroArch();
-+    in.fgPkg = frontPkg("", true, true, kRetroArch);
-+    EXPECT_FALSE(resolve(in).any());
-+}
-+
-+namespace {
-+// The overlay up over a RetroArch game Nano launched, the game in front.
-+ReturnInputs overTheGame() {
-+    ReturnInputs in;
-+    in.appLaunched = true;
-+    in.raisePkg = kRetroArch;
-+    in.fgPkg = kRetroArch;
-+    in.fgPublished = true;
-+    return in;
-+}
-+}  // namespace
-+
-+TEST(Focus, TheOverlayLowersOntoAGameStillThere) {
-+    EXPECT_TRUE(appToReturnTo(overTheGame()));
-+    // Before fg_pkg is published, Nano's launch flag decides.
-+    ReturnInputs early = overTheGame();
-+    early.fgPkg.clear();
-+    early.fgPublished = false;
-+    EXPECT_TRUE(appToReturnTo(early));
-+}
-+
-+TEST(Focus, TheHomeIsNeverLoweredOntoNothing) {
-+    // Test 47: up as Nano's home after RetroArch exited, with fg_pkg still naming it.
-+    ReturnInputs in = overTheGame();
-+    in.asLauncher = true;
-+    in.appLaunched = false;
-+    EXPECT_FALSE(appToReturnTo(in));
-+    // Even with Nano's launch flag or a stale package left behind.
-+    in.appLaunched = true;
-+    EXPECT_FALSE(appToReturnTo(in));
-+}
-+
-+TEST(Focus, NoTaskLeftMeansNothingToReturnTo) {
-+    ReturnInputs in = overTheGame();
-+    in.fgPkg.clear();   // system_server cleared fg_pkg: no task left
-+    EXPECT_FALSE(appToReturnTo(in));
-+    in.appLaunched = false;
-+    EXPECT_FALSE(appToReturnTo(in));
-+}
-+
-+TEST(Focus, AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo) {
-+    // An app Nano did not launch (D13), gone from the front: the launcher's own menus took its place.
-+    ReturnInputs in;
-+    in.raisePkg = "org.ppsspp.ppsspp";
-+    in.fgPkg = "com.android.systemui";
-+    in.fgPublished = true;
-+    EXPECT_FALSE(appToReturnTo(in));
-+    // Still in front: back to it.
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    EXPECT_TRUE(appToReturnTo(in));
-+    // Another app came up under the menu: lowering shows it.
-+    in.fgPkg = kBrave;
-+    EXPECT_TRUE(appToReturnTo(in));
-+    // Nano's own pause activity over the game (the PSP clock): the game is beneath it.
-+    in.fgPkg = kNanoPausePkg;
-+    EXPECT_TRUE(appToReturnTo(in));
-+    in.raisePkg.clear();
-+    EXPECT_FALSE(appToReturnTo(in));
-+}
-+
-+TEST(Focus, NativeSessionAndThePspClockKeepTheirOwnLowering) {
-+    ReturnInputs in;
-+    in.fgPublished = true;   // no task: a native game draws on its own layer
-+    in.nativeSession = true;
-+    EXPECT_TRUE(appToReturnTo(in));
-+    in.nativeSession = false;
-+    in.pspClockStandalone = true;
-+    EXPECT_TRUE(appToReturnTo(in));
-+    // But never the home.
-+    in.asLauncher = true;
-+    EXPECT_FALSE(appToReturnTo(in));
-+}
-+
-+TEST(Focus, FocusCompares) {
-+    EXPECT_TRUE(resolve(romInRetroArch()) == resolve(romInRetroArch()));
-+    FocusInputs other = romInRetroArch();
-+    other.fgPkg = kBrave;
-+    EXPECT_FALSE(resolve(romInRetroArch()) == resolve(other));
-+}
-+
-+// ---- An app that is not really there has no focus (closeapp52) ---------------------------------------
-+// fg_pkg names the top task of the main screen, also a stopped one in the background, one whose process
-+// is gone, or one Nano left running behind its home. None of them is "an app open" for the Close App row.
-+
-+namespace {
-+bool alive(int) { return true; }
-+bool dead(int) { return false; }
-+}  // namespace
-+
-+TEST(FocusLive, FgLiveReadsSystemServersWord) {
-+    // Not published (an older system_server) or empty text: not known, so never gone.
-+    EXPECT_FALSE(fgGone(false, "0", alive));
-+    EXPECT_FALSE(fgGone(true, "", alive));
-+    EXPECT_FALSE(fgGone(true, "junk", dead));
-+    // "0": no task in front or no process.
-+    EXPECT_TRUE(fgGone(true, "0", alive));
-+    // A process id: gone only when that process is not running.
-+    EXPECT_FALSE(fgGone(true, "4242", alive));
-+    EXPECT_TRUE(fgGone(true, "4242", dead));
-+    // "-1": in front, process not known: never gone.
-+    EXPECT_FALSE(fgGone(true, "-1", dead));
-+    EXPECT_FALSE(fgGone(true, "-", dead));
-+    EXPECT_FALSE(fgGone(true, "99999999999999", dead));
-+}
-+
-+TEST(FocusLive, ABackgroundTaskOrADeadProcessIsNotAnAppInFront) {
-+    FocusInputs in;
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    EXPECT_TRUE(resolve(in).any());
-+    in.fgGone = true;   // the task is stopped in the background, or its process does not run
-+    EXPECT_FALSE(resolve(in).any());
-+    // Also for a game this launch started (a launch that failed leaves its task behind).
-+    FocusInputs game = romInRetroArch();
-+    game.fgGone = true;
-+    EXPECT_FALSE(resolve(game).any());
-+    EXPECT_FALSE(resolve(game).game());
-+}
-+
-+TEST(FocusLive, AnAppNanoLeftRunningBehindTheHomeHasNoFocus) {
-+    FocusInputs in;
-+    in.fgPkg = kBrave;
-+    in.leftPkg = kBrave;
-+    EXPECT_FALSE(resolve(in).any());
-+    // Launched by Nano again: in front.
-+    in.appLaunched = true;
-+    EXPECT_TRUE(resolve(in).any());
-+    // Another package in front (the left one only matters for its own name).
-+    in.appLaunched = false;
-+    in.fgPkg = "org.ppsspp.ppsspp";
-+    EXPECT_TRUE(resolve(in).any());
-+    // No record: in front.
-+    in.fgPkg = kBrave;
-+    in.leftPkg.clear();
-+    EXPECT_TRUE(resolve(in).any());
-+}
-+
-+TEST(FocusLive, ANativeSessionIsNotAffectedByTheTaskList) {
-+    // A native session has no package and no task: fg_live says nothing about it.
-+    FocusInputs in;
-+    in.nativeSession = true;
-+    in.fgGone = true;
-+    EXPECT_TRUE(resolve(in).kind == FocusKind::NativeGame);
-+}
-+
-+TEST(FocusLive, TheOverlayDoesNotLowerOntoAGoneOrLeftApp) {
-+    ReturnInputs in;
-+    in.fgPkg = kBrave;
-+    in.fgPublished = true;
-+    EXPECT_TRUE(appToReturnTo(in));   // another app came up under the menu
-+    in.fgGone = true;
-+    EXPECT_FALSE(appToReturnTo(in));
-+    in.fgGone = false;
-+    in.leftPkg = kBrave;
-+    EXPECT_FALSE(appToReturnTo(in));
-+    // Nano's own launch is not decided by the record.
-+    in.appLaunched = true;
-+    EXPECT_TRUE(appToReturnTo(in));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFolderLister_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFolderLister_test.cpp
-new file mode 100644
-index 00000000000..51ec6330a1b
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFolderLister_test.cpp
-@@ -0,0 +1,154 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nano/NanoFolderLister.h: a folder on a share whose server is gone holds up neither the other folders
-+// nor the end of the menu.
-+
-+#include "NanoFolderLister.h"
-+
-+#include <chrono>
-+#include <condition_variable>
-+#include <map>
-+#include <memory>
-+#include <mutex>
-+#include <set>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+using android::FolderEntry;
-+using android::FolderLister;
-+using android::FolderListing;
-+
-+namespace {
-+
-+// The storage: a folder in `stuck` does not answer until it is taken out of it.
-+struct Disk {
-+    std::mutex mu;
-+    std::condition_variable cv;
-+    std::set<std::string> stuck;
-+    std::map<std::string, int> started, finished;
-+
-+    void answer(const std::string& path) {
-+        std::lock_guard<std::mutex> lk(mu);
-+        stuck.erase(path);
-+        cv.notify_all();
-+    }
-+    bool waitFinished(const std::string& path, int times) {
-+        std::unique_lock<std::mutex> lk(mu);
-+        return cv.wait_for(lk, std::chrono::seconds(10), [&] { return finished[path] >= times; });
-+    }
-+    int startedCount(const std::string& path) {
-+        std::lock_guard<std::mutex> lk(mu);
-+        return started[path];
-+    }
-+    int finishedCount(const std::string& path) {
-+        std::lock_guard<std::mutex> lk(mu);
-+        return finished[path];
-+    }
-+};
-+
-+// The menu: asks, and takes the answer once the lister wakes it.
-+struct Menu {
-+    std::shared_ptr<Disk> disk = std::make_shared<Disk>();
-+    std::unique_ptr<FolderLister> lister = std::make_unique<FolderLister>();
-+
-+    void ask(const std::string& path) {
-+        std::shared_ptr<Disk> d = disk;
-+        lister->request(
-+            path,
-+            [d](const std::string& p, FolderListing* out) {
-+                std::unique_lock<std::mutex> lk(d->mu);
-+                d->started[p]++;
-+                d->cv.notify_all();
-+                d->cv.wait(lk, [&] { return d->stuck.count(p) == 0; });
-+                FolderEntry e;
-+                e.name = "in " + p;
-+                e.isDir = true;
-+                out->entries.push_back(e);
-+                out->ok = true;
-+                d->finished[p]++;
-+                d->cv.notify_all();
-+            },
-+            [d] {
-+                std::lock_guard<std::mutex> lk(d->mu);
-+                d->cv.notify_all();
-+            });
-+    }
-+    // The path of the next listing, "" when none comes in time.
-+    std::string next(int ms) {
-+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-+        for (;;) {
-+            FolderListing r;
-+            if (lister->take(&r)) {
-+                EXPECT_TRUE(r.ok);
-+                EXPECT_EQ(1u, r.entries.size());
-+                return r.path;
-+            }
-+            std::unique_lock<std::mutex> lk(disk->mu);
-+            if (std::chrono::steady_clock::now() >= end) return std::string();
-+            disk->cv.wait_for(lk, std::chrono::milliseconds(5));
-+        }
-+    }
-+};
-+
-+}  // namespace
-+
-+TEST(NanoFolderLister, AFolderThatDoesNotAnswerHoldsUpNoOther) {
-+    Menu m;
-+    m.disk->stuck.insert("/mnt/shares/nas");
-+    m.ask("/mnt/shares/nas");
-+    EXPECT_TRUE(m.lister->pending());
-+    m.ask("/storage/emulated/0");
-+    EXPECT_EQ("/storage/emulated/0", m.next(10000));
-+    EXPECT_FALSE(m.lister->pending());
-+    // Its late answer is for a folder no longer on screen.
-+    m.disk->answer("/mnt/shares/nas");
-+    ASSERT_TRUE(m.disk->waitFinished("/mnt/shares/nas", 1));
-+    EXPECT_EQ("", m.next(50));
-+}
-+
-+TEST(NanoFolderLister, GoingBackToASlowFolderUsesTheReadOnItsWay) {
-+    Menu m;
-+    m.disk->stuck.insert("/mnt/shares/nas");
-+    m.ask("/mnt/shares/nas");
-+    m.ask("/storage/emulated/0");
-+    EXPECT_EQ("/storage/emulated/0", m.next(10000));
-+    m.ask("/mnt/shares/nas");
-+    EXPECT_TRUE(m.lister->pending());
-+    m.disk->answer("/mnt/shares/nas");
-+    EXPECT_EQ("/mnt/shares/nas", m.next(10000));
-+    EXPECT_EQ(1, m.disk->startedCount("/mnt/shares/nas"));
-+}
-+
-+TEST(NanoFolderLister, AFolderAskedForAgainIsReadAgain) {
-+    Menu m;
-+    m.ask("/storage/emulated/0/ROMs");
-+    EXPECT_EQ("/storage/emulated/0/ROMs", m.next(10000));
-+    m.ask("/storage/emulated/0/ROMs");
-+    EXPECT_EQ("/storage/emulated/0/ROMs", m.next(10000));
-+    EXPECT_EQ(2, m.disk->startedCount("/storage/emulated/0/ROMs"));
-+}
-+
-+TEST(NanoFolderLister, TheMenuEndsWhileAFolderDoesNotAnswer) {
-+    Menu m;
-+    m.disk->stuck.insert("/mnt/shares/nas");
-+    m.ask("/mnt/shares/nas");
-+    m.lister.reset();   // returns at once: the read is still stuck
-+    EXPECT_EQ(0, m.disk->finishedCount("/mnt/shares/nas"));
-+    m.disk->answer("/mnt/shares/nas");   // and its end touches nothing of the menu
-+    EXPECT_TRUE(m.disk->waitFinished("/mnt/shares/nas", 1));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFrameFlag_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFrameFlag_test.cpp
-new file mode 100644
-index 00000000000..72d6a784a6d
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFrameFlag_test.cpp
-@@ -0,0 +1,107 @@
-+#include "NanoFrameFlag.h"
-+
-+#include <sys/eventfd.h>
-+#include <unistd.h>
-+
-+#include <gtest/gtest.h>
-+
-+using android::FrameFlag;
-+
-+namespace {
-+
-+int64_t gFakeNow = 0;
-+int64_t fakeNow() { return gFakeNow; }
-+
-+// The flag's state is process-wide: each test gets a fresh eventfd and leaves it disarmed.
-+class FrameFlagTest : public ::testing::Test {
-+protected:
-+    void SetUp() override {
-+        mFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-+        ASSERT_GE(mFd, 0);
-+        FrameFlag::sWakeFd = mFd;
-+        FrameFlag::rearm();
-+        FrameFlag::takeRenderWants();
-+        FrameFlag::tInRender = false;
-+    }
-+    void TearDown() override {
-+        FrameFlag::sWakeFd = -1;
-+        FrameFlag::rearm();
-+        FrameFlag::tInRender = false;
-+        FrameFlag::sNowMs = &FrameFlag::monotonicMs;
-+        close(mFd);
-+    }
-+    // The eventfd counter: how many writes reached it since the last drain.
-+    uint64_t drain() {
-+        uint64_t v = 0;
-+        return read(mFd, &v, sizeof(v)) == sizeof(v) ? v : 0;
-+    }
-+    int mFd = -1;
-+};
-+
-+}  // namespace
-+
-+TEST_F(FrameFlagTest, WakeBumpsTheSequenceAndWritesOnceUntilRearmed) {
-+    const uint32_t s0 = FrameFlag::seq();
-+    FrameFlag::wake();
-+    FrameFlag::wake();
-+    FrameFlag::wake();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 3);
-+    EXPECT_EQ(drain(), 1u);
-+    FrameFlag::wake();
-+    EXPECT_EQ(drain(), 0u);   // still armed
-+    FrameFlag::rearm();
-+    FrameFlag::wake();
-+    EXPECT_EQ(drain(), 1u);
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 5);
-+}
-+
-+TEST_F(FrameFlagTest, NudgeCountsWithoutBumpingTheSequence) {
-+    const uint32_t s0 = FrameFlag::seq(), n0 = FrameFlag::nudges();
-+    FrameFlag::nudge();
-+    FrameFlag::nudge();
-+    EXPECT_EQ(FrameFlag::seq(), s0);
-+    EXPECT_EQ(FrameFlag::nudges(), n0 + 2);
-+    EXPECT_EQ(drain(), 1u);
-+    // A nudge while armed is still counted, so the loop sees it after its wait.
-+    FrameFlag::nudge();
-+    EXPECT_EQ(FrameFlag::nudges(), n0 + 3);
-+    EXPECT_EQ(drain(), 0u);
-+}
-+
-+TEST_F(FrameFlagTest, SettingDuringRenderOnlyLatchesRenderWants) {
-+    const uint32_t s0 = FrameFlag::seq();
-+    FrameFlag f;
-+    EXPECT_FALSE(f);
-+    FrameFlag::tInRender = true;
-+    f = true;
-+    EXPECT_TRUE(f);
-+    EXPECT_EQ(FrameFlag::seq(), s0);
-+    EXPECT_EQ(drain(), 0u);
-+    EXPECT_TRUE(FrameFlag::renderWants());
-+    EXPECT_TRUE(FrameFlag::takeRenderWants());
-+    EXPECT_FALSE(FrameFlag::takeRenderWants());
-+    FrameFlag::tInRender = false;
-+    f = false;   // clearing never wakes
-+    EXPECT_FALSE(f);
-+    EXPECT_EQ(FrameFlag::seq(), s0);
-+    EXPECT_EQ(drain(), 0u);
-+}
-+
-+TEST_F(FrameFlagTest, WakeThrottledAllowsOneWakePer250Ms) {
-+    FrameFlag::sNowMs = &fakeNow;
-+    gFakeNow = 1000000;
-+    const uint32_t s0 = FrameFlag::seq();
-+    FrameFlag::wakeThrottled();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 1);
-+    gFakeNow += 249;
-+    FrameFlag::wakeThrottled();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 1);
-+    gFakeNow += 1;
-+    FrameFlag::wakeThrottled();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 2);
-+    FrameFlag::wakeThrottled();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 2);
-+    gFakeNow += 1000;
-+    FrameFlag::wakeThrottled();
-+    EXPECT_EQ(FrameFlag::seq(), s0 + 3);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
-new file mode 100644
-index 00000000000..4107fb58370
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
-@@ -0,0 +1,138 @@
-+// The text glyph atlas arithmetic (NanoGlyphPack.h, OWNER_DECISIONS_45 text-1..text-5): the ring
-+// around every glyph, the UVs of the bitmap inside it, the raster size and magnification of text,
-+// and whole-pixel snapping.
-+
-+#include <gtest/gtest.h>
-+
-+#include <vector>
-+
-+#include "NanoGlyphPack.h"
-+
-+using namespace android::nanoglyph;
-+
-+namespace {
-+// A model atlas: texel owner id per cell (0 = nobody). Packs glyphs with pack() and marks the
-+// whole block, so a test can check blocks never overlap and every bitmap is surrounded by ring.
-+struct Atlas {
-+    int w, h;
-+    std::vector<int> owner;
-+    int curX = 0, curY = 0, rowH = 0;
-+    Atlas(int w_, int h_) : w(w_), h(h_), owner((size_t)w_ * h_, 0) {}
-+    bool add(int id, int bw, int bh, Slot* out) {
-+        Slot s = pack(curX, curY, rowH, bw, bh, w, h);
-+        if (!s.fits) return false;
-+        for (int y = 0; y < s.blockH; y++)
-+            for (int x = 0; x < s.blockW; x++) {
-+                int& o = owner[(size_t)(s.blockY + y) * w + s.blockX + x];
-+                EXPECT_EQ(o, 0) << "glyph " << id << " overlaps glyph " << o;
-+                o = id;
-+            }
-+        curX = s.nextX; curY = s.nextY; rowH = s.rowH;
-+        *out = s;
-+        return true;
-+    }
-+};
-+}  // namespace
-+
-+TEST(GlyphPack, TheBlockIsTheBitmapPlusARingOnEverySide) {
-+    Slot s = pack(0, 0, 0, 10, 20, 256, 256);
-+    ASSERT_TRUE(s.fits);
-+    EXPECT_EQ(s.blockW, 10 + 2 * kRing);
-+    EXPECT_EQ(s.blockH, 20 + 2 * kRing);
-+    EXPECT_EQ(s.bitmapX, s.blockX + kRing);
-+    EXPECT_EQ(s.bitmapY, s.blockY + kRing);
-+    EXPECT_GE(kRing, 1);   // GL_LINEAR reads one texel past the bitmap
-+}
-+
-+TEST(GlyphPack, UvsCoverTheBitmapNotTheRing) {
-+    Slot s = pack(40, 8, 12, 10, 20, 1024, 2048);
-+    ASSERT_TRUE(s.fits);
-+    Uv r = uv(s, 10, 20, 1024, 2048);
-+    EXPECT_NEAR(r.u0, (40.0f + kRing) / 1024.0f, 1e-6f);
-+    EXPECT_NEAR(r.u1, (40.0f + kRing + 10) / 1024.0f, 1e-6f);
-+    EXPECT_NEAR(r.v0, (8.0f + kRing) / 2048.0f, 1e-6f);
-+    EXPECT_NEAR(r.v1, (8.0f + kRing + 20) / 2048.0f, 1e-6f);
-+    // One texel past each UV edge is still inside the block, i.e. in the ring.
-+    EXPECT_GE(r.u0 * 1024.0f - 1.0f, (float)s.blockX);
-+    EXPECT_LE(r.u1 * 1024.0f + 1.0f, (float)(s.blockX + s.blockW));
-+    EXPECT_GE(r.v0 * 2048.0f - 1.0f, (float)s.blockY);
-+    EXPECT_LE(r.v1 * 2048.0f + 1.0f, (float)(s.blockY + s.blockH));
-+}
-+
-+TEST(GlyphPack, NoTwoGlyphsShareATexelEvenAcrossRowsAndASingleTexelGlyph) {
-+    Atlas a(128, 128);
-+    int id = 1;
-+    Slot s;
-+    const int sizes[][2] = {{1, 1}, {7, 12}, {20, 5}, {1, 30}, {9, 9}, {30, 3}, {2, 2}};
-+    for (int round = 0; round < 6; round++)
-+        for (const auto& sz : sizes)
-+            if (!a.add(id++, sz[0], sz[1], &s)) goto full;
-+full:
-+    EXPECT_GT(id, 20);   // many fitted, none overlapped (checked in add)
-+}
-+
-+TEST(GlyphPack, AGlyphThatDoesNotFitTheRowStartsTheNextOneBelowTheTallestBlock) {
-+    Slot a = pack(0, 0, 0, 30, 10, 64, 64);
-+    ASSERT_TRUE(a.fits);
-+    Slot b = pack(a.nextX, a.nextY, a.rowH, 30, 25, 64, 64);   // 32 + 32 = 64 fits
-+    ASSERT_TRUE(b.fits);
-+    EXPECT_EQ(b.blockY, 0);
-+    Slot c = pack(b.nextX, b.nextY, b.rowH, 5, 5, 64, 64);     // the row is full
-+    ASSERT_TRUE(c.fits);
-+    EXPECT_EQ(c.blockX, 0);
-+    EXPECT_EQ(c.blockY, 25 + 2 * kRing);   // below the tallest block of the first row
-+    EXPECT_EQ(c.rowH, 5 + 2 * kRing);
-+}
-+
-+TEST(GlyphPack, AFullAtlasAndAnOversizedGlyphDoNotFit) {
-+    EXPECT_FALSE(pack(0, 60, 4, 10, 10, 64, 64).fits);                 // no room below
-+    EXPECT_TRUE(pack(0, 54, 4, 10, 8, 64, 64).fits);                   // exactly fits (54 + 10 = 64)
-+    EXPECT_FALSE(pack(0, 0, 0, 63, 5, 64, 64).fits);                   // wider than the atlas with its ring
-+    EXPECT_FALSE(pack(0, 0, 0, 5, 63, 64, 64).fits);
-+}
-+
-+TEST(GlyphPack, AGlyphAtTheFirstSlotStartsInTheCorner) {
-+    Slot s = pack(0, 0, 0, 4, 4, 64, 64);
-+    EXPECT_EQ(s.blockX, 0);
-+    EXPECT_EQ(s.blockY, 0);
-+}
-+
-+TEST(GlyphPack, RasterSizeIsTheNearestWholeSizeWithinTheCap) {
-+    EXPECT_EQ(rasterPx(30.4f, 128), 30);
-+    EXPECT_EQ(rasterPx(30.6f, 128), 31);
-+    EXPECT_EQ(rasterPx(2.0f, 128), kRasterMin);
-+    EXPECT_EQ(rasterPx(75.0f, kMonoRasterMax), 75);   // the 1440p list: no longer clamped to 64
-+    EXPECT_EQ(rasterPx(300.0f, kMonoRasterMax), kMonoRasterMax);
-+}
-+
-+TEST(GlyphPack, RegularTextIsDrawnOneToOneUpToTheCapAndScaledOnlyBeyondIt) {
-+    EXPECT_EQ(monoResidual(20.0f, kMonoRasterMax), 1.0f);
-+    EXPECT_EQ(monoResidual(64.0f, kMonoRasterMax), 1.0f);
-+    EXPECT_EQ(monoResidual(75.3f, kMonoRasterMax), 1.0f);   // was 75.3 / 64 before the cap moved
-+    EXPECT_EQ(monoResidual(128.0f, kMonoRasterMax), 1.0f);
-+    EXPECT_NEAR(monoResidual(192.0f, kMonoRasterMax), 1.5f, 1e-6f);
-+}
-+
-+TEST(GlyphPack, ColourGlyphsStayOnTheMasterStrike) {
-+    EXPECT_NEAR(colorResidual(32.0f, 64), 0.5f, 1e-6f);
-+    EXPECT_NEAR(colorResidual(96.0f, 64), 1.5f, 1e-6f);
-+    // measureText's colour width keeps its old rule: only text over the master scales it.
-+    EXPECT_EQ(colorMeasureResidual(32.0f, 64), 1.0f);
-+    EXPECT_NEAR(colorMeasureResidual(96.0f, 64), 1.5f, 1e-6f);
-+}
-+
-+TEST(GlyphPack, SnappingGoesToTheNearestPixelEdge) {
-+    EXPECT_EQ(snapPx(10.49f), 10.0f);
-+    EXPECT_EQ(snapPx(10.5f), 11.0f);
-+    EXPECT_EQ(snapPx(-0.4f), 0.0f);
-+    EXPECT_EQ(snapPx(1439.75f), 1440.0f);
-+}
-+
-+TEST(GlyphPack, ShadowOffsetsAreWholePixelsOfAtLeastOne) {
-+    EXPECT_EQ(wholeOffset(0.4f), 1.0f);
-+    EXPECT_EQ(wholeOffset(1.0f), 1.0f);
-+    EXPECT_EQ(wholeOffset(1.4f), 1.0f);
-+    EXPECT_EQ(wholeOffset(1.5f), 2.0f);
-+    EXPECT_EQ(wholeOffset(2.9f), 3.0f);
-+    EXPECT_EQ(wholeOffset(0.0f), 1.0f);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
-new file mode 100644
-index 00000000000..60b7ccce594
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
-@@ -0,0 +1,465 @@
-+// When the CPU Quick Menu takes over from the overlay (NanoGpuStall.h, PLAN.md section 4.3): a GPU
-+// wedged by a game must never leave the user without a Quick Menu, and a healthy overlay must never
-+// be replaced.
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoGpuStall.h"
-+
-+using namespace android::nanostall;
-+using android::nanorescue::OverlayState;
-+using android::nanorescue::Snapshot;
-+using android::nanorescue::kFlagBuilding;
-+using android::nanorescue::kFlagRaising;
-+
-+namespace {
-+constexpr int64_t kMsNs = 1000000;
-+
-+Snapshot hidden() {
-+    Snapshot s;
-+    s.pid = 1234;
-+    s.state = OverlayState::Hidden;
-+    s.frameSeq = 100;
-+    s.progressSeq = 5000;
-+    return s;
-+}
-+
-+Env shownEnv() {
-+    Env e;
-+    e.showOverlay = true;
-+    return e;
-+}
-+}  // namespace
-+
-+TEST(GpuStall, AHealthySummonIsLeftToTheOverlay) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    EXPECT_TRUE(d.onSummon(0, kSummonQuickMenu, hb, e) == Verdict::None);
-+    // The overlay draws its first frame at 120 ms.
-+    hb.state = OverlayState::Shown;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(120, hb, e) == Verdict::None);
-+    // And keeps drawing: frames come and go, no GPU section lasts.
-+    for (int64_t t = 170; t < 10000; t += 50) {
-+        hb.gpuOpStartNs = (uint64_t)t * kMsNs;
-+        hb.frameSeq++;
-+        EXPECT_TRUE(d.tick(t + 16, hb, e) == Verdict::None);
-+        hb.gpuOpStartNs = 0;
-+    }
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+}
-+
-+TEST(GpuStall, ASummonWithNoFrameIn800MsIsAStall) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(1000, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(1500, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(1800, hb, e) == Verdict::None);   // exactly 800 ms: not yet
-+    EXPECT_TRUE(d.tick(1801, hb, e) == Verdict::Stall);
-+    EXPECT_TRUE(d.latched() == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, AFrameAt790MsAnswersTheSummon) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(790, hb, e) == Verdict::None);
-+    // Then no more frames (the menu is static and idle-paced): still fine, no GPU section stuck.
-+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::None);
-+}
-+
-+TEST(GpuStall, AGpuSectionStuckPast750MsIsAStall) {
-+    // The overlay was up and drawing, then the game wedged the GPU mid-frame.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Shown;
-+    Env e = shownEnv();
-+    hb.gpuOpStartNs = 10000 * kMsNs;
-+    EXPECT_TRUE(d.tick(10700, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(10750, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(10751, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, AStuckGpuSectionWhileHiddenIsNotWatched) {
-+    // Parked behind the app (show_overlay=0): the overlay draws nothing anyone waits for.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.gpuOpStartNs = 1 * kMsNs;
-+    Env e;
-+    EXPECT_TRUE(d.tick(60000, hb, e) == Verdict::None);
-+}
-+
-+TEST(GpuStall, ASlowFirstRaiseBuildingTheXmbIsNotAStall) {
-+    // The first raise over an app builds the XMB on the CPU (seconds): the loop moves, no GPU section.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    for (int64_t t = 50; t <= 4000; t += 50) {
-+        hb.progressSeq++;
-+        EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
-+    }
-+    hb.flags = 0;
-+    hb.state = OverlayState::Shown;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(4050, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+}
-+
-+TEST(GpuStall, ABuildPastItsCapIsAStall) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.flags = kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    Verdict v = Verdict::None;
-+    int64_t t = 50;
-+    for (; t <= 7000 && v == Verdict::None; t += 50) {
-+        hb.progressSeq++;
-+        v = d.tick(t, hb, e);
-+    }
-+    EXPECT_TRUE(v == Verdict::Stall);
-+    EXPECT_GT(t, kBuildCapMs);
-+}
-+
-+TEST(GpuStall, ABuildIsGivenItsCapEvenWithoutLoopProgress) {
-+    // The first raise's menu build runs inside one call (no loop iteration, no frame): it is CPU work
-+    // with no GPU section open, so it gets the build cap, not the 800 ms.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.flags = kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(901, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(kBuildCapMs, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(kBuildCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ARaiseWithItsGpuUploadsOpenIsNotAStallWhileItIsUnderWay) {
-+    // A healthy raise on the Cube with its GPU working set dropped: the GPU uploads (a short GPU
-+    // section), a long CPU category rebuild, the wave build, then the first frame (1.1 to 1.6 s).
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    for (int64_t t = 50; t <= 1700; t += 50) {
-+        hb.progressSeq++;
-+        hb.gpuOpStartNs = (t >= 40 && t < 140) ? (uint64_t)t * kMsNs : 0;   // one short GPU section
-+        EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
-+    }
-+    hb.gpuOpStartNs = 0;
-+    hb.flags = 0;
-+    hb.state = OverlayState::Shown;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(1750, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+}
-+
-+TEST(GpuStall, ARaisePastItsCapIsAStall) {
-+    // A raise that blocks outside the GPU (a stuck card while the lists reload) gets 3 s, not the
-+    // first build's 6 s.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(kRaiseCapMs, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(kRaiseCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ALongBuildInARaiseLeavesTimeForTheFirstFrame) {
-+    // The first raise's XMB build takes 4 s, past the raise cap: once it ends the first frame still
-+    // gets 800 ms (the 2 ms race that opened the CPU menu on healthy raises in test 46), no more.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising | kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    for (int64_t t = 50; t <= 4000; t += 50) EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
-+    hb.flags = kFlagRaising;   // built; the first frame is being drawn
-+    EXPECT_TRUE(d.tick(4002, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(4800, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(4801, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, AShortBuildEarlyInARaiseKeepsTheRaiseCap) {
-+    // The wave scene's build early in a raise: after it, the raise cap still applies from the summon.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising | kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(300, hb, e) == Verdict::None);
-+    hb.flags = kFlagRaising;
-+    EXPECT_TRUE(d.tick(2000, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(kRaiseCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ABuildWithAGpuSectionStuckIsAStall) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.flags = kFlagBuilding;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    hb.gpuOpStartNs = 100 * kMsNs;
-+    hb.progressSeq++;
-+    EXPECT_TRUE(d.tick(200, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(851, hb, e) == Verdict::Stall);   // the GPU section, 751 ms
-+}
-+
-+TEST(GpuStall, AnOverlayThatCannotDrawIsTakenOverAtOnce) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::GpuUnavailable;
-+    Env e = shownEnv();
-+    EXPECT_TRUE(d.onSummon(0, kSummonQuickMenu, hb, e) == Verdict::GpuUnavailable);
-+}
-+
-+TEST(GpuStall, ADeadOverlayIsTakenOverAtOnce) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    e.overlayAlive = false;
-+    EXPECT_TRUE(d.onSummon(0, kSummonQuickMenu, hb, e) == Verdict::OverlayDead);
-+    // And it dying while up.
-+    Detector d2;
-+    Env e2 = shownEnv();
-+    EXPECT_TRUE(d2.onSummon(0, kSummonQuickMenu, hb, e2) == Verdict::None);
-+    e2.overlayAlive = false;
-+    EXPECT_TRUE(d2.tick(100, hb, e2) == Verdict::OverlayDead);
-+}
-+
-+TEST(GpuStall, TheSettingTakesQuickMenuSummonsAtOnce) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    e.forced = true;
-+    EXPECT_TRUE(d.onSummon(0, kSummonQuickMenu, hb, e) == Verdict::Forced);
-+    // The Applications view and the controller view stay with the overlay.
-+    for (int summon : {2, kSummonButtonMap, 0}) {
-+        Detector d2;
-+        EXPECT_TRUE(d2.onSummon(0, summon, hb, e) == Verdict::None);
-+    }
-+}
-+
-+TEST(GpuStall, NeverWithTheScreenOffOrDuringSetup) {
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::GpuUnavailable;
-+    hb.gpuOpStartNs = 1;
-+    for (int which = 0; which < 2; which++) {
-+        Detector d;
-+        Env e = shownEnv();
-+        e.forced = true;
-+        e.overlayAlive = false;
-+        if (which == 0) e.screenOn = false;
-+        else e.setupActive = true;
-+        EXPECT_TRUE(d.onSummon(0, kSummonQuickMenu, hb, e) == Verdict::None);
-+        EXPECT_TRUE(d.tick(60000, hb, e) == Verdict::None);
-+    }
-+}
-+
-+TEST(GpuStall, TheFunctionButtonHeldWithSystemServerStuckOpensIt) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e;
-+    e.functionHeldMs = 1999;
-+    e.systemStuck = true;
-+    EXPECT_TRUE(d.armed(e));
-+    EXPECT_TRUE(d.tick(1999, hb, e) == Verdict::None);
-+    e.functionHeldMs = 2000;
-+    EXPECT_TRUE(d.tick(2000, hb, e) == Verdict::HoldNoSummon);
-+}
-+
-+TEST(GpuStall, AHoldAHealthySystemAnswersNeverOpensIt) {
-+    // system_server answers the ping: the hold is its (Quick Menu on release, Home after 3 s).
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e;
-+    e.functionHeldMs = 5000;
-+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::None);
-+    // A summon came during the hold.
-+    e.systemStuck = true;
-+    e.summonDuringHold = true;
-+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::None);
-+    // The overlay is already up.
-+    e.summonDuringHold = false;
-+    e.showOverlay = true;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::None);
-+}
-+
-+TEST(GpuStall, OnceTakenOverItStaysUntilClosed) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(900, hb, e) == Verdict::Stall);
-+    EXPECT_FALSE(d.armed(e));
-+    // The overlay recovers underneath: the CPU menu is not swapped away, and no second verdict fires.
-+    hb.frameSeq += 10;
-+    EXPECT_TRUE(d.tick(1000, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.onSummon(1100, kSummonQuickMenu, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.latched() == Verdict::Stall);
-+    d.release();
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+    EXPECT_TRUE(d.onSummon(2000, kSummonQuickMenu, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(2900, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ASummonThatGoesAwayStopsBeingWatched) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    d.onSummonCleared();
-+    Env hiddenEnv;
-+    EXPECT_FALSE(d.armed(hiddenEnv));
-+    EXPECT_TRUE(d.tick(5000, hb, hiddenEnv) == Verdict::None);
-+}
-+
-+TEST(GpuStall, TheControllerViewSummonIsRemembered) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonButtonMap, hb, e);
-+    EXPECT_TRUE(d.tick(900, hb, e) == Verdict::Stall);
-+    EXPECT_EQ(d.summonCode(), kSummonButtonMap);
-+    // Closed, and later a frame gets stuck at the home, with no summon: not for the controller view.
-+    d.release();
-+    hb.gpuOpStartNs = 20000 * kMsNs;
-+    EXPECT_TRUE(d.tick(20751, hb, e) == Verdict::Stall);
-+    EXPECT_EQ(d.summonCode(), 0);
-+}
-+
-+TEST(GpuStall, AFrameThatWaitsOnAMonitorConnectingIsNotAStall) {
-+    // Test 47: the overlay up, a monitor connects; its DisplayPort link trains and the panel's frame
-+    // waits 1.5 s. The overlay marked the dock's change before the frame: a pause, not a stall.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Shown;
-+    Env e = shownEnv();
-+    e.displayChangeMs = 44000;
-+    hb.gpuOpStartNs = 44100 * kMsNs;
-+    for (int64_t t = 44150; t <= 45700; t += 50) EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
-+    hb.gpuOpStartNs = 0;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(45750, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+}
-+
-+TEST(GpuStall, AGpuLockDuringAMonitorConnectIsStillCaught) {
-+    // The display change gives the section kDisplayChangeCapMs from its own start, however long the
-+    // marks go on.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Shown;
-+    Env e = shownEnv();
-+    hb.gpuOpStartNs = 10000 * kMsNs;
-+    for (int64_t t = 10050; t <= 10000 + kDisplayChangeCapMs; t += 50) {
-+        e.displayChangeMs = t;   // still marking
-+        EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
-+    }
-+    EXPECT_TRUE(d.tick(10000 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, AChangeSeenDuringTheSectionCounts) {
-+    // nano-rescue saw the displays change after the frame began (SurfaceFlinger added the monitor).
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Shown;
-+    Env e = shownEnv();
-+    hb.gpuOpStartNs = 20000 * kMsNs;
-+    e.displayChangeMs = 20600;
-+    EXPECT_TRUE(d.tick(20800, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(24000, hb, e) == Verdict::None);
-+}
-+
-+TEST(GpuStall, AnOldDisplayChangeGivesNoGrace) {
-+    // A section that began past the window after the last mark is watched as usual.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Shown;
-+    Env e = shownEnv();
-+    e.displayChangeMs = 30000;
-+    hb.gpuOpStartNs = (30000 + kDisplayChangeWindowMs + 1) * kMsNs;
-+    const int64_t start = 30000 + kDisplayChangeWindowMs + 1;
-+    EXPECT_TRUE(d.tick(start + kGpuOpMs, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(start + kGpuOpMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ASummonDuringADisplayChangeWaitsLongerForItsFrame) {
-+    // Summoned as the overlay moves to the monitor and rebuilds its surface: the first frame comes
-+    // on the new display 2 s later.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    e.displayChangeMs = 1000;
-+    d.onSummon(1200, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(2100, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(3100, hb, e) == Verdict::None);
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(3200, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.latched() == Verdict::None);
-+}
-+
-+TEST(GpuStall, ASummonDuringADisplayChangeWithNoFrameStillStalls) {
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    e.displayChangeMs = 1000;
-+    d.onSummon(1200, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ARaiseWhoseGpuUploadsNeverReturnIsAStallAt750Ms) {
-+    // The game wedged the GPU and the function button is pressed: the raise's first GL call blocks. The
-+    // raise cap (3 s) is for work outside the GPU.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising;
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    hb.gpuOpStartNs = 100 * kMsNs;
-+    EXPECT_TRUE(d.tick(850, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(851, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, ARaiseDuringADisplayChangeGetsTheLongerOfTheTwoCaps) {
-+    // The Quick Menu raised as a monitor connects: past the raise's 3 s, within the change's 5 s.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    hb.state = OverlayState::Raising;
-+    hb.flags = kFlagRaising;
-+    Env e = shownEnv();
-+    e.displayChangeMs = 1000;
-+    d.onSummon(1200, kSummonQuickMenu, hb, e);
-+    EXPECT_TRUE(d.tick(1200 + kRaiseCapMs + 1, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
-+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
-+}
-+
-+TEST(GpuStall, AnOverlayThatDiesAfterItAnsweredIsTakenOver) {
-+    // The menu came up, then the overlay crashed: no summon waits any more, and no GPU section is open.
-+    Detector d;
-+    Snapshot hb = hidden();
-+    Env e = shownEnv();
-+    d.onSummon(0, kSummonQuickMenu, hb, e);
-+    hb.state = OverlayState::Shown;
-+    hb.frameSeq++;
-+    EXPECT_TRUE(d.tick(100, hb, e) == Verdict::None);
-+    e.overlayAlive = false;
-+    EXPECT_TRUE(d.tick(5000, hb, e) == Verdict::OverlayDead);
 +}

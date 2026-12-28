@@ -80,7 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
-#include "NanoListMove.h"   // listmove::gained, highlightedRow
+#include "NanoListMove.h"   // listmove::gained, highlightedRow, keepsList
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -109,6 +109,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Updater.h"   // updateDropStale at startup (CU-UPDATER)
 #include "NanoBtStable.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
+#include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
@@ -191,11 +192,10 @@ NanoMenu::NanoMenu()
       mSettingsSelectedIndex(0),
       mWifiEntrySelected(0), mWifiScrollTop(0),
       mWifiLastScanMs(0), mWifiScanInProgress(false), mWifiListDirty(false),
-      mWifiStatusMsgUntilMs(0), mWifiPendingSecurity(2),
+      mWifiPendingSecurity(2),
       mBtEntrySelected(0), mBtScrollTop(0),
       mBtLastScanMs(0), mBtScanInProgress(false),
       mBtDiscoveryInProgress(false), mBtListDirty(false),
-      mBtStatusMsgUntilMs(0),
       mOskPasswordMode(false),
       mOskActive(false),
       mSearchSelectedIndex(0), mSearchActive(false),
@@ -1399,8 +1399,18 @@ bool NanoMenu::threadLoop() {
     // unlock them. Paired with the mallopt above for the scudo/Mali calloc fix.
     // persist.gammaos.nano.mlockall=0 skips the lock (A/B on 1 GB devices, where the
     // ~370 MB locked home leaves the rest of the system in zram).
+    // The up-front cost is what reading every mapped file in takes: 1.4 s on the RG ARC-D's card, so
+    // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
+    // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
+    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
+        const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+            if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
+            else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
+        });
+        if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
+        else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
     } else {
@@ -2614,6 +2624,7 @@ bool NanoMenu::threadLoop() {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
+                overlayAheadTick();   // the menu built behind the app, for its first raise (Linux)
                 // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
                 // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
                 // nothing where Nano does not draw them, as on Android).
@@ -2955,7 +2966,9 @@ bool NanoMenu::threadLoop() {
                 // The wait's timeout: 250 ms, or sooner for a live bar's deadline or a draw the
                 // 30/s cap holds back (parity-08, NanoHudPark.h), so the bar goes on time and a
                 // held step shows. A draw blocked by anything else never shortens it.
-                const int64_t hudWaitMs = mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+                // Shorter too while the menu is being built behind the app: to its next slice.
+                const int64_t hudWaitMs =
+                        overlayAheadWaitMs(mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000));
                 // Show Touches / Pointer Location (parity-13, Linux only: Android never opens the
                 // touchscreen here) add the touchscreen to the wait, beside the properties, never in
                 // their place: a property wait can't join a poll set, so a helper thread waits on them
@@ -4274,14 +4287,15 @@ bool NanoMenu::threadLoop() {
                                     }
                                     curPaths = dirs.size();
                                 }
-                                bool fewerPaths = res.activePaths.size() < curPaths;
                                 // Block only a genuine partial mount: a source dir that held ROMs is
                                 // no longer accessible, or the very-first post-boot scan of a system
                                 // that had ROMs came back completely empty (the classic mount race).
                                 // The scan runs only after storage is mounted (mStorageReady), so a
                                 // non-empty result with every source dir present is trustworthy - a
                                 // smaller count is a real deletion and drops immediately, even at boot.
-                                if (fewerPaths || (earlyBoot && res.roms.empty())) continue;
+                                // So is the last game removed in ScummVM, whose list has no other folder.
+                                if (listmove::keepsList(curPaths, res.activePaths.size(), earlyBoot,
+                                                        res.roms.empty(), res.wholeList)) continue;
                             }
                             const bool rawRomsChanged = (res.roms != sys.roms);
                             if (rawRomsChanged || !sys.scanned) {
@@ -4452,8 +4466,8 @@ bool NanoMenu::threadLoop() {
                     // extraction for the scarce MemAvailable and the slow SD I/O. finishSetupWizard() already
                     // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                     // so all content is discovered/loaded then instead of during the memory-critical window.
-                    // The reload waits out a running scan thread (it reads
-                    // mXmbSystems unlocked) and Nano's own gamelist edits (it
+                    // The reload waits out a running scan thread (its result
+                    // is for the systems as they were) and Nano's own gamelist edits (it
                     // reads the gamelists: until they are written, the lists
                     // would come back as before them); the stamp stays unequal
                     // so the next tick retries. Pending scan results are
@@ -4548,6 +4562,34 @@ bool NanoMenu::threadLoop() {
     // bootanim.exit "die quietly" path at the start of threadLoop also
     // exits cleanly without disturbing DRM state.
     if (mExitRequested && !mOverlayMode) promptHandoff();   // the overlay shows pop-ups next
+    // A platform without SurfaceFlinger (Linux) has no loading screen after this: the program takes the card
+    // from Nano, and shows nothing until its own first frame (Joey64 needs many seconds). So the last picture
+    // says what happens, and stays until then. Only when a launch was made; Nano also exits for others.
+    if (mExitRequested && !mOverlayMode && sDrmActive && sDrmZeroCopy && sDrmPlatformLeavePictureHook &&
+        property_get_bool("sys.gammaos.nano.app_launched", false)) {
+        const GLuint progs[] = {mShaderProgram, mTextProgram};
+        const GLint  locs[]  = {mLocRotation, mTextLocRotation};
+        for (int i = 0; i < 2; i++) {
+            glUseProgram(progs[i]);
+            glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat);
+        }
+        const int slot = sRingRenderIdx;   // the ring's free one: drmFrameEnd would flip slot 0
+        drmFrameBegin();
+        nanoTargetViewport(mWidth, mHeight);
+        glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        const float scale = 3.0f * fmaxf(0.5f, fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f));
+        const char* msg = trDyn("Starting...");
+        drawText(msg, (mWidth - measureText(msg, scale)) / 2.0f, (mHeight - FONT_CHAR_H * scale) / 2.0f, scale,
+                 0.6f, 0.6f, 0.7f, 1.0f);
+        glDisable(GL_BLEND);
+        drmResolveTurnedTargets(slot);
+        glFinish();
+        drmFlipRingSlot(slot);
+        if (!sDrmPlatformLeavePictureHook()) ALOGW("NanoMenu: the screen goes dark until the program draws");
+    }
     if (mExitRequested && sDrmActive) {
         // Launching an app parks the home: hand the single HW video decoder back from the video
         // wallpaper so the app (or a later video clip) can use it, and stop burning power decoding a

@@ -67,6 +67,22 @@ TEST(Supervisor, NanoCrashesBackOffAndALongRunResetsIt) {
     EXPECT_EQ(s.nanoBackoff(), 1000);
 }
 
+// CU-NANO-HEAP-2: a crash before the launch was asked for counts as any crash, and so does one of the
+// Nano that was to hand it over; one after the request starts the launch.
+TEST(Supervisor, ACrashOnTheWayToALaunch) {
+    Supervisor s = started();
+    s.firstFrame(0);
+    EXPECT_TRUE(s.nanoExited(60000, 0).empty());
+    ASSERT_EQ(count(s.onTick(60000), SupKind::SpawnNano), 1);   // it had run for long: at once
+    s.nanoStarted(60000, 101);
+    EXPECT_TRUE(s.nanoExited(60050, 0).empty());
+    EXPECT_EQ(s.nanoBackoff(), 1000);
+    ASSERT_EQ(count(s.onTick(61050), SupKind::SpawnNano), 1);
+    s.nanoStarted(61050, 102);
+    EXPECT_TRUE(s.launchRequested(61100).empty());
+    EXPECT_EQ(count(s.nanoExited(61110, 0), SupKind::BeginLaunch), 1);
+}
+
 TEST(Supervisor, AFailedSpawnCountsAsACrash) {
     Supervisor s;
     s.start(0, false, true);

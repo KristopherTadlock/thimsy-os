@@ -26,6 +26,7 @@
 
 #include "NanoJson.h"
 #include "NanoOrientToken.h"  // orienttoken::gameTurn (parity item 20)
+#include "PanelTurn.h"        // programRotation
 #include "display/AccelKey.h"
 
 #include <errno.h>
@@ -110,6 +111,15 @@ long long monotonicMs() {
 // about 200 bytes, more with a long ROM path).
 constexpr int kConnectRetryMs = 10;
 constexpr size_t kMaxAnswer = 1024;
+// How long a `resume` is tried again while the stage is busy: the menu has just closed, so a short wait is
+// better than a game left frozen until the next one.
+constexpr int kResumeTryMs = 100;
+
+bool gameClosing() {
+    char closing[PROPERTY_VALUE_MAX] = {};
+    property_get(kClosingKey, closing, "");
+    return strcmp(closing, "1") == 0;
+}
 
 }  // namespace
 
@@ -189,7 +199,8 @@ void LinuxGamePause::setVerbSender(VerbSender sender) {
 
 // Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
 // it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
-// the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
+// the panel's plus the token's turn, counter-clockwise as launch.json has it (PanelTurn.h).
+// RetroArch turns itself (THIMSY_ROTATION through the stage's
 // `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap; for a
 // Vulkan window, whose turn is the plane hook's, the hook takes the same line, CU-TURN-7),
 // and a program that only took its turn at launch is turned by the hook's copy (`turn <delta>`,
@@ -219,7 +230,7 @@ bool LinuxGamePause::turnLive(const std::string& token) {
     property_get("ro.thimsy.device.panel.rotation", pb, "0");
     const int panel = atoi(pb);
     property_get(display::kAccelTurnKey, pb, "");   // what a token of "auto" turns by
-    const int now = android::orienttoken::gameTurn(panel, token, atoi(pb));
+    const int now = programRotation(android::orienttoken::gameTurn(panel, token, atoi(pb)));
     VerbSender sender;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -250,10 +261,10 @@ bool LinuxGamePause::turnLive(const std::string& token) {
 void LinuxGamePause::pause(const std::string& package, unsigned /*reasons*/) {
     std::lock_guard<std::mutex> lock(mu_);
     if (paused_) return;   // one pause for any set of reasons
-    char ending[PROPERTY_VALUE_MAX] = {};
-    property_get(kGameEndingKey, ending, "");
-    if (strcmp(ending, "1") == 0) {
-        ALOGI("game pause: %s was asked to end; it runs on under the menu so that it can save", package.c_str());
+    // Asked to end, the game must run to save: behind the gate, or toggled into its pause, it would sit
+    // there until the stage's ladder kills it.
+    if (gameClosing()) {
+        ALOGI("game pause: %s is closing; it is not held, so it can save", package.c_str());
         return;
     }
     paused_ = send("pause");
@@ -263,6 +274,14 @@ void LinuxGamePause::pause(const std::string& package, unsigned /*reasons*/) {
     }
     package_ = package;
     gate(true);
+    if (gameClosing()) {
+        // The close began between the check above and the gate: let the game go again.
+        gate(false);
+        paused_ = false;
+        package_.clear();
+        ALOGI("game pause: %s began to close; let go, so it can save", package.c_str());
+        return;
+    }
     ALOGI("game pause: the stage holds %s (reason menu), gate closed", package.c_str());
 }
 
@@ -274,7 +293,12 @@ void LinuxGamePause::resume() {
 void LinuxGamePause::resumeLocked() {
     if (!paused_) return;
     gate(false);       // first: a gated game would not read RetroArch's PAUSE_TOGGLE
-    if (!send("resume")) {
+    bool sent = send("resume");
+    for (int waited = 0; !sent && waited < kResumeTryMs; waited += kConnectRetryMs) {
+        poll(nullptr, 0, kConnectRetryMs);
+        sent = sendStageVerb(stagePath_, "resume", /*logFailure=*/false);
+    }
+    if (!sent) {
         // The stage never took it (busy, gone): the game is still held, so
         // keep the hold -- and the gate closed -- for a later retry, as a
         // dropped `pause` keeps the game unheld. Clearing here would leave

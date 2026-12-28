@@ -90,6 +90,7 @@ class MouseMode {
 
     // Player 1's key edges (the key hook's): the combo. allowed: Controller Bindings on and a game in
     // front, with no menu of Nano's over it. The press that completes the combo must be one that is allowed.
+    // Start held as well is no combo of Mouse Mode's: Start + Select + R1 saves, and with L1 it is RetroArch's.
     void comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs);
     // Keys that left without being let go (their pad went, or is another player's now): no longer held here,
     // so a new press of the other button does not finish the combo.
@@ -123,7 +124,7 @@ class MouseMode {
     int64_t nextStep_ = -1;
     double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;  // fractions carried between steps
     // The combo.
-    bool selectHeld_ = false, r1Held_ = false;
+    bool selectHeld_ = false, r1Held_ = false, startHeld_ = false;
     int64_t comboSince_ = -1;
     bool comboFired_ = false;
 };

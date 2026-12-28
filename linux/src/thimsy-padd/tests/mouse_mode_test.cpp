@@ -349,6 +349,27 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
 }
 
+// Start + Select + R1 is Save State's, and with L1 RetroArch's own menu combo: no Mouse Mode for either,
+// Start pressed before or after, nor by letting Start go.
+TEST(MouseMode, StartHeldTooIsNoComboOfMouseModes) {
+    MouseMode m;
+    m.configure(twoSticks());
+    m.comboKeys({{BTN_START, true}, {BTN_SELECT, true}}, true, 0);
+    m.comboKeys({{BTN_TR, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(5000 * kMs));
+    m.comboKeys({{BTN_START, false}}, true, 5100 * kMs);
+    EXPECT_FALSE(m.takeToggle(9000 * kMs));
+    m.comboKeys({{BTN_TR, false}}, true, 9100 * kMs);
+    m.comboKeys({{BTN_TR, true}}, true, 9200 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), 11200 * kMs);
+    m.comboKeys({{BTN_START, true}}, true, 10000 * kMs);
+    EXPECT_FALSE(m.takeToggle(20000 * kMs));
+    m.keysGone({BTN_START, BTN_TR});
+    m.comboKeys({{BTN_TR, true}}, true, 21000 * kMs);
+    EXPECT_TRUE(m.takeToggle(23000 * kMs));
+}
+
 // Another button's press or release neither starts the hold again nor ends it.
 TEST(MouseMode, OtherButtonsLeaveTheComboAlone) {
     MouseMode m;
@@ -502,9 +523,9 @@ TEST(RouterMouseMode, OnlyWithALaunchInFront) {
     EXPECT_TRUE(a.router->mouse().active());
     EXPECT_TRUE(a.host.has("mouse made"));
     a.host.calls.clear();
-    // The ARC's bottom button (labelled B, BTN_EAST on its driver) is Thimsy Gamepad's BTN_SOUTH by
+    // The ARC's bottom button (printed B, BTN_SOUTH on its driver) is Thimsy Gamepad's BTN_SOUTH by
     // position: the left button.
-    a.key(BTN_EAST, 1, 10);
+    a.key(BTN_SOUTH, 1, 10);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.has("pad BTN_SOUTH 1"));
     a.key(BTN_NORTH, 1, 20);
@@ -558,6 +579,99 @@ TEST(RouterMouseMode, ControllerBindingsOffTurnsItOff) {
     EXPECT_TRUE(a.router->mouse().active());
 }
 
+// The session's banner (CU-ARCD-PAD-MENUS-5): what each case wrote to kMouseSaidKey, in order, without the
+// empty values that say nothing. Never by the request key: a write there replaces what Nano asked for.
+std::vector<std::string> told(const Host& h) {
+    const std::string start = std::string("set ") + pp::kMouseSaidKey + "=";
+    std::vector<std::string> out;
+    for (const std::string& c : h.calls) {
+        EXPECT_EQ(c.find(std::string("set ") + pp::kSessionRequestKey), std::string::npos) << c;
+        if (c.size() > start.size() && c.compare(0, start.size(), start) == 0) out.push_back(c.substr(start.size()));
+    }
+    return out;
+}
+
+TEST(RouterMouseMode, TheComboSaysOnAndOff) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    EXPECT_TRUE(told(a.host).empty());
+    for (int64_t at : {10, 5000}) {
+        a.key(BTN_SELECT, 1, at);
+        a.key(BTN_TR, 1, at + 10);
+        a.router->tick((at + 2100) * kMs);
+        a.key(BTN_TR, 0, at + 2200);
+        a.key(BTN_SELECT, 0, at + 2210);
+    }
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "off"}));
+}
+
+TEST(RouterMouseMode, TheRowIsSaidOnceTheMenuHasClosed) {
+    // The Quick Menu has the pad: Nano draws no banner over it, so it is asked for when the menu goes.
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.router->tapConnected(7, 2 * kMs);
+    ASSERT_TRUE(a.router->tapRequest(7, "intercept on", 3 * kMs));
+    a.set(pp::kMouseActiveKey, "1", 4);
+    EXPECT_TRUE(told(a.host).empty());
+    a.router->tapRequest(7, "intercept off", 5 * kMs);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    // On and off again in one visit to the menu: nothing changed, nothing is said.
+    a.router->tapRequest(7, "intercept on", 6 * kMs);
+    a.set(pp::kMouseActiveKey, "0", 7);
+    a.set(pp::kMouseActiveKey, "1", 8);
+    a.router->tapRequest(7, "intercept off", 9 * kMs);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+}
+
+TEST(RouterMouseMode, TheEndOfTheGameIsNotAnnounced) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.set(pp::kStagePidKey, "", 3);
+    EXPECT_FALSE(a.router->mouse().active());
+    EXPECT_EQ(a.host.store[pp::kMouseSaidKey], "");   // else the next "on" is no change, and is not heard
+    a.set(pp::kMouseActiveKey, "0", 4);   // the home's own guard
+    a.set(pp::kStagePidKey, "4343", 5);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    a.set(pp::kMouseActiveKey, "1", 6);   // the next game's own
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "on"}));
+}
+
+TEST(RouterMouseMode, BindingsOffAndTheBrowserSayNothing) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.set(pp::kBindingsKey, "0", 3);   // that row's own text says that Mouse Mode stops
+    a.set(pp::kBindingsKey, "1", 4);
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+    EXPECT_EQ(a.host.store[pp::kMouseSaidKey], "");
+    a.set(pp::kMouseActiveKey, "1", 5);
+    EXPECT_EQ(told(a.host), (std::vector<std::string>{"on", "on"}));
+    Arc b;
+    b.set(pp::kStagePidKey, "4242", 1);
+    b.set(pp::kMouseActiveKey, "1", 2);
+    b.set(pp::kGameBrowserKey, "1", 3);
+    b.set(pp::kGameBrowserKey, "0", 4);
+    EXPECT_EQ(told(b.host), std::vector<std::string>{"on"});
+}
+
+TEST(RouterMouseMode, NothingIsSaidWhenNothingChanges) {
+    Arc a;
+    a.set(pp::kMouseActiveKey, "1", 1);   // the tile at the home: it turns on in games only
+    a.set(pp::kMouseActiveKey, "0", 2);
+    a.set(pp::kStagePidKey, "4242", 3);
+    a.set(pp::kMouseActiveKey, "0", 4);   // off already
+    EXPECT_TRUE(told(a.host).empty());
+    a.set(pp::kMouseActiveKey, "1", 5);
+    a.set(pp::kMouseActiveKey, "1", 6);
+    a.set(pp::kMouseStickSpeedKey, "20", 7);
+    // The Quick Menu opened and closed over the game.
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 20 * kMs));
+    EXPECT_TRUE(a.router->mouse().active());
+    EXPECT_EQ(told(a.host), std::vector<std::string>{"on"});
+}
+
 TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     // Mouse Mode on, then the browser comes to the front: Browser Mode takes over the one Thimsy
     // Virtual Mouse, and Mouse Mode turning off must not take the device away from it (CU-BROWSER).
@@ -578,8 +692,8 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     // Browser Mode's pointer still goes out: Select+A turns cursor mode on, the d-pad moves it.
     a.host.calls.clear();
     a.key(BTN_SELECT, 1, 10);
-    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button: BTN_SOUTH by position
-    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
+    a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
     EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "browser-cursor:on");   // the session's banner
@@ -601,8 +715,8 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kGameBrowserKey, "1", 2);
     a.key(BTN_SELECT, 1, 10);
-    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button
-    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
+    a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
     a.host.store[pp::kSessionRequestKey] = "";
@@ -763,8 +877,8 @@ TEST(RouterMouseMode, TheArcsButtonsByPosition) {
     Arc a;
     a.mouseOn();
     const struct { uint16_t raw; const char* does; } buttons[] = {
-        {BTN_EAST, "mouse BTN_LEFT "},    // labelled B, the bottom one
-        {BTN_SOUTH, "keys KEY_BACK "},    // A, the right one
+        {BTN_SOUTH, "mouse BTN_LEFT "},    // labelled B, the bottom one
+        {BTN_EAST, "keys KEY_BACK "},      // A, the right one
         {BTN_NORTH, "mouse BTN_RIGHT "},  // X, the top one
     };
     int64_t ms = 10;
@@ -820,10 +934,10 @@ TEST(RouterMouseMode, AbxySwapMovesTheControls) {
     Arc a;
     a.set(pp::kSwapKey, "1", 1);
     a.mouseOn();
-    a.key(BTN_EAST, 1, 10);  // the bottom one
+    a.key(BTN_SOUTH, 1, 10);  // the bottom one
     EXPECT_TRUE(a.host.has("keys KEY_BACK 1"));
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
-    a.key(BTN_SOUTH, 1, 11);  // the right one
+    a.key(BTN_EAST, 1, 11);  // the right one
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     a.key(BTN_WEST, 1, 12);  // the left one
     EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
@@ -926,17 +1040,17 @@ TEST(RouterMouseMode, ADevicesOwnBackButtonStillGoesBackAndHome) {
 TEST(RouterMouseMode, TheQuickMenuHasThePadToItself) {
     Arc a;
     a.mouseOn();
-    a.key(BTN_EAST, 1, 10);
+    a.key(BTN_SOUTH, 1, 10);
     ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     a.key(BTN_DPAD_RIGHT, 1, 11);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 20 * kMs));
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
     a.router->tick(27 * kMs);
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
-    a.key(BTN_EAST, 0, 30);
+    a.key(BTN_SOUTH, 0, 30);
     a.key(BTN_DPAD_RIGHT, 0, 31);
     a.host.calls.clear();
-    a.key(BTN_EAST, 1, 40);
+    a.key(BTN_SOUTH, 1, 40);
     a.key(BTN_DPAD_DOWN, 1, 41);
     EXPECT_TRUE(a.host.has("tap BTN_SOUTH 1"));
     EXPECT_TRUE(a.host.has("tap ABS_HAT0Y 1"));
@@ -944,10 +1058,10 @@ TEST(RouterMouseMode, TheQuickMenuHasThePadToItself) {
     a.key(BTN_DPAD_DOWN, 0, 42);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 50 * kMs));
     ASSERT_TRUE(a.router->mouse().active());
-    a.key(BTN_EAST, 0, 60);
+    a.key(BTN_SOUTH, 0, 60);
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.gameGotAnything());
-    a.key(BTN_EAST, 1, 70);
+    a.key(BTN_SOUTH, 1, 70);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
 }
 
@@ -1021,12 +1135,12 @@ TEST(RouterMouseMode, ATapOfAButtonHeldAsAClickEnds) {
     Arc a;
     l1Taps(&a, "304");
     a.mouseOn();
-    a.key(BTN_EAST, 1, 50);  // the bottom one
+    a.key(BTN_SOUTH, 1, 50);  // the bottom one
     a.key(BTN_TL, 1, 100);
     a.router->tick(200 * kMs);
     EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"}));
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 0"));
-    a.key(BTN_EAST, 0, 300);
+    a.key(BTN_SOUTH, 0, 300);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
 }
 
@@ -1035,13 +1149,13 @@ TEST(RouterMouseMode, ATapEndsAsTheModeSwitches) {
     Arc a;
     l1Taps(&a, "304");
     a.mouseOn();
-    a.key(BTN_EAST, 1, 50);  // held across the switch: its release is not the game's
+    a.key(BTN_SOUTH, 1, 50);  // held across the switch: its release is not the game's
     a.key(BTN_TL, 1, 100);
     a.set(pp::kMouseActiveKey, "0", 150);
     ASSERT_FALSE(a.router->mouse().active());
     const std::vector<std::string> tap = {"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"};
     EXPECT_EQ(onPad(a.host), tap);
-    a.key(BTN_EAST, 0, 160);
+    a.key(BTN_SOUTH, 0, 160);
     a.key(BTN_TL, 0, 160);
     a.router->tick(300 * kMs);
     EXPECT_EQ(onPad(a.host), tap);
@@ -1161,8 +1275,8 @@ TEST(RouterMouseMode, WithDpadToAnalogTheArcsDpadStillDrivesTheBrowser) {
     EXPECT_TRUE(a.host.has("keys KEY_RIGHT 1"));
     a.key(BTN_DPAD_RIGHT, 0, 11);
     a.key(BTN_SELECT, 1, 20);
-    a.key(BTN_EAST, 1, 21);   // the ARC's bottom button: cursor mode
-    a.key(BTN_EAST, 0, 22);
+    a.key(BTN_SOUTH, 1, 21);   // the ARC's bottom button: cursor mode
+    a.key(BTN_SOUTH, 0, 22);
     a.key(BTN_SELECT, 0, 23);
     ASSERT_TRUE(a.router->browser().cursorMode());
     a.host.calls.clear();
@@ -1242,11 +1356,11 @@ TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kMouseActiveKey, "1", 2);
     send(&a, EV_ABS, ABS_X, kStickMax, 10);
-    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button: a click
+    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button: a click
     ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     a.set(pp::kGameBrowserKey, "1", 20);
     send(&a, EV_ABS, ABS_X, 0, 30);
-    a.key(BTN_EAST, 0, 31);
+    a.key(BTN_SOUTH, 0, 31);
     // The Quick Menu over the browser: Browser Mode steps aside, and no old push moves the pointer.
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 40 * kMs));
     ASSERT_FALSE(a.router->browser().active());
@@ -1256,7 +1370,7 @@ TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     a.set(pp::kGameBrowserKey, "0", 60);
     ASSERT_TRUE(a.router->mouse().active());
     a.host.calls.clear();
-    a.key(BTN_EAST, 1, 70);   // the first press after it clicks
+    a.key(BTN_SOUTH, 1, 70);   // the first press after it clicks
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
 }
 
@@ -1302,11 +1416,11 @@ TEST(RouterMouseMode, TheComboDoesNothingInTheQuickMenu) {
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
     // Closed with both still held: nothing, also when the button that closed it is let go only now or another one
     // is pressed; pressed again, it works.
-    a.key(BTN_EAST, 1, 2900);
+    a.key(BTN_SOUTH, 1, 2900);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 3000 * kMs));
-    a.key(BTN_EAST, 0, 3100);
-    a.key(BTN_SOUTH, 1, 3200);
-    a.key(BTN_SOUTH, 0, 3300);
+    a.key(BTN_SOUTH, 0, 3100);
+    a.key(BTN_EAST, 1, 3200);
+    a.key(BTN_EAST, 0, 3300);
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
     a.router->tick(6000 * kMs);
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
@@ -1334,141 +1448,4 @@ TEST(RouterMouseMode, TheQuickMenuOpenedDuringTheComboEndsIt) {
         EXPECT_EQ(a.host.store[pp::kMouseActiveKey], before);
         EXPECT_EQ(a.router->mouse().active(), on);
     }
-}
-
-// ---- "Mouse mode ON" and "OFF" (kMouseSaidKey, which the session shows as Nano's banner) ----
-
-namespace {
-
-// What was said, in order.
-std::string said(const Host& h) {
-    const std::string head = "set " + std::string(pp::kMouseSaidKey) + "=";
-    std::string out;
-    for (const std::string& c : h.calls) {
-        if (c.compare(0, head.size(), head) == 0) out += (out.empty() ? "" : " ") + c.substr(head.size());
-    }
-    return out;
-}
-
-}  // namespace
-
-TEST(MouseModeMessage, TheComboSaysOnThenOff) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.key(BTN_SELECT, 1, 100);
-    a.key(BTN_TR, 1, 100);
-    a.router->tick(2099 * kMs);
-    EXPECT_EQ(said(a.host), "");   // at the hold's end, not before
-    a.router->tick(2100 * kMs);
-    EXPECT_EQ(said(a.host), "on");
-    a.key(BTN_TR, 0, 2200);
-    a.key(BTN_SELECT, 0, 2200);
-    EXPECT_EQ(said(a.host), "on");
-    a.key(BTN_SELECT, 1, 3000);
-    a.key(BTN_TR, 1, 3000);
-    a.router->tick(5000 * kMs);
-    EXPECT_EQ(said(a.host), "on off");
-    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "");   // Nano's requests are left alone
-}
-
-TEST(MouseModeMessage, TheControlCentersTileSaysItWithTheMenuUp) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
-    a.set(pp::kMouseActiveKey, "1", 20);
-    EXPECT_EQ(said(a.host), "on");
-    a.set(pp::kMouseActiveKey, "0", 30);
-    EXPECT_EQ(said(a.host), "on off");
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 40 * kMs));
-    EXPECT_EQ(said(a.host), "on off");
-}
-
-TEST(MouseModeMessage, NothingWhenNothingChanges) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "0", 2);   // off already
-    EXPECT_EQ(said(a.host), "");
-    a.set(pp::kMouseActiveKey, "1", 3);
-    a.set(pp::kMouseActiveKey, "1", 4);
-    a.set(pp::kMouseStickSpeedKey, "20", 5);
-    // The Quick Menu opened and closed over the game.
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 20 * kMs));
-    EXPECT_TRUE(a.router->mouse().active());
-    EXPECT_EQ(said(a.host), "on");
-}
-
-TEST(MouseModeMessage, OffIsSaidWhenTheHomeTurnsItOffNotWhenTheGameEnds) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "1", 2);
-    a.set(pp::kStagePidKey, "", 10);
-    ASSERT_FALSE(a.router->mouse().active());
-    EXPECT_EQ(said(a.host), "on");   // no Nano is there to show it yet
-    a.set(pp::kMouseActiveKey, "0", 900);   // mouseModeHomeGuard
-    EXPECT_EQ(said(a.host), "on off");
-}
-
-TEST(MouseModeMessage, AGameThatFollowsAnotherWithItOnSaysNothing) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "1", 2);
-    a.set(pp::kStagePidKey, "", 10);
-    a.set(pp::kStagePidKey, "4343", 20);
-    EXPECT_TRUE(a.router->mouse().active());
-    EXPECT_EQ(said(a.host), "on");
-}
-
-TEST(MouseModeMessage, TheTileAtTheHomeSaysNothing) {
-    Arc a;
-    a.set(pp::kMouseActiveKey, "1", 1);   // it turns on in games only, and the home takes it back
-    a.set(pp::kMouseActiveKey, "0", 900);
-    EXPECT_EQ(said(a.host), "");
-}
-
-TEST(MouseModeMessage, ControllerBindingsOffSaysOff) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "1", 2);
-    a.set(pp::kBindingsKey, "0", 3);
-    EXPECT_EQ(said(a.host), "on off");
-    // The tile meanwhile: it waits for Bindings, so nothing is on yet.
-    a.set(pp::kMouseActiveKey, "1", 4);
-    EXPECT_EQ(said(a.host), "on off");
-    a.set(pp::kBindingsKey, "1", 5);
-    EXPECT_EQ(said(a.host), "on off on");
-}
-
-TEST(MouseModeMessage, TheBrowserTakingThePadSaysOffAsGammapadDoes) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "1", 2);
-    a.set(pp::kGameBrowserKey, "1", 3);
-    ASSERT_TRUE(a.router->browser().active());
-    EXPECT_EQ(said(a.host), "on off");
-    // The Quick Menu over the browser: Mouse Mode has the pad only behind the menu.
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
-    ASSERT_TRUE(a.router->mouse().active());
-    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 20 * kMs));
-    ASSERT_TRUE(a.router->browser().active());
-    EXPECT_EQ(said(a.host), "on off");
-    // Back in the game it is on again, and says so.
-    a.set(pp::kGameBrowserKey, "0", 30);
-    ASSERT_TRUE(a.router->mouse().active());
-    EXPECT_EQ(said(a.host), "on off on");
-}
-
-TEST(MouseModeMessage, PaddStartingAgainForgetsWhatTheLastOneSaid) {
-    Arc a;
-    a.set(pp::kStagePidKey, "4242", 1);
-    a.set(pp::kMouseActiveKey, "1", 2);
-    a.host.calls.clear();
-    const PadSpec spec = a.router->spec();
-    a.router.reset(new Router(spec, &a.host));
-    a.router->begin(0);
-    EXPECT_EQ(a.host.store[pp::kMouseActiveKey], "0");
-    EXPECT_TRUE(a.host.has("set " + std::string(pp::kMouseSaidKey) + "="));   // empty: no message
-    EXPECT_EQ(a.host.store[pp::kMouseSaidKey], "");
-    Arc b;
-    EXPECT_FALSE(b.host.has("set " + std::string(pp::kMouseSaidKey) + "="));   // nothing to clear
 }

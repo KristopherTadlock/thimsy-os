@@ -506,7 +506,8 @@ void NanoMenu::musicScanAsync() {
     mMusicScanRunning = true;
     MusicM3uEdits unsaved;
     for (const auto& p : mMusicPlaylists) if (!p.unsaved.empty()) unsaved[p.m3uPath] = p.unsaved;
-    // On copies, so the worker never races the render thread. User folders + default media dirs.
+    // Copied here, not by the worker: the render thread replaces both lists meanwhile (a drain, a
+    // folder added or removed), and the copy would read freed memory (CU-NANO-HEAP).
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(2, mMusicFolders),
                  known = mMusicTracks, unsaved, seq = mMusicEditSeq,
                  reprobe = mMusicCfgVersion < kMusicMetaVersion] {
@@ -523,6 +524,7 @@ void NanoMenu::musicRefresh() {
         buildMusicFoldersScreen(mPs3Stack.back());
 }
 
+// folders: the user's and the default media dirs. cacheVec: the library as it was at the start.
 void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
                                    const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When

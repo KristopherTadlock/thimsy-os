@@ -67,21 +67,22 @@ class SetupFooter(util.TestCase):
 
     def test_the_footer_uses_the_other_pages_slots_glyphs_and_touch(self):
         """One hint centred, two at the Wi-Fi wizard's (and the globe's) Enter / Cancel slots, on
-        the footer line Y 909, so A and B sit where they do on those pages. ps3DlgHintG draws each
-        (the Button Prompts theme and the OK/Cancel swap), and a tap presses the hint's button:
+        the footer line Y 909, so A and B sit where they do on those pages. ps3DlgHintRow draws
+        them, and moves them only when they do not fit (CU-HELP-ROW;
+        the Button Prompts theme and the OK/Cancel swap), and a tap presses the hint's button:
         Confirm A, Cancel B, Start."""
         f = body(self.bios, "void NanoMenu::drawSetupFooter(")
         self.assertIn("static const float kSlots[2][2] = {{0.5f, 0.0f}, {0.401f, 0.629f}};", f)
         self.assertIn("const int n = std::min((int)hints.size(), 2);", f)
         self.assertIn("const float y = S * 909.0f + offY;", f)
-        self.assertIn("const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;", f)
-        self.assertIn("const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);", f)
+        self.assertIn("foot[i] = {S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX, h.glyph, h.label, {}};", f)
+        self.assertIn("ps3DlgHintRow(foot, n, S * ps3::XCF(ps3::VW * 0.5f) + offX, y, S, alpha);", f)
         self.assertIn("const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;", f)
-        self.assertIn("if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);",
-                      f)
+        self.assertIn("touchButtonZone(foot[i].glyph == 0 ? BTN_SOUTH : foot[i].glyph == 1 ? BTN_EAST : BTN_START, "
+                      "foot[i].r);", f)
         # The slots are the other setup pages' (the Wi-Fi wizard, the language list, the globe).
         self.assertIn("float enterCX = XC(VW * 0.401f), cancelCX = XC(VW * 0.629f);", self.ps3)
-        self.assertIn("const TouchRect enterHint = ps3DlgHint(XC(VW * 0.401f), true,  \"Enter\",  hintY, S, alpha);",
+        self.assertIn('FooterHint foot[2] = {{XC(VW * 0.401f), 0, "Enter", {}}, {XC(VW * 0.629f), 1, "Cancel", {}}};',
                       self.ps3)
         self.assertIn("struct SetupFooterHint { int glyph; const char* label; };", self.header)
 

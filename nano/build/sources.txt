@@ -516,6 +516,7 @@ test/unit/NanoPadActions_test.cpp
 test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp
+test/unit/NanoPageLock_test.cpp
 test/unit/NanoPowerHold_test.cpp
 test/unit/NanoPrompt_test.cpp
 test/unit/NanoProvisionFile_test.cpp
@@ -553,6 +554,7 @@ test/unit/NanoTouch_test.cpp
 test/unit/NanoTypec_test.cpp
 test/unit/NanoUsbGuard_test.cpp
 test/unit/NanoUtf8Case_test.cpp
+test/unit/NanoWifiRadio_test.cpp
 test/unit/NanoWifiResult_test.cpp
 test/unit/NanoWriteBuffer_test.cpp
 test/unit/ShadeCompile_test.cpp

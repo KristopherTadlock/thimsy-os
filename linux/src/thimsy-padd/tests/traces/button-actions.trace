@@ -30,9 +30,9 @@ caps event3 keys BTN_BACK
 150 event2 EV_KEY BTN_TL 0
 150 event2 EV_SYN SYN_REPORT 0
 # A (no rule) goes through.
-200 event2 EV_KEY BTN_SOUTH 1
+200 event2 EV_KEY BTN_EAST 1
 200 event2 EV_SYN SYN_REPORT 0
-220 event2 EV_KEY BTN_SOUTH 0
+220 event2 EV_KEY BTN_EAST 0
 220 event2 EV_SYN SYN_REPORT 0
 # R1 tapped: its short action, a tap of A on the pad, at the release: down for a tap's length
 # (HotkeyRouter::kTapNs, 100 ms), as a key's tap on Thimsy Keys is.

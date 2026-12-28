@@ -86,9 +86,42 @@ class CogPatches(unittest.TestCase):
 
     def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005"])
+        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005", "0006"])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
+
+    def test_the_pointer_and_the_tab_bar_turn_with_the_page(self):
+        """Patch 0006's cog_gl_rotate_ndc against the corners Cog's own page quad has at each
+        rotation (cog-gl-utils.c's vertex table): the page's four corners land in the same place."""
+        added = "\n".join(l[1:] for l in (PATCH_DIR / "0006-pointer.patch").read_text(encoding="utf-8").splitlines()
+                          if l[:1] in "+ " and not l.startswith("+++"))
+        cases = dict((int(n), (a, b)) for n, a, b in re.findall(
+            r"case COG_GL_RENDERER_ROTATION_(\d+): out\[0\] = (-?[xy]); out\[1\] = (-?[xy]); break;", added))
+        self.assertEqual(sorted(cases), [90, 180, 270])
+        cases[0] = ("x", "y")
+        # The quad's vertices, and the page's u, v (v down) at each: the table's four blocks.
+        quad = [(-1, 1), (1, 1), (-1, -1), (1, -1)]
+        uv = {0: [(0, 0), (1, 0), (0, 1), (1, 1)], 90: [(1, 0), (1, 1), (0, 0), (0, 1)],
+              180: [(1, 1), (0, 1), (1, 0), (0, 0)], 270: [(0, 1), (0, 0), (1, 1), (1, 0)]}
+        for rotation, corners in uv.items():
+            for (px, py), (u, v) in zip(quad, corners):
+                x, y = 2 * u - 1, 1 - 2 * v
+                value = {"x": x, "-x": -x, "y": y, "-y": -y}
+                self.assertEqual(tuple(value[c] for c in cases[rotation]), (px, py), (rotation, u, v))
+        # The RG ARC-D (THIMSY_PANEL_ROTATION 270): the page's top left at the panel's top right.
+        self.assertEqual(quad[uv[270].index((0, 0))], (1, 1))
+
+    def test_a_still_page_keeps_its_image_for_the_pointer(self):
+        text = (PATCH_DIR / "0006-pointer.patch").read_text(encoding="utf-8")
+        added = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+"))
+        # Let go of at the next image, when its view goes and at the end: three calls and the function.
+        self.assertEqual(added.count("release_shown_image(self);"), 3)
+        self.assertIn("if (self->shown_exportable == gone->exportable)", added)
+        self.assertIn("cursor.drawn ? 0 : platform->rotation * 90", added)
+
+    def test_a_start_with_no_page_stays_empty(self):
+        text = (PATCH_DIR / "0006-pointer.patch").read_text(encoding="utf-8")
+        self.assertIn('*uri ? cog_uri_guess_from_user_input(uri, TRUE, &error) : g_strdup("")', text)
 
     def test_lowmem_constant_agrees(self):
         header = (ROOT / "nano/NanoLowMem.h").read_text()

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+
+default xkb_types "basic" {
+	virtual_modifiers NumLock;
+
+	type "ONE_LEVEL" {
+		modifiers = none;
+		level_name[Level1] = "Any";
+	};
+	type "TWO_LEVEL" {
+		modifiers = Shift;
+		map[Shift] = Level2;
+		level_name[Level1] = "Base";
+		level_name[Level2] = "Shift";
+	};
+	type "ALPHABETIC" {
+		modifiers = Shift + Lock;
+		map[Shift] = Level2;
+		map[Lock] = Level2;
+		level_name[Level1] = "Base";
+		level_name[Level2] = "Caps";
+	};
+	type "KEYPAD" {
+		modifiers = Shift + NumLock;
+		map[Shift] = Level2;
+		map[NumLock] = Level2;
+		level_name[Level1] = "Base";
+		level_name[Level2] = "Number";
+	};
+};

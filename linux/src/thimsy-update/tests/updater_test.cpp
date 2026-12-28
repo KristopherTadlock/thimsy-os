@@ -461,6 +461,28 @@ TEST_F(UpdaterTest, AnUnchangedUbootIsNotWritten) {
     EXPECT_EQ(kFlagBoot | kFlagRoot, record().flags);
 }
 
+TEST_F(UpdaterTest, AnUpdateWithoutUbootLeavesTheLoaderAlone) {
+    // The update files of a normal build (card.conf's CARD_UPDATE_LOADER=0): through the trial and the
+    // commit, not one byte of the running U-Boot or of its spare half changes, and entry 1 stays.
+    const Images im = newImages(25, false);
+    const std::string running = sha(8 * kMiB, 1 * kMiB);
+    const std::string spare = sha(9 * kMiB, 1 * kMiB);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false))).ok);
+    EXPECT_FALSE(table().entry(kUbootNextEntry).used());
+    EXPECT_EQ(kFlagBoot | kFlagRoot, record().flags);
+    setBootId("77777777-2222-3333-4444-555555555555");
+    ASSERT_TRUE(ubootBoot());
+    bootFrom(lba(14), true);
+    Outcome out = commit(opt_);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    EXPECT_EQ("installed", out.reason);
+    EXPECT_EQ(lba(14), table().entry(3).firstLba);
+    EXPECT_EQ(lba(8), table().entry(1).firstLba);
+    EXPECT_EQ(sha256Hex(installed_.uboot.data(), installed_.uboot.size()), sha(8 * kMiB, installed_.uboot.size()));
+    EXPECT_EQ(running, sha(8 * kMiB, 1 * kMiB));
+    EXPECT_EQ(spare, sha(9 * kMiB, 1 * kMiB));
+}
+
 TEST_F(UpdaterTest, Refusals) {
     const Images im = newImages(30, false);
     EXPECT_EQ("device", thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false, "powkiddy-rgb30"))).reason);
@@ -766,7 +788,7 @@ TEST_F(UpdaterTest, AGamesEntryFinishedBeforeAWaitingUpdateIsDroppedStaysFinishe
 }
 
 TEST_F(UpdaterTest, AGamesEntryFinishedDuringTheCommitStaysFinished) {
-    // The same at the trial boot: D60firstboot and the commit both start at Nano's first frame.
+    // The same at the trial boot: D60firstboot starts at Nano's first frame, the commit as the menu shows.
     retype(6, kTypeReserved);
     const Images im = newImages(85, false);
     ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);

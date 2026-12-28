@@ -39,8 +39,10 @@
  * fails (a card gone) is replaced by the key's card, else by the conf's card.
  *
  * Underruns and suspends of the slave are recovered here (prepared again), not reported: the
- * application sees no xrun from a card change, and a poll that finds the slave suspended by a sleep
- * says "write" (tr_poll_events). Pause falls back to dropping when the slave cannot pause.
+ * application sees no xrun from a card change, and one that waits meanwhile is told to write
+ * (tr_poll_revents), not that the stream failed. A slave that lost its frames while the stream runs is
+ * started again once it holds tr_restart_level, as the stream's own start threshold would have it, not on
+ * the first write. Pause falls back to dropping when the slave cannot pause.
  *
  * Known limits (DECISIONS.md CU-AUDIO-ROUTE): an application that keeps the poll descriptors it
  * read before a change polls the old slave's until it asks again (alsa-lib's snd_pcm_wait asks each
@@ -80,6 +82,7 @@ typedef struct {
     snd_pcm_uframes_t slave_buffer;  /* its buffer, once set up */
     snd_pcm_uframes_t slave_period;
     int slave_running;               /* started since it was last prepared */
+    long long held_ms;               /* 0, or since when it holds frames below the restart level */
 
     /* from the conf */
     int default_card;
@@ -100,6 +103,7 @@ typedef struct {
     /* what the application set */
     int configured;                /* hw_params done */
     snd_pcm_uframes_t avail_min;   /* its sw params */
+    snd_pcm_uframes_t start_threshold;
     snd_pcm_uframes_t boundary;
 } tr_route;
 
@@ -240,6 +244,7 @@ static int tr_switch(tr_route* r, int card) {
     r->slave = next;
     r->slave_card = card;
     r->slave_running = 0;
+    r->held_ms = 0;
     r->retry.failures = 0;
     if (old) {
         snd_pcm_drop(old);
@@ -278,12 +283,29 @@ static void tr_kick(tr_route* r) {
     if (r->slave_running) return;
     st = snd_pcm_state(r->slave);
     if (st != SND_PCM_STATE_PREPARED) return;
-    if (snd_pcm_start(r->slave) >= 0) r->slave_running = 1;
+    if (snd_pcm_start(r->slave) >= 0) {
+        r->slave_running = 1;
+        r->held_ms = 0;
+    }
+}
+
+/* The stream runs and the slave was stopped under it: starts the slave once it holds
+ * tr_restart_level, or after TR_RESTART_MS with less. */
+static void tr_restart(tr_route* r, unsigned long queued) {
+    long long now;
+    if (r->slave_running) return;
+    if (queued < tr_restart_level(r->start_threshold, r->avail_min, r->slave_buffer)) {
+        now = tr_now_ms();
+        if (r->held_ms == 0) r->held_ms = now;
+        if (now - r->held_ms < TR_RESTART_MS) return;
+    }
+    tr_kick(r);
 }
 
 /* The slave ran dry or was suspended: make it ready again. */
 static int tr_recover(tr_route* r, int err) {
     r->slave_running = 0;
+    r->held_ms = 0;
     if (err == -ESTRPIPE) {
         int e;
         while ((e = snd_pcm_resume(r->slave)) == -EAGAIN) usleep(1000);
@@ -305,6 +327,7 @@ static int tr_start(snd_pcm_ioplug_t* io) {
 static int tr_stop(snd_pcm_ioplug_t* io) {
     tr_route* r = io->private_data;
     r->slave_running = 0;
+    r->held_ms = 0;
     snd_pcm_drop(r->slave);
     return 0;
 }
@@ -320,6 +343,8 @@ static snd_pcm_sframes_t tr_pointer(snd_pcm_ioplug_t* io) {
         case SND_PCM_STATE_PAUSED: {
             snd_pcm_sframes_t avail = snd_pcm_avail_update(r->slave);
             if (avail >= 0) queued = tr_queued(r->slave_buffer, avail);
+            /* Only frames held back by tr_transfer: a program that writes no more, but looks. */
+            if (r->held_ms && io->state == SND_PCM_STATE_RUNNING) tr_restart(r, queued);
             break;
         }
         default:
@@ -349,7 +374,12 @@ static snd_pcm_sframes_t tr_transfer(snd_pcm_ioplug_t* io, const snd_pcm_channel
         snd_pcm_sframes_t n = snd_pcm_writei(r->slave, buf + done * r->frame_bytes, size - done);
         if (n > 0) {
             done += (snd_pcm_uframes_t)n;
-            if (io->state == SND_PCM_STATE_RUNNING || io->state == SND_PCM_STATE_DRAINING) tr_kick(r);
+            if (io->state == SND_PCM_STATE_RUNNING && !r->slave_running) {
+                snd_pcm_sframes_t avail = snd_pcm_avail_update(r->slave);
+                tr_restart(r, avail >= 0 ? tr_queued(r->slave_buffer, avail) : 0);
+            } else if (io->state == SND_PCM_STATE_DRAINING) {
+                tr_kick(r);
+            }
             continue;
         }
         if (n == 0 || n == -EAGAIN) {
@@ -409,8 +439,9 @@ static int tr_hw_free(snd_pcm_ioplug_t* io) {
 
 static int tr_sw_params(snd_pcm_ioplug_t* io, snd_pcm_sw_params_t* params) {
     tr_route* r = io->private_data;
-    snd_pcm_uframes_t avail_min = 0, boundary = 0;
+    snd_pcm_uframes_t avail_min = 0, boundary = 0, threshold = 0;
     if (snd_pcm_sw_params_get_avail_min(params, &avail_min) >= 0) r->avail_min = avail_min;
+    if (snd_pcm_sw_params_get_start_threshold(params, &threshold) >= 0) r->start_threshold = threshold;
     if (snd_pcm_sw_params_get_boundary(params, &boundary) >= 0 && boundary) r->boundary = boundary;
     return r->configured ? tr_slave_sw(r, r->slave) : 0;
 }
@@ -420,6 +451,7 @@ static int tr_prepare(snd_pcm_ioplug_t* io) {
     snd_pcm_state_t st;
     tr_follow(r, 1);
     r->slave_running = 0;
+    r->held_ms = 0;
     st = snd_pcm_state(r->slave);
     if (st == SND_PCM_STATE_RUNNING || st == SND_PCM_STATE_DRAINING || st == SND_PCM_STATE_PAUSED) {
         snd_pcm_drop(r->slave);
@@ -448,10 +480,12 @@ static int tr_pause(snd_pcm_ioplug_t* io, int enable) {
     tr_route* r = io->private_data;
     if (snd_pcm_pause(r->slave, enable) >= 0) return 0;
     if (enable) {
-        /* A slave that cannot pause: what it holds is dropped, and the next write starts it again. */
+        /* A slave that cannot pause (a dmix): what it holds is dropped, and the writes after the
+         * pause start it again (tr_restart). */
         snd_pcm_drop(r->slave);
         snd_pcm_prepare(r->slave);
         r->slave_running = 0;
+        r->held_ms = 0;
     }
     return 0;
 }
@@ -473,19 +507,30 @@ static int tr_poll_descriptors(snd_pcm_ioplug_t* io, struct pollfd* pfd, unsigne
 
 static int tr_poll_revents(snd_pcm_ioplug_t* io, struct pollfd* pfd, unsigned int nfds, unsigned short* revents) {
     tr_route* r = io->private_data;
-    const int playing = io->state == SND_PCM_STATE_RUNNING || io->state == SND_PCM_STATE_PREPARED;
-    int err;
-    *revents = 0;
-    err = snd_pcm_poll_descriptors_revents(r->slave, pfd, nfds, revents);
-    if (err < 0 && !playing) return err;
-    *revents = (unsigned short)tr_poll_events(playing, err, *revents);
-    return 0;
+    int err = snd_pcm_poll_descriptors_revents(r->slave, pfd, nfds, revents);
+    int lost = 0;
+    if (err < 0) return err;
+    /* The states in which tr_pointer says that the slave holds nothing: the write that follows finds
+     * the whole buffer free and tr_transfer makes the slave good, or returns its error. */
+    switch (snd_pcm_state(r->slave)) {
+        case SND_PCM_STATE_XRUN:
+        case SND_PCM_STATE_SUSPENDED:
+        case SND_PCM_STATE_SETUP:
+        case SND_PCM_STATE_DISCONNECTED:
+            lost = 1;
+            break;
+        default:
+            break;
+    }
+    *revents = tr_poll_events(*revents, lost);
+    return err;
 }
 
 static int tr_delay(snd_pcm_ioplug_t* io, snd_pcm_sframes_t* delayp) {
     tr_route* r = io->private_data;
     snd_pcm_sframes_t d = 0;
     if (snd_pcm_delay(r->slave, &d) < 0 || d < 0) d = 0;
+    if (r->held_ms && io->state == SND_PCM_STATE_RUNNING) tr_restart(r, (unsigned long)d);
     *delayp = d;
     return 0;
 }
@@ -521,9 +566,14 @@ static const snd_pcm_ioplug_callback_t tr_callback = {
 /* ---- Constraints and the open --------------------------------------------------------------- */
 
 /* Our format, rate and channels are the conf's; period and buffer stay within what the first
- * slave takes, so the generic write loop never offers it more than it holds. */
+ * slave takes, so the generic write loop never offers it more than it holds.
+ *
+ * MMAP_INTERLEAVED is what makes "default" open at all: alsa-lib's own plugins (plug's rate and
+ * format conversions, and every extplug, GammaEQ among them) write into their slave only through
+ * mmap. With RW_INTERLEAVED alone they found no usable set-up ("Slave PCM not usable") and nothing
+ * played. alsa-lib keeps the mmap buffer itself and hands it to tr_transfer at each commit. */
 static int tr_constraints(tr_route* r) {
-    static const unsigned int accesses[] = {SND_PCM_ACCESS_RW_INTERLEAVED};
+    static const unsigned int accesses[] = {SND_PCM_ACCESS_MMAP_INTERLEAVED, SND_PCM_ACCESS_RW_INTERLEAVED};
     unsigned int formats[1];
     snd_pcm_hw_params_t* hw;
     snd_pcm_uframes_t pmin = 64, pmax = 16384, bmin = 128, bmax = 65536;
@@ -543,7 +593,7 @@ static int tr_constraints(tr_route* r) {
     }
     if (pmax < pmin) pmax = pmin;
     if (bmax < bmin) bmax = bmin;
-    if ((err = snd_pcm_ioplug_set_param_list(&r->io, SND_PCM_IOPLUG_HW_ACCESS, 1, accesses)) < 0) return err;
+    if ((err = snd_pcm_ioplug_set_param_list(&r->io, SND_PCM_IOPLUG_HW_ACCESS, 2, accesses)) < 0) return err;
     if ((err = snd_pcm_ioplug_set_param_list(&r->io, SND_PCM_IOPLUG_HW_FORMAT, 1, formats)) < 0) return err;
     if ((err = snd_pcm_ioplug_set_param_minmax(&r->io, SND_PCM_IOPLUG_HW_CHANNELS, r->channels, r->channels)) < 0)
         return err;

@@ -42,6 +42,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoMenuPS3.h"   // ps3:: dialog layout for the PS3-styled language step
 #include "NanoI18n.h"      // trDyn() resource-file translations
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 #include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 #include "NanoPlatform.h"
@@ -1417,6 +1418,7 @@ void NanoMenu::renderSetupWifiStep() {
     // Setup footer
     float footScale = 1.3f * sf;
     const char* footer = tr(STR_SETUP_WIFI_FOOTER);
+    footScale *= rowfit::shrinkLine(mWidth, measureText(footer, footScale));
     float footW = measureText(footer, footScale);
     drawText(footer, ((float)mWidth - footW) / 2.0f,
              (float)mHeight - 70.0f * sf, footScale,

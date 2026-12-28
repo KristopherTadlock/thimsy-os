@@ -114,6 +114,8 @@ constexpr const char* kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0";
 constexpr const char* kStageLog = "/run/thimsy/log/stage.log";
 constexpr const char* kGameLog = "/run/thimsy/log/nano/game.log";
 
+// "1" while Nano's home draws on the card (nano/NanoMenuDrm.cpp, drmEarlySplash and drmStop).
+constexpr const char* kKeyNanoOnCard = "sys.gammaos.nano.drm_active";
 constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
@@ -176,9 +178,11 @@ constexpr int kStageLeaseFd = 4;
 
 constexpr int kFreezeRank = 150;   // before the game's SIGSTOP (sleeprank::kStopGame, 200)
 constexpr int kThawRank = 250;     // after the backlight, before the game's SIGCONT (300)
-constexpr int kNanoExitWaitMs = 5000;    // Nano exits right after its request
-// With the software GPU driver it ends the frame it draws first, seconds under QEMU (CU-FIRST-BOOT-7).
-constexpr int kNanoExitWaitSoftwareMs = 20000;
+// Nano asks, then takes its menu down, which can wait 10 s for a BIOS install to stop (CU-NANO-HEAP-2); with
+// the software GPU driver it ends the frame it draws, seconds under QEMU (CU-FIRST-BOOT-7).
+// After that it is killed, and the launch starts: it handed everything over before it asked.
+constexpr int kNanoExitWaitMs = 20000;
+constexpr int kNanoCoreLookMs = 500;     // while its core is written instead: how often it is looked at again
 constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon after it starts
 // The stage's last word on a launch it is to end: its game has gone (it kills what is left in the
 // cgroup and gives up on that after 10 s), or it waits between two games (its own timer is 20 s). A

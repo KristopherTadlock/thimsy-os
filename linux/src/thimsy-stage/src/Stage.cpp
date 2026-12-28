@@ -891,6 +891,7 @@ void Stage::checkCgroup() {
     if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
     if (exit_ || populated) return;
     if (raOut_ >= 0) onRaOut();
+    onGameErr();   // why it ended is in game.log before the stage goes
     execute(core_->cgroupEmptied(monotonicMs()));
 }
 
@@ -992,7 +993,7 @@ void Stage::onRaOut() {
 
 void Stage::onGameErr() {
     char buf[4096];
-    for (int i = 0; i < kMaxPerWake; ++i) {
+    for (int i = 0; i < kMaxPerWake && errFd_ >= 0; ++i) {
         ssize_t n = read(errFd_, buf, sizeof buf);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {

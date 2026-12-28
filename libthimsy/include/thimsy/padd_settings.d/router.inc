@@ -29,6 +29,11 @@ THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
 // go and the rest of a key sequence waits, as on Android when the screen goes off.
 THIMSY_PADD_KEY(kPowerStateKey, "sys.thimsy.power.state")
 THIMSY_PADD_WATCH(kPowerStateKey)
+// "1" once a wake has lit the screen and let the game run, "0" again just before "sleeping" (the
+// session's). "awake" comes only after the radios, Wi-Fi and the shares are started again, and the user
+// plays before that. A wake that stays dark (PlugWake) leaves it "0".
+THIMSY_PADD_KEY(kGameWokenKey, "sys.thimsy.game.woken")
+THIMSY_PADD_WATCH(kGameWokenKey)
 
 // "1" in safe mode (REG-SESSION): the router reads only the image's hotkey profiles, not the user's.
 // Read when a launch starts, never watched.

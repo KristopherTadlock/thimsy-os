@@ -68,12 +68,17 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # gpt: a primary GPT torn by a cut-off write (D60firstboot's repartition) makes the
         # kernel read the backup at the card's end, as U-Boot does, instead of finding no
         # partitions and waiting for root forever (device-safety-1).
+        # console, vt.global_cursor_default: the kernel writes to the serial port and never to the panel.
+        # Without a console= it takes the text screen (tty0) whatever the DT's stdout-path says, and
+        # the panel shows that text screen again each time the last program on it ends, between Nano and
+        # a game too (drm_lastclose, the RG ARC-D's second run). Nothing writes there now and its cursor
+        # is off, so what shows between two programs is black. Never add console=tty0.
         # snd_usb_audio.index: a negative index is a mask of the card numbers allowed; -4 is all but
         # 0 and 1. The driver is built in, so a USB headset or dock that is there at power-on could
         # register before the HDMI card or the codec and take the number device.json gives them
         # (audio.hdmi_card_index 0, audio.card_index 1): no sound from the handheld until a restart.
         "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
-                    "snd_usb_audio.index=-4,-4,-4,-4",
+                    "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4",
         "magic": b"THIMSFIT",
     },
 }
@@ -576,7 +581,7 @@ def with_board(cfg: Dict[str, Any], board_id: Optional[str]) -> Dict[str, Any]:
 
 
 def cmd_its(args: argparse.Namespace) -> int:
-    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append),
+    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, " ".join(args.bootargs_append)),
                      args.board_id)
     text = write_its(cfg)
     if args.output and args.output != "-":
@@ -588,7 +593,7 @@ def cmd_its(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append),
+    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, " ".join(args.bootargs_append)),
                      args.board_id)
     out = args.out_dir
     os.makedirs(out, exist_ok=True)
@@ -701,7 +706,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--device-json", help="the device's device.json (its id, family and dtb)")
         p.add_argument("--device", help="the device id (overrides the JSON)")
         p.add_argument("--dtb", help="the DTB's file name (overrides the JSON)")
-        p.add_argument("--bootargs-append", default="", help="appended to the bootargs")
+        p.add_argument("--bootargs-append", action="append", default=[], help="appended to the bootargs (may be given again)")
         p.add_argument("--board-id", help="the device's board-id (tools/catalog.py): the FIT's /thimsy "
                                           "node, which boot.cmd's board check reads")
 

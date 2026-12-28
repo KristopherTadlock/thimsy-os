@@ -101,8 +101,14 @@ set(_core_sources
 list(APPEND _core_sources src/core/ShareMounts.cpp src/io/ShareIo.cpp)
 # ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
 list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
+# OA-55 Q22: PortMaster's image file (core/PortsImage.h, io/PortsImageIo.h), on a loop device (io/Loop.h).
+list(APPEND _core_sources src/core/PortsImage.cpp src/io/PortsImageIo.cpp src/io/Loop.cpp)
+# Where a sleep stopped, on a development image (io/SleepLog.h).
+list(APPEND _core_sources src/io/SleepLog.cpp)
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 list(APPEND _core_sources src/core/InputNodes.cpp)
+# CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.
+list(APPEND _core_sources src/core/InputRepeater.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 # The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).

@@ -207,6 +207,9 @@ class Services {
     virtual std::string holdNanoForLaunch() { return "launches are not supported here"; }
     // The held launch will not start after all (before launchReady).
     virtual void cancelLaunch() {}
+    // The Nano held for a launch does not exit: SIGKILL, and launchReady follows as after any exit. False
+    // while the kernel writes its core file, which ends by itself: ask again later.
+    virtual bool killNano() { return true; }
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
     // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
@@ -294,10 +297,18 @@ class Context {
     // onLaunchReady, launchEnded (Nano comes back). One module holds Nano at a time.
     std::string holdNanoForLaunch();
     void cancelLaunch();
+    bool killNano();   // Services::killNano, for the Nano this module holds
     void launchEnded();
     // The launch has ended (or parked) and this module starts another at once: what the modules gave it
     // goes back (Module::onLaunchEnded), but Nano stays held. Then launchFds for the next one.
     void launchFollows();
+    // The files a launch needs (Module::launchFilesReady, below), for the module that holds Nano:
+    // whether every module has them ready; the ones that do not get them ready, and onLaunchFiles comes
+    // once that is done, maybe before prepareLaunchFiles returns.
+    bool launchFilesReady(const GameInfo& game);
+    void prepareLaunchFiles(const GameInfo& game);
+    // From the module that was asked: done, or why the launch cannot start.
+    void launchFilesDone(const std::string& err);
     // For the module that holds Nano: the screen the game about to start or come back is for, told to
     // every module (Module::onLaunchScreen) before launchFds and before the game has a pid.
     void launchScreen(const std::string& output);
@@ -357,6 +368,15 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
+    // Whether the files this launch needs are there (the ports' image is mounted). False: the launch
+    // waits, Nano's "Starting..." picture stays, and prepareLaunchFiles follows, which ends with
+    // Context::launchFilesDone. Quick, and changes nothing: it is asked for a launch that may not come.
+    // One module at a time is asked to prepare.
+    virtual bool launchFilesReady(Context&, const GameInfo&) { return true; }
+    virtual void prepareLaunchFiles(Context& ctx, const GameInfo&) { ctx.launchFilesDone(""); }
+    // For the module that holds Nano: the files are ready, or why they cannot be (the module that says so
+    // has told the user already).
+    virtual void onLaunchFiles(Context&, const std::string& /*err*/) {}
     // A game is about to start, or a kept one to come back, on this screen: launch.json's "output", a
     // connector's name, or "" for the built-in one. Nano wrote it before it exited, so the screens may
     // have changed since. The game's pid follows, or onLaunchEnded when it does not start.
@@ -378,7 +398,8 @@ class Module {
     // left false (the default), the session signals its group itself (Supervisor::quitGame), also
     // beside a wait returned for launches parked behind the home.
     virtual Ms closeGame(Context&, bool /*now*/, bool* /*running*/) { return 0; }
-    // A launch of this module's is still open: running, parked, or not yet cleaned up after. A
+    // A launch of this module's is still open: running, parked, or not yet cleaned up after; for
+    // PortsImage, a job on the ports' image. A
     // power-off or reboot closes it (closeGame) and goes on once none is, or the wait is over.
     virtual bool launchOpen(Context&) { return false; }
 
@@ -449,6 +470,11 @@ class ModuleHost {
     void fdReady(int fd);
     // Supervisor's BeginLaunch: the holding module's onLaunchReady.
     void launchReady();
+    // Module::launchFilesReady on every running module, and prepareLaunchFiles on the first that says no
+    // (launchFilesDone with nothing left to do when none does).
+    bool launchFilesReady(const GameInfo& game);
+    void prepareLaunchFiles(const GameInfo& game);
+    void launchFilesDone(const std::string& err);
     // Module::onLaunchScreen on each running module, in order.
     void launchScreen(const std::string& output);
     // Module::launchFds on each running module, in order.

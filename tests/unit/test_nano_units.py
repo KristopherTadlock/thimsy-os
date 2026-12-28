@@ -79,6 +79,7 @@ PROGRAMS = {
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
+    "wifiradio": ("NanoWifiRadio.h", None, "test/unit/NanoWifiRadio_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
     "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
@@ -1727,6 +1728,21 @@ class HostTests(util.TestCase):
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
                      "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
+
+    def test_wifi_radio(self):
+        """The setup's Wi-Fi scan with the radio off (RG ARC-D, first start, 2026-12-26), all of
+        test/unit/NanoWifiRadio_test.cpp: what the screens show while the radio follows its switch, when the
+        scan page goes on, when the scan thread scans again, and how long a connect waits for the radio."""
+        proc = self.build_and_run("wifiradio")
+        for name in ("ASwitchedRadioIsShownAsAskedUntilItsTimeIsUp", "NothingAskedShowsWhatIsReported",
+                     "TheScanPageWaitsForTheFirstNetworksOfARadioItTurnedOn", "TheScanPageEndsWhenNothingComes",
+                     "ARadioThatWasOnKeepsTheShortDwell", "AScanWithTheRadioOnRunsAsBefore",
+                     "NetworksEndTheScanAfterOneRound", "ARadioThatComesOnIsScannedAtOnce",
+                     "SavedNetworksDoNotReplaceTheFirstScan", "SavedNetworksOfARadioStillOffDoNotEndTheScan",
+                     "AConnectWaitsForARadioStillComingOn", "AConnectWithTheRadioOnDoesNotWait",
+                     "AConnectsWaitEnds", "ARadioThatNeverComesEndsTheScan",
+                     "ARadioThatComesAndGoesEndsTheScan"):
+            self.assertIn("[       OK ] WifiRadio." + name + "\n", proc.stdout)
 
     def test_glyph_pack(self):
         """Item text (2026-12-10, hairlines around menu glyphs at 1440p): the glyph atlas arithmetic (NanoGlyphPack, a
@@ -3564,14 +3580,14 @@ class TriggerKeysWiring(util.TestCase):
     def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
         """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
         and qs_summon raise, pop-up, Quick Resume splash, launch wait,
-        boot screen, sleep and wake, power hold, the Control Center's All Apps poll)
+        boot screen, a sleep that began outside Nano, sleep and wake, power hold, the Control Center's All Apps poll)
         pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
         pull is one press; the SYN_REPORT that ends a kernel drop reads the triggers again (nanotrig::resync)."""
         wants = {
             f"{NANO}/NanoMenuOverlay.cpp": 2,
             f"{NANO}/NanoMenuPrompt.cpp": 1,
             f"{NANO}/NanoMenu.cpp": 2,
-            f"{NANO}/NanoMenuInput.cpp": 4,
+            f"{NANO}/NanoMenuInput.cpp": 5,
             f"{NANO}/NanoControlCenter.cpp": 1,
         }
         for rel, count in wants.items():
@@ -3717,18 +3733,22 @@ class OverlayGateWiring(util.TestCase):
     def test_the_button_map_chord_asks_the_gate_and_never_suspends(self):
         src = self.side(f"{NANO}/NanoMenuButtonMap.cpp")
         chord = self.body(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        # The map's own chord still closes it first; the chord takes the press (its release too) before its
-        # body (bmapOpenHere, wiibmap53) asks the gate. On the fork the take-and-open is bmapOpenForChord,
-        # shared with Linux's padd chord (NanoMenuInput.cpp).
-        self.assertLess(chord.index('bmapClose(true, "the chord again");'), chord.index("bmapOpenForChord(fd, code, dev, notAnbernic);"))
+        # The press only waits: every hotkey runs as its button is let go (the owner, 2026-12-27). Then the
+        # map's own chord closes it, else its body (bmapOpenHere, wiibmap53) asks the gate. On the fork the
+        # open is bmapOpenForChord, shared with Linux's padd chord (NanoMenuInput.cpp).
+        self.assertIn("mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});", chord)
+        self.assertNotIn("bmapOpenForChord(", chord)
+        self.assertNotIn("bmapClose(", chord)
+        run = self.body(src, "void NanoMenu::bmapChordRun(int fd) {")
+        self.assertLess(run.index('bmapClose(true, "the chord again");'), run.index("bmapOpenForChord(fd, 0, deviceOfFd(fd), mBmapChordPair);"))
         for_chord = self.body(src, "void NanoMenu::bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic) {")
         self.assertIn("const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;", for_chord)
-        self.assertIn("mBmap->swallowUp.insert(code);\n    bmapOpenHere(fd, dev, notAnbernic, overGame);", for_chord)
+        self.assertIn("if (code) mBmap->swallowUp.insert(code);\n    bmapOpenHere(fd, dev, notAnbernic, overGame);", for_chord)
         bm = self.body(src, "bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {")
         gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;")
         self.assertLess(gate, bm.index("bmapLoadAssets(ui);"))
         self.assertLess(gate, bm.index("ui->open = true;"))
-        for body in (chord, for_chord, bm):
+        for body in (chord, run, for_chord, bm):
             self.assertNotIn("overlayPauseApp(", body)
             self.assertNotIn("overlayMenuRaised(", body)
             self.assertNotIn("bmapAsksSuspendAgain", body)
@@ -3741,9 +3761,34 @@ class OverlayGateWiring(util.TestCase):
 
     def test_anbernic_start_asks_the_gate_over_a_game_only(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        run = self.body(inp, "void NanoMenu::menuChordRun(int hotkey, int fd) {")
         self.assertIn("const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)\n"
-                      "                                                         : nanogate::Verdict::Open;", inp)
-        self.assertIn("if (v == nanogate::Verdict::Swallow) {", inp)
+                      "                                             : nanogate::Verdict::Open;", run)
+        self.assertLess(run.index("if (v == nanogate::Verdict::Swallow) return;"), run.index("openApplicationsView();"))
+
+    def test_the_menus_chords_run_as_their_button_is_let_go(self):
+        """The owner, 2026-12-27: "hotkeys are always on key release", in Nano's menus too. A chord's press
+        only waits (hkcombo::Waits); its release runs it, below what takes every key (a pop-up that came up
+        meanwhile takes the release and nothing runs), and a lost release forgets it."""
+        inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        poll = inp[inp.index("chordLetGo = hkcombo::kNoHotkey;"):]
+        let_go = poll.index("if (ev.value == 0) chordLetGo = mChordWaits.letGo(fd, ev.code);")
+        dropped = poll.index("else if (ev.value == 1) mChordWaits.drop(fd, ev.code);")
+        popup = poll.index("if (promptKey(ev.type, pc, ev.value)) continue;")
+        run = poll.index("menuChordRun(chordLetGo, fd);")
+        for step, later in ((let_go, dropped), (dropped, popup), (popup, run),
+                            (run, poll.index("if (mBmap && bmapKey(fd, ev.type, ev.code, ev.value)) continue;"))):
+            self.assertLess(step, later)
+        for wait in ("mChordWaits.add({ev.code, fd, hkcombo::kSwitchScreen, -1});",
+                     "mChordWaits.add({ev.code, fd, ev.code == BTN_SELECT ? hkcombo::kShader : hkcombo::kApplications, -1});"):
+            self.assertEqual(poll.count(wait), 1, wait)
+        chords = self.body(inp, "void NanoMenu::menuChordRun(int hotkey, int fd) {")
+        for act in ("screenSwap();", "bmapChordRun(fd);", 'property_set("persist.gammaos.shader.enable"',
+                    "closeApplicationsView();"):
+            self.assertIn(act, chords)
+        lost = self.body(inp, "void NanoMenu::inputEventsLost(int fd) {")
+        self.assertIn("mChordWaits.dropDevice(fd);", lost)
+        self.assertIn("mPairHeld) h = false; mChordWaits.clear(); }", self.side(f"{NANO}/NanoMenu.h"))
 
     def test_the_quick_menu_button_asks_the_gate(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")

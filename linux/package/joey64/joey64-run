@@ -12,7 +12,8 @@
 #      Vulkan device, and Joey64's probe then plays GLideN64 on GLES;
 #   3. gives Joey64 the panel's turn (CU-JOEY64-LINUX-12): Joey64 turns its own picture, menus and touch in
 #      its last pass, from JOEY64_ROTATION before the connector's own "panel orientation", in the same
-#      counter-clockwise degrees as THIMSY_PANEL_ROTATION (0 on a monitor). Thimsy's SDL is then told not to
+#      counter-clockwise degrees as THIMSY_PANEL_ROTATION (0 on a monitor; 270 on the RG ARC-D, whose
+#      picture has its top along the panel's right edge). Thimsy's SDL is then told not to
 #      turn it as well. Without the session's value (no hook) Joey64 reads the panel itself, as on any Linux;
 #   4. execs /usr/bin/joey64 (Joey64's own supervisor, which starts its Java runtime and forwards SIGTERM) with
 #      the game, or with nothing for its library, so its exit code and the stage's SIGTERM are Joey64's own.

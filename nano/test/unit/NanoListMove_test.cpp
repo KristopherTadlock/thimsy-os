@@ -11,6 +11,7 @@
 
 using android::listmove::gained;
 using android::listmove::highlightedRow;
+using android::listmove::keepsList;
 using android::listmove::Moved;
 
 namespace {
@@ -91,6 +92,18 @@ TEST(ListMove, OneMoreFolder) {
     EXPECT_FALSE(gained({in, card}, {in}));
     EXPECT_FALSE(gained({in}, {}));
     EXPECT_FALSE(gained({}, {}));
+}
+
+// Fewer games than the list has. A card not there yet keeps its games; a game deleted from a folder that has
+// others goes. PR 160 (comment 8125436898): the only game removed in ScummVM stayed, and could not start.
+TEST(ListMove, AShorterListIsTakenOrNot) {
+    EXPECT_TRUE(keepsList(2, 1, false, false, false));    // the card's folder is not there
+    EXPECT_TRUE(keepsList(1, 0, false, true, false));
+    EXPECT_FALSE(keepsList(1, 1, false, false, false));   // one game fewer in the same folder
+    EXPECT_FALSE(keepsList(1, 1, true, false, false));
+    EXPECT_TRUE(keepsList(0, 0, true, true, false));      // the first moments: nothing is up yet
+    EXPECT_FALSE(keepsList(1, 0, false, true, true));     // ScummVM's last game removed there
+    EXPECT_FALSE(keepsList(1, 0, true, true, true));
 }
 
 }  // namespace

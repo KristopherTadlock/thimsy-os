@@ -6,12 +6,19 @@
 # page to open as one argument, or none from Applications (Cog then restores
 # its tabs, or opens the search engine's home). HOME is /storage (the
 # definition's env); the data and cache folders are Cog's under it, and the
-# cookie jar (Cog wants FORMAT:PATH) persists there. THIMSY_PANEL_ROTATION (degrees: the session's,
-# from launch.json's rotation, so 0 on a monitor) becomes the GLES renderer's
-# rotation parameter (quarter turns), so Cog turns its own picture and touch. A private session bus when dbus-run-session
-# is in the image (the sandbox's xdg-dbus-proxy wants one); without it Cog
-# runs directly, as on a tier whose dbus is in the Bluetooth pack.
+# cookie jar (Cog wants FORMAT:PATH) persists there. THIMSY_PANEL_ROTATION
+# (degrees counter-clockwise, the session's from launch.json's rotation, so 0 on
+# a monitor: CU-APPS-TURN-1) becomes the GLES renderer's rotation parameter
+# (quarter turns, counter-clockwise too), so Cog turns its own page, tab bar and
+# pointer; a touch arrives in the page's axes already. A private session bus
+# when dbus-run-session is in the image (the sandbox's xdg-dbus-proxy wants one);
+# without it Cog runs directly, as on a tier whose dbus is in the Bluetooth pack.
+# The keyboard's layout is Thimsy's own (xkb/ in the package): without one every
+# key a page should have is dropped, a pad's A and D-pad among them. The image
+# has no accessibility bus, and an empty address keeps WebKit from trying it.
 set -eu
+export XKB_CONFIG_ROOT=/usr/share/thimsy/xkb XCOMPOSEFILE=/usr/share/thimsy/xkb/Compose
+export WEBKIT_A11Y_BUS_ADDRESS=
 export XDG_DATA_HOME="${XDG_DATA_HOME:-/storage/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/storage/.cache}"
 mkdir -p "$XDG_DATA_HOME/cog" "$XDG_CACHE_HOME/cog"

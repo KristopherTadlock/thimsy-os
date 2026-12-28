@@ -88,6 +88,8 @@ class FakeBoot : public nanoplat::Boot {
         return true;
     }
 
+    bool locksPagesBeforeMenu() override { return true; }   // the firmware's
+
     // The firmware's answers (parity-07), so a scenario runs Android's boot resume; or Linux's.
     bool quickResumePreview() override {
         std::lock_guard<std::mutex> lock(gRecordMu);

@@ -285,6 +285,108 @@ class TestD30Net(NetCase):
             self.assertFalse((self.w.root / ("run/%s.pid" % f)).exists(), f)
         self.assertFalse((self.w.root / "run/thimsy/net/active").exists())
 
+    # RG ARC-D, first start (2026-12-26): the switch was never set.
+    def test_a_switch_never_set_starts_nothing(self) -> None:
+        self.w.run(D30, "start")
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+
+    def test_no_wlan_interface_is_said_and_the_switch_stays_on(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        shutil.rmtree(str(self.w.root / "sys/class/net/wlan0"))
+        self.w.run(D30, "start")
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertIn("there is no wlan interface", self.w.boot_log())
+        self.assertIn("persist.thimsy.wifi.enabled=1", self.w.read(PERSIST))
+        # It appears, and the session runs the script again.
+        self.w.write("sys/class/net/wlan0/mtu", "1500\n")
+        self.w.run(D30, "start")
+        self.assertEqual(len(self.args_of("wpa_supplicant")), 1)
+
+    def test_an_interface_that_comes_during_the_wait_is_used(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        shutil.rmtree(str(self.w.root / "sys/class/net/wlan0"))
+        t = threading.Timer(1.5, lambda: self.w.write("sys/class/net/wlan0/mtu", "1500\n"))
+        t.start()
+        self.addCleanup(t.join)
+        self.w.run(D30, "start")
+        self.assertEqual(len(self.args_of("wpa_supplicant")), 1)
+
+    def test_what_wpa_supplicant_says_when_it_fails_is_logged(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        fake_tool(self.w, "wpa_supplicant",
+                  "echo 'Successfully initialized wpa_supplicant'\n"
+                  "echo 'nl80211: Could not set interface up' >&2\n"
+                  "echo \"Line 7: Invalid PSK 'my secret'.\"\n"
+                  "exit 255\n")
+        r = self.w.run(D30, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        log = self.w.boot_log()
+        self.assertIn("wpa_supplicant failed on wlan0", log)
+        self.assertIn("wpa_supplicant: nl80211: Could not set interface up", log)
+        # a password in a bad line of the network list never gets there
+        self.assertIn("wpa_supplicant: Line 7: Invalid PSK", log)
+        self.assertNotIn("secret", log)
+        self.assertFalse((self.w.root / "run/thimsy/net/wpa.out").exists())
+        self.assertEqual(self.args_of("wpa_cli"), [])
+
+    def test_a_stale_pidfile_does_not_stop_a_start(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        self.w.write("run/wpa_supplicant.pid", "999999\n")
+        self.w.run(D30, "start")
+        self.assertEqual(len(self.args_of("wpa_supplicant")), 1)
+
+    def daemon_wpa(self, before: str = "") -> None:
+        """wpa_supplicant -B as the real one: a process of its own that writes its -P file, is named in
+        /proc and removes the file as it ends; a second one fails on the first one's control socket, and
+        takes the file with it."""
+        root = posix(self.w.root)
+        fake_tool(self.w, "wpa_supplicant",
+                  'while [ $# -gt 0 ]; do [ "$1" = -P ] && pf=$2; shift; done\n' + before +
+                  'if [ -e "%s/ctrl" ]; then rm -f "$pf"; exit 255; fi\n: > "%s/ctrl"\n' % (root, root) +
+                  '(trap \'sleep 0.4; rm -f "$pf" "%s/ctrl"; exit 0\' TERM\n' % root +
+                  'while [ ! -e "%s/end" ]; do sleep 0.1; done) > /dev/null 2>&1 &\n' % root +
+                  'mkdir -p "%s/proc/$!"\necho wpa_supplicant > "%s/proc/$!/comm"\n' % (root, root) +
+                  'echo $! > "$pf"\nexit 0\n')
+        self.addCleanup(lambda: self.w.write("end", ""))
+
+    @unittest.skipUnless(os.name == "posix", "signals real processes")
+    def test_a_second_start_keeps_the_running_one_and_its_pidfile(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        self.daemon_wpa()
+        self.w.run(D30, "start")
+        pid = self.w.read("run/wpa_supplicant.pid")
+        self.w.run(D30, "start")
+        self.assertEqual(self.w.read("run/wpa_supplicant.pid"), pid)
+        self.assertEqual(len(self.args_of("wpa_supplicant")), 1)
+        self.assertEqual(len(self.args_of("wpa_cli")), 1)
+        self.assertIn("Wi-Fi runs already", self.w.boot_log())
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("flock"), "needs flock(1)")
+    def test_two_starts_at_the_same_moment_run_one(self) -> None:
+        # rcD's and the one the setup's scan asks for.
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        fake_tool(self.w, "flock", 'exec flock "$@"\n')
+        self.daemon_wpa(before="sleep 0.5\n")
+        runs = [threading.Thread(target=self.w.run, args=(D30, "start")) for _ in range(2)]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join()
+        self.assertEqual(len(self.args_of("wpa_supplicant")), 1)
+        self.assertTrue((self.w.root / "run/wpa_supplicant.pid").exists())
+
+    @unittest.skipUnless(os.name == "posix", "signals real processes")
+    def test_off_then_on_waits_for_the_old_one(self) -> None:
+        # It removes its pidfile as it ends, which must not be the new one's.
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        self.daemon_wpa()
+        self.w.run(D30, "start")
+        old = self.w.read("run/wpa_supplicant.pid")
+        self.w.run(D30, "stop")
+        self.assertFalse((self.w.root / "run/wpa_supplicant.pid").exists())
+        self.w.run(D30, "start")
+        self.assertNotEqual(self.w.read("run/wpa_supplicant.pid"), old)
+
 
 @needs_sh
 class TestD30NetInterfaces(NetCase):
@@ -433,6 +535,22 @@ class TestD30NetAirplane(NetCase):
                                        ["persist.thimsy.bluetooth.enabled", "0"],
                                        ["persist.thimsy.airplane.wifi", "1"],
                                        ["persist.thimsy.airplane.bluetooth", "1"]])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("flock"), "needs flock(1)")
+    def test_two_starts_at_boot_keep_that_wifi_was_on(self) -> None:
+        # rcD's and the session's for a late wlan: the second must not keep the switch the first turned off.
+        self.props(**{"persist.thimsy.wifi.enabled": "1", "persist.thimsy.airplane": "1"})
+        fake_tool(self.w, "flock", 'exec flock "$@"\n')
+        fake_tool(self.w, "thimsy-prop", 'sleep 0.3\n[ "$1" = set ] && printf "%%s=%%s\\n" "$2" "$3" >> "%s"\n'
+                  "exit 0\n" % posix(self.w.root / PERSIST))
+        runs = [threading.Thread(target=self.w.run, args=(D30, "start")) for _ in range(2)]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join()
+        self.assertEqual([s for s in self.sets() if s[0] == "persist.thimsy.airplane.wifi"],
+                         [["persist.thimsy.airplane.wifi", "1"]])
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
 
     def test_airplane_at_boot_with_wifi_off(self) -> None:
         # Wi-Fi off: only Bluetooth's switch is turned, and Wi-Fi's memory is "was off".

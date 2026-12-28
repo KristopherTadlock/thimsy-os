@@ -5,7 +5,7 @@
 #     in one batch.
 #   - Button Combo Map 314+315=316: Select then Start within 200 ms give Mode instead; Select let go
 #     first ends it, and Start stays kept from games until it is let go. 300 ms apart: no combo.
-#   - Passthrough Blacklist 305: the right button (A, the kernel's BTN_SOUTH) never reaches games.
+#   - Passthrough Blacklist 305: the right button (A, the kernel's BTN_EAST) never reaches games.
 #     With ABXY Swap on it is the bottom button for games, which is not blacklisted (the blacklist
 #     reads what games would get, after the swap): it passes, with its face tag.
 #   - D-Pad to Analog: the d-pad pushes the left stick fully (the merge room's ABS_X and ABS_Y), and
@@ -48,14 +48,14 @@ set persist.gammaos.gamepad.pwm_intensity=128
 900 set persist.gammaos.gamepad.combo_map=
 # Passthrough Blacklist, then the same button with ABXY Swap on
 950 set persist.gammaos.gamepad.blacklist_pass=305
-1000 event2 EV_KEY BTN_SOUTH 1
+1000 event2 EV_KEY BTN_EAST 1
 1000 event2 EV_SYN SYN_REPORT 0
-1050 event2 EV_KEY BTN_SOUTH 0
+1050 event2 EV_KEY BTN_EAST 0
 1050 event2 EV_SYN SYN_REPORT 0
 1100 swap 1
-1150 event2 EV_KEY BTN_SOUTH 1
+1150 event2 EV_KEY BTN_EAST 1
 1150 event2 EV_SYN SYN_REPORT 0
-1200 event2 EV_KEY BTN_SOUTH 0
+1200 event2 EV_KEY BTN_EAST 0
 1200 event2 EV_SYN SYN_REPORT 0
 1250 swap 0
 1260 set persist.gammaos.gamepad.blacklist_pass=

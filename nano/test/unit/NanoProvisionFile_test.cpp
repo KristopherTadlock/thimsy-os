@@ -367,6 +367,38 @@ TEST(ProvisionFilePlayers, OnceIfDefaultKeepsTheUsersValue) {
     EXPECT_EQ("b = \"5\"\n", slurp(cfg));
 }
 
+// "onlyDefaults" (PPSSPP's L and R, CU-ARCD-PAD-MENUS-3): the wrong default is corrected and nothing else. A key
+// the user cleared stays cleared, and a missing key or section is left for PPSSPP, which reads a
+// [ControlMapping] without a button as that button unbound.
+TEST(ProvisionFilePlayers, OnlyDefaultsLeavesWhatIsMissingOrCleared) {
+    nanotest::TempDir dir("provision");
+    const njson::Value r = rule(R"({"format": "ini", "section": "ControlMapping", "mode": "onceIfDefault",
+        "onlyDefaults": true, "defaults": {"L": ["1-45,10-194"], "R": ["1-51,10-195"]},
+        "values": {"L": "1-45,10-193", "R": "1-51,10-192"}})");
+    const struct { const char* name; const char* before; const char* after; size_t recorded; } cases[] = {
+        {"both", "[ControlMapping]\nL = 1-45,10-194\nR = 1-51,10-195\n", "[ControlMapping]\nL = 1-45,10-193\nR = 1-51,10-192\n", 2},
+        {"right", "[ControlMapping]\nL = 1-45,10-193\nR = 1-51,10-192\n", nullptr, 2},
+        {"own", "[ControlMapping]\nL = 10-100\nR = 1-51,10-195\n", "[ControlMapping]\nL = 10-100\nR = 1-51,10-192\n", 2},
+        {"cleared", "[ControlMapping]\nL = \nR = 1-51,10-192\n", nullptr, 2},
+        {"missing", "[ControlMapping]\nUp = 1-19\nR = 1-51,10-192\n", nullptr, 1},
+        {"nosection", "[Other]\nx = 1\n", nullptr, 0},
+        {"empty", "", nullptr, 0},
+    };
+    for (const auto& c : cases) {
+        const std::string sc = dir / (std::string(c.name) + ".json"), ini = dir / (std::string(c.name) + ".ini");
+        spit(ini, c.before);
+        EXPECT_TRUE(prov::provisionFile(ini, r, withSidecar(sc))) << c.name;
+        EXPECT_EQ(c.after ? c.after : c.before, slurp(ini)) << c.name;
+        EXPECT_EQ(c.recorded, onceKeys(sc, ini).size()) << c.name;
+    }
+    // Any other mode or format with it is a profile bug and is refused whole.
+    const std::string file = R"({"file": "/storage/x.ini", "onlyDefaults": true, "values": {"L": "1"}, )";
+    const std::string defaults = R"("defaults": {"L": ["2"]}, )";
+    EXPECT_TRUE(prov::validRule(rule(file + defaults + R"("format": "ini", "mode": "onceIfDefault"})")));
+    EXPECT_FALSE(prov::validRule(rule(file + R"("format": "ini", "mode": "set"})")));
+    EXPECT_FALSE(prov::validRule(rule(file + defaults + R"("format": "retroarch_cfg", "mode": "onceIfDefault"})")));
+}
+
 // RetroArch ports an older Linux launcher reserved for one physical pad ("vid:pid name") go to the player's
 // device; a name the user wrote, and one that only looks like ids, stay; without the token so does the pad.
 TEST(ProvisionFilePlayers, APadByItsIdsIsAnOldDefault) {
@@ -444,6 +476,37 @@ TEST(ProvisionFilePlayers, JsonSlots) {
     ASSERT_TRUE(njson::parse(slurp(json), &v));
     EXPECT_EQ("u:1", v.find("slots")->arr[0].getString("key"));
     EXPECT_EQ("off", v.find("slots")->arr[1].getString("mode"));
+}
+
+// RetroArch's menu combo (CU-ARCD-RA-MENU), Linux's rule: L1 + R1 + Start + Select (3) once, over RetroArch's
+// own values, and over a 7 only when Nano moved it there. It binds no player: Controller Enable off or on.
+TEST(ProvisionFile, RetroArchsMenuComboOnce) {
+    const std::string kKey = "input_menu_toggle_gamepad_combo";
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault", "always": true,
+        "defaults": {")" + kKey + R"(": ["0", "2", ")" + prov::kRaMovedDefault + R"("]}, "values": {")" + kKey + R"(": "3"}})");
+    const struct {
+        const char* before;
+        bool moved;
+        const char* after;
+    } kCases[] = {{"0", false, "3"}, {"2", false, "3"}, {"2", true, "3"}, {"", false, "3"}, {"7", true, "3"},
+                  {"7", false, "7"}, {"4", false, "4"}, {"4", true, "4"}, {"3", false, "3"}, {"3", true, "3"}};
+    for (const auto& c : kCases) {
+        for (bool enable : {true, false}) {
+            nanotest::TempDir dir("provision");
+            const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
+            spit(cfg, "a = \"1\"\n" + kKey + " = \"" + c.before + "\"\nz = \"2\"\n");
+            prov::RuleState st = withSidecar(sc);
+            st.raComboMoved = c.moved;
+            st.controllerEnable = enable;
+            EXPECT_TRUE(prov::provisionFile(cfg, r, st));
+            EXPECT_EQ("a = \"1\"\n" + kKey + " = \"" + c.after + "\"\nz = \"2\"\n", slurp(cfg)) << c.before << c.moved;
+            EXPECT_EQ((std::vector<std::string>{"retroarch_cfg|" + kKey}), onceKeys(sc, cfg)) << c.before << c.moved;
+            const std::string none = kKey + " = \"0\"\n";   // None, picked by the user afterwards
+            spit(cfg, none);
+            EXPECT_TRUE(prov::provisionFile(cfg, r, st));
+            EXPECT_EQ(none, slurp(cfg)) << c.before << c.moved;
+        }
+    }
 }
 
 // Controller Enable off: a player rule does and records nothing (true), so it runs once it is on.

@@ -451,3 +451,60 @@ TEST(CanvasTurn, OverlayTurnIsPanelPlusNanoSetting) {
     EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_landscape")), 270);
     EXPECT_EQ(ct::contentTurn(0, ct::homeTurnFor("portrait")), 270);
 }
+
+// The RG ARC-D's first start (CU-ARCD-1): the picture was upright and mirrored, text reading backwards.
+// A frame is scanned out from its first row, NDC y -1, at the top, so the panel's top-right corner is
+// NDC (1, -1). Where the picture's corners must land is linux/src/libthimsy-plane/tests/fixtures/
+// panel_rotation.txt's: top-left at the top right of a panel turned 90 (the ARC's 480,0 of 480x640) and
+// at the bottom left of one turned 270 (320x480's 0,480). A turned install takes flip_v (Linux's
+// Display adds it, turnedPanelFlipsV), a panel at 0 has the flip in the matrix already.
+TEST(CanvasTurn, ATurnedPanelsPictureIsNotMirroredWithTheScanoutFlip) {
+    const Ndc topLeft{-1.0f, 1.0f}, topRight{1.0f, 1.0f};
+    struct { int deg; Ndc tl, tr; } rows[] = {
+            {0, {-1.0f, -1.0f}, {1.0f, -1.0f}},
+            {90, {1.0f, -1.0f}, {1.0f, 1.0f}},     // the ARC-D and the ARC-S
+            {180, {1.0f, 1.0f}, {-1.0f, 1.0f}},
+            {270, {-1.0f, 1.0f}, {-1.0f, -1.0f}},
+    };
+    for (const auto& r : rows) {
+        float m[4];
+        install(r.deg, m, false, r.deg != 0);
+        const Ndc tl = times(m, topLeft), tr = times(m, topRight);
+        EXPECT_FLOAT_EQ(tl.x, r.tl.x) << r.deg;
+        EXPECT_FLOAT_EQ(tl.y, r.tl.y) << r.deg;
+        EXPECT_FLOAT_EQ(tr.x, r.tr.x) << r.deg;
+        EXPECT_FLOAT_EQ(tr.y, r.tr.y) << r.deg;
+    }
+}
+
+// The full-screen effects sampled by the matrix: a logical point gets the colour the unturned picture
+// has there, (x + 1) / 2 and (y + 1) / 2, at every install, home turn and flip, on the home and on the
+// overlay's canvas.
+TEST(CanvasTurn, EffectSamplingForTheMatrixIsTheUnturnedPictures) {
+    auto check = [](const float m[4], const char* what, int deg, int home) {
+        const ct::EffectSampling s = ct::effectSamplingFor(m);
+        for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
+            const Ndc t = times(m, p);
+            const float u = (t.x + 1.0f) / 2.0f, v = (t.y + 1.0f) / 2.0f;   // gl_FragCoord
+            float x = s.swap ? v : u, y = s.swap ? 1.0f - u : v;            // NanoMenuShaders.cpp
+            if (s.xFlip) x = 1.0f - x;
+            if (s.yFlip) y = 1.0f - y;
+            EXPECT_FLOAT_EQ(x, (p.x + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
+            EXPECT_FLOAT_EQ(y, (p.y + 1.0f) / 2.0f) << what << " " << deg << "+" << home;
+        }
+    };
+    for (int deg : {0, 90, 180, 270}) {
+        for (int home : {0, 90, 180, 270}) {
+            for (bool flipH : {false, true}) {
+                for (bool flipV : {false, true}) {
+                    float m[4], c[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+                    install(deg, m, flipH, flipV);
+                    ct::turnedFirst(m, home, m);
+                    check(m, "home", deg, home);
+                    ct::canvasMatrixFor(deg, home, flipH, flipV, c);
+                    check(c, "canvas", deg, home);
+                }
+            }
+        }
+    }
+}

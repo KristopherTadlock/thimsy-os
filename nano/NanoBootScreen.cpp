@@ -24,6 +24,7 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"
 #include "NanoOsk.h"
+#include "NanoPlatform.h"
 #include "bootscreen/NanoBootArt.h"
 
 #include <cutils/properties.h>
@@ -50,7 +51,7 @@ static nanoboot::Art bootArt() {
 
 // Cold boot only: not a restart after an app (boot completed), and only in the home process.
 void NanoMenu::bootScreenArm() {
-    if (mOverlayMode) return;
+    if (mOverlayMode || nanoplat::get().display->drawsBootScreen()) return;
     char bc[PROPERTY_VALUE_MAX] = {};
     property_get("sys.boot_completed", bc, "0");
     if (strcmp(bc, "1") == 0) return;

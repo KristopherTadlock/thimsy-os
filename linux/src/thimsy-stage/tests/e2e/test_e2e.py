@@ -516,21 +516,32 @@ class StageE2E(unittest.TestCase):
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
 
-    def test_the_game_exiting_ends_the_launch(self):
-        s = self.start()
-        s.spawn()
+    def end_the_game_from_outside(self, s):
         s.game.terminate()   # the game quits by itself (SIGTERM from outside the stage)
         s.game.wait()
         wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1",
                  what="cgroup.kill after the main process ended")
         s.kill_game_as_the_kernel()
+
+    def test_the_game_exiting_ends_the_launch(self):
+        s = self.start()
+        s.spawn()
+        self.assertEqual(s.verb("path a"), "ok")   # its first frame
+        self.end_the_game_from_outside(s)
         self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_game_that_ends_without_a_frame_is_status_5(self):
+        s = self.start()
+        s.spawn()
+        self.end_the_game_from_outside(s)
+        self.assertEqual(s.wait_exit(), 5)
 
     def test_a_game_that_joins_its_cgroup_after_spawned_runs_on(self):
         # The session moves the game in before it answers `spawned`; where that write failed, the child joins
         # once its jail is set up.
         s = self.start()
         s.spawn(joins_late=True)
+        self.assertEqual(s.verb("path a"), "ok")   # its first frame
         time.sleep(0.2)
         self.assertIn("state=running", s.verb("status"))
         s.join_cgroup()

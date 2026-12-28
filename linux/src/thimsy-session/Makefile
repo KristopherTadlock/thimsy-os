@@ -57,8 +57,14 @@ CORE_NAMES += core/ShareMounts io/ShareIo
 CORE_NAMES += core/UsbGadget io/UsbIo
 # ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
 CORE_NAMES += core/LaunchViews io/LaunchViews
+# OA-55 Q22: PortMaster's image file (core/PortsImage.h, io/PortsImageIo.h), on a loop device (io/Loop.h).
+CORE_NAMES += core/PortsImage io/PortsImageIo io/Loop
+# Where a sleep stopped, on a development image (io/SleepLog.h).
+CORE_NAMES += io/SleepLog
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 CORE_NAMES += core/InputNodes
+# CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.
+CORE_NAMES += core/InputRepeater
 # The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
 CORE_NAMES += core/UsbWifi
 

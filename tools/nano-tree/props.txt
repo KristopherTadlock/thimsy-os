@@ -574,6 +574,8 @@ ro.product.model
 ro.product.vendor.model
 ro.surface_flinger.primary_display_orientation
 ro.thimsy.commit
+ro.thimsy.device.function_label
+ro.thimsy.device.function_only
 ro.thimsy.release
 ro.thimsy.version
 service.adb.tcp.port

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "core/RadioVerbs.h"
+#include "thimsy/boot_marks.h"
 
 namespace thimsy {
 namespace session {
@@ -32,7 +33,23 @@ class RadiosModule : public Module {
  public:
     const char* name() const override { return "Radios"; }
 
-    void declare(Declarations& d) override { d.verb("wifi:").verb("bt:"); }
+    void declare(Declarations& d) override { d.verb("wifi:").verb("bt:").uevents("net"); }
+
+    // A wlan interface came (its driver loaded late, or started again): D30net waited 5 s for one at
+    // most. Before Nano's first frame rcD has still to run it. A start that finds wpa_supplicant
+    // running does nothing.
+    void onUevent(Context& ctx, const Uevent& ev) override {
+        if (ev.action != "add" || !radios::wifiName(baseName(ev.devpath))) return;
+        if (ctx.store().get(radios::kFirstFrameKey) != "1" && ctx.store().get(bootmarks::kDeferredDoneKey) != "1")
+            return;
+        if (ctx.store().get(radios::kWifiSwitchKey) != "1") return;
+        ctx.log(baseName(ev.devpath) + " appeared, and Wi-Fi is on");
+        Pending p;
+        p.asked = false;
+        p.job.kind = radios::Job::Kind::WifiOn;
+        queue_.push_back(p);
+        if (!running_) next(ctx);
+    }
 
     std::string onRequest(Context& ctx, const Request& r) override {
         radios::Job job;
@@ -45,7 +62,7 @@ class RadiosModule : public Module {
         if ((job.kind == radios::Job::Kind::BtOn || job.kind == radios::Job::Kind::BtOff) &&
             !isFile(ctx.path(radios::kBtScript)))
             return job.kind == radios::Job::Kind::BtOn ? "error:none" : "ok";
-        queue_.push_back(Pending{r, job});
+        queue_.push_back(Pending{r, job, true});
         if (!running_) next(ctx);
         return "";
     }
@@ -60,7 +77,7 @@ class RadiosModule : public Module {
     }
 
     void stop(Context& ctx) override {
-        for (const Pending& p : queue_) ctx.answer(p.request, "error:the session is stopping");
+        for (const Pending& p : queue_) reply(ctx, p, "error:the session is stopping");
         queue_.clear();
     }
 
@@ -68,7 +85,14 @@ class RadiosModule : public Module {
     struct Pending {
         Request request;
         radios::Job job;
+        bool asked = true;   // by Nano, which gets an answer; false: the module's own
     };
+
+    static std::string baseName(const std::string& path) { return path.substr(path.rfind('/') + 1); }
+
+    static void reply(Context& ctx, const Pending& p, const std::string& result) {
+        if (p.asked) ctx.answer(p.request, result);
+    }
 
     void next(Context& ctx) {
         while (!queue_.empty()) {
@@ -87,7 +111,7 @@ class RadiosModule : public Module {
             if (pid < 0) {
                 running_ = false;
                 ctx.log(radios::describe(current_.job) + ": could not start the script");
-                ctx.answer(current_.request, radios::resultFor(current_.job, -1, false));
+                reply(ctx, current_, radios::resultFor(current_.job, -1, false));
                 continue;
             }
             pid_ = pid;
@@ -103,7 +127,7 @@ class RadiosModule : public Module {
         pid_ = -1;
         const std::string result = radios::resultFor(current_.job, code, timedOut);
         if (result != "ok" && !timedOut) ctx.log(radios::describe(current_.job) + ": " + result.substr(6));
-        ctx.answer(current_.request, result);
+        reply(ctx, current_, result);
         next(ctx);
     }
 

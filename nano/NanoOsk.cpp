@@ -37,6 +37,7 @@
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoOsk.h"
 #include "NanoUtf8Case.h"
 #include "NanoOskLayouts.h"
@@ -1659,11 +1660,8 @@ void NanoMenu::renderOsk() {
             const size_t at = footerText.find("  Y:");
             if (at != std::string::npos) footerText.erase(at, footerText.find("  ", at + 2) - at);
         }
-        float fw = measureText(footerText.c_str(), fScale);
-        if (fw > b.panelW) {   // a long translation shrinks to the panel
-            fScale *= b.panelW / fw;
-            fw = measureText(footerText.c_str(), fScale);
-        }
+        fScale *= rowfit::shrinkLine(b.panelW, measureText(footerText.c_str(), fScale));
+        const float fw = measureText(footerText.c_str(), fScale);
         const float fx = b.panelX + b.panelW / 2.0f - fw / 2.0f;
         // What each prompt's button does in the key handler (X erases, Y pastes), by its letter.
         static const struct { const char* id; uint16_t code; } kPrompts[] = {

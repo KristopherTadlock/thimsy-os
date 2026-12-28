@@ -41,7 +41,9 @@
       "uniqueItems": true
     },
     "mem_sleep": {
+      "description": "The sleep state thimsy-session writes to /sys/power/mem_sleep before a suspend (default deep, else s2idle where the kernel offers no deep). s2idle until deep has been seen to wake on the device; none until any suspend has: the sleep then turns off everything a sleep does and caps the clocks, but the kernel stays up, which costs more battery and always wakes.",
       "enum": [
+        "none",
         "s2idle",
         "shallow",
         "deep"

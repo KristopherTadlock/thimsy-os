@@ -13,7 +13,9 @@ config BR2_PACKAGE_THIMSY_DEVTOOLS
 	  ovz-sdl, ovz-sample, ovz-run; docs/linux/overlay.md section
 	  12) and the GPU Lock Test (gpu-lock-test, overlay.md 8.1,
 	  check Z12). They lock up the graphics or take the display
-	  on purpose, so no release image carries them. MIT.
+	  on purpose, so no release image carries them. Also
+	  boot-clock, the clock reading that S00devlog keeps with each
+	  start's logs for linux/tools/boot_times.py. MIT.
 
 comment "thimsy-devtools needs threads, EGL, GLES, GBM and thimsy-sdl2"
 	depends on !BR2_TOOLCHAIN_HAS_THREADS || !BR2_PACKAGE_HAS_LIBEGL || \

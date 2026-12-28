@@ -661,6 +661,8 @@ class Sections(Base):
         allowed = {"platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
                    "platform/linux/rescue/rescue_main.cpp", "platform/linux/padshell/PadShell.cpp",
                    "platform/linux/padshell/pad_shell_main.cpp",
+                   "platform/linux/splash/SplashCore.cpp", "platform/linux/splash/splash_main.cpp",
+                   "platform/linux/splash/NanoBootPack.cpp", "NanoJson.cpp",
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
@@ -706,7 +708,8 @@ class Targets(Base):
     def test_installs(self):
         installed = sorted(c.args for c in self.cmds if c.name == "install")
         self.assertEqual(installed, [["TARGETS", t, "RUNTIME", "DESTINATION", "${CMAKE_INSTALL_BINDIR}"] for t in
-                                     ("thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue")])
+                                     ("thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue",
+                                      "thimsy-splash")])
         # thimsy-session starts the first two from /usr/bin (Session.h) and thimsy-pad-shell from its
         # PadShell module (W40-D5c); the stage starts thimsy-rescue.
         session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
@@ -772,7 +775,8 @@ class LinuxPlatform(Base):
         # set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm}) minus the mains and the shell gate.
         self.assertIn('list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" '
                       '"${NANO_LINUX_RESCUE_MAIN}"\n                           "${NANO_LINUX_PADSHELL}" '
-                      '"${NANO_LINUX_PADSHELL_MAIN}")', self.text)
+                      '"${NANO_LINUX_PADSHELL_MAIN}"\n                           "${NANO_LINUX_SPLASH}" '
+                      '"${NANO_LINUX_SPLASH_MAIN}")', self.text)
         plat = [p for p in self.src["linux"] + self.src["drm"]
                 if p not in ("platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
                              "platform/linux/rescue/rescue_main.cpp", "platform/linux/padshell/PadShell.cpp",

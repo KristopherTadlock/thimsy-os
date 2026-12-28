@@ -31,9 +31,9 @@ set sys.thimsy.padd.pads="2:2"
 400 set sys.thimsy.padd.fn_hold="0"
 500 set sys.thimsy.padd.fn="1"
 500 set sys.thimsy.padd.fn_hold="500"
-600 chord hotkey save_state player 1
 600 set sys.thimsy.padd.fn_hold="0"
-600 route save_state fallback: none
+650 chord hotkey save_state player 1
+650 route save_state fallback: none
 700 set sys.thimsy.padd.fn="0"
 800 set sys.thimsy.padd.fn="1"
 800 set sys.thimsy.padd.fn_hold="800"
@@ -50,12 +50,12 @@ set sys.thimsy.padd.pads="2:2"
 1100 swap on
 1200 set sys.thimsy.padd.fn="1"
 1200 set sys.thimsy.padd.fn_hold="1200"
-1300 chord summon 3 player 1
-1300 set sys.gammaos.nano.bmap_dev="5448:0001::Thimsy Gamepad"
-1300 set sys.gammaos.nano.qs_summon="3"
-1300 set sys.gammaos.nano.show_overlay="1"
-1300 tap summon 3 player 1 seq 3
 1300 set sys.thimsy.padd.fn_hold="0"
+1350 chord summon 3 player 1
+1350 set sys.gammaos.nano.bmap_dev="5448:0001::Thimsy Gamepad"
+1350 set sys.gammaos.nano.qs_summon="3"
+1350 set sys.gammaos.nano.show_overlay="1"
+1350 tap summon 3 player 1 seq 3
 1400 set sys.thimsy.padd.fn="0"
 1450 swap off
 5000 set sys.thimsy.padd.fn="1"
@@ -66,8 +66,8 @@ set sys.thimsy.padd.pads="2:2"
 9100 pad EV_SYN SYN_REPORT 0
 9150 pad EV_KEY BTN_SELECT 1
 9150 pad EV_SYN SYN_REPORT 0
-9200 chord hotkey save_state player 1
-9200 route save_state fallback: none
+9250 chord hotkey save_state player 1
+9250 route save_state fallback: none
 9300 pad EV_KEY BTN_SELECT 0
 9300 pad EV_SYN SYN_REPORT 0
 9310 pad EV_KEY BTN_START 0
@@ -103,8 +103,18 @@ set sys.thimsy.padd.pads="2:2"
 9950 intercept on
 9950 set sys.thimsy.padd.intercept="1"
 10000 set sys.thimsy.padd.fn="1"
+12000 chord go-home player 1
+12000 set sys.gammaos.nano.go_home="1"
+12000 set sys.gammaos.nano.show_overlay="1"
+12000 route quit fallback: exit
+12000 stage close
+13500 route go-home: no answer from Nano's overlay, asking again
+13500 set sys.gammaos.nano.go_home="2"
+13500 set sys.gammaos.nano.show_overlay="1"
+15000 route go-home: still no answer, every intercept lease dropped, overlay-reset
+15000 set sys.thimsy.padd.intercept="0"
+15000 stage overlay-reset
 20000 chord emergency player 1
-20000 set sys.thimsy.padd.intercept="0"
 20000 set sys.gammaos.nano.qs_summon="0"
 20000 set sys.gammaos.nano.show_overlay="0"
 20000 stage overlay-reset
@@ -112,15 +122,15 @@ set sys.thimsy.padd.pads="2:2"
 20200 intercept off
 20210 set sys.thimsy.padd.fn="1"
 20210 set sys.thimsy.padd.fn_hold="20210"
-20220 chord shader player 1
-20220 set persist.gammaos.shader.enable="1"
 20220 set sys.thimsy.padd.fn_hold="0"
+20230 chord shader player 1
+20230 set persist.gammaos.shader.enable="1"
 20240 set sys.thimsy.padd.fn="0"
 20250 intercept on
 20250 set sys.thimsy.padd.intercept="1"
 20260 set sys.thimsy.padd.fn="1"
-20270 chord shader player 1
-20270 set persist.gammaos.shader.enable="0"
+20280 chord shader player 1
+20280 set persist.gammaos.shader.enable="0"
 20290 set sys.thimsy.padd.fn="0"
 20295 intercept off
 20295 set sys.thimsy.padd.intercept="0"

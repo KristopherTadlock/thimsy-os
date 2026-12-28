@@ -112,8 +112,10 @@ class Kms {
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
     virtual void setHomeTurnDeg(int deg) = 0;    // sDrmHomeTurnDeg: the Screen Orientation row's (W40-D4b)
     // The panel's flip keys (sDrmFlipH/sDrmFlipV): read them (drmReadFlipProps) when the picture is
-    // on the panel, clear them on a monitor. The overlay's startScanout, which splashes nothing.
-    virtual void readPanelFlips(bool onPanel) = 0;
+    // on the panel, clear them on a monitor; and add the y-flip a panel installed turned by installDeg
+    // needs (turnedPanelFlipsV). After each splash and take-back, once the rotation is known, and at the
+    // overlay's startScanout, which splashes nothing.
+    virtual void readPanelFlips(bool onPanel, int installDeg) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
@@ -145,6 +147,9 @@ class Kms {
     // Hz (sDrmPanelModePick and the output's pick); 0: no lock, the modes as before.
     virtual void lockRefresh(uint32_t hz) = 0;
     virtual void setFrameHook(void (*hook)()) = 0;      // sDrmPlatformFrameHook; nullptr: none
+    // The boot screen's picture in the first buffers (BootPicture.h): its status line, and its end.
+    virtual void bootStatus(const char*) {}
+    virtual void bootPictureOver() {}
     // Called at drmStop's start with the card still Nano's (sDrmPlatformStopHook, beside the second
     // screen's own); nullptr: none.
     virtual void setStopHook(void (*hook)()) = 0;
@@ -228,6 +233,9 @@ using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
 // The rotation contract's sources, as degrees (0, 90, 180, 270) in device.json's convention, or -1
 // when the text names no rotation. *(guess, checked on the ARC in G10: Nano's sDrmRotationDeg, from
 // SurfaceFlinger's ORIENTATION_<n> on Android, turns the same way as the device tree's rotation)*
+constexpr const char kSfOrientationKey[] = "ro.surface_flinger.primary_display_orientation";
+constexpr const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
+constexpr const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
 int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's names, e.g. "Right Side Up"
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
@@ -267,6 +275,13 @@ constexpr const char kMainKeptKey[] = "persist.gammaos.display.main";
 // trial it names the monitor the game will be leased.
 constexpr const char kSecondKey[] = "sys.thimsy.display.second";
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
+// Whether the panel's frame needs a y-flip on top of its install turn: at 90, 180 and 270. At 0 the
+// shared matrix has it (canvasturn::installMatrix), elsewhere it has the turn alone (CU-ARCD-1).
+inline bool turnedPanelFlipsV(int installDeg) {
+    const int d = ((installDeg % 360) + 360) % 360;
+    return d == 90 || d == 180 || d == 270;
+}
+
 // Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are
 // at the game's mode, the panel's own (OverlayLayer.cpp, ORIENT, W40-D4a).
@@ -282,6 +297,17 @@ constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 
+// Nano: "1" from the moment the first frame of its menu (or of whatever it shows first, such as the
+// board message or the setup) has reached the screen, for the rest of the boot. Raised once, at the
+// second present: a present waits for the flip before it, so the first one has landed by then
+// (NanoMenuDrm.cpp drmFlipRingSlot); or as Nano stops its display after one present (kDrmActiveKey "0":
+// a Quick Resume may draw a single frame before its game). thimsy-splash ends at it (linux/docs/init.md,
+// "The boot screen"), and the session's Update keeps a trial system and its Perf ends the start's full
+// CPU clock at it. Not
+// sys.thimsy.nano.first_frame, which is the splash's modeset and starts the deferred services.
+constexpr const char kMenuShownKey[] = "sys.thimsy.nano.menu_shown";
+constexpr const char kDrmActiveKey[] = "sys.gammaos.nano.drm_active";  // NanoMenuDrm.cpp: "0" as it stops
+
 // The kernel's name of a connector type (drm_connector.c's drm_connector_enum_list): "HDMI-A",
 // "DSI", "DP" ...; "Unknown" for a type it does not list.
 const char* connectorTypeName(uint32_t type);
@@ -292,6 +318,12 @@ std::string connectorName(uint32_t type, uint32_t typeId);
 uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn);
 // The name of connector `id` on `drmFd`, read the same way; "" when there is none or the call fails.
 std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
+// Leaves what crtcId shows on the screen for when `drmFd` closes: the framebuffer is no longer the
+// file's (DRM_IOCTL_MODE_CLOSEFB, Linux 6.8), so the close does not take it off, and the next program's
+// first mode set or flip replaces it. False when the CRTC shows nothing or the kernel has no CLOSEFB; the
+// screen then goes dark at the close, as before. The kernel also puts its console there once no file of the card is
+// open, so the session holds one through a launch (thimsy-session's Launch module).
+bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
 // connector Nano lit its menu on when it lit two or more panels and not the output, else "". The

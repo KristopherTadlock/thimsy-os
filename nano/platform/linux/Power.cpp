@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include "ControlKeys.h"
 #include "SessionKeyWatch.h"  // takePowerHold, shutdownStarted: read on a serial change
 #include "display/Display.h"  // display::kBacklightKey (DISPLAY-2), a constant only
+#include "thimsy/padd_protocol.h"  // kPowerStateKey: the session's sleep, "sleeping" or "awake"
 
 namespace nanolinux {
 namespace power {
@@ -51,6 +53,7 @@ namespace {
 const char kSupplyDir[] = "/sys/class/power_supply";
 const char kBrightnessKey[] = "persist.gammaos.nano.brightness";
 const char kPowerLongKey[] = "sys.thimsy.key.power_long";        // thimsy-session's hold count
+const char kPowerHeldKey[] = "sys.thimsy.power.held";            // "1": asleep without a suspend
 const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its 7 s shutdown, under way
 
 std::string trimmed(const std::string& s) {
@@ -181,6 +184,18 @@ class LinuxPower : public nanoplat::Power {
     void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
     void setOwnTimeout(bool /*own*/) override {}
 
+    bool countsGivenUpSuspends() const override { return true; }
+
+    // The home's sleep loop and the session (NanoPlatform.h; SleepWatch).
+    bool sessionSleeps() const override { return true; }
+    bool heldDark() override { return held_.on(); }
+    void sleepBegins() override { sleep_.begin(); }
+    bool sleepEnded() override {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return sleep_.ended(static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000);
+    }
+
     // The session's power-hold count, taken once per change, and its shutdown flag (Power.h). Every
     // menu frame: each reads its key only when the key's serial moves (SessionKeyWatch.h).
     bool takePowerHold() override { return powerHold_.take(); }
@@ -203,6 +218,8 @@ class LinuxPower : public nanoplat::Power {
     int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
     sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
     sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
+    sessionkeys::FlagWatch held_{kPowerHeldKey};                     // heldDark
+    sessionkeys::SleepWatch sleep_{thimsy::padd::kPowerStateKey, kPowerHeldKey};   // sleepBegins, sleepEnded
 };
 
 }  // namespace
@@ -216,6 +233,9 @@ const char kTransferActiveKey[] = "sys.gammaos.nano.mtp_active";
 bool transferHoldsScreen(const std::string& usbState, const std::string& transfer) {
     return trimmed(usbState) == "connected" && trimmed(transfer) == "1";
 }
+
+// The lowest charge at which a charger that has finished may still rest.
+constexpr int kRestingFullPct = 95;
 
 BatteryReading readBattery(const std::string& root) {
     BatteryReading r;
@@ -250,11 +270,10 @@ BatteryReading readBattery(const std::string& root) {
         if (hasStatus) r.charging = status == "Charging" || status == "Full";
     }
     if (r.found && !hasStatus) r.charging = externalOnline;
-    // At 100 % on a charger the battery is full, whatever the status says: RK817's driver (the RK3566
-    // handhelds) says "Discharging" whenever the battery's current reads under 0, and once the charge has
-    // ended that current is near 0, either side of it. Under 100 % its word stands: on a weak
-    // charger the battery does go down.
-    if (r.found && externalOnline && r.percent >= 100) r.charging = true;
+    // A charger rests a full battery and starts again some percent lower (the RK817 at about 96 %),
+    // and the battery gives a little meanwhile ("Discharging"): with the cable in, that is full, as
+    // Android shows it. Lower down, a battery that empties on a weak cable says so.
+    if (r.found && externalOnline && r.percent >= kRestingFullPct) r.charging = true;
     return r;
 }
 

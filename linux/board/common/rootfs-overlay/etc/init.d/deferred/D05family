@@ -1,6 +1,7 @@
 #!/bin/sh
-# D05family: the family's hook after the first frame (THIMSY_HOOK=deferred),
-# for example the CPU governor back from "performance" to its everyday one.
+# D05family: the family's hook at the first of the deferred scripts
+# (THIMSY_HOOK=deferred). Nano's splash is on the panel then, its menu is not:
+# the end of the boot's full CPU clock is thimsy-session's (its Perf module).
 # SPDX-License-Identifier: MIT
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 

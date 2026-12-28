@@ -43,7 +43,7 @@ BUILDROOTS = "buildroot:"
 UPSTREAM = {
     "linux": ["gpl/generated/*/linux/patches", "gpl/generated/*/linux/config", "gpl/generated/*/dts",
               "gpl/board/*/linux", "gpl/patches/linux", "linux", "linux-extra-firmware.mk",
-              "board/*/linux.d", "generated/*/linux-firmware.fragment"],
+              "board/*/linux.d", "board/*/linux-dev.fragment", "generated/*/linux-firmware.fragment"],
     "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot", "board/*/uboot"],
     "busybox": ["gpl/patches/busybox", "board/common/busybox.fragment"],
 }

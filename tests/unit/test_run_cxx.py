@@ -127,7 +127,7 @@ class RunCxx(util.TestCase):
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check-shell"), "guard thimsy-padd")
-        for tool in ("overlay-z", "gpu-lock-test"):
+        for tool in ("overlay-z", "gpu-lock-test", "boot-clock"):
             self.assertEqual(self.guard_of(log, f"-C linux/tools/{tool} check"), "guard thimsy-padd")
             # Its own memory floor is off: the guard above replaces it.
             self.assertTrue([line for line in log if f"linux/tools/{tool} check" in line

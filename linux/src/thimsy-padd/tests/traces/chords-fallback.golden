@@ -32,15 +32,15 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 2500 set sys.thimsy.padd.fn_hold="0"
 3000 set sys.thimsy.padd.fn="1"
 3000 set sys.thimsy.padd.fn_hold="3000"
-3100 chord hotkey save_state player 1
 3100 set sys.thimsy.padd.fn_hold="0"
-3100 route save_state fallback: none
-3200 chord shader player 1
-3200 set persist.gammaos.shader.enable="1"
-3300 chord summon 2 player 1
-3300 set sys.gammaos.nano.qs_summon="2"
-3300 set sys.gammaos.nano.show_overlay="1"
-3300 tap summon 2 player 1 seq 2
+3150 chord hotkey save_state player 1
+3150 route save_state fallback: none
+3250 chord shader player 1
+3250 set persist.gammaos.shader.enable="1"
+3350 chord summon 2 player 1
+3350 set sys.gammaos.nano.qs_summon="2"
+3350 set sys.gammaos.nano.show_overlay="1"
+3350 tap summon 2 player 1 seq 2
 3400 set sys.thimsy.padd.fn="0"
 4000 set sys.thimsy.padd.fn="1"
 4000 set sys.thimsy.padd.fn_hold="4000"

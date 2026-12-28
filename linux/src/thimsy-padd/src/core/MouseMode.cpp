@@ -232,10 +232,14 @@ void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64
     for (const KeyEdge& e : edges) {
         if (e.code == BTN_SELECT) selectHeld_ = e.down;
         else if (e.code == BTN_TR) r1Held_ = e.down;
-        else continue;
+        else {
+            if (e.code == BTN_START) startHeld_ = e.down;
+            continue;
+        }
         pressed = pressed || e.down;
     }
-    if (!selectHeld_ || !r1Held_ || !allowed) {
+    // With Start held too the pair is the hotkey combo's or RetroArch's own (L1 + R1 + Start + Select).
+    if (!selectHeld_ || !r1Held_ || startHeld_ || !allowed) {
         comboSince_ = -1;
         comboFired_ = false;
     } else if (pressed) {
@@ -249,6 +253,7 @@ void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64
 void MouseMode::keysGone(const std::set<uint16_t>& codes) {
     if (codes.count(BTN_SELECT)) selectHeld_ = false;
     if (codes.count(BTN_TR)) r1Held_ = false;
+    if (codes.count(BTN_START)) startHeld_ = false;
     if (selectHeld_ && r1Held_) return;
     comboSince_ = -1;
     comboFired_ = false;

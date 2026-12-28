@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// What a modifier key does. "Meta" is named because libwpe looks it up.
+
+default xkb_compatibility "basic" {
+	virtual_modifiers NumLock, Alt, Meta, Super;
+
+	interpret.useModMapMods = AnyLevel;
+	interpret.repeat = False;
+
+	interpret Num_Lock + AnyOf(all) {
+		virtualModifier = NumLock;
+		action = LockMods(modifiers = NumLock);
+	};
+	interpret Alt_L + AnyOf(all) {
+		virtualModifier = Alt;
+		action = SetMods(modifiers = modMapMods, clearLocks);
+	};
+	interpret Alt_R + AnyOf(all) {
+		virtualModifier = Alt;
+		action = SetMods(modifiers = modMapMods, clearLocks);
+	};
+	interpret Super_L + AnyOf(all) {
+		virtualModifier = Super;
+		action = SetMods(modifiers = modMapMods, clearLocks);
+	};
+	interpret Super_R + AnyOf(all) {
+		virtualModifier = Super;
+		action = SetMods(modifiers = modMapMods, clearLocks);
+	};
+	interpret Any + Exactly(Lock) {
+		action = LockMods(modifiers = Lock);
+	};
+	interpret Any + AnyOf(all) {
+		action = SetMods(modifiers = modMapMods, clearLocks);
+	};
+};

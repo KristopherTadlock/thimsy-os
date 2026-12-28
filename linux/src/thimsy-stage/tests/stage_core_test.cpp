@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoLaunchGuard.h"
 #include "core/StageCore.h"
 #include "gtest/gtest.h"
 #include "stage_test_util.h"
@@ -423,6 +424,7 @@ TEST(StageCore, ACloseBeforeTheSpawnWaitsForIt) {
 
 TEST(StageCore, TheGameEndingEndsTheLaunch) {
     Running r(false);
+    r.verb(100, "path a");
     Acts a = r.core.gameExited(1000);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);   // its helpers go with it
     EXPECT_EQ(r.core.state(), StageCore::GameState::Ending);
@@ -721,7 +723,8 @@ TEST(StageCore, EveryTimerWakesTheStageOnceAtItsMoment) {
         {"a child that outlives the launch", false, [](StageCore& c) { c.cgroupEmptied(100); }, 1100,
          ActKind::SignalOverlay, SIGKILL},
         {"a child that never goes", false,
-         [](StageCore& c) {
+         [&](StageCore& c) {
+             verb(c, 50, "path a");   // it drew, or its end would be a start that failed
              c.cgroupEmptied(100);
              c.onTick(1100);
          },
@@ -1007,6 +1010,7 @@ TEST(StageCore, ARescueThatKeepsCrashingIsGivenUpAndTheOverlayStays) {
 TEST(StageCore, TheLaunchsEndStopsBothAndWaitsForBoth) {
     Rescued x;
     Running& r = x.r;
+    r.verb(0, "path a");
     Acts a = r.core.cgroupEmptied(0);
     EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::SignalRescue, SIGTERM), 1);
@@ -1069,8 +1073,8 @@ TEST(StageCore, TheLaunchGuardKeysAreTheOnesNanoReads) {
     // nano/platform/linux/LaunchWatch.cpp reads these names; a rename on one side alone breaks the guard.
     EXPECT_STREQ(kKeyGameDrawn, "sys.thimsy.game.drawn");
     EXPECT_STREQ(kKeyGameStartMs, "sys.thimsy.game.start_ms");
+    EXPECT_STREQ(kKeyGameClosing, "sys.thimsy.game.closing");   // GamePause.h's kClosingKey
     EXPECT_STREQ(kNoHookWhy, "no-hook");
-    EXPECT_STREQ(kKeyGameEnding, "sys.thimsy.game.ending");   // nano/platform/linux/GamePause.h
 }
 
 TEST(StageCore, StartClearsTheFirstFrameAndWritesTheStart) {
@@ -1135,6 +1139,61 @@ TEST(StageCore, TheExitClearsTheLaunchGuardKeys) {
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
     ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
     EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "");
+}
+
+// CU-ARCD-APPS-PM-2: the user is told of a program that ended by itself and never showed anything.
+namespace {
+
+int statusAfterTheEnd(Running& r, Ms ended) {
+    r.core.gameExited(ended);
+    r.core.cgroupEmptied(ended + 10);
+    const Acts a = r.core.overlayExited(ended + 20);
+    const int i = indexOf(a, ActKind::Exit);
+    return i < 0 ? -1 : a[static_cast<size_t>(i)].num;
+}
+
+}  // namespace
+
+TEST(StageCore, AGameThatEndsWithoutAFrameDidNotStart) {
+    EXPECT_EQ(StageConfig().startWatchMs, nanolaunchguard::kStartWatchMs);
+    for (const bool ra : {false, true}) {
+        Running r(ra);
+        EXPECT_EQ(statusAfterTheEnd(r, 2000), kExitNeverDrew);
+    }
+    // The overlay's own word that no hook came is no frame.
+    Running none(false);
+    none.verb(20000, "path none no-hook");
+    EXPECT_EQ(statusAfterTheEnd(none, 21000), kExitNeverDrew);
+    // A slow start whose frame the overlay still waits for.
+    Running slow(false);
+    EXPECT_EQ(statusAfterTheEnd(slow, 45000), kExitNeverDrew);
+}
+
+TEST(StageCore, AGameThatDrewWasAskedOrRanAWhileDidStart) {
+    Running drew(false);
+    drew.verb(100, "path a");
+    EXPECT_EQ(statusAfterTheEnd(drew, 2000), kExitDone);
+    Running closed(false);
+    closed.verb(1500, "close");
+    EXPECT_EQ(statusAfterTheEnd(closed, 2000), kExitDone);
+    Running killed(false);
+    killed.verb(1500, "close now");
+    EXPECT_EQ(statusAfterTheEnd(killed, 2000), kExitDone);
+    Running power(false);
+    power.channel(1500, "close");
+    EXPECT_EQ(statusAfterTheEnd(power, 2000), kExitDone);
+    Running unseen(false);   // a program with no hook, played and closed in its own menu
+    unseen.verb(20000, "path none no-hook");
+    EXPECT_EQ(statusAfterTheEnd(unseen, 30000), kExitDone);
+}
+
+// The overlay reports the frame, so without one the stage does not know.
+TEST(StageCore, WithoutAnOverlayAnEndSaysNothingOfAFrame) {
+    StageCore c(StageConfig(), setupFor(false, false));
+    c.start(0);
+    c.gameSpawned(0, 100);
+    c.gameExited(1000);
+    EXPECT_EQ(count(c.cgroupEmptied(1010), ActKind::Exit, kExitDone), 1);
 }
 
 // ---- Parity item 4: close keep, Between, next ----
@@ -1370,6 +1429,55 @@ TEST(StageCore, CloseKeepSendsQuitAndHoldsNoReasonForTheGate) {
     EXPECT_EQ(r.reply(160, "close keep"), "error no game");   // a second one while the ladder runs
 }
 
+// ---- A menu raised while the game is asked to end (the 3 s way home) ---------------------------------
+
+namespace {
+
+// The last value a list of acts gives a key; "-" when it sets none.
+std::string lastValue(const Acts& acts, const char* key) {
+    std::string v = "-";
+    for (const Act& a : acts)
+        if (a.kind == ActKind::SetKey && a.text == key) v = a.value;
+    return v;
+}
+
+}  // namespace
+
+TEST(StageCore, EveryCloseSaysSoFirst) {
+    for (const char* how : {"close", "close save", "close now", "close keep"}) {
+        for (const bool retroarch : {true, false}) {
+            Running r(retroarch);
+            // `close save` is the session's alone, on the channel.
+            const Acts a = std::string(how) == "close save" ? r.channel(100, how) : r.verb(100, how);
+            EXPECT_EQ(lastValue(a, kKeyGameClosing), "1") << how;
+            for (const ActKind asks : {ActKind::WriteRa, ActKind::SignalGame, ActKind::CgroupKill}) {
+                if (indexOf(a, asks) < 0) continue;
+                EXPECT_LT(indexOf(a, ActKind::SetKey, kKeyGameClosing), indexOf(a, asks)) << how;
+            }
+        }
+    }
+    StageCore c(StageConfig(), setupFor(true));
+    EXPECT_EQ(lastValue(c.start(0), kKeyGameClosing), "");
+}
+
+TEST(StageCore, AMenuRaisedWhileTheGameClosesDoesNotPauseIt) {
+    Running r(true);
+    ASSERT_EQ(count(r.verb(100, "close"), ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(r.reply(150, "pause"), "error the game is closing");
+    EXPECT_EQ(count(r.verb(160, "pause clock"), ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    EXPECT_FALSE(r.core.runState().held());
+    // Once it has gone the keys are clean for the home and the next launch: the menu that stayed up as the
+    // home would else be raised over them.
+    Acts end = r.core.gameExited(400);
+    const auto add = [&end](const Acts& a) { end.insert(end.end(), a.begin(), a.end()); };
+    add(r.core.cgroupEmptied(410));
+    add(r.core.overlayExited(450));
+    ASSERT_EQ(count(end, ActKind::Exit), 1);
+    EXPECT_EQ(lastValue(end, kKeyGameClosing), "");
+    EXPECT_EQ(lastValue(end, "sys.gammaos.nano.show_overlay"), "0");
+    EXPECT_EQ(lastValue(end, "sys.gammaos.nano.qs_summon"), "0");
+}
+
 // ---- Keep Running (parity item 19): the park --------------------------------------------------------
 
 namespace {
@@ -1546,6 +1654,7 @@ TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyStageDisplay), 1);   // cleared once, at the park
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameDrawn), 1);
         EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameStartMs), 1);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameClosing), 0);
         c.overlayExited(20);
         c.rescueExited(20);
         Acts end;
@@ -1693,11 +1802,12 @@ TEST(StageCore, ACloseDoesOneThingToTheGame) {
     Running gentle(false);
     Acts a = stagetest::effects(gentle.verb(0, "close"));
     ASSERT_EQ(a.size(), 2u);
-    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameEnding), 1);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
     Running hard(false);
     a = stagetest::effects(hard.verb(0, "close now"));
-    ASSERT_EQ(a.size(), 1u);
+    ASSERT_EQ(a.size(), 2u);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
 }
 
@@ -1745,10 +1855,11 @@ TEST(StageCore, AnUnparkFromStageSockIsRefused) {
 
 namespace {
 
-// A kept game on `output` ("" for the built-in screen), parked at 0 and its children gone.
+// A kept game on `output` ("" for the built-in screen) that has drawn, parked at 0 and its children gone.
 struct Moved {
     explicit Moved(const std::string& output) : r(false, on(output), true) {
         r.core.rescueStarted(0, 70);
+        r.verb(0, "path a");
         r.verb(0, "park");
         r.core.cgroupFrozen(0, true);
         r.core.overlayExited(0);
@@ -2228,7 +2339,8 @@ TEST(StageCoreMenus, AKillAtOnceLeavesTheMenusToTheLaunchsEnd) {
         EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
         EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
         EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
-        EXPECT_EQ(count(a, ActKind::SetKey), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 1);   // the closing key alone: no menu key is touched
+        EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     }
 }
 
@@ -2242,8 +2354,8 @@ TEST(StageCoreMenus, TheOverlaysOwnMenuIsLeftToTheOverlay) {
         EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
         EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
         EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
-        EXPECT_EQ(count(a, ActKind::SetKey, "sys.gammaos.nano.show_overlay"), 0);
-        EXPECT_EQ(count(a, ActKind::SetKey, "sys.gammaos.nano.qs_summon"), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 1);   // the closing key alone: no menu key is touched
+        EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameClosing), 1);
     }
 }
 
@@ -2321,50 +2433,31 @@ TEST(StageCoreMenus, AMoveThatFailsUnderTheQuickMenuEndsIt) {
     EXPECT_LT(indexOf(a, ActKind::SignalOverlay), indexOf(a, ActKind::SignalGame));
 }
 
-// The Quick Menu opened while the game saves: Nano holds no game whose key says that it was asked to end.
-TEST(StageCoreMenus, NanoIsToldBeforeTheGameIsAskedToEnd) {
+// The Quick Menu opened while the game saves: Nano holds no game whose key says that it is closing.
+TEST(StageCoreMenus, NanoIsToldBeforeAProgramThatIsWaitedForIsAsked) {
     for (const char* verb : {"close", "close now", "close keep"}) {
         SCOPED_TRACE(verb);
         Flycast r;
         Acts a = r.verb(0, verb);
-        const int told = indexOf(a, ActKind::SetKey, kKeyGameEnding);
+        const int told = indexOf(a, ActKind::SetKey, kKeyGameClosing);
         ASSERT_GE(told, 0);
         EXPECT_EQ(a[told].value, "1");
         EXPECT_LT(told, indexOf(a, ActKind::SignalGame));
-        EXPECT_EQ(count(r.verb(100, "close"), ActKind::SetKey, kKeyGameEnding), 0);   // said once
     }
-    Running r(false);   // killed at once: there is nothing to wait for
-    EXPECT_EQ(count(r.verb(0, "close now"), ActKind::SetKey, kKeyGameEnding), 0);
 }
 
 // Left at 1, the next game would run on under every menu.
-TEST(StageCoreMenus, TheEndingKeyGoesWithTheNextGameTheExitAndAStart) {
-    Running r = betweenStage(false);
-    LaunchInfo next;
-    next.definition = "ppsspp";
-    next.kind = "standalone";
-    Acts a = r.core.nextGame(1000, next, 0);
-    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameEnding), 1);
-    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameEnding)].value, "");
-    EXPECT_LT(indexOf(a, ActKind::SetKey, kKeyGameEnding), indexOf(a, ActKind::SpawnGame));
-
-    Running ended(false);
-    ended.verb(0, "close");
-    ended.core.gameExited(100);
-    ended.core.cgroupEmptied(110);
-    a = ended.core.overlayExited(200);
-    ASSERT_EQ(count(a, ActKind::Exit, kExitDone), 1);
-    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameEnding), 1);
-    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameEnding)].value, "");
-
-    StageCore c(StageConfig(), setupFor(false));   // after a stage that was killed during a close
-    a = c.start(0);
-    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameEnding), 1);
-    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameEnding)].value, "");
+TEST(StageCoreMenus, TheClosingKeyGoesOnceASwitchsOldGameIsGone) {
+    Running r(false);
+    EXPECT_EQ(lastValue(r.verb(0, "close keep"), kKeyGameClosing), "1");
+    r.core.gameExited(100);
+    const Acts a = r.core.cgroupEmptied(110);
+    ASSERT_EQ(r.core.state(), StageCore::GameState::Between);
+    EXPECT_EQ(lastValue(a, kKeyGameClosing), "");
 }
 
 // A kept game closed behind another: the key is the front game's, which goes on being held.
-TEST(StageCoreMenus, AParkedGamesCloseLeavesTheEndingKeyAlone) {
+TEST(StageCoreMenus, AParkedGamesCloseLeavesTheClosingKeyAlone) {
     Flycast r;
     r.core.verb(0, parseVerb("park"), false);
     r.core.cgroupFrozen(10, true);
@@ -2375,7 +2468,7 @@ TEST(StageCoreMenus, AParkedGamesCloseLeavesTheEndingKeyAlone) {
     for (const Act& x : r.core.gameExited(200)) all.push_back(x);
     for (const Act& x : r.core.cgroupEmptied(210)) all.push_back(x);
     EXPECT_EQ(count(all, ActKind::Exit, kExitDone), 1);
-    EXPECT_EQ(count(all, ActKind::SetKey, kKeyGameEnding), 0);
+    EXPECT_EQ(count(all, ActKind::SetKey, kKeyGameClosing), 0);
 }
 
 // The CPU Quick Menu holds the game by being shown, so one opened after the request ends as one that was

@@ -61,7 +61,7 @@ class SwapRoles(dual.Sections):
         show = dual.function(ov, "void NanoMenu::overlayShow() {")
         self.assertIn("const bool secondPad = secondPadMenu();", show)
         self.assertIn("dualGameOnMain(), !mPromptToSecond, secondPad)", show)
-        self.assertIn("if (treat.freeze &&\n            " + HOLD, show)
+        self.assertIn("if (treat.freeze && !goingHome &&\n            " + HOLD, show)
         ui = dual.function(ov, "bool NanoMenu::panelUiRaw(bool* overGame) const {")
         self.assertIn("s.menu = s.settingsOpen = s.media = false;", ui)
         self.assertIn("s.overGame = s.overGame && nanoroles::menuOnSecond(monitorMenuPlace());", ui)
@@ -79,9 +79,10 @@ class SwapRoles(dual.Sections):
         pointer = dual.function(self.left(OVERLAY), "bool NanoMenu::pointerPresent() const {")
         self.assertIn("if (now - mPointerCheckMs < 1000) return mPointerPresent;", pointer)
         self.assertIn("has(rel, REL_X) && has(rel, REL_Y) && has(key, BTN_LEFT)", pointer)
-        # review51: gammapad's own uinput devices (its browser mode's virtual mouse) are no mouse.
-        self.assertIn('ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 && strncmp(phys, "gammapad-", 9) == 0) continue;',
-                      pointer)
+        # review51: gammapad's own uinput devices (its browser mode's virtual mouse) are no mouse, nor
+        # are thimsy-padd's on Linux.
+        self.assertIn('if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 &&\n            (strncmp(phys, "gammapad-", 9) == 0 '
+                      '|| strncmp(phys, "thimsy-padd/", 12) == 0)) continue;', pointer)
         self.assertLess(pointer.index("EVIOCGPHYS"), pointer.index("has(rel, REL_X)"))
         self.assertIn('nm->second == "virtual_gamepad"', pointer)
         # Nothing asks it unless the monitor is the second screen.

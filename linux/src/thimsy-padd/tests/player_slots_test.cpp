@@ -578,7 +578,7 @@ TEST(PlayerSlots, AbxySwapIsPlayerOnesOnly) {
     b.press(&y, BTN_SOUTH);
     EXPECT_EQ(b.host.down[1], std::set<uint16_t>{BTN_EAST});
     b.release(&y, BTN_SOUTH);
-    b.own(b.buttons, EV_KEY, BTN_EAST, 1);  // the handheld's B
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);  // the handheld's B
     EXPECT_EQ(b.host.down[1], std::set<uint16_t>{BTN_EAST});
     b.set(pp::kSwapKey, "0");  // with both held: only player 1's moves
     EXPECT_EQ(b.host.down[1], std::set<uint16_t>{BTN_SOUTH});
@@ -629,7 +629,7 @@ TEST(PlayerSlots, MouseModeLeavesTheOtherPlayersTheirGame) {
     b.app("retro");
     b.set(pp::kMouseActiveKey, "1");
     ASSERT_TRUE(b.router->mouse().active());
-    b.own(b.buttons, EV_KEY, BTN_EAST, 1);  // the handheld's bottom button
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);  // the handheld's bottom button
     EXPECT_EQ(b.host.down[1], std::set<uint16_t>{});
     int player = 2;
     for (Pad* pad : {&x, &y, &z}) {
@@ -944,7 +944,7 @@ TEST(PlayerSlots, TheBuiltInControlsArePlayerOneInBothModes) {
         b.plug(&x);
         EXPECT_EQ(b.router->playerOf(x.id), merge[0] == '1' ? 1 : 2);
         b.app("retro");
-        b.own(b.buttons, EV_KEY, BTN_EAST, 1);
+        b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);
         EXPECT_TRUE(b.holds(1, BTN_SOUTH));
     }
 }
@@ -1037,10 +1037,10 @@ TEST(PlayerSlots, PressesAreReportedWhileTheSubSectionIsOpen) {
     b.tap(&x, BTN_EAST);
     EXPECT_EQ(b.host.get(pp::kPressedKey), "1 " + id);
     // Player 1's press: the report, and the menu gets it as well.
-    b.own(b.buttons, EV_KEY, BTN_EAST, 1);
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);
     EXPECT_EQ(b.host.get(pp::kPressedKey), "2 " + own + " " + id);
     EXPECT_EQ(b.host.tap.empty(), false);
-    b.own(b.buttons, EV_KEY, BTN_EAST, 0);
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 0);
     // What counts: the d-pad and a trigger pulled past half, once each; no stick, no release, and not the
     // handheld's function button.
     b.ms += 1000;
@@ -1099,7 +1099,7 @@ TEST(PlayerSlots, RumbleGoesToThePlayersOwnPads) {
     EXPECT_EQ(std::count(b.host.calls.begin(), b.host.calls.end(), "pad " + std::to_string(one.id) + " -> 3"), 1);
     EXPECT_EQ(b.router->rumbleTarget(none).kind, Router::RumbleTarget::Kind::BuiltIn);
     EXPECT_EQ(b.router->rumblePads(3), std::vector<int>{one.id});
-    b.own(b.buttons, EV_KEY, BTN_EAST, 1);
+    b.own(b.buttons, EV_KEY, BTN_SOUTH, 1);
     EXPECT_EQ(b.router->rumbleTarget(none).kind, Router::RumbleTarget::Kind::BuiltIn);
 }
 

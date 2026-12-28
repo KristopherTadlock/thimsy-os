@@ -345,24 +345,28 @@ TEST(ButtonMapRetroArch, LinkedAutoconfigFolderIsNotUsed) {
     for (const auto& n : rr.notes) EXPECT_EQ(std::string::npos, n.find("Pad profile")) << n;
 }
 
-// While the hotkey combo is L3 + R3, Nano moves RetroArch's own menu combo to Hold Start (7), which
-// the map shows as such (hotkey_combo_plan.md D6).
-TEST(ButtonMapRetroArch, HoldStartMenuCombo) {
-    nanotest::TempDir t("bmaphold");
-    const std::string r = realDir(t);
-    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
-    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
-    std::string cfg = slurp(path);
-    const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
-    const size_t at = cfg.find(shipped);
-    ASSERT_NE(std::string::npos, at);
-    cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"7\"");
-    writeFile(path, cfg);
-    ReaderEnv e;
-    e.root = r;
-    e.dev = cubeDev();
-    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
-    EXPECT_EQ("Hold Start", h["RetroArch menu"]);
+// What the map shows for RetroArch's menu besides the shipped L3 + R3: Linux's default, L1 + R1 + Start +
+// Select (3); and Hold Start (7), where Nano moves L3 + R3 while the hotkey combo is L3 + R3 too
+// (hotkey_combo_plan.md D6). None (0) has no line.
+TEST(ButtonMapRetroArch, MenuCombos) {
+    for (const auto& [value, want] : std::vector<std::pair<std::string, std::string>>{
+             {"3", "L1 + R1 + Start + Select"}, {"7", "Hold Start"}, {"0", ""}}) {
+        nanotest::TempDir t("bmapmenu");
+        const std::string r = realDir(t);
+        copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
+        const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+        std::string cfg = slurp(path);
+        const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
+        const size_t at = cfg.find(shipped);
+        ASSERT_NE(std::string::npos, at);
+        cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"" + value + "\"");
+        writeFile(path, cfg);
+        ReaderEnv e;
+        e.root = r;
+        e.dev = cubeDev();
+        auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
+        EXPECT_EQ(want, h["RetroArch menu"]) << value;
+    }
 }
 
 // RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it
@@ -3677,7 +3681,10 @@ TEST(ButtonMapLinux, PpssppSdlDefaults) {
     auto m = rows(r, pad);
     EXPECT_EQ("Bottom", m["btn-cross"]);
     EXPECT_EQ("Top", m["btn-triangle"]);
-    EXPECT_EQ("Home", hotkeys(r)["Pause menu"]);
+    // The shoulders as gpl/patches/ppsspp 0001 has them, by the codes SDL's build sends (192 is R1).
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("L2 / Home", hotkeys(r)["Pause menu"]);
 }
 
 // ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
@@ -3696,6 +3703,30 @@ TEST(ButtonMapLinux, ScummvmSdlKeymap) {
     EXPECT_EQ("\xE2\x80\x94", m["Virtual keyboard"]);
     EXPECT_EQ("Left stick", m["Move the pointer"]);
     EXPECT_EQ(0u, m.count("Slow mouse"));
+}
+
+// On a handheld without a stick the D-pad moves ScummVM's pointer (gpl/patches/scummvm 0001), a
+// connected controller's stick too; a direction the user bound shows the user's.
+TEST(ButtonMapLinux, ScummvmPointerWithoutAStick) {
+    const PadModel pad = thimsyPad();
+    {
+        ReaderEnv e = linuxEnv("scummvm");
+        e.paths.scummvmDpadPointer = true;
+        auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
+        EXPECT_NE(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
+        EXPECT_NE(std::string::npos, m["Move the pointer"].find("Left stick")) << m["Move the pointer"];
+    }
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    writeFile(r + "/storage/.config/scummvm/scummvm.ini",
+              "[keymapper]\nkeymap_global_VMOUSEUP=JOY_Y\nkeymap_global_VMOUSEDOWN=JOY_A\n"
+              "keymap_global_VMOUSELEFT=JOY_X\nkeymap_global_VMOUSERIGHT=JOY_B\n");
+    ReaderEnv e = linuxEnvAt(r);
+    e.paths.scummvmDpadPointer = true;
+    auto m = rows(build(e, game("scummvm", "scummvm"), pad, cat()), pad);
+    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("D-pad")) << m["Move the pointer"];
+    EXPECT_EQ(std::string::npos, m["Move the pointer"].find("stick")) << m["Move the pointer"];
+    EXPECT_NE(std::string::npos, m["Move the pointer"].find("Top")) << m["Move the pointer"];
 }
 
 // SeedlessDS's Linux frontend (parity-17, CU-SEEDLESS-LINUX-3): keymap.xml holds Android key codes on
@@ -3858,6 +3889,13 @@ TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
     EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
     EXPECT_EQ("R1", t.linuxRows["btn-r"]);
     EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
+}
+
+TEST(ButtonMapSeedlessTriggers, OneBoundToTheTouchPointerIsNotR) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_10", 105), kAnalogOn);
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
+    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);   // the app has no touch pointer
 }
 
 TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {

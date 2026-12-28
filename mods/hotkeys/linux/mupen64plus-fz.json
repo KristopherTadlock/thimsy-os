@@ -4,6 +4,9 @@
   "definitions": [
     "mupen64plus"
   ],
+  "no_menu": {
+    "mupen64plus": "its console front end draws no menu: only the game and its hotkeys"
+  },
   "note": "Its own keys: F5 saves, F7 loads, F held fast-forwards.",
   "actions": {
     "save_state": {

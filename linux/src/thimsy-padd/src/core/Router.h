@@ -98,7 +98,8 @@
 // is on, a launch is in front (the stage's pid, else the game's) and the pad stands; the host makes Thimsy Virtual Mouse when it turns on
 // and lets it go when it turns off. Select + R1 held 2 s on player 1's pad toggles the switch (with
 // Controller Bindings on and a game in front); Controller Bindings going off, and padd starting with
-// it on, write it "0", as gammapad does.
+// it on, write it "0", as gammapad does. Each change over a game or app is said in a banner the session
+// writes (for kMouseSaidKey), after the menu it was made in has closed: Nano draws none over its menus.
 //
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
@@ -422,9 +423,7 @@ class Router {
     bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
-    // Says Mouse Mode on or off (kMouseSaidKey, the session's banner) when it changed for the player: where
-    // gammapad's MouseMode::setActive toasts, Browser Mode taking the pad over included.
-    void sayMouseMode();
+    void tellMouse();   // its banner, when what the user last heard no longer holds
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
@@ -589,9 +588,10 @@ class Router {
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
     bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
-    bool mouseSaidOn_ = false; // what sayMouseMode last said
+    bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
-    // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
+    // Asks dockWake_ about one event: true when the event goes no further, as a press while the device
+    // sleeps over a game does. pad: dockPad's key.
     bool dockWakeTakes(int pad, const SourceEvent& e);
     static int dockPadBuiltIn(int source) { return -1 - source; }
     std::vector<ChordAction> actions_;
@@ -609,7 +609,8 @@ class Router {
     // The hotkey router (overlay.md 5.2) and what it gave in the call in progress.
     HotkeyRouter hot_;
     std::vector<HotkeyOut> hotOut_;
-    bool asleep_ = false;  // sys.thimsy.power.state is "sleeping"
+    // sys.thimsy.power.state is "sleeping" and no wake has let the game run yet (kGameWokenKey).
+    bool asleep_ = false;
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;

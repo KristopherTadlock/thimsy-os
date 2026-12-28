@@ -151,6 +151,39 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
 }
 
+// Back (or a lone function button) held 3 s: the stage was asked to close the game, then the menu comes up
+// as the home. A hold there would keep the game from saving until the ladder kills it.
+TEST_F(GamePauseTest, AGameThatIsClosingIsNotHeld) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    ASSERT_EQ(property_set("sys.thimsy.game.closing", "1"), 0);
+    p->pause("retroarch", kMenu);
+    EXPECT_FALSE(p->paused());
+    EXPECT_TRUE(wire.events().empty());
+    ASSERT_EQ(property_set("sys.thimsy.game.closing", ""), 0);   // the next game
+    p->pause("ppsspp", kMenu);
+    EXPECT_TRUE(p->paused());
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
+}
+
+// The close begins just after the first look at the key: the gate it closed is opened again.
+TEST_F(GamePauseTest, AGameThatBeginsToCloseAsItIsHeldIsLetGo) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    std::vector<std::string> gated;
+    std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
+        gated.push_back(on ? "on" : "off");
+        if (on) property_set("sys.thimsy.game.closing", "1");
+        return true;
+    });
+    p->pause("retroarch", kMenu);
+    EXPECT_FALSE(p->paused());
+    EXPECT_FALSE(p->held("retroarch"));
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off"}));
+}
+
 TEST_F(GamePauseTest, ResumeTargetResumesOnlyThatGame) {
     // The package filter alone (single-threaded): the race the one-lock
     // resumeTarget fixes is the next test's.
@@ -324,26 +357,6 @@ TEST_F(GamePauseTest, NoStageMeansNoPauseAndNoGate) {
     EXPECT_TRUE(gated.empty());   // an ungated game, as with no stage at all
 }
 
-TEST_F(GamePauseTest, AGameThatWasAskedToEndIsNotHeld) {
-    // The Quick Menu opened again after Close Game over Flycast, or after the exit chord, while the game
-    // writes its save: at the gate it would stand still until the stage kills it.
-    Stage stage(stagePath);
-    ASSERT_TRUE(stage.ok());
-    Wire wire(stage);
-    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-    ASSERT_EQ(property_set("sys.thimsy.game.ending", "1"), 0);   // the stage's key (StageCore.h)
-    p->pause("flycast", kMenu);
-    EXPECT_FALSE(p->paused());
-    EXPECT_FALSE(p->held("flycast"));
-    p->resume();   // the menu closes again: nothing to undo
-    EXPECT_TRUE(wire.events().empty());
-    // The next game of a switch: the stage cleared the key.
-    ASSERT_EQ(property_set("sys.thimsy.game.ending", ""), 0);
-    p->pause("ppsspp", kMenu);
-    EXPECT_TRUE(p->held("ppsspp"));
-    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
-}
-
 // Connections that fill the backlog of the stage at path, until a connect would wait.
 void fillBacklog(const std::string& path, std::vector<int>* fillers) {
     const struct sockaddr_un addr = unixAddr(path);
@@ -431,6 +444,35 @@ TEST_F(GamePauseTest, ADroppedResumeKeepsTheHoldForARetry) {
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"resume"}));
     EXPECT_EQ(gated, (std::vector<std::string>{"on", "off", "on", "off"}));
+}
+
+TEST_F(GamePauseTest, AResumeIsTriedAgainWhileTheStageIsBusy) {
+    // The stage's backlog is full as the menu closes and has room a moment later: the game goes on
+    // with that same close of the menu.
+    Stage stage(stagePath, 0);
+    ASSERT_TRUE(stage.ok());
+    std::vector<std::string> gated;
+    std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
+        gated.push_back(on ? "on" : "off");
+        return true;
+    });
+    p->pause("retroarch", kMenu);
+    ASSERT_TRUE(p->paused());
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause"}));
+    std::vector<int> fillers;
+    ASSERT_NO_FATAL_FAILURE(fillBacklog(stagePath, &fillers));
+    std::vector<std::string> heard;
+    std::thread room([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        for (int fd : fillers) close(fd);
+        heard = stage.verbs();   // takes the closed fillers off the backlog, and maybe the resume already
+    });
+    p->resume();
+    room.join();
+    EXPECT_FALSE(p->paused());
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off"}));
+    for (const std::string& verb : stage.verbs()) heard.push_back(verb);
+    EXPECT_EQ(heard, (std::vector<std::string>{"resume"}));   // once, whoever read it
 }
 
 TEST_F(GamePauseTest, ATooLongPathIsRefused) {
@@ -610,13 +652,13 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     };
     // RetroArch: THIMSY_ROTATION through the stage (portrait on a 90 panel is rotation 0), and the
     // same rotation to the hook, whose shader follows RetroArch's picture.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"none","sdl_program":"0","close":"retroarch"})");
     EXPECT_TRUE(p->turnLive("portrait"));
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage ra THIMSY_ROTATION 0"}));
     EXPECT_EQ(lines, (std::vector<std::string>{"rotation 0"}));
     lines.clear();
     // Thimsy's SDL: the new launch rotation on overlay.sock.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"sdl","sdl_program":"1","close":"sigterm"})");
     EXPECT_TRUE(p->turnLive("rev_portrait"));
     EXPECT_EQ(lines, (std::vector<std::string>{"rotation 180"}));
     // Auto takes the accelerometer's turn now (IIO-ACCEL's key), Landscape with none published.
@@ -625,11 +667,11 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_EQ(lines.back(), "rotation 180");
     property_set("sys.thimsy.accel.turn", "");
     EXPECT_TRUE(p->turnLive("auto"));
-    EXPECT_EQ(lines.back(), "rotation 90");
+    EXPECT_EQ(lines.back(), "rotation 270");
     // A config program: the hook's fitted copy, by the delta from its launch turn.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
     EXPECT_TRUE(p->turnLive("portrait"));
-    EXPECT_EQ(lines.back(), "turn 270");
+    EXPECT_EQ(lines.back(), "turn 90");
     EXPECT_TRUE(p->turnLive("landscape"));  // back to the launch orientation: the copy off
     EXPECT_EQ(lines.back(), "turn 0");
     // A monitor is never turned.
@@ -637,7 +679,7 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_FALSE(p->turnLive("portrait"));
     // No hook connection (the overlay layer took its sender away): nothing is sent, the next
     // launch turns it.
-    writeLaunch(R"({"rotation":90,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
+    writeLaunch(R"({"rotation":270,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})");
     p->setVerbSender(nullptr);
     const size_t before = lines.size();
     EXPECT_FALSE(p->turnLive("portrait"));

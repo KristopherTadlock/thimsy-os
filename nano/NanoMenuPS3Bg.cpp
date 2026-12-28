@@ -826,7 +826,7 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
 // ---------------------------------------------------------------------------
 // init / shutdown
 // ---------------------------------------------------------------------------
-bool init() {
+bool init(bool onePart) {
     // Ready, but without its textures (no memory for them): not drawn until they are due again.
     if (sReady) return sWorkTex != 0 || sFboRetry.due(nowMs());
     // Defer the heavy home GL assets (wave geometry + the 85-keyframe wave sequence ~21MB of GPU
@@ -894,10 +894,14 @@ bool init() {
             sCompExposure = glGetUniformLocation(sCompProg, "uExposure");
             sCompWhite = glGetUniformLocation(sCompProg, "uWhiteLevel");
         }
+        if (onePart && shaders()) return false;   // a failed one is marked below, for a later try
     }
     // The 21 MB of keyframes only for shaders that can draw them.
     if (shaders()) {
-        if (!sWaveGeoReady) loadWaveGeo();
+        if (!sWaveGeoReady) {
+            loadWaveGeo();
+            if (onePart && sWaveGeoReady) return false;
+        }
         if (sWaveGeoReady && !sSeqReady) loadWaveSeq();
     }
     sReady = shaders() && sWaveGeoReady && sSeqReady;

@@ -73,9 +73,10 @@ inline int16_t pcmFromBytes(const uint8_t* p, int bits, bool isFloat) {
 
 // ---- the audio callback's gate ----
 
-// The callback reads the ring, the clock and the clips without a lock, and a paused stream may still be
+// The callback reads the ring and the clock without a lock, and a paused stream may still be
 // inside its last callback (AAudio's requestPause only asks). So whoever changes them holds this gate:
 // once Hold exists no callback is inside, and one that comes meanwhile is turned away and plays silence.
+// The menu's clips need no Hold: setClip closes the old clip's stream first, which waits for its callback.
 // The callback never waits; a Hold waits for one callback at most, so well under a millisecond.
 class CallbackGate {
  public:

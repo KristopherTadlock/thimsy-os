@@ -113,11 +113,50 @@ test_scroll(void)
     cog_tabs_free(tabs);
 }
 
+static void
+count(void *data)
+{
+    ++*(int *) data;
+}
+
+/* The drawn pointer (patch 0006): the renderer hears of what changes the picture
+ * and of nothing else. */
+static void
+test_pointer(void)
+{
+    const gint64 t = 1000 * G_USEC_PER_SEC, shown = COG_BROWSER_POINTER_SHOW_US;
+    double x = -1, y = -1;
+    int changes = 0;
+    assert(!cog_browser_pointer_get(t, &x, &y)); /* none before the first movement */
+    cog_browser_pointer_hide();                  /* nor a change, without a renderer or with */
+    cog_browser_pointer_listen(count, &changes);
+    cog_browser_pointer_hide();
+    assert(changes == 0);
+
+    cog_browser_pointer_show(320.5, 10, t);
+    assert(changes == 1 && cog_browser_pointer_get(t, &x, &y) && x == 320.5 && y == 10);
+    cog_browser_pointer_show(320.5, 10, t + 1); /* held against an edge */
+    assert(changes == 1);
+    assert(cog_browser_pointer_get(t + shown, &x, &y)); /* it shows from the last movement on */
+    assert(!cog_browser_pointer_get(t + 1 + shown, &x, &y));
+    cog_browser_pointer_show(320.5, 10, t + 2 * shown); /* back where it went */
+    assert(changes == 2 && cog_browser_pointer_get(t + 2 * shown, &x, &y));
+
+    cog_browser_pointer_hide(); /* a touch */
+    assert(changes == 3 && !cog_browser_pointer_get(t + 2 * shown, &x, &y));
+    cog_browser_pointer_hide();
+    assert(changes == 3);
+    cog_browser_pointer_listen(NULL, NULL); /* the renderer went */
+    cog_browser_pointer_show(1, 1, t);
+    assert(changes == 3);
+}
+
 int
 main(void)
 {
     test_frames();
     test_scroll();
+    test_pointer();
 
     /* Low-memory rule and meminfo parsing. */
     assert(COG_BROWSER_LOW_MEM_KB == 1300000L);

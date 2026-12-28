@@ -78,7 +78,8 @@ void spit(const std::string& path, const std::string& text) {
 
 // A config as RetroArch writes it, with its menu combo v.
 std::string config(const std::string& v) {
-    return "audio_latency = \"64\"\ninput_menu_toggle_gamepad_combo = \"" + v + "\"\nvideo_smooth = \"false\"\n";
+    return "audio_latency = \"64\"\ninput_menu_toggle_gamepad_combo = \"" + v +
+           "\"\nmenu_swap_ok_cancel_buttons = \"false\"\nvideo_smooth = \"false\"\n";
 }
 
 std::string marker() {
@@ -239,6 +240,154 @@ TEST(RaMenuCombo, NoStickClicksKeepsItWhereRetroArchShipsIt) {
     devkeys::testMap().stickClicks = true;
     nanohotkeys::raComboSync();
     EXPECT_EQ(slurp(def), config("7"));
+}
+
+// ---- Linux: L1 + R1 + Start + Select (3), Thimsy's default, and the right button confirms in RetroArch's
+// menu. A config that still has RetroArch's own values, or Nano's own 7, gets them once. The rule is the shipped
+// profile's (mods/hotkeys/linux/retroarch.json: THIMSY_LINUX_RULE, with "@DEF@" for the config's path). Android
+// has no such rule: L3 + R3 stays there (scripts/check_player_provisioning.py). ----
+namespace {
+
+nanohotkeys::Host ruleHost(const std::string& def, const char* ruleEnv) {
+    const std::string dir = def.substr(0, def.rfind("/def/")) + "/profiles";
+    mkdir(dir.c_str(), 0771);
+    const char* rule = getenv(ruleEnv);
+    std::string text = rule ? rule : "";
+    const size_t at = text.find("@DEF@");
+    if (at != std::string::npos) text.replace(at, 5, def);
+    spit(dir + "/retroarch.json", text);
+    nanohotkeys::Host h = nanohotkeys::firmwareHost();
+    h.profileDirs = {dir};
+    h.sidecar = def.substr(0, def.rfind("/def/")) + "/owned.json";
+    return h;
+}
+constexpr const char* kRule = "THIMSY_LINUX_RULE";
+
+}  // namespace
+
+TEST(RaMenuDefault, RetroArchsOwnBecomesL1R1StartSelectOnce) {
+    std::string def, card;
+    setUp(&def, &card);
+    const nanohotkeys::Host h = ruleHost(def, kRule);
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("3"));   // only that line changes
+    // The user's pick after that stays, None and the old default included.
+    for (const char* v : {"0", "2", "4", "7"}) {
+        spit(def, config(v));
+        nanohotkeys::provisionWith(h, "");
+        EXPECT_EQ(slurp(def), config(v)) << v;
+    }
+    EXPECT_NE(marker(), "1");
+}
+
+TEST(RaMenuDefault, TheSevenNanoMovedBecomesItTooAndTheMarkerGoes) {
+    for (const char* combo : {kL3R3, kStartSelect}) {   // still L3 + R3, or changed since with RetroArch open
+        std::string def, card;
+        setUp(&def, &card);
+        testProperties()[kCombo] = kL3R3;
+        nanohotkeys::raComboSync();   // the build before
+        ASSERT_EQ(slurp(def), config("7"));
+        ASSERT_EQ(marker(), "1");
+        testProperties()[kCombo] = combo;
+        nanohotkeys::provisionWith(ruleHost(def, kRule), "");
+        EXPECT_EQ(slurp(def), config("3")) << combo;
+        EXPECT_EQ(marker(), "0") << combo;
+    }
+}
+
+TEST(RaMenuDefault, TheUsersOwnValuesStay) {
+    for (const char* v : {"7", "4", "1"}) {   // a 7 without the marker is the user's
+        std::string def, card;
+        setUp(&def, &card);
+        spit(def, config(v));
+        nanohotkeys::provisionWith(ruleHost(def, kRule), "");
+        EXPECT_EQ(slurp(def), config(v)) << v;
+    }
+}
+
+// The user picks RetroArch's L3 + R3 again: Nano moves that off an L3 + R3 hotkey combo, and back.
+TEST(RaMenuDefault, L3R3PickedLaterStillMoves) {
+    std::string def, card;
+    setUp(&def, &card);
+    const nanohotkeys::Host h = ruleHost(def, kRule);
+    nanohotkeys::provisionWith(h, "");
+    ASSERT_EQ(slurp(def), config("3"));
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("3"));   // Thimsy's own needs no move
+    EXPECT_NE(marker(), "1");
+    spit(def, config("2"));
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("7"));
+    EXPECT_EQ(marker(), "1");
+    nanohotkeys::provisionWith(h, "");    // the 7 is Nano's, but this file had its default once
+    EXPECT_EQ(slurp(def), config("7"));
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "0");
+}
+
+TEST(RaMenuDefault, NotWhileRetroArchRuns) {
+    std::string def, card;
+    setUp(&def, &card);
+    const nanohotkeys::Host h = ruleHost(def, kRule);
+    nanohotkeys::provisionWith(h, "com.retroarch.aarch64");
+    EXPECT_EQ(slurp(def), config("2"));
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("3"));
+}
+
+// Neither a universal hotkey nor a player binding: with both switches off too.
+TEST(RaMenuDefault, WithUniversalHotkeysAndControllerEnableOff) {
+    std::string def, card;
+    setUp(&def, &card);
+    testProperties()["persist.gammaos.hotkeys.enable"] = "0";
+    testProperties()["persist.gammaos.gamepad.enable"] = "0";
+    nanohotkeys::provisionWith(ruleHost(def, kRule), "");
+    EXPECT_EQ(slurp(def), config("3"));
+}
+
+// RetroArch's own default there is none (0), and a file it wrote before Thimsy had a default has that.
+TEST(RaMenuDefault, LinuxAlsoTakesNoneAndAMissingLineOnce) {
+    for (const std::string& before : {config("0"), config("2"), std::string("video_smooth = \"false\"\n")}) {
+        std::string def, card;
+        setUp(&def, &card);
+        spit(def, before);
+        const nanohotkeys::Host h = ruleHost(def, kRule);
+        nanohotkeys::provisionWith(h, "");
+        EXPECT_NE(slurp(def).find("input_menu_toggle_gamepad_combo = \"3\"\n"), std::string::npos) << before;
+        spit(def, config("0"));   // None, picked by the user
+        nanohotkeys::provisionWith(h, "");
+        EXPECT_EQ(slurp(def), config("0"));
+    }
+    std::string def, card;
+    setUp(&def, &card);
+    spit(def, config("3"));       // the first boot's file: nothing to write, and the user's pick after it stays
+    const nanohotkeys::Host h = ruleHost(def, kRule);
+    nanohotkeys::provisionWith(h, "");
+    spit(def, config("0"));
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(slurp(def), config("0"));
+}
+
+// RetroArch's own default (true) confirms in its menu with the bottom button. Once: a user's later pick stays,
+// and what the file had of the menu combo makes no difference.
+TEST(RaMenuDefault, TheRightButtonConfirmsOnce) {
+    const std::string kSwap = "menu_swap_ok_cancel_buttons = ";
+    for (const std::string& before : {kSwap + "\"true\"\n", std::string()}) {
+        std::string def, card;
+        setUp(&def, &card);
+        spit(def, "input_menu_toggle_gamepad_combo = \"4\"\n" + before);
+        const nanohotkeys::Host h = ruleHost(def, kRule);
+        nanohotkeys::provisionWith(h, "com.retroarch.aarch64");   // running: not yet
+        EXPECT_EQ(slurp(def), "input_menu_toggle_gamepad_combo = \"4\"\n" + before);
+        nanohotkeys::provisionWith(h, "");
+        EXPECT_EQ(slurp(def), "input_menu_toggle_gamepad_combo = \"4\"\n" + kSwap + "\"false\"\n");
+        spit(def, kSwap + "\"true\"\n");
+        nanohotkeys::provisionWith(h, "");
+        EXPECT_EQ(slurp(def), kSwap + "\"true\"\n");
+    }
 }
 
 // W40-D2d: a Host whose platform sets Beetle PSX HW's renderer, its default config in def (the

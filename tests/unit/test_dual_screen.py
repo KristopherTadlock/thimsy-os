@@ -236,10 +236,12 @@ class Framework(Sections):
         # Nano no longer pins the controller in dual screen mode, so no pin arms the chord.
         pwm = self.left(REL_PWM)
         start = pwm.index("Anbernic + the Switch Screen Button (the top button)")
-        chord = pwm[start:pwm.index("told to Nano", start)]
+        chord = pwm[start:pwm.index("nanoFnWait(event, ThimsyDeviceKeys.HOTKEY_SWITCH_SCREEN);", start)]
         self.assertNotIn("sys.gammaos.nano.focus.display", chord)
         self.assertNotIn("screenChordOverApp", chord)
         self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoFnHoldHome)\n", chord)
+        # Nano is told as the button is let go (test_chord_release.py runs the chords).
+        self.assertIn("told to Nano", pwm)
 
 
 class MainScreen(Sections):

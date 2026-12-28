@@ -202,6 +202,7 @@ class FakeLinuxLauncher : public nanolinux::launcher::LinuxLauncher {
         if (pid) *pid = -1;
         return Leave::NoLaunch;
     }
+    bool queueAgain(const std::string&, std::string*) override { return false; }
     nanolinux::launcher::Start start() const override { return nanolinux::launcher::Start::HandOff; }
     bool switchFromHandshake(std::string* error, bool parkOld) override {
         note(parkOld ? "switch over a park" : "switch");

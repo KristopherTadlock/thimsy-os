@@ -193,8 +193,10 @@ void NanoMenu::netPollThreadFunc() {
                 btChanged = true;
             }
             mWifiLevel = wifiLevel;
+            // A look from before the player's switch, or during it, says nothing; a radio just switched is
+            // shown as asked until it has followed.
             if (nanonetpoll::tellsWifiRadio(wifiAnswered, wifiSwitching, wifiSwitches, mWifiSwitches))
-                mWifiRadioOn = (wifiLevel != kWifiLevel_Off);
+                mWifiRadioOn = wifiRadioShown(wifiLevel != kWifiLevel_Off);
             mWifiBars = wifiBars;
             mWifiSsid = wifiSsid;
             mBtLevel = btLevel;

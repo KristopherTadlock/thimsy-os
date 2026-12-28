@@ -379,6 +379,178 @@ class ALaunchAskedForDuringAMount(LaunchCase):
         wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the game")
 
 
+# A Nano that crashes on its way out (CU-NANO-HEAP-2). launch.nanos has what each run does, a word a run:
+# note (queues a launch and dies of SIGSEGV before it has asked for it), asked (the same, just after it
+# asked), refused (the same with a launch the session refuses), clean (queues it and exits 0 without asking),
+# old (dies with a note another Nano made), again (what main_linux.cpp does with THIMSY_LAUNCH_AGAIN: takes
+# the note, asks, exits 0), dies (takes the note and dies), waits (queues it and goes no further), hangs (asks
+# and never exits). Any other run is the home, and stays. Each run notes its word, or "home", and the variable.
+# The note has a file name that is no UTF-8, as an ext4 drive or a share may.
+NANO_CRASHES = TOOL + r"""R=$THIMSY_ROOT
+""" + NANO_SETS + r"""n=$(cat "$R/nano.runs" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$R/nano.runs"
+what=$(cut -d' ' -f"$n" "$R/launch.nanos")
+echo "nano-run ${what:-home} again=${THIMSY_LAUNCH_AGAIN-unset} launched=$(cat "$R/run/thimsy/props/sys.gammaos.nano.app_launched" 2>/dev/null)" >> "$R/commands.log"
+note=$R/run/thimsy/launch-pending.json
+note() {
+	printf '{"version": 1, "pid": %s, "queued_ms": %s, "rom": "/storage/G/Pok\351mon.gba"}\n' "$1" "$(cut -d' ' -f1 /proc/uptime | tr -d . | sed 's/$/0/')" > "$note.tmp"
+	mv "$note.tmp" "$note"
+	set_prop sys.gammaos.nano.app_launched 1
+}
+ask() {
+	printf '{"version": 1, "definition": "%s", "argv": ["%s/fake-game", "/storage/G/a.rom"]}\n' \
+		"$1" "$THIMSY_TOOLDIR" > "$R/run/thimsy/launch.json"
+	set_prop sys.thimsy.session.request "$n:launch"
+}
+case "$what" in
+note) note $$; kill -SEGV $$ ;;
+asked) note $$; ask fakeemu; kill -SEGV $$ ;;
+refused) note $$; ask nosuch; kill -SEGV $$ ;;
+clean) note $$; exit 0 ;;
+old) note 1; kill -SEGV $$ ;;
+again) rm "$note" || exit 1; ask fakeemu; exit 0 ;;
+dies) rm "$note"; kill -SEGV $$ ;;
+waits) note $$ ;;
+hangs) note $$; ask fakeemu; rm "$note" ;;
+esac
+exec sleep 1000
+"""
+
+
+class ANanoThatCrashesOnItsWayOut(LaunchCase):
+    nanos = "note again"
+    TOAST = "/storage/.config/thimsy/data/system/nano_prompt/toast.json"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=False)
+        r.tool("thimsy-nano", NANO_CRASHES)
+        r.write("/launch.nanos", cls.nanos + " ")   # cut gives a line with no blank whole
+
+    def runs(self, n: int):
+        wait_for(lambda: len(self.ran("nano-run")) >= n, what="Nano's run %d" % n)
+        return [ln.split()[1:] for ln in self.ran("nano-run")]
+
+    def noted(self) -> bool:
+        return os.path.exists(self.r.p("/run/thimsy/launch-pending.json"))
+
+    def game(self, timeout: float = 30.0) -> int:
+        wait_for(lambda: self.game_line(), timeout, what="the game")
+        wait_for(lambda: self.prop("sys.thimsy.game.pid"), what="the game's pid")
+        return int(self.prop("sys.thimsy.game.pid"))
+
+
+class TheNextNanoHandsItOver(ANanoThatCrashesOnItsWayOut):
+    def test_the_launch(self):
+        game = self.game()
+        runs = self.runs(2)
+        self.assertEqual(runs[0][:2], ["note", "again=unset"])
+        self.assertEqual(runs[1][0], "again")
+        self.assertRegex(runs[1][1], r"^again=[0-9]+$")
+        self.assertEqual(runs[1][2], "launched=1")   # the keys are as after a clean exit
+        self.assertIn("nano exited (signal 11)", self.log())   # and the crash is a crash
+        self.assertFalse(self.noted())
+        os.killpg(game, signal.SIGTERM)
+        self.assertEqual(self.runs(3)[2], ["home", "again=unset", "launched=0"])
+        self.assertEqual(len(self.ran("fake-game")), 1)
+
+
+class ACrashAfterTheRequest(ANanoThatCrashesOnItsWayOut):
+    nanos = "asked"
+
+    def test_started_once(self):
+        game = self.game()
+        self.assertEqual(len(self.runs(1)), 1)
+        self.assertFalse(self.noted())
+        os.killpg(game, signal.SIGTERM)
+        self.assertEqual(self.runs(2)[1][:2], ["home", "again=unset"])
+        self.assertEqual(len(self.ran("fake-game")), 1)
+
+
+class ACrashAfterARefusal(ANanoThatCrashesOnItsWayOut):
+    """The session has read the request and refused it: the next Nano does not ask again."""
+    nanos = "refused"
+
+    def test_the_home(self):
+        self.assertEqual(self.runs(2)[1], ["home", "again=unset", "launched=0"])
+        self.assertFalse(self.noted())
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:error:no definition nosuch")
+        self.assertIn('"key":"launch_failed"', self.r.read(self.TOAST))
+
+
+class ANanoThatHangsAfterTheRequest(ANanoThatCrashesOnItsWayOut):
+    """Its menu waits for a share that has stopped answering: killed after 20 s, and the game starts."""
+    nanos = "hangs"
+
+    def test_started_once(self):
+        game = self.game(60)
+        self.assertEqual(len(self.runs(1)), 1)
+        self.assertIn("nano exited (signal 9)", self.log())
+        self.assertNotIn("launch_failed", self.r.read(self.TOAST))
+        os.killpg(game, signal.SIGTERM)
+        self.assertEqual(self.runs(2)[1][:2], ["home", "again=unset"])
+        self.assertEqual(len(self.ran("fake-game")), 1)
+
+
+class ARestartAskedForWithALaunchQueued(ANanoThatCrashesOnItsWayOut):
+    nanos = "waits"
+
+    def test_the_home(self):
+        wait_for(self.noted, what="the note")
+        self.set_prop("sys.thimsy.session.request", "7:restart-nano")
+        self.assertEqual(self.runs(2)[1], ["home", "again=unset", "launched=0"])
+        self.assertIn("nano exited (signal 15)", self.log())
+        self.assertFalse(self.noted())
+        self.assertEqual(self.ran("fake-game"), [])
+
+
+class TheSessionsOwnRestartWithALaunchQueued(ANanoThatCrashesOnItsWayOut):
+    """An eMMC that appears late has Nano started again (checkNanoJail); nobody asked for the home."""
+    nanos = "waits again"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        for n in ("mmcblk0", "mmcblk0boot0", "mmcblk0p1"):
+            os.remove(r.p("/dev/" + n))
+
+    def test_the_launch(self):
+        wait_for(self.noted, what="the note")
+        self.r.write("/dev/mmcblk0", "")
+        self.uevent("add", "mmcblk0", "disk")
+        self.game()
+        self.assertIn("eMMC nodes appeared after Nano started", self.log())
+        self.assertEqual(self.runs(2)[1][0], "again")
+        self.assertEqual(len(self.ran("fake-game")), 1)
+
+
+class ANanoThatCrashesAtEveryLaunch(ANanoThatCrashesOnItsWayOut):
+    nanos = "note dies"
+
+    def test_the_third_is_the_home(self):
+        self.assertEqual(self.runs(3)[2], ["home", "again=unset", "launched=0"])
+        self.assertEqual(self.ran("fake-game"), [])
+
+
+class ANoteThatIsNotTheDeadNanos(ANanoThatCrashesOnItsWayOut):
+    nanos = "old"
+
+    def test_the_home(self):
+        self.assertEqual(self.runs(2)[1], ["home", "again=unset", "launched=0"])
+        self.assertFalse(self.noted())
+        self.assertEqual(self.ran("fake-game"), [])
+
+
+class ANoteOfANanoThatDidNotCrash(ANanoThatCrashesOnItsWayOut):
+    nanos = "clean"
+
+    def test_the_home(self):
+        self.assertEqual(self.runs(2)[1], ["home", "again=unset", "launched=0"])
+        self.assertFalse(self.noted())
+        self.assertEqual(self.ran("fake-game"), [])
+
+
 class ALaunchThatIsRefused(LaunchCase):
     """A definition that does not exist: the request is answered with the error, Nano is never held,
     and its exit 0 brings it back at once."""
