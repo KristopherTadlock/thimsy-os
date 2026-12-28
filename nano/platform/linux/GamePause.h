@@ -109,6 +109,12 @@ constexpr int kParkAnswerMs = 600;
 // work are waited on for as long as they come (OverlayLaunch.cpp).
 int closeKeepWaitMs(const std::string& status);
 
+// Whether the launcher's last picture is to stay on the screen once the game has gone (the plane hook's
+// `keep`, CU-ARCD-19). The overlay layer gives the way to say it, nullptr for none; a switch says no, as
+// the next game comes and not the home. Any thread.
+void setKeepPicture(void (*tell)(bool keep));
+void keepPicture(bool keep);
+
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
 // Called with the class's lock held, so it must not wait and must not call back into the class.
 using Gate = std::function<bool(bool on)>;

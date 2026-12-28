@@ -39,6 +39,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -62,6 +63,16 @@ int closeKeepWaitMs(const std::string& status) {
     for (size_t i = at + 10; i < status.size() && status[i] >= '0' && status[i] <= '9' && ms < kMostMs; i++)
         ms = ms * 10 + (status[i] - '0');
     return std::min(std::max(ms + 2000, kLeastMs), kMostMs);
+}
+
+namespace {
+std::atomic<void (*)(bool)> gKeepPicture{nullptr};
+}  // namespace
+
+void setKeepPicture(void (*tell)(bool)) { gKeepPicture.store(tell); }
+
+void keepPicture(bool keep) {
+    if (void (*tell)(bool) = gKeepPicture.load()) tell(keep);
 }
 
 LinuxGamePause::LinuxGamePause(Options options)
