@@ -12,8 +12,14 @@ an Android emulator's and is not installed on Linux.
 
 - `definitions`: the Linux emulator definitions (`mods/emulators/<id>.json`)
   the profile serves. thimsy-padd picks a game's profile by its definition.
-- `actions`: actions that replace the shared ones on Linux, or are added
-  (`menu`, which thimsy-padd runs when no Nano menu reaches the game).
+- `actions`: actions that replace the shared ones on Linux, or are added. `menu`
+  is the emulator's own menu: L1 + R1 + Start + Select runs it when it is a key,
+  and thimsy-padd also when no Nano menu reaches the game. The shared profile's
+  `menu` is Android's key and is never taken over; a Linux file names its own.
+  `own_button` in it (`BUTTON_SELECT` for Flycast) is Start or Select, where it
+  opens and closes the menu in the emulator by itself: the key goes out only when that button was
+  the last of the four, which the emulator did not get (HOTKEYS.md, "An
+  emulator's own menu").
 - `provision`: the rules on Linux's settings files (the shared rules name
   Android's files and are dropped).
 - `provision_paths`: `{Android folder: Linux folder}`, for an emulator whose
@@ -30,7 +36,7 @@ an Android emulator's and is not installed on Linux.
   the game has resumed), over a game and over the emulator opened from
   Applications. For an emulator whose own menu opens with a key the
   handheld lacks (SeedlessDS: Android's Back). A JSON boolean, and only with a
-  `menu` action, here or in the shared profile. Linux only: a shared profile
+  `menu` action in this file. Linux only: a shared profile
   never has it, so Android's Quick Menu is unchanged.
 - `no_menu`: `{definition: why}`, for a program with no menu of its own to open
   (Mupen64Plus). Not in the image's profiles.

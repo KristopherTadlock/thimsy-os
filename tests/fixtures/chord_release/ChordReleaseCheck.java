@@ -56,14 +56,40 @@ final class Handler {
 
 final class ThimsyHotkeyController {
     static final String QUIT = "quit", SAVE_STATE = "save", LOAD_STATE = "load", FAST_FORWARD = "ff",
-            REWIND = "rewind", DISC_NEXT = "disc";
+            REWIND = "rewind", DISC_NEXT = "disc", MENU = "menu";
     void onAction(String a) { PhoneWindowManager.log.add(a); }
+    boolean hasMenu(String pkg) { return pkg.startsWith("emulator with a menu"); }
+    int menuButton(String pkg) {   // one opens its menu at Select's press by itself
+        return pkg.endsWith("on select") ? KeyEvent.KEYCODE_BUTTON_SELECT : KeyEvent.KEYCODE_UNKNOWN;
+    }
 }
 
 public final class PhoneWindowManager {
     static final String TAG = "check";
     public static final List<String> log = new ArrayList<>();
     static final int PAD = 7;   // Thimsy Player 1's device
+
+    // The keys the app has down. HAS: one that heeds the cancelled releases the dispatcher sends as a key of the
+    // pad is kept from it; IGNORES: one that does not (YabaSanshiro 2).
+    private static final Set<Integer> HAS = new HashSet<>();
+    private static final Set<Integer> IGNORES = new HashSet<>();
+
+    /** A key the app gets. Over an emulator with a menu it never has the four of the menu together. */
+    public static void toApp(KeyEvent e, String how) {
+        final boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        final int code = e.getKeyCode();
+        log.add((down ? "+" : "-") + nameOf(code) + how);
+        for (Set<Integer> app : List.of(HAS, IGNORES)) {
+            if (down) app.add(code); else app.remove(code);
+            if (down && !SystemProperties.get("app", "").isEmpty() && SystemProperties.getBoolean(
+                    "persist.gammaos.hotkeys.enable", true) && SystemProperties.getBoolean(
+                    "sys.gammaos.bindings.enabled", true) && app.containsAll(List.of(
+                    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1))) {
+                log.add("the app has all four");
+            }
+        }
+    }
 
     private final Handler mHandler = new Handler();
     private final Object mInputManagerInternal = new Object();
@@ -85,14 +111,18 @@ public final class PhoneWindowManager {
     private final ThimsyHotkeyController mHotkeys = new ThimsyHotkeyController();
     private final Runnable mNanoQuitHold = () -> nanoHotkeys().onAction(ThimsyHotkeyController.QUIT);
     private final ThimsyDeviceKeys.ComboState mNanoCombo = new ThimsyDeviceKeys.ComboState();
+    private final ThimsyDeviceKeys.ComboState mNanoMenuCombo = new ThimsyDeviceKeys.ComboState();
 @FIELDS@
     private ThimsyHotkeyController nanoHotkeys() { return mHotkeys; }
 
     // What the class asks of the rest of system_server.
+    private String getForegroundAppPackageName() { return SystemProperties.get("app", "").replace('_', ' '); }
     private final Set<Integer> mHeld = new HashSet<>();
     private boolean nanoOverApp(int policyFlags) { return !"1".equals(SystemProperties.get("show_overlay", "0")); }
     private boolean nanoFunctionOverApp(int policyFlags, boolean home) { return nanoOverApp(policyFlags); }
-    private boolean nanoComboOverApp(int policyFlags) { return nanoOverApp(policyFlags); }
+    private boolean nanoComboOverApp(int policyFlags) {
+        return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", "")) && nanoOverApp(policyFlags);
+    }
     private boolean nanoKeyPhysicallyHeld(int keyCode) { return mHeld.contains(keyCode); }
     private boolean nanoAnbernicPhysicallyHeld() { return mHeld.contains(KeyEvent.KEYCODE_F10); }
     private boolean gammaAnbernicPhysicallyHeld() { return nanoAnbernicPhysicallyHeld(); }
@@ -152,6 +182,7 @@ public final class PhoneWindowManager {
         KEYS.put("l2", KeyEvent.KEYCODE_BUTTON_L2);
         KEYS.put("r2", KeyEvent.KEYCODE_BUTTON_R2);
         KEYS.put("l3", KeyEvent.KEYCODE_BUTTON_THUMBL);
+        KEYS.put("r3", KeyEvent.KEYCODE_BUTTON_THUMBR);
         KEYS.put("a", KeyEvent.KEYCODE_BUTTON_A);
         KEYS.put("x", KeyEvent.KEYCODE_BUTTON_X);
         KEYS.put("y", KeyEvent.KEYCODE_BUTTON_Y);
@@ -178,9 +209,16 @@ public final class PhoneWindowManager {
         final KeyEvent e = new KeyEvent(mDownAt.get(code), SystemClock.now, down ? 0 : 1, code,
                 trigger ? 9 : PAD, cancelled);
         // drop_input: the dispatcher drops the key before the policy sees it.
-        if ("1".equals(SystemProperties.get("sys.gammaos.nano.drop_input", "0"))) return;
-        final int result = intercept(e, trigger);
-        if (result != 0) log.add((down ? "+" : "-") + nameOf(code));
+        if ("1".equals(SystemProperties.get("sys.gammaos.nano.drop_input", "0"))) {
+            HAS.remove(code);
+            IGNORES.remove(code);
+            return;
+        }
+        if (intercept(e, trigger) != 0) {
+            toApp(e, "");
+        } else if (!trigger) {
+            HAS.clear();
+        }
         mHandler.runDue();
     }
 
@@ -188,6 +226,8 @@ public final class PhoneWindowManager {
      *  "reset" (the app stopped), "menu" (Nano's menu comes and goes, holding the keys meanwhile). */
     static List<String> play(String words) {
         log.clear();
+        HAS.clear();
+        IGNORES.clear();
         SystemProperties.P.clear();
         final PhoneWindowManager p = new PhoneWindowManager();
         for (String w : words.trim().split("\\s+")) {
@@ -209,6 +249,9 @@ public final class PhoneWindowManager {
             }
         }
         p.mHandler.runDue();
+        for (int code : IGNORES) {
+            if (!p.mHeld.contains(code)) log.add(nameOf(code) + " stuck");
+        }
         return new ArrayList<>(log);
     }
 

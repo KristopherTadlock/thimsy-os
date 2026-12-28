@@ -41378,10 +41378,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..1558cc4b6c4
+index 00000000000..1aed667224e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2240 @@
+@@ -0,0 +1,2260 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42963,8 +42963,13 @@ index 00000000000..1558cc4b6c4
 +    return out;
 +}
 +
++bool menuDriverIsKey(const std::string& driver) {
++    return driver.compare(0, 3, "key") == 0;   // key, key_toggle, key_hold, key_sequence
++}
++
 +std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions, const ReaderEnv& env,
-+                                 const PadModel& pad, const std::string& fn, bool tapIsBack) {
++                                 const PadModel& pad, const std::string& fn, bool tapIsBack,
++                                 const std::string& emulatorName) {
 +    std::vector<HotkeyRow> rows;
 +    auto prop = [&](const char* k, const char* def) {
 +        const std::string v = env.prop_(k);
@@ -43014,6 +43019,21 @@ index 00000000000..1558cc4b6c4
 +            const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
 +            if (a != Phys::kCount && b != Phys::kCount)
 +                rows.push_back({pad.labelOf(a) + " + " + pad.labelOf(b), "Works in place of the function button for these"});
++        }
++        // L1 + R1 + Start + Select: the emulator's own menu, whatever the hotkey combo is.
++        const auto menu = actions.find("menu");
++        if (menu != actions.end() && menuDriverIsKey(menu->second) && !emulatorName.empty()
++                && on("sys.gammaos.bindings.enabled")) {
++            std::string keys;
++            for (const char* b : {"BUTTON_L1", "BUTTON_R1", "BUTTON_START", "BUTTON_SELECT"}) {
++                const Phys p = settingButton(b, pad);
++                if (p == Phys::kCount) {   // the pad lacks one of them
++                    keys.clear();
++                    break;
++                }
++                keys += (keys.empty() ? "" : " + ") + pad.labelOf(p);
++            }
++            if (!keys.empty()) rows.push_back({keys, emulatorName + " Menu"});
 +        }
 +    }
 +    if (tapIsBack) {
@@ -43517,7 +43537,7 @@ index 00000000000..1558cc4b6c4
 +        // hotkeys
 +        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
 +        "Works in place of the function button for these", "Quick Menu", "Applications", "Shader on/off",
-+        "Brightness", "Button map",
++        "Brightness", "Button map", "%s Menu",
 +        // the badge's notes, from the readers
 +        "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
 +        "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
@@ -43624,10 +43644,10 @@ index 00000000000..1558cc4b6c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..2478d200485
+index 00000000000..864a0e53209
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,732 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44220,9 +44240,14 @@ index 00000000000..2478d200485
 +// ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 +// button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 +// Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
++// emulatorName: the profile's name, for the row of L1 + R1 + Start + Select ("Dolphin Menu"), where the
++// profile's "menu" action is a key Thimsy sends. RetroArch's own setting has its row from its reader.
 +std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions,
 +                                 const ReaderEnv& env, const PadModel& pad,
-+                                 const std::string& functionLabel, bool tapIsBack = false);
++                                 const std::string& functionLabel, bool tapIsBack = false,
++                                 const std::string& emulatorName = std::string());
++// A profile's "menu" action with this driver is what Thimsy's L1 + R1 + Start + Select sends: a key.
++bool menuDriverIsKey(const std::string& driver);
 +std::map<std::string, std::string> profileActions(const std::string& profileJson);
 +
 +// ---- what Nano and PhoneWindowManager feed in (phases 3-5) ----
@@ -47887,7 +47912,7 @@ index 00000000000..ad374c95611
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..eccb9575aa2
+index 00000000000..2d1e9d1bafa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 @@ -0,0 +1,4545 @@
@@ -48546,8 +48571,8 @@ index 00000000000..eccb9575aa2
 +        if (v.substr(1, i - 1) != "0") return Input();
 +        return hatDir(v.substr(i));
 +    }
-+    int k;
-+    return parseInt(v, &k) && k > 0 && k < 1024 ? Input::key(k) : Input();
++    int k;   // 1000: a hotkey Thimsy turned off for good (NanoRaConfig.h kRaNoButton)
++    return parseInt(v, &k) && k > 0 && k < 1000 ? Input::key(k) : Input();
 +}
 +
 +Input raAxis(const std::string& v) {

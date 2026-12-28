@@ -23,6 +23,10 @@
     },
     "disc_next": {
       "driver": "none"
+    },
+    "menu": {
+      "driver": "key",
+      "key": "BACK"
     }
   },
   "provision": [

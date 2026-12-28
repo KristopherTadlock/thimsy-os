@@ -9,7 +9,8 @@
     "fast_forward": {"driver": "key_toggle", "key": "F6"},
     "rewind": {"driver": "none"},
     "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 3000},
-    "disc_next": {"driver": "none"}
+    "disc_next": {"driver": "none"},
+    "menu": {"driver": "key", "key": "BACK"}
   },
   "provision": [
     {

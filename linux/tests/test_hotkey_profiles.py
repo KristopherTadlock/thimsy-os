@@ -463,7 +463,9 @@ class ShippedProfiles(unittest.TestCase):
         Escape (VIRTKEY_PAUSE), Flycast's Tab (EMU_BTN_MENU), ScummVM's Ctrl+F5 (the global menu), Joey64's
         PauseMenu (Android's Back, mods/joey64/seed.sh) and SeedlessDS's Escape."""
         key = lambda k, *mods: dict({"driver": "key", "key": k}, **({"mods": list(mods)} if mods else {}))
-        want = {"ppsspp": key("ESCAPE"), "flycast": key("TAB"), "scummvm": key("F5", "CTRL"),
+        # Flycast's Select opens and closes its menu by itself: L1 + R1 + Start + Select sends the key only where
+        # Select stayed from it.
+        want = {"ppsspp": key("ESCAPE"), "flycast": dict(key("TAB"), own_button="BUTTON_SELECT"), "scummvm": key("F5", "CTRL"),
                 "joey64": key("BACK"), "seedlessds": key("ESCAPE")}
         self.assertEqual({p["id"]: p["actions"]["menu"] for p in self.profiles.values() if p.get("menu_row")}, want)
         # Each key is one thimsy-padd can press (a name it does not know makes the action do nothing).
@@ -561,7 +563,7 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(linux["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
         self.assertEqual(linux["name"], "SeedlessDS")
         shared = json.loads((BASE / "seedlessds.json").read_text(encoding="utf-8"))["actions"]
-        self.assertNotIn("menu", shared)
+        self.assertEqual(shared.pop("menu"), {"driver": "key", "key": "BACK"})   # Android's own way in
         for action, a in shared.items():
             self.assertEqual(linux["actions"][action], a)
 
@@ -676,11 +678,18 @@ class MergeRules(unittest.TestCase):
         self.assertIs(p["menu_row"], True)
         self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
 
-    def test_menu_row_may_use_the_shared_menu_action(self):
+    def test_the_shared_menu_action_stays_there(self):
+        """It is the Android app's key: a Linux file names its program's own, or none (Mupen64Plus)."""
         _write(self.base, "emu.json", {"id": "emu", "name": "Emu", "packages": ["com.emu"],
                                        "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})
+        _write(self.linux, "emu.json", {"id": "emu"})
+        self.assertNotIn("menu", hp.build(str(self.base), str(self.linux))["emu.json"]["actions"])
         _write(self.linux, "emu.json", {"id": "emu", "menu_row": True})
-        self.assertIs(hp.build(str(self.base), str(self.linux))["emu.json"]["menu_row"], True)
+        with self.assertRaisesRegex(hp.Error, "menu_row"):
+            hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "emu.json", {"id": "emu", "actions": {"menu": {"driver": "key", "key": "TAB"}}})
+        self.assertEqual(hp.build(str(self.base), str(self.linux))["emu.json"]["actions"]["menu"],
+                         {"driver": "key", "key": "TAB"})
 
     def test_menu_row_false_is_left_out(self):
         _write(self.linux, "emu.json", {"id": "emu", "menu_row": False})
@@ -715,6 +724,13 @@ class MergeRules(unittest.TestCase):
                                         "menu_row": True, "actions": {"menu": {"driver": "key", "key": "TAB"}}})
         with self.assertRaisesRegex(hp.Error, "together"):
             hp.build(str(self.base), str(self.linux))
+
+    # The shared (Android) profile's reason is Android's: Linux's file has none of it.
+    def test_the_shared_profiles_reason_stays_there(self):
+        _write(self.base, "emu.json", {"id": "emu", "packages": ["org.emu"], "actions": {},
+                                       "menu_elsewhere": "its own buttons"})
+        _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"], "menu_elsewhere": {"emu": "its own"}})
+        self.assertNotIn("menu_elsewhere", hp.build(str(self.base), str(self.linux))["emu.json"])
 
     # "menu_elsewhere": the program's own way into its menu, checked and left out of the image the same.
     def test_menu_elsewhere_is_checked_and_left_out(self):
@@ -828,7 +844,7 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
         self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
         self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
-        # Linux adds its pause menu alone (CU-ARCD-PAD-MENUS-2); Android's Back opens it there.
+        # Linux names its pause menu alone (CU-ARCD-PAD-MENUS-2).
         self.assertEqual(sorted(json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8"))["actions"]), ["menu"])
         self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
 

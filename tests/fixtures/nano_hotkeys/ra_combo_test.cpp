@@ -18,6 +18,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <cutils/properties.h>
 
@@ -200,6 +201,52 @@ TEST(RaMenuCombo, TheUsersValuesStay) {
     EXPECT_EQ(marker(), "0");
 }
 
+// RetroArch's folder is on a card that is out: launches pass the default config meanwhile. The marker stays
+// for the card's 7, which goes back to 2 when the card is there again, and the marker goes then.
+TEST(RaMenuCombo, TheMarkerWaitsForACardThatIsOut) {
+    std::string def, card;
+    setUp(&def, &card);
+    spit(def, config("3"));
+    spit(card, config("2"));
+    testProperties()["persist.gammaos.retroarch.dir"] = card.substr(0, card.rfind('/'));
+    testProperties()["test.ra_launch_config"] = card;
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    ASSERT_EQ(slurp(card), config("7"));
+    ASSERT_EQ(marker(), "1");
+    testProperties().erase("test.ra_launch_config");   // out
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(marker(), "1");
+    EXPECT_EQ(slurp(card), config("7"));
+    testProperties()["test.ra_launch_config"] = card;   // back
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(card), config("2"));
+    EXPECT_EQ(marker(), "0");
+}
+
+// Android's once-only step sees the default config and the one the launches pass, and whether a 7 is Nano's;
+// not while RetroArch runs; with Universal Hotkeys off too.
+TEST(RaMenuCombo, ProvisioningAsksForEachConfigOnce) {
+    std::string def, card;
+    setUp(&def, &card);
+    spit(card, config("2"));
+    testProperties()["test.ra_launch_config"] = card;
+    nanora::testMenuCombo().clear();
+    nanohotkeys::provision("com.retroarch.aarch64");
+    EXPECT_TRUE(nanora::testMenuCombo().empty());
+    testProperties()["persist.gammaos.hotkeys.enable"] = "false";
+    nanohotkeys::provision("");
+    EXPECT_TRUE(nanora::testMenuCombo() == (std::vector<std::string>{def, card}));
+    testProperties()["persist.gammaos.hotkeys.enable"] = "true";
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    ASSERT_EQ(marker(), "1");
+    nanora::testMenuCombo().clear();
+    nanohotkeys::provision("");
+    EXPECT_TRUE(nanora::testMenuCombo() == (std::vector<std::string>{def + " 7", card + " 7"}));
+}
+
 TEST(RaMenuCombo, NotWhileRetroArchRuns) {
     std::string def, card;
     setUp(&def, &card);
@@ -245,7 +292,7 @@ TEST(RaMenuCombo, NoStickClicksKeepsItWhereRetroArchShipsIt) {
 // ---- Linux: L1 + R1 + Start + Select (3), Thimsy's default, and the right button confirms in RetroArch's
 // menu. A config that still has RetroArch's own values, or Nano's own 7, gets them once. The rule is the shipped
 // profile's (mods/hotkeys/linux/retroarch.json: THIMSY_LINUX_RULE, with "@DEF@" for the config's path). Android
-// has no such rule: L3 + R3 stays there (scripts/check_player_provisioning.py). ----
+// has no such rule: there it goes with RetroArch's Select hotkeys, all or nothing (nanora::raMenuComboOnce). ----
 namespace {
 
 nanohotkeys::Host ruleHost(const std::string& def, const char* ruleEnv) {

@@ -1,3 +1,1308 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
+new file mode 100644
+index 00000000000..f4ca0f0c952
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
+@@ -0,0 +1,544 @@
++// NanoEsdeTheme: resolution of a small theme, the H6 limits (include and variable bombs), and path
++// confinement. Every bomb has to be refused or defused in well under a second.
++#include "NanoEsdeTheme.h"
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <map>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoLocaleCode.h"
++#include "nano_test_unzip.h"
++#include "nano_test_util.h"
++
++using nanoesde::Element;
++using nanoesde::LoadStats;
++using nanoesde::Theme;
++
++namespace {
++
++const std::map<std::string, std::string> kSnes = {
++    {"system.theme", "snes"}, {"system.name", "snes"}, {"system.fullName", "Super Nintendo"}};
++
++bool loadTheme(Theme& t, const std::string& dir, const std::string& variant = "default",
++               float aspect = 1.7778f, double* seconds = nullptr) {
++    const auto t0 = std::chrono::steady_clock::now();
++    const bool ok = t.load(dir, "", variant, "", "automatic", "", aspect, kSnes);
++    if (seconds) *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++    return ok;
++}
++
++void writeFile(const std::string& path, const std::string& text) {
++    FILE* f = fopen(path.c_str(), "w");
++    ASSERT_NE(f, nullptr) << path;
++    fwrite(text.data(), 1, text.size(), f);
++    fclose(f);
++}
++
++const char kCaps[] =
++    "<themeCapabilities><variant name=\"default\"><selectable>true</selectable></variant>"
++    "</themeCapabilities>";
++
++std::string tempTheme(const char* tag) {
++    const std::string dir = nanotest::makeTempDir(tag);
++    writeFile(dir + "/capabilities.xml", kCaps);
++    return dir;
++}
++
++void removeTree(const std::string& dir) {
++    if (!dir.empty() && system(("rm -rf '" + dir + "'").c_str()) != 0) fprintf(stderr, "left behind: %s\n", dir.c_str());
++}
++
++}  // namespace
++
++TEST(EsdeTheme, ResolvesIncludesVariablesVariantsAndAspect) {
++    const std::string dir = nanotest::fixture("esde/basic");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    EXPECT_EQ(t.capabilities().themeName, "Basic");
++    const Element* title = t.element("system", "text", "title");
++    ASSERT_NE(title, nullptr);
++    EXPECT_EQ(title->getS("text", ""), "Hello");   // defined in the included file
++    EXPECT_EQ(title->get("color")->rgba, 0xff8800ffu);
++    const Element* logo = t.element("system", "image", "logo");
++    ASSERT_NE(logo, nullptr);
++    // ${system.*} stays raw in paths: the renderer fills it in per system.
++    EXPECT_EQ(logo->getPath("path"), dir + "/logos/${system.theme}.svg");
++    EXPECT_FLOAT_EQ(logo->getPair("pos", 1, 0), 0.25f);
++    // A ./../ variable resolves against the file that defines it.
++    const Element* bg = t.element("gamelist", "image", "bg");
++    ASSERT_NE(bg, nullptr);
++    EXPECT_EQ(bg->getPath("path"), dir + "/art/bg.png");
++    EXPECT_EQ(t.stats().files, 2u);
++
++    Theme alt;
++    ASSERT_TRUE(loadTheme(alt, dir, "alt", 1.3333f));
++    EXPECT_EQ(alt.element("system", "text", "title")->getS("text", ""), "Alt Hello");
++    EXPECT_FLOAT_EQ(alt.element("system", "image", "logo")->getPair("pos", 1, 0), 0.3f);
++}
++
++TEST(EsdeTheme, SelfIncludeIsRefusedAndFast) {
++    Theme t;
++    double s = 0;
++    ASSERT_TRUE(loadTheme(t, nanotest::fixture("esde/incbomb"), "default", 1.7778f, &s)) << t.error();
++    EXPECT_LT(s, 1.0);
++    EXPECT_EQ(t.stats().files, 3u);   // the theme, then each self-include read once and refused
++    EXPECT_NE(t.element("system", "image", "bg"), nullptr);
++}
++
++TEST(EsdeTheme, IncludeFanOutStopsAtTheFileLimit) {
++    // Each file includes the next twice: 2^20 loads without a cycle.
++    const std::string dir = tempTheme("fanbomb");
++    writeFile(dir + "/theme.xml", "<theme><include>./f1.xml</include><include>./f1.xml</include></theme>");
++    for (int i = 1; i < 20; i++) {
++        const std::string next = "./f" + std::to_string(i + 1) + ".xml";
++        writeFile(dir + "/f" + std::to_string(i) + ".xml",
++                  "<theme><include>" + next + "</include><include>" + next + "</include></theme>");
++    }
++    writeFile(dir + "/f20.xml", "<theme/>");
++    Theme t;
++    double s = 0;
++    EXPECT_FALSE(loadTheme(t, dir, "default", 1.7778f, &s));
++    EXPECT_LT(s, 1.0);
++    EXPECT_NE(t.error().find("512"), std::string::npos) << t.error();
++    EXPECT_LE(t.stats().files, nanoesde::kMaxThemeFiles);
++    removeTree(dir);
++}
++
++TEST(EsdeTheme, IncludesStopAtTheByteLimit) {
++    const std::string dir = tempTheme("bytebomb");
++    std::string big = "<theme><!--" + std::string(1 << 20, 'x') + "--></theme>";
++    writeFile(dir + "/big.xml", big);
++    std::string theme = "<theme>";
++    for (int i = 0; i < 20; i++) theme += "<include>./big.xml</include>";
++    writeFile(dir + "/theme.xml", theme + "</theme>");
++    Theme t;
++    EXPECT_FALSE(loadTheme(t, dir));
++    EXPECT_NE(t.error().find("16 MB"), std::string::npos) << t.error();
++    EXPECT_LE(t.stats().bytes, nanoesde::kMaxThemeBytes);
++    removeTree(dir);
++}
++
++TEST(EsdeTheme, DoublingVariablesAreRefused) {
++    Theme t;
++    double s = 0;
++    EXPECT_FALSE(loadTheme(t, nanotest::fixture("esde/varbomb"), "default", 1.7778f, &s));
++    EXPECT_LT(s, 1.0);
++    EXPECT_NE(t.error().find("64 KB"), std::string::npos) << t.error();
++}
++
++TEST(EsdeTheme, TotalExpansionIsCapped) {
++    // Each value stays under 64 KB, but 400 uses of a 60 KB variable is 24 MB.
++    const std::string dir = tempTheme("expand");
++    std::string theme = "<theme><variables><v>" + std::string(60 * 1024, 'A') + "</v></variables>"
++                        "<view name=\"system\">";
++    for (int i = 0; i < 400; i++) theme += "<text name=\"t" + std::to_string(i) + "\"><text>${v}</text></text>";
++    writeFile(dir + "/theme.xml", theme + "</view></theme>");
++    Theme t;
++    double s = 0;
++    EXPECT_FALSE(loadTheme(t, dir, "default", 1.7778f, &s));
++    EXPECT_LT(s, 2.0);
++    EXPECT_NE(t.error().find("substitution"), std::string::npos) << t.error();
++    removeTree(dir);
++}
++
++TEST(EsdeTheme, PathsOutsideTheThemeFolderAreDropped) {
++    const std::string dir = nanotest::fixture("esde/escape");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    EXPECT_EQ(t.stats().files, 1u);   // neither /etc include was read
++    const Element* bg = t.element("system", "image", "bg");
++    ASSERT_NE(bg, nullptr);
++    EXPECT_FALSE(bg->has("path"));
++    const Element* text = t.element("system", "text", "t");
++    ASSERT_NE(text, nullptr);
++    EXPECT_FALSE(text->has("fontPath"));
++}
++
++TEST(EsdeTheme, SymlinkedIncludeLeavingTheFolderIsIgnored) {
++    const std::string outside = nanotest::makeTempDir("outside");
++    writeFile(outside + "/evil.xml", "<theme><view name=\"system\"><text name=\"x\"><text>evil</text></text></view></theme>");
++    const std::string dir = tempTheme("symlink");
++    ASSERT_EQ(symlink((outside + "/evil.xml").c_str(), (dir + "/inc.xml").c_str()), 0);
++    writeFile(dir + "/theme.xml", "<theme><include>./inc.xml</include></theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    EXPECT_EQ(t.element("system", "text", "x"), nullptr);
++    removeTree(dir);
++    removeTree(outside);
++}
++
++TEST(EsdeTheme, CancelStopsTheLoad) {
++    std::atomic<bool> cancel{true};
++    Theme t;
++    t.setCancel(&cancel);
++    EXPECT_FALSE(loadTheme(t, nanotest::fixture("esde/basic")));
++    EXPECT_EQ(t.error(), "cancelled");
++}
++
++// ---- real themes: the limits and confinement must not change how they parse --------------------
++
++// Numbers are finite and within +-10000, whatever the file says.
++TEST(EsdeThemeLimits, NumbersAreFiniteAndBounded) {
++    const std::string dir = tempTheme("numbers");
++    writeFile(dir + "/theme.xml",
++              "<theme><view name=\"system\"><text name=\"t\"><pos>nan 1e30</pos><size>0.5 -inf</size>"
++              "<fontSize>inf</fontSize><lineSpacing>1.5</lineSpacing></text></view></theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    const Element* e = t.element("system", "text", "t");
++    ASSERT_NE(e, nullptr);
++    EXPECT_FLOAT_EQ(e->getPair("pos", 0, 7), 0.0f);
++    EXPECT_FLOAT_EQ(e->getPair("pos", 1, 7), 10000.0f);
++    EXPECT_FLOAT_EQ(e->getPair("size", 0, 7), 0.5f);
++    EXPECT_FLOAT_EQ(e->getPair("size", 1, 7), 0.0f);
++    ASSERT_NE(e->get("fontSize"), nullptr);
++    EXPECT_FLOAT_EQ(e->get("fontSize")->f, 0.0f);
++    EXPECT_FLOAT_EQ(e->get("lineSpacing")->f, 1.5f);
++    removeTree(dir);
++}
++
++// One view keeps its first 2000 elements; a later rule for one of those still applies.
++TEST(EsdeThemeLimits, AViewKeepsTwoThousandElements) {
++    const std::string dir = tempTheme("elements");
++    std::string xml = "<theme><view name=\"system\">";
++    for (int i = 0; i < 2100; i++) xml += "<text name=\"t" + std::to_string(i) + "\"><text>a</text></text>";
++    xml += "<text name=\"t0\"><text>b</text></text></view></theme>";
++    writeFile(dir + "/theme.xml", xml);
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    EXPECT_NE(t.element("system", "text", "t1999"), nullptr);
++    EXPECT_EQ(t.element("system", "text", "t2000"), nullptr);
++    ASSERT_NE(t.element("system", "text", "t0"), nullptr);
++    EXPECT_EQ(t.element("system", "text", "t0")->getS("text", ""), "b");
++    removeTree(dir);
++}
++
++namespace {
++
++struct ParseHash {
++    size_t loads = 0, fails = 0, elements = 0;
++    uint64_t hash = 1469598103934665603ull;
++    void mix(const void* p, size_t n) {
++        for (size_t i = 0; i < n; i++) { hash ^= static_cast<const unsigned char*>(p)[i]; hash *= 1099511628211ull; }
++    }
++    // Paths are hashed relative to the theme folder, so the hash does not depend on where it is.
++    void mixs(std::string s, const std::string& root) {
++        if (s.compare(0, root.size(), root) == 0) s = "<root>" + s.substr(root.size());
++        mix(s.data(), s.size() + 1);
++    }
++};
++
++// Every variant x colour scheme x aspect x system, as test/README.md describes; the expected
++// values were recorded with the parser before the H6 limits were added. Slate's hash is newer: its
++// game video's <delay> (1.7 s) is kept since the parser's table has it, and nothing else changed.
++ParseHash hashThemeSet(const std::string& dir) {
++    ParseHash h;
++    const nanoesde::Capabilities caps = Theme::parseCapabilities(dir);
++    std::vector<std::string> vars, schemes;
++    for (const auto& v : caps.variants) vars.push_back(v.name);
++    for (const auto& c : caps.colorSchemes) schemes.push_back(c.name);
++    if (vars.empty()) vars.push_back("");
++    if (schemes.empty()) schemes.push_back("");
++    for (const auto& v : vars)
++        for (const auto& c : schemes)
++            for (float a : {1.7778f, 1.3333f})
++                for (const char* sys : {"snes", "n64", "psx", "nds", "gba", "default"}) {
++                    Theme t;
++                    const std::map<std::string, std::string> sv{
++                        {"system.theme", sys}, {"system.name", sys}, {"system.fullName", sys}};
++                    const bool ok = t.load(dir, "", v, c, "automatic", "", a, sv);
++                    h.loads++;
++                    h.mix(&ok, 1);
++                    if (!ok) { h.fails++; h.mixs(t.error(), dir); continue; }
++                    for (const char* vn : {"system", "gamelist"}) {
++                        const nanoesde::View* w = t.view(vn);
++                        if (!w) continue;
++                        for (const Element* e : w->drawOrder) {
++                            h.elements++;
++                            h.mixs(e->type, dir);
++                            h.mixs(e->name, dir);
++                            for (const auto& p : e->props) {
++                                h.mixs(p.first, dir);
++                                const int type = p.second.type;
++                                h.mix(&type, sizeof(type));
++                                h.mix(p.second.v, sizeof(p.second.v));
++                                h.mixs(p.second.s, dir);
++                                h.mix(&p.second.u, sizeof(p.second.u));
++                                h.mix(&p.second.f, sizeof(p.second.f));
++                                h.mix(&p.second.b, sizeof(p.second.b));
++                                h.mix(&p.second.rgba, sizeof(p.second.rgba));
++                            }
++                        }
++                    }
++                }
++    return h;
++}
++
++// Unzip into dest; returns the folder holding capabilities.xml ("" on failure).
++std::string unzipTheme(const std::string& zip, const std::string& dest) {
++    const std::vector<uint8_t> bytes = nanotest::readZipFile(zip);
++    std::string root;
++    std::vector<uint8_t> data;
++    for (const nanotest::ZipEntry& e : nanotest::zipEntries(bytes)) {
++        if (e.name.empty() || e.name.find("..") != std::string::npos) continue;
++        const std::string out = dest + "/" + e.name;
++        for (size_t sl = out.find('/', dest.size() + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
++            mkdir(out.substr(0, sl).c_str(), 0755);
++        if (e.name.back() == '/') continue;
++        if (!nanotest::zipMember(bytes, e, &data)) return "";
++        std::ofstream f(out, std::ios::binary);
++        f.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size());
++        if (!f.flush()) return "";
++        const size_t cap = e.name.rfind("capabilities.xml");
++        if (cap != std::string::npos && cap + 16 == e.name.size() &&
++            (root.empty() || out.size() < root.size() + 17))
++            root = out.substr(0, out.size() - 17);
++    }
++    return root;
++}
++
++struct RealTheme {
++    const char* label;
++    std::string zip;
++    size_t loads, elements;
++    uint64_t hash;
++};
++
++void checkRealTheme(const RealTheme& rt) {
++    const std::string tmp = nanotest::makeTempDir("realtheme");
++    const std::string dir = unzipTheme(rt.zip, tmp);
++    ASSERT_FALSE(dir.empty()) << rt.zip;
++    const ParseHash h = hashThemeSet(dir);
++    EXPECT_EQ(h.fails, 0u);
++    EXPECT_EQ(h.loads, rt.loads);
++    EXPECT_EQ(h.elements, rt.elements);
++    EXPECT_EQ(h.hash, rt.hash) << rt.label << ": the parse result changed";
++    removeTree(tmp);
++}
++
++}  // namespace
++
++TEST(EsdeRealThemes, BundledSlateParsesUnchanged) {
++    checkRealTheme({"slate", nanotest::fixtureDir() + "/../../nano_esde_themes/slate-es-de.zip", 72, 5184,
++                    0xde7094b348eeade7ull});
++}
++
++// Colorful ships in the thimsy build repo, not this tree: checked when the build cache is present
++// (or NANO_TEST_COLORFUL_ZIP names the zip).
++TEST(EsdeRealThemes, ColorfulParsesUnchanged) {
++    std::string zip;
++    if (const char* env = getenv("NANO_TEST_COLORFUL_ZIP")) zip = env;
++    else if (const char* home = getenv("HOME"))
++        zip = std::string(home) +
++              "/thimsy/work/cache/nano/colorful-simplified-es-de-669e7f6a2de57c5ab69fd865e70d1cd357dbabbb.zip";
++    if (access(zip.c_str(), R_OK) != 0) GTEST_SKIP() << zip << " is not on this host";
++    checkRealTheme({"colorful", zip, 864, 43968, 0x7dc094d5f6c78b3full});
++}
++
++// ---- ES-DE's own rules --------------------------------------------------------------------------
++
++// Properties NanoThemeEngine.cpp draws by, once missing from the parser's table and so ignored.
++TEST(EsdeThemeRules, EveryPropertyTheRendererReadsIsKept) {
++    const std::string dir = tempTheme("properties");
++    writeFile(dir + "/theme.xml",
++              "<theme><view name=\"gamelist\">"
++              "<textlist name=\"l\"><textHorizontalScrolling>false</textHorizontalScrolling>"
++              "<textHorizontalScrollSpeed>2</textHorizontalScrollSpeed>"
++              "<textHorizontalScrollDelay>1</textHorizontalScrollDelay>"
++              "<textHorizontalScrollGap>3</textHorizontalScrollGap></textlist>"
++              "<text name=\"t\"><rotationOrigin>0.5 1</rotationOrigin></text>"
++              "<datetime name=\"d\"><lineSpacing>1.1</lineSpacing></datetime>"
++              "<video name=\"v\"><delay>4</delay></video></view>"
++              "<view name=\"system\"><carousel name=\"c\"><gradientType>vertical</gradientType></carousel></view>"
++              "</theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    const Element* list = t.element("gamelist", "textlist", "l");
++    ASSERT_NE(list, nullptr);
++    EXPECT_FALSE(list->getB("textHorizontalScrolling", true));
++    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollSpeed", 0), 2.0f);
++    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollDelay", 0), 1.0f);
++    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollGap", 0), 3.0f);
++    const Element* text = t.element("gamelist", "text", "t");
++    ASSERT_NE(text, nullptr);
++    EXPECT_FLOAT_EQ(text->getPair("rotationOrigin", 0, 0), 0.5f);
++    EXPECT_FLOAT_EQ(text->getPair("rotationOrigin", 1, 0), 1.0f);
++    const Element* date = t.element("gamelist", "datetime", "d");
++    ASSERT_NE(date, nullptr);
++    EXPECT_FLOAT_EQ(date->getF("lineSpacing", 0), 1.1f);
++    const Element* video = t.element("gamelist", "video", "v");
++    ASSERT_NE(video, nullptr);
++    EXPECT_FLOAT_EQ(video->getF("delay", 0), 4.0f);
++    const Element* carousel = t.element("system", "carousel", "c");
++    ASSERT_NE(carousel, nullptr);
++    EXPECT_EQ(carousel->getS("gradientType", ""), "vertical");
++    removeTree(dir);
++}
++
++// A system is never an ES-DE collection here: the .noCollections form is the plain variable, and a
++// property (or a variable) made for collections is left out instead of drawn over the system's own.
++TEST(EsdeThemeRules, CollectionVariablesDoNotApply) {
++    const std::string dir = tempTheme("collections");
++    writeFile(dir + "/theme.xml",
++              "<theme><variables><label>${system.fullName.autoCollections}</label></variables>"
++              "<view name=\"system\"><image name=\"logo\">"
++              "<path>./logos/${system.theme.noCollections}.svg</path>"
++              "<path>./logos/auto-${system.theme.autoCollections}.svg</path></image>"
++              "<text name=\"plain\"><text>${system.fullName.noCollections}</text></text>"
++              "<text name=\"auto\"><text>${system.fullName.autoCollections}</text></text>"
++              "<text name=\"custom\"><text>${system.name.customCollections}</text></text>"
++              "<text name=\"label\"><text>${label}</text></text></view></theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    ASSERT_NE(t.element("system", "image", "logo"), nullptr);
++    EXPECT_EQ(t.element("system", "image", "logo")->getPath("path"), dir + "/logos/${system.theme}.svg");
++    ASSERT_NE(t.element("system", "text", "plain"), nullptr);
++    EXPECT_EQ(t.element("system", "text", "plain")->getS("text", ""), "Super Nintendo");
++    for (const char* name : {"auto", "custom", "label"}) {
++        const Element* e = t.element("system", "text", name);
++        ASSERT_NE(e, nullptr) << name;
++        EXPECT_FALSE(e->has("text")) << name;
++    }
++    removeTree(dir);
++}
++
++TEST(EsdeThemeRules, YesAndNoGoByTheFirstLetter) {
++    const std::string dir = tempTheme("bools");
++    writeFile(dir + "/capabilities.xml",
++              "<themeCapabilities><variant name=\"default\"><selectable>True</selectable></variant>"
++              "<variant name=\"one\"><selectable>1</selectable></variant>"
++              "<variant name=\"hidden\"><selectable>False</selectable></variant></themeCapabilities>");
++    writeFile(dir + "/theme.xml",
++              "<theme><view name=\"gamelist\"><rating name=\"r\"><hideIfZero>Yes</hideIfZero>"
++              "<overlay>False</overlay></rating></view></theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    ASSERT_EQ(t.capabilities().variants.size(), 3u);
++    EXPECT_TRUE(t.capabilities().variants[0].selectable);
++    EXPECT_TRUE(t.capabilities().variants[1].selectable);
++    EXPECT_FALSE(t.capabilities().variants[2].selectable);
++    const Element* r = t.element("gamelist", "rating", "r");
++    ASSERT_NE(r, nullptr);
++    EXPECT_TRUE(r->getB("hideIfZero", false));
++    EXPECT_FALSE(r->getB("overlay", true));
++    removeTree(dir);
++}
++
++TEST(EsdeThemeRules, NamesAreSplitAtLineBreaksToo) {
++    const std::string dir = tempTheme("names");
++    writeFile(dir + "/theme.xml",
++              "<theme><view name=\"system\n\tgamelist\"><text name=\"a\nb,,c\"><text>x</text></text>"
++              "</view></theme>");
++    Theme t;
++    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
++    for (const char* view : {"system", "gamelist"})
++        for (const char* name : {"a", "b", "c"}) EXPECT_NE(t.element(view, "text", name), nullptr) << view << name;
++    removeTree(dir);
++}
++
++TEST(EsdeThemeRules, AVariantPicksItsTransitions) {
++    const std::string dir = tempTheme("transitions");
++    writeFile(dir + "/capabilities.xml",
++              "<themeCapabilities><variant name=\"default\"/><variant name=\"calm\"/><variant name=\"odd\"/>"
++              "<transitions name=\"moving\"><systemToGamelist>slide</systemToGamelist>"
++              "<gamelistToSystem>slide</gamelistToSystem></transitions>"
++              "<transitions name=\"soft\"><systemToGamelist>fade</systemToGamelist></transitions>"
++              "</themeCapabilities>");
++    writeFile(dir + "/theme.xml",
++              "<theme><variant name=\"calm\"><transitions>soft</transitions></variant>"
++              "<variant name=\"odd\"><transitions>unknown</transitions></variant></theme>");
++    Theme first, calm, odd;
++    ASSERT_TRUE(loadTheme(first, dir)) << first.error();
++    EXPECT_EQ(first.xsSystemToGamelist(), nanoesde::XsAnim::SLIDE);
++    ASSERT_TRUE(loadTheme(calm, dir, "calm")) << calm.error();
++    EXPECT_EQ(calm.xsSystemToGamelist(), nanoesde::XsAnim::FADE);
++    EXPECT_EQ(calm.xsGamelistToSystem(), nanoesde::XsAnim::INSTANT);
++    ASSERT_TRUE(loadTheme(odd, dir, "odd")) << odd.error();
++    EXPECT_EQ(odd.xsGamelistToSystem(), nanoesde::XsAnim::SLIDE);
++    removeTree(dir);
++}
++
++// A theme that names Simplified Chinese first (Slate does) is still in Traditional for every tag that
++// means it, as Nano's own texts are.
++TEST(EsdeThemeRules, ChineseIsInTheScriptOfTheSystemLanguage) {
++    const std::string dir = tempTheme("chinese");
++    writeFile(dir + "/capabilities.xml",
++              "<themeCapabilities><language>en_US</language><language>zh_CN</language>"
++              "<language>zh_TW</language></themeCapabilities>");
++    std::string theme = "<theme>";
++    for (const char* l : {"en_US", "zh_CN", "zh_TW"})
++        theme += std::string("<language name=\"") + l + "\"><variables><word>" + l + "</word></variables></language>";
++    writeFile(dir + "/theme.xml",
++              theme + "<view name=\"system\"><text name=\"t\"><text>${word}</text></text></view></theme>");
++    auto shown = [&dir](const char* systemLocale) {
++        Theme t;
++        t.setLocale(android::nanolocale::themeLocale(systemLocale));
++        EXPECT_TRUE(loadTheme(t, dir)) << t.error();
++        const Element* e = t.element("system", "text", "t");
++        return e ? e->getS("text", "") : std::string();
++    };
++    for (const char* l : {"zh-TW", "zh-Hant-TW", "zh-Hant-HK", "zh-HK"}) EXPECT_EQ(shown(l), "zh_TW") << l;
++    for (const char* l : {"zh-CN", "zh-Hans-CN", "zh-SG"}) EXPECT_EQ(shown(l), "zh_CN") << l;
++    EXPECT_EQ(shown("en-GB"), "en_US");
++    removeTree(dir);
++}
++
++TEST(EsdeThemeLimits, AValueOver64KBIsRefused) {
++    const std::string dir = tempTheme("bigvalue");
++    writeFile(dir + "/theme.xml", "<theme><view name=\"system\"><text name=\"t\"><text>" +
++                                      std::string(nanoesde::kMaxThemeValue + 1, 'a') + "</text></text></view></theme>");
++    Theme t;
++    EXPECT_FALSE(loadTheme(t, dir));
++    EXPECT_NE(t.error().find("64 KB"), std::string::npos) << t.error();
++    removeTree(dir);
++}
++
++// 600 elements in one name list, with 900 properties to read for each: 540,000 from a 20 KB file.
++TEST(EsdeThemeLimits, NameListsCannotRepeatAFileForever) {
++    const std::string dir = tempTheme("namebomb");
++    std::string names, props;
++    for (int i = 0; i < 600; i++) names += "t" + std::to_string(i) + ",";
++    for (int i = 0; i < 900; i++) props += "<text>a</text>";
++    writeFile(dir + "/theme.xml",
++              "<theme><view name=\"system\"><text name=\"" + names + "\">" + props + "</text></view></theme>");
++    Theme t;
++    EXPECT_FALSE(loadTheme(t, dir));
++    EXPECT_NE(t.error().find("200000"), std::string::npos) << t.error();
++    removeTree(dir);
++
++    // The same name again and again is that name once.
++    const std::string same = tempTheme("samename");
++    names.clear();
++    for (int i = 0; i < 100000; i++) names += "all,";
++    writeFile(same + "/theme.xml", "<theme><variant name=\"" + names + "\"><view name=\"system\">"
++                                   "<text name=\"t\"><text>a</text></text></view></variant></theme>");
++    Theme once;
++    ASSERT_TRUE(loadTheme(once, same)) << once.error();
++    EXPECT_EQ(once.stats().values, 2u);   // the element and its one property
++    removeTree(same);
++}
++
++// tinyxml2 refuses tags nested hundreds deep; without that the parse would run out of stack.
++TEST(EsdeThemeLimits, DeeplyNestedTagsAreRefused) {
++    const std::string dir = tempTheme("nested");
++    std::string xml = "<theme>";
++    for (int i = 0; i < 50000; i++) xml += "<a>";
++    for (int i = 0; i < 50000; i++) xml += "</a>";
++    writeFile(dir + "/theme.xml", xml + "</theme>");
++    Theme t;
++    EXPECT_FALSE(loadTheme(t, dir));
++    writeFile(dir + "/theme.xml", "<theme/>");
++    writeFile(dir + "/capabilities.xml", "<themeCapabilities>" + xml.substr(7) + "</themeCapabilities>");
++    EXPECT_FALSE(loadTheme(t, dir));
++    removeTree(dir);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
+new file mode 100644
+index 00000000000..d490efd8e6c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
+@@ -0,0 +1,291 @@
++// External Controllers (NanoExtPads.h, player_slots_plan.md section 10) on
++// the host: rows and their order, composed descriptions, the picker,
++// Left/Right settling, row lights, the Vibrate prompt and answers, the
++// slots-file list and the still-screen frame-tick rule (T-N23..T-N33,
++// T-N37..T-N39 in section 20.4; the menu/input/render halves are device
++// checks). A gammaos_nano_unit_tests test (test/unit/*_test.cpp glob):
++// GoogleTest provides main. The repo's test_padmerge56.py also builds it on
++// the host with the nano_gtest stand-in.
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoExtPads.h"
++
++using namespace android::extpads;
++
++namespace {
++
++Pad pad(int id, const char* name, int player, bool manual = false,
++        bool canVibrate = true, int order = 0) {
++    Pad p;
++    p.id = id;
++    p.name = name;
++    p.player = player;
++    p.manual = manual;
++    p.canVibrate = canVibrate;
++    p.order = order;
++    return p;
++}
++Pad builtIn(int id = 1) {
++    Pad p = pad(id, "retrogame_joypad", 1, false, false, -1);
++    p.builtIn = true;
++    return p;
++}
++bool contains(const std::string& s, const char* sub) {
++    return s.find(sub) != std::string::npos;
++}
++
++}  // namespace
++
++// T-N23: order, same-name suffixes, shared description, built-in always
++// Player 1, Waiting, the note rows.
++TEST(ExtPads, Rows) {
++    std::vector<Pad> pads = {
++        builtIn(),
++        pad(7, "Xbox Wireless Controller", 1, false, true, 0),
++        pad(9, "DualSense Wireless Controller", 2, false, true, 1),
++        pad(12, "Pro Controller", 3, true, true, 2),
++        pad(13, "8BitDo SN30 Pro", 3, true, false, 3),
++        pad(14, "Xbox Wireless Controller", 4, false, true, 4),
++        pad(15, "Wireless Gamepad", 0, false, true, 5),
++    };
++    for (bool merge : {true, false}) {
++        auto rows = buildRows(pads, merge, true, identityTr);
++        ASSERT_EQ(rows.size(), 8u);
++        EXPECT_EQ(rows[0].kind, RowKind::Merge);
++        EXPECT_EQ(rows[0].value, merge ? "On" : "Off");
++        EXPECT_EQ(rows[1].kind, RowKind::BuiltIn);
++        EXPECT_EQ(rows[1].label, "Built-in controls");
++        EXPECT_EQ(rows[1].value, "Player 1");
++        EXPECT_FALSE(rows[1].canVibrate);
++        EXPECT_EQ(rows[2].id, 7);
++        EXPECT_EQ(rows[2].value, "Player 1");
++        EXPECT_EQ(rows[3].id, 9);
++        EXPECT_EQ(rows[4].id, 12);
++        EXPECT_EQ(rows[4].value, "Player 3 *");
++        EXPECT_EQ(rows[5].id, 13);
++        EXPECT_FALSE(rows[5].canVibrate);
++        EXPECT_TRUE(contains(rows[4].desc, "Shares player 3 with 8BitDo SN30 Pro."));
++        EXPECT_TRUE(contains(rows[5].desc, "Shares player 3 with Pro Controller."));
++        EXPECT_EQ(rows[6].label, "Xbox Wireless Controller (2)");
++        EXPECT_EQ(rows[7].id, 15);
++        EXPECT_EQ(rows[7].value, "Waiting");
++    }
++    auto none = buildRows({builtIn()}, true, true, identityTr);
++    ASSERT_EQ(none.size(), 3u);
++    EXPECT_EQ(none[2].label, "No external controllers connected");
++    auto off = buildRows(pads, true, false, identityTr);
++    ASSERT_EQ(off.size(), 2u);
++    EXPECT_EQ(off[1].label, "Needs Controller Enable (Settings > Gamepad Settings).");
++}
++
++// T-N37: composed descriptions, and only connected controllers listed.
++TEST(ExtPads, DescriptionsAndSeen) {
++    auto rows = buildRows({builtIn(), pad(7, "Pad", 2), pad(8, "Pad2", 3, true),
++                           pad(9, "Pad3", 0), pad(10, "Pad4", 4, false, false)},
++                          true, true, identityTr);
++    EXPECT_TRUE(contains(rows[2].desc, "gets its old player back if it is free"));
++    EXPECT_TRUE(contains(rows[3].desc, "kept until the handheld restarts"));
++    EXPECT_FALSE(contains(rows[3].desc, "gets its old player back if it is free"));
++    EXPECT_TRUE(contains(rows[5].desc, "Waiting for a free player"));
++    EXPECT_TRUE(rows[4].desc.rfind("No vibration motor.", 0) == 0);
++    EXPECT_TRUE(contains(rows[4].desc, "press a button on it: its row lights up"));
++    SlotsFile slots = parseSlots(
++        "boot abc\nmerge 1\nslot 1 live\n"
++        "pad 1 1 builtin auto norumble 484b:1101:0100 - retrogame_joypad\n"
++        "pad 7 2 ext auto rumble 045e:0b13:0517 aa:bb Xbox Wireless Controller\n"
++        "seen 5 manual 2dc8:3106:8BitDo Ultimate 2.4G:usb-1.2\n");
++    ASSERT_TRUE(slots.ok);
++    ASSERT_EQ(slots.pads.size(), 2u);  // no row for the seen controller
++    EXPECT_TRUE(slots.pads[0].builtIn);
++    EXPECT_EQ(slots.pads[0].player, 1);
++    EXPECT_TRUE(slots.pads[1].canVibrate);  // T-N26: from the rumble field
++    EXPECT_EQ(slots.pads[1].name, "Xbox Wireless Controller");
++}
++
++// T-N24: the picker and Left/Right settling.
++TEST(ExtPads, PickerAndStepper) {
++    std::vector<Pad> pads = {builtIn(), pad(7, "A", 2, false, true, 0),
++                             pad(9, "B", 3, false, true, 1),
++                             pad(11, "C", 3, false, true, 2),
++                             pad(15, "W", 0, false, true, 3)};
++    for (bool merge : {true, false}) {
++        (void)merge;  // Player 1 is offered in both Merge modes
++        Picker pick = buildPicker(pads, 7, identityTr);
++        ASSERT_EQ(pick.rows.size(), 17u);
++        EXPECT_EQ(pick.rows[0].label, "Automatic");
++        EXPECT_EQ(pick.rows[1].label, "Player 1");
++        EXPECT_EQ(pick.rows[16].label, "Player 16");
++        EXPECT_EQ(pick.rows[2].value, "This controller");
++        EXPECT_EQ(pick.rows[3].value, "2 controllers");
++        EXPECT_EQ(pick.sel, 2);
++    }
++    Picker waiting = buildPicker(pads, 15, identityTr);
++    EXPECT_EQ(waiting.sel, 0);  // opens on Automatic
++    Stepper st;
++    int id = -1;
++    for (int i = 0; i < 5; i++) st.press(7, 2, +1, 1000 + i * 100);
++    EXPECT_EQ(st.shown, 7);
++    EXPECT_FALSE(st.due(1000 + 400 + 699));
++    EXPECT_TRUE(st.due(1000 + 400 + 700));
++    EXPECT_EQ(st.flush(&id), 7);
++    EXPECT_EQ(id, 7);
++    st.press(7, 2, +1, 0);
++    st.press(7, 2, -1, 10);  // back to the current number: sends nothing
++    EXPECT_EQ(st.flush(&id), -1);
++    st.press(7, 16, +1, 0);
++    EXPECT_EQ(st.shown, 1);  // wraps, no assign for 1 on the way past
++    st.press(15, 0, +1, 0);
++    EXPECT_EQ(st.shown, 1);
++    Stepper left;
++    left.press(15, 0, -1, 0);
++    EXPECT_EQ(left.shown, 16);
++}
++
++// T-N25/T-N29..T-N33: lights, the prompt, answers, command formats.
++TEST(ExtPads, LightsVibrateAnswers) {
++    Lights lights;
++    lights.light(9, 1000);
++    EXPECT_NEAR(lights.alpha(9, 1000), 1.0f, 0.001f);
++    EXPECT_NEAR(lights.alpha(9, 1750), 1.0f, 0.001f);
++    EXPECT_NEAR(lights.alpha(9, 1875), 0.5f, 0.01f);
++    EXPECT_NEAR(lights.alpha(9, 2000), 0.0f, 0.001f);
++    lights.light(9, 1600);  // a second report starts the second again
++    EXPECT_NEAR(lights.alpha(9, 2300), 1.0f, 0.001f);
++    std::vector<Pad> pads = {builtIn(), pad(7, "A", 1), pad(9, "B", 2), pad(15, "W", 0)};
++    EXPECT_EQ(pickerLightRow(pads, 9), 2);
++    EXPECT_EQ(pickerLightRow(pads, 15), -1);  // waiting: nothing in the picker
++    EXPECT_EQ(pickerLightRow(pads, 99), -1);
++    // The built-in controls hold Player 1 but no picker row names them (the rows' values are the
++    // external holders): their press must not light "Player 1" (review Xm2).
++    EXPECT_EQ(pickerLightRow(pads, builtIn().id), -1);
++    EXPECT_EQ(pickerLightRow(pads, 7), 1);    // the merged pad's press lights Player 1's row
++    EXPECT_STREQ(yActionLabel(kExtPadsKind, RowKind::Controller, true, false), "Vibrate");
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Controller, false, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Merge, true, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::BuiltIn, true, false), nullptr);
++    EXPECT_EQ(yActionLabel(kExtPadsKind, RowKind::Note, true, false), nullptr);
++    EXPECT_STREQ(yActionLabel(kExtPadPickKind, RowKind::Note, false, true), "Vibrate");
++    EXPECT_EQ(yActionLabel(kExtPadPickKind, RowKind::Note, false, false), nullptr);
++    EXPECT_EQ(nextSeq(""), 1);
++    EXPECT_EQ(nextSeq("41 9"), 42);
++    EXPECT_EQ(formatAssign(42, 9, 7), "42 9 7");    // T-N26
++    EXPECT_EQ(formatVibrate(42, 9), "42 9");
++    EXPECT_EQ(formatIdentify(42, true), "42 on");
++    EXPECT_EQ(parseVibrated("42 ok", 42), Vibrated::Ok);
++    EXPECT_EQ(parseVibrated("42 busy", 42), Vibrated::Busy);
++    EXPECT_EQ(parseVibrated("42 nomotor", 42), Vibrated::NoMotor);
++    EXPECT_EQ(parseVibrated("42 gone", 42), Vibrated::Gone);
++    EXPECT_EQ(parseVibrated("42 fail", 42), Vibrated::Fail);
++    EXPECT_EQ(parseVibrated("41 ok", 42), Vibrated::Ignore);
++    int seq = -1;
++    std::vector<int> ids;
++    EXPECT_TRUE(parsePressed("5 7 9", 4, &seq, &ids));
++    EXPECT_EQ(seq, 5);
++    ASSERT_EQ(ids.size(), 2u);
++    EXPECT_FALSE(parsePressed("5 7", 5, &seq, &ids));
++    // gammapad restarted: a lower seq is a new report, not a stale one.
++    EXPECT_TRUE(parsePressed("2 7", 5, &seq, &ids));
++    EXPECT_EQ(seq, 2);
++}
++
++// T-N39: the still-screen frame-tick rule.
++TEST(ExtPads, FrameTicks) {
++    Lights lights;
++    EXPECT_FALSE(frameTicks(true, lights, 0, 1000));
++    EXPECT_FALSE(frameTicks(false, lights, 5000, 1000));
++    lights.light(9, 1000);
++    EXPECT_TRUE(frameTicks(true, lights, 0, 1500));
++    EXPECT_FALSE(frameTicks(true, lights, 0, 2001));
++    EXPECT_TRUE(frameTicks(true, lights, 3000, 2500));  // answer awaited
++    EXPECT_FALSE(frameTicks(true, lights, 3000, 3001));
++}
++
++// X3 / NM-2: "All 16 players are taken" is Nano's (translated), once per waiting controller.
++TEST(ExtPads, TheWaitingNoticeIsAnnouncedOncePerWaitingController) {
++    WaitingAnnouncer a;
++    EXPECT_FALSE(a.primed());
++    // Nano's first look: a controller already waiting is taken as announced (a Nano restart does not repeat it).
++    EXPECT_FALSE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 0)}));
++    EXPECT_TRUE(a.primed());
++    EXPECT_FALSE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 0)}));   // still waiting: not again
++    // A new one starts waiting: announced.
++    EXPECT_TRUE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 0), pad(6, "Pad", 0)}));
++    EXPECT_FALSE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 0), pad(6, "Pad", 0)}));
++    // 5 gets a player (another left): nothing to say; 6 still waits.
++    EXPECT_FALSE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 2), pad(6, "Pad", 0)}));
++    // 5 waits again later: announced again.
++    EXPECT_TRUE(a.update({pad(1, "Built-in", 1), pad(5, "Pad", 0), pad(6, "Pad", 0)}));
++    // Nobody waiting, and the built-in row (never waiting) says nothing.
++    EXPECT_FALSE(a.update({pad(1, "Built-in", 1)}));
++    EXPECT_FALSE(a.update({}));
++    // The first look with nothing waiting: the next waiting controller is announced.
++    WaitingAnnouncer b;
++    EXPECT_FALSE(b.update({pad(1, "Built-in", 1)}));
++    EXPECT_TRUE(b.update({pad(1, "Built-in", 1), pad(9, "Pad", 0)}));
++}
++
++// Devices to Capture: a captured device's node is hidden, so its row comes from the setting, ticked;
++// without it a keyboard ticked by mistake could never be let go.
++TEST(ExtPads, ACapturedDeviceStaysInTheListToBeLetGo) {
++    const std::vector<CaptureRow> rows = captureRows({"Thimsy Gamepad", "Mouse"}, {"USB Keyboard"});
++    ASSERT_EQ(rows.size(), 3u);
++    EXPECT_EQ(rows[0].name, "Mouse");
++    EXPECT_FALSE(rows[0].on);
++    EXPECT_EQ(rows[1].name, "Thimsy Gamepad");
++    EXPECT_FALSE(rows[1].on);
++    EXPECT_EQ(rows[2].name, "USB Keyboard");
++    EXPECT_TRUE(rows[2].on);
++    // One that still has its node (not taken yet, or Hide Source Device off) is one row.
++    EXPECT_EQ(captureRows({"USB Keyboard"}, {"USB Keyboard"}).size(), 1u);
++    EXPECT_TRUE(captureRows({}, {}).empty());
++}
++
++// Some old USB pads end their name with blanks; the setting's reader drops them.
++TEST(ExtPads, ACapturedNameWithBlanksIsOneTickedRow) {
++    const std::vector<CaptureRow> rows = captureRows({"usb gamepad           ", " "}, {"usb gamepad"});
++    ASSERT_EQ(rows.size(), 1u);
++    EXPECT_EQ(rows[0].name, "usb gamepad");
++    EXPECT_TRUE(rows[0].on);
++}
++
++// At the press that lets a device go, neither its node (the service puts it back a moment later) nor the
++// setting names it: its row stays, unticked, so the next press is not on the device below.
++TEST(ExtPads, ADeviceJustLetGoKeepsItsRow) {
++    const std::vector<CaptureRow> rows =
++            captureRows({"Thimsy Gamepad", "Touch Screen"}, {}, {"Thimsy Gamepad", "Touch Screen", "USB Keyboard"});
++    ASSERT_EQ(rows.size(), 3u);
++    EXPECT_EQ(rows[2].name, "USB Keyboard");
++    EXPECT_FALSE(rows[2].on);
++    // Ticked again, it is one ticked row.
++    const std::vector<CaptureRow> again = captureRows({}, {"USB Keyboard"}, {"USB Keyboard"});
++    ASSERT_EQ(again.size(), 1u);
++    EXPECT_TRUE(again[0].on);
++}
++
++// Vibration Device: a connected controller has no node to find (it is hidden), so the service's list
++// gives the name of player 1's; one without a motor and the built-in controls are not offered.
++TEST(ExtPads, TheVibrationDeviceListHasPlayerOnesControllers) {
++    const std::vector<Pad> pads = {builtIn(), pad(2, "Xbox Wireless Controller", 1), pad(3, "Old Pad", 1, false, false),
++                                   pad(4, "Xbox Wireless Controller", 3)};
++    const std::vector<std::string> want = {"Thimsy Gamepad", "Xbox Wireless Controller"};
++    EXPECT_EQ(vibrationNames({"Thimsy Gamepad"}, pads, ""), want);
++    // The one chosen stays listed while it is not connected.
++    const std::vector<std::string> gone = {"DualSense", "Thimsy Gamepad"};
++    EXPECT_EQ(vibrationNames({"Thimsy Gamepad"}, {}, "DualSense"), gone);
++}
++
++// The setting is player 1's rumble, and gammapad finds the name among player 1's controllers only: another
++// player's, or a waiting one, would get nothing and player 1's would fall silent.
++TEST(ExtPads, TheVibrationDeviceListLeavesOutOtherPlayersControllers) {
++    const std::vector<Pad> pads = {builtIn(), pad(2, "Xbox Wireless Controller", 1), pad(3, "DualSense Wireless Controller", 2),
++                                   pad(4, "Pro Controller", 0)};
++    const std::vector<std::string> want = {"Xbox Wireless Controller"};
++    EXPECT_EQ(vibrationNames({}, pads, ""), want);
++    // One chosen while it was player 1's stays listed, so the row shows what is set.
++    const std::vector<std::string> chosen = {"DualSense Wireless Controller", "Xbox Wireless Controller"};
++    EXPECT_EQ(vibrationNames({}, pads, "DualSense Wireless Controller"), chosen);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFastMath_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFastMath_test.cpp
+new file mode 100644
+index 00000000000..74b95667808
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFastMath_test.cpp
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The checks that must refuse "nan" and "inf" in a file or a setting. gammaos-nano is built with
++// -ffast-math, under which v == v is always true, so they look at a number's bits. This file runs
++// twice: with the other unit tests, and built -O2 -ffast-math as Nano is (gammaos_nano_json_fastmath_tests,
++// and the host Makefile's FASTMATH_PROGRAMS). The numbers come from text, as they do in Nano, so the
++// compiler cannot work the answers out beforehand.
++
++#include <stdlib.h>
++
++#include <gtest/gtest.h>
++
++#include "NanoJson.h"
++#include "NanoMonitorPolicy.h"
++#include "shade/GlobalShaderModel.h"
++
++TEST(NanoFastMath, JsonNumberTests) {
++    for (const char* s : {"nan", "-nan"}) {
++        EXPECT_TRUE(android::njson::isNaN(strtod(s, nullptr))) << s;
++        EXPECT_TRUE(android::njson::nonFinite(strtod(s, nullptr))) << s;
++    }
++    for (const char* s : {"inf", "-inf", "1e999", "-1e999"}) {
++        EXPECT_FALSE(android::njson::isNaN(strtod(s, nullptr))) << s;
++        EXPECT_TRUE(android::njson::nonFinite(strtod(s, nullptr))) << s;
++    }
++    for (const char* s : {"0", "-1.5", "1e308"}) {
++        EXPECT_FALSE(android::njson::isNaN(strtod(s, nullptr))) << s;
++        EXPECT_FALSE(android::njson::nonFinite(strtod(s, nullptr))) << s;
++    }
++}
++
++TEST(NanoFastMath, ShaderNumbersAreFinite) {
++    for (const char* s : {"nan", "-nan", "inf", "-inf", "1e999", "-1e999"}) {
++        EXPECT_FALSE(gs_finite(strtof(s, nullptr))) << s;
++        int ok = 1;
++        EXPECT_TRUE(gs_parse_float(s, &ok) == 0.0f) << s;
++        EXPECT_EQ(0, ok) << s;
++    }
++    for (const char* s : {"0", "-1.5", "3e38"}) EXPECT_TRUE(gs_finite(strtof(s, nullptr))) << s;
++    int ok = 0;
++    EXPECT_TRUE(gs_parse_float("1.5", &ok) == 1.5f);
++    EXPECT_EQ(1, ok);
++}
++
++TEST(NanoFastMath, MonitorRatesAreFinite) {
++    android::monpolicy::Mode m;
++    for (const char* hz : {"nan", "-nan", "inf", "-inf", "1e999", "0", "1001"})
++        EXPECT_FALSE(android::monpolicy::of("1920", "1080", hz, &m)) << hz;
++    ASSERT_TRUE(android::monpolicy::of("1920", "1080", "60", &m));
++    EXPECT_TRUE(m.hz == 60.0f);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFedQueue_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFedQueue_test.cpp
+new file mode 100644
+index 00000000000..b7cfbb2a203
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFedQueue_test.cpp
+@@ -0,0 +1,185 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoFedQueue.h: the coded pictures between a demuxer and the decoder, across seeks and the end.
++#include <gtest/gtest.h>
++
++#include <stdint.h>
++
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "NanoFedQueue.h"
++
++using nanovideo::FedQueue;
++using nanovideo::FedUnit;
++
++namespace {
++
++bool push(FedQueue& q, uint8_t tag) { return q.push(&tag, 1, (int64_t)tag * 1000); }
++
++// The tag of the next picture, or -1.
++int pop(FedQueue& q) {
++    FedUnit u;
++    if (!q.pop(u, 0)) return -1;
++    return u.es.empty() ? -2 : (int)u.es[0];
++}
++
++void waitUntilFull(const FedQueue& q) {
++    while (!q.demuxerWaits()) std::this_thread::yield();
++}
++
++}  // namespace
++
++TEST(NanoFedQueue, KeepsTheOrder) {
++    FedQueue q;
++    EXPECT_TRUE(push(q, 1));
++    EXPECT_TRUE(push(q, 2));
++    FedUnit u;
++    ASSERT_TRUE(q.pop(u, 0));
++    EXPECT_EQ(u.ptsUs, 1000);
++    q.giveBack(std::move(u));   // the decoder had no buffer
++    EXPECT_EQ(pop(q), 1);
++    EXPECT_EQ(pop(q), 2);
++    EXPECT_EQ(pop(q), -1);
++}
++
++TEST(NanoFedQueue, AFullQueueHoldsTheDemuxer) {
++    FedQueue q;
++    for (size_t i = 0; i < FedQueue::kMaxUnits; i++) EXPECT_TRUE(push(q, 7));
++    bool ok = false;
++    std::thread demuxer([&] { ok = push(q, 9); });
++    waitUntilFull(q);
++    EXPECT_EQ(pop(q), 7);
++    demuxer.join();
++    EXPECT_TRUE(ok);
++    EXPECT_TRUE(q.size() == FedQueue::kMaxUnits);
++}
++
++// The .avi demuxer feeds the sound too: a full queue must not hold it.
++TEST(NanoFedQueue, APictureIsNotTakenWhileThereIsNoRoom) {
++    FedQueue q;
++    const uint8_t es[4] = {9, 9, 9, 9};
++    for (size_t i = 0; i < FedQueue::kMaxUnits; i++) EXPECT_TRUE(q.tryPush(es, sizeof(es), 0));
++    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
++    FedUnit u;
++    ASSERT_TRUE(q.pop(u, 0));
++    EXPECT_TRUE(push(q, 7));
++    q.giveBack(std::move(u));          // the decoder had no buffer for it: one more than fits
++    EXPECT_EQ(pop(q), 9);
++    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
++    EXPECT_EQ(pop(q), 9);
++    EXPECT_TRUE(q.tryPush(es, sizeof(es), 0));
++    q.close();
++    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
++}
++
++TEST(NanoFedQueue, APictureTakenWithoutWaitingBelongsToTheNewestSeek) {
++    FedQueue q;
++    const uint8_t es[4] = {3, 3, 3, 3};
++    q.flush(30.0);
++    EXPECT_TRUE(q.tryPush(es, sizeof(es), 30000000));
++    double base = 0.0;
++    ASSERT_TRUE(q.takeFlush(&base));
++    FedUnit u;
++    ASSERT_TRUE(q.pop(u, 0));
++    EXPECT_TRUE(u.ptsUs == 30000000);
++    q.giveBack(std::move(u));
++    EXPECT_EQ(pop(q), 3);
++}
++
++TEST(NanoFedQueue, LargePicturesFillItSooner) {
++    FedQueue q;
++    const std::vector<uint8_t> big(FedQueue::kMaxBytes / 2, 5);
++    EXPECT_TRUE(q.push(big.data(), big.size(), 0));
++    EXPECT_TRUE(q.push(big.data(), big.size(), 0));
++    std::thread demuxer([&] { push(q, 9); });
++    waitUntilFull(q);
++    EXPECT_TRUE(q.size() == 2u);
++    EXPECT_EQ(pop(q), 5);
++    demuxer.join();
++    EXPECT_TRUE(q.size() == 2u);
++}
++
++TEST(NanoFedQueue, AWaitingPictureFromBeforeASeekIsDropped) {
++    FedQueue q;
++    for (size_t i = 0; i < FedQueue::kMaxUnits; i++) EXPECT_TRUE(push(q, 7));
++    bool ok = false;
++    std::thread demuxer([&] { ok = push(q, 9); });
++    waitUntilFull(q);
++    q.flush(12.5);
++    double base = 0.0;
++    EXPECT_TRUE(q.takeFlush(&base));   // the decoder may be faster than the demuxer's thread
++    demuxer.join();
++    EXPECT_TRUE(ok);                   // the demuxer goes on
++    EXPECT_EQ(pop(q), -1);
++}
++
++TEST(NanoFedQueue, APictureFedAfterASeekIsKept) {
++    // The key picture often comes before the decoder has seen the seek; without it nothing decodes.
++    FedQueue q;
++    EXPECT_TRUE(push(q, 1));
++    q.flush(30.0);
++    EXPECT_TRUE(q.flushPending());
++    EXPECT_TRUE(push(q, 2));
++    q.pushEos();
++    double base = 0.0;
++    ASSERT_TRUE(q.takeFlush(&base));
++    EXPECT_TRUE(base == 30.0);
++    EXPECT_FALSE(q.takeFlush(&base));
++    EXPECT_EQ(pop(q), 2);
++    EXPECT_TRUE(q.eos());              // and a short rest of the file still ends
++}
++
++TEST(NanoFedQueue, ASeekTakesBackTheEndAndWhatTheDecoderHolds) {
++    FedQueue q;
++    EXPECT_TRUE(push(q, 1));
++    q.pushEos();
++    FedUnit u;
++    ASSERT_TRUE(q.pop(u, 0));
++    q.flush(0.0);
++    EXPECT_FALSE(q.eos());
++    q.giveBack(std::move(u));          // popped before the seek
++    EXPECT_EQ(pop(q), -1);
++}
++
++TEST(NanoFedQueue, ARebuiltDecoderStartsEmptyButKeepsANewPlace) {
++    FedQueue q;
++    EXPECT_TRUE(push(q, 1));
++    q.drop();
++    EXPECT_EQ(pop(q), -1);
++    q.flush(5.0);
++    EXPECT_TRUE(push(q, 2));
++    q.drop();                          // built again just as a seek came
++    EXPECT_EQ(pop(q), 2);
++}
++
++TEST(NanoFedQueue, ClosingLetsTheDemuxerGo) {
++    FedQueue q;
++    for (size_t i = 0; i < FedQueue::kMaxUnits; i++) EXPECT_TRUE(push(q, 7));
++    bool ok = true;
++    std::thread demuxer([&] { ok = push(q, 9); });
++    waitUntilFull(q);
++    q.close();
++    demuxer.join();
++    EXPECT_FALSE(ok);
++    EXPECT_FALSE(push(q, 9));
++    q.open();
++    EXPECT_EQ(pop(q), -1);
++    EXPECT_TRUE(push(q, 3));
++    EXPECT_EQ(pop(q), 3);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
+new file mode 100644
+index 00000000000..34681e3f656
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
+@@ -0,0 +1,190 @@
++// nano/NanoFileExplorerRules.h: what the File Explorer never moves or deletes, and where a paste goes.
++
++#include "NanoFileExplorerRules.h"
++
++#include <gtest/gtest.h>
++
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include "nano_test_fs.h"
++
++using namespace android;
++using fexp::Paste;
++using nanotest::TempDir;
++
++namespace {
++
++void makeDir(const std::string& p) { ASSERT_EQ(0, ::mkdir(p.c_str(), 0755)) << p; }
++void makeFile(const std::string& p) {
++    const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
++    ASSERT_GE(fd, 0) << p;
++    ::close(fd);
++}
++
++}  // namespace
++
++// Delete on any of these would empty a drive.
++TEST(FileExplorerRules, AWholeDriveIsNeverMovedOrDeleted) {
++    for (const char* p : {"/", "/storage", "/data", "/sdcard", "/mnt", "/storage/emulated", "/storage/emulated/0",
++                          "/storage/self/primary", "/storage/1234-ABCD", "/storage/nas", "/data/media", "/data/media/0",
++                          "/mnt/media_rw", "/mnt/media_rw/1234-ABCD", "/mnt/shares", "/mnt/shares/nas",
++                          "/mnt/user/0", "/mnt/user/0/1234-ABCD", "/mnt/user/0/emulated/0", "/storage/1234-ABCD/"})
++        EXPECT_TRUE(fexp::isDriveTop(p)) << p;
++}
++
++TEST(FileExplorerRules, WhatIsOnADriveMayBeMovedAndDeleted) {
++    for (const char* p : {"/storage/emulated/0/ROMs", "/storage/self/primary/ROMs", "/storage/1234-ABCD/ROMs",
++                          "/data/media/0/ROMs", "/mnt/media_rw/1234-ABCD/a.zip", "/mnt/shares/nas/0",
++                          "/mnt/user/0/emulated/0/ROMs", "/data/local/tmp"})
++        EXPECT_FALSE(fexp::isDriveTop(p)) << p;
++}
++
++// The explorer's first screen: a Move there would put the file in memory and delete the original.
++TEST(FileExplorerRules, NothingIsPastedBesideTheDrives) {
++    TempDir t("fexp");
++    makeFile(t / "game.sav");
++    std::string dst;
++    for (const char* dir : {"/", "/storage", "/storage/emulated", "/mnt", "/mnt/shares", "/mnt/media_rw", "/data/media",
++                            "/mnt/user/0", "/mnt/user/0/emulated"}) {
++        EXPECT_TRUE(fexp::holdsDrives(dir)) << dir;
++        EXPECT_EQ(Paste::NotHere, fexp::planPaste(t / "game.sav", dir, true, &dst)) << dir;
++    }
++    for (const char* dir : {"/storage/1234-ABCD", "/storage/emulated/0", "/sdcard", "/mnt/shares/nas", "/mnt/media_rw/1234-ABCD",
++                            "/data/media/0", "/data/local", "/mnt/user/0/emulated/0", "/mnt/user/0/1234-ABCD"})
++        EXPECT_FALSE(fexp::holdsDrives(dir)) << dir;
++}
++
++TEST(FileExplorerRules, APasteTakesAFreeName) {
++    TempDir t("fexp");
++    makeDir(t / "from");
++    makeDir(t / "to");
++    makeFile(t / "from/game.sav");
++    std::string dst;
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", true, &dst));
++    EXPECT_EQ(t / "to/game.sav", dst);
++    makeFile(t / "to/game.sav");
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", true, &dst));
++    EXPECT_EQ(t / "to/game copy.sav", dst);
++    // A link to nothing has its name too.
++    ASSERT_EQ(0, ::symlink("nothing", (t / "to/game copy.sav").c_str()));
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "from/game.sav", t / "to", false, &dst));
++    EXPECT_EQ(t / "to/game copy 2.sav", dst);
++}
++
++TEST(FileExplorerRules, InTheSameFolderACopyIsMadeAndAMoveRefused) {
++    TempDir t("fexp");
++    makeDir(t / "a");
++    makeFile(t / "a/x");
++    ASSERT_EQ(0, ::symlink((t / "a").c_str(), (t / "alias").c_str()));
++    std::string dst;
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "a/x", t / "a", false, &dst));
++    EXPECT_EQ(t / "a/x copy", dst);
++    EXPECT_EQ(Paste::SameFolder, fexp::planPaste(t / "a/x", t / "a", true, &dst));
++    EXPECT_EQ(Paste::SameFolder, fexp::planPaste(t / "a/x", t / "alias", true, &dst));
++}
++
++TEST(FileExplorerRules, AFolderIsNotPastedIntoItself) {
++    TempDir t("fexp");
++    makeDir(t / "games");
++    makeDir(t / "games/snes");
++    makeDir(t / "games2");
++    ASSERT_EQ(0, ::symlink((t / "games/snes").c_str(), (t / "shortcut").c_str()));
++    std::string dst;
++    for (const bool move : {false, true}) {
++        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "games", move, &dst));
++        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "games/snes", move, &dst));
++        EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "games", t / "shortcut", move, &dst));   // through a link
++        EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "games", t / "games2", move, &dst));             // only its name starts so
++    }
++    // A link to the folder is copied as a link, and that may lie in the folder.
++    ASSERT_EQ(0, ::symlink((t / "games").c_str(), (t / "link").c_str()));
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "link", t / "games", false, &dst));
++    EXPECT_EQ(t / "games/link", dst);
++}
++
++// A share's folder is at /mnt/shares/<name> and at /storage/<name>: no link says so, only what the folder is.
++TEST(FileExplorerRules, AFolderIsNotPastedIntoItselfThroughAnotherMount) {
++    TempDir t("fexp");
++    makeDir(t / "shares");
++    makeDir(t / "shares/games");
++    makeDir(t / "mounted");
++    makeDir(t / "mounted/games");
++    makeDir(t / "mounted/games/snes");
++    makeDir(t / "mounted/other");
++    const fexp::IdOf idOf = [&](const std::string& p, fexp::FolderId* out) {   // mounted/ shows what shares/ holds
++        if (!fexp::folderId(p, out)) return false;
++        const size_t n = p.size(), k = std::string("mounted/games").size();
++        if (n >= k && p.compare(n - k, k, "mounted/games") == 0) return fexp::folderId(t / "shares/games", out);
++        return true;
++    };
++    std::string dst;
++    EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "shares/games", t / "mounted/games", false, &dst, idOf));
++    EXPECT_EQ(Paste::IntoItself, fexp::planPaste(t / "shares/games", t / "mounted/games/snes", true, &dst, idOf));
++    EXPECT_EQ(Paste::Ok, fexp::planPaste(t / "shares/games", t / "mounted/other", true, &dst, idOf));
++}
++
++TEST(FileExplorerRules, WhatIsGoneIsNotPasted) {
++    TempDir t("fexp");
++    std::string dst;
++    EXPECT_EQ(Paste::Gone, fexp::planPaste(t / "gone", t.path(), false, &dst));
++}
++
++// /storage pasted into a share: the share is in /storage too, by a mount no folder above the target tells of.
++TEST(FileExplorerRules, AFolderThatHoldsTheDrivesIsNotCopied) {
++    TempDir t("fexp");
++    const fexp::IdOf unknown = [](const std::string&, fexp::FolderId*) { return false; };
++    std::string dst;
++    EXPECT_EQ(Paste::NotHere, fexp::planPaste("/", t.path(), false, &dst, unknown));
++    EXPECT_TRUE(dst.empty());
++}
++
++// A file beside the drives (/init) has no Move, Rename or Delete either.
++TEST(FileExplorerRules, AFileInTheRootIsLeftAlone) {
++    EXPECT_TRUE(fexp::isDriveTop("/init"));
++    EXPECT_FALSE(fexp::holdsDrives("/init"));   // but may be copied
++}
++
++// The share is read-only: every file is tried, and the delete is not called done.
++TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
++    fexp::ShareDelete job;
++    job.paths = {"a", "b", "c"};
++    std::vector<std::string> tried;
++    fexp::runShareDelete(&job, [&](const std::string& p) { tried.push_back(p); return p != "b"; }, []() -> int64_t { return 0; });
++    EXPECT_EQ(job.paths, tried);
++    EXPECT_TRUE(job.done.load());
++    EXPECT_FALSE(job.ok);
++}
++
++// A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.
++TEST(FileExplorerRules, ADeleteOnAShareIsWaitedForWhileFilesGo) {
++    fexp::ShareDelete job;
++    job.paths = {"a", "b", "c"};
++    int64_t now = 1000;
++    job.goneMs.store(now);
++    std::vector<bool> stuck;
++    fexp::runShareDelete(&job, [&](const std::string& p) {
++        now += 20000;
++        stuck.push_back(fexp::shareDeleteStuck(job, now));
++        return p == "a";
++    }, [&]() -> int64_t { return now; });
++    EXPECT_EQ((std::vector<bool>{false, false, true}), stuck);   // 20 s, 20 s after a went, 40 s after it
++}
++
++TEST(FileExplorerRules, ADeleteGivenUpLeavesTheRest) {
++    fexp::ShareDelete job;
++    job.paths = {"a", "b", "c"};
++    std::vector<std::string> tried;
++    fexp::runShareDelete(&job, [&](const std::string& p) {
++        tried.push_back(p);
++        job.stop.store(true);   // the menu gave up while the server did not answer for this one
++        return true;
++    }, []() -> int64_t { return 0; });
++    EXPECT_EQ(std::vector<std::string>{"a"}, tried);
++    EXPECT_TRUE(job.done.load());
++    EXPECT_FALSE(job.ok);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
 new file mode 100644
 index 00000000000..843d4cec14f
@@ -2549,10 +3854,10 @@ index 00000000000..e67d51cff28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
 new file mode 100644
-index 00000000000..cc13a078c5b
+index 00000000000..2b5ac42d557
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,216 @@
 +// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
 +// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
 +// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
@@ -2594,11 +3899,11 @@ index 00000000000..cc13a078c5b
 +    return -1;
 +}
 +
-+std::vector<std::string> acts(unsigned a) {
++std::vector<std::string> acts(unsigned a, int run) {
 +    std::vector<std::string> out;
 +    if (a & hkcombo::kStopHold) out.push_back("stop_hold");
 +    if (a & hkcombo::kStartHold) out.push_back("start_hold");
-+    if (a & hkcombo::kHotkey) out.push_back("hotkey");
++    if (a & hkcombo::kHotkey) out.push_back(run == hkcombo::kMenu ? "menu" : "hotkey");
 +    if (a & hkcombo::kWait) out.push_back("wait");
 +    if (a & hkcombo::kGiveBack) out.push_back("give");
 +    return out;
@@ -2668,10 +3973,10 @@ index 00000000000..cc13a078c5b
 +            k.key = linuxOf(st.getString("key"));
 +            k.hotkey = st.getBool("hotkey", false) ? k.key : hkcombo::kNoHotkey;
 +            k.shoulder = k.key == 310 ? 0 : k.key == 311 ? 1 : -1;
-+            if (k.shoulder >= 0) {
-+                k.otherShoulder = shoulder[1 - k.shoulder];
-+                shoulder[k.shoulder] = k.down;
-+            }
++            if (k.shoulder >= 0) shoulder[k.shoulder] = k.down;
++            for (int i = 0; i < 2; i++) k.shoulderHeld[i] = shoulder[i];
++            k.menu = seq.getBool("menu", false);
++            k.menuSlot = combo.slotOfLinux(linuxOf(seq.getString("menu_button", "")));
 +            const bool same = s.pair == combo.value();
 +            for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
 +            if (const njson::Value* held = st.find("held")) {
@@ -2680,9 +3985,11 @@ index 00000000000..cc13a078c5b
 +            std::vector<std::string> want;
 +            for (const auto& w : st.find("want")->arr) want.push_back(w.str);
 +            const unsigned got = hkcombo::step(s, combo, k);
-+            EXPECT_EQ(acts(got), want) << name << ", step " << n;
++            EXPECT_EQ(acts(got, s.run), want) << name << ", step " << n;
 +            EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
-+            EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
++            if (s.run != hkcombo::kMenu) {
++                EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
++            }
 +            if (got & hkcombo::kGiveBack) {
 +                EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
 +                EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;
@@ -18957,10 +20264,10 @@ index 00000000000..2c647aa3a56
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..1cac94a790b
+index 00000000000..c737c68d8d2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1507 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -20173,6 +21480,300 @@ index 00000000000..1cac94a790b
 +  }
 +  EXPECT_EQ("volume=5\n", slurp(settings));
 +  EXPECT_NE(std::string::npos, slurp(elsewhere).find("core_renderer = \"gl\""));
++}
++
++// ---- RetroArch's menu on L1 + R1 + Start + Select, once (Android; DECISIONS.md CU-ARCD-RA-MENU-3) ----
++namespace {
++
++// The pad hotkeys of the config Thimsy shipped, between settings of other kinds: a keyboard hotkey, a
++// player's bind, a setting only the name of which looks like one.
++const std::string kRaShippedMenu =
++    "input_enable_hotkey = \"nul\"\n"
++    "input_enable_hotkey_btn = \"109\"\n"
++    "input_exit_emulator_btn = \"190\"\n"
++    "input_fps_toggle_btn = \"99\"\n"
++    "input_hold_fast_forward_btn = \"nul\"\n"
++    "input_load_state = \"f4\"\n"
++    "input_load_state_axis = \"+6\"\n"
++    "input_load_state_btn = \"nul\"\n"
++    "input_menu_toggle_btn = \"189\"\n"
++    "input_menu_toggle_gamepad_combo = \"2\"\n"
++    "input_player1_l_btn = \"102\"\n"
++    "input_rewind_btn = \"97\"\n"
++    "input_save_state = \"f2\"\n"
++    "input_save_state_axis = \"+7\"\n"
++    "input_save_state_btn = \"nul\"\n"
++    "input_screenshot_btn = \"100\"\n"
++    "input_shader_next_axis = \"+2\"\n"
++    "input_shader_prev_axis = \"-2\"\n"
++    "input_shader_toggle_btn = \"107\"\n"
++    "input_toggle_fast_forward_btn = \"103\"\n"
++    "input_toggle_slowmotion_btn = \"102\"\n"
++    "input_toggle_statistics_btn = \"96\"\n"
++    "menu_show_load_content_btn = \"9\"\n";
++const std::string kRaMenuDone =
++    "input_enable_hotkey = \"nul\"\n"
++    "input_enable_hotkey_btn = \"nul\"\n"
++    "input_exit_emulator_btn = \"nul\"\n"
++    "input_fps_toggle_btn = \"nul\"\n"
++    "input_hold_fast_forward_btn = \"nul\"\n"
++    "input_load_state = \"f4\"\n"
++    "input_load_state_axis = \"nul\"\n"
++    "input_load_state_btn = \"nul\"\n"
++    "input_menu_toggle_btn = \"1000\"\n"
++    "input_menu_toggle_gamepad_combo = \"3\"\n"
++    "input_player1_l_btn = \"102\"\n"
++    "input_rewind_btn = \"nul\"\n"
++    "input_save_state = \"f2\"\n"
++    "input_save_state_axis = \"nul\"\n"
++    "input_save_state_btn = \"nul\"\n"
++    "input_screenshot_btn = \"nul\"\n"
++    "input_shader_next_axis = \"nul\"\n"
++    "input_shader_prev_axis = \"nul\"\n"
++    "input_shader_toggle_btn = \"nul\"\n"
++    "input_toggle_fast_forward_btn = \"1000\"\n"
++    "input_toggle_slowmotion_btn = \"nul\"\n"
++    "input_toggle_statistics_btn = \"nul\"\n"
++    "menu_show_load_content_btn = \"9\"\n";
++const std::string kRaMenuMark = "thimsy_menu_combo_set = \"true\"\n";
++
++// text with the line of key set to value.
++std::string withSetting(const std::string& text, const std::string& key, const std::string& value) {
++  const size_t at = ("\n" + text).find("\n" + key + " = ");
++  if (at == std::string::npos) return text + key + " = \"" + value + "\"\n";
++  return text.substr(0, at) + key + " = \"" + value + "\"" + text.substr(text.find('\n', at));
++}
++
++// A folder with a retroarch.cfg and its config folder.
++struct RaMenuCase {
++  TempDir t{"ramenu"};
++  const std::string cfg = t / "retroarch.cfg", dir = t / "config";
++  explicit RaMenuCase(const std::string& text) {
++    mkdir(dir.c_str(), 0755);
++    writeFile(cfg, text);
++  }
++  RaMenu run(bool nanosSeven = false) {
++    return raMenuComboOnce(cfg, dir, [](const std::string& p) { return p; }, nanosSeven);
++  }
++  std::string text() const { return readFile(cfg); }
++  void overrideFile(const std::string& name, const std::string& text) {
++    mkdir((dir + "/mGBA").c_str(), 0755);
++    writeFile(dir + "/mGBA/" + name, text);
++  }
++};
++
++}  // namespace
++
++// The shipped setup: the combo, the hotkey button and all it guards, in one go. Keyboard hotkeys, the
++// players' binds and everything else stay as they are.
++TEST(RaMenuOnce, TheShippedSetupChangesWhole) {
++  RaMenuCase c(kRaShippedMenu);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++  EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// Save and load state still on the trigger keys (the trigger pins' step has not run).
++TEST(RaMenuOnce, TheStateHotkeysOnTheTriggerKeysToo) {
++  std::string text = kRaShippedMenu;
++  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
++           {"input_save_state_axis", "nul"}, {"input_save_state_btn", "105"},
++           {"input_load_state_axis", "nul"}, {"input_load_state_btn", "104"}})
++    text = withSetting(text, kv.first, kv.second);
++  RaMenuCase c(text);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// A 7 is Thimsy's only when Nano moved it there.
++TEST(RaMenuOnce, HoldStartOnlyWhenNanoPutItThere) {
++  const std::string seven = withSetting(kRaShippedMenu, "input_menu_toggle_gamepad_combo", "7");
++  RaMenuCase nanos(seven);
++  EXPECT_TRUE(nanos.run(true) == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, nanos.text());
++  RaMenuCase users(seven);
++  EXPECT_TRUE(users.run(false) == RaMenu::kKept);
++  EXPECT_EQ(seven + kRaMenuMark, users.text());
++}
++
++// One thing of it changed by the user: all of it stays, so no hotkey loses its guard and the combo never
++// goes to 3 beside a hotkey button that blocks it.
++TEST(RaMenuOnce, AChangedSetupStaysWhole) {
++  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
++           {"input_menu_toggle_gamepad_combo", "0"},        // no combo
++           {"input_menu_toggle_gamepad_combo", "4"},        // Start + Select
++           {"input_menu_toggle_gamepad_combo", "3"},        // set by hand, with Select still the hotkey button
++           {"input_enable_hotkey_btn", "108"},              // Start as the hotkey button
++           {"input_enable_hotkey_btn", "nul"},              // none
++           {"input_rewind_btn", "100"},                     // a hotkey on another button
++           {"input_save_state_axis", "+9"},
++           {"input_cheat_toggle_btn", "106"},               // one more hotkey
++           {"input_pause_toggle_axis", "-3"},
++           {"input_screenshot_mbtn", "2"}}) {               // on a mouse button
++    SCOPED_TRACE(kv.first + " " + kv.second);
++    const std::string text = withSetting(kRaShippedMenu, kv.first, kv.second);
++    ASSERT_NE(kRaShippedMenu, text);
++    RaMenuCase c(text);
++    EXPECT_TRUE(c.run() == RaMenu::kKept);
++    EXPECT_EQ(text + kRaMenuMark, c.text());
++    EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
++  }
++}
++
++// A hotkey the user took off needs no guard: the rest is still the shipped setup.
++TEST(RaMenuOnce, AHotkeyTakenOffIsNoReasonToKeepTheRest) {
++  RaMenuCase c(withSetting(kRaShippedMenu, "input_rewind_btn", "nul"));
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// RetroArch takes a "nul" hotkey from the controller's autoconfig profile, and those bring a menu button and a
++// fast forward button: the two get a button no controller has, also where they were off or had no line.
++TEST(RaMenuOnce, NoAutoconfigProfileBringsItsOwnHotkey) {
++  RaMenuCase off(withSetting(withSetting(kRaShippedMenu, "input_menu_toggle_btn", "nul"),
++                             "input_toggle_fast_forward_btn", "nul"));
++  EXPECT_TRUE(off.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, off.text());
++  RaMenuCase none("input_enable_hotkey_btn = \"109\"\ninput_menu_toggle_gamepad_combo = \"2\"\n");
++  EXPECT_TRUE(none.run() == RaMenu::kSet);
++  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\ninput_menu_toggle_gamepad_combo = \"3\"\n"
++            "input_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" + kRaMenuMark, none.text());
++}
++
++// A config with none of the settings (after Clear Data, before RetroArch saved its own).
++TEST(RaMenuOnce, AConfigWithoutTheSettingsStays) {
++  RaMenuCase c("video_smooth = \"false\"\n");
++  EXPECT_TRUE(c.run() == RaMenu::kKept);
++  EXPECT_EQ("video_smooth = \"false\"\n" + kRaMenuMark, c.text());
++}
++
++// Every later choice stays, the old setup set again included. RetroArch keeps the mark when it saves.
++TEST(RaMenuOnce, LaterChoicesStay) {
++  RaMenuCase c(kRaShippedMenu);
++  ASSERT_TRUE(c.run() == RaMenu::kSet);
++  for (const std::string& text : {withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "2"),
++                                  withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "0"),
++                                  withSetting(kRaMenuDone, "input_enable_hotkey_btn", "109"), kRaShippedMenu}) {
++    writeFile(c.cfg, kRaMenuMark + text);
++    EXPECT_TRUE(c.run(true) == RaMenu::kAlreadyDone);
++    EXPECT_EQ(kRaMenuMark + text, c.text());
++  }
++}
++
++// RetroArch's folder moved to a card after the step: the copy has the mark, also after the move's rewrite,
++// so a choice made since is not overwritten there.
++TEST(RaMenuOnce, ACopyOnACardIsSettledToo) {
++  RaMenuCase c(kRaShippedMenu);
++  ASSERT_TRUE(c.run() == RaMenu::kSet);
++  writeFile(c.cfg, withSetting(c.text(), "input_menu_toggle_gamepad_combo", "2"));
++  RaMenuCase card(c.text());
++  ASSERT_TRUE(rewriteForMove(card.cfg, "", kCard));
++  const std::string moved = card.text();
++  EXPECT_NE(std::string::npos, moved.find(kRaMenuMark));
++  EXPECT_TRUE(card.run() == RaMenu::kAlreadyDone);
++  EXPECT_EQ(moved, card.text());
++}
++
++// A card that was out has its config changed once it is back, whatever became of the internal one.
++TEST(RaMenuOnce, AConfigThatIsNotThereGetsItsTurnLater) {
++  RaMenuCase internal(kRaShippedMenu), card("");
++  ASSERT_EQ(0, unlink(card.cfg.c_str()));
++  EXPECT_TRUE(internal.run() == RaMenu::kSet);
++  EXPECT_TRUE(card.run() == RaMenu::kNoFile);
++  EXPECT_NE(0, access(card.cfg.c_str(), F_OK));   // none is made
++  writeFile(card.cfg, kRaShippedMenu);
++  EXPECT_TRUE(card.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, card.text());
++}
++
++// A core's or game's override with a pad hotkey counts on the hotkey button: all of it stays. One without
++// (the players' binds, a hotkey that is off, a comment) is no reason.
++TEST(RaMenuOnce, AnOverrideWithAHotkeyKeepsTheSetup) {
++  RaMenuCase with(kRaShippedMenu);
++  with.overrideFile("game.cfg", "input_player1_a_btn = \"97\"\ninput_state_slot_increase_btn = \"103\"\n");
++  EXPECT_TRUE(with.run() == RaMenu::kKept);
++  EXPECT_EQ(kRaShippedMenu + kRaMenuMark, with.text());
++  RaMenuCase without(kRaShippedMenu);
++  without.overrideFile("mGBA.cfg", "input_player1_a_btn = \"97\"\ninput_rewind_btn = \"nul\"\n# input_rewind_btn = \"97\"\n");
++  EXPECT_TRUE(without.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, without.text());
++}
++
++// The overrides are on a card that is out: nothing is decided, not even the mark, until they can be seen.
++TEST(RaMenuOnce, OverridesOnACardThatIsOutAreWaitedFor) {
++  const std::string away = "rgui_config_directory = \"" + std::string(kRaVolumes) + "THIMSY-NO-CARD/retroarch/config\"\n";
++  RaMenuCase c(kRaShippedMenu + away);
++  EXPECT_TRUE(c.run() == RaMenu::kWaits);
++  EXPECT_EQ(kRaShippedMenu + away, c.text());
++  const std::string here = "rgui_config_directory = \"" + c.dir + "\"\n";
++  writeFile(c.cfg, kRaShippedMenu + here);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + here + kRaMenuMark, c.text());
++}
++
++// A file edited on a PC, its last line without an end.
++TEST(RaMenuOnce, WindowsLineEndsAndNoLastNewline) {
++  RaMenuCase c("input_enable_hotkey_btn = \"109\"\r\ninput_menu_toggle_gamepad_combo = \"2\"\r\ninput_rewind_btn = 97");
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\r\ninput_menu_toggle_gamepad_combo = \"3\"\r\n"
++            "input_rewind_btn = \"nul\"\ninput_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" +
++            kRaMenuMark, c.text());
++}
++
++// Of two lines with one key RetroArch keeps the first: a dead line neither counts nor changes.
++TEST(RaMenuOnce, TheFirstLineOfAKeyCounts) {
++  const std::string dead = "input_rewind_btn = \"100\"\ninput_enable_hotkey_btn = \"108\"\n";
++  RaMenuCase c(kRaShippedMenu + dead);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + dead + kRaMenuMark, c.text());
++}
++
++// Through a provisioning run: Android's only, not while RetroArch runs or is being launched. Linux's config gets its combo from its profile's rule.
++TEST(RaMenuOnce, ByProvisioningOnAndroidWithRetroArchClosed) {
++  LinuxHost l;
++  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
++  writeFile(l.ra() + "/retroarch.cfg", dirs + kRaShippedMenu);
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));   // Linux
++  android::nanohotkeys::Host android = l.host();
++  android.androidSteps = true;
++  l.retroarchRuns = true;
++  android::nanohotkeys::provisionWith(android, "");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
++  l.retroarchRuns = false;
++  android::nanohotkeys::provisionWith(android, "com.retroarch.aarch64");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
++  android::nanohotkeys::provisionWith(android, "");
++  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(l.ra() + "/retroarch.cfg"));
++}
++
++// RetroArch's folder on a card that comes in after the home's start: the sync Nano's watcher asks for then
++// (NanoMenuPS3Folder.cpp retroarchConfigWatchStart) settles the card's config, so the first game has the menu.
++TEST(RaMenuOnce, ACardThatComesInLaterIsSettledByTheSync) {
++  LinuxHost l;
++  const std::string card = l.t / "card.cfg";
++  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
++  android::nanohotkeys::Host android = l.host();
++  android.androidSteps = true;
++  android::nanohotkeys::provisionWith(android, "");
++  writeFile(card, dirs + kRaShippedMenu);
++  const auto files = android.files;
++  android.files = [files, card] {
++    android::nanohotkeys::RaFiles f = files();
++    f.launchCfg = card;
++    return f;
++  };
++  l.retroarchRuns = true;
++  android::nanohotkeys::raComboSyncWith(android);
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
++  l.retroarchRuns = false;
++  android::nanohotkeys::Host linuxHost = android;
++  linuxHost.androidSteps = false;
++  android::nanohotkeys::raComboSyncWith(linuxHost);
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
++  android::nanohotkeys::raComboSyncWith(android);
++  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(card));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
 new file mode 100644
@@ -33664,10 +35265,10 @@ index 00000000000..da28433ba45
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
-index 00000000000..7c00dd0c7eb
+index 00000000000..42f19abbeeb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,1050 @@
+@@ -0,0 +1,1061 @@
 +// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
 +// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
 +// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
@@ -33846,6 +35447,17 @@ index 00000000000..7c00dd0c7eb
 +    std::string t = mine;
 +    EXPECT_FALSE(trigpins::retroarchPins(&t));
 +    EXPECT_EQ(mine, t);
++}
++
++// The save and load hotkeys Thimsy took out (DECISIONS.md CU-ARCD-RA-MENU-3) are not put back.
++TEST(TriggerPinsRetroArch, StateHotkeysTakenOutStayOut) {
++    const std::string out =
++        "input_enable_hotkey_btn = \"nul\"\n"
++        "input_load_state_axis = \"nul\"\ninput_load_state_btn = \"nul\"\n"
++        "input_save_state_axis = \"nul\"\ninput_save_state_btn = \"nul\"\n";
++    std::string t = out;
++    EXPECT_FALSE(trigpins::retroarchPins(&t));
++    EXPECT_EQ(out, t);
 +}
 +
 +TEST(TriggerPinsRetroArch, OtherBindsOnTheTriggerKeysMoveToTheAxis) {

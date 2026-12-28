@@ -3955,6 +3955,12 @@ void NanoMenu::buildGpHotkeySupport(Ps3Level& out) {
         Ps3Item& it = out.items.back();
         it.desc = no.empty() ? ps3Fmt(trDyn("Works: %s."), yes.c_str())
                              : ps3Fmt(trDyn("Works: %s. Not available: %s."), yes.c_str(), no.c_str());
+        // The four buttons that open its own menu. Not RetroArch's: that is a setting of its own, which the
+        // Button Map shows as it is.
+        const njson::Value* menu = acts ? acts->find("menu") : nullptr;
+        if (menu && bmap::menuDriverIsKey(menu->getString("driver")))
+            it.desc += " (" + bmap::translate("L1 + R1 + Start + Select", [](const char* s) { return trDyn(s); })
+                + ": " + ps3Fmt(trDyn("%s Menu"), p.name.c_str()) + ")";
         const std::string note = p.json.getString("note");
         if (!note.empty()) it.desc += " " + note;
     }

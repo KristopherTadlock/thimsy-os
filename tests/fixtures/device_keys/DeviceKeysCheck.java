@@ -142,16 +142,20 @@ public final class DeviceKeysCheck {
                         st.getLong("t"), st.optInt("dev", 0), st.optBoolean("can_arm", true),
                         st.optBoolean("other_held", false), held[0], held[1], key,
                         st.optBoolean("hotkey", false) ? key : ThimsyDeviceKeys.HOTKEY_NONE, which,
-                        which >= 0 && shoulder[1 - which]);
+                        shoulder[0], shoulder[1], seq.optBoolean("menu", false),
+                        ThimsyDeviceKeys.comboSlot(pair, keycodeOf(seq.optString("menu_button"))));
                 JSONArray acts = new JSONArray();
                 if ((act & ThimsyDeviceKeys.COMBO_STOP_HOLD) != 0) acts.put("stop_hold");
                 if ((act & ThimsyDeviceKeys.COMBO_START_HOLD) != 0) acts.put("start_hold");
-                if ((act & ThimsyDeviceKeys.COMBO_HOTKEY) != 0) acts.put("hotkey");
+                if ((act & ThimsyDeviceKeys.COMBO_HOTKEY) != 0) {
+                    acts.put(s.run == ThimsyDeviceKeys.HOTKEY_MENU ? "menu" : "hotkey");
+                }
                 if ((act & ThimsyDeviceKeys.COMBO_WAIT) != 0) acts.put("wait");
                 if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) acts.put("give");
                 JSONObject r = new JSONObject();
                 r.put("act", acts);
-                r.put("run", s.run == key ? st.getString("key") : s.run == 0 ? "" : "another key's");
+                r.put("run", s.run == key ? st.getString("key")
+                        : s.run == 0 || s.run == ThimsyDeviceKeys.HOTKEY_MENU ? "" : "another key's");
                 r.put("give", (act & ThimsyDeviceKeys.COMBO_GIVE_BACK) == 0 ? ""
                         : s.give.key == 102 ? "l1" : s.give.key == 103 ? "r1" : "another key");
                 r.put("armed", s.armed);

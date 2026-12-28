@@ -939,6 +939,175 @@ MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string
     return MameMigrated::kDone;
 }
 
+std::vector<std::string> raListed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete) {
+    constexpr size_t kMaxListed = 4096;   // files taken from one folder
+    std::vector<std::string> out;
+    DIR* d = opendir(dir.c_str());
+    if (!d) {
+        if (errno != ENOENT && errno != ENOTDIR) *complete = false;
+        return out;
+    }
+    for (;;) {
+        errno = 0;
+        const dirent* e = readdir(d);
+        if (!e) {
+            if (errno) *complete = false;
+            break;
+        }
+        const std::string n = e->d_name;
+        if (n == "." || n == "..") continue;
+        if (!dirs && (n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0)) continue;
+        struct stat st;
+        if (lstat((dir + "/" + n).c_str(), &st) != 0) continue;
+        if (dirs ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) continue;
+        out.push_back(dir + "/" + n);
+        if (out.size() >= kMaxListed) break;
+    }
+    closedir(d);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool raOnAbsentVolume(const std::string& dir) {
+    static const std::string kVolumes = kRaVolumes;
+    if (dir.compare(0, kVolumes.size(), kVolumes) != 0) return false;
+    const std::string volume = dir.substr(0, dir.find('/', kVolumes.size()));
+    struct stat st, above;
+    return lstat(volume.c_str(), &st) != 0 || lstat(kVolumes.c_str(), &above) != 0 || st.st_dev == above.st_dev;
+}
+
+bool raPadHotkey(const std::string& key) {
+    if (key.compare(0, 6, "input_") != 0 || key.compare(0, 12, "input_player") == 0) return false;
+    for (const std::string& end : {std::string("_btn"), std::string("_axis"), std::string("_mbtn")})
+        if (key.size() > end.size() && key.compare(key.size() - end.size(), end.size(), end) == 0) return true;
+    return false;
+}
+
+namespace {
+
+const char kRaMenuComboKey[] = "input_menu_toggle_gamepad_combo";
+const char kRaHotkeyButtonKey[] = "input_enable_hotkey_btn";
+
+// The pad hotkeys of the configs Thimsy shipped until 2026-12-27 (Android's key codes and RetroArch's axes).
+// Save and load state are on the trigger keys, or on the axes NanoTriggerPins moved them to.
+// scripts/ra_menu_combo.py has the same table (tests/unit/test_ra_menu_combo.py).
+const struct {
+    const char* key;
+    const char* value;
+} kRaShippedHotkeys[] = {
+    {"input_enable_hotkey_btn", "109"},       // Select
+    {"input_toggle_fast_forward_btn", "103"}, // R1
+    {"input_rewind_btn", "97"},               // the right face button
+    {"input_save_state_btn", "105"},          // R2
+    {"input_save_state_axis", "+7"},
+    {"input_load_state_btn", "104"},          // L2
+    {"input_load_state_axis", "+6"},
+    {"input_toggle_slowmotion_btn", "102"},   // L1
+    {"input_toggle_statistics_btn", "96"},    // the bottom face button
+    {"input_fps_toggle_btn", "99"},           // the left face button
+    {"input_screenshot_btn", "100"},          // the top face button
+    {"input_shader_toggle_btn", "107"},       // R3
+    {"input_shader_next_axis", "+2"},         // the right stick
+    {"input_shader_prev_axis", "-2"},
+    {"input_menu_toggle_btn", "189"},         // BUTTON_2 and BUTTON_3: ordinary buttons on a pad Android has
+    {"input_exit_emulator_btn", "190"},       // no layout for
+};
+
+bool shippedHotkey(const std::string& key, const std::string& value) {
+    for (const auto& h : kRaShippedHotkeys)
+        if (key == h.key && value == h.value) return true;
+    return false;
+}
+
+// Each setting of a config as RetroArch reads it: the first line with its key. pos: where the line starts;
+// value: "" for "nul" too, which is how RetroArch writes a bind that is not set.
+void eachSetting(const std::string& text,
+                 const std::function<void(size_t pos, const std::string& line, const CfgLine& c, const std::string& value)>& fn) {
+    std::set<std::string> seen;
+    for (size_t pos = 0; pos < text.size();) {
+        size_t eol = text.find('\n', pos);
+        if (eol == std::string::npos) eol = text.size();
+        std::string l = text.substr(pos, eol - pos);
+        while (!l.empty() && l.back() == '\r') l.pop_back();
+        CfgLine c;
+        if (cfgLine(l, &c) && !c.key.empty() && seen.insert(c.key).second) {
+            const std::string v = l.substr(c.begin, c.end - c.begin);
+            fn(pos, l, c, v == "nul" ? std::string() : v);
+        }
+        pos = eol + 1;
+    }
+}
+
+// Whether an override in the config folder dir binds a pad hotkey. *complete turns false when not all of them
+// could be read.
+bool overridesBindHotkeys(const std::string& dir, bool* complete) {
+    bool found = false;
+    for (const std::string& core : raListed(dir, true, std::string(), complete)) {
+        for (const std::string& f : raListed(core, false, ".cfg", complete)) {
+            const int err = raEditFile(f, [&found](std::string* t) {
+                eachSetting(*t, [&found](size_t, const std::string&, const CfgLine& c, const std::string& v) {
+                    found = found || (raPadHotkey(c.key) && !v.empty());
+                });
+                return false;
+            });
+            if (err && err != ENOENT) *complete = false;
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+RaMenu raMenuComboOnce(const std::string& cfg, const std::string& defaultDir,
+                       const std::function<std::string(const std::string&)>& raw, bool nanosSeven) {
+    RaMenu ran = RaMenu::kWaits;
+    const int err = raEditFile(cfg, [&](std::string* t) {
+        struct Change {
+            size_t pos, size;
+            std::string line;
+        };
+        std::vector<Change> changes;
+        std::set<std::string> blocked(std::begin(kRaBlockedHotkeys), std::end(kRaBlockedHotkeys));   // the ones with no line
+        std::string combo, button;
+        bool marked = false, shipped = true;
+        eachSetting(*t, [&](size_t pos, const std::string& l, const CfgLine& c, const std::string& v) {
+            if (c.key == kRaMenuSetKey) {
+                marked = true;
+            } else if (c.key == kRaMenuComboKey) {
+                combo = v;
+                changes.push_back({pos, l.size(), cfgLineWith(l, c, "3")});
+            } else if (raPadHotkey(c.key)) {
+                if (c.key == kRaHotkeyButtonKey) button = v;
+                shipped = shipped && (v.empty() || shippedHotkey(c.key, v));
+                const bool block = blocked.erase(c.key) > 0;
+                if (block || !v.empty()) changes.push_back({pos, l.size(), cfgLineWith(l, c, block ? kRaNoButton : "nul")});
+            }
+        });
+        if (marked) {
+            ran = RaMenu::kAlreadyDone;
+            return false;
+        }
+        shipped = shipped && !button.empty() && (combo == "2" || (combo == "7" && nanosSeven));
+        if (shipped) {
+            const std::string dir = raConfigDirFor(*t, defaultDir, raw);
+            bool complete = !raOnAbsentVolume(dir);
+            const bool bound = complete && overridesBindHotkeys(dir, &complete);
+            if (!bound && !complete) return false;
+            shipped = !bound;
+        }
+        if (shipped)
+            for (auto c = changes.rbegin(); c != changes.rend(); ++c) t->replace(c->pos, c->size, c->line);
+        if (!t->empty() && t->back() != '\n') *t += '\n';
+        if (shipped)
+            for (const std::string& key : blocked) *t += key + " = \"" + kRaNoButton + "\"\n";
+        *t += std::string(kRaMenuSetKey) + " = \"true\"\n";
+        ran = shipped ? RaMenu::kSet : RaMenu::kKept;
+        return true;
+    });
+    if (err == ENOENT || err == ENOTDIR) return RaMenu::kNoFile;
+    return err ? RaMenu::kWaits : ran;
+}
+
 
 namespace {
 

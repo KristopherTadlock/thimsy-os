@@ -1,9 +1,10 @@
 """Every universal hotkey runs as its button is let go (the owner, 2026-12-27: "hotkeys are always on key
-release"), and Start + Select + L1 + R1, RetroArch's own menu combo, runs none: PhoneWindowManager's own
+release"), and Start + Select + L1 + R1 runs none but opens the emulator's own menu: PhoneWindowManager's own
 text, cut out of the patch and run on the host with the keys a player presses. The rule itself is held to
 Nano's and thimsy-padd's cases by test_device_keys; this is what PhoneWindowManager makes of it: which keys
 the app gets, in which order, and when each action runs.
 """
+import itertools
 import os
 import tempfile
 
@@ -30,6 +31,9 @@ public final class KeyEvent {
     static KeyEvent obtain(KeyEvent e) { return new KeyEvent(e.down, e.time, e.action, e.code, e.dev, e.cancelled); }
     static KeyEvent changeTimeRepeat(KeyEvent e, long time, int repeat) {
         return new KeyEvent(e.down, time, e.action, e.code, e.dev, e.cancelled);
+    }
+    static KeyEvent changeAction(KeyEvent e, int action) {
+        return new KeyEvent(e.down, e.time, action, e.code, e.dev, e.cancelled);
     }
     static boolean isGamepadButton(int code) { return code >= 96 && code <= 110; }
     static int keyCodeFromString(String s) {
@@ -69,9 +73,7 @@ public final class ServiceManager {
     "com/android/server/input/InputManagerService.java": """package com.android.server.input;
 public final class InputManagerService {
     public void giveBackKey(com.android.server.policy.KeyEvent e) {
-        com.android.server.policy.PhoneWindowManager.log.add(
-                (e.getAction() == 0 ? "+" : "-") + com.android.server.policy.PhoneWindowManager.nameOf(e.getKeyCode())
-                + " given from " + e.getDeviceId());
+        com.android.server.policy.PhoneWindowManager.toApp(e, " given from " + e.getDeviceId());
     }
 }
 """,
@@ -121,13 +123,44 @@ METHODS = (
     "private void nanoFnWait(KeyEvent event, int hotkey) {",
     "private void nanoStartQuitHold(int hotkey) {",
     "private void nanoChordKeyUp(KeyEvent event, int policyFlags, boolean nanoTrigger) {",
+    "private void nanoComboKeyUp(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, boolean mayRun,",
+    "private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {",
     "private void nanoRunHotkey(int hotkey, KeyEvent event, boolean nanoTrigger) {",
     "private void nanoPostAction(String action) {",
+    "private void nanoLetGo(KeyEvent event) {",
     "private void nanoGiveBack(ThimsyDeviceKeys.Waits.Wait kept, KeyEvent event) {",
+    "private static void nanoSendKey(KeyEvent key, KeyEvent event) {",
 )
 
 # (what is pressed, what happens). The app's keys are +key and -key; the rest are the hotkeys.
 COMBO = "+start | +select"
+# Keeping L1 or R1 lets go of Start and Select in the app (the dispatcher cancels them), so they are given back first.
+AGAIN = COMBO + " | +start given from 7 | +select given from 7"
+MENU = "app=emulator_with_a_menu "   # an app whose hotkey profile has a "menu" action
+ON_SELECT = "app=emulator_with_a_menu_on_select "   # and one that opens it at Select's press too (Flycast)
+# The app lets go of the ones it has as the last of the four is pressed.
+GONE = COMBO + " | -start given from 7 | -select given from 7"
+L1_GONE = COMBO + " | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7"
+FOUR = ("start", "select", "l1", "r1")
+
+
+def orders(app):
+    """L1, R1, Start and Select pressed in each of the 24 orders, then let go in the same one."""
+    for keys in itertools.permutations(FOUR):
+        first, last = keys[:3], keys[3]
+        # L1 or R1 on Start + Select waits for its own hotkey, and lets go of the two in the app.
+        kept = {keys[2]} if set(keys[:2]) == {"start", "select"} else set()
+        want = [f"+{k}" for k in first if k not in kept]
+        if app:   # the last one stays from the app, which lets go of the others
+            want += [f"-{k} given from 7" for k in FOUR if k in first and k not in kept]
+            if app == MENU or last == "select":
+                want.append("menu")
+        else:
+            want += [f"+{k} given from 7" for k in FOUR if k in first] if kept else []
+            want += [f"+{last}"] + [f"-{k}" for k in keys]
+        yield (app + " ".join(f"+{k}" for k in keys) + " " + " ".join(f"-{k}" for k in keys), " | ".join(want))
+
+
 CASES = {
     "the function button's hotkeys, each at its own release": [
         ("+fn +r1 500 -r1 -fn", "save"),
@@ -161,25 +194,93 @@ CASES = {
         ("+start +select +r2 -r2 -start -select", COMBO + " | ff | -start | -select"),
         ("+start +select +a -a -start -select", COMBO + " | +a | -a | -start | -select"),
     ],
-    "Start + Select + L1 + R1 runs nothing and the app gets all four": [
+    "over an emulator with a menu Start + Select + L1 + R1 opens it, once, in every order": list(orders(MENU)),
+    "one that opens its menu at Select's press gets the key only when Select stays from it": list(orders(ON_SELECT)),
+    "over an emulator with a menu": [
+        (MENU + "+start +select +l1 +r1 -r1 -l1 -select -start", GONE + " | menu"),
+        (MENU + "+start +select +r1 +l1 4000 -r1 -l1", GONE + " | menu"),   # no hold to quit
+        (MENU + "+start +select +l1 +r1 500", GONE),                        # nothing before a release
+        # No hotkey until Start and Select are let go; the next chord has them again.
+        (MENU + "+start +select +l1 +r1 -r1 -l1 +r1 -r1 -start -select +start +select +r1 -r1",
+         GONE + " | menu | +r1 | -r1 | " + COMBO + " | save"),
+        # A third button that waited runs nothing, nor the Quit Game Button's hold.
+        (MENU + "+start +select +l2 +l1 +r1 -l2 -r1 -l1", GONE + " | menu"),
+        (MENU + "persist.gammaos.hotkeys.quit=BUTTON_R1 +start +select +l1 +r1 2000 -r1 -l1", GONE + " | menu"),
+        # Start or Select slips and is pressed again last: still the four, and the app never has them all.
+        (MENU + "+start +select +l1 -start +r1 +start -l1 -r1 -start -select",
+         COMBO + " | -start | +select given from 7 | +l1 given from 7 | +r1 | -select given from 7 | "
+         "-l1 given from 7 | -r1 given from 7 | menu"),
+        (MENU + "+start +select +r1 -select +l1 +select -r1 -l1 -start -select",
+         COMBO + " | -select | +start given from 7 | +r1 given from 7 | +l1 | -start given from 7 | "
+         "-l1 given from 7 | -r1 given from 7 | menu"),
+        # The Quit Game Button's hold ends there too.
+        (MENU + "persist.gammaos.hotkeys.quit=BUTTON_L1 +start +select +l1 -start +r1 2000",
+         COMBO + " | -start | +select given from 7 | +l1 given from 7 | +r1"),
+        # After the menu, one after another: the last is kept from the app again, and nothing opens.
+        (MENU + "+start +select +l1 +r1 -l1 -r1 -select +select +l1 +r1 -r1 -l1 -select -start",
+         GONE + " | menu | +select | +l1 | -select given from 7 | -l1 given from 7"),
+        # One after the other they are two hotkeys, and one with no hotkey of its own is the app's.
+        (MENU + "+start +select +l1 -l1 +r1 -r1", COMBO + " | load | save"),
+        (MENU + "persist.gammaos.hotkeys.load=NONE +start +select +l1 -l1", COMBO + " | +l1 | -l1"),
+        (MENU + "persist.gammaos.hotkeys.load=NONE persist.gammaos.hotkeys.save=NONE +start +select +l1 +r1 -l1 -r1",
+         L1_GONE + " | menu"),
+    ],
+    "the menu opens whatever the hotkey combo is, and Start + Select does nothing else then": [
+        (MENU + "combo=" + other + " +start +select 4000 +r2 -r2 +l1 +r1 -r1 -l1 -select -start",
+         L1_GONE + " | menu") for other in ("BUTTON_THUMBL+BUTTON_THUMBR", "NONE")
+    ] + [
+        # Another combo's hotkey that waited runs nothing with it.
+        (MENU + "combo=BUTTON_THUMBL+BUTTON_THUMBR +l3 +r3 +l1 +start +select +r1 -r1 -l1",
+         "+l3 | +r3 | +start | +select | -start given from 7 | -select given from 7 | menu"),
+        (MENU + "combo=NONE +start +select +l1 -l1", COMBO + " | +l1 | -l1"),
+        (MENU + "combo=NONE +start +select +l1 +r1 menu -r1 -l1", L1_GONE),
+        ("combo=NONE +start +select +l1 +r1 -r1 -l1", COMBO + " | +l1 | +r1 | -r1 | -l1"),
+    ],
+    "no menu with Universal Hotkeys or Controller Bindings off, and none left over": [
+        (MENU + "persist.gammaos.hotkeys.enable=0 +start +select +l1 +r1 -r1 -l1", COMBO + " | +l1 | +r1 | -r1 | -l1"),
+        (MENU + "sys.gammaos.bindings.enabled=0 +start +select +l1 +r1 -r1 -l1", COMBO + " | +l1 | +r1 | -r1 | -l1"),
+        (MENU + "+start +select +l1 +r1 menu -r1 -l1", GONE),
+        (MENU + "+start +select +l1 +r1 show_overlay=1 -r1 -l1", GONE),
+        (MENU + "+start +select +l1 +r1 !-r1 -l1", GONE),
+        # Let go while Nano held the keys: the next press is its own, and gives nothing back.
+        (MENU + "+start +select +l1 +r1 sys.gammaos.nano.drop_input=1 -start -select -l1 -r1 "
+         "sys.gammaos.nano.drop_input=0 +l1 -l1", GONE + " | +l1 | -l1"),
+        (MENU + "+start +select +l1 +r1 sys.gammaos.nano.drop_input=1 -start -select -l1 "
+         "sys.gammaos.nano.drop_input=0 +l1 -l1 -r1", GONE + " | +l1 | -l1"),
+        ("+start +select +r1 sys.gammaos.nano.drop_input=1 -start -select -r1 sys.gammaos.nano.drop_input=0 menu +l1 -l1",
+         COMBO + " | +l1 | -l1"),
+        ("+start +select +r1 sys.gammaos.nano.drop_input=1 -r1 sys.gammaos.nano.drop_input=0 +l1 -l1",
+         COMBO + " | +l1 | -l1"),
+    ],
+    "with no menu to open the app gets all four in every order": list(orders("")),
+    "with no menu to open Start + Select + L1 + R1 runs nothing": [
+        ("persist.gammaos.hotkeys.load=NONE +start +select +l1 +r1 -r1 -l1", COMBO + " | +l1 | +r1 | -r1 | -l1"),
         ("+start +select +l1 +r1 -r1 -l1 -select -start",
-         COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1 | -select | -start"),
+         AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1 | -select | -start"),
         ("+start +select +r1 +l1 4000 -l1 -r1 -select -start",
-         COMBO + " | +r1 given from 7 | +l1 | -l1 | -r1 | -select | -start"),   # the hold to quit does not run
+         AGAIN + " | +r1 given from 7 | +l1 | -l1 | -r1 | -select | -start"),   # the hold to quit does not run
         ("+l1 +r1 +start +select 4000 -select -start -l1 -r1",
          "+l1 | +r1 | +start | +select | -select | -start | -l1 | -r1"),
         # No hotkey until Start and Select are let go; the next chord has them again.
         ("+start +select +l1 +r1 -r1 -l1 +r1 -r1 +r2 -r2 -start -select +start +select +r1 -r1",
-         COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1 | +r1 | -r1 | -start | -select | " + COMBO + " | save"),
+         AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1 | +r1 | -r1 | -start | -select | " + COMBO + " | save"),
         # Start and Select let go while one shoulder button waits, then the other one: the app's, both.
+        ("+start +select +l1 -start +r1 -r1 -l1",
+         COMBO + " | -start | +select given from 7 | +l1 given from 7 | +r1 | -r1 | -l1"),
         ("+start +select +l1 -start -select +r1 -r1 -l1",
          COMBO + " | -start | -select | +l1 given from 7 | +r1 | -r1 | -l1"),
+        # Start pressed again then makes it the four: no hotkey until Start and Select are let go.
+        ("+start +select +l1 -start +r1 +start -l1 -r1 +r2 -r2 -start -select",
+         COMBO + " | -start | +select given from 7 | +l1 given from 7 | +r1 | +start | -l1 | -r1 | "
+         "-start | -select"),
+        ("+l1 +r1 +start +select -l1 -r1 -start +start 4000 +r1 -r1 -start -select",
+         "+l1 | +r1 | +start | +select | -l1 | -r1 | -start | +start | +r1 | -r1 | -start | -select"),
         # A third button caught on the way runs nothing either, whichever came first.
         ("+start +select +l1 +l2 +r1 -r1 -l1 -l2 -start -select",
-         COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1 | -start | -select"),
-        ("+start +select +r2 +l1 +r1 -r1 -l1 -r2", COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1"),
+         AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1 | -start | -select"),
+        ("+start +select +r2 +l1 +r1 -r1 -l1 -r2", AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1"),
         # Nor one that was pressed with the function button and is still held.
-        ("+start +select +fn +r2 -fn +l1 +r1 -r1 -l1 -r2", COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1"),
+        ("+start +select +fn +r2 -fn +l1 +r1 -r1 -l1 -r2", AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1"),
         # The two one after the other are two hotkeys.
         ("+start +select +l1 -l1 +r1 -r1", COMBO + " | load | save"),
     ],
@@ -192,10 +293,10 @@ CASES = {
         ("persist.gammaos.hotkeys.quit=BUTTON_R1 persist.gammaos.hotkeys.quithold=0 +fn +r1 1100 -r1 -fn", "quit"),
         ("persist.gammaos.hotkeys.quit=BUTTON_R1 persist.gammaos.hotkeys.quithold=0 +fn +r1 1100", ""),
         ("persist.gammaos.hotkeys.quit=BUTTON_L1 +start +select +l1 500 +r1 2000 -r1 -l1",
-         COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1"),
+         AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1"),
         # On another button, held as the four are pressed.
         ("persist.gammaos.hotkeys.quit=BUTTON_R2 +start +select +r2 +l1 +r1 1500 -r1 -l1 -r2",
-         COMBO + " | +l1 given from 7 | +r1 | -r1 | -l1"),
+         AGAIN + " | +l1 given from 7 | +r1 | -r1 | -l1"),
         # A button with another hotkey as well: the Quit Game Button counts, on Linux too (cases.json).
         ("persist.gammaos.hotkeys.quit=BUTTON_R2 +fn +r2 1100 -r2 -fn", "quit"),
     ],

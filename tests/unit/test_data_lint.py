@@ -415,13 +415,26 @@ class Assets(util.TestCase):
             # Every action ThimsyHotkeyController runs, each with a driver, keys and modifiers it knows (HOTKEYS.md,
             # Drivers): a wrong name sends nothing, or the key without its modifier, and only the log says so.
             actions = profile.get("actions", {})
-            self.assertEqual(set(actions), known_actions, path)
+            self.assertEqual(set(actions) | {"menu"}, known_actions, path)
+            # L1 + R1 + Start + Select: the key that opens the app's own menu, or why Thimsy sends none
+            # (HOTKEYS.md). An app is not left out by oversight; the fallback's apps are not known.
+            menu = [k for k in ("no_menu", "menu_elsewhere") if k in profile] + ["menu"] * ("menu" in actions)
+            self.assertEqual(len(menu), 0 if profile["packages"] == ["*"] else 1, path)
+            for why in set(menu) - {"menu"}:
+                self.assertTrue(isinstance(profile[why], str) and profile[why].strip(), path)
+            if "menu" in actions:
+                self.assertEqual(actions["menu"].get("driver"), "key", path)
             for name, spec in actions.items():
                 where = f"{path} {name}"
                 self.assertIn(spec.get("driver"), drivers, where)
                 if spec["driver"] in ("key", "key_toggle", "key_hold"):
                     self.assertIn(spec.get("key"), key_names, where)
                 self.assertLessEqual(set(spec.get("mods", [])), modifiers, where)
+                # The button that opens the app's menu by itself: L1 + R1 + Start + Select then sends the key only
+                # where that button stayed from the app (HOTKEYS.md).
+                if "own_button" in spec:
+                    self.assertEqual(name, "menu", where)
+                    self.assertIn(spec["own_button"], ("BUTTON_START", "BUTTON_SELECT"), where)
                 # The key-down's repeat count (m64hk53): the key driver's only.
                 if "repeat" in spec:
                     self.assertEqual(spec["driver"], "key", where)
@@ -436,6 +449,16 @@ class Assets(util.TestCase):
                 if "then" in spec:
                     # It gets no fields of its own, so a driver that needs a key would send nothing.
                     self.assertIn(spec["then"], ("exit", "force_stop"), where)
+
+    def test_flycasts_select_opens_its_menu_by_itself(self):
+        """Flycast's Select opens and closes its menu (EMU_BTN_MENU), so the menu's key after it would close it:
+        both profiles say so."""
+        profiles = {os.path.basename(p): v for p, v in hotkey_profiles().items()}
+        linux = json.loads(util.slurp(os.path.join(util.ROOT, "mods", "hotkeys", "linux", "flycast.json"), text=True))
+        for profile in (profiles["flycast.json"], linux):
+            self.assertEqual(profile["actions"]["menu"]["own_button"], "BUTTON_SELECT")
+        self.assertEqual({p for p, v in profiles.items() if "own_button" in v.get("actions", {}).get("menu", {})},
+                         {"flycast.json"})
 
     def test_button_map_emulators_have_profiles(self):
         """The button map finds the emulator in front by these profiles' packages (NanoButtonMap.cpp

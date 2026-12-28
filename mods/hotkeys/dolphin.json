@@ -5,7 +5,7 @@
     "org.dolphinemu.dolphinemu",
     "org.dolphinemu.mmjr"
   ],
-  "note": "Save and load use Dolphin's selected state slot (slot 1 unless changed in a game). Fast forward turns the emulation speed limit off and on. Dolphin has no rewind. Dolphin MMJR has no hotkeys, so only quit works there.",
+  "note": "Save and load use Dolphin's selected state slot (slot 1 unless changed in a game). Fast forward turns the emulation speed limit off and on. Dolphin has no rewind. Dolphin MMJR has no hotkeys, so only quit and its menu work there.",
   "actions": {
     "save_state": {
       "driver": "key",
@@ -27,6 +27,10 @@
     },
     "disc_next": {
       "driver": "none"
+    },
+    "menu": {
+      "driver": "key",
+      "key": "BACK"
     }
   },
   "provision": [

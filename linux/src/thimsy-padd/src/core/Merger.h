@@ -247,6 +247,10 @@ class Merger {
     void giveBack(const std::set<uint16_t>& codes) {
         for (uint16_t c : codes) withheld_.erase(c);
     }
+    // Pad keys the game has that it is let go of now, though they are still held (Chords::takeLetGo: L1, R1,
+    // Start and Select over an emulator with a menu), called from inside the hook: their release goes out in
+    // the same batch, and nothing when they are really let go.
+    void letGo(const std::set<uint16_t>& codes) { withheld_.insert(codes.begin(), codes.end()); }
     // The pad keys withheld now (tests; a resync keeps them out).
     const std::set<uint16_t>& withheld() const { return withheld_; }
 

@@ -4,7 +4,7 @@
   "packages": [
     "com.joeysretro.joey64"
   ],
-  "note": "Setup gives a new Joey64 its hotkeys on F2 (save), F4 (load), F6 (fast-forward) and F8 (quit), pressed on their own. A Joey64 you have already used keeps its own hotkeys, so these do nothing there until you set them in Joey64's Controls > Hotkeys. Quit saves the game, then closes Joey64.",
+  "note": "Setup gives a new Joey64 its hotkeys on F2 (save), F4 (load), F6 (fast-forward) and F8 (quit), pressed on their own. A Joey64 you have already used keeps its own hotkeys, so these do nothing there until you set them in Joey64's Controls > Hotkeys. There L1 + R1 + Start + Select can also load, save or quit until you change those hotkeys, so open its menu with Back. Quit saves the game, then closes Joey64.",
   "actions": {
     "save_state": {
       "driver": "key",
@@ -29,6 +29,10 @@
     },
     "disc_next": {
       "driver": "none"
+    },
+    "menu": {
+      "driver": "key",
+      "key": "BACK"
     }
   },
   "provision": [

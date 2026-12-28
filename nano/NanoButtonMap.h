@@ -590,9 +590,14 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
 // ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 // button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 // Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
+// emulatorName: the profile's name, for the row of L1 + R1 + Start + Select ("Dolphin Menu"), where the
+// profile's "menu" action is a key Thimsy sends. RetroArch's own setting has its row from its reader.
 std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions,
                                  const ReaderEnv& env, const PadModel& pad,
-                                 const std::string& functionLabel, bool tapIsBack = false);
+                                 const std::string& functionLabel, bool tapIsBack = false,
+                                 const std::string& emulatorName = std::string());
+// A profile's "menu" action with this driver is what Thimsy's L1 + R1 + Start + Select sends: a key.
+bool menuDriverIsKey(const std::string& driver);
 std::map<std::string, std::string> profileActions(const std::string& profileJson);
 
 // ---- what Nano and PhoneWindowManager feed in (phases 3-5) ----

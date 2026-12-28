@@ -17,6 +17,7 @@
 #include "NanoMenuPS3.h"   // ps3:: layout for the XMB Y prompt
 #include "NanoAppFiles.h"  // sdCanon, sdUnder, sdOnShare
 #include "NanoBiosUtil.h"  // rawView, appView
+#include "NanoHotkeys.h"   // raComboSync
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
@@ -1182,8 +1183,13 @@ void NanoMenu::retroarchConfigWatchStart() {
         nanoThreadNormalPriority();
         const int fd = open("/proc/self/mounts", O_RDONLY | O_CLOEXEC);
         bool driftChecked = false;
+        std::string seen;
         for (;;) {
             const std::string cfg = retroarchConfigFile();
+            // A card's config that launches use from now on: provisioning ran at the home's start, before the
+            // card was in, and its menu combo must be right before the first game.
+            if (cfg != seen && cfg.compare(0, strlen(kRaDefCfgDir), kRaDefCfgDir) != 0) nanohotkeys::raComboSync();
+            seen = cfg;
             if (!driftChecked && cfg.compare(0, strlen(kRaDefCfgDir), kRaDefCfgDir) != 0) {
                 driftChecked = true;
                 // Through test 26 home-screen launches used the default config while the folder was

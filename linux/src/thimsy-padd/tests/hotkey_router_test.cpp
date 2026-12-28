@@ -132,6 +132,7 @@ TEST(HotkeyRouter, KeyNamesAreAndroidsKeyEventNames) {
     EXPECT_EQ(keyCodeOfName("KEYCODE_F8"), KEY_F8);   // the prefix is allowed
     EXPECT_EQ(keyCodeOfName("f4"), KEY_F4);
     EXPECT_EQ(keyCodeOfName("BACK"), KEY_BACK);  // Joey64's pause menu
+    EXPECT_EQ(keyCodeOfName("MENU"), KEY_MENU);  // M64Plus FZ's, on Android only
     EXPECT_EQ(keyCodeOfName("NOPE"), -1);
     EXPECT_EQ(keyCodeOfName("BUTTON_A"), -1);  // a pad button is no keyboard key
     EXPECT_EQ(modifierCodeOfName("CTRL"), KEY_LEFTCTRL);
@@ -712,6 +713,8 @@ TEST(HotkeyRouter, EveryEmulatorsMenuActionReachesIt) {
         r.setStage(true);
         std::vector<HotkeyOut> out;
         r.setGame(c.id, "stage 1", 0, &out);
+        // L1 + R1 + Start + Select sends it, but not to RetroArch, whose own setting opens its menu with them.
+        EXPECT_EQ(r.opensMenu(), std::string(c.id) != "retroarch") << c.id;
         r.setHeld(true, false, 1000 * kMs, &out);
         r.setHeld(false, false, 2000 * kMs, &out);
         r.runAfterThaw("menu", 2000 * kMs, &out);
@@ -721,6 +724,55 @@ TEST(HotkeyRouter, EveryEmulatorsMenuActionReachesIt) {
         out.clear();
         r.tick(2700 * kMs, &out);
         EXPECT_EQ(lines(out), c.after) << c.id;
+    }
+}
+
+TEST(HotkeyRouter, OnlyAKeyItCanSendOpensAMenu) {
+    const struct {
+        const char* actions;
+        bool opens;
+    } cases[] = {
+        {R"({"menu": {"driver": "key", "key": "TAB"}})", true},
+        {R"({"menu": {"driver": "key_sequence", "keys": ["TAB", "F1"]}})", true},
+        {R"({"menu": {"driver": "none"}})", false},
+        {R"({"menu": {"driver": "exit"}})", false},
+        {R"({"menu": {"driver": "key", "key": "NO_SUCH_KEY"}})", false},
+        {R"({"menu": {"driver": "key"}})", false},
+        {R"({"save_state": {"driver": "key", "key": "F2"}})", false},
+    };
+    for (const auto& c : cases) {
+        HotkeyRouter r;
+        HotkeyProfiles set;
+        set.add(parsed(std::string(R"({"id": "emu", "packages": ["x"], "actions": )") + c.actions + "}"));
+        r.setProfiles(set);
+        std::vector<HotkeyOut> out;
+        EXPECT_FALSE(r.opensMenu()) << c.actions;   // no game
+        r.setGame("emu", "stage 1", 0, &out);
+        EXPECT_EQ(r.opensMenu(), c.opens) << c.actions;
+        r.setGame("another", "stage 2", 0, &out);
+        EXPECT_FALSE(r.opensMenu()) << c.actions;   // a program with no profile
+    }
+}
+
+TEST(HotkeyRouter, TheButtonThatOpensTheMenuByItself) {
+    const struct {
+        const char* menu;
+        int button;
+    } cases[] = {
+        {R"({"driver": "key", "key": "TAB"})", -1},
+        {R"({"driver": "key", "key": "TAB", "own_button": "BUTTON_SELECT"})", BTN_SELECT},
+        {R"({"driver": "key", "key": "TAB", "own_button": "BUTTON_START"})", BTN_START},
+        {R"({"driver": "key", "key": "TAB", "own_button": "BUTTON_A"})", -1},
+    };
+    for (const auto& c : cases) {
+        HotkeyRouter r;
+        HotkeyProfiles set;
+        set.add(parsed(std::string(R"({"id": "emu", "packages": ["x"], "actions": {"menu": )") + c.menu + "}}"));
+        r.setProfiles(set);
+        std::vector<HotkeyOut> out;
+        EXPECT_EQ(r.menuButton(), -1) << c.menu;   // no game
+        r.setGame("emu", "stage 1", 0, &out);
+        EXPECT_EQ(r.menuButton(), c.button) << c.menu;
     }
 }
 

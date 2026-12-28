@@ -228,7 +228,7 @@ Sources:
 - Remaps in `/storage/emulated/0/RetroArch/config/remaps` (2794). Config dir `/storage/emulated/0/RetroArch/config` (3183).
 - The shipped core overrides contain no `input_` keys, and `config/remaps/` is empty.
 - Core options that matter: `PicoDrive.opt:8` `picodrive_input1="3 button pad"`; `SwanStation.opt:16`, `:60`.
-- RetroArch's own hotkeys: enable = Select (`input_enable_hotkey_btn="109"`, 257); Select+L2 load (298), Select+R2 save (2822), Select+R1 fast-forward (2861); menu = L3+R3 (`input_menu_toggle_gamepad_combo=2`, 304; Linux's default is L1+R1+Start+Select, 3, HOTKEYS.md). These go to the hotkeys section with physical labels.
+- RetroArch's own hotkeys: enable = Select (`input_enable_hotkey_btn="109"`, 257); Select+L2 load (298), Select+R2 save (2822), Select+R1 fast-forward (2861); menu = L3+R3 (`input_menu_toggle_gamepad_combo=2`, 304; Linux's default is L1+R1+Start+Select, 3, HOTKEYS.md). These go to the hotkeys section with physical labels. Since 2026-12-27 Android's config has the combo 3 too and no hotkey button; the Select rows show only where the user kept or set them.
 - **`network_cmd_enable` is absent, so it is false** (`config.def.h:1466`). The hotkey profile provisions only keyboard keys (`mods/hotkeys/retroarch.json`).
 
 **Bind resolution** (what the reader reproduces)

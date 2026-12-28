@@ -220,6 +220,56 @@ enum class MameMigrated : uint8_t {
 // touched. The caller holds kRaConfigLock.
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 
+// The names in dir (never through a link) that are folders (dirs) or plain files ending in suffix.
+// *complete turns false when dir is there but could not be read to its end.
+std::vector<std::string> raListed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete);
+// Whether dir, as root reaches it, is on a card or drive that is not mounted now. Nothing is mounted on a
+// folder of kRaVolumes that is on the same file system as kRaVolumes itself.
+bool raOnAbsentVolume(const std::string& dir);
+
+// ---- RetroArch's menu on L1 + R1 + Start + Select, once (Android; DECISIONS.md CU-ARCD-RA-MENU-3) ----
+
+// The configs Thimsy shipped until 2026-12-27 have Select as RetroArch's hotkey button
+// (input_enable_hotkey_btn 109). RetroArch stops reading the pad a moment after that button goes down, so a
+// menu combo with Select in it does not open the menu. So the combo goes to 3 only together with that button
+// and every pad hotkey it guards: without it each of them would fire on its own button in a game. It is
+// one decision for a whole config, and all or nothing. It is made only where
+//  - the hotkey button is the shipped one,
+//  - every other pad hotkey (raPadHotkey) has its shipped value, the trigger axis Nano put it on, or none,
+//  - the menu combo is the shipped L3 + R3 (2), or the Hold Start (7) Nano made of it, and
+//  - no override (<config folder>/<core>/*.cfg) binds a pad hotkey: it counts on the same hotkey button.
+// Anything else is a setup of the user's own, left as it is.
+// A hotkey that is off is "nul", but for kRaBlockedHotkeys, which get kRaNoButton: RetroArch takes a "nul" hotkey
+// from the controller's autoconfig profile, and those bring two of its own that would then act in a game, on one
+// button (74 of the 225 profiles in Thimsy's RetroArch give the pad's menu button, or L2, L3 or R3, to
+// the menu; one gives L3 to fast forward). The shipped setup's own values kept them out before.
+// Either way the config gets kRaMenuSetKey in the same write, and is never looked at again: every later
+// choice of the user's stays. RetroArch keeps a setting it does not know when it saves its config, and the
+// mark goes wherever the file goes (its folder moved to a card or back, a card put into another device),
+// which a record by path would not. New installs have the mark from the image (scripts/ra_menu_combo.py).
+inline constexpr const char* kRaMenuSetKey = "thimsy_menu_combo_set";
+// A key code no controller sends (Android's end at a few hundred) and no hat: a hotkey on it never acts.
+inline constexpr const char* kRaNoButton = "1000";
+inline constexpr const char* kRaBlockedHotkeys[] = {"input_menu_toggle_btn", "input_toggle_fast_forward_btn"};
+
+// A setting that puts one of RetroArch's own hotkeys (its hotkey button too) on a pad's button or axis or on
+// a mouse button: input_<name>_btn, _axis or _mbtn, but no player's bind.
+bool raPadHotkey(const std::string& key);
+
+enum class RaMenu : uint8_t {
+    kSet,           // changed now, and marked
+    kKept,          // a setup of the user's own: marked, nothing else changed
+    kAlreadyDone,   // marked before
+    kNoFile,        // not there: tried again (a card that is out gets its turn when it is back)
+    kWaits,         // it, or an override, cannot be seen or written now (its config folder is on a card that
+                    // is out): nothing changed, tried again
+};
+// cfg: a retroarch.cfg as root reaches it. defaultDir and raw: as raConfigDirFor. nanosSeven: Nano has moved a
+// menu combo to 7 (hkcombo::kRaComboMovedProp). Not while RetroArch runs: it writes its config when it
+// closes. The caller holds kRaConfigLock.
+RaMenu raMenuComboOnce(const std::string& cfg, const std::string& defaultDir,
+                       const std::function<std::string(const std::string&)>& raw, bool nanosSeven);
+
 // ---- W40-D2d: the core options a platform sets (CU-CORES-4) ----
 
 // One core's option values, written under the ifUnset rule: a key the file has, whatever its value,

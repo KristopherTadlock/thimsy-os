@@ -30,6 +30,10 @@ not a shape checker. It fails on:
   Controller Enable (onceIfDefault, ini_section/json_players/json_slots,
   YabaSanshiro 2's player-1 "once", M64Plus FZ's playerMap "once"), so with it stored Off no player rule
   writes or records;
+- RetroArch's menu combo L1 + R1 + Start + Select with a hotkey button on
+  one of those four, or a pad hotkey of RetroArch's with no hotkey button,
+  in what the image makes of retroarch.cfg, or a profile rule that sets
+  one of them (CU-ARCD-RA-MENU-3);
 - a duplicate JSON key in any file it reads (json.load would keep the
   last silently), or a provision rule that names a slot ("Thimsy
   Player" or a slot descriptor) without being a player rule in the
@@ -43,6 +47,8 @@ import json
 import os
 import re
 import sys
+
+import ra_menu_combo   # beside this file
 
 D = {n: hashlib.sha1((":045e:0b13:uniqueId:thimsy-player-%d" % n).encode()).hexdigest()
      for n in range(1, 17)}
@@ -64,7 +70,9 @@ RULE_KEYS = {"file", "format", "mode", "values", "defaults", "section",
              "binds", "separator", "assign", "freeKey", "stickClicks",
              "unique", "players", "slots", "onlyDefaults"}
 PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision",
-                "pause"}   # the menu's pause of a RetroArch-family app (OA-71)
+                "pause",   # the menu's pause of a RetroArch-family app (OA-71)
+                # Why there is no "menu" action: the app's own buttons open its menu, or it has none.
+                "menu_elsewhere", "no_menu"}
 
 # players.txt, exactly: package -> (limit, standby, menu).
 EXPECTED_PLAYERS = {}
@@ -520,19 +528,42 @@ def expected_player_rules():
     return exp
 
 
-RA_MENU_COMBO = "input_menu_toggle_gamepad_combo"
-
-
 def check_retroarch_menu_combo(root):
-    """Android's RetroArch keeps its shipped menu combo, L3 + R3. Linux's, L1 + R1 + Start +
-    Select (3), would not open the menu here: Select is RetroArch's hotkey button in the shipped
-    config, and RetroArch stops reading the pad's buttons while it is held (docs/linux/DECISIONS.md
-    CU-ARCD-RA-MENU-3). A change must free Select in the same step."""
-    for rel in ("mods/hotkeys/retroarch.json", "mods/10-update-emulators.sh"):
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            if RA_MENU_COMBO in f.read():
-                return fail("%s sets RetroArch's menu combo; see CU-ARCD-RA-MENU-3" % rel)
-    return 0
+    """RetroArch's menu combo L1 + R1 + Start + Select (3) and a hotkey button on one of those four
+    never ship together (the menu would not open), and no pad hotkey ships without a hotkey button
+    (it would fire on its own in a game): docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3."""
+    bad = 0
+    # What the image's step makes of the payload's hotkeys, on the trigger keys and on the axes.
+    for state in ("btn", "axis"):
+        other = "axis" if state == "btn" else "btn"
+        cfg = "".join('%s = "%s"\n' % kv for kv in ra_menu_combo.SHIPPED
+                      if not re.fullmatch("input_(save|load)_state_" + other, kv[0]))
+        made = ra_menu_combo.set_up(cfg + '%s = "2"\n' % ra_menu_combo.COMBO)[0]
+        for says in ra_menu_combo.problems(made):
+            bad += fail("scripts/ra_menu_combo.py: %s" % says)
+        if '%s = "3"\n' % ra_menu_combo.COMBO not in made:
+            bad += fail("scripts/ra_menu_combo.py does not set the menu combo")
+    # The image runs it, after the last other step that changes the config's binds.
+    with open(os.path.join(root, "mods/10-update-emulators.sh"), encoding="utf-8") as f:
+        text = f.read()
+    ran = [m.start() for m in re.finditer(
+        r'^python3 -I "\$MODS/\.\./scripts/ra_menu_combo\.py" \\\n'
+        r'  "\$work/tree/sdcard/Android/data/com\.retroarch\.aarch64/files/retroarch\.cfg"$', text, re.M)]
+    binds = [m.start() for m in re.finditer(r"^python3 -I - .*(?:\\\n.*)*files/retroarch\.cfg\"", text, re.M)]
+    if len(ran) != 1 or not binds or ran[0] < max(binds):
+        bad += fail("mods/10-update-emulators.sh does not run ra_menu_combo.py after its other steps on "
+                    "retroarch.cfg (CU-ARCD-RA-MENU-3)")
+    # An existing config is one decision, made by Nano (raMenuComboOnce): no rule changes a part of it. No
+    # rule may give the slots' autoconfig profile a hotkey either.
+    profile = load_json_strict(os.path.join(root, "mods/hotkeys/retroarch.json"))
+    for rule in profile.get("provision", []):
+        names = list(rule.get("values", {}))
+        if rule.get("onceFile"):
+            names = [k for k, _v in ra_menu_combo.SHIPPED if k in rule.get("template", "")]
+        for key in names:
+            if key == ra_menu_combo.COMBO or ra_menu_combo.pad_hotkey(key):
+                bad += fail("retroarch.json sets %s; see CU-ARCD-RA-MENU-3" % key)
+    return bad
 
 
 def is_player_rule(pid, rule):
