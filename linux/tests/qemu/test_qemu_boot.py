@@ -992,7 +992,7 @@ class AskedForTest(unittest.TestCase):
             env = dict(os.environ, THIMSY_QEMU="1", THIMSY_QEMU_IMAGES=empty)
             r = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "QemuBootTest"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
-        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotEqual(r.returncode, 0, r.stdout)   # 1, or 5 from Python 3.12 on
         self.assertIn("nothing was booted: ", r.stdout)
 
 
