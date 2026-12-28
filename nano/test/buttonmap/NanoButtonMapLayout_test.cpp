@@ -789,6 +789,29 @@ const TextBox* textOf(const Item& it, const std::string& text) {
 
 }  // namespace
 
+// Settings > Font Size at its largest (1.30) on the small screens: the text is larger where nothing wraps,
+// never smaller than at the normal size, and everything still has its place.
+TEST(ButtonMapLayout, LargestFontSize) {
+    EXPECT_EQ(21, bodyPxFor(640, 480, 1.30f));
+    EXPECT_EQ(31, bodyPxFor(720, 720, 1.30f));
+    for (const auto& sc : scenes())
+        for (const Size sz : {Size{640, 480}, Size{720, 720}}) {
+            SCOPED_TRACE(sc.first + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h));
+            Layout normal, large;
+            ASSERT_TRUE(layout(sc.second, assets(), sz.w, sz.h, &normal));
+            Scene s = sc.second;
+            s.fontScale = 1.30f;
+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &large));
+            const std::string d = dump(large);
+            EXPECT_GE(large.bodyPx, normal.bodyPx) << d;
+            if (sc.first == "snes" || sc.first == "n64_table") EXPECT_EQ(bodyPxFor(sz.w, sz.h, 1.30f), large.bodyPx) << d;
+            checkInside(large, d);
+            for (const auto& it : large.items) EXPECT_LE(it.h, large.body.h) << d;
+            if (!s.rows.empty()) EXPECT_EQ((int)s.rows.size(), large.rowsPlaced) << d;
+            EXPECT_EQ((int)s.hotkeys.size(), large.hotkeysPlaced) << d;
+        }
+}
+
 // Cases 19, 20, 21: the table's third column at every size (portrait too: the label under the console
 // name), a 24-character label wrapping inside its column, every row once, right to left mirrored.
 TEST(ButtonMapLabelsLayout, ThreeColumnTable) {

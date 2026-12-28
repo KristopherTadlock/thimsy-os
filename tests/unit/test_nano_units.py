@@ -3763,6 +3763,11 @@ class OverlayGateWiring(util.TestCase):
         # nano-144's NanoSuspendPlan.h is part of NanoOverlayPause.h on the fork (W39-SYNC035B).
         self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoOverlayPause.h"))
 
+    def test_the_button_map_has_the_users_font_size(self):
+        """Its table and its label editor alike (the sizes themselves: NanoButtonMapLayout_test)."""
+        body = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "static void bmapPrepareScene(NanoBmapUi* ui) {")
+        self.assertLess(body.index("s.fontScale = ps3::gFontScale"), body.index("if (ui->editing)"))
+
     def test_anbernic_start_asks_the_gate_over_a_game_only(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")
         run = self.body(inp, "void NanoMenu::menuChordRun(int hotkey, int fd) {")

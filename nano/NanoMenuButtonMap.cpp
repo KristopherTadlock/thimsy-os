@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoMenuPS3.h"   // ps3::gFontScale
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/LaunchWatch.h"  // the launch that runs in front (Linux)
@@ -402,6 +403,7 @@ static void bmapNextView(NanoBmapUi* ui) {
 // The scene as shown now: the view (drawing or table) and the user's language.
 static void bmapPrepareScene(NanoBmapUi* ui) {
     bmart::Scene& s = ui->scene;
+    s.fontScale = ps3::gFontScale > 0.0f ? ps3::gFontScale : 1.0f;   // the user's Font Size
     if (ui->editing) {   // edit mode: always the table (bmapEditScene)
         s.table = true;
         return;
