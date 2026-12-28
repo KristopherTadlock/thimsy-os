@@ -579,12 +579,12 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 | Input | Does |
 |---|---|
 | Power, released before 0.5 s | Sleep. |
-| Power, held 0.5 s | Nano or a game in front: `sys.thimsy.key.power_long` (PhoneWindowManager's long press; parity plan item 5). Neither: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 0.5 s, while the key is still held. |
+| Power, held 0.5 s | Nano or a game in front: `sys.thimsy.key.power_long` (PhoneWindowManager's long press; parity plan item 5). Neither: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 0.5 s, while the key is still held. While the device sleeps with the kernel up (a doze, a sleep without a suspend) it wakes the device instead, unless the lid is closed. |
 | Power, held 7 s | Whatever is in front: the orderly shutdown (the `poweroff` request's steps, the game closed first). At the deadline the session reads the key's state from the kernel (`EVIOCGKEY`), so a release it missed ends the hold. |
 | Power, held 12 s with no shutdown under way | Power off at once, without waiting for the game. |
 | 60 s after a shutdown that followed a 7 s hold began | If the device still runs: sync, every block-backed mount remounted read-only, power off from the kernel. A process the session forks when the shutdown is seen under way does it, so a stuck session cannot keep it from happening; on fake hardware it only writes `/run/thimsy/session/emergency`. |
 | Power, within 1 s of waking | Ignored for sleep (the press that woke the device). The 7 s hold still counts it. |
-| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> -M sset <control> playback <level>%` (`-M`: the level follows loudness, CU-FIRST-BOOT-18), `sys.thimsy.hud.volume` at each step; the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` (with Multi-Volume on, the output's own key) once the keys rest (1 s after the last press or repeat: each persist write is fsynced). The built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. On a Bluetooth sink, bluez-alsa's control (Volume per output, above). |
+| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> -M sset <control> playback <level>%` (`-M`: the level follows loudness, CU-FIRST-BOOT-18), `sys.thimsy.hud.volume` at each step; nothing while the screen is off, but in a doze while Nano plays music (`sys.gammaos.nano.media.state` is `playing`); the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` (with Multi-Volume on, the output's own key) once the keys rest (1 s after the last press or repeat: each persist write is fsynced). The built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. On a Bluetooth sink, bluez-alsa's control (Volume per output, above). |
 | Function + Volume (`sys.thimsy.padd.fn` is `1`) | A game in front (or no Nano): Nano's brightness level moves one step (26 of 255, or 255 / `device.json` `power.brightness_steps`; 1 to 255), the backlight follows as the `brightness` request sets it, and the level is kept in `persist.gammaos.nano.brightness` once the keys rest (1 s). Nano's menu in front (no game, or the Quick Menu raised): nothing, since Nano steps it itself. The volume never moves while the function button is held. |
 | Sleep (`KEY_SLEEP`) | Sleep; never a wake (Android's KEYCODE_SLEEP). |
 | Brightness up or down (`KEY_BRIGHTNESSUP`, `DOWN`, and autorepeat) | Nano's brightness level moves one step, as function + Volume does with a game in front, whatever is in front (Nano reads no brightness keys). |
@@ -664,7 +664,10 @@ session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP
 group, every backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
 1 s or more after the doze began and with the lid open, wakes it instead: the backlights back, SIGCONT
-to the game, `sys.thimsy.power.state=awake`. Opening the lid wakes it the same way, as on Android,
+to the game, `sys.thimsy.power.state=awake`. So does Power held 0.5 s, while it is still held: Nano is
+not asked for its Power menu or Quick Menu, the release is no new sleep, and the 7 s hold counts from the
+press as ever. The volume and brightness keys do nothing in a doze, except the volume keys while Nano's
+player plays on behind the dark screen. Opening the lid wakes it the same way, as on Android,
 on a clamshell such as the RG35XXSP: the doze keeps the device up, so the kernel's lid wake never
 comes, and without this the screen would stay dark and the game stopped until the scrape ends.
 Another sleep asked for while dozing (the lid, Nano's `sleep` request) changes nothing. The session

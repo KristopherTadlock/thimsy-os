@@ -364,6 +364,7 @@ class Session : public Services {
     void holdScreenOff(const SleepPlan& plan);
     void wakeAfterACrash();
     void execStep(const Step& s);
+    bool volumeKeysCount() const;
     void stepVolume(int dir);
     void setVolumeLevel(int percent);
     VolumeOutput volumeOutputNow() const;
@@ -1890,9 +1891,9 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 if (!dozing_) doSleep();
                 break;
             case KeyAction::PowerLongPress: {
-                // A device that seems not to wake gets a long press sooner or later: it wakes too.
-                // So does one while a charger's wake is kept dark, which nobody asked to be.
-                if (holding_ || (dozing_ && screenDark_)) {
+                // A device that seems not to wake gets a long press sooner or later: behind a dark screen it
+                // wakes, and never asks Nano for a menu. The release then does nothing (KeyMachine).
+                if (dozing_) {
                     if (!keys_.lidClosed()) wakeFromDoze();
                     break;
                 }
@@ -1908,12 +1909,12 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 log(std::string("key: power long press for ") + who);
                 break;
             }
-            // A suspended device hears no volume key, and neither does one that sleeps without a
-            // suspend: in a bag they get pressed, and the brightness chord would light the screen.
-            case KeyAction::VolumeUp: if (!holding_) stepVolume(+1); break;
-            case KeyAction::VolumeDown: if (!holding_) stepVolume(-1); break;
-            case KeyAction::BrightnessUp: if (!holding_) stepBrightnessKey(+1); break;
-            case KeyAction::BrightnessDown: if (!holding_) stepBrightnessKey(-1); break;
+            // A suspended device hears no volume key, and neither does one that sleeps or dozes with the
+            // kernel up: in a bag they get pressed, and the brightness chord would light the screen.
+            case KeyAction::VolumeUp: if (volumeKeysCount()) stepVolume(+1); break;
+            case KeyAction::VolumeDown: if (volumeKeysCount()) stepVolume(-1); break;
+            case KeyAction::BrightnessUp: if (!dozing_) stepBrightnessKey(+1); break;
+            case KeyAction::BrightnessDown: if (!dozing_) stepBrightnessKey(-1); break;
             case KeyAction::LidOpen:
                 // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
                 // already woken the device; a doze keeps it up, so the session wakes it here, or the
@@ -1922,6 +1923,12 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 break;
         }
     }
+}
+
+// With the screen off the volume keys count only for music that is heard: in a doze at the home Nano's
+// player goes on (as on Android, where they work with the screen off while music plays).
+bool Session::volumeKeysCount() const {
+    return !dozing_ || (!holding_ && store_->get(kKeyMediaState) == "playing");
 }
 
 void Session::stepVolume(int dir) {
