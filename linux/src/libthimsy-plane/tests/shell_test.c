@@ -27,6 +27,19 @@
  *                   other's commits
  *   modeset_vblank  a mode set while path (b) waits for its vblank: the plane is down before it, and the
  *                   menu comes back after it
+ *   keep_killed     `keep on` (CU-ARCD-19) on the ARC-D, where a plane turns the program and the menu is on
+ *                   the primary: each launcher picture is given up on its plane, the program's own frames
+ *                   add no framebuffer, nothing leaks, and the picture stays when the program is killed
+ *   keep_not_asked, keep_refused, keep_off, keep_hide, keep_hide_refused, keep_left_off
+ *                   without it, on a kernel that gives none up, and once it is taken back, the picture goes
+ *                   with the game as before
+ *   keep_retroarch_leaves, keep_found_id_again, keep_sdl_leaves
+ *                   the programs' own ways out (the CRTC they found, their plane or the CRTC off, the device
+ *                   and the caps gone) leave the picture where it is
+ *   keep_game_goes_on, keep_reinit
+ *                   a program that shows a frame of its own again gets its mode set, and the launcher is back
+ *                   above it on the same plane
+ *   keep_afbc       the ARC, the menu on Cluster0: Nano's buffers are added again with their modifier
  *   flood           an overlay that never stops sending: the menu comes up all the same
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
  *   quad_turned     path (c) over a port the hook turns by a copy: the menu goes into the turned buffer,
@@ -6948,6 +6961,369 @@ static void scenario_turn_legacy_restore(void) {
     no_violations();
 }
 
+/* ---- The launcher's picture outlives the game (`keep on`, CU-ARCD-19) ------------------------------ */
+
+/* The menu is up with buffer 0 and `keep on` is taken: its framebuffer on plane, given up. */
+static uint32_t keep_up(overlay* o, uint32_t plane_id) {
+    ov_send(o, "frame 0");
+    ov_send(o, "show");
+    CHECK(ov_expect(o, "shown", 2000), "shown:\n%s", fk_log());
+    CHECK(fk_log_count("closefb") == 0, "nothing is given up before it is asked for");
+    ov_send(o, "keep on");
+    sleep_ms(100);
+    CHECK(fk_log_count("closefb") == 1 && fk_plane_fb(plane_id) != 0, "the picture on plane %u given up:\n%s",
+          (unsigned)plane_id, fk_log());
+    return fk_plane_fb(plane_id);
+}
+
+/* RetroArch on the ARC-D: Cluster0 turns its frames, the menu is on Esmart0. */
+static int keep_retroarch(overlay* o, game* g, drmModeModeInfo* saved, uint32_t* found, int id_again) {
+    game nano;
+    drmModeModeInfo mode;
+    drmModeCrtcPtr c;
+    uint32_t conn = 70;
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(o);
+    memset(&nano, 0, sizeof(nano));
+    game_buffers(&nano, 480, 640); /* "Starting...", which Nano gave up */
+    fk_set_plane_fb(ESMART0, CRTC, nano.fbs[0]);
+    drmModeCloseFB(GAME_FD, nano.fbs[0]);
+    fk_log_clear();
+    thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_PLANE_ONLY);
+    c = drmModeGetCrtc(GAME_FD, CRTC);
+    *saved = c->mode;
+    *found = c->buffer_id;
+    drmModeFreeCrtc(c);
+    if (id_again) fk_set_plane_fb(ESMART0, CRTC, 0); /* the last reference: the id is free */
+    legacy_open(g, THIMSY_TURN_PLANE_ONLY, &mode);
+    memset(&v, 0, sizeof(v));
+    v.g.fd = GAME_FD;
+    vk_images(&v, 640, 480, FK_AFBC_MOD);
+    *g = v.g;
+    g->gbm = gbm_create_device(GAME_FD);
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g->fbs[0], 0, 0, &conn, 1, &mode) == 0, "the mode set:\n%s", fk_log());
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g->fbs[1], EVENT, UD) == 0, "a flip");
+    return ov_accept(o, 3000) && ov_expect(o, "hello 1 ", 1000) && ov_expect(o, "path a", 1000);
+}
+
+static void scenario_keep_killed(void) {
+    overlay o;
+    vk_game v;
+    uint32_t kept, next;
+    int mark, i, handles, fbs;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "started:\n%s", fk_log());
+    vk_run(&v);
+    kept = keep_up(&o, ESMART0);
+    /* The program goes on, and names the menu's plane with every frame of its own. */
+    mark = fk_log_lines();
+    i = frames(&v.g);
+    while (frames(&v.g) < i + 60) sleep_ms(10);
+    CHECK(log_find("atomic", mark, "41.FB_ID=", "51.FB_ID=") >= 0 && log_find("addfb", mark, NULL, NULL) < 0 &&
+              log_find("closefb", mark, NULL, NULL) < 0 && fk_plane_fb(ESMART0) == kept,
+          "60 frames of the program's on the one framebuffer");
+    /* The launcher goes on drawing: every buffer that comes to the plane is given up there. */
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000), "the next picture");
+    next = fk_plane_fb(ESMART0);
+    CHECK(next != kept && fk_log_count("closefb") == 2, "given up as well:\n%s", fk_log());
+    handles = fk_handles_open();
+    fbs = fk_fbs_live();
+    for (i = 0; i < 6; i++) {
+        ov_send(&o, i & 1 ? "frame 1" : "frame 0");
+        CHECK(ov_expect(&o, i & 1 ? "release 0" : "release 1", 1000), "picture %d", i);
+    }
+    CHECK(fk_handles_open() == handles && fk_fbs_live() == fbs && fk_log_count("closefb") == 8,
+          "nothing leaks: %d and %d handles, %d and %d framebuffers", handles, fk_handles_open(), fbs, fk_fbs_live());
+    next = fk_plane_fb(ESMART0);
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    game_stop(&v.g);
+    no_violations();
+    fk_close_card(); /* killed: none of the hook's code runs */
+    CHECK(fk_plane_fb(ESMART0) == next && next != 0 && fk_plane_crtc(ESMART0) == CRTC && fk_plane_fb(CLUSTER0) == 0,
+          "the launcher's picture stays, the program's goes");
+}
+
+static void scenario_keep_not_asked(void) {
+    overlay o;
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "started");
+    vk_run(&v);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 2000), "shown");
+    game_stop(&v.g);
+    fk_close_card();
+    CHECK(fk_plane_fb(ESMART0) == 0 && fk_log_count("closefb") == 0, "the Quick Menu goes with its game:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_keep_retroarch_leaves(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo saved;
+    uint32_t conn = 70, kept, found;
+    int mark;
+    CHECK(keep_retroarch(&o, &g, &saved, &found, 0), "started:\n%s", fk_log());
+    kept = keep_up(&o, ESMART0);
+    mark = fk_log_lines();
+    /* Its drm_ctx's way out: the CRTC it found, its framebuffers, its device, its descriptor. */
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, found, 0, 0, &conn, 1, &saved) == 0, "its restore succeeds");
+    CHECK(log_find("setcrtc", mark, NULL, NULL) < 0 && fk_plane_fb(ESMART0) == kept, "and changes nothing:\n%s", fk_log());
+    CHECK(fk_plane_fb(CLUSTER0) == 0 && fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0, "its own plane is given back");
+    drmModeRmFB(GAME_FD, g.fbs[0]);
+    drmModeRmFB(GAME_FD, g.fbs[1]);
+    eglTerminate(fk_egl_display());
+    gbm_device_destroy(g.gbm);
+    CHECK(fk_plane_fb(ESMART0) == kept, "nor does the device going:\n%s", fk_log());
+    drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 0);
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, 0, 0, 0, NULL, 0, NULL) == 0 && fk_plane_fb(ESMART0) == kept,
+          "nor the CRTC turned off after that:\n%s", fk_log());
+    no_violations();
+    fk_close_card();
+    CHECK(fk_plane_fb(ESMART0) == kept && fk_plane_crtc(ESMART0) == CRTC, "the launcher's picture stays:\n%s", fk_log());
+}
+
+/* The id RetroArch found on the CRTC was freed at its first frame and given to a buffer of its own. */
+static void scenario_keep_found_id_again(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo saved;
+    uint32_t conn = 70, kept, found, w = 0, h = 0;
+    CHECK(keep_retroarch(&o, &g, &saved, &found, 1), "started:\n%s", fk_log());
+    CHECK(fk_fb_size(found, &w, &h) && w == 640 && h == 480, "%u is RetroArch's own now (%ux%u)", found, w, h);
+    kept = keep_up(&o, ESMART0);
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, found, 0, 0, &conn, 1, &saved) == 0 && fk_plane_fb(ESMART0) == kept,
+          "still what it found, not a frame of its own:\n%s", fk_log());
+    no_violations();
+}
+
+/* A program that does not quit and lights the screen again with a frame of its own (Joey64, CU-ARCD-17). */
+static void scenario_keep_game_goes_on(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    keep_up(&o, 31);
+    game_stop(&g);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 50;
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0 && fk_log_count("setcrtc") == 1,
+          "its mode set is made:\n%s", fk_log());
+    game_run(&g, EVENT);
+    sleep_ms(200);
+    CHECK(fk_plane_fb(31) != 0 && fk_log_count("closefb") == 1, "the launcher is up again, and kept:\n%s", fk_log());
+    ov_send(&o, "keep off");
+    sleep_ms(100);
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(31) == 0, "hidden:\n%s", fk_log());
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_keep_off(void) {
+    overlay o;
+    vk_game v;
+    uint32_t kept;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "started");
+    vk_run(&v);
+    kept = keep_up(&o, ESMART0);
+    ov_send(&o, "keep off");
+    sleep_ms(200);
+    CHECK(fk_plane_fb(ESMART0) != 0 && fk_plane_fb(ESMART0) != kept && fk_log_count("closefb") == 1,
+          "the same picture on a framebuffer of the hook's own:\n%s", fk_log());
+    game_stop(&v.g);
+    fk_close_card();
+    CHECK(fk_plane_fb(ESMART0) == 0, "which goes with the game");
+    no_violations();
+}
+
+static void scenario_keep_hide(void) {
+    overlay o;
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "started");
+    vk_run(&v);
+    keep_up(&o, ESMART0);
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(ESMART0) == 0, "`hide` takes it down:\n%s", fk_log());
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && fk_plane_fb(ESMART0) != 0 && fk_log_count("closefb") == 1,
+          "the next menu is the game's alone:\n%s", fk_log());
+    game_stop(&v.g);
+    no_violations();
+}
+
+/* The plane refuses to go off by a commit: the picture that was given up is still taken down. */
+static void scenario_keep_hide_refused(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    keep_up(&o, 31);
+    game_stop(&g);
+    fk_refuse_off(31, 1);
+    ov_send(&o, "hide");
+    sleep_ms(120);
+    fk_refuse_off(31, 0);
+    CHECK(ov_expect(&o, "hidden", 3000) && fk_plane_fb(31) == 0, "taken down:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_keep_refused(void) {
+    overlay o;
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    fk_refuse_closefb(1);
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "started");
+    vk_run(&v);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 2000), "shown");
+    ov_send(&o, "keep on");
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000), "the menu goes on");
+    CHECK(fk_log_count("no-closefb") == 1, "asked once:\n%s", fk_log());
+    game_stop(&v.g);
+    fk_close_card();
+    CHECK(fk_plane_fb(ESMART0) == 0, "dark, as before");
+    no_violations();
+}
+
+/* Cluster0 above a game on the primary (the ARC): Nano's AFBC buffers are added again as they came. */
+static void scenario_keep_afbc(void) {
+    overlay o;
+    game g;
+    int fds[3], i, handles;
+    uint32_t kept;
+    char line[256];
+    dev_arc();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "alloc 0 3 ", 1000), "connected");
+    for (i = 0; i < 3; i++) {
+        fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
+        if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
+    }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 640 480 2560 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3);
+    for (i = 0; i < 3; i++) close(fds[i]);
+    game_run(&g, EVENT);
+    keep_up(&o, 51);
+    handles = fk_handles_open();
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000), "the next picture");
+    fk_log_clear();
+    ov_send(&o, "frame 0");
+    CHECK(ov_expect(&o, "release 1", 1000) && log_find("addfb", 0, "mod=0x800000000000071", "fmt=AR24") >= 0 &&
+              fk_handles_open() == handles,
+          "added again with its modifier:\n%s", fk_log());
+    kept = fk_plane_fb(51);
+    game_stop(&g);
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, 0, 0, 0, NULL, 0, NULL) == 0 && fk_log_count("setcrtc") == 0,
+          "the CRTC stays lit:\n%s", fk_log());
+    fk_close_card();
+    CHECK(fk_plane_fb(51) == kept && fk_plane_fb(41) == 0, "the launcher over a primary that is off");
+    no_violations();
+}
+
+/* Thimsy's SDL's own turn: it takes its plane off in a mode set commit (THIMSY_PlaneOff). */
+static void scenario_keep_sdl_leaves(void) {
+    overlay o;
+    game g;
+    drmModeAtomicReqPtr req;
+    uint32_t kept;
+    int mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    CHECK(cluster_connect(&o, &g) && ov_expect(&o, "path a", 1000), "connected");
+    cluster_run(&g);
+    kept = keep_up(&o, ESMART0);
+    game_stop(&g);
+    mark = fk_log_lines();
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_FB_ID, 0);
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_CRTC_ID, 0);
+    CHECK(drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0, "its plane off");
+    drmModeAtomicFree(req);
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 0);
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, 0);
+    CHECK(drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0, "the CRTC off");
+    drmModeAtomicFree(req);
+    CHECK(log_find("atomic", mark, "41.FB_ID=0", NULL) < 0 && log_find("atomic", mark, "40.ACTIVE=0", NULL) < 0 &&
+              fk_plane_fb(ESMART0) == kept,
+          "neither reaches the launcher's picture:\n%s", fk_log());
+    fk_close_card();
+    CHECK(fk_plane_fb(ESMART0) == kept && fk_plane_fb(CLUSTER0) == 0, "which stays");
+    no_violations();
+}
+
+/* The game makes its video again instead of ending: the menu finds its own plane under its last picture. */
+static void scenario_keep_reinit(void) {
+    overlay o;
+    game g;
+    uint32_t kept;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    kept = keep_up(&o, 31);
+    game_video_gone(&g);
+    CHECK(fk_plane_fb(31) == kept, "left on its plane:\n%s", fk_log());
+    game_start(&g, 640, 480);
+    game_run(&g, EVENT);
+    CHECK(ov_expect(&o, "buffers 0 3 ", 2000), "new buffers");
+    ov_send(&o, "frame 0");
+    sleep_ms(200);
+    CHECK(fk_plane_fb(31) != 0 && fk_plane_fb(31) != kept && fk_log_count("closefb") == 2,
+          "the launcher on the same plane:\n%s", fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(31) == 0, "and down when it is told to");
+    game_stop(&g);
+    no_violations();
+}
+
+/* The same after `keep off`: what the teardown left is taken off once the game shows a descriptor again. */
+static void scenario_keep_left_off(void) {
+    overlay o;
+    game g;
+    uint32_t kept;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    kept = keep_up(&o, 31);
+    game_video_gone(&g);
+    CHECK(fk_plane_fb(31) == kept, "left on its plane:\n%s", fk_log());
+    ov_send(&o, "keep off");
+    sleep_ms(50);
+    game_start(&g, 640, 480);
+    game_run(&g, EVENT);
+    sleep_ms(300);
+    CHECK(fk_plane_fb(31) != kept && fk_log_count("setplane") == 1, "taken off:\n%s", fk_log());
+    game_stop(&g);
+    no_violations();
+}
+
 static void scenario_turn_legacy_declined(void) {
     game g;
     drmModeModeInfo mode;
@@ -7664,6 +8040,14 @@ static const scenario kScenarios[] = {
     {"turn_legacy_plane", scenario_turn_legacy_plane},
     {"turn_legacy_restore", scenario_turn_legacy_restore},
     {"turn_legacy_declined", scenario_turn_legacy_declined},
+    {"keep_killed", scenario_keep_killed},     {"keep_not_asked", scenario_keep_not_asked},
+    {"keep_retroarch_leaves", scenario_keep_retroarch_leaves},
+    {"keep_found_id_again", scenario_keep_found_id_again},
+    {"keep_game_goes_on", scenario_keep_game_goes_on},
+    {"keep_off", scenario_keep_off},           {"keep_hide", scenario_keep_hide},
+    {"keep_hide_refused", scenario_keep_hide_refused}, {"keep_refused", scenario_keep_refused},
+    {"keep_afbc", scenario_keep_afbc},         {"keep_sdl_leaves", scenario_keep_sdl_leaves},
+    {"keep_reinit", scenario_keep_reinit},     {"keep_left_off", scenario_keep_left_off},
     {"turn_auto_bundled", scenario_turn_auto_bundled},
     {"turn_auto_self", scenario_turn_auto_self},
     {"turn_auto_live", scenario_turn_auto_live},
