@@ -151,6 +151,9 @@ class HostTests(util.TestCase):
                      "CombosFireFromSlotOneOnly", "PressActionsFireFromSlotOneOnly", "TwoMembersNeverShareAChord",
                      "HatsDoNotMix", "CalibrationIsTheBuiltInSourcesOnly",
                      "AdoptingTheConfigCopiesItAndKeepsTheHeldStateWhenNothingChanged",
+                     "AReloadThatChangesNoRuleLeavesAHeldComboAndAxisButtonTheirRelease",
+                     "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
+                     "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
@@ -304,7 +307,7 @@ class Sections(dual.Sections):
         self.assertIn("mForceFeedback->cancelDevice(fd, it->second);", manager)
         self.assertIn("dev.motor = isVibratorMotor(nameStr);", manager)
         ff = self.left(f"{GP}/ForceFeedback.cpp")
-        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, !mDirectFFPath.empty())", ff)
+        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, direct)", ff)
         # The first captured pad with rumble no longer takes every effect.
         self.assertNotIn("findPhysicalWithFF", ff)
         self.assertNotIn("findPhysicalWithFF", self.left(f"{GP}/ForceFeedback.h"))
@@ -416,8 +419,9 @@ class TriggerWiring(dual.Sections):
         left = self.left(self.MANAGER)
         # padmerge56: each member has its own source stage; the gate is slot 1's (its chords, §7.6).
         self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
-        self.assertIn("if (!source.triggerKeyToAxis(out) || (slot == 1 && !gateEvent(out))) continue;\n"
-                      "            routeExtra(out);\n            routeGateSynth();", left)
+        self.assertIn("if (!source.triggerKeyToAxis(out) || (slot == 1 && !gateEvent(out))) return;\n"
+                      "        routeExtra(out);\n        routeGateSynth();", left)
+        self.assertIn("for (const auto& extra : extras) sendOutput(extra);", left)
         self.assertIn("source.setSourceTriggers(dev.triggerL, dev.triggerR);", left)
         # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
         self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*if \(slot == 1\) flushTriggerKeys\(\);\n\s*continue;")

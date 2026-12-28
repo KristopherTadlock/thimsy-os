@@ -16,6 +16,8 @@ android  tests/unit/test_audioflinger_frozen.py           # AudioFlinger
 android  tests/unit/test_boot_monitor.py                  # AudioDeviceBroker
 android  tests/unit/test_gamepad_trigger_targets.py       # the Settings gamepad pages
 android  tests/unit/test_gammapad.py                      # gammapad (thimsy-padd has its own suite)
+android  tests/unit/test_gammapad_recover.py              # gammapad
+android  tests/unit/test_gammapad_vibration.py            # gammapad
 android  tests/unit/test_hotkey_controller.py             # PhoneWindowManager
 android  tests/unit/test_ime_owner.py                     # InputMethodManagerService
 android  tests/unit/test_input_mode.py                    # the framework's input mode
