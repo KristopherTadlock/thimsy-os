@@ -2710,6 +2710,10 @@ bool NanoMenu::threadLoop() {
                 // A playlist's file written after the menu was closed: recorded now, as this process ends
                 // without a last save (SIGTERM), and the next Nano would make the change a second time.
                 if (!musicWriterIdle()) musicWriterTick();
+                // Minimised music plays on over the app: the headphone's or car's buttons too. Here, before
+                // the Control Center's branches, which end the pass. Not with a video open: its buttons
+                // work on the player on the screen.
+                if (mpLoaded() && !mVidActive) mediaKeysTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -3373,6 +3377,9 @@ bool NanoMenu::threadLoop() {
                 // full-screen on the home, but never let a codec/worker/surface linger behind
                 // a foreground app). Idempotent.
                 videoHardFree();
+                // Music goes on behind the app: the remote's buttons too. A raised overlay reads them
+                // itself, for its own player.
+                if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
                 // Dual screen: the app's own Switch Screen presses are not for this home once it

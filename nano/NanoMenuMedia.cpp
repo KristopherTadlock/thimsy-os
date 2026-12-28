@@ -21,7 +21,7 @@
 // to nano through system properties:
 //   - the bridge writes a one-shot transport command to sys.gammaos.nano.media
 //     on a headphone/car button press; nanoMediaDispatch() runs it on the active
-//     player (the consume + self-clear lives in pollInput(), mirroring the nav hook);
+//     player (mediaKeysTick() takes it and clears the property);
 //   - nano publishes its now-playing state (and metadata) via nanoPublishMediaState()
 //     so the bridge keeps the session active + carries the right PlaybackState (which
 //     is what makes AVRCP route to it) and shows the track on the headphone/car.
@@ -33,10 +33,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #include <cutils/properties.h>
 #include <log/log.h>
+
+// Exported by libc but declared only in the internal <sys/_system_properties.h>.
+extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
@@ -56,6 +60,31 @@ inline void setPropIfChanged(std::string& cache, const char* name, const char* v
     }
 }
 }  // namespace
+
+// The remote's side of one pass: takes the button it left, runs it, and publishes the player's state.
+// Called by pollInput and by the loops that stand still before it while music can play: the sleep loop
+// (enterDrmSleep) and those parked behind an app. A press nobody took stayed in the property and was
+// carried out at the next pollInput, minutes later. `run` false only drops it. One serial compare when
+// idle, no GL. True: a button came; whether that is the player's activity is the caller's business.
+bool NanoMenu::mediaKeysTick(bool run) {
+    static const prop_info* sPi = nullptr;
+    static uint32_t sSerial = 0;
+    if (!sPi) sPi = __system_property_find("sys.gammaos.nano.media");
+    std::string cmd;
+    if (sPi) {
+        cmd = mediakeys::takeCommand(sSerial,
+            [] { return __system_property_serial(sPi); },
+            [] {
+                char buf[PROPERTY_VALUE_MAX];
+                property_get("sys.gammaos.nano.media", buf, "");
+                return std::string(buf);
+            },
+            [] { property_set("sys.gammaos.nano.media", ""); });
+    }
+    if (run && !cmd.empty()) nanoMediaDispatch(cmd.c_str());
+    nanoPublishMediaState();
+    return !cmd.empty();
+}
 
 // Run one AVRCP transport command on whichever player is the foreground transport.
 // Video takes priority over music; music is driven even when minimized (the
@@ -77,8 +106,7 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
     }
 
     // ---- Music / radio: active OR minimized-but-loaded ----
-    bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
-    if (musicLoaded) {
+    if (mpLoaded()) {
         if      (!strcmp(cmd, "play"))      { mpAudioCmd(MpAudioCmd::Play); }
         else if (!strcmp(cmd, "pause"))     { mpAudioCmd(MpAudioCmd::Pause); }
         else if (!strcmp(cmd, "playpause")) {
@@ -150,7 +178,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string& 
 }
 
 // Publish the now-playing state for NanoMediaBridge. Called once per frame from
-// pollInput(); change-gated so a steady or idle player writes nothing.
+// mediaKeysTick(); change-gated so a steady or idle player writes nothing.
 void NanoMenu::nanoPublishMediaState() {
     const char* state = "stopped";
     const char* kind  = "none";
@@ -171,8 +199,7 @@ void NanoMenu::nanoPublishMediaState() {
             if (vi >= 0 && vi < (int)mVideos.size()) title = mVideos[vi].name;
         }
     } else {
-        bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
-        if (musicLoaded) {
+        if (mpLoaded()) {
             state = mMusicPlayer.isPlaying() ? "playing"
                   : (mMusicPlayer.isStopped() ? "stopped" : "paused");
             kind  = mMpIsRadio ? "radio" : "music";

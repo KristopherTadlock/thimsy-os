@@ -1,0 +1,56 @@
+"""Nano takes a Bluetooth remote's buttons wherever its music can play, not only in pollInput.
+
+The rules are NanoMediaKeys.h's (nano/test/unit/NanoMediaKeys_test.cpp). NanoMenu itself is in no unit
+test, so where its loops call them is read here: a loop that stands still before pollInput and does not
+take the button leaves it in the property, and it is carried out minutes later.
+"""
+
+import os
+import re
+import unittest
+
+NANO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "nano")
+
+
+def code(name):
+    """The file without its // comments."""
+    with open(os.path.join(NANO, name), encoding="utf-8") as f:
+        return re.sub(r"//[^\n]*|/\*run=\*/", "", f.read())
+
+
+def between(text, start, end):
+    at = text.index(start)
+    return text[at:text.index(end, at)]
+
+
+class TheRemotesButtons(unittest.TestCase):
+    def setUp(self):
+        self.sleep = between(code("NanoMenuInput.cpp"), "bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {", "\n}\n")
+        self.loop = between(self.sleep, "while (asleep) {", "\n    }\n")
+
+    def test_the_sleep_loop_takes_them_while_music_plays(self):
+        kept = between(self.loop, "if (keepAudio) {\n            if (mediaKeysTick())", "\n        }")
+        self.assertIn("musicHold.button(", kept)
+        self.assertEqual(1, self.loop.count("mediaKeysTick("))   # nothing new without music
+        self.assertNotIn("mLastInputMs", kept)
+        self.assertNotIn("asleep = false", kept)
+
+    def test_one_pressed_in_the_real_sleep_is_dropped_at_the_wake(self):
+        after = self.sleep[self.sleep.index(self.loop) + len(self.loop):]
+        self.assertIn("if (!keepAudio) mediaKeysTick(false);", after)
+
+    def test_the_overlay_parked_behind_an_app_takes_them_in_every_case(self):
+        parked = between(code("NanoMenu.cpp"), "if (!mOverlayShown) {", "\n            }\n")
+        tick = parked.index("mediaKeysTick();")
+        self.assertIn("if (mpLoaded()", parked[parked.rindex("\n", 0, tick):tick])
+        self.assertLess(tick, parked.index("continue;"))   # before the Control Center's branches
+
+    def test_one_reader(self):
+        """Two would each have their own serial and take the other's button."""
+        readers = [n for n in sorted(os.listdir(NANO)) if n.endswith(".cpp")
+                   and '__system_property_find("sys.gammaos.nano.media")' in code(n)]
+        self.assertEqual(["NanoMenuMedia.cpp"], readers)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,5 @@
 // The Bluetooth remote's side of Nano's player (NanoMediaKeys.h): a button's command is taken once and
-// none is lost, a song without tags has a title, and the metadata file is valid JSON whatever a tag holds.
+// none is lost, a pause with the screen off can be taken back, a song without tags has a title, and the metadata file is valid JSON whatever a tag holds.
 
 #include <gtest/gtest.h>
 
@@ -59,6 +59,81 @@ TEST(MediaKeys, APressWhileTheKeyIsClearedIsTheNextCommand) {
     EXPECT_EQ(k.take(seen), "");
     k.set("next");
     EXPECT_EQ(k.take(seen), "next");
+}
+
+// The sleep loop with music (enterDrmSleep): a pass every 250 ms takes the remote's button and asks
+// whether the device may sleep. `asleepAt` is when it did; from there nobody reads the key.
+namespace {
+struct ScreenOff {
+    Key key;
+    uint32_t seen = 0;
+    bool playing = true;
+    int64_t now = 0, asleepAt = -1;
+    mediakeys::SleepHold hold;
+    std::vector<std::string> ran;
+    void run(int64_t ms) {
+        for (const int64_t end = now + ms; now < end && asleepAt < 0; now += 250) {
+            const std::string cmd = key.take(seen);
+            if (!cmd.empty()) {
+                hold.button(now);
+                ran.push_back(cmd);
+                if (cmd == "play") playing = true;
+                if (cmd == "pause" || cmd == "stop") playing = false;
+            }
+            if (hold.over(now, playing)) asleepAt = now;
+        }
+    }
+};
+}  // namespace
+
+TEST(MediaKeys, WithTheScreenOffAPausedSongGoesOnAMinuteLater) {
+    ScreenOff s;
+    s.run(60 * 1000);
+    s.key.set("pause");
+    s.run(60 * 1000);
+    EXPECT_FALSE(s.playing);
+    s.key.set("play");
+    s.run(3600 * 1000);
+    EXPECT_TRUE(s.playing);
+    EXPECT_EQ(s.asleepAt, -1);
+    EXPECT_EQ(s.ran, (std::vector<std::string>{"pause", "play"}));
+}
+
+// Stop too: the player is then stopped, not paused, and the device stayed up for good.
+TEST(MediaKeys, WithTheScreenOffAPauseOrAStopLetsTheDeviceSleepInTheEnd) {
+    for (const char* button : {"pause", "stop"}) {
+        ScreenOff s;
+        s.run(10 * 1000);
+        s.key.set(button);
+        s.run(3600 * 1000);
+        EXPECT_EQ(s.asleepAt, 10 * 1000 + mediakeys::SleepHold::kRemoteMs) << button;
+    }
+}
+
+TEST(MediaKeys, WithTheScreenOffTheEndOfTheQueueLetsTheDeviceSleepSoon) {
+    ScreenOff s;
+    s.run(10 * 1000);
+    s.playing = false;
+    s.run(3600 * 1000);
+    EXPECT_EQ(s.asleepAt, 10 * 1000 + mediakeys::SleepHold::kQuietMs);
+}
+
+// A button long ago does not count, and neither does the moment between two tracks.
+TEST(MediaKeys, WithTheScreenOffAGapBetweenTracksIsNoEnd) {
+    ScreenOff s;
+    s.key.set("next");
+    s.run(600 * 1000);
+    for (int i = 0; i < 5; i++) {
+        s.playing = false;
+        s.run(1500);
+        s.playing = true;
+        s.run(250);
+    }
+    EXPECT_EQ(s.asleepAt, -1);
+    const int64_t ended = s.now;
+    s.playing = false;
+    s.run(60 * 1000);
+    EXPECT_EQ(s.asleepAt, ended + mediakeys::SleepHold::kQuietMs);
 }
 
 TEST(MediaKeys, ASongWithoutTagsHasATitle) {

@@ -29,6 +29,37 @@ std::string takeCommand(uint32_t& seen, Serial serial, Read read, Clear clear) {
     return cmd;
 }
 
+// How long the device stays up with the screen off once its music no longer plays (NanoMenuInput.cpp
+// enterDrmSleep). The end of the queue lets it sleep soon. A button on the remote gives it longer: asleep,
+// the device hears no Play. The time counts from the last button, so it ends whatever was pressed.
+class SleepHold {
+public:
+    static constexpr int64_t kQuietMs = 2000;        // more than the gap between two tracks
+    static constexpr int64_t kRemoteMs = 120 * 1000;
+
+    void button(int64_t nowMs) {
+        mButtonMs = nowMs;
+        mButton = true;
+    }
+
+    // Each pass of the sleep loop; true: the device may sleep.
+    bool over(int64_t nowMs, bool playing) {
+        if (playing) {
+            mQuiet = false;
+            return false;
+        }
+        if (!mQuiet) {
+            mQuiet = true;
+            mQuietSinceMs = nowMs;
+        }
+        return nowMs - mQuietSinceMs >= kQuietMs && (!mButton || nowMs - mButtonMs >= kRemoteMs);
+    }
+
+private:
+    bool mQuiet = false, mButton = false;
+    int64_t mQuietSinceMs = 0, mButtonMs = 0;
+};
+
 // A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.
 inline std::string songTitle(const std::string& tag, const std::string& library, const std::string& file) {
     if (!tag.empty()) return tag;
