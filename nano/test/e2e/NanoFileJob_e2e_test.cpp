@@ -658,10 +658,11 @@ TEST_F(FileJob, ARenameNeverReplacesOnADriveThatCannotPromiseIt) {
   EXPECT_EQ("AAAA", get(root + "/free"));
 }
 
-// A drive that cannot rename at all, or not from there: copied, as before.
+// A drive that cannot rename at all, or not from there: copied, as before. A server that keeps the two folders
+// on different disks only refuses (FTP's 550 is EACCES, WebDAV's 405 EPERM and 502 EIO).
 TEST_F(FileJob, ExplorerMoveCopiesWhereARenameDoesNotGo) {
   int n = 0;
-  for (const int err : {EXDEV, ENOSYS, EOPNOTSUPP}) {
+  for (const int err : {EXDEV, ENOSYS, EOPNOTSUPP, EACCES, EPERM, EIO}) {
     CopyIo io;
     io.rename = [err](const std::string&, const std::string&) { return err; };
     const std::string to = root + "/moved" + std::to_string(n++);
@@ -670,6 +671,19 @@ TEST_F(FileJob, ExplorerMoveCopiesWhereARenameDoesNotGo) {
     EXPECT_EQ(3, countFiles(to)) << err;
     ASSERT_EQ(0, rename(to.c_str(), src.c_str()));
   }
+}
+
+// The server did it but its answer was lost, or somebody else took the name: what is there is not touched.
+TEST_F(FileJob, ExplorerMoveCopiesNothingWhenARenameMayHaveBeenDone) {
+  CopyIo io;
+  io.rename = [](const std::string& from, const std::string& to) { return rename(from.c_str(), to.c_str()) == 0 ? EIO : errno; };
+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+  EXPECT_FALSE(exists(src));
+  EXPECT_EQ(3, countFiles(root + "/moved"));
+  io.rename = [&](const std::string&, const std::string& to) { put(to + "/theirs", "x"); return EACCES; };
+  EXPECT_FALSE(treeMove(root + "/moved", root + "/taken", &io));
+  EXPECT_EQ(3, countFiles(root + "/moved"));
+  EXPECT_EQ(1, countFiles(root + "/taken"));
 }
 
 // What is moved is a link to a folder on another drive: the drive to flush is the one the link is on.
@@ -1935,6 +1949,74 @@ TEST_F(FileJob, ExplorerCopyThatFailsLeavesNothingBehind) {
   EXPECT_FALSE(treeCopy(src, root + "/to", &io));
   EXPECT_EQ(1, countFiles(root + "/to"));
   EXPECT_EQ("mine", get(root + "/to/mine"));
+}
+
+// One file the card cannot take (a name with a colon, one over 4 GB): a copy brings the rest and says that it is
+// not all, a move changes nothing.
+TEST_F(FileJob, ExplorerCopyGoesOnAfterAFileThatDoesNotCopy) {
+  const auto before = listFiles(src);
+  std::atomic<bool> kept{false};
+  CopyIo io = otherDrive();
+  io.kept = &kept;
+  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
+    if (n > 100) { errno = EFBIG; return -1; }   // b.sav
+    return write(fd, buf, n);
+  };
+  const bool ok = treeCopy(src, root + "/to", &io);
+  const int err = errno;
+  EXPECT_FALSE(ok);
+  EXPECT_NE(ECANCELED, err);
+  EXPECT_TRUE(kept.load());
+  EXPECT_EQ("AAAA", get(root + "/to/a.sav"));
+  EXPECT_EQ("c=1\n", get(root + "/to/sub/deeper/c.cfg"));
+  EXPECT_FALSE(exists(root + "/to/sub/b.sav"));
+  kept = false;
+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+  EXPECT_FALSE(kept.load());
+  EXPECT_FALSE(exists(root + "/moved"));
+  EXPECT_FALSE(treeCopy(src + "/sub/b.sav", root + "/b.sav", &io));   // that file alone: nothing arrived
+  EXPECT_FALSE(kept.load());
+  io.write = [](int, const void*, size_t) -> ssize_t { errno = EIO; return -1; };
+  EXPECT_FALSE(treeCopy(src, root + "/none", &io));   // nor of these: no empty folders are left
+  EXPECT_FALSE(kept.load());
+  EXPECT_FALSE(exists(root + "/none"));
+  EXPECT_TRUE(listFiles(src) == before);
+}
+
+// Files on a server go one by one, and Cancel comes too late for a move whose copy is whole: each one that goes
+// shows that it gets on, and one that cannot go is not a failed move whose new folder may be deleted.
+TEST_F(FileJob, ExplorerMoveSaysWhenItsCopyIsWhole) {
+  std::atomic<bool> kept{false}, stop{false};
+  int before = 0, after = 0;
+  CopyIo io = otherDrive();
+  io.kept = &kept;
+  io.stop = &stop;
+  io.alive = [&]() { (kept ? after : before)++; stop = kept.load(); };
+  io.syncfs = [&](int) { EXPECT_FALSE(kept.load()); put(src + "/a.sav", "longer now"); return 0; };
+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));   // a.sav changed meanwhile: it stays
+  EXPECT_TRUE(kept.load());
+  EXPECT_EQ(9, before);   // the 3 folders and 3 files, and a part of each file
+  EXPECT_EQ(4, after);    // 2 files and 2 folders
+  EXPECT_EQ("longer now", get(src + "/a.sav"));
+  EXPECT_EQ(3, countFiles(root + "/moved"));
+}
+
+// Taking back and deleting show that they get on too.
+TEST_F(FileJob, ExplorerUndoAndDeleteShowThatTheyGetOn) {
+  std::atomic<bool> stop{false};
+  int back = 0;
+  CopyIo io;
+  io.stop = &stop;
+  io.alive = [&]() { if (stop) back++; };
+  io.syncfs = [&](int) { stop = true; return 0; };
+  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
+  EXPECT_FALSE(exists(root + "/to"));
+  EXPECT_EQ(6, back);
+  stop = false;
+  int gone = 0;
+  io.alive = [&]() { gone++; };
+  EXPECT_TRUE(treeRemove(src, &io));
+  EXPECT_GE(gone, 3);
 }
 
 // Cancel in the middle of a file, and while the card takes in what was written.
