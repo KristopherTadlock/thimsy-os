@@ -131,6 +131,30 @@ class KeyDrivers(util.TestCase):
         self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, Q, True, META_CTRL),
                                          ev(HOLD, Q, False, META_CTRL), ev(HOLD, CTRL, False)])
 
+    def quit_with_then(self, *steps, then="exit", timeout=10000):
+        """A quit key, then the exit after TIMEOUT (10 s: Joey64), at 0; STEPS come after. The closes that follow."""
+        spec = {"driver": "key", "key": "Q", "then": then, "timeout_ms": timeout}
+        return self.drive([{"at": 0, "run": spec, "action": "quit"}, *steps], 30000)["closes"]
+
+    def test_a_quit_that_did_not_close_the_app_falls_back(self):
+        self.assertEqual(self.quit_with_then(), [{"at": 10000, "how": "exit"}])
+        self.assertEqual(self.quit_with_then(then="force_stop", timeout=3000), [{"at": 3000, "how": "force_stop"}])
+        # An app that was started outside Nano has no launch of its own: closed all the same.
+        spec = {"driver": "key", "key": "Q", "then": "exit", "timeout_ms": 3000}
+        out = self.drive([{"at": 0, "launch": ""}, {"at": 1, "run": spec, "action": "quit"}], 9000)
+        self.assertEqual(out["closes"], [{"at": 3001, "how": "exit"}])
+
+    def test_the_fallback_leaves_a_game_started_since_alone(self):
+        """The emulator closed in time and the player started a game in it again: same package, another launch."""
+        gone = {"at": 1500, "pkg": "com.example.home"}
+        self.assertEqual(self.quit_with_then(gone), [])
+        self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"}), [])
+        # The new game's own quit still falls back, once, at its own time.
+        spec = {"driver": "key", "key": "Q", "then": "exit", "timeout_ms": 10000}
+        self.assertEqual(self.quit_with_then(gone, {"at": 4000, "launch": "2", "pkg": "com.example.emu"},
+                                             {"at": 6000, "run": spec, "action": "quit"}),
+                         [{"at": 16000, "how": "exit"}])
+
     def test_toggle_tap_is_held_too(self):
         out = self.drive([{"at": 0, "run": {"driver": "key_toggle", "key": "SPACE"}, "action": "fast_forward"}], 1000)
         self.assertEqual(out["events"], [ev(0, SPACE, True), ev(HOLD, SPACE, False)])

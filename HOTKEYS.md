@@ -213,7 +213,7 @@ There are no on-screen messages from the hotkeys. This build skips SystemUI, so 
 | `force_stop` | Stops the app and returns to Nano |
 | `none` | Not available; logged |
 
-Any action can add `"then": "<driver>"` with `"timeout_ms"`. If the app is still in front after the timeout, that driver runs. Graceful quits use it: the emulator's own quit key, then `exit`.
+Any action can add `"then": "<driver>"` with `"timeout_ms"`. If the app is still in front after the timeout, in the same launch (`sys.gammaos.nano.launch_time`), that driver runs; a game started in it since is left alone. Graceful quits use it: the emulator's own quit key, then `exit`.
 
 ### Profiles
 
