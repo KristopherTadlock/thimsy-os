@@ -94,13 +94,23 @@ class SharedSequence(util.TestCase):
                     "sys.gammaos.nano.launch_app", "sys.gammaos.nano.launch_start_ms",
                     "sys.gammaos.nano.win_drawn_pkg"):
             self.assertIn(f'property_set("{key}"', clear)
-        self.assertIn('setLaunchRomPath("");', clear)
+        self.assertIn('commitLaunch(LaunchTuple().romPath(""));', clear)
         self.assertEqual(self.worker.count("clearLaunchSignals();"), 4)   # Ended, two give-ups, a failed start
         failed = body(self.overlay, "void NanoMenu::overlayLaunchFailed(")
         self.assertEqual(failed.count("clearLaunchSignals();"), 1)
         self.assertLess(failed.index("launchIsGame("), failed.index("clearLaunchSignals();"))   # it reads the record
         for text in (self.worker, failed):
             self.assertNotIn('property_set("sys.gammaos.nano.launch_start_ms", "")', text)
+
+    def test_a_game_picked_over_another_takes_the_whole_record(self):
+        """launch_rom and launch_core too: over a game the home started they still hold that game's."""
+        w = self.worker
+        game = w[w.index("keys.record == LaunchKeys::Record::Game"):]
+        game = re.sub(r"\s+", "", game[:game.index("    }\n")])
+        self.assertIn('commitLaunch(LaunchTuple().romPath("").core("").game(keys.system,keys.rom,keys.core));', game)
+        # What a failed start is called reads the whole path (a long one is in setLaunchGame's file).
+        failed = body(self.overlay, "void NanoMenu::overlayLaunchFailed(")
+        self.assertIn("launchIsGame(pkg, overlayLaunchedRomPath())", failed)
 
     def test_the_new_games_prime_is_written_as_it_starts(self):
         """Not at the pick: a wait, a refusal or a give-up leaves the old game's Quick Resume prime."""

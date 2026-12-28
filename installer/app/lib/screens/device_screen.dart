@@ -329,7 +329,12 @@ class _DeviceScreenState extends State<DeviceScreen> {
 
   Widget _noResults(AppLocalizations l, AppState s) {
     final t = Theme.of(context).textTheme;
-    final searching = _search.text.trim().isNotEmpty;
+    // A device the search finds but the works-here filter hides: the filter
+    // is what to change, not the spelling.
+    final hidden =
+        s.worksHereOnly &&
+        s.catalog!.devices.any((d) => deviceMatches(d, _search.text));
+    final searching = _search.text.trim().isNotEmpty && !hidden;
     return Padding(
       key: const ValueKey('device-no-results'),
       padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),

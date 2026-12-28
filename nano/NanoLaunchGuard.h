@@ -67,7 +67,8 @@ struct Decision {
 inline bool isEscApp(const std::string& pkg) { return android::keeprule::neverKept(pkg); }
 
 // Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
-// or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.
+// or "The app did not start"): LAUNCH_GAME is the game's path (sys.gammaos.nano.launch_game, which is
+// empty for a path too long for a property: the caller passes the whole one).
 inline bool launchIsGame(const std::string& pkg, const std::string& launchGame) {
     return isEscApp(pkg) || !launchGame.empty();
 }

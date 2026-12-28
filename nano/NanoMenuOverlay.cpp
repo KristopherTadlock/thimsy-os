@@ -3134,7 +3134,7 @@ static void overlayWaitCleanClose(const std::string& pkg, int closeMs) {
 static void clearLaunchSignals() {
     property_set("service.bootanim.nano_retroarch", "0");
     property_set("sys.gammaos.nano.launch_intent", "");
-    setLaunchRomPath("");   // launch_rom, and the launch_game a launch already set
+    commitLaunch(LaunchTuple().romPath(""));   // launch_rom, and the launch_game a launch already set
     property_set("sys.gammaos.nano.launch_core", "");
     property_set("sys.gammaos.nano.app_launched", "0");
     property_set("sys.gammaos.nano.launch_app", "");
@@ -3179,7 +3179,7 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     ALOGW("overlay: %s drew no window %lld ms after its start: the launch failed, stopping it", pkg.c_str(),
           (long long)(uptimeMillis() - mOverlayLaunchStartedMs.load()));
     const bool game =
-            nanolaunchguard::launchIsGame(pkg, android::base::GetProperty("sys.gammaos.nano.launch_game", ""));
+            nanolaunchguard::launchIsGame(pkg, overlayLaunchedRomPath());   // a long path is in its file
     mOverlayLaunchWatch = false;
     mOverlayLaunchPending = false;
     mOverlayLaunchTarget.clear();
@@ -3231,8 +3231,11 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 .romPath("")
                 .core(""));
     } else if (keys.record == LaunchKeys::Record::Game) {
-        android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
-        commitLaunch(LaunchTuple().game(keys.system, keys.rom, keys.core));
+        // launch_rom and launch_core too: a game the home started over there left its own.
+        commitLaunch(LaunchTuple()
+                .romPath("")
+                .core("")
+                .game(keys.system, keys.rom, keys.core));
     }
     // NOTE: no "pkg == mOverlayPausedPkg -> resume" shortcut here. A single
     // emulator package (com.retroarch.aarch64) hosts MANY games, so selecting a

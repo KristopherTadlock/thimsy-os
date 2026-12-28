@@ -336,7 +336,7 @@ bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::st
 }
 
 bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint64_t sectors,
-                            uint32_t sectorSize) {
+                            uint32_t sectorSize, const std::string& partUuid) {
     const uint64_t perLba = sectorSize / 512;
     if (const PartEntry* e = table.entry(partn)) {
         if (startSector == 0) return true;
@@ -345,6 +345,9 @@ bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSec
         return table.scheme != "mbr" || sectors == 0 || (e->lastLba + 1) * perLba == startSector + sectors;
     }
     if (table.scheme != "mbr" || partn < 5) return false;
+    // The kernel gives a GPT's partition a GUID (36 characters) and an MBR's "xxxxxxxx-nn". The four primary
+    // entries need no such look: an old partition with today's very start and length is today's.
+    if (partUuid.size() == 36) return false;
     for (const PartEntry& e : table.entries) {
         if (e.type != "05" && e.type != "0f" && e.type != "85") continue;
         if (startSector == 0) return true;
