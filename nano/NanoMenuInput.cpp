@@ -3810,12 +3810,15 @@ void NanoMenu::pollInput() {
         fdsWithFeed.push_back(mMenuFeedFd);
     }
     const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
+    // stickRangesOf(stickFd), looked up at a device's first stick event of the pass, as menuFd below. It stays
+    // good for the walk: only a sleep closes devices, and that ends the walk.
+    nanoslots::StickRanges* stick = nullptr;
+    int stickFd = -1;
     for (int fd : inputFds) {
         // fdMenuAllowed(fd) for this fd, looked up when its first event of the pass arrives: a device's
         // player does not change inside a pass, and the lookup (a std::map find) must not run per event
         // (touch and stick bursts), nor on a pass with no event (NM-6). -1 = not asked yet.
         int menuFd = -1;
-        nanoslots::StickRanges* stick = nullptr;   // stickRangesOf(fd), looked up once a pass likewise
         while (nextInputEvent(fd, ev)) {
             // padmerge56: menus and Thimsy's chords are player 1's (section 8.2). Slots 2..16
             // are dropped here, and raw gamepad nodes while a slot device is open; with no
@@ -5136,7 +5139,10 @@ void NanoMenu::pollInput() {
                     else                   navRelease(NavDir::None);
                 } else if (ev.code == ABS_X || ev.code == ABS_Y) {
                     // The left stick, on its own axis's range and only from a device that has one.
-                    if (!stick) stick = &stickRangesOf(fd);
+                    if (!stick || stickFd != fd) {
+                        stick = &stickRangesOf(fd);
+                        stickFd = fd;
+                    }
                     nanoslots::StickTarget at;
                     if (nanoslots::stickEvent(*stick, ev.code, ev.value, &at)) {
                         const bool x = ev.code == ABS_X;
