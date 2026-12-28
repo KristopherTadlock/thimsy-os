@@ -149,10 +149,10 @@ index 8ac0af47c64..8fd812ab011 100644
  }
 diff --git a/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h b/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h
 new file mode 100644
-index 00000000000..38fb2984ef9
+index 00000000000..862da8fd443
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/include/renderengine/ThimsyShaderTarget.h
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,322 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -281,6 +281,53 @@ index 00000000000..38fb2984ef9
 +    return true;
 +}
 +
++// The preset's path that VALUE of persist.gammaos.shader.custom.preset stands for. A property holds
++// 91 bytes, so Nano keeps a longer path as the one line of GammaShader/.params/<32 hex digits>.path
++// and stores that file's path (gs_preset_value_is_file in nano's GlobalShaderModel.h). Any other
++// value is the path itself. A file that can't be read gives VALUE, which no chain can load, and is
++// tried again the next time: before the first unlock there is no shared storage. Never "": the
++// Vulkan chain then looks for a preset of its own. A file that was read isn't read again: its name
++// is made from its line, so the same name never holds another path.
++inline std::string presetPathOf(const std::string& value) {
++    static const std::string kDir = "/.params/", kExt = ".path";
++    constexpr size_t kName = 32;
++    const size_t tail = kDir.size() + kName + kExt.size();
++    if (value.size() < tail || value.front() != '/') return value;
++    const size_t at = value.size() - tail;
++    if (value.compare(at, kDir.size(), kDir) != 0 ||
++        value.compare(value.size() - kExt.size(), kExt.size(), kExt) != 0) {
++        return value;
++    }
++    for (size_t i = 0; i < kName; i++) {
++        const char c = value[at + kDir.size() + i];
++        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return value;
++    }
++    static std::mutex sMutex;
++    static std::string sValue, sPath;
++    std::lock_guard lock(sMutex);
++    if (value == sValue) return sPath;
++    std::string text;
++    if (!readWholeFile(storagePath(value), &text) || text.size() < 2 || text.front() != '/' ||
++        text.find('\n') != text.size() - 1) {
++        return value;
++    }
++    text.pop_back();
++    sValue = value;
++    sPath = text;
++    return text;
++}
++
++// Tells Nano whether the engine that is on follows such a file (sys.gammaos.shader.preset_files);
++// where none does, the menu refuses a long path. Written when it changes.
++inline void sayPresetFiles(bool read) {
++    static std::mutex sMutex;
++    static std::optional<bool> sSaid;
++    std::lock_guard lock(sMutex);
++    if (sSaid == read) return;
++    sSaid = read;
++    base::SetProperty("sys.gammaos.shader.preset_files", read ? "1" : "0");
++}
++
 +struct PresetInfo {
 +    std::optional<GammaShaderTarget> key;  // thimsy_target, from the outermost file that sets it
 +    std::vector<std::string> shaders;      // the passes' sources, from the first file listing them
@@ -400,8 +447,8 @@ index 00000000000..38fb2984ef9
 +    static GammaShaderTarget sTarget = GammaShaderTarget::Surface;
 +
 +    const std::string menu = base::GetProperty("persist.gammaos.shader.custom.target", "");
-+    const std::string preset =
-+            thimsytarget::storagePath(base::GetProperty("persist.gammaos.shader.custom.preset", ""));
++    const std::string preset = thimsytarget::storagePath(
++            thimsytarget::presetPathOf(base::GetProperty("persist.gammaos.shader.custom.preset", "")));
 +    const auto now = std::chrono::steady_clock::now();
 +    std::lock_guard lock(sMutex);
 +    const bool same = sValid && menu == sMenu && preset == sPreset;
@@ -430,10 +477,10 @@ index 00000000000..38fb2984ef9
 +} // namespace android::renderengine
 diff --git a/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
 new file mode 100644
-index 00000000000..4ae67bc3718
+index 00000000000..f41dd6e633e
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -507,7 +554,10 @@ index 00000000000..4ae67bc3718
 +    const std::string type = base::GetProperty("persist.gammaos.shader.type", "crt-simple");
 +    if (type == kGammaShader4x3Cropped) return GammaSurfaceShader{GammaSurfaceKind::Crop, GammaCrop::k4x3};
 +    if (type == kGammaShader8x7Cropped) return GammaSurfaceShader{GammaSurfaceKind::Crop, GammaCrop::k8x7};
-+    if (gammaIsCustomShaderType(type) && gammaCustomTarget() == GammaShaderTarget::Surface) {
++    if (!gammaIsCustomShaderType(type)) return std::nullopt;
++    // The SkSL engine (GammaCustomShader's ensurePresetLoaded) takes the property as the path.
++    thimsytarget::sayPresetFiles(type != "custom");
++    if (gammaCustomTarget() == GammaShaderTarget::Surface) {
 +        return GammaSurfaceShader{GammaSurfaceKind::Custom, gammaCustomCrop()};
 +    }
 +    return std::nullopt;
@@ -705,7 +755,7 @@ index 389e4d9..006f768 100644
  using base::StringAppendF;
  
  std::future<void> SkiaRenderEngine::primeCache(bool shouldPrimeUltraHDR) {
-@@ -666,6 +715,41 @@ void logSettings(const T& t) {
+@@ -666,6 +715,42 @@ void logSettings(const T& t) {
          pos = end + 1;
      }
  }
@@ -726,7 +776,8 @@ index 389e4d9..006f768 100644
 +    ThimsySurfaceScaler::NativeShader native;
 +    native.replay = display.thimsyMirrorReplay;
 +    const std::string type = GetProperty("persist.gammaos.shader.type", "");
-+    const std::string preset = GetProperty("persist.gammaos.shader.custom.preset", "");
++    const std::string preset =
++            thimsytarget::presetPathOf(GetProperty("persist.gammaos.shader.custom.preset", ""));
 +    if (type == "custom-vk") {
 +        // The Vulkan chain keeps its output copy: its image isn't a Skia texture the composition
 +        // can sample without a sync.
@@ -747,7 +798,7 @@ index 389e4d9..006f768 100644
  } // namespace
  
  // Helper class intended to be used on the stack to ensure that texture cleanup
-@@ -702,10 +786,10 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -702,10 +787,10 @@ void SkiaRenderEngine::drawLayersInternal(
      LOG_ALWAYS_FATAL_IF(grContext->abandoned(), "GrContext is abandoned/device lost at start of %s",
                          __func__);
   
@@ -761,7 +812,7 @@ index 389e4d9..006f768 100644
      if (CC_UNLIKELY(shaderPropNow != sPrevShaderOn)) {
          grContext->flushAndSubmit(GrSyncCpu::kYes);
          sPrevShaderOn = shaderPropNow;
-@@ -757,9 +841,10 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -757,9 +842,10 @@ void SkiaRenderEngine::drawLayersInternal(
      SkiaCapture::OffscreenState offscreenCaptureState;
        
      // GammaOS: if post-process shader is enabled, render into an offscreen surface
@@ -774,7 +825,7 @@ index 389e4d9..006f768 100644
      if (kGammaShaderOn && activeSurface == dstSurface) {
          gammaPostSurface = getOrMakeGammaScratch(dstSurface);
          // (gammaPostSurface != nullptr) expected; RE will still render if allocation fails.
-@@ -795,6 +880,34 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -795,6 +881,34 @@ void SkiaRenderEngine::drawLayersInternal(
          }
      }
  
@@ -809,7 +860,7 @@ index 389e4d9..006f768 100644
      AutoSaveRestore surfaceAutoSaveRestore(canvas);
      // Clear the entire canvas with a transparent black to prevent ghost images.
      canvas->clear(SK_ColorTRANSPARENT);
-@@ -859,6 +972,7 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -859,6 +973,7 @@ void SkiaRenderEngine::drawLayersInternal(
              canvas->drawAnnotation(SkRect::MakeEmpty(), layer.name.c_str(),
                                     SkData::MakeWithCString(layerSettings.str().c_str()));
          }
@@ -817,7 +868,7 @@ index 389e4d9..006f768 100644
          // Layers have a local transform that should be applied to them
          canvas->concat(getSkM44(layer.geometry.positionTransform).asM33());
  
-@@ -992,6 +1106,7 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -992,6 +1107,7 @@ void SkiaRenderEngine::drawLayersInternal(
  
          const ui::Dataspace layerDataspace = layer.sourceDataspace;
  
@@ -825,7 +876,7 @@ index 389e4d9..006f768 100644
          SkPaint paint;
          if (layer.source.buffer.buffer) {
              ATRACE_NAME("DrawImage");
-@@ -1005,35 +1120,12 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1005,35 +1121,12 @@ void SkiaRenderEngine::drawLayersInternal(
                  waitFence(grContext, layer.source.buffer.fence->get());
              }
  
@@ -865,7 +916,7 @@ index 389e4d9..006f768 100644
  
              SkMatrix matrix;
              if (!texMatrix.invert(&matrix)) {
-@@ -1046,7 +1138,25 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1046,7 +1139,25 @@ void SkiaRenderEngine::drawLayersInternal(
  
              sk_sp<SkShader> shader;
  
@@ -892,7 +943,7 @@ index 389e4d9..006f768 100644
                  shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                             SkSamplingOptions(
                                                     {SkFilterMode::kLinear, SkMipmapMode::kNone}),
-@@ -1170,15 +1280,25 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1170,15 +1281,25 @@ void SkiaRenderEngine::drawLayersInternal(
              }
          }
  
@@ -926,7 +977,7 @@ index 389e4d9..006f768 100644
          }
          if (kFlushAfterEveryLayer) {
              ATRACE_NAME("flush surface");
-@@ -1208,26 +1328,27 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1208,26 +1329,27 @@ void SkiaRenderEngine::drawLayersInternal(
      surfaceAutoSaveRestore.restore();
      mCapture->endCapture();
      // ---------------- GammaOS: global CRT/scanline post-process ------------------------------
@@ -972,7 +1023,7 @@ index 389e4d9..006f768 100644
          const bool debugLog = android::base::GetBoolProperty("persist.gammaos.shader.debug", false);
          const bool isProtected = (buffer->getBuffer()->getUsage() & GRALLOC_USAGE_PROTECTED) != 0;
  
-@@ -1362,6 +1483,8 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1362,6 +1484,8 @@ void SkiaRenderEngine::drawLayersInternal(
      }
      // ---------------------------------------------------------------------------------------
  
@@ -981,7 +1032,7 @@ index 389e4d9..006f768 100644
      // If we drew into an offscreen surface this frame, make sure we flush the real output
      // and not the scratch. Also end offscreen capture if it was left active (e.g. testOverlay).
      if (gammaPostSurface && activeSurface.get() != dstSurface.get()) {
-@@ -1372,8 +1495,9 @@ void SkiaRenderEngine::drawLayersInternal(
+@@ -1372,8 +1496,9 @@ void SkiaRenderEngine::drawLayersInternal(
      }
  
      // If shader is OFF, free scratch; otherwise keep for reuse.
@@ -1670,7 +1721,7 @@ index f9d17cd5d31..bccde4eca54 100644
      if (presetPath.empty()) {
          ALOGE("GammaGLShader: no preset path configured");
          return false;
-@@ -1609,7 +1612,134 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1609,7 +1612,135 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
          return false;
      }
  
@@ -1799,14 +1850,15 @@ index f9d17cd5d31..bccde4eca54 100644
 +    std::lock_guard<std::mutex> lock(sMutex);
 +
 +    // Load / reload preset — normalize /sdcard/ to /data/media/0/
-+    const std::string presetPath = normalizeStoragePath(sPropCache.presetPath);
++    const std::string presetPath = normalizeStoragePath(
++            android::renderengine::thimsytarget::presetPathOf(sPropCache.presetPath));
 +    if (!ensurePreset(presetPath)) return false;
 +
 +    if (!gammaShaderReplay()) sFrameCount++;
  
      // Get canvas
      SkCanvas* dstCanvas = capture->tryCapture(dstSurface);
-@@ -1640,9 +1770,9 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1640,9 +1771,9 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
  
      // Flush the source surface so its contents are committed to the GPU texture.
      // Without this, the texture backing the SkImage may still be empty because
@@ -1818,7 +1870,7 @@ index f9d17cd5d31..bccde4eca54 100644
  
      // Extract GL texture from source (flush=true to ensure texture is populated)
      GrBackendTexture srcBackendTex;
-@@ -1800,68 +1930,16 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1800,68 +1931,16 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
          }
      }
  
@@ -1895,7 +1947,7 @@ index f9d17cd5d31..bccde4eca54 100644
  
      // Render the shader chain (in logical space; advW/advH are the advertised
      // effect source dims, which may be lower than the sampled texture)
-@@ -1901,22 +1979,7 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1901,22 +1980,7 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
      }
  
      // Wrap output texture as SkImage and draw to destination
@@ -1919,7 +1971,7 @@ index f9d17cd5d31..bccde4eca54 100644
      if (!outputSkImage) {
          if (debugLog) ALOGE("GammaGLShader: BorrowTextureFrom failed");
          return false;
-@@ -1941,6 +2004,116 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
+@@ -1941,6 +2005,117 @@ bool GammaGLSLShaderChain::apply(SkSurface* dstSurface,
      return true;
  }
  
@@ -1939,7 +1991,8 @@ index f9d17cd5d31..bccde4eca54 100644
 +    }
 +    const bool debugLog = sPropCache.debugLog;
 +    std::lock_guard<std::mutex> lock(sMutex);
-+    const std::string presetPath = normalizeStoragePath(sPropCache.presetPath);
++    const std::string presetPath = normalizeStoragePath(
++            android::renderengine::thimsytarget::presetPathOf(sPropCache.presetPath));
 +    if (!ensurePreset(presetPath)) return {};
 +
 +    sk_sp<SkImage> srcImage = src->makeImageSnapshot();
@@ -2342,8 +2395,10 @@ index f384a693df0..0caae016f9d 100644
 -static bool ensureChainLoaded(bool debugLog, int displayW = 1920, int displayH = 1080) {
 +static bool ensureChainLoaded(bool debugLog, const ChainSize& want) {
 +    (void)debugLog;
-     std::string presetPath = fixSdcardPath(
-             GetProperty("persist.gammaos.shader.custom.preset", ""));
+-    std::string presetPath = fixSdcardPath(
+-            GetProperty("persist.gammaos.shader.custom.preset", ""));
++    std::string presetPath = fixSdcardPath(android::renderengine::thimsytarget::presetPathOf(
++            GetProperty("persist.gammaos.shader.custom.preset", "")));
      if (presetPath.empty()) {
 @@ -2280,7 +2387,8 @@ static bool ensureChainLoaded(bool debugLog, int displayW = 1920, int displayH =
          };
@@ -2798,10 +2853,11 @@ index 6707406864c..da356378d55 100644
  | `persist.gammaos.shader.enable` | bool | Master on/off |
 -| `persist.gammaos.shader.type` | string | `crt-simple`, `lcd3x`, `lcd-shader`, `blur-fill`, `custom` |
 +| `persist.gammaos.shader.type` | string | `crt-simple`, `lcd3x`, `lcd-shader`, `blur-fill`, `4x3-cropped`, `8x7-cropped`, `custom` |
- | `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
+-| `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
++| `persist.gammaos.shader.custom.preset` | string | Path to the .slangp or .glslp file. For a path over 91 bytes, the path of `GammaShader/.params/<32 hex digits>.path`, whose one line is the preset's (`custom-vk` and `custom-gl` only) |
  | `persist.gammaos.shader.custom.res_scale` | string | Downscale factor: `1/2`, `1/3`, `1/4`, or decimal |
  | `persist.gammaos.shader.debug` | bool | Dump SkSL to `.shader_debug_sksl` |
-@@ -136,6 +136,223 @@ build dynamic UI sliders.
+@@ -136,6 +136,224 @@ build dynamic UI sliders.
  | `persist.gammaos.shader.lcd3x.*` | float | LCD3x parameters |
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
@@ -2812,6 +2868,7 @@ index 6707406864c..da356378d55 100644
 +| `persist.gammaos.shader.custom.target` | string | Where a custom preset draws, Nano's Apply To: `surface` (Just Games), `composition` (Whole Screen), or empty for the preset's own |
 +| `persist.gammaos.shader.custom.crop` | string | A custom preset on the game: `none` (the default), `4x3` or `8x7`, the crop 4:3 and 8:7 Cropped make |
 +| `persist.gammaos.shader.custom.fold` | string | `on` (the default) or `off`: a custom preset on the game has its last output evaluated in the composition (SkSL and GL chains) instead of drawn into an output surface and copied; `off` for a GPU whose driver mishandles the combined program |
++| `sys.gammaos.shader.preset_files` | bool | Whether the custom engine that is on follows a `.path` file (`custom` does not), for Nano, which refuses a long path otherwise |
 +| `sys.gammaos.shader.custom.target_now` | string | The custom preset's target as SurfaceFlinger resolved it (`surface` or `composition`), for Nano |
 +| `persist.gammaos.shader.crop.debug` | bool | Logs 4:3 and 8:7 Cropped's grid locks to `sys.gammaos.shader.crop.state` |
 +| `sys.gammaos.shader.crop.record` | string | `on` (userdebug): records every frame the grid worker analyses, and its locks, to `/data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>.tgr` for replay on the host (`ThimsyGridRecord.h`, `tools/pixel_grid/grid_replay.cpp`); `off` (the default) |
@@ -3025,7 +3082,7 @@ index 6707406864c..da356378d55 100644
  
  ## SELinux Policy
  
-@@ -162,6 +379,13 @@ frameworks/native/libs/renderengine/
+@@ -162,6 +380,13 @@ frameworks/native/libs/renderengine/
          ├── GammaLcdShader.cpp/.h       # built-in LCD + response time
          ├── GammaBlurFill.cpp/.h        # built-in background blur
          ├── GammaCustomShader.cpp/.h    # .slangp transpiler + runner
@@ -9711,10 +9768,10 @@ index 00000000000..1949f6eb1d2
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..1c94c820158
+index 00000000000..b98687f38bb
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3152 @@
+@@ -0,0 +1,3208 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -10695,7 +10752,6 @@ index 00000000000..1c94c820158
 +    return {g.type, g.ramp, g.smooth};
 +}
 +
-+constexpr Model kBilinear{};
 +constexpr Model kPlateau{GridType::Plateau};
 +
 +// Flat cells: each native pixel is the mean of the texels whose centres it covers.
@@ -10765,16 +10821,14 @@ index 00000000000..1c94c820158
 +    return f.dof > 0.0 ? std::sqrt(f.sse / f.dof) : 1.0;
 +}
 +
-+// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
-+// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
-+// spoils the lines it crosses for every grid. `all`: every line (comparing two grids, where detail
-+// on one line only one of them explains counts).
-+double rmsOver(const FitLines& lines, int count, const Model& model, double s, double o, int a,
-+               int b, bool all = false) {
-+    thread_local std::vector<std::pair<double, Fitted>> per;
-+    per.clear();
++// The first lines' fits to one grid, each with its residual per degree of freedom, the best first.
++using LineFits = std::vector<std::pair<double, Fitted>>;
++
++// Fits the lines after those `fits` has, up to the first `count`.
++void fitLinesTo(const FitLines& lines, int count, const Model& model, double s, double o, int a,
++                int b, LineFits* fits) {
 +    count = std::min(count, lines.count());
-+    for (int l = 0; l < count; l++) {
++    for (int l = static_cast<int>(fits->size()); l < count; l++) {
 +        Fitted f;
 +        if (model.type == GridType::Plateau) {
 +            fitPlateauLine(lines.v[l], a, b, s, o, &f);
@@ -10783,18 +10837,37 @@ index 00000000000..1c94c820158
 +        } else {
 +            fitBilinearLine(lines.v[l], a, b, s, o, &f);
 +        }
-+        per.emplace_back(f.dof > 0.0 ? f.sse / f.dof : 1.0, f);
++        fits->emplace_back(f.dof > 0.0 ? f.sse / f.dof : 1.0, f);
 +    }
-+    if (per.empty()) return 1.0;
-+    std::sort(per.begin(), per.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-+    // 1 of 3 or 4 left out, 2 of 6 or 8
-+    const size_t keep = all ? per.size() : per.size() - (per.size() + 2) / 4;
++    std::sort(fits->begin(), fits->end(),
++              [](const auto& x, const auto& y) { return x.first < y.first; });
++}
++
++// The lines a residual leaves out: 1 of 3 or 4, 2 of 6 or 8.
++size_t worstQuarter(size_t count) {
++    return (count + 2) / 4;
++}
++
++// The residual per degree of freedom of the lines but the `leaveOut` worst.
++double fitsRms(const LineFits& fits, size_t leaveOut) {
 +    double sse = 0.0, dof = 0.0;
-+    for (size_t i = 0; i < keep; i++) {
-+        sse += per[i].second.sse;
-+        dof += per[i].second.dof;
++    for (size_t i = 0; i + leaveOut < fits.size(); i++) {
++        sse += fits[i].second.sse;
++        dof += fits[i].second.dof;
 +    }
 +    return dof > 0.0 ? std::sqrt(sse / dof) : 1.0;
++}
++
++// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
++// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
++// spoils the lines it crosses for every grid. `all`: every line (comparing two grids, where detail
++// on one line only one of them explains counts).
++double rmsOver(const FitLines& lines, int count, const Model& model, double s, double o, int a,
++               int b, bool all = false) {
++    thread_local LineFits per;
++    per.clear();
++    fitLinesTo(lines, count, model, s, o, a, b, &per);
++    return fitsRms(per, all ? 0 : worstQuarter(per.size()));
 +}
 +
 +// Nearest scaling allows only a narrow range of origins (at 720 / 512, 1/32 of a texel), which a
@@ -10804,15 +10877,17 @@ index 00000000000..1c94c820158
 +}
 +
 +// The best bilinear (or sharp) origin among from + i * step * s, |i| <= steps, on texels [a, b),
-+// then between the steps by a parabola through the best and its neighbours.
++// then between the steps by a parabola through the best and its neighbours. rms and worst (may be
++// null): the residuals at the best step and at the worst.
 +double scanOrigin(const FitLines& lines, int count, double s, double from, int steps, double step,
-+                  int a, int b, double* rms, const Model& model = kBilinear) {
++                  int a, int b, double* rms, double* worst, const Model& model) {
 +    thread_local std::vector<double> e;
 +    e.assign(2 * steps + 1, 0.0);
-+    int at = 0;
++    int at = 0, high = 0;
 +    for (int i = -steps; i <= steps; i++) {
 +        e[i + steps] = rmsOver(lines, count, model, s, from + step * i * s, a, b);
 +        if (e[i + steps] < e[at]) at = i + steps;
++        if (e[i + steps] > e[high]) high = i + steps;
 +    }
 +    double offset = 0.0;
 +    if (at > 0 && at < 2 * steps) {
@@ -10821,14 +10896,22 @@ index 00000000000..1c94c820158
 +        if (den > 1e-12) offset = std::clamp(0.5 * (l - r) / den, -0.5, 0.5);
 +    }
 +    if (rms) *rms = e[at];
++    if (worst) *worst = e[high];
 +    return from + step * (at - steps + offset) * s;
 +}
 +
-+// A whole period in steps of 0.08 of a pixel, then every 0.02 around the best.
-+double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double* rms,
-+                    const Model& model = kBilinear) {
-+    const double coarse = scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, nullptr, model);
-+    return scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, rms, model);
++// A whole period in steps of 0.08 of a pixel, then every 0.02 around the best. Returns how much the
++// texels say about the origin, for acquireFit's line through the windows: more the worse the worst
++// step fits and the better the best one does. 0, without the second scan, for a flat or smooth part
++// of the picture (plain sky, the empty side of a menu): every origin fits it to the frame's rounding.
++double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double floorRms,
++                    double* origin, const Model& model) {
++    double best = 0.0, worst = 0.0;
++    const double coarse =
++            scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, &best, &worst, model);
++    if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
++    *origin = scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, &best, nullptr, model);
++    return worst * worst / (best * best + floorRms * floorRms);
 +}
 +
 +// The quick screen's lines: of the windows of 2 * kScreenHalf texels at a quarter, half and three
@@ -10880,7 +10963,7 @@ index 00000000000..1c94c820158
 +    const bool flat = g.type == GridType::Plateau;
 +    r.origin = flat ? edgeOrigin(p, a, b, g.s, g.origin)
 +                    : scanOrigin(lines, kScreenLines, g.s, g.origin, 6, 0.08, a, b, nullptr,
-+                                 model);
++                                 nullptr, model);
 +    r.rms = rmsOver(lines, kScreenLines, model, g.s, r.origin, a, b);
 +    r.contrast = rmsOver(lines, kScreenLines, model, g.s, r.origin + 0.5 * g.s, a, b) /
 +            std::max(r.rms, 0.05 / 255.0);
@@ -10905,19 +10988,25 @@ index 00000000000..1c94c820158
 +    double s = g.s;
 +    double origin = g.origin;
 +    // Windows of at least 48 texels, four at most: their best origins against position give the
-+    // spacing (their drift) and the origin where they meet, in the middle.
++    // spacing (their drift) and the origin where they meet, in the middle. Each counts by what it
++    // says about the origin, not by its residual alone, which is smallest where the picture is flat.
 +    const int windows = std::clamp((hi - lo) / 48, 1, 4);
 +    if (windows >= 2) {
 +        std::vector<double> xs, ds, ws;
 +        for (int w = 0; w < windows; w++) {
 +            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-+            double e = 0.0;
-+            const double o = flat ? edgeOrigin(p, a, b, s, origin)
-+                                  : searchOrigin(lines, s, origin, a, b, &e, model);
-+            if (flat) e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++            double o = origin, weight;
++            if (flat) {
++                o = edgeOrigin(p, a, b, s, origin);
++                const double e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++                weight = 1.0 / (e * e + floor * floor);
++            } else {
++                weight = searchOrigin(lines, s, origin, a, b, floor, &o, model);
++                if (weight <= 0.0) continue;
++            }
 +            xs.push_back(0.5 * (a + b));
 +            ds.push_back(s * wrap((o - origin) / s));
-+            ws.push_back(1.0 / (e * e + floor * floor));
++            ws.push_back(weight);
 +        }
 +        for (size_t i = 1; i < ds.size(); i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
 +        double sw = 0, sx = 0, sd = 0;
@@ -10926,14 +11015,14 @@ index 00000000000..1c94c820158
 +            sx += ws[i] * xs[i];
 +            sd += ws[i] * ds[i];
 +        }
-+        const double mx = sx / sw, md = sd / sw;
++        const double pivot = 0.5 * (lo + hi);
++        const double mx = xs.empty() ? pivot : sx / sw, md = xs.empty() ? 0.0 : sd / sw;
 +        double sxx = 0, sxd = 0;
 +        for (size_t i = 0; i < xs.size(); i++) {
 +            sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
 +            sxd += ws[i] * (xs[i] - mx) * (ds[i] - md);
 +        }
 +        const double slope = sxx > 0.0 ? sxd / sxx : 0.0;  // the drift per texel
-+        const double pivot = 0.5 * (lo + hi);
 +        // A boundary of the true grid near the pivot, and the spacing that drifts as measured.
 +        const double atPivot = origin + md + slope * (pivot - mx);
 +        const double k = std::floor((pivot - atPivot) / s);
@@ -10949,7 +11038,8 @@ index 00000000000..1c94c820158
 +    if (flat) {
 +        origin = edgeOrigin(p, lo, hi, s, origin);
 +    } else {
-+        origin = scanOrigin(lines, kSearchLines, s, origin, 2, 0.02, lo, hi, nullptr, model);
++        origin = scanOrigin(lines, kSearchLines, s, origin, 2, 0.02, lo, hi, nullptr, nullptr,
++                            model);
 +    }
 +    best = rmsOver(lines, lines.count(), model, s, origin, lo, hi);
 +    r.s = s;
@@ -10972,6 +11062,23 @@ index 00000000000..1c94c820158
 +    r.spacingContrast = worse / std::max(best, floor);
 +    r.ok = r.spacingContrast >= t.exactSpacingContrastMin;
 +    return r;
++}
++
++// Whether a held grid that its most detailed lines (`fits`) refuse still explains the frame when
++// every line is asked and the worst quarter left out, as on acquisition: text drawn at the display's
++// resolution (a frame counter) that crosses two of the lines spoils both for every grid, and makes
++// them the most detailed. Half a pixel off must fit as much worse as on acquisition: smooth lines fit
++// any grid and say nothing against a new one that only the two show. The rest of the lines are only
++// read when all but two of the first fit. Adds them to `fits`.
++bool holdsOnAllLines(const FitLines& lines, const Model& model, const Grid& g, const Tuning& t,
++                     LineFits* fits) {
++    const double limit = 1.5 * t.exactRmsMax;
++    if (worstQuarter(lines.v.size()) < 2 || fitsRms(*fits, 2) > limit) return false;
++    fitLinesTo(lines, lines.count(), model, g.s, g.origin, lines.lo, lines.hi, fits);
++    const double on = fitsRms(*fits, worstQuarter(fits->size()));
++    if (on > limit) return false;
++    return rmsOver(lines, lines.count(), model, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi) >=
++            t.exactContrastMin * std::max(on, 0.05 / 255.0);
 +}
 +
 +// A held lock: the residual on its grid and half a pixel off (bob deinterlacing moves the picture
@@ -11811,7 +11918,13 @@ index 00000000000..1c94c820158
 +        const FitLines lines = prepareLines(p, own.empty() ? span : own);
 +        if (lines.count() < 3) return true;
 +        const Model model = modelOf(g);
-+        const double on = rmsOver(lines, kHoldLines, model, g.s, g.origin, lines.lo, lines.hi);
++        thread_local LineFits fits;
++        fits.clear();
++        fitLinesTo(lines, kHoldLines, model, g.s, g.origin, lines.lo, lines.hi, &fits);
++        double on = fitsRms(fits, worstQuarter(fits.size()));
++        if (on > 1.5 * mT.exactRmsMax && holdsOnAllLines(lines, model, g, mT, &fits)) {
++            on = fitsRms(fits, worstQuarter(fits.size()));
++        }
 +        *against = on > mT.exactRmsAgainst;
 +        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
 +        Grid measured = g;
@@ -13487,10 +13600,10 @@ index 00000000000..b7a43fdc170
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..f6b094d0af2
+index 00000000000..c5bf4645414
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2648 @@
+@@ -0,0 +1,2724 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14378,6 +14491,82 @@ index 00000000000..f6b094d0af2
 +    }
 +    ASSERT_TRUE(t.horizontal().locked);
 +    EXPECT_EQ(t.horizontal().grid.n, 640);
++}
++
++// N with columns [x0, x1) one flat colour: sky, or a dialog's panel.
++Native flatColumns(Native n, int x0, int x1) {
++    for (int y = 0; y < n.h; y++)
++        for (int x = x0; x < x1; x++) n.at(x, y) = Rgb{0.35f, 0.55f, 0.85f};
++    return n;
++}
++
++// N with its left three quarters at a third of their contrast.
++Native calmLeft(Native n) {
++    for (int y = 0; y < n.h; y++)
++        for (int x = 0; x < n.w * 3 / 4; x++) {
++            Rgb& c = n.at(x, y);
++            c = Rgb{0.45f + (c.r - 0.5f) * 0.35f, 0.45f + (c.g - 0.5f) * 0.35f, 0.45f + (c.b - 0.5f) * 0.35f};
++        }
++    return n;
++}
++
++// A flat part says nothing about where the lines are: any place fits it. Its windows used to give one
++// all the same, at full weight, and the spacing came out too far off to lock.
++TEST(ThimsyPixelGrid, FineGridLocksPastAFlatPart) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        for (auto [x0, x1] : {std::pair{380, 512}, std::pair{130, 260}}) {
++            PixelGridTracker t;
++            for (int i = 0; i < 5; i++) {
++                Frame f = blank(720, 720);
++                draw(f, flatColumns(pixelArt(512, 448, 8900 + i), x0, x1), m, 0, 90, 720, 540);
++                const Profiles p = profilesOf(f);
++                t.push(p.x, p.y, (i + 1) * kFrameNs);
++            }
++            ASSERT_TRUE(t.horizontal().locked) << name(m) << " flat from " << x0;
++            EXPECT_EQ(t.horizontal().grid.n, 512) << name(m) << " flat from " << x0;
++            EXPECT_NEAR(t.horizontal().grid.origin, 0.0, 0.05) << name(m) << " flat from " << x0;
++        }
++    }
++}
++
++// A line of text at screen resolution across two of the raw columns, which it makes the two with the
++// most detail: the hold's four lines then can't show the grid, and the lock used to drop, come back on
++// the lines the text isn't on, and drop again.
++TEST(ThimsyPixelGrid, FineLockHoldsWithTextOnTwoLines) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        PixelGridTracker t;
++        for (int i = 0; i < 14; i++) {
++            Frame f = blank(720, 720);
++            draw(f, calmLeft(pixelArt(512, 448, 9000 + i)), m, 0, 90, 720, 540);
++            if (i >= 4) drawMenu(f, 900 + i, 20, 300, 130, 12);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i < 3) continue;
++            EXPECT_TRUE(t.vertical().locked) << name(m) << " frame " << i;
++            EXPECT_EQ(t.vertical().grid.n, 448) << name(m) << " frame " << i;
++        }
++    }
++}
++
++// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,
++// isn't the lock's own with text over it: the lock drops.
++TEST(ThimsyPixelGrid, FineLockDropsWhenTheOtherLinesShowNothing) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        PixelGridTracker t;
++        for (int i = 0; i < 9; i++) {
++            Frame f = blank(720, 720);
++            if (i < 4) {
++                draw(f, pixelArt(512, 448, 9100 + i), m, 0, 90, 720, 540);
++            } else {
++                draw(f, pixelArt(512, 480, 9150 + i), m, 0, 90, 720, 540);
++                drawPhoto(f, 9180 + i, 180, 90, 540, 540, 0.0);
++            }
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i == 3) EXPECT_TRUE(t.vertical().locked && t.vertical().grid.n == 448) << name(m);
++        }
++        EXPECT_FALSE(t.vertical().locked && t.vertical().grid.n == 448) << name(m);
++    }
 +}
 +
 +// --- No false locks ------------------------------------------------------------------------------
