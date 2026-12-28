@@ -4,7 +4,8 @@
 #
 # The logs are in RAM (/run/thimsy/log), so a start that ends in a dark screen
 # leaves nothing behind (CU-FIRST-BOOT-17). This runs right after S00base has
-# mounted /storage and copies in the background, so rcS does not wait:
+# mounted /storage and copies in the background, so rcS does not wait, and
+# only once the menu shows (menu_wait):
 #   /storage/.bootlog/<n>/   the last five starts: the kernel's log, Thimsy's
 #                            logs, what was probed, and pstore's records of a
 #                            crash before this start. Root's, 0700.
@@ -43,6 +44,7 @@
 
 TAG=S00devlog
 KEEP=5
+MENU_WAIT_S=5
 BASE=$R/storage/.bootlog
 PSTORE=$R/sys/fs/pstore
 thimsy_tool BOOT_CLOCK boot-clock
@@ -66,7 +68,7 @@ new_folder() {
 	esac
 	n=$((n + 1))
 	OUT=$BASE/$n
-	rm -rf "$OUT" "$BASE/$((n - KEEP))"
+	rm -rf "$OUT"
 	(umask 077 && mkdir "$OUT") && printf '%s\n' "$n" > "$BASE/last"
 }
 
@@ -258,6 +260,18 @@ nano_core() {
 	echo /storage/.nano-core/core.%E > "$R/proc/sys/kernel/core_pattern"
 }
 
+# menu_wait: the copies read and write the card and run a dozen programs, just
+# while Nano loads, so they wait until the menu shows, or MENU_WAIT_S for a start
+# whose screen stays dark (BOOT-1500). rcK's TERM ends the wait with a copy.
+menu_wait() {
+	i=0
+	while ! thimsy_menu_shown && [ "$i" -lt $((MENU_WAIT_S * 5)) ]; do
+		sleep 0.2 &
+		wait $!
+		i=$((i + 1))
+	done
+}
+
 run() {
 	crash_lines
 	storage_kept && new_folder || {
@@ -269,10 +283,12 @@ run() {
 	trap 'copy_logs; exit 0' TERM
 	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
 	last_sleep
+	protect_emmc
+	[ "$1" = once ] || menu_wait
+	rm -rf "$BASE/$((n - KEEP))"
 	crash_records
 	loader_times 2>/dev/null
 	if [ "$1" = once ]; then
-		protect_emmc
 		sound_log
 		copy_logs
 		for_windows

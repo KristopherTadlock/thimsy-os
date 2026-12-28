@@ -3828,6 +3828,24 @@ class DevLogTest(WorldCase):
         self.assertEqual(sound.count("hw_ptr      : 512"), 2, sound)
         self.assertEqual(sum(1 for c in self.w.calls() if c["tool"] == "amixer"), 2)
 
+    def test_the_copies_wait_for_the_menu_but_not_for_ever(self) -> None:
+        # BOOT-1500: no log copy while Nano loads; a start with a dark screen still leaves its logs.
+        script = self.SCRIPT.read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.w.write("etc/init.d/devlog-test", body + "\nMENU_WAIT_S=1\nmenu_wait\necho $i\n")
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        shown = "run/thimsy/props/sys.thimsy.nano.menu_shown"
+        for text, looks in ((None, "5"), ("0", "5"), ("1", "0")):   # the store writes no newline
+            if text is not None:
+                self.w.write(shown, text)
+            with self.subTest(menu_shown=text):
+                self.assertEqual(self.w.run("etc/init.d/devlog-test").stdout.decode().strip(), looks)
+        run = body.partition("\nrun() {")[2]
+        for later in ("crash_records", "loader_times", "copy_logs\n\t\tfor_windows"):
+            self.assertLess(run.index("menu_wait\n"), run.index(later), later)
+        self.assertLess(run.index("protect_emmc\n\t["), run.index("menu_wait\n"))   # at once, as before
+
     def test_a_crash_record_is_kept_once(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
         self.w.write("sys/fs/pstore/dmesg-ramoops-0", "Kernel panic\n")

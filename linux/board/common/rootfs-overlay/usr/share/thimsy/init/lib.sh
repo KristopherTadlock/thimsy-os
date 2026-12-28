@@ -124,6 +124,16 @@ thimsy_mark() {
 	fi
 }
 
+# thimsy_menu_shown: true once the menu's first frame is on the screen (Nano's
+# sys.thimsy.nano.menu_shown, for the whole boot; the store writes no newline).
+thimsy_menu_shown() {
+	_shown=
+	if [ -r "$R/run/thimsy/props/sys.thimsy.nano.menu_shown" ]; then
+		read -r _shown < "$R/run/thimsy/props/sys.thimsy.nano.menu_shown" || :
+	fi
+	[ "$_shown" = 1 ]
+}
+
 # thimsy_status KEY: the boot screen's line, a key of
 # nano/bootscreen/NanoBootStatus.h, which thimsy-splash and Nano read in
 # /run/thimsy/boot (docs/init.md, "The boot screen").
