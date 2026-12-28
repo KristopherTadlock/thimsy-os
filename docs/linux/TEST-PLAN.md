@@ -693,7 +693,8 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] **1. ARC-D, PortMaster's GUI with Keep Running on: Quick Menu > Home.** The home shows; the
   launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.
 - [ ] **2. Start it again from Applications.** It is where it was, with sound and input, within 2 s;
-  the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
+  the plane hook logs its re-target. Repeat with PPSSPP and a game. Then, resumed, let PortMaster update
+  itself or restart its GUI: the GUI shows again. (Checks 1 and 2 are Q7's test: if
   they fail, the option stays off and PARITY records the gap.)
 - [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
   disk), then B starts. The same from the Quick Menu over a RetroArch game.

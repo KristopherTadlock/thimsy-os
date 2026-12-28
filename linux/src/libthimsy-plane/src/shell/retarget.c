@@ -258,6 +258,31 @@ static int fetch_lease(int* rotation) {
     return lease;
 }
 
+/* A program that starts its video afresh after a resume, or a new process of the same launch, copies the
+ * inherited descriptor, which tp_retarget leaves alone. A revoked lease lists no screen there, so such a
+ * program would end before any call that could fail and be re-targeted. */
+void tp_retarget_reopen(int fd) {
+    drmModeResPtr res;
+    int gone, lease, flags, rotation;
+    if (tp_g.forked || !tp_retarget_possible()) return;
+    tp_real_resolve();
+    if (tp_real.drmModeGetResources == NULL || (res = tp_real.drmModeGetResources(fd)) == NULL) return;
+    gone = res->count_crtcs <= 0 && res->count_connectors <= 0;
+    drmModeFreeResources(res);
+    if (!gone) return;
+    lease = fetch_lease(&rotation);
+    if (lease < 0) {
+        tp_log("the card opened again: its lease is gone, and the stage has no new one");
+        return;
+    }
+    flags = fcntl(fd, F_GETFD);
+    if (dup3(lease, fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0)
+        tp_log("the card opened again: dup3 onto descriptor %d failed: %s", fd, strerror(errno));
+    else
+        tp_log("the card opened again: on the new lease");
+    close(lease);
+}
+
 /* What the game last showed, kept across the teardown. */
 typedef struct {
     uint32_t crtc;

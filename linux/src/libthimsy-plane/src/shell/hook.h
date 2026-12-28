@@ -127,6 +127,9 @@ int tp_retarget_possible(void);
  * THIMSY_STAGE_SOCK set) whose lease is gone, fetches the new one from the stage and moves the game
  * onto it; 1 when the call should be made again. Takes tp_g.lock (recursive). Never per frame. */
 int tp_retarget(int fd, int err);
+/* A kept game opens the card (lease.c): when the lease it inherited at fd is gone, the stage's new one is
+ * put at that number. Nothing without a new one, or where tp_retarget_possible says no. */
+void tp_retarget_reopen(int fd);
 /* Keep Running on another screen (tp_g.moved): 1 while the game's lease is of a screen it was not started
  * on, and the CRTC to use for the one the game names (itself otherwise). */
 int tp_retarget_moved(void);
