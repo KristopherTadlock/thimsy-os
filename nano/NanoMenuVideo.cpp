@@ -5201,7 +5201,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
                 if (vi >= 0 && vi < (int)mVideos.size()) f = mVideos[vi].file;
             }
             mVidDlgActive = false;
-            if (!f.empty()) { nanoRemovePath(f); closeVideoPlayer(); videoRefresh(); }
+            if (!f.empty()) { mediaRemove({f}); closeVideoPlayer(); videoRefresh(); }
         }
         else if (mVidDlgYesAct == 2) {              // Change Icon: grab the live frame, then busy -> result
             // The actual frame grab needs the GL context current, so defer it to the next

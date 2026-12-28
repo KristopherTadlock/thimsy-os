@@ -92,8 +92,20 @@ struct CopyIo {
     mutable bool noReplaceUnsupported = false;
     // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
     std::atomic<uint64_t>* copied = nullptr;
-    // Set: copyFd stops part way once it is true (ECANCELED, nothing left behind).
+    // Set: copyFd stops part way once it is true (ECANCELED, nothing left behind), and so do treeCopy,
+    // treeMove and treeRemove.
     const std::atomic<bool>* stop = nullptr;
+    // Set: treeCopy, treeMove and treeRemove put here first how many bytes `copied` goes up to (treeRemove
+    // adds what it deletes there). Not for a move by a rename.
+    std::atomic<uint64_t>* total = nullptr;
+    // Called after each part copyFd writes and each entry treeCopy, treeMove and treeRemove copy, delete or
+    // take back: the drive still answers.
+    std::function<void()> alive;
+    // Set: becomes true once treeMove's copy is whole (only originals go from then on), and when treeCopy
+    // fails but leaves what it copied.
+    std::atomic<bool>* kept = nullptr;
+    // treeMove's rename: 0 or the errno.
+    std::function<int(const std::string& from, const std::string& to)> rename;
     // Not 0: the modification time copyFd gives the copy (a move with a marker, Mark).
     int64_t stamp = 0;
 };
@@ -209,13 +221,18 @@ int syncDir(const std::string& path, const CopyIo* io = nullptr);
 std::string realParent(const std::string& p);   // its folder with links resolved, and its own name
 
 // ---- File Explorer ----
+// Stopped (CopyIo::stop), these return false with errno ECANCELED, and only then with that one.
 // A copy of a file, folder or link (links copied as links; sockets, FIFOs and devices left out), flushed
-// to its drive before it counts as done.
+// to its drive before it counts as done. An entry the drive cannot take or that cannot be read (a link on a
+// card, a file too big for it) is left out and the rest copied: false, with CopyIo::kept. One that is
+// stopped, finds the drive full, cannot be flushed or copied no file at all takes away what it made.
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
-// The same, then what was copied is deleted from src (never through a link; what was left out, or
-// has no whole copy there any more or was written again meanwhile, stays).
+// On one drive a rename, never over what is there. Else, or when the drive refuses that, a copy that is
+// taken away again if anything of it fails; then what was copied is deleted from src (never through a link;
+// what was left out, or has no whole copy there any more or was written again meanwhile, stays). Once the copy is whole it is not stopped any more.
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
-bool treeRemove(const std::string& p);   // never through a link
+// Never through a link. Stopped, what is gone by then stays gone.
+bool treeRemove(const std::string& p, const CopyIo* io = nullptr);
 // name in the folder dfd and everything under it, removed by descriptor (never through a link): for
 // a folder an app owns, which could put a link in the place of one of its parts meanwhile.
 bool treeRemoveAt(int dfd, const char* name);

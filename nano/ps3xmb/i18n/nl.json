@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "%s heeft een naam die een zip niet kan opslaan. Er is geen zip gemaakt.",
  "Could not read %s. No zip was created.": "Kan %s niet lezen. Er is geen zip gemaakt.",
  "Compression was cancelled. No zip was created.": "Comprimeren is geannuleerd. Er is geen zip gemaakt.",
+ "Delete was cancelled. What was deleted before that is gone.": "Verwijderen is geannuleerd. Wat daarvoor is verwijderd, is weg.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Opgeslagen games en instellingen die emulators in deze map bewaren, worden ook verwijderd.",
  "The destination ran out of space. No zip was created.": "De bestemming heeft geen ruimte meer. Er is geen zip gemaakt.",
  "Could not write the zip: %s": "Kan de zip niet schrijven: %s",
  "System default": "Systeemstandaard",

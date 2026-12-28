@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "%s的名称无法存入zip。未创建zip。",
  "Could not read %s. No zip was created.": "无法读取%s。未创建zip。",
  "Compression was cancelled. No zip was created.": "压缩已取消。未创建zip。",
+ "Delete was cancelled. What was deleted before that is gone.": "删除已取消。在此之前删除的内容无法恢复。",
+ "Saves and settings that emulators keep in this folder are deleted too.": "模拟器保存在此文件夹中的存档和设置也会被删除。",
  "The destination ran out of space. No zip was created.": "目标位置空间不足。未创建zip。",
  "Could not write the zip: %s": "无法写入zip：%s",
  "System default": "系统默认",

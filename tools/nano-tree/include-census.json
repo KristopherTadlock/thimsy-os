@@ -1164,6 +1164,7 @@
   },
   "NanoMenuMusic.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoM3uFile.h",
@@ -1840,6 +1841,7 @@
    "includes": [
     "nano:NanoBacklight.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoFileExplorerRules.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -5883,6 +5885,7 @@
     "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
     "nano:NanoScraper.h",
+    "nano:NanoSharedFiles.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },

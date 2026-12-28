@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "Το %s έχει όνομα που δεν μπορεί να αποθηκευτεί σε zip. Δεν δημιουργήθηκε zip.",
  "Could not read %s. No zip was created.": "Δεν ήταν δυνατή η ανάγνωση του %s. Δεν δημιουργήθηκε zip.",
  "Compression was cancelled. No zip was created.": "Η συμπίεση ακυρώθηκε. Δεν δημιουργήθηκε zip.",
+ "Delete was cancelled. What was deleted before that is gone.": "Η διαγραφή ακυρώθηκε. Ό,τι διαγράφηκε πριν από αυτό έχει χαθεί.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Διαγράφονται επίσης οι αποθηκεύσεις και οι ρυθμίσεις που κρατούν οι εξομοιωτές σε αυτόν τον φάκελο.",
  "The destination ran out of space. No zip was created.": "Ο προορισμός έμεινε χωρίς χώρο. Δεν δημιουργήθηκε zip.",
  "Could not write the zip: %s": "Δεν ήταν δυνατή η εγγραφή του zip: %s",
  "System default": "Προεπιλογή συστήματος",

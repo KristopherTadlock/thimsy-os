@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "%s tiene un nombre que un zip no puede guardar. No se creó ningún zip.",
  "Could not read %s. No zip was created.": "No se pudo leer %s. No se creó ningún zip.",
  "Compression was cancelled. No zip was created.": "Se canceló la compresión. No se creó ningún zip.",
+ "Delete was cancelled. What was deleted before that is gone.": "Se canceló la eliminación. Lo que se eliminó antes ya no está.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "También se eliminan las partidas guardadas y los ajustes que los emuladores guardan en esta carpeta.",
  "The destination ran out of space. No zip was created.": "El destino se quedó sin espacio. No se creó ningún zip.",
  "Could not write the zip: %s": "No se pudo escribir el zip: %s",
  "System default": "Predeterminado del sistema",

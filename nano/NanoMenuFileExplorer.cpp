@@ -12,8 +12,8 @@
 // never blocks the render thread (the watchdog hazard, see nano_render_thread_blocking).
 //
 // Zip and 7z archives open like read-only folders (NanoArchive does the reading). Extract and
-// Compress to Zip run on the same kind of worker, with a progress dialog whose Cancel / Back
-// stops them.
+// Compress to Zip run on the same kind of worker. All of them but Rename have a progress dialog
+// whose Cancel / Back stops them.
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -375,8 +375,8 @@ bool NanoMenu::nanoRemovePath(const std::string& p) {
     return nanofilejob::treeRemove(p);
 }
 
-// The same for the files of the media menus' delete question. What is on a network share goes on a
-// worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
+// The same for the files of the media menus' and the players' delete question. What is on a network share
+// goes on a worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
 void NanoMenu::mediaRemove(const std::vector<std::string>& paths) {
     const std::vector<std::string> shares = mountedShareNames();
     for (const std::string& p : paths) {
@@ -392,7 +392,8 @@ void NanoMenu::feRemoteDelStart() {
     job->goneMs.store(uptimeMillis());
     mFeRemoteJob = job;
     std::thread([job]() {
-        fexp::runShareDelete(job.get(), nanofilejob::treeRemove, []() -> int64_t { return uptimeMillis(); });
+        fexp::runShareDelete(job.get(), [](const std::string& p) { return nanofilejob::treeRemove(p) || fexp::goneAlready(p); },
+                             []() -> int64_t { return uptimeMillis(); });
         FrameFlag::wake();   // feRemoteDelTick reaps it on the next frame
     }).detach();
 }
@@ -409,9 +410,13 @@ void NanoMenu::feRemoteDelTick() {
         if (!fexp::shareDeleteStuck(*mFeRemoteJob, uptimeMillis())) return;
         mFeRemoteJob->stop.store(true);   // the server is gone: games and the share's settings wait no longer
     }
-    const bool ok = done && mFeRemoteJob->ok;
+    const std::shared_ptr<fexp::ShareDelete> job = std::move(mFeRemoteJob);
     mFeRemoteJob.reset();
-    if (!ok) photoShowBanner(trDyn("Delete failed."));
+    if (!done || !job->ok) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);   // a banner, or in the music player
+    for (const std::string& p : job->paths) {   // one given up may still write job->gone
+        if (mMpShareDel.erase(p) > 0 && done && std::find(job->gone.begin(), job->gone.end(), p) != job->gone.end())
+            mpDeletedFile(p);
+    }
     if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
     // The scan the delete asked for may have seen the files still there, or a failed one is back.
     if (mVideoLoaded) videoScanAsync();
@@ -556,13 +561,24 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
     auto op = std::make_shared<FeOp>();
     op->kind = kind; op->name = baseName(src);
     op->src = src; op->dst = dst;
+    const std::vector<std::string> shares = mountedShareNames();
+    op->onShare = sdOnShare(src, shares) || sdOnShare(dst, shares);
+    op->startedMs = uptimeMillis();   // feTick opens the progress dialog, if it takes long enough
     mFeOp = op;
     std::string s = src, dt = dst;
     // Worker captures only the shared result block + value strings (no `this`).
     std::thread([op, s, dt, kind]() {
+        const fexp::KeptFolder kept(fexp::kAndroidFolder);
+        nanofilejob::CopyIo io;
+        io.copied = &op->prog.done;
+        io.total = &op->prog.total;
+        io.stop = &op->prog.cancel;
+        io.alive = [&op]() { op->aliveMs.store(uptimeMillis(), std::memory_order_relaxed); };
+        io.kept = &op->kept;
         bool ok = false;
+        errno = 0;
         if (kind == 3) {
-            ok = nanofilejob::treeRemove(s);
+            ok = nanofilejob::treeRemove(s, &io);
         } else if (kind == FE_OP_RENAME) {
             const int err = nanofilejob::renameNoReplace(s, dt);   // never over a file of that name
             ok = err == 0;
@@ -571,7 +587,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
             std::string to;
             switch (fexp::planPaste(s, dt, kind == 2, &to)) {
                 case fexp::Paste::Ok:
-                    ok = kind == 2 ? nanofilejob::treeMove(s, to) : nanofilejob::treeCopy(s, to);
+                    ok = kind == 2 ? nanofilejob::treeMove(s, to, &io) : nanofilejob::treeCopy(s, to, &io);
                     break;
                 case fexp::Paste::Gone:       // "Copy failed."
                 case fexp::Paste::NotHere:    break;   // neither is offered
@@ -580,13 +596,36 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
                 case fexp::Paste::NoName:     op->result = "Could not find a free name in this folder."; break;
             }
         }
+        op->cancelled = !ok && errno == ECANCELED;
+        kept.keep();   // before done: a game may start then
         op->ok.store(ok, std::memory_order_release);
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();   // feTick reaps it on the next frame
     }).detach();
 }
 
-// Extract / Compress to Zip: same worker pattern as feStartOp, plus a progress dialog.
+static const char* feProgressTitle(int kind) {
+    return kind == 1 ? "Copy" : kind == 2 ? "Move" : kind == 3 ? "Delete" : kind == FE_OP_COMPRESS ? "Compressing" : "Extracting";
+}
+
+// A plain one-button dialog: Cancel and Back both just close it, which feTick takes as the
+// request to stop. themeKey 0, so closing it runs no setting handler.
+void NanoMenu::feShowProgress(const char* title) {
+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
+    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = 0; mPs3DlgBinding = nullptr;
+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
+    mPs3DlgTitle = title;
+    mPs3DlgBody = mFeProgBody = feProgressText(mFeOp->name, mFeOp->prog.done.load(std::memory_order_relaxed),
+                                               mFeOp->prog.total.load(std::memory_order_relaxed));
+    mPs3DlgOptions.push_back("Cancel"); mPs3DlgSwatch.push_back(-1);
+    mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
+    mPs3DlgIconTex = 0; mPs3DlgIconNmap = 0;
+    mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
+    mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
+    mFeProgDlg = true;
+}
+
+// Extract / Compress to Zip: same worker pattern as feStartOp; the progress dialog opens at once.
 void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::string& inner,
                                 const std::string& dest, bool newFolder) {
     if (mFeOp) return;
@@ -608,20 +647,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();
     }).detach();
-
-    // A plain one-button dialog: Cancel and Back both just close it, which feTick takes as the
-    // request to stop. themeKey 0, so closing it runs no setting handler.
-    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = 0; mPs3DlgBinding = nullptr;
-    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-    mPs3DlgTitle = (kind == FE_OP_COMPRESS) ? "Compressing" : "Extracting";
-    mPs3DlgBody = mFeProgBody = feProgressText(op->name, 0, 0);
-    mPs3DlgOptions.push_back("Cancel"); mPs3DlgSwatch.push_back(-1);
-    mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-    mPs3DlgIconTex = 0; mPs3DlgIconNmap = 0;
-    mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
-    mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
-    mFeProgDlg = true;
+    feShowProgress(feProgressTitle(kind));
 }
 
 void NanoMenu::feExtractToSelect(const std::string& dir) {
@@ -637,29 +663,46 @@ void NanoMenu::feTick() {
     feInfoTick();
     feRemoteDelTick();
     if (!mFeOp) return;
+    const int64_t now = uptimeMillis();
     // Our progress dialog is the active one only while it still shows what we last put in it.
     const bool progUp = mFeProgDlg && mPs3DlgActive && mPs3DlgBody == mFeProgBody;
     if (mFeProgDlg && !progUp) {
         mFeProgDlg = false;
-        // Closed (Cancel, Back, a tap outside) = stop. Replaced by some other dialog = not asked.
-        if (!mPs3DlgActive) mFeOp->prog.cancel.store(true, std::memory_order_relaxed);
+        // Closed (Cancel, Back, a tap outside) = stop. Replaced by some other dialog, put away with the explorer
+        // (a power hold) or closed by a press meant for the list it opened over = not asked: it opens again below.
+        if (!mPs3DlgActive && fexp::progressCloseMeant(ps3TopScreenKind() == FE_BROWSE, mFeOp->shownMs, now)) {
+            mFeOp->prog.cancel.store(true, std::memory_order_relaxed);
+            mFeOp->cancelMs = now;
+        }
     }
-    if (!mFeOp->done.load(std::memory_order_acquire)) {
+    const bool plain = mFeOp->kind >= 1 && mFeOp->kind <= 3;   // copy, move, delete
+    const bool done = mFeOp->done.load(std::memory_order_acquire);
+    if (!done) {
         if (progUp) {
             mFeProgBody = feProgressText(mFeOp->name, mFeOp->prog.done.load(std::memory_order_relaxed),
                                          mFeOp->prog.total.load(std::memory_order_relaxed));
             mPs3DlgBody = mFeProgBody;
+        } else if (mFeOp->kind != FE_OP_RENAME && mFeOp->cancelMs == 0 && fexp::progressDue(mFeOp->startedMs, now)
+                   && ps3TopScreenKind() == FE_BROWSE && !ndsInModal() && !mPs3DlgClosing && !mPs3OptClosing) {
+            feShowProgress(feProgressTitle(mFeOp->kind));
+            mFeOp->shownMs = now;
+            mDisplayDirty = true;
         }
-        return;
+        // Cancelled, and the share's server does not answer the worker's last call: games wait no longer.
+        // Not while it still gets on: it may be taking the copy back, or deleting what it moved.
+        // The worker stops by itself should that call ever end, and takes its half copy away.
+        if (!plain || !mFeOp->onShare
+            || !fexp::cancelStuck(mFeOp->cancelMs, mFeOp->aliveMs.load(std::memory_order_relaxed), now)) return;
     }
     // The op finished, but if the user is in a dialog or the OSK, defer reaping a frame so the
     // result dialog never overwrites their active modal (and never clobbers a pending confirm).
     // Our own progress dialog is simply replaced by the result.
     if (!progUp && (mPs3DlgActive || mOskActive)) return;
+    if (progUp && !fexp::progressMayEnd(mFeOp->shownMs, now)) return;
     mFeProgDlg = false;
     std::shared_ptr<FeOp> op = mFeOp;
     mFeOp.reset();
-    bool ok = op->ok.load(std::memory_order_acquire);
+    const bool ok = done && op->ok.load(std::memory_order_acquire);   // not done: result and cancelled are still the worker's
     if (op->kind == 2 && ok && mFeClipPath == op->src) mFeClipPath.clear();   // a Move consumed the clipboard
     // An extract can write into a folder other than the one on screen (beside the archive being
     // browsed, or an Extract To... destination), so no cached listing is current any more.
@@ -670,13 +713,21 @@ void NanoMenu::feTick() {
         return;
     }
     if (op->kind == FE_OP_RENAME && ok) return;   // the list shows it
-    if (!op->result.empty()) {                    // refused, with the reason
+    if (done && !op->result.empty()) {            // refused, with the reason
         feInfoDialog(op->kind == FE_OP_RENAME ? "Rename" : "Paste", op->result);
         return;
     }
-    const char* verb = (op->kind == 1) ? "Copy" : (op->kind == 2) ? "Move" : "Delete";
-    const char* msg = (op->kind == 1) ? (ok ? trDyn("Copy completed.") : trDyn("Copy failed."))
-                    : (op->kind == 2) ? (ok ? trDyn("Move completed.") : trDyn("Move failed."))
+    const char* const verb = feProgressTitle(op->kind);   // copy, move, delete
+    if (done && op->cancelled) {
+        feInfoDialog(verb, (op->kind == 1) ? trDyn("Copy cancelled. The folder was not changed.")
+                         : (op->kind == 2) ? trDyn("Moving was cancelled. Nothing was changed.")
+                                           : trDyn("Delete was cancelled. What was deleted before that is gone."));
+        return;
+    }
+    // Never "failed" when the new folder may hold the only copy of some files: the player would delete it.
+    const bool part = !ok && op->kept.load(std::memory_order_acquire);
+    const char* msg = (op->kind == 1) ? (ok ? trDyn("Copy completed.") : part ? trDyn("Some files could not be copied.") : trDyn("Copy failed."))
+                    : (op->kind == 2) ? (ok ? trDyn("Move completed.") : part ? trDyn("Some files could not be moved.") : trDyn("Move failed."))
                                       : (ok ? trDyn("Delete completed.") : trDyn("Delete failed."));
     feInfoDialog(verb, msg);
 }
@@ -767,6 +818,8 @@ void NanoMenu::feAction(const std::string& act) {
         mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
         mPs3DlgTitle = feFmt(trDyn("Delete %s"), name.c_str());
         mPs3DlgBody = path;   // the name alone does not say which "0" or "saves" it is
+        if (fexp::isAndroidFolder(path))
+            mPs3DlgBody += std::string("\n") + trDyn("Saves and settings that emulators keep in this folder are deleted too.");
         mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgOptions.push_back("Delete");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgSel = 0; mPs3DlgOrigSel = 0;

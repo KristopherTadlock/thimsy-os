@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "%s의 이름은 Zip에 저장할 수 없습니다. Zip 파일을 만들지 않았습니다.",
  "Could not read %s. No zip was created.": "%s을(를) 읽을 수 없습니다. Zip 파일을 만들지 않았습니다.",
  "Compression was cancelled. No zip was created.": "압축이 취소되었습니다. Zip 파일을 만들지 않았습니다.",
+ "Delete was cancelled. What was deleted before that is gone.": "삭제가 취소되었습니다. 그 전에 삭제된 항목은 복구되지 않습니다.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "에뮬레이터가 이 폴더에 보관하는 저장 데이터와 설정도 삭제됩니다.",
  "The destination ran out of space. No zip was created.": "대상 위치의 공간이 부족해졌습니다. Zip 파일을 만들지 않았습니다.",
  "Could not write the zip: %s": "Zip 파일을 쓸 수 없습니다: %s",
  "System default": "시스템 기본값",

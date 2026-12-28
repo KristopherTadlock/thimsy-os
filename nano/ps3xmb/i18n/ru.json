@@ -3232,6 +3232,8 @@
  "%s has a name a zip can't store. No zip was created.": "Имя %s нельзя сохранить в ZIP. ZIP не создан.",
  "Could not read %s. No zip was created.": "Не удалось прочитать %s. ZIP не создан.",
  "Compression was cancelled. No zip was created.": "Сжатие отменено. ZIP не создан.",
+ "Delete was cancelled. What was deleted before that is gone.": "Удаление отменено. То, что было удалено до этого, не вернуть.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Сохранения и настройки, которые эмуляторы хранят в этой папке, тоже будут удалены.",
  "The destination ran out of space. No zip was created.": "В месте назначения закончилось место. ZIP не создан.",
  "Could not write the zip: %s": "Не удалось записать ZIP: %s",
  "System default": "Системный по умолчанию",

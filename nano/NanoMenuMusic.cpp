@@ -23,6 +23,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoAppFiles.h"     // sdOnShare
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -2375,10 +2376,22 @@ void NanoMenu::mpDelConfirmSelect() {
 // mMusicTracks under the still-open player.
 void NanoMenu::mpDeleteFile(const std::string& f) {
     if (mMpIsRadio || f.empty()) return;
+    if (sdOnShare(f, mountedShareNames())) {   // on a worker; feRemoteDelTick goes on once it is gone
+        if (!mMpShareDel.insert(f).second) return;   // being deleted already
+        mpShowMsg(trDyn("Deleting..."), 1600.0f, 0);
+        mediaRemove({f});
+        return;
+    }
     if (!musicRemoveFile(f)) {   // permanent delete from storage
         mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);
         return;
     }
+    mpDeletedFile(f);
+}
+
+// Of a file on a share this comes some time after the question: the player may be closed, or on another queue.
+void NanoMenu::mpDeletedFile(const std::string& f) {
+    const bool queued = !mMpQueue.empty();
     // drop from the live queue (keep mMpQueue / mMpQueueFiles parallel)
     const bool playing = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size() && mMpQueueFiles[mMpIdx] == f;
     int before = 0;   // what is left of the queue before the current track
@@ -2413,6 +2426,7 @@ void NanoMenu::mpDeleteFile(const std::string& f) {
     }
     saveMusicConfig();               // persist the updated library (drops it from nano_music.json)
     int n = (int)mMpQueue.size();
+    if (!queued) { mpShowMsg(trDyn("Track deleted"), 900.0f, 0); return; }   // closed, or on a radio station
     if (n == 0) { closeMusicPlayer(); return; }   // nothing left -> leave the player
     // the next track shifted into its place; wrap to the first if we deleted the last
     mMpIdx = before < n ? before : 0;

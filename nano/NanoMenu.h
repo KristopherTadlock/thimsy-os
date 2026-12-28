@@ -4882,10 +4882,18 @@ private:
     struct FeOp {
         std::atomic<bool> done{false}; std::atomic<bool> ok{false}; int kind = 0; std::string name;
         std::string src, dst;   // what it reads and where it writes ("" = nowhere else), set before the worker starts
-        nanoarc::Progress prog;   // Extract / compress only: progress + Cancel shared with the worker
-        std::string result;       // the text to show, written before done; for the others only why they were refused
+        nanoarc::Progress prog;   // progress + Cancel shared with the worker (not for a rename)
+        std::string result;       // the text to show, written before done; copy, move, delete and rename: only why they were refused
+        bool cancelled = false;   // copy, move, delete: ended by Cancel; written before done
+        std::atomic<bool> kept{false};       // copy, move: CopyIo::kept
+        std::atomic<int64_t> aliveMs{0};     // copy, move, delete: when it last got on
+        // feTick's own, never the worker's:
+        int64_t startedMs = 0, shownMs = 0;   // copy, move, delete; when feTick opened the dialog
+        bool onShare = false;          // reads or writes a network share, whose server may not answer
+        int64_t cancelMs = 0;          // when the player chose Cancel; 0: not
     };
     std::shared_ptr<FeOp> mFeOp;
+    void feShowProgress(const char* title);   // mFeOp's progress dialog
     // The Information page's facts, read by a worker; shown: the body it was opened with.
     struct FeInfo { std::atomic<bool> done{false}; std::string shown, body; };
     std::shared_ptr<FeInfo> mFeInfo;
@@ -4894,6 +4902,7 @@ private:
     // waits in mFeRemoteDel.
     std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
+    std::set<std::string> mMpShareDel;   // of these, the music player's own: mpDeletedFile once one is gone
     void feRemoteDelStart();
     void feRemoteDelTick();
     bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
@@ -4906,7 +4915,7 @@ private:
     std::shared_ptr<const nanoarc::Index> mFeArcIndex;
     std::shared_ptr<FeArcLoad> mFeArcLoad;
     std::string mFeExtractArc, mFeExtractInner; // Extract To... source while the folder picker is up
-    bool        mFeProgDlg = false;             // the extract / compress progress dialog is up
+    bool        mFeProgDlg = false;             // feShowProgress's dialog is up
     std::string mFeProgBody;                    // its last body (tells it apart from a dialog that replaced it)
     bool feInArchive() const { return !mFeArcPath.empty(); }
     static bool feCanCompress(const std::string& path);   // false for storage-root / share rows (RAM-backed parent)
@@ -6550,7 +6559,8 @@ private:
     void mpDelConfirmMove(int dir);   // toggle Delete / Cancel
     void mpDelConfirmSelect();        // act on the highlighted choice
     void mpDelConfirmCancel();        // dismiss without deleting
-    void mpDeleteFile(const std::string& f);   // delete a track, drop it from the queue, go on if it was playing
+    void mpDeleteFile(const std::string& f);   // delete a track, then mpDeletedFile
+    void mpDeletedFile(const std::string& f);  // its file is gone: drop it from the queue, go on if it was playing
     void drawMpDelConfirm();          // render the confirm modal
 
     // ======================= Photo viewer (PS3 XMB port) =======================
