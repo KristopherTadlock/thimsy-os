@@ -82,6 +82,19 @@ TEST(ListMove, TheHighlightStaysOnItsOwnOfSeveralSameRows) {
     EXPECT_TRUE(found);
 }
 
+// Two videos titled "01": the one the highlight is on got its poster, or a card's videos came in before it.
+TEST(ListMove, TheHighlightStaysOnItsVideoAmongTwoOfOneTitle) {
+    struct Row { std::string title, file; };
+    using Rows = std::vector<Row>;
+    const auto file = [](const Row& r) { return r.file; };
+    const Row stub = {"Media Folders", ""}, one = {"01", "/a/Season 1/01.mkv"}, two = {"01", "/a/Season 2/01.mkv"};
+    bool found = false;
+    EXPECT_EQ(2, highlightedRow(Rows{stub, one, two}, file, two.file, 2, &found));
+    EXPECT_TRUE(found);
+    EXPECT_EQ(3, highlightedRow(Rows{stub, {"00", "/b/00.mkv"}, one, two}, file, two.file, 2, &found));
+    EXPECT_TRUE(found);
+}
+
 // A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
 TEST(ListMove, OneMoreFolder) {
     const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";
