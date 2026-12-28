@@ -38,6 +38,7 @@
   "NanoAacDec.cpp": {
    "includes": [
     "nano:NanoAacDec.h",
+    "nano:NanoAudioCore.h",
     "shim:compat/include/android/log.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -2453,6 +2454,7 @@
    "includes": [
     "nano:NanoAacDec.h",
     "nano:NanoAc3.h",
+    "nano:NanoAudioCore.h",
     "nano:NanoCea608.h",
     "nano:NanoTsRead.h"
    ]

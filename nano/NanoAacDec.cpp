@@ -1,6 +1,9 @@
 // NanoAacDec - ADTS-AAC -> int16 PCM via AMediaCodec. See NanoAacDec.h.
 #include "NanoAacDec.h"
 
+#include "NanoAudioCore.h"
+
+#include <algorithm>
 #include <cstring>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -61,8 +64,9 @@ bool NanoAacDec::ensureCodec(const uint8_t* h) {
     return true;
 }
 
-void NanoAacDec::drain(std::vector<int16_t>& out) {
+void NanoAacDec::drain(std::vector<int16_t>& out, int& channels) {
     AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
+    if (!c) return;
     for (;;) {
         AMediaCodecBufferInfo info;
         ssize_t ob = AMediaCodec_dequeueOutputBuffer(c, &info, 0);   // non-blocking
@@ -72,6 +76,7 @@ void NanoAacDec::drain(std::vector<int16_t>& out) {
                 uint8_t* o = AMediaCodec_getOutputBuffer(c, (size_t)ob, &osz);
                 if (o) {
                     const uint8_t* p = o + info.offset;
+                    const size_t before = out.size();
                     if (mPcmEnc == 4) {                 // PCM_FLOAT -> int16
                         size_t nf = (size_t)info.size / sizeof(float);
                         const float* fp = reinterpret_cast<const float*>(p);
@@ -87,6 +92,9 @@ void NanoAacDec::drain(std::vector<int16_t>& out) {
                         const int16_t* sp = reinterpret_cast<const int16_t*>(p);
                         out.insert(out.end(), sp, sp + ns);
                     }
+                    // Here, as the format can change between two buffers of one call.
+                    if (channels <= 0 && mChannels > 0) channels = std::max(mChannels, 2);
+                    nanoaudio::toChannels(out, before, mChannels, channels);
                 }
             }
             AMediaCodec_releaseOutputBuffer(c, (size_t)ob, false);
@@ -108,7 +116,7 @@ void NanoAacDec::drain(std::vector<int16_t>& out) {
     }
 }
 
-int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate, int& outChannels) {
+int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate, int& channels) {
     int pos = 0;
     while (pos + 7 <= len) {
         const uint8_t* h = data + pos;
@@ -123,7 +131,7 @@ int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, 
 
         AMediaCodec* c = static_cast<AMediaCodec*>(mCodec);
         ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 4000);   // short wait for an input slot
-        if (ib < 0) { drain(out); break; }                 // no slot now: leave this frame for next call
+        if (ib < 0) { drain(out, channels); break; }       // no slot now: leave this frame for next call
         size_t cap = 0;
         uint8_t* in = AMediaCodec_getInputBuffer(c, (size_t)ib, &cap);
         const uint8_t* au = h + hdrLen;
@@ -134,11 +142,11 @@ int NanoAacDec::decode(const uint8_t* data, int len, std::vector<int16_t>& out, 
         AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cn, (uint64_t)pts, 0);
         mFedFrames += 1024;                                // one AAC frame = 1024 samples
         pos += frameLen;
-        drain(out);
+        drain(out, channels);
     }
-    drain(out);
+    drain(out, channels);
     outRate = mRate;
-    outChannels = mChannels;
+    if (channels <= 0 && mChannels > 0) channels = std::max(mChannels, 2);
     return pos;
 }
 

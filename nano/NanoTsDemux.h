@@ -38,6 +38,7 @@
 
 #include "NanoAc3.h"
 #include "NanoAacDec.h"
+#include "NanoAudioCore.h"
 #include "NanoCea608.h"
 #include "NanoTsRead.h"
 
@@ -97,9 +98,13 @@ public:
     // mode at the track rate/stereo). Either sink may be null. The worker paces itself on
     // the sinks' bounded queues (blocks when full), so it never reads unboundedly ahead.
     // Idempotent stop() joins it.
-    // audioPreOpened: the caller already opened the audio fed ring (the recorded-.ts path, where
-    // the format is known up front). false (live) defers it - the demuxer opens the fed ring lazily
-    // once the audio decoder reports its true rate/channels (AAC: only after OUTPUT_FORMAT_CHANGED).
+    // audioPreOpened: the caller already opened the audio fed ring, at kRecordingRate and in stereo
+    // (the recorded-.ts path: a broadcast's format nearly always, and the output starts while the
+    // picture's decoder does). false (live) defers it - the demuxer opens the fed ring lazily once the
+    // audio decoder reports its true rate/channels (AAC: only after OUTPUT_FORMAT_CHANGED).
+    // The ring keeps its format while the title plays. Sound in another one, of this track, the next
+    // programme or a track chosen later, is converted to it; the clock goes on and nothing is cut.
+    static constexpr int kRecordingRate = 48000;
     bool start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex, double startSec,
                bool audioPreOpened = true);
     void stop();
@@ -154,6 +159,7 @@ private:
     void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
     bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
     size_t feedSound(const int16_t* pcm, size_t n);
+    int64_t feedDecoded(int rate, int channels);   // mPcm, converted where the ring has another format
     bool pictureNeedsMore();
     void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
     void flushVideoPes();                  // feed whatever video PES is pending
@@ -174,7 +180,7 @@ private:
     void extractVideoCsd(const uint8_t* head, size_t n);
     // Live: open the audio fed ring lazily once the decoder reports its true rate/channels
     // (AAC: only known after OUTPUT_FORMAT_CHANGED; HE-AAC SBR doubles the ADTS base rate).
-    // No-op when the sink ring is already open (the recorded-.ts path pre-opens it).
+    // Mono opens it in stereo. No-op when the sink ring is already open (the recorded-.ts path pre-opens it).
     void ensureAudioFed(int rate, int channels);
 
     std::string mPath;
@@ -245,13 +251,15 @@ private:
     std::thread mAudDecoder;
     // The decoding thread's (the worker for a file, mAudDecoder for live): the decoders, their buffers, mSound.
     NanoAc3 mAc3;
-    NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
+    NanoAacDec mAac;                         // AAC decoder (ADTS AAC PID); idle for AC-3 streams
     nanots::TsSoundLine mSound;              // AC-3 only
     std::atomic<int64_t> mAudioOrigin{-1};   // ticks: the first sound's time since the open or a seek
     nanots::TsPes mAudioPes;
     std::vector<uint8_t> mAc3Buf;            // AC-3 ES accumulator across PES
     std::vector<uint8_t> mAacBuf;            // AAC (ADTS) ES accumulator across PES
-    bool mAudioFedOpen = false;              // worker-only: the fed ring has been opened (eager or lazy)
+    std::vector<int16_t> mPcm, mPcmAtRate;   // what one piece decoded to; the same at the ring's rate
+    nanoaudio::RateChange mRateChange;
+    int mFedRate = 0, mFedChans = 2;         // the fed ring's format; no rate: it is not open (eager or lazy)
     std::atomic<bool> mLiveAudioReady{false};// set after the fed ring is open+prerolled+playing (arm gate)
 
     // CEA-608
