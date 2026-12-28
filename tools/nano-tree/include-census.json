@@ -681,6 +681,11 @@
     "nano:NanoKeepRule.h"
    ]
   },
+  "NanoLibraryFile.h": {
+   "includes": [
+    "nano:NanoAtomicFile.h"
+   ]
+  },
   "NanoM3u.h": {
    "includes": [
     "nano:platform/seams/StorageNames.h"
@@ -840,6 +845,7 @@
     "nano:NanoHudPark.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
+    "nano:NanoLibraryFile.h",
     "nano:NanoLibraryRead.h",
     "nano:NanoM3u.h",
     "nano:NanoManual.h",
@@ -853,6 +859,7 @@
     "nano:NanoOverlayGate.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPosterCache.h",
     "nano:NanoPrompt.h",
     "nano:NanoRelaxed.h",
     "nano:NanoRescueShm.h",
@@ -1157,7 +1164,6 @@
   },
   "NanoMenuMusic.cpp": {
    "includes": [
-    "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoM3uFile.h",
@@ -1855,7 +1861,6 @@
   },
   "NanoMenuVideo.cpp": {
    "includes": [
-    "nano:NanoAtomicFile.h",
     "nano:NanoDvbSub.h",
     "nano:NanoHls.h",
     "nano:NanoI18n.h",
@@ -1864,6 +1869,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoMenuUtils.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoRowFit.h",
     "nano:NanoTextWrap.h",
@@ -6812,6 +6818,13 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoLibraryFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLibraryFile.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoLibraryRead_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7074,6 +7087,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoPhotoRules.h"
+   ]
+  },
+  "test/unit/NanoPosterCache_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPosterCache.h"
    ]
   },
   "test/unit/NanoPowerHold_test.cpp": {
@@ -11056,6 +11075,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoLibraryFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoLibraryRead_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11303,6 +11328,12 @@
    "needs": {}
   },
   "test/unit/NanoPhotoRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPosterCache_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

@@ -329,6 +329,7 @@ NanoMenu::~NanoMenu() {
     vidPreviewStop();
     // Tear down the video decoder (joins its worker, frees codec/extractor/surface/texture).
     videoHardFree(true);   // dtor: synchronous (no render loop left to reap an async teardown)
+    libraryWriterFlush();   // the Resume position it saved
 
     // GammaOS: Clean up secondary display wallpaper resources.
     for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
@@ -4490,14 +4491,24 @@ bool NanoMenu::threadLoop() {
                     }
                     // Wi-Fi came or went (a USB stick, or the session now sure that there is none).
                     if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
-                    // Music library: swap in finished scan results, and reload
-                    // nano_music.json if the OTHER nano process edited it. Both set
-                    // mMusicCatsStale so the Music column rebuilds below.
+                    // Music library: reload nano_music.json if the OTHER nano process edited it
+                    // (musicWriterIdle: not our own write), and swap in finished scan results. Both
+                    // set mMusicCatsStale so the Music column rebuilds below. The reload is first: a
+                    // scan's result is merged into the library and saved, which must be the newest.
+                    // A scan begun from the older one is made once more.
+                    musicWriterTick();   // the home that draws no frame tells the outcomes here
+                    videoPosterTick(false);
+                    if (mMusicLoaded && musicWriterIdle() && mMusicFile->changed()) {
+                        if (mMusicScanRunning || mMusicScanReady) mMusicScanPending = true;
+                        loadMusicConfig();
+                        mMusicCatsStale = true;
+                    }
                     musicDrainScanResults();
                     // Boxart folder on the SD card: load it once the card mounts (boot or hotplug),
                     // hide the art while it is pulled, and follow a folder change made by the other
                     // nano process. Lives here, not in render(): the idle home draws no frames.
                     scraperStorageTick();
+                    mediaStorageTick();   // the songs, photos and videos of a card that has come
                     // Mouse mode must not survive an app's exit or crash into the home.
                     mouseModeHomeGuard();
                     // A scan deferred because external storage was not mounted yet
@@ -4505,30 +4516,26 @@ bool NanoMenu::threadLoop() {
                     // writes to it over MTP: it waits for the copy, as the ROM rescan does).
                     if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
                         musicScanAsync();
-                    if (mMusicLoaded && !mMusicScanRunning && musicWriterIdle()   // not our own write
-                        && musicConfigStamp() != mMusicCfgStamp) {
-                        loadMusicConfig();
-                        mMusicCatsStale = true;
-                    }
-                    // Photo library: same drain / pending-retry / external-reload as music.
-                    photoDrainScanResults();
-                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
-                        photoScanAsync();
-                    if (mPhotoLoaded && !mPhotoScanRunning
-                        && photoConfigStamp() != mPhotoCfgStamp) {
+                    // Photo library: same external-reload / drain / pending-retry as music.
+                    if (mPhotoLoaded && libraryWriterIdle() && mPhotoFile->changed()) {
+                        if (mPhotoScanRunning || mPhotoScanReady) mPhotoScanPending = true;
                         loadPhotoConfig();
                         mPhotoCatsStale = true;
                     }
-                    // Video library: same drain / pending-retry / external-reload as music.
-                    videoDrainScanResults();
-                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
-                        videoScanAsync();
-                    if (mVideoLoaded && !mVideoScanRunning
-                        && videoConfigStamp() != mVideoCfgStamp) {
+                    photoDrainScanResults();
+                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
+                        photoScanAsync();
+                    // Video library: the same. Not while a video plays or fades out: the player's queue
+                    // holds places in mVideos.
+                    if (mVideoLoaded && !mVideoTest && libraryWriterIdle() && mVideoFile->changed()) {
+                        if (mVideoScanRunning || mVideoScanReady) mVideoScanPending = true;
                         loadVideoConfig();
                         videoSortApply();
                         mVideoCatsStale = true;
                     }
+                    videoDrainScanResults();
+                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
+                        videoScanAsync();
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
                         if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();
                         rebuildPs3CatsPreserveSel();
@@ -4704,6 +4711,7 @@ bool NanoMenu::threadLoop() {
     // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the
     // plays it carried stay claimed for the next Nano to count) rather than keep the exiting home around.
     if (mExitRequested) esdeGamelistDrain(10000);
+    libraryWriterFlush();   // the media libraries too: the game's menu reads them
 
     // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
     // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing

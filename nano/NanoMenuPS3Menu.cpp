@@ -2156,15 +2156,16 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
     // mXmbSystems index for a system tile, the action for a Quick Menu row, and so on), with
     // the label only as a tiebreaker. Two items can share a label (a user-added system named
     // like a builtin one, two games with the same title), so a label alone can refocus the
-    // wrong one; the identity cannot.
-    struct SelKey { bool valid = false; int kind = 0, a = 0, b = 0; std::string label; };
+    // wrong one; the identity cannot. A row with a payload of its own (a video's file, an album's key)
+    // is found by that first: its a is a place in a list, which a scan moves.
+    struct SelKey { bool valid = false; int kind = 0, a = 0, b = 0; std::string label, payload; int was = 0; };
     std::vector<SelKey> keys(mPs3Cats.size());
     for (size_t c = 0; c < mPs3Cats.size(); c++) {
         int s = ((int)c == catIdx) ? mPs3ItemIdx
               : (c < mPs3CatItemSel.size() ? mPs3CatItemSel[c] : 0);
         if (s >= 0 && s < (int)mPs3Cats[c].items.size()) {
             const Ps3Item& it = mPs3Cats[c].items[s];
-            keys[c] = { true, it.kind, it.a, it.b, it.label };
+            keys[c] = { true, it.kind, it.a, it.b, it.label, it.payloadStr, s };
         }
     }
     buildPs3Cats();
@@ -2173,7 +2174,9 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
         const SelKey& k = keys[c];
         if (!k.valid) continue;
         const auto& its = mPs3Cats[c].items;
-        int found = -1;
+        bool there = false;
+        const int at = listmove::highlightedRow(its, [](const Ps3Item& r) { return r.payloadStr; }, k.payload, k.was, &there);
+        int found = there ? at : -1;
         // 1. full identity including the label; 2. identity alone (an item relabeled in the
         // rebuild, e.g. a renamed system); 3. label alone (items whose kind carries no payload).
         for (size_t i = 0; i < its.size() && found < 0; i++)
@@ -9232,6 +9235,8 @@ void NanoMenu::renderPs3Xmb() {
                      && !mXmbRecent[it.a].romPath.empty()
                      && (mScrapeBoxartOn || romUsesCartArt(mXmbRecent[it.a].romPath)))
                 boxTex = romBoxartTex(mXmbRecent[it.a].romPath, &boxAR);   // boxart in Recently Played too
+            else if (it.kind == PS3_VIDEO_FILE && it.b == 1)
+                boxTex = videoPosterTex(it.payloadStr);
             if (isFolderKind) {
                 drawFolderIcon(ix, iy, dsz, alpha, folderCover);
             } else if (boxTex) {
@@ -9574,7 +9579,8 @@ void NanoMenu::renderPs3Xmb() {
                 ps3FillCircle(cxg, cyg, gr * 0.50f,  0.70f, 0.95f, 1.0f, gb);
             }
             GLuint albumArt = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.payloadStr)
-                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b) : 0;
+                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b)
+                            : (it.kind == PS3_VIDEO_FILE && it.b == 1) ? videoPosterTex(it.payloadStr) : 0;
             if (albumArt) {
                 drawIconStroke(albumArt, ix, iy, dsz, dsz, mPs3ShadowAlpha * 0.7f * a);
                 drawIconTex(albumArt, ix, iy, dsz, dsz, 1.0f, 1.0f, 1.0f, a);

@@ -151,6 +151,18 @@ TEST(NanoPhotoRules, TheCoversOfAMusicFolderBestFirst) {
     EXPECT_EQ(nanophoto::coverFiles("/song.mp3", false, {"cover.png"}), List{"cover.png"});
 }
 
+// More photos than the thumbnail cache holds, and videos whose rows were not drawn for long.
+TEST(NanoPhotoRules, TheCacheLetsGoOfOldThumbnailsNeverOfAPosterInUse) {
+    using List = std::vector<std::string>;
+    const std::vector<nanophoto::CachedPic> pics = {
+        {"new photo", 40, 900}, {"poster", 40, 100}, {"old photo", 40, 200}, {"photo", 40, 500}, {"deleted video's", 40, 150}};
+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 100), (List{"deleted video's", "old photo"}));
+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 160), List{});   // the poster does not count
+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 0),
+              (List{"deleted video's", "old photo", "photo", "new photo"}));
+    EXPECT_EQ(nanophoto::picsToDrop({}, {}, 0), List{});
+}
+
 TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
     const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
     EXPECT_EQ(nanophoto::rotateChars(s, 0), s);

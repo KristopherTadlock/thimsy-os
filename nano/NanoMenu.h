@@ -42,7 +42,9 @@
 
 #include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
+#include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
@@ -5083,7 +5085,8 @@ private:
     std::vector<std::string> mMusicFolders;
     std::vector<MusicTrack>  mMusicTracks;
     std::vector<MusicPlaylist> mMusicPlaylists;
-    int64_t mMusicCfgStamp = -1;           // mtime of nano_music.json (cross-process reload)
+    std::shared_ptr<libraryfile::LibraryFile<MusicLibrary>> mMusicFile =
+        std::make_shared<libraryfile::LibraryFile<MusicLibrary>>("/data/system/nano_music.json");
     // Metadata-parser schema version. Bumped whenever the way we read tags changes
     // so an existing library (mtime-cached) re-probes instead of keeping stale data.
     // v2: read real container tags (title/artist/album) via the fixed getFileFormat.
@@ -5102,26 +5105,28 @@ private:
     std::vector<MusicPlaylist> mMusicDeleting;       // whose file is being deleted: out of the menu, but in
                                                      // nano_music.json until the file is gone
     std::set<std::string> mMusicDeleteUnsure;        // .m3u paths Nano ended on before it knew that
-    // The library is written on one thread, the .m3u playlists on another: a share that has stopped
-    // answering holds up the playlists only. What waits is replaced by a newer state, so many quick
-    // changes make few writes. Each is made at its first write.
+    // The music, video and photo libraries are written on one thread, the .m3u playlists on another: a share
+    // that has stopped answering holds up the playlists only. What waits is replaced by a newer state, so
+    // many quick changes make few writes. Each is made at its first write.
     struct MusicWrites {
         std::mutex mu;
-        std::unique_ptr<MusicLibrary> library;
         std::map<std::string, std::vector<nanom3u::Edit>> m3u;   // by the file's path
         std::map<std::string, nanom3u::Written> written;         // what each file has of the changes
     };
     std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
-    std::unique_ptr<nanost::Worker<int>> mMusicWriter;      // nano_music.json
+    std::unique_ptr<nanost::Worker<int>> mLibraryWriter;    // nano_music.json, nano_video.json, nano_photo.json
     std::unique_ptr<nanost::Worker<int>> mMusicM3uWriter;   // the playlists' files, their deleting too
     int mMusicM3uWrites = 0;               // asked for and not answered yet
     bool mMusicTellUnsaved = false;        // a playlist may have saveFailed and not saveTold
     bool mMusicListStale = false;          // a playlist is back whose file could not be deleted
-    static void musicWriterPost(std::unique_ptr<nanost::Worker<int>>& writer, nanost::Worker<int>::Change write,
+    static void mediaWorkerPost(std::unique_ptr<nanost::Worker<int>>& worker, nanost::Worker<int>::Change work,
                                 nanost::Worker<int>::Then then);
     void musicWriterTick();                // tells the outcomes; every frame, in every theme
     void musicTellUnsaved();
-    bool musicWriterIdle() const { return (!mMusicWriter || mMusicWriter->idle()) && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
+    bool libraryWriterIdle() const { return !mLibraryWriter || mLibraryWriter->idle(); }
+    bool musicWriterIdle() const { return libraryWriterIdle() && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
+    static bool libraryPut(libraryfile::Put did, const std::string& path);   // logs it; false: not in the file
+    void libraryWriterFlush();             // waits for the library files (up to 3 s)
     void musicWriterFinish();              // ~NanoMenu: what waits is written first
     std::atomic<bool> mMusicScanReady{false};
     std::atomic<bool> mMusicScanRunning{false};
@@ -5634,6 +5639,9 @@ private:
     std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
     bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
     int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
+    void mediaStorageTick();               // a card, drive or share came: the media libraries are scanned for it
+    std::set<std::string> mMediaRoots;     // what was mounted at its last look (nanosys::storageRoots)
+    int64_t mMediaRootsLookMs = 0;
     std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
     bool mScrapeMoveNoRoom = false;   // the relocation found too little space and moved nothing (under mScrapeMutex)
     bool mScrapeMoveMode = false;          // the progress modal fronts a relocation (wording), until the next scrape
@@ -5706,7 +5714,6 @@ private:
     void saRequestArt(const std::string& path, int maxDim, int target, const std::string& key);
     void saDrainArt();                           // render thread: upload + route results
     // persistence + lazy load
-    int64_t musicConfigStamp() const;
     bool loadMusicConfig();
     static std::string musicLibraryText(const MusicLibrary& lib);
     void saveMusicConfig();                // asks the writer thread; a failure is told later
@@ -5819,7 +5826,15 @@ private:
     std::vector<VideoItem>   mVideos;
     std::map<std::string, double> mVideoResumeAway;   // Resume positions of files no scan finds now (a card that is out)
     std::vector<VideoPlaylist> mVideoPlaylists;
-    int64_t mVideoCfgStamp = -1;
+    struct VideoLibrary {                   // what nano_video.json holds
+        int version = 0;
+        std::vector<std::string> folders;
+        std::vector<VideoItem> videos;
+        std::map<std::string, double> resumeAway;
+        std::vector<VideoPlaylist> playlists;
+    };
+    std::shared_ptr<libraryfile::LibraryFile<VideoLibrary>> mVideoFile =
+        std::make_shared<libraryfile::LibraryFile<VideoLibrary>>("/data/system/nano_video.json");
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
     // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
     static const int kVideoMetaVersion = 6;
@@ -5835,9 +5850,9 @@ private:
     std::atomic<bool> mVideoScanPending{false};
     std::atomic<int64_t> mVideoScanRetryAt{0};    // as mPhotoScanRetryAt
     bool videoStorageReady() const;
-    int64_t videoConfigStamp() const;
     bool loadVideoConfig();
-    void saveVideoConfig();
+    static std::string videoLibraryText(const VideoLibrary& lib);
+    void saveVideoConfig();                 // asks the writer thread
     void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
@@ -5853,12 +5868,15 @@ private:
     // Video "Change Icon": grab the current playback frame into the shared thumb cache (keyed by
     // path) and show it as the video's column icon instead of the film badge.
     bool   videoIconWrite(const std::string& videoPath, const uint8_t* rgba, int w, int h);  // (def in NanoMenuPhotos.cpp: reaches the static cache helpers)
-    GLuint videoIconRead(const std::string& videoPath);                                       // (def in NanoMenuPhotos.cpp)
     bool   videoIconExists(const std::string& videoPath);   // 'v' poster present on disk? (def in NanoMenuPhotos.cpp)
-    GLuint videoIconTexCached(const std::string& videoPath);   // memoised (caches misses as 0 too)
+    GLuint videoPosterTex(const std::string& videoPath);       // to draw now; asks for it when it is not read yet (def in NanoMenuPhotos.cpp)
+    GLuint videoRowIcon(const Ps3Item& it, GLuint* nmap = nullptr);   // a row's icon, the poster for a video that has one; *nmap: 0 with a poster
+    void   videoPosterGone(const std::string& videoPath);      // its file is not there: a new one is made
+    void   videoPosterTick(bool frame);                        // uploads what the worker has read; frame: once per frame, lets go of what is over the limit
     void   videoIconInvalidate(const std::string& videoPath);  // drop + free a cached icon texture
     void   videoIconGrabCurrentFrame();                        // render thread, GL current: FBO grab of the live frame
-    std::map<std::string, GLuint> mVidCustomIconCache;         // custom Change-Icon poster: video path -> loaded tex (0 = miss)
+    PosterCache mVidPosters;                                   // the posters of the rows near the screen
+    std::unique_ptr<nanost::Worker<int>> mPosterReader;        // reads them; made at the first one
     bool mVidIconGrabPending = false;                          // a Change-Icon confirm is waiting for the next rendered frame
     std::string mVidIconGrabPath;                              // video PATH whose icon to set (re-resolved at grab time; index would go stale on a rescan)
     // Auto thumbnail generation: one-off decode of a single frame per fresh video, cached to the
@@ -6557,7 +6575,13 @@ private:
     std::vector<std::string>   mPhotoFolders;
     std::vector<PhotoItem>     mPhotos;
     std::vector<PhotoPlaylist> mPhotoPlaylists;
-    int64_t mPhotoCfgStamp = -1;          // mtime of nano_photo.json (cross-process reload)
+    struct PhotoLibrary {                 // what nano_photo.json holds
+        std::vector<std::string> folders;
+        std::vector<PhotoItem> photos;
+        std::vector<PhotoPlaylist> playlists;
+    };
+    std::shared_ptr<libraryfile::LibraryFile<PhotoLibrary>> mPhotoFile =
+        std::make_shared<libraryfile::LibraryFile<PhotoLibrary>>("/data/system/nano_photo.json");
     static const int kPhotoMetaVersion = 1;
     int  mPhotoCfgVersion = 0;
     bool mPhotoLoaded = false;            // library parsed once (lazy, first Photo entry)
@@ -6712,9 +6736,9 @@ private:
     bool photoStorageReady() const;
     void photoRefresh();
     // persistence + lazy load
-    int64_t photoConfigStamp() const;
     bool loadPhotoConfig();
-    bool savePhotoConfig();               // false: not written
+    static std::string photoLibraryText(const PhotoLibrary& lib);
+    bool savePhotoConfig();               // asks the writer thread, a failure is told later; false: not asked
     void photoLibraryChanged();           // mPhotos changed: drops what is kept by index into it
     void photoEnsureLoaded();
     void photoOnCatFocus();
