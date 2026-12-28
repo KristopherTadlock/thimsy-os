@@ -52410,7 +52410,7 @@ index 00000000000..d3ef6b66497
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCea608_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCea608_test.cpp
 new file mode 100644
-index 00000000000..0399ed90868
+index 00000000000..545edd4347b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCea608_test.cpp
 @@ -0,0 +1,202 @@
@@ -52596,7 +52596,7 @@ index 00000000000..0399ed90868
 +    Programme p;
 +    p.beginPopUp();
 +    p.text(kLetters31 + "E");       // the plain letter, for a receiver without the accented one
-+    p.control(0x12, 0x31);
++    p.control(0x12, 0x21);
 +    p.showPopUp();
 +    EXPECT_EQ(kLetters31 + kEAcute, p.last().text);
 +}
