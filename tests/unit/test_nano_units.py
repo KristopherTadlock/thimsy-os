@@ -90,7 +90,7 @@ PROGRAMS = {
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (its digests go through
 # NanoDigest.h's EVP calls, which OpenSSL 3 doesn't deprecate, CU-W40-A3-4).
 FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
-ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoDigest.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
+ENGINE_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoDigest.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
                   "test/unit/nano_test_util.h", "test/unit/nano_test_zip.h")
 ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
 # Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
@@ -126,7 +126,7 @@ MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h", 
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
                                     "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h",
                    "NanoPadTransform.h", "NanoSlots.h", "NanoSystemsHeal.h",
