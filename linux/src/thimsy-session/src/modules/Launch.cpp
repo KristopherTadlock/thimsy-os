@@ -873,6 +873,8 @@ class LaunchModule : public Module {
     void uprightPlanes(Context& ctx);
     // The launcher's picture, where another program comes and not Nano.
     void overlayPlanesOff(Context& ctx);
+    // Everything off that is on a screen, where no program is left to draw.
+    void screensOff(Context& ctx);
     // Runs fn with card_ open and its master. Not while Dual Screen's module holds the card.
     void asMaster(Context& ctx, const std::function<void()>& fn);
     // The active launch's stage froze it for the home.
@@ -2511,6 +2513,24 @@ void LaunchModule::overlayPlanesOff(Context& ctx) {
     });
 }
 
+void LaunchModule::screensOff(Context& ctx) {
+    asMaster(ctx, [&] {
+        overlayPlanesOff(ctx);   // first: a driver may refuse to turn a CRTC off under one
+        std::string err;
+        kms::Card card;
+        if (!kms::readCard(card_, io_.ioctl, &card, &err)) {
+            ctx.log(err);
+            return;
+        }
+        for (uint32_t id : card.crtcs) {
+            bool lit = false;
+            if (!kms::crtcLit(card_, io_.ioctl, id, &lit, &err) ||
+                (lit && !kms::crtcOff(card_, io_.ioctl, id, &err)))
+                ctx.log(err);
+        }
+    });
+}
+
 void LaunchModule::dropCard(Context& ctx) {
     if (card_ < 0) return;
     std::string err;
@@ -2815,11 +2835,12 @@ void LaunchModule::onTimer(Context& ctx, int id) {
         case kTimerReap: checkEnded(ctx); return;
         case kTimerPicture:
             if (ctx.store().get(kKeyLeftPicture) != "1") return;   // Nano has it
-            // No Nano came. As the card's last file this one's close takes the picture off, and the kernel's
-            // console is there: better than a launcher that answers nothing.
+            // No Nano came, and a dark screen is better than a launcher that answers nothing. The kernel's
+            // console comes as the card's last file closes: this one, unless a parked game has its own.
             ctx.store().set(kKeyLeftPicture, "");
             if (phase_ != Phase::Idle) return;
             ctx.kmsg("Nano did not come for the launcher's last picture: it is taken off the screen");
+            screensOff(ctx);
             closeFd(&held_);
             return;
         default: return;

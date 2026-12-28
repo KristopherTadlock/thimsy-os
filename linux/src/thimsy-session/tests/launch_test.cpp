@@ -2770,13 +2770,20 @@ TEST_F(KeepRunningTest, TheCardStaysOpenFromTheProgramToNano) {
     EXPECT_TRUE(isOpen());
     EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "1");
 
-    // That Nano never comes: a picture that answers nothing does not stay.
+    // That Nano never comes: a picture that answers nothing does not stay. The parked game still has the
+    // card open, so closing the file alone would leave it.
+    kms.planeCrtc = {{57, 85}, {64, 85}};
+    kms.crtcState[85].fb = 1;
+    kms.kmsCalls.clear();
     services.clock += launch::kLeftPictureMs - 1;
     host->tick();
     EXPECT_TRUE(isOpen());
+    EXPECT_TRUE(kms.kmsCalls.empty());
     services.clock += 1;
     host->tick();
     EXPECT_FALSE(isOpen());
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"plane 64 off", "off 85"}));
+    EXPECT_FALSE(kms.master);
     EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "");
     onCard("0");
     onCard("1");   // and one that does after all has its file again
