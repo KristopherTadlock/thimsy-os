@@ -1,0 +1,22 @@
+name: Builds (measuring, not to be merged)
+on: push
+permissions: {contents: read}
+jobs:
+  devtools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; readlink -f $(which awk); docker compose build build
+      - run: |
+          docker compose run --rm -T build bash -c 'readlink -f $(which awk); mkdir -p /var/tmp/t; tar --exclude=./work -cf - . | tar -C /var/tmp/t -xf -; chown -R 65534:65534 /var/tmp/t; cd /var/tmp/t; mkdir -p work; chown 65534 work; HOME=/var/tmp/t/work THIMSY_NEED_ALL=1 THIMSY_NEED_USERNS=1 THIMSY_TEST_JOBS=4 THIMSY_IMAGE=linux setpriv --reuid=65534 --regid=65534 --clear-groups --inh-caps=-all tests/run.sh linux'
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; docker compose build build
+      - run: docker compose run --rm -T build tests/before_build.sh linux
+      - run: cat out/.tests-passed; docker compose run --rm -T build tests/before_build.sh linux | tail -3
