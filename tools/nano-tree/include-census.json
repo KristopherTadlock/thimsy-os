@@ -5598,6 +5598,8 @@
   },
   "platform/linux/tests/yuvcopy_test.cpp": {
    "includes": [
+    "android:media/HwDecode.h",
+    "android:media/HwDecodeFfmpeg.h",
     "android:media/MediaSink.h",
     "gtest:gtest/gtest.h",
     "lib:egl:EGL/egl.h",
@@ -5607,7 +5609,10 @@
     "stub:compat/stubs/include/gui/BufferQueue.h",
     "stub:compat/stubs/include/gui/GLConsumer.h",
     "stub:compat/stubs/include/gui/Surface.h",
+    "unknown:libavutil/buffer.h",
     "unknown:libavutil/frame.h",
+    "unknown:libavutil/hwcontext.h",
+    "unknown:libavutil/hwcontext_drm.h",
     "unknown:libavutil/pixfmt.h"
    ]
   },

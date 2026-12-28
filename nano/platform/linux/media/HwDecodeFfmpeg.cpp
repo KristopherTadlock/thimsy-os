@@ -186,6 +186,19 @@ bool isHardwareFrame(const AVFrame* f) {
     return f && f->format == AV_PIX_FMT_DRM_PRIME;
 }
 
+FrameSize visibleSizeOf(const AVFrame* f) {
+    FrameSize s;
+    s.width = f->width;
+    s.height = f->height;
+    // A crop that leaves nothing is not applied, on either axis (as av_frame_apply_cropping).
+    if (isHardwareFrame(f) && f->width > 0 && f->height > 0 && f->crop_left < (size_t)f->width &&
+        f->crop_top < (size_t)f->height) {
+        s.width -= (int)f->crop_left;
+        s.height -= (int)f->crop_top;
+    }
+    return s;
+}
+
 bool primeFrameOf(const AVFrame* f, PrimeFrame* out) {
     if (!isHardwareFrame(f) || !f->data[0]) return false;
     if (f->crop_left != 0 || f->crop_top != 0) return false;

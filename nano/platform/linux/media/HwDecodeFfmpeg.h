@@ -33,8 +33,9 @@
 // decode error on the hardware path: reopen in software from that position, and report kDecode
 // when the software decoder takes what hardware refused (HwTrial). Each hardware frame goes to
 // PrimeImporter::bind() through ff::primeFrameOf() (kHardwareZeroCopy), or through
-// ff::copyToSoftware() into the YUV textures (kHardwareCopy, and when primeFrameOf or bind fails:
-// report kImport).
+// ff::copyToSoftware() into the YUV textures (kHardwareCopy, and for the rest of this video when
+// primeFrameOf or bind fails). Only a frame that bind refused says something about the GPU: report
+// kImport then, and not for one that primeFrameOf refused, which is a property of that video.
 //
 // Built only with NANO_MEDIA_FFMPEG, which cmake/features.d/media.cmake defines with
 // NANO_WITH_MEDIA=ON together with the libavcodec, libavformat, libavutil, libswresample and
@@ -75,6 +76,15 @@ bool prepareHardware(AVCodecContext* ctx);
 void prepareSoftware(AVCodecContext* ctx);
 
 bool isHardwareFrame(const AVFrame* f);
+
+// The size of the picture to show. A hardware frame's width and height are without the stream's
+// right and bottom crop only (FFmpeg leaves crop_left and crop_top on it); a frame in memory comes
+// cropped. The size memoryFrame() gives the same frame (MediaSink.h).
+struct FrameSize {
+    int width = 0;
+    int height = 0;
+};
+FrameSize visibleSizeOf(const AVFrame* f);
 
 // A DRM_PRIME frame as dma-bufs; false for anything else, for a frame of several layers (one per
 // plane), or one cropped at the left or top (the import has no offset for that).
