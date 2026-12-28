@@ -200,6 +200,106 @@ TEST(PadLights, FindsAndWritesThroughSysfs) {
     EXPECT_EQ(readText(hid2 + "/leds/0005:057E:2009.0003:green:player-1/brightness"), "1");
 }
 
+TEST(PadLights, WhichRingIsThePads) {
+    using padlights::pickRing;
+    EXPECT_EQ(pickRing({}, "", {}), "");
+    EXPECT_EQ(pickRing({"xpad3"}, "", {}), "xpad3");
+    EXPECT_EQ(pickRing({"xpad0", "xpad1"}, "", {"xpad0"}), "xpad1");
+    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "", {"xpad2", "xpad0"}), "xpad1");
+    // Not certain: two rings nobody has.
+    EXPECT_EQ(pickRing({"xpad0", "xpad1"}, "", {}), "");
+    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "", {"xpad0"}), "");
+    // The only ring is another pad's.
+    EXPECT_EQ(pickRing({"xpad0"}, "", {"xpad0"}), "");
+    // Its own, whoever else has come; and never another once its own is gone (the pad is going).
+    EXPECT_EQ(pickRing({"xpad0", "xpad1", "xpad2"}, "xpad1", {}), "xpad1");
+    EXPECT_EQ(pickRing({"xpad0"}, "xpad1", {}), "");
+}
+
+namespace {
+
+// An Xbox 360 wireless receiver on a fake sysfs: every pad's ring on its one USB device, each pad's input
+// device on an interface of its own. A pad's ring is there before its input device, as xpad makes them.
+struct Receiver {
+    explicit Receiver(const std::string& root) : usb(root + "/devices/platform/fc800000.usb/usb1/1-1") {}
+    std::string usb;
+
+    std::string padOn(int interface, const std::string& ring) {
+        makeLed(usb + "/leds", ring);
+        const std::string n = std::to_string(interface);
+        const std::string event = usb + "/1-1:1." + n + "/input/input" + n + "/event" + n;
+        EXPECT_TRUE(makeDirs(event));
+        return event;
+    }
+    void padOff(const std::string& ring) {
+        EXPECT_EQ(remove((usb + "/leds/" + ring + "/brightness").c_str()), 0);
+        EXPECT_EQ(remove((usb + "/leds/" + ring).c_str()), 0);
+    }
+    std::string shows(const std::string& ring) const { return readText(usb + "/leds/" + ring + "/brightness"); }
+};
+
+}  // namespace
+
+// Two pads switched on one after the other are players 2 and 3 (Merge Controllers off, or another pad is
+// player 1): each shows its own number, not both 2.
+TEST(PadLights, ReceiverPadsShowTheirOwnNumbers) {
+    nanotest::TempDir t("padlights");
+    ASSERT_FALSE(t.path().empty());
+    Receiver r(t.path());
+    int failed = -1;
+    std::string err, ringA, ringB;
+    const std::string a = r.padOn(0, "xpad0");
+    EXPECT_EQ(fmt(padlights::showPlayer(a, 2, &failed, &err, &ringA, {})), "xpad0/brightness=7; ");
+    EXPECT_EQ(ringA, "xpad0");
+    const std::string b = r.padOn(2, "xpad1");
+    EXPECT_EQ(fmt(padlights::showPlayer(b, 3, &failed, &err, &ringB, {ringA})), "xpad1/brightness=8; ");
+    EXPECT_EQ(ringB, "xpad1");
+    EXPECT_EQ(r.shows("xpad0"), "7");
+    EXPECT_EQ(r.shows("xpad1"), "8");
+    // The first pad's number changes while both are on: its own ring, and only that.
+    EXPECT_EQ(fmt(padlights::showPlayer(a, 4, &failed, &err, &ringA, {ringB})), "xpad0/brightness=9; ");
+    EXPECT_EQ(r.shows("xpad1"), "8");
+    EXPECT_EQ(failed, 0) << err;
+}
+
+// Both were on before anybody looked: which ring is whose is not certain, and nothing is written.
+TEST(PadLights, ReceiverPadsFoundTogetherAreLeftAsTheyAre) {
+    nanotest::TempDir t("padlights");
+    ASSERT_FALSE(t.path().empty());
+    Receiver r(t.path());
+    const std::string a = r.padOn(0, "xpad0"), b = r.padOn(2, "xpad1");
+    int failed = -1;
+    std::string err, ringA, ringB;
+    EXPECT_TRUE(padlights::showPlayer(a, 2, &failed, &err, &ringA, {}).empty());
+    EXPECT_TRUE(padlights::showPlayer(b, 3, &failed, &err, &ringB, {}).empty());
+    EXPECT_EQ(failed, 0);
+    EXPECT_EQ(ringA, "");
+    EXPECT_EQ(ringB, "");
+    EXPECT_EQ(r.shows("xpad0"), "0\n");
+    EXPECT_EQ(r.shows("xpad1"), "0\n");
+}
+
+// The first pad goes and another takes its place: the driver gives the lowest free name again.
+TEST(PadLights, ReceiverRingOfAPadThatWentIsFree) {
+    nanotest::TempDir t("padlights");
+    ASSERT_FALSE(t.path().empty());
+    Receiver r(t.path());
+    int failed = -1;
+    std::string err, ringA, ringB, ringC;
+    const std::string a = r.padOn(0, "xpad0");
+    padlights::showPlayer(a, 2, &failed, &err, &ringA, {});
+    const std::string b = r.padOn(2, "xpad1");
+    padlights::showPlayer(b, 3, &failed, &err, &ringB, {ringA});
+    r.padOff("xpad0");
+    // A late write for the pad that went touches no other pad's ring.
+    EXPECT_TRUE(padlights::showPlayer(a, 4, &failed, &err, &ringA, {}).empty());
+    EXPECT_EQ(r.shows("xpad1"), "8");
+    const std::string c = r.padOn(4, "xpad0");
+    EXPECT_EQ(fmt(padlights::showPlayer(c, 2, &failed, &err, &ringC, {ringB})), "xpad0/brightness=7; ");
+    EXPECT_EQ(ringC, "xpad0");
+    EXPECT_EQ(r.shows("xpad1"), "8");
+}
+
 TEST(PadLights, EventSysPathResolvesTheClassLink) {
     nanotest::TempDir t("padlights");
     ASSERT_FALSE(t.path().empty());

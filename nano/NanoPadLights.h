@@ -10,7 +10,8 @@
 // numbers. These are the drivers and names this header knows (from the drivers' sources, torvalds/linux
 // master, 2026-11-30):
 //   xpad (Xbox 360 wired and wireless only; CONFIG_JOYSTICK_XPAD_LEDS): one LED "xpad<N>" on the USB
-//     device, whose brightness is a ring command: 6 to 9 light quadrant 1 to 4 steadily.
+//     device, whose brightness is a ring command: 6 to 9 light quadrant 1 to 4 steadily. The pads of one
+//     wireless receiver have theirs side by side there (pickRing).
 //   hid-playstation DualSense: five "<input dev>:white:player-1..5" (0 or 1) and a multicolor lightbar
 //     "<input dev>:rgb:indicator" (multi_intensity "r g b", brightness 0-255), on the HID device. The
 //     driver centres the number across the five, as the PS5 does.
@@ -82,8 +83,7 @@ inline constexpr int kRgbBrightness = 255;
 enum class Bar { None, Ps5, Nintendo, Ps3 };
 
 struct LedSet {
-    std::string ring;                       // xpad's "xpad<N>"
-    int rings = 0;                          // xpad LEDs seen; more than one cannot be told apart
+    std::string ring;                       // xpad's "xpad<N>", when it is certain which (pickRing)
     Bar bar = Bar::None;
     std::vector<std::string> barLeds;       // the player LEDs, first (left) to last
     std::string red, green, blue, global;   // a lightbar as three LEDs and its switch
@@ -123,17 +123,42 @@ inline int numberAfter(std::string_view prefix, std::string_view s) {
     return n;
 }
 
+// Which of the rings in one leds directory is the pad's. An Xbox 360 wireless receiver has a ring for
+// each pad that is on, and sysfs does not say whose is whose; but xpad registers a pad's ring before its
+// input device and takes it away before it too (xpad_init_input, xpad_deinit_input), so the ring of a
+// pad that is there is always among them.
+//   own: the ring this pad was found to have before, "" none yet. It keeps that one and no other: when it
+//     is not there, the pad is going.
+//   taken: the rings of the other pads that are still there. The one ring nobody has is this pad's.
+// "" when it is not certain (two pads whose rings nobody saw come): nothing is written then.
+inline std::string pickRing(const std::vector<std::string>& rings, const std::string& own,
+                            const std::vector<std::string>& taken) {
+    std::string left;
+    for (const std::string& r : rings) {
+        if (!own.empty()) {
+            if (r == own) return own;
+            continue;
+        }
+        if (std::find(taken.begin(), taken.end(), r) != taken.end()) continue;
+        if (!left.empty()) return "";
+        left = r;
+    }
+    return left;
+}
+
 // Sorts one leds directory's names into the lights it knows; anything else (a keyboard's capslock,
 // a mute LED, another driver's) is left out. A bar needs every one of its LEDs, all one colour.
-inline LedSet classifyLeds(const std::vector<std::string>& names) {
+// ownRing, takenRings: pickRing's.
+inline LedSet classifyLeds(const std::vector<std::string>& names, const std::string& ownRing = "",
+                           const std::vector<std::string>& takenRings = {}) {
     LedSet s;
+    std::vector<std::string> rings;
     std::string barColour;
     bool barColourSet = false;
     std::vector<std::string> player(6), sony(5);
     for (const std::string& name : names) {
         if (numberAfter("xpad", name) >= 0) {
-            ++s.rings;
-            s.ring = name;
+            rings.push_back(name);
             continue;
         }
         std::string_view colour, function;
@@ -152,7 +177,7 @@ inline LedSet classifyLeds(const std::vector<std::string>& names) {
         else if (function == "global") s.global = name;
         else if (function == "indicator" && colour == "rgb") s.rgb = name;
     }
-    if (s.rings != 1) s.ring.clear();  // a wireless receiver's several pads: which is which is not known
+    s.ring = pickRing(rings, ownRing, takenRings);
     // Player LEDs of player-1's colour: five is the DualSense's bar, four Nintendo's (a blue player-5
     // beside four green ones is a home LED).
     auto sameColour = [&](int k) {
@@ -281,11 +306,12 @@ inline std::string eventSysPath(const std::string& sysDir, const std::string& ev
 
 // The pad's LEDs, from its event node's real sysfs path; *ledsDir: the leds/ directory they are in.
 // Empty when it has none (an Xbox One pad, a pad whose driver registers none, a kernel built without
-// them).
-inline LedSet findLeds(const std::string& eventSysPathText, std::string* ledsDir) {
+// them). ownRing, takenRings: pickRing's.
+inline LedSet findLeds(const std::string& eventSysPathText, std::string* ledsDir, const std::string& ownRing = "",
+                       const std::vector<std::string>& takenRings = {}) {
     for (const std::string& dir : ledSearchDirs(eventSysPathText)) {
         const std::string leds = dir + "/leds";
-        LedSet s = classifyLeds(listNames(leds));
+        LedSet s = classifyLeds(listNames(leds), ownRing, takenRings);
         if (s.empty()) continue;
         if (ledsDir) *ledsDir = leds;
         return s;
@@ -314,11 +340,15 @@ inline int writeLeds(const std::string& ledsDir, const std::vector<LedWrite>& wr
 }
 
 // Lights a pad as player: finds its LEDs and writes them. Returns the writes made (empty: the pad has
-// no LEDs this header knows); *failed: how many of them failed.
+// no LEDs this header knows, or it is not certain which are its own); *failed: how many of them failed.
+// *ring: the pad's own ring, kept by the caller as long as the pad is there ("" at first; set once it is
+// certain). takenRings: the *ring of every other pad that is still there.
 inline std::vector<LedWrite> showPlayer(const std::string& eventSysPathText, int player, int* failed,
-                                        std::string* firstError) {
+                                        std::string* firstError, std::string* ring = nullptr,
+                                        const std::vector<std::string>& takenRings = {}) {
     std::string dir;
-    const LedSet s = findLeds(eventSysPathText, &dir);
+    const LedSet s = findLeds(eventSysPathText, &dir, ring ? *ring : std::string(), takenRings);
+    if (ring && ring->empty()) *ring = s.ring;
     std::vector<LedWrite> w = ledWrites(s, player);
     const int f = w.empty() ? 0 : writeLeds(dir, w, firstError);
     if (failed) *failed = f;

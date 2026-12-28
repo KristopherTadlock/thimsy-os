@@ -87,7 +87,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's
   player LEDs), and once more a second later. Nano's `NanoPadLights.h` has the
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
-  left alone.
+  left alone. The pads of one Xbox 360 wireless receiver have their rings in one directory: padd notes
+  each pad's own as it comes, and writes nothing when it is not certain whose is whose.
 - **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
   Left and Right Stick, Global Sensitivity, Analog to D-Pad, D-Pad to Analog), Button and Axis Remap,
   Button Combo Map, Axis to Button, Button to Trigger Axis and the Passthrough Blacklist on every pad's
