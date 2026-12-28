@@ -1530,7 +1530,12 @@ It also changes Nano:
   gets this device's files. A card with emulator files that this device never
   synced, while it keeps its own with another card or its emulators already
   have settings, asks first: use the card's, keep this device's and copy them
-  to the card (a move as from the menu), or not now. A game started while a
+  to the card (a move as from the menu), or not now. The RG Cube gives every
+  card the same name, so a card is also known by its own serial number: with
+  another card in the slot than the one adopted, and emulator files on it,
+  nothing is synced until you have answered. When the first card comes back after another one was adopted,
+  it asks again. A copy of a card made whole on a PC has the same serial and
+  counts as the same card. A game started while a
   sync runs has its emulator's settings synced first.
   Settings that name the folders of a card that is out (a copy of the card
   with another volume id, or the card this one replaced) are pointed at this

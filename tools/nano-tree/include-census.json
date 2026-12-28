@@ -3203,6 +3203,7 @@
   },
   "platform/firmware/Volumes.cpp": {
    "includes": [
+    "nano:NanoEmuSync.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Volumes.h"
    ]

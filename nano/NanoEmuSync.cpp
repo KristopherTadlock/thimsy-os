@@ -25,6 +25,7 @@
 // is taken as never synced, so what is left is copied back rather than deleted; an app copy another
 // card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
 // layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
+// A card is this one by its id and its own serial (cardKey): the RG Cube gives every card the same id.
 // Settings that name the emulator_config folder of a card that is out (a copy of the card with
 // another id, the card this one replaced) are pointed at this card when they come in.
 // Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -362,6 +363,115 @@ Base baseLoad(const std::string& text) {
         b[l.substr(0, t1)] = {state(a), state(c), h};
     }
     return b;
+}
+
+// ---------------------------------------------------------------------------
+// Which card is in (review 729)
+// ---------------------------------------------------------------------------
+
+std::string volumeSerial(const std::string& head) {
+    auto at = [&head](size_t i) { return (unsigned)(unsigned char)head[i]; };
+    auto le16 = [&at](size_t i) { return at(i) | at(i + 1) << 8; };
+    auto le32 = [&at](size_t i) { return at(i) | at(i + 1) << 8 | at(i + 2) << 16 | at(i + 3) << 24; };
+    // n bytes from i as hex, from the last byte when they are a little-endian number; "" when all are 0.
+    auto hex = [&at](size_t i, size_t n, bool last) {
+        static const char kDigits[] = "0123456789ABCDEF";
+        std::string out;
+        bool any = false;
+        for (size_t k = 0; k < n; k++) {
+            const unsigned c = at(last ? i + n - 1 - k : i + k);
+            any = any || c != 0;
+            out += kDigits[c >> 4];
+            out += kDigits[c & 15];
+        }
+        return any ? out : std::string();
+    };
+    auto dashed = [](const std::string& s) { return s.empty() ? s : s.substr(0, 4) + "-" + s.substr(4); };   // as Android writes it
+    if (head.size() >= 512 && at(510) == 0x55 && at(511) == 0xAA) {
+        if (head.compare(3, 8, "EXFAT   ") == 0) return dashed(hex(100, 4, true));
+        if (head.compare(3, 8, "NTFS    ") == 0) return hex(72, 8, true);
+        const unsigned sector = le16(11), fats = at(16);
+        if ((at(0) == 0xEB || at(0) == 0xE9) && (sector == 512 || sector == 1024 || sector == 2048 || sector == 4096)
+            && (fats == 1 || fats == 2)) {
+            const size_t ext = le16(22) == 0 ? 64 : 36;   // FAT32, or FAT12 and FAT16
+            const bool has = at(ext + 2) == 0x29 || at(ext + 2) == 0x28;
+            return has ? dashed(hex(ext + 3, 4, true)) : std::string();
+        }
+    }
+    if (head.size() >= 1024 + 124) {   // the superblock, 1 KB in
+        if (le16(1024 + 56) == 0xEF53) return hex(1024 + 104, 16, false);       // ext4
+        if (le32(1024) == 0xF2F52010u) return hex(1024 + 108, 16, false);       // f2fs
+    }
+    return std::string();
+}
+
+std::string cardKey(const std::string& id, const std::string& serial) {
+    return serial.empty() ? id : id + "#" + serial;
+}
+
+std::string cardKeyId(const std::string& key) { return key.substr(0, key.find('#')); }
+
+static std::string cardKeySerial(const std::string& key) {
+    const size_t at = key.find('#');
+    return at == std::string::npos ? std::string() : key.substr(at + 1);
+}
+
+bool sameCard(const std::string& a, const std::string& b) {
+    const std::string id = cardKeyId(a), sa = cardKeySerial(a), sb = cardKeySerial(b);
+    return !id.empty() && id == cardKeyId(b) && (sa.empty() || sb.empty() || sa == sb);
+}
+
+CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed) {
+    if (sameCard(card, skipped)) return CardStep::Leave;
+    if (sameCard(card, adopted)) return CardStep::Keep;
+    return sameCard(card, failed) ? CardStep::Leave : CardStep::New;
+}
+
+// Beside the app folders' records ("\x1e" for the emulator), under a name no folder has.
+static std::string markKey(const std::string& card) { return baseKey(cardKeyId(card), "\x1e", "serial"); }
+
+void markCard(Base* b, const std::string& card) {
+    const std::string serial = cardKeySerial(card);
+    if (!serial.empty()) (*b)[markKey(card)] = {-1, -1, hash(serial)};
+}
+
+bool cardMarked(const Base& b, const std::string& card) { return b.count(markKey(card)) != 0; }
+
+bool recordsOfOther(const Base& b, const std::string& card) {
+    const std::string serial = cardKeySerial(card);
+    const auto it = b.find(markKey(card));
+    return !serial.empty() && it != b.end() && it->second.hash != hash(serial);
+}
+
+void forgetCard(Base* b, const std::string& card) {
+    const std::string id = cardKeyId(card), prefix = id + "\x1f", folders = baseKey(id, "\x1e", "");
+    const uint64_t tag = hash(id), gone = hash(prefix);
+    for (auto it = b->begin(); it != b->end();) {
+        if (it->first.compare(0, folders.size(), folders) == 0) {   // the app folders' records, and the mark
+            it = b->erase(it);
+            continue;
+        }
+        // Blank, not erased: of the profiles RetroArch got in one go only the key says they are the player's.
+        if (it->first.compare(0, prefix.size(), prefix) == 0) it->second = State{};
+        if (it->first[0] == '\x1f' && it->second.hash == tag) it->second.hash = gone;   // an app's file and the card it came from
+        ++it;
+    }
+}
+
+Seen cardSeen(const Base& b, const std::string& card) {
+    const bool others = recordsOfOther(b, card);
+    bool any = false;
+    for (const auto& kv : b) {
+        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
+        if (id == cardKeyId(card) && !others) return Seen::This;
+        any = any || !id.empty();
+    }
+    return any ? Seen::Others : Seen::None;
+}
+
+CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt) {
+    if (!recordsOfOther(b, card)) return CardSync::Go;
+    return adopt || adopted == card ? CardSync::Forget : CardSync::Refuse;
 }
 
 uint64_t hash(const std::string& data) {   // FNV-1a

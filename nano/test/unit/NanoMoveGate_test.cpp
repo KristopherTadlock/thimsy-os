@@ -140,6 +140,24 @@ TEST(MoveGate, TheCardWaitEndsAfter15Seconds) {
     EXPECT_FALSE(c.waits(true, false, kCardWaitMs + 1));   // never again in this Nano
 }
 
+// emuCardWaiting with no card adopted (an adoption that did not finish): the slot's volume is no longer on
+// its way once it is mounted, a moment before apps can reach it. A launch that waits goes on waiting.
+TEST(MoveGate, AWaitThatBeganIsKnownUntilItEnds) {
+    CardWait c;
+    EXPECT_FALSE(c.waiting());
+    EXPECT_FALSE(c.waits(false, false, 0));   // no card on its way: none begins
+    EXPECT_FALSE(c.waiting());
+    EXPECT_TRUE(c.waits(true, false, 1000));
+    EXPECT_TRUE(c.waiting());
+    EXPECT_TRUE(c.waits(c.waiting(), false, 2000));   // mounted, not reachable yet
+    EXPECT_FALSE(c.waits(true, true, 3000));
+    EXPECT_FALSE(c.waiting());
+    CardWait out;   // the card pulled out meanwhile: 15 s in all
+    EXPECT_TRUE(out.waits(true, false, 0));
+    EXPECT_FALSE(out.waits(out.waiting(), false, kCardWaitMs));
+    EXPECT_FALSE(out.waiting());
+}
+
 TEST(MoveGate, NoCardExpectedNoWait) {
     CardWait c;
     EXPECT_FALSE(c.waits(false, false, 0));
