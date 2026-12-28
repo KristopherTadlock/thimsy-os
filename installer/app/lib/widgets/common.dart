@@ -43,6 +43,11 @@ String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
 String needsWindowsText(AppLocalizations l, DeviceInfo? d) =>
     d?.hostMessage ?? l.needsWindowsDefault;
 
+/// [onWindows], or "Use another PC" on [host] Windows itself: a PC there
+/// that can't install a device (its processor is ARM) needs another PC.
+String otherPcText(AppLocalizations l, String host, String onWindows) =>
+    host == 'windows' ? l.useAnotherPc : onWindows;
+
 /// Title, optional subtitle and a scrolling body for one step.
 class StepPage extends StatelessWidget {
   final String title;
@@ -297,6 +302,7 @@ class RunView extends StatelessWidget {
 /// device, from the device step or from an engine `unsupported_host` error.
 Future<void> showNeedsWindowsDialog(
   BuildContext context, {
+  required String host,
   required String message,
   required bool offerExport,
   required VoidCallback onExport,
@@ -309,7 +315,7 @@ Future<void> showNeedsWindowsDialog(
     builder: (ctx) => AlertDialog(
       key: const ValueKey('needs-windows-dialog'),
       icon: const Icon(Icons.desktop_windows),
-      title: Text(l.needsWindowsTitle),
+      title: Text(otherPcText(l, host, l.needsWindowsTitle)),
       content: Text(message),
       actions: [
         if (offerExport)

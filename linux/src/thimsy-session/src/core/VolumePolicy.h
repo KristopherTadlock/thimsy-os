@@ -78,6 +78,7 @@ struct BlockDev {
     bool partition = false;
     int partn = 0;               // the partition table entry, 1-based
     std::string partName;        // GPT name (PARTNAME)
+    std::string partUuid;        // PARTUUID, whose form says which table the kernel took; empty when unknown
     std::string table;           // "gpt", "mbr" or "" when unread
     bool tableUnread = false;    // "" because the card could not be read, not because of what is on it
     std::string partType;        // GPT: type GUID upper case; MBR: two hex digits

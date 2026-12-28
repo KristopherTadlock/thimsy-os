@@ -64,6 +64,17 @@ int maxBitDepth(Codec c) {
     }
 }
 
+// Why no hardware decoder takes the stream's samples, whatever its size; "" when one may.
+std::string badSamples(const Stream& s) {
+    const int depth = s.bitDepth > 0 ? s.bitDepth : 8;
+    if (depth > maxBitDepth(s.codec))
+        return std::to_string(depth) + "-bit " + codecName(s.codec) + " has no hardware decoder";
+    // Hantro refuses a 4:2:2 or 4:4:4 H.264 sequence (hantro_drv.c, hantro_try_ctrl), but FFmpeg
+    // offers hardware for one all the same.
+    if (!s.chroma420) return std::string(codecName(s.codec)) + " that is not 4:2:0 has no hardware decoder";
+    return "";
+}
+
 // Why one decoder cannot take the stream; "" when it can.
 std::string unfit(const Decoder& d, uint32_t fmt, const Stream& s) {
     if (!d.requests) return d.node + " takes no media requests";
@@ -149,11 +160,8 @@ Choice HwDecodePolicy::choose(const Stream& s) const {
         c.reason = "no stateless decoder format for this codec";
         return c;
     }
-    const int depth = s.bitDepth > 0 ? s.bitDepth : 8;
-    if (depth > maxBitDepth(s.codec)) {
-        c.reason = std::to_string(depth) + "-bit " + codecName(s.codec) + " has no hardware decoder";
-        return c;
-    }
+    c.reason = badSamples(s);
+    if (!c.reason.empty()) return c;
     bool broken;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -192,6 +200,21 @@ Choice HwDecodePolicy::choose(const Stream& s) const {
     return c;
 }
 
+bool HwDecodePolicy::takes(const Stream& s) const {
+    const uint32_t fmt = statelessFormat(s.codec);
+    if (fmt == 0 || !badSamples(s).empty()) return false;
+    for (const Decoder& d : decoders_)
+        if (unfit(d, fmt, s).empty()) return true;
+    return false;
+}
+
+void HwDecodePolicy::worked(Codec c) {
+    std::lock_guard<std::mutex> l(mu_);
+    const int i = codecIndex(c);
+    openFailures_[i] = 0;
+    decodeFailures_[i] = 0;
+}
+
 void HwDecodePolicy::report(Codec c, Failure f) {
     std::lock_guard<std::mutex> l(mu_);
     const int i = codecIndex(c);
@@ -203,7 +226,7 @@ void HwDecodePolicy::report(Codec c, Failure f) {
             break;
         case Failure::kDecode:
             decodeFailures_[i]++;
-            ALOGW("hardware %s failed while decoding (%d of %d): this video continues in software",
+            ALOGW("hardware %s failed while decoding (%d of %d): that video goes on in software",
                   codecName(c), decodeFailures_[i], kMaxDecodeFailures);
             break;
         case Failure::kImport:

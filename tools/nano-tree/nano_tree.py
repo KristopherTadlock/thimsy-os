@@ -71,11 +71,36 @@ def _remove_cache(path: str) -> None:
     shutil.rmtree(path, onerror=writable)
 
 
+def _borrows_from(objects: str, other: str) -> bool:
+    """Whether the object folder OBJECTS reads objects of OTHER: through its info/alternates, or theirs."""
+    seen, todo = set(), [objects]
+    while todo:
+        folder = todo.pop()
+        try:
+            with open(os.path.join(folder, "info", "alternates"), encoding="utf-8", errors="surrogateescape") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            continue
+        for line in lines:
+            path = os.path.normpath(os.path.join(folder, line))  # a relative one starts at its own folder
+            if not line or line.startswith("#") or path in seen or not os.path.isdir(path):
+                continue
+            if os.path.samefile(path, other):
+                return True
+            seen.add(path)
+            todo.append(path)
+    return False
+
+
 def fetch_from_cache(cache: Cache, src: str, base: str) -> None:
     src_objects = _objects_dir(src)
     # Before anything is removed or made: a wrong folder must not cost the cache there is.
     if cache.exists() and os.path.samefile(src_objects, _objects_dir(cache.path)):
         raise NanoTreeError("%s is this checkout's own cache" % src)
+    # Nor one that has its objects from the cache that goes: both would be left without the base.
+    if cache.exists() and _borrows_from(src_objects, _objects_dir(cache.path)):
+        raise NanoTreeError("%s borrows its objects from this checkout's own cache; adopt the one that has them, "
+                            "or run a plain fetch" % src)
     if not Cache(src).has_commit(base):
         raise NanoTreeError("%s does not hold the base commit %s" % (src, base))
     if cache.exists():

@@ -161,11 +161,16 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
     def test_a_dual_screen_top_app_gets_the_session_the_bottom_app_does_not(self):
         # An app that replaces the top (or both-panel) app has the pad; the bottom panel's app never
         # does (owner rule: the pad is never on the secondary screen), so it must not end the game's session.
-        self.assertEqual(2, self.cc.count("appSessionWrite(pkg);"))
-        for m in re.finditer(r"appSessionWrite\(pkg\);", self.cc):
-            around = self.cc[max(0, m.start() - 700):m.end() + 300]
-            self.assertRegex(around, r"commitLaunch\(LaunchTuple\(\)\s*\.app\(pkg\.c_str\(\)\)")
-            self.assertNotIn("mCcBottomApp = pkg", around)   # the bottom-panel path is not one of them
+        self.assertEqual(1, self.cc.count("appSessionWrite("))
+        top = function_text(self.cc, "void NanoMenu::ccReplaceTopApp(const std::string& cur, const std::string& pkg, "
+                                     "int display) {")
+        self.assertLess(top.index("appSessionWrite(pkg);"), top.index("names.app(pkg);"))
+        launch = function_text(self.cc, "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {")
+        both, one, bottom = launch.split("ccReplaceTopApp(cur, pkg, ")   # the two top paths, each of which returns
+        self.assertNotIn("mCcBottomApp = pkg", both + one)
+        self.assertRegex(bottom, r"\Atd\);[^\n]*\n\s*return;\n")
+        self.assertIn("mCcBottomApp = pkg", bottom)   # the bottom-panel path is not one of them
+        self.assertIn("startAppOnScreen(prev, pkg, bd);", bottom)
 
     def test_quick_resume_exits_end_the_runner_session(self):
         # NR-4: every QR exit that sets mExitRequested ends it first (the loop's top call is never reached
@@ -211,7 +216,8 @@ class RunnerCode(unittest.TestCase):
 
     def test_the_loop_scales_sticks_from_the_axis_range(self):
         self.assertNotIn("(ev.value - 128) * 256", self.menu_cpp)
-        self.assertIn("nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)", self.menu_cpp)
+        self.assertIn("nanoslots::StickRanges& ranges = stickRangesOf(fd);", self.menu_cpp)
+        self.assertIn("nanoslots::stickEvent(ranges, ev.code, ev.value, &stick)", self.menu_cpp)
 
     def test_core_options_are_read_before_retro_init_and_served_for_the_multitap_keys(self):
         init = self.runner.split("bool LibretroRunner::init(", 1)[1]

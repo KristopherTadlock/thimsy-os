@@ -160,14 +160,15 @@ check-platform-linux: compat-guard $(PLAT_TEST_BINS)
 		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 	for t in $(PLAT_TESTS); do \
 		echo "== $$t"; \
-		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(PLAT_O)/test/$$t >$(PLAT_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
+		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(PLAT_O)/test/$$t >$(PLAT_O)/log/$$t.log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $(PLAT_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(PLAT_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
 		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(PLAT_O)/log/$$t.log | tail -n 1); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
 		want=$$(grep -cE '^TEST(_F)?\(' $(PLAT_TEST_DIR)/$$t.cpp); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; \
 		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 	done; \
 	echo "nano platform-linux: $$total tests, $$failed failed, $$skipped skipped"; \

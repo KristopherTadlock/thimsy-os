@@ -244,11 +244,14 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(fragment=name):
                 rk = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
                 qemu = kernel_options(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
+                if name == "shares":
+                    # NFS 4.1 is an option of its own up to that kernel, 6.12; in 7.3.5 NFS_V4 is 4.1.
+                    self.assertEqual(qemu.pop("CONFIG_NFS_V4_1", None), "y")
                 self.assertTrue(rk)
                 self.assertEqual(qemu, rk)
         every = critical_options()
         for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y"),
-                         ("CONFIG_NFS_V4_1", "y")):
+                         ("CONFIG_NFS_V4", "y")):
             self.assertEqual(every.get(opt), val, opt)
 
     def test_every_familys_kernel_fragments_meet_kernel_critical(self):
@@ -1329,8 +1332,66 @@ class VerifyConfig(unittest.TestCase):
         self.assertIn('python3 /thimsy/tools/defconfig.py --verify-config /tmp/defconfig "$O/.config" || exit 1',
                       text)
         self.assertIn('grep -i "warning" /tmp/defconfig.log >&2', text)
+        # The finished settings are shown, and stop nothing.
+        self.assertIn('python3 /thimsy/tools/defconfig.py --compare-settings "$O" || true', text)
         # A real build keeps every download's hash check (G2d-7).
         self.assertIn('grep -qx "BR2_DOWNLOAD_FORCE_CHECK_HASHES=y" "$O/.config" ||', text)
+
+
+class CompareSettings(unittest.TestCase):
+    """--compare-settings: what the finished kernel, BusyBox and U-Boot lack of our fragments."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="thimsy-compare-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.put("linux/board/soc/linux.d/a.fragment", "CONFIG_CIFS=y\nCONFIG_NFS_V4_1=y\nCONFIG_ALOOP=m\n")
+        self.put("linux/board/soc/linux.d/b.fragment", '# CONFIG_XPAD is not set\nCONFIG_NAME="a b"\n')
+        self.put("linux/board/common/busybox.fragment", "CONFIG_SLEEP=y\nCONFIG_FEATURE_FLOAT_SLEEP=y\n")
+        ext = "$(BR2_EXTERNAL_THIMSY_PATH)/board/"
+        self.put("out/.config", 'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%ssoc/linux.d/a.fragment '
+                 '%ssoc/linux.d/b.fragment"\nBR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%scommon/busybox.fragment"\n'
+                 'BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES=""\n' % (ext, ext, ext))
+        self.put("out/build/busybox-1.38.0/.config", "CONFIG_SLEEP=y\nCONFIG_FLOAT_DURATION=y\n")
+
+    def put(self, name, text):
+        p = self.dir / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def compare(self):
+        code, out, err = run_main("--linux", str(self.dir / "linux"), "--compare-settings", str(self.dir / "out"))
+        self.assertEqual((code, out), (0, ""))
+        return err
+
+    def test_what_was_dropped_or_changed_is_named(self):
+        self.put("out/build/linux-7.3.5/.config",
+                 'CONFIG_CIFS=y\n# CONFIG_ALOOP is not set\nCONFIG_XPAD=m\nCONFIG_NAME="a b"\n')
+        # Neither is the kernel's: other packages, and a version that was built before.
+        self.put("out/build/linux-headers-7.3.5/.config", "CONFIG_NFS_V4_1=y\n")
+        os.utime(self.put("out/build/linux-6.12.1/.config", "CONFIG_NFS_V4_1=y\n"), (1, 1))
+        self.assertEqual(self.compare().splitlines(), [
+            "defconfig: warning: the kernel: board/soc/linux.d/a.fragment:2 asks for CONFIG_NFS_V4_1=y, "
+            "the finished .config has no such line",
+            "defconfig: warning: the kernel: board/soc/linux.d/a.fragment:3 asks for CONFIG_ALOOP=m, "
+            "the finished .config has it off",
+            "defconfig: warning: the kernel: board/soc/linux.d/b.fragment:1 asks for CONFIG_XPAD=n, "
+            "the finished .config has CONFIG_XPAD=m",
+            "defconfig: warning: BusyBox: board/common/busybox.fragment:2 asks for CONFIG_FEATURE_FLOAT_SLEEP=y, "
+            "the finished .config has no such line"])
+
+    def test_everything_kept_says_nothing(self):
+        self.put("out/build/linux-7.3.5/.config",
+                 'CONFIG_CIFS=y\nCONFIG_NFS_V4_1=y\nCONFIG_ALOOP=m\nCONFIG_NAME="a b"\n')
+        self.put("linux/board/common/busybox.fragment", "CONFIG_SLEEP=y\nCONFIG_FLOAT_DURATION=y\n")
+        self.assertEqual(self.compare(), "")
+
+    def test_a_tree_it_cannot_read_stops_no_build(self):
+        self.assertIn("the kernel: no .config in", self.compare())
+        (self.dir / "linux/board/common/busybox.fragment").unlink()
+        self.assertIn("were not compared", self.compare())
+        shutil.rmtree(str(self.dir / "out"))
+        self.assertIn("were not compared", self.compare())
 
 
 if __name__ == "__main__":

@@ -8,6 +8,9 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -180,7 +183,13 @@ TEST(PadStandard, An8BitDoPadWithANintendoPrint) {
 TEST(PadStandard, APadInDirectInputOrder) {
     static const int kPads[][2] = {
             {0x0f0d, 0x00c1}, {0x1532, 0x1004}, {0x1532, 0x1007}, {0x1532, 0x1009}, {0x1532, 0x100a},
-            {0x2e95, 0x7725}};
+            {0x2e95, 0x7725},
+            // PowerA's and PDP's Switch pads, the HORIPAD 4 (PS4, PS3), a Fighting Commander, a Qanba and a Mad
+            // Catz stick.
+            {0x20d6, 0xa711}, {0x20d6, 0xa713}, {0x0e6f, 0x0180}, {0x0e6f, 0x0187}, {0x0f0d, 0x0066},
+            {0x0f0d, 0x006e}, {0x0f0d, 0x0084}, {0x2c22, 0x2500}, {0x0738, 0x8480},
+            // A line with a trigger or a stick click on an axis, and Bigben's PS3 pad, whose driver we do not build.
+            {0x0738, 0x8838}, {0x06a3, 0xf622}, {0x06a3, 0xf518}, {0x146b, 0x0902}};
     for (const auto& id : kPads) {
         SCOPED_TRACE(id[1]);
         const PadCodes c = padCodesFor(3, id[0], id[1], "hid-generic", "");
@@ -197,6 +206,73 @@ TEST(PadStandard, APadInDirectInputOrder) {
     }
     // The makers' other pads are read as Generic.kl reads them.
     EXPECT_EQ(padCodesFor(5, 0x1532, 0x0707, "hid-generic", ""), PadCodes::XInput);
+    EXPECT_EQ(padCodesFor(3, 0x0f0d, 0x0001, "hid-generic", ""), PadCodes::XInput);
+    // Their Xbox pads are xpad's, whatever the table says.
+    EXPECT_EQ(padCodesFor(3, 0x20d6, 0xa711, "xpad", ""), PadCodes::XInput);
+    // A kernel with hid-bigbenff.c: it renumbers the pad's buttons as gamepad.rst has them.
+    EXPECT_EQ(padCodesFor(3, 0x146b, 0x0902, "bigben", ""), PadCodes::Standard);
+}
+
+// Every pad of the table by the line that put it there: each button SDL_GameControllerDB names is at its place
+// on the family's codes, SDL's button n being 304 + n on a pad with no gap from 304 up.
+TEST(PadStandard, EveryDirectInputPadByItsOwnLine) {
+    static const std::map<std::string, Phys> kFields = {
+            {"a", Phys::South},          {"b", Phys::East},           {"x", Phys::West},
+            {"y", Phys::North},          {"leftshoulder", Phys::L1},  {"rightshoulder", Phys::R1},
+            {"lefttrigger", Phys::L2},   {"righttrigger", Phys::R2},  {"back", Phys::Select},
+            {"start", Phys::Start},      {"leftstick", Phys::L3},     {"rightstick", Phys::R3}};
+    std::ifstream f(nanotest::fixture("padcodes/directinput.txt"), std::ios::binary);
+    std::set<uint32_t> proved;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        SCOPED_TRACE(line);
+        auto hex = [&line](size_t at, size_t n) { return (int)strtol(line.substr(at, n).c_str(), nullptr, 16); };
+        int vendor = 0, product = 0;
+        if (line.size() > 9 && line[4] == ':') {  // "0f0d:00c1 <the key layout>"
+            vendor = hex(0, 4);
+            product = hex(5, 4);
+        } else {  // a GUID: the bus, the checksum, the vendor and the product, two bytes each and two between
+            ASSERT_GT(line.size(), 32u);
+            vendor = hex(10, 2) << 8 | hex(8, 2);
+            product = hex(18, 2) << 8 | hex(16, 2);
+        }
+        const PadCodes c = padCodesFor(3, vendor, product, "hid-generic", "");
+        EXPECT_EQ(c, PadCodes::DirectInput);
+        proved.insert(((uint32_t)vendor << 16) | (uint32_t)product);
+        // A line may name a button twice (06a3:f518's R1 is b6 and b5): one of the two is the family's.
+        std::map<std::string, bool> right;
+        std::istringstream fields(line);
+        std::string field;
+        while (std::getline(fields, field, ',')) {
+            const size_t colon = field.find(':');
+            if (colon == std::string::npos || field.compare(colon + 1, 1, "b") != 0) continue;
+            const auto at = kFields.find(field.substr(0, colon));
+            if (at == kFields.end()) continue;
+            if (physOf(c, 304 + atoi(field.c_str() + colon + 2)) == at->second) right[at->first] = true;
+            else right.emplace(at->first, false);
+        }
+        for (const auto& r : right) EXPECT_TRUE(r.second) << r.first;
+    }
+    EXPECT_EQ(proved, std::set<uint32_t>(std::begin(kDirectInputPads), std::end(kDirectInputPads)));
+}
+
+// A driver that only adds rumble leaves the maker's numbering: the Logitech F710 with its switch on D, a Betop
+// pad or the GameSir G3w over USB, Samsung's GamePad. The drivers' other pads are as before.
+TEST(PadStandard, APadWhoseDriverOnlyAddsRumble) {
+    const PadCodes f710 = padCodesFor(3, 0x046d, 0xc219, "logitech", "");
+    EXPECT_EQ(f710, PadCodes::DirectInput);
+    EXPECT_EQ(toStandard(f710, 305), standardEvdevOf(Phys::South));  // its A
+    EXPECT_EQ(toStandard(f710, 313), standardEvdevOf(Phys::Start));
+    EXPECT_EQ(padCodesFor(3, 0x046d, 0xc219, "hid-generic", ""), PadCodes::DirectInput);  // a kernel without hid-lg
+    EXPECT_EQ(padCodesFor(3, 0x046d, 0xc216, "logitech", ""), PadCodes::Standard);
+    EXPECT_EQ(padCodesFor(3, 0x046d, 0xc21f, "xpad", ""), PadCodes::XInput);  // the F710 on X
+    const PadCodes betop = padCodesFor(3, 0x20bc, 0x5500, "betop", "");
+    EXPECT_EQ(betop, PadCodes::XInput);
+    EXPECT_EQ(toStandard(betop, 307), standardEvdevOf(Phys::West));
+    EXPECT_EQ(toStandard(betop, 308), standardEvdevOf(Phys::North));
+    EXPECT_EQ(padCodesFor(3, 0x11c0, 0x5506, "betop", ""), PadCodes::Standard);
+    EXPECT_EQ(padCodesFor(5, 0x04e8, 0xa000, "samsung", ""), PadCodes::XInput);
 }
 
 TEST(PadStandard, FamiliesByNumberTokenAndPhys) {

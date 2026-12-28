@@ -145,12 +145,13 @@ constexpr uint16_t kTriggerKeyBase = 0x300;
 //     (BTN_TRIGGER up: an old USB pad named in Devices to Capture) has them in the order most such pads use
 //     (kJoystickOrder in Merger.cpp; a guess for any one pad);
 //   - sticks: ABS_X and ABS_Y to the left stick; ABS_RX and ABS_RY to the right, or ABS_Z and ABS_RZ
-//     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout);
-//   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), else ABS_BRAKE
-//     (left) and ABS_GAS (right), to the layout's ABS_Z and ABS_RZ when it has them, else to the
-//     BTN_TL2 and BTN_TR2 keys (kTriggerPress). A pad whose trigger is only a key (a Switch Pro's ZL) pulls
-//     the layout's axis fully with it as well as sending the key: a game reads a trigger the layout has as
-//     an axis there and nowhere else (core/Mappings.h);
+//     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout) or is in DirectInput's order (a
+//     HORIPAD 4 or a fight stick in PS4 mode, a Saitek Cyborg);
+//   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), ABS_RX and ABS_RY on
+//     one in DirectInput's order that has all four, else ABS_BRAKE (left) and ABS_GAS (right), to the
+//     layout's ABS_Z and ABS_RZ when it has them, else to the BTN_TL2 and BTN_TR2 keys (kTriggerPress). A pad
+//     whose trigger is only a key (a Switch Pro's ZL) pulls the layout's axis fully with it as well as sending
+//     the key: a game reads a trigger the layout has as an axis there and nowhere else (core/Mappings.h);
 //   - the hat: ABS_HAT0X and ABS_HAT0Y.
 // source: the member's source index, written into each AxisMap.
 struct MergedRoutes {
@@ -283,6 +284,10 @@ class Merger {
     };
     using Input = std::pair<int, uint16_t>;  // source, code
 
+    struct Dpad {
+        int32_t dir = 0;     // -1, 0 or 1 across or down, from its buttons or else its hat
+        uint64_t moved = 0;  // when it last changed, in moves_
+    };
     struct TriggerKey {
         uint16_t abs = 0;  // the member's ABS_ trigger
         AxisRange range;
@@ -293,6 +298,7 @@ class Merger {
         int tag = 0;
         bool hatRouted = false;
         std::map<uint16_t, int32_t> hat;    // its ABS_HAT0X/Y
+        Dpad dpad[2];                       // the d-pad it shows: across, down
         std::vector<TriggerKey> triggers;   // its analog triggers played as keys
         std::vector<std::pair<uint16_t, uint16_t>> triggerAxes;  // its trigger keys played on an axis too
     };
@@ -320,6 +326,7 @@ class Merger {
     void rebuildAxisRoutes();
     int32_t axisOut(const Axis& a) const;    // a.raw in the output's range, calibrated
     void moveAxis(Axis* a, int32_t raw);
+    void noteDpads();                        // each pad's Dpad, from what is held now
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
     // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
@@ -356,6 +363,7 @@ class Merger {
     std::set<Input> suppressed_;
     std::set<Input> adopted_;  // held when their source was adopted (syncSource's adopt): unseen by the hook
     std::map<uint16_t, int32_t> passHat_;  // ABS_HAT0X/Y passed through from passSource_
+    Dpad dpad_[2];                         // the built-in controls' d-pad: across, down
 
     std::vector<std::vector<SourceEvent>> pending_;
     std::vector<bool> dropping_;

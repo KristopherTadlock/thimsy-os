@@ -153,6 +153,7 @@ class _HomeShellState extends State<HomeShell>
   Future<void> _needsWindows(AppState s, String message) => _oneDialog(
     () => showNeedsWindowsDialog(
       context,
+      host: s.host,
       message: message,
       offerExport: s.device?.buildVerified ?? false,
       onExport: s.step == WizardStep.device

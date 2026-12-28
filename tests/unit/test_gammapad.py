@@ -142,6 +142,35 @@ class HostTests(util.TestCase):
                      "CombosWithL2", "AnAxisBtnRuleMakingL2IsIgnored", "TheSwitchOnBringsTheOldBehaviourBack"):
             self.assertIn(f"[       OK ] InputTransformerTriggers.{name}", out)
 
+    def test_axis_to_button_measures_from_rest(self):
+        """axis_btn on a stick and the d-pad: nothing at rest, 50 and 80 percent of the travel in the rule's
+        direction (a negative percentage: left or up), as thimsy-padd reads it (padtransform/cases.json has the
+        same values); a trigger presses and lets go where it always did."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("AStickAtRestPressesNothing", "AStickPushedRight", "AStickPushedLeft", "TheRightStickOnZ",
+                     "TheDpadIsFullTravel", "ATriggerPressesWhereItAlwaysDid", "ARuleWithoutAModeKeepsTheAxis"):
+            self.assertIn(f"[       OK ] InputTransformerAxisButtons.{name}", out)
+
+    def test_right_stick_rules_and_axis_remap(self):
+        """3 and 4 in the rules (the menu's Right Stick X and Y) are the pad's ABS_Z and ABS_RZ, and yield to a
+        rule by those codes; Axis Remap moves an axis to its target, the one further from rest counting."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("RightStickRules.AxisToButton", "RightStickRules.ARuleByTheAxissOwnCodeGoesFirst",
+                     "RightStickRules.ButtonToAxis", "AxisRemap.TheRightStickMovesTheLeftOne",
+                     "AxisRemap.TheLeftStickMovesTheRightOne", "AxisRemap.SticksAndTriggers", "AxisRemap.TheDpad",
+                     "AxisRemap.ComesAfterDpadToAnalog", "AxisRemap.ATriggerThatIsAKey",
+                     "AxisRemap.AxisToButtonReadsTheAxisItGoesOutOn", "AxisRemap.RulesThatNameNoAxisOfThePad",
+                     "AxisRemap.WaitsWhileTheSticksAreCalibrated", "AxisRemap.StartsAfreshAfterMouseMode"):
+            self.assertIn(f"[       OK ] InputTransformer{name}", out)
+
+    def test_a_button_holds_its_axis(self):
+        """btn_axis: the axis keeps the button's value while it is held, whatever the resting stick or trigger
+        sends (NanoPadTransform.h step 5), and reads itself again after; axis_btn does not see it."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("TheStickDoesNotLetGoOfIt", "TheTriggerDoesNotLetGoOfIt", "TwoButtonsOnOneAxis",
+                     "TheLeftTriggerAndAChangePlaces", "WithATriggerThatIsAKey", "InMouseModeAndAfterAReset"):
+            self.assertIn(f"[       OK ] InputTransformerButtonToAxis.{name}", out)
+
     def test_slot_rules_through_the_real_transformer(self):
         """padmerge56 §7.3, §7.6: each member has its own transformer; ABXY Swap, View-as-KEY_BACK, combos and
         press actions are slot 1's; calibration is the built-in source's; two members never share a held
@@ -151,6 +180,13 @@ class HostTests(util.TestCase):
                      "CombosFireFromSlotOneOnly", "PressActionsFireFromSlotOneOnly", "TwoMembersNeverShareAChord",
                      "HatsDoNotMix", "CalibrationIsTheBuiltInSourcesOnly",
                      "AdoptingTheConfigCopiesItAndKeepsTheHeldStateWhenNothingChanged",
+                     "AReloadThatChangesNoRuleLeavesAHeldComboAndAxisButtonTheirRelease",
+                     "AnAxisButtonKeepsItsRuleAcrossAReload",
+                     "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
+                     "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange",
+                     "AnAxisRemapThatChangesLetsGoOfTheAxisButton",
+                     "AButtonHeldOnAnAxisAcrossChangesOfTheRules",
+                     "AButtonOnAnAxisIsLetGoWhenItsCodeChanges", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
@@ -172,6 +208,10 @@ class HostTests(util.TestCase):
                      "TriggerGate.ResetReleasesHeldKeysAndClearsBlocks", "TriggerGate.HotkeyComboParsing",
                      "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
                      "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
+                     "TriggerGate.ATriggerThatIsTheOtherOneAfterAMode",
+                     "TriggerGate.AModeStartingInAChordRunsNoTriggerHotkey",
+                     "TriggerGate.TheLastOfFourInAnyOrderAndWithAnyCombo",
+                     "TriggerGate.TheCombosButtonsOnlyWhileItIsAChord",
                      "TriggerGate.TheChordGatesMatchPhoneWindowManager"):
             self.assertIn(f"[       OK ] {name}", out)
 
@@ -210,6 +250,8 @@ class HostTests(util.TestCase):
                      "PadAxesRest.AStickThatSpringsBackElsewhereSettles",
                      "PadAxesRest.AMovingThumbIsNeverTakenForTheCentre",
                      "PadAxesRest.TheOtherAxisIsSentAgainWhenTheStickEntersTheDeadZone",
+                     "PadAxesRest.AButtonHoldsItsAxisWhileTheStickRests",
+                     "PadAxesRest.BothAxesOfAStickOnOneTargetGiveTheSame",
                      "PadAxesRest.AnOldCalibrationIsMovedOntoTheCentredStick"):
             self.assertIn(f"[       OK ] {name}\n", out)
 
@@ -304,7 +346,7 @@ class Sections(dual.Sections):
         self.assertIn("mForceFeedback->cancelDevice(fd, it->second);", manager)
         self.assertIn("dev.motor = isVibratorMotor(nameStr);", manager)
         ff = self.left(f"{GP}/ForceFeedback.cpp")
-        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, !mDirectFFPath.empty())", ff)
+        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, direct)", ff)
         # The first captured pad with rumble no longer takes every effect.
         self.assertNotIn("findPhysicalWithFF", ff)
         self.assertNotIn("findPhysicalWithFF", self.left(f"{GP}/ForceFeedback.h"))
@@ -416,8 +458,10 @@ class TriggerWiring(dual.Sections):
         left = self.left(self.MANAGER)
         # padmerge56: each member has its own source stage; the gate is slot 1's (its chords, §7.6).
         self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
-        self.assertIn("if (!source.triggerKeyToAxis(out) || (slot == 1 && !gateEvent(out))) continue;\n"
-                      "            routeExtra(out);\n            routeGateSynth();", left)
+        self.assertIn("if (!source.sendTriggerKey(out) || (slot == 1 && !gateEvent(out))) return;\n"
+                      "        routeExtra(out);\n        routeGateSynth();", left)
+        self.assertIn("for (const auto& extra : extras) {\n"
+                      "            if (!modeChanged || extra.type != EV_KEY) sendOutput(extra);\n        }\n", left)
         self.assertIn("source.setSourceTriggers(dev.triggerL, dev.triggerR);", left)
         # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
         self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*if \(slot == 1\) flushTriggerKeys\(\);\n\s*continue;")
@@ -593,7 +637,7 @@ class PadAxesWiring(util.TestCase):
         self.assertIn("learnRestCentre(rest.learn, value, nowUs) == RestLearn::kFar", transform)
         self.assertIn("if (transform(again, deviceAbsInfo)) mExtraEvents.push_back(again);", transform)
         self.assertLess(transform.index("if (klIt->second == kAxisDropped) return false;"), centre)
-        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, value);"))
+        self.assertLess(centre, transform.index("suppressAxis = processAxisButton("))
         self.assertLess(centre, transform.index("value = applyCalibration(code, value);"))
 
     def test_old_stick_calibrations_are_moved_once_before_the_transformer_reads_them(self):

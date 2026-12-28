@@ -87,8 +87,8 @@ int faceTagForExternal(const NodeInfo& node);
 
 // Which codes a pad sends for its positions (OA-76 Q10): nano/NanoPadStandard.h's padCodesFor on what
 // its node reports (bus, ids, driver, phys). xpad, the Xbox Bluetooth pads and most pads hid-generic
-// drives are XInput (the left button 307, the top 308), 045e:02e0 XboxBtLegacy, a few hid-generic pads
-// NintendoPrint or DirectInput (hidGenericCodes), others gamepad.rst's Standard. A pad's
+// drives are XInput (the left button 307, the top 308), 045e:02e0 XboxBtLegacy, the hid-generic pads of
+// kDirectInputPads DirectInput, one NintendoPrint (hidGenericCodes), others gamepad.rst's Standard. A pad's
 // routes to its player's device follow it (core/Merger.h's mergedRoutes), so every padd device's codes are
 // gamepad.rst's, whatever the pad.
 using PadCodes = android::bmap::PadCodes;

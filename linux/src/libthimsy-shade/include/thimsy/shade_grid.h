@@ -138,10 +138,10 @@ const char* ts_grid_error(const ts_grid* g);
 
 /* Pass A over source_tex (the game's buffer, source_w x source_h texels) and its readback, tagged
  * with tag. want_lines (pg_tracker_wants_lines, as the worker last published it) draws and reads the
- * PG_EXACT_LINES raw lines per axis too; otherwise the four profile rows alone. At most three
- * readbacks are in flight; with three, this frame is not profiled. Returns 1 when a readback was
- * queued. After one the driver refused (no memory for a moment, say) the next 30 frames are not
- * profiled; four refused in a row turn detection off. */
+ * PG_EXACT_LINES raw lines per axis too, and comes back with the profiles (pg_profile.asked); 0 reads
+ * the four profile rows alone. At most three readbacks are in flight; with three, this frame is not
+ * profiled. Returns 1 when a readback was queued. After one the driver refused (no memory for a moment,
+ * say) the next 30 frames are not profiled; four refused in a row turn detection off. */
 int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint64_t tag);
 
 /* The oldest readback whose fence has signalled, unpacked into horizontal and vertical (with its raw

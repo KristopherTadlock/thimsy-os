@@ -67,7 +67,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
-#include "NanoMediaKeys.h"   // takeCommand: a Bluetooth remote's buttons
+#include "NanoMediaKeys.h"   // SleepHold: a Bluetooth remote's pause with the screen off
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
@@ -78,6 +78,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
 
+#include "NanoPadMerge.h"   // Merge Controllers
 #include "NanoSlots.h"   // padmerge56: session/slots_gen (sections 7.8, 15.2)
 #include "NanoI18n.h"
 #include "NanoTriggerKeys.h"
@@ -121,6 +122,7 @@ void NanoMenu::openInputDevices() {
         }
     }
     closedir(dir);
+    kbdLocksRead();
 
     // Set up inotify to detect hotplugged and replaced input devices.
     // IN_DELETE is needed because gammapad may destroy+recreate device nodes
@@ -215,6 +217,7 @@ void NanoMenu::checkInputHotplug() {
                         char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
                         if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
                         mTouchPanels.erase(fd);   // a new device: its panel is read on its first touch event
+                        kbdLocksRead(fd);
                         ALOGI("Hotplugged + grabbed input device: %s", path);
                     }
                 }
@@ -302,6 +305,7 @@ void NanoMenu::checkInputHotplug() {
             char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
             if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
             mTouchPanels.erase(fd);   // a new device: its panel is read on its first touch event
+            kbdLocksRead(fd);
             ALOGI("Sweep: opened previously-missed input device %s", path);
         }
     }
@@ -1217,9 +1221,14 @@ void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
     if (it == mTouchVizBatches.end()) {
         it = mTouchVizBatches.emplace(fd, nanotouchviz::EvdevBatch{}).first;
         touchVizSetupBatch(fd, it->second);
+        // A finger already down (held as the menu opened) sends no tracking id again: read from the device.
+        // The slot and BTN_TOUCH are the menu's own, as of the events before this one.
+        const TouchPanel& p = touchPanel(fd);
+        if (touchVizReadSlots(fd, p.range, it->second, p.slot, p.btn)) requestFrame();
     }
+    const nanotouch::TouchRange& range = touchPanel(fd).range;
     it->second.feed(mTouchViz, type, code, value, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this, &range](int rx, int ry, float& x, float& y) { return touchVizMap(range, rx, ry, x, y); });
 }
 
 // The report's contacts into the model, at its SYN_REPORT, in panel pixels after the existing
@@ -1232,8 +1241,9 @@ void NanoMenu::touchVizFeed(int fd) {
     if (panel == mTouchPanels.end() || !panel->second.direct) return;
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end()) return;
+    const nanotouch::TouchRange& range = panel->second.range;
     if (it->second.feed(mTouchViz, EV_SYN, SYN_REPORT, 0, android::uptimeMillis(),
-                        [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); }))
+                        [this, &range](int rx, int ry, float& x, float& y) { return touchVizMap(range, rx, ry, x, y); }))
         requestFrame();
 }
 
@@ -1248,8 +1258,10 @@ void NanoMenu::touchVizDropped(int fd) {
 
 void NanoMenu::touchVizResync(int fd) {
     auto it = mTouchVizBatches.find(fd);
-    if (it == mTouchVizBatches.end() || !it->second.needsResync()) return;
-    if (touchVizReadDevice(fd, it->second)) requestFrame();
+    if (it == mTouchVizBatches.end()) return;
+    // Also when touchResync read it since the drop: the rest of the packet, skipped, may have come after.
+    const TouchPanel& p = touchPanel(fd);
+    if (touchVizReadSlots(fd, p.range, it->second, p.slot, p.btn)) requestFrame();
 }
 
 void NanoMenu::touchVizGone(int fd) {
@@ -1272,9 +1284,34 @@ void NanoMenu::touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b) {
                  ((abs[ABS_MT_SLOT / kBits] >> (ABS_MT_SLOT % kBits)) & 1UL) != 0);
 }
 
-// The device's contacts as it holds them now (after a drop, or as the parked reader starts), as
-// touchResync reads them: a device that can't be read has nothing down. True when the model changed.
-bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
+// A dot is a finger's: after a mouse click touchMapRaw hands back the cursor until a finger's event
+// is routed, and the dots are read before that. The menu's own routing stays as it is.
+bool NanoMenu::touchVizMap(const nanotouch::TouchRange& range, int rawX, int rawY, float& x, float& y) {
+    const bool fromPointer = mTouchFromPointer;
+    mTouchFromPointer = false;
+    const bool placed = touchMapRaw(range, rawX, rawY, x, y);
+    mTouchFromPointer = fromPointer;
+    return placed;
+}
+
+// The parked reader's device as it is now (after a drop, or as the reader starts). Only for its own fd,
+// read empty: EVIOCGKEY makes the kernel throw away the key events still queued on the fd it is asked on
+// (evdev_handle_get_val), which on the menu's would be a BTN_TOUCH pollInput has yet to read.
+bool NanoMenu::touchVizReadDevice(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b) {
+    struct input_absinfo a{};
+    const int slot = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) == 0 ? a.value : 0;
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    unsigned long keys[(KEY_CNT + kBits - 1) / kBits] = {};
+    const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
+                     ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
+    return touchVizReadSlots(fd, range, b, slot, btn);
+}
+
+// The device's contacts as it holds them now, as touchResync reads them, with the slot and BTN_TOUCH
+// given: a device that can't be read has nothing down. Takes no event from the fd's queue. True when
+// the model changed.
+bool NanoMenu::touchVizReadSlots(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b, int slot,
+                                 bool btn) {
     constexpr int kSlots = nanotouchviz::kMaxSlots;
     struct { uint32_t code; int32_t v[kSlots]; } mt{};
     int ids[kSlots], xs[kSlots] = {}, ys[kSlots] = {};
@@ -1290,14 +1327,8 @@ bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
         mt.code = ABS_MT_POSITION_Y;
         if (ioctl(fd, EVIOCGMTSLOTS(sizeof(mt)), &mt) >= 0) std::copy(mt.v, mt.v + kSlots, ys);
     }
-    struct input_absinfo a{};
-    const int slot = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) == 0 ? a.value : 0;
-    constexpr size_t kBits = 8 * sizeof(unsigned long);
-    unsigned long keys[(KEY_CNT + kBits - 1) / kBits] = {};
-    const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
-                     ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
     return b.resync(mTouchViz, slot, btn, ids, xs, ys, n, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this, &range](int rx, int ry, float& x, float& y) { return touchVizMap(range, rx, ry, x, y); });
 }
 
 void NanoMenu::idleUndim() {
@@ -1355,8 +1386,9 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     // If music is actively playing, keep it playing with the screen off: blank the
     // panel but do NOT drive a full system suspend (which would freeze the decoder
     // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The
-    // user pressed power expecting the track to keep going, like any music player.
-    bool keepAudio = !mMpQueue.empty() && mMusicPlayer.isPlaying();
+    // user pressed power expecting the track to keep going, like any music player. A
+    // station too: on Android its open stream keeps the device up anyway.
+    bool keepAudio = mpLoaded() && mMusicPlayer.isPlaying();
     // Set when we have disabled BT LPM for this suspend so we can restore it on wake.
     bool btLpmDisabled = false;
     const bool btLpmFix = property_get_bool("persist.gammaos.nano.btlpmsleep", true);
@@ -1388,8 +1420,9 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     drmFrameEnd(mDisplay, mSurface);
     nanobl::nanoBacklightSet(0);
     setBrightnessViaHal(0);
+    libraryWriterFlush();   // the Resume position from above: the battery may run out in the sleep
     // Drop to the powersave governor (lowest clocks) while the screen is off - audio
-    // decode + the 1Hz poll run comfortably there. Restored on wake. Publish the
+    // decode + the poll run comfortably there. Restored on wake. Publish the
     // screen-off state so the BT stability monitor reverts to powersave (not the
     // user's perf mode) if A2DP audio stops while the screen is off. Not while a
     // computer copies files over MTP (nanoScreenOffClock).
@@ -1427,7 +1460,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
 
     bool asleep = true;
     int64_t sleepStart = android::uptimeMillis();
-    int mpDoneTicks = 0;   // consecutive polls with the queue finished (debounce)
+    mediakeys::SleepHold musicHold;   // since when nothing plays
     // Held the moment a wake is detected and released only after the panel is
     // relit, so the SoC cannot re-suspend in the gap between the power-button
     // wake and the framework taking over the display. Without this the device
@@ -1536,7 +1569,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         // the remaining 60s budget.
         int timeoutMs = -1;
         if (keepAudio) {
-            timeoutMs = 1000;   // wake periodically to auto-advance the track
+            timeoutMs = 250;   // the remote's buttons, and the next track
         } else if (!pmSleep) {
             int64_t left = 60000 - (android::uptimeMillis() - sleepStart);
             if (left <= 0) {
@@ -1641,30 +1674,34 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
         // wake handling below relights the panel and the framework takes over.
         if (!asleep) holdWakeWakelock();
         // Keep the album playing through track changes while the screen is off
-        // (audio-only, no GL touched), as musicTick does.
-        if (keepAudio) mpAutoAdvance();
+        // (audio-only, no GL touched), as musicTick does. The remote's buttons work on; they
+        // neither wake the screen nor count as input.
+        if (keepAudio) {
+            if (mediaKeysTick()) musicHold.button(android::uptimeMillis());
+            mpAutoAdvance();
+        }
         // No more audio to play: at the end of the queue (repeat off) mpStep issues a
-        // Pause, so the player settles into isPaused() (it is never paused during a
-        // track-to-track advance, which calls mpPlayCurrent). When that holds for a
-        // couple of polls, release the music wakelock and hand off to a real low-power
+        // Pause, so the player no longer plays (during a track-to-track advance, which calls
+        // mpPlayCurrent, it does not for a moment only). When that holds for a couple of
+        // seconds, or for a while after the remote's last button (its Pause or Stop: Play must
+        // still find the device up), release the music wakelock and hand off to a real low-power
         // system sleep, like normal Android when a playlist finishes.
-        if (keepAudio && mMusicPlayer.isPaused() && !mMpQueue.empty()) {
-            if (++mpDoneTicks >= 2) {
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
-                ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
-                keepAudio = false;
-                pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
-                if (pmSleep) {
-                    if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
-                    releaseBtLpm();
-                }
-                sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
+        if (keepAudio && musicHold.over(android::uptimeMillis(), mMusicPlayer.isPlaying())) {
+            int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
+            if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
+            ALOGI("NanoMenu: music finished -> releasing wakelock, system sleep");
+            keepAudio = false;
+            pmSleep = alreadyAsleep || property_get_bool("sys.boot_completed", false);
+            if (pmSleep) {
+                if (!alreadyAsleep) property_set("sys.gammaos.nano.dosleep", "1");
+                releaseBtLpm();
             }
-        } else {
-            mpDoneTicks = 0;
+            sleepStart = android::uptimeMillis();   // restart the legacy 60s budget if PM is unavailable
         }
     }
+    // With no music kept, nothing read the remote's buttons: one pressed in the sleep is not
+    // carried out now.
+    if (!keepAudio) mediaKeysTick(/*run=*/false);
     // Drop the EPOLLWAKEUP source now that we own the wake (holdWakeWakelock took
     // an explicit nano_wake wakelock above to bridge the relight below).
     if (wakeEpoll >= 0) { close(wakeEpoll); wakeEpoll = -1; }
@@ -1940,11 +1977,7 @@ void NanoMenu::menuSummon(int which) {
             dev = bmap::DeviceId();
         bmapOpenForChord(-1, 0, dev, false);
     } else if (which == overlayraise::kSummonApplications) {
-        if (bmapActive()) return;   // the map takes the keys
-        if (mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
-            if (applicationsViewOpen()) closeApplicationsView();
-            else openApplicationsView();
-        }
+        menuChordRun(hkcombo::kApplications, -1);   // Anbernic + Start's own path, its one-overlay gate included
     }
 }
 
@@ -2038,9 +2071,12 @@ bool NanoMenu::pairButtonKey(uint16_t code, int32_t value) {
 // Back is held back until it is let go (devkeys::backRelease): let go on its own it goes back then,
 // or, where Back doubles as the function button, a hold of 1 to 3 s opens the Quick Menu; with
 // another key pressed meanwhile it does nothing. Pressed while the Anbernic button is held it is a
-// chord, and neither acts. Returns true when the event is taken.
+// chord, and neither acts. Another player's Back (Controller Enable off, fdHotkeys) is no hotkey and no
+// part of player 1's hold: it goes back as it is pressed, as their other buttons act. A release goes by
+// its press. Returns true when the event is taken.
 bool NanoMenu::backKey(int32_t value) {
     if (value == 2) return true;
+    if (!fdHotkeys(mCurrentInputFd) && !(value == 0 && mBackHeld && mBackFd == mCurrentInputFd)) return false;
     const int64_t now = android::uptimeMillis();
     if (value == 1) {
         mBackHeld = true;
@@ -2079,6 +2115,7 @@ void NanoMenu::ssReleaseTaken(const struct input_event& ev) {
 // may never be read. A held Start, Select, Back or Anbernic button from it is dropped, and a button
 // still held elsewhere does nothing when let go; a held direction from it stops repeating.
 void NanoMenu::inputEventsLost(int fd) {
+    mInputGen++;
     mInputResync.erase(fd);
     nanoabxy::forget(fd);
     mPromptSwallowUp.clear();   // a release a closed pop-up waited for may be among those lost
@@ -2086,9 +2123,10 @@ void NanoMenu::inputEventsLost(int fd) {
     if (mLastKeyDownFd == fd) mLastKeyDownFd = -1;   // gone, or soon another device's number
     if (mNavFd == fd) {
         navRelease(NavDir::None);
-        mStickXTriggered = mStickYTriggered = false;
         mNavFd = -1;
     }
+    auto stick = mFdStick.find(fd);
+    if (stick != mFdStick.end()) stick->second.pushedX = stick->second.pushedY = false;
     if (mAnbernicFd == fd) mAnbernicHeld = mAnbernicArmed = false;
     mChordWaits.dropDevice(fd);   // the release may be among those lost: nothing runs
     if (mTouchFromPointer && mTouchDown && mPointerFd == fd) {   // a held click whose release may be lost: let go unless still held
@@ -2124,8 +2162,17 @@ void NanoMenu::inputDrained() {
     mSelectSearchArmed = false;
 }
 
+nanotouch::TouchRange NanoMenu::touchRangeOf(int fd) {
+    nanotouch::TouchRange r;
+    struct input_absinfo a{};
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &a) == 0) { r.minX = a.minimum; r.maxX = a.maximum; }
+    a = {};
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0) { r.minY = a.minimum; r.maxY = a.maximum; }
+    return r;
+}
+
 // A device sending touch events: whether it is a touchscreen (direct, or at least not a pointer or
-// button pad, which some touchscreen drivers leave unmarked) and whether it has slots.
+// button pad, which some touchscreen drivers leave unmarked), whether it has slots, and its range.
 NanoMenu::TouchPanel& NanoMenu::touchPanel(int fd) {
     auto it = mTouchPanels.find(fd);
     if (it != mTouchPanels.end()) return it->second;
@@ -2141,6 +2188,7 @@ NanoMenu::TouchPanel& NanoMenu::touchPanel(int fd) {
         p.mt = ((abs[ABS_MT_SLOT / kBits] >> (ABS_MT_SLOT % kBits)) & 1UL) != 0;
     struct input_absinfo a{};
     if (p.mt && ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) >= 0) p.slot = a.value;   // the device keeps its selector
+    p.range = touchRangeOf(fd);
     return p;
 }
 
@@ -2168,6 +2216,7 @@ void NanoMenu::touchPanelsMirror() {
         return;
     }
     const TouchPanel& p = it->second;
+    mTouchRange = p.range;   // kept when the finger lifts: the release is placed with it too
     const bool landing = touchContacts() == 0;   // none was down at the last look
     std::copy(p.id, p.id + kTouchSlots, mTouchId);
     std::copy(p.sx, p.sx + kTouchSlots, mTouchSX);
@@ -2255,6 +2304,12 @@ void NanoMenu::touchResync(int onlyFd, bool discarded) {
         const bool hadAny = was.btn || was.contacts() > 0;
         if (p.btn != was.btn || !std::equal(p.id, p.id + kTouchSlots, was.id) || (discarded && hadAny && !p.mt))
             changed = true;
+        // The touch dots (parity-13) had the same events: a lift among the drained ones would leave its dot.
+        auto viz = mTouchVizBatches.find(fd);
+        if (viz != mTouchVizBatches.end() &&
+            (mTouchInputOff == 1 ? viz->second.reset(mTouchViz, android::uptimeMillis())
+                                 : touchVizReadSlots(fd, p.range, viz->second, p.slot, p.btn)))
+            requestFrame();
     }
     touchAfterChange(changed);
     mTouchLastEvMs = android::uptimeMillis();
@@ -2355,7 +2410,7 @@ bool NanoMenu::multiTouchFrame() {
         touchGestureAbort();
     }
     mTouchMultiMax = std::max(mTouchMultiMax, n);
-    const int rx = std::max(1, mTouchMaxX - mTouchMinX), ry = std::max(1, mTouchMaxY - mTouchMinY);
+    const int rx = std::max(1, mTouchRange.maxX - mTouchRange.minX), ry = std::max(1, mTouchRange.maxY - mTouchRange.minY);
     for (int i = 0; i < kTouchSlots; i++) {
         if (mTouchId[i] < 0) continue;
         if (mTouchMultiId[i] != mTouchId[i]) {   // a finger new to the gesture: where it starts
@@ -3123,44 +3178,38 @@ static bool slideActionHas(const char* list, const char* act) {
     return false;
 }
 
-// Map a Linux evdev keycode from a physical (USB/BT) keyboard to a printable ASCII
-// codepoint for on-screen-keyboard text entry, honouring Shift for a US layout. Returns
-// 0 for non-printable keys (arrows, Enter, function keys) so callers fall through to the
-// normal navigation handling.
-int NanoMenu::kbdCodeToCp(int code, bool shift) {
-    switch (code) {
-        case KEY_A: return shift ? 'A' : 'a';   case KEY_B: return shift ? 'B' : 'b';
-        case KEY_C: return shift ? 'C' : 'c';   case KEY_D: return shift ? 'D' : 'd';
-        case KEY_E: return shift ? 'E' : 'e';   case KEY_F: return shift ? 'F' : 'f';
-        case KEY_G: return shift ? 'G' : 'g';   case KEY_H: return shift ? 'H' : 'h';
-        case KEY_I: return shift ? 'I' : 'i';   case KEY_J: return shift ? 'J' : 'j';
-        case KEY_K: return shift ? 'K' : 'k';   case KEY_L: return shift ? 'L' : 'l';
-        case KEY_M: return shift ? 'M' : 'm';   case KEY_N: return shift ? 'N' : 'n';
-        case KEY_O: return shift ? 'O' : 'o';   case KEY_P: return shift ? 'P' : 'p';
-        case KEY_Q: return shift ? 'Q' : 'q';   case KEY_R: return shift ? 'R' : 'r';
-        case KEY_S: return shift ? 'S' : 's';   case KEY_T: return shift ? 'T' : 't';
-        case KEY_U: return shift ? 'U' : 'u';   case KEY_V: return shift ? 'V' : 'v';
-        case KEY_W: return shift ? 'W' : 'w';   case KEY_X: return shift ? 'X' : 'x';
-        case KEY_Y: return shift ? 'Y' : 'y';   case KEY_Z: return shift ? 'Z' : 'z';
-        case KEY_1: return shift ? '!' : '1';   case KEY_2: return shift ? '@' : '2';
-        case KEY_3: return shift ? '#' : '3';   case KEY_4: return shift ? '$' : '4';
-        case KEY_5: return shift ? '%' : '5';   case KEY_6: return shift ? '^' : '6';
-        case KEY_7: return shift ? '&' : '7';   case KEY_8: return shift ? '*' : '8';
-        case KEY_9: return shift ? '(' : '9';   case KEY_0: return shift ? ')' : '0';
-        case KEY_SPACE:      return ' ';
-        case KEY_MINUS:      return shift ? '_' : '-';
-        case KEY_EQUAL:      return shift ? '+' : '=';
-        case KEY_LEFTBRACE:  return shift ? '{' : '[';
-        case KEY_RIGHTBRACE: return shift ? '}' : ']';
-        case KEY_SEMICOLON:  return shift ? ':' : ';';
-        case KEY_APOSTROPHE: return shift ? '"' : '\'';
-        case KEY_GRAVE:      return shift ? '~' : '`';
-        case KEY_BACKSLASH:  return shift ? '|' : '\\';
-        case KEY_COMMA:      return shift ? '<' : ',';
-        case KEY_DOT:        return shift ? '>' : '.';
-        case KEY_SLASH:      return shift ? '?' : '/';
-        default:             return 0;
+// See NanoMenu.h. Read after a device is opened and as the overlay is raised (its keys went to the game until
+// then); in between the locks follow the events. EVIOCGLED also drops the lamps' own queued events, which
+// its answer includes.
+void NanoMenu::kbdLocksRead(int openedFd) {
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    struct Lamps { bool caps = false, num = false, capsLit = false, numLit = false; };
+    auto lampsOf = [this](int fd) {
+        Lamps l;
+        if (fd < 0 || fdPlayer(fd) != 0) return l;
+        unsigned long has[(LED_CNT + kBits - 1) / kBits] = {}, lit[(LED_CNT + kBits - 1) / kBits] = {};
+        auto bit = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        if (ioctl(fd, EVIOCGBIT(EV_LED, sizeof(has)), has) < 0) return l;
+        if (!bit(has, LED_CAPSL) && !bit(has, LED_NUML)) return l;
+        if (ioctl(fd, EVIOCGLED(sizeof(lit)), lit) < 0) return l;
+        l.caps = bit(has, LED_CAPSL);
+        l.num = bit(has, LED_NUML);
+        l.capsLit = bit(lit, LED_CAPSL);
+        l.numLit = bit(lit, LED_NUML);
+        return l;
+    };
+    if (openedFd >= 0) {
+        const Lamps l = lampsOf(openedFd);
+        if (!l.caps && !l.num) return;
     }
+    Lamps all;
+    for (int fd : mInputFds) {
+        const Lamps l = lampsOf(fd);
+        all.num = all.num || l.num;
+        all.capsLit = all.capsLit || l.capsLit;
+        all.numLit = all.numLit || l.numLit;
+    }
+    mKbdLocks.fromLamps(all.capsLit, all.num, all.numLit);
 }
 
 void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
@@ -3276,6 +3325,7 @@ int NanoMenu::fdPlayer(int fd) {
     if (it != mFdPlayer.end()) return it->second;
     const int player = nanoabxy::playerOfFd(fd);
     mFdPlayer[fd] = player;
+    mInputGen++;
     if (player >= 1) mAnySlotCache = 1;
     return player;
 }
@@ -3283,10 +3333,15 @@ int NanoMenu::fdPlayer(int fd) {
 // NR-5 (and NM-9): a device's stick axis ranges, read once per fd (EVIOCGABS), so the runner scales a
 // stick from what the axis really reports: the built-in pad's 0..255 and a slot device's -32768..32767
 // alike (nanoslots::stickEvent). Dropped with mFdPlayer when the fd closes or is reopened.
-const nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
+nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
     nanoslots::StickRanges& r = mFdStick[fd];
     if (r.read) return r;
     r.read = true;
+    if (fd == mMenuFeedFd) {   // padd's tap, no device to ask: Thimsy Gamepad's own scale (Calibrate.h)
+        r.x = r.y = {-32768, 32767};
+        return r;
+    }
+    r.stick = nanoabxy::isStickFd(fd);
     auto range = [fd](int code, nanoslots::AbsRange* out) {
         struct input_absinfo info = {};
         if (ioctl(fd, EVIOCGABS(code), &info) == 0 && info.maximum > info.minimum) {
@@ -3314,6 +3369,20 @@ bool NanoMenu::anySlotFd() {
 
 bool NanoMenu::fdMenuAllowed(int fd) {
     return nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd());
+}
+
+bool NanoMenu::fdHotkeys(int fd) {
+    if (!fdMenuAllowed(fd)) return false;
+    if (anySlotFd()) return true;
+    const int merge = padmerge::mergeOn([](const std::string& key) { return android::base::GetProperty(key, ""); }) ? 1 : 0;
+    if (mFirstPadMerge != merge || mFirstPadGen != mInputGen) {
+        std::vector<nanofirstpad::Node> nodes;
+        for (int f : mInputFds) nodes.push_back(nanofirstpad::readNode(f, fdPlayer(f)));
+        mFirstPad.update(std::move(nodes), merge != 0);
+        mFirstPadMerge = merge;
+        mFirstPadGen = mInputGen;
+    }
+    return !mFirstPad.guest(fd);
 }
 
 
@@ -3411,16 +3480,28 @@ void NanoMenu::qrSlotsRescan() {
 // down, read from the devices; *fdOut gets the one it is down on.
 bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {
     const std::vector<int> codes = devkeys::current().modifierCodes();
-    const bool anySlot = anySlotFd();
     for (int fd : mInputFds) {
-        // Player 1's button only: a slot 2..16 (or, while slots exist, raw pad) press of the
-        // same code is not the Anbernic button (section 8.2).
-        if (!nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)) continue;
+        // Player 1's button only: another player's press of the same code is not the Anbernic
+        // button (section 8.2).
+        if (!fdHotkeys(fd)) continue;
         unsigned char state[KEY_MAX / 8 + 1] = {};
         if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
         for (int code : codes) {
             if (state[code / 8] & (1 << (code % 8))) { if (fdOut) *fdOut = fd; return true; }
         }
+    }
+    return false;
+}
+
+// Player 1's Back is down (fdHotkeys): the Quick Resume splash asks before a hold counts, since the
+// release may be among lost events.
+bool NanoMenu::backPhysicallyDown() {
+    for (int fd : mInputFds) {
+        if (!fdHotkeys(fd)) continue;
+        unsigned char state[KEY_MAX / 8 + 1] = {};
+        if (ioctl(fd, EVIOCGKEY(sizeof(state)), state) < 0) continue;
+        for (int code = 0; code <= KEY_MAX; code++)
+            if ((state[code / 8] & (1 << (code % 8))) && (code == KEY_BACK || devkeys::current().isBack(code))) return true;
     }
     return false;
 }
@@ -3740,31 +3821,8 @@ void NanoMenu::pollInput() {
         sNavSerial = __system_property_serial(sNavPi);
         }
     }
-    // Bluetooth AVRCP media-control hook. NanoMediaBridge (system_server) owns an
-    // AVRCP-eligible MediaSession and writes a one-shot transport command here on a
-    // headphone/car button press; we dispatch it to the active player and self-clear,
-    // mirroring the nav hook (one cheap serial compare per frame when idle).
-    {
-        static const prop_info* sMedPi = nullptr;
-        static uint32_t sMedSerial = 0;
-        if (!sMedPi) sMedPi = __system_property_find("sys.gammaos.nano.media");
-        if (sMedPi) {
-            const std::string cmd = mediakeys::takeCommand(sMedSerial,
-                [] { return __system_property_serial(sMedPi); },
-                [] {
-                    char mbuf[PROPERTY_VALUE_MAX];
-                    property_get("sys.gammaos.nano.media", mbuf, "");
-                    return std::string(mbuf);
-                },
-                [] { property_set("sys.gammaos.nano.media", ""); });
-            if (!cmd.empty()) {
-                mLastInputMs = android::uptimeMillis();   // AVRCP press counts as activity
-                nanoMediaDispatch(cmd.c_str());
-            }
-        }
-    }
-    // Publish now-playing state + metadata for the bridge (change-gated, zero writes when idle).
-    nanoPublishMediaState();
+    // A Bluetooth headphone's or car's button, and what it is told of the player (NanoMenuMedia.cpp).
+    if (mediaKeysTick()) mLastInputMs = mMediaKeyMs = android::uptimeMillis();   // AVRCP press counts as activity
 
     // Live controller Test / Calibration screens: keep redrawing so the analog
     // sticks/triggers animate, and exit on a ~1s Select hold (checked each frame
@@ -3806,6 +3864,10 @@ void NanoMenu::pollInput() {
         fdsWithFeed.push_back(mMenuFeedFd);
     }
     const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
+    // stickRangesOf(stickFd), looked up at a device's first stick event of the pass, as menuFd below. It stays
+    // good for the walk: only a sleep closes devices, and that ends the walk.
+    nanoslots::StickRanges* stick = nullptr;
+    int stickFd = -1;
     for (int fd : inputFds) {
         // fdMenuAllowed(fd) for this fd, looked up when its first event of the pass arrives: a device's
         // player does not change inside a pass, and the lookup (a std::map find) must not run per event
@@ -3814,7 +3876,8 @@ void NanoMenu::pollInput() {
         while (nextInputEvent(fd, ev)) {
             // padmerge56: menus and Thimsy's chords are player 1's (section 8.2). Slots 2..16
             // are dropped here, and raw gamepad nodes while a slot device is open; with no
-            // slot (Controller Enable off) every controller drives the menus (Q18). Replayed
+            // slot (Controller Enable off) every controller drives the menus (Q18), but the
+            // function button and the chords below are player 1's then too (fdHotkeys). Replayed
             // keys are player 1's own, put back by Nano itself.
             if (!mKeyReplaying) {
                 if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;
@@ -3850,6 +3913,9 @@ void NanoMenu::pollInput() {
                     continue;
                 }
             }
+            // A physical keyboard's Caps Lock and Num Lock, whatever takes the key below.
+            if (!mKeyReplaying && (ev.type == EV_LED || (ev.type == EV_KEY && nanokbd::isLockKey(ev.code))) && fdPlayer(fd) == 0)
+                mKbdLocks.event(ev.type, ev.code, ev.value);
             // Any button edge counts as user activity for the idle frame-rate
             // timer. EV_KEY only fires on real state changes, so this cannot
             // be kept alive by analog-stick noise (sticks go through navPress
@@ -3868,7 +3934,8 @@ void NanoMenu::pollInput() {
             }
             // The Anbernic button's own state, for Anbernic + Volume (brightness). Its release can be
             // missed (inputEventsLost, the overlay raise and hide clear it).
-            if (ev.type == EV_KEY && devkeys::isModifierCode(ev.code) && ev.value != 2) {
+            if (ev.type == EV_KEY && devkeys::isModifierCode(ev.code) && ev.value != 2
+                && (mKeyReplaying || (ev.value == 0 && mAnbernicFd == fd) || fdHotkeys(fd))) {
                 mAnbernicHeld = (ev.value != 0);
                 mAnbernicFd = fd;
             }
@@ -4022,14 +4089,21 @@ void NanoMenu::pollInput() {
                 if (ev.value == 0) chordLetGo = mChordWaits.letGo(fd, ev.code);
                 else if (ev.value == 1) mChordWaits.drop(fd, ev.code);
             }
+            // Controller Enable off: another player's function button opens and closes nothing (fdHotkeys).
+            // The test screens show it like any button.
+            if (!mKeyReplaying && ev.type == EV_KEY
+                && (ev.code == KEY_F10 || ev.code == BTN_MODE || devkeys::isFunctionCode(ev.code))
+                && !mGpTestActive && !mGpCalibActive && !fdHotkeys(fd)) continue;
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.
             // Not the pad under a touch-only pop-up on the second screen (Dual Screen over a game): the game
             // has the pad, and the pad gate below drops it for Nano.
-            // A press with the Anbernic button held is a chord and still the pop-up's to swallow.
+            // A press with the Anbernic button held is a chord and still the pop-up's to swallow; another
+            // player's then is still the game's (fdHotkeys).
             if (!touchEv && (mPromptUp || !mPromptSwallowUp.empty()) &&
-                !(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))) {
+                !(mDualTouchOnly && !mKeyReplayTouch && overlaypause::isPadEvent(ev.type, ev.code)
+                  && !(mAnbernicHeld && fdHotkeys(fd)))) {
                 int pc = ev.code;
                 if (ev.type == EV_KEY && pc != KEY_F10 && devkeys::isFunctionCode(pc)) pc = KEY_F10;
                 else if (ev.type == EV_KEY && pc != KEY_BACK && devkeys::current().isBack(pc)) pc = KEY_BACK;
@@ -4074,20 +4148,27 @@ void NanoMenu::pollInput() {
                     if (backKey(ev.value)) continue;
                 } else if (mBackHeld && ev.value != 0
                            && ((ev.type == EV_KEY && ev.value == 1)
-                               || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
+                               || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))
+                           && (mBackFd == fd || fdHotkeys(fd))) {
                     mBackUsed = true;
                 }
             }
+            const int pairIdx = ev.type == EV_KEY ? hkcombo::indexOfLinux(ev.code) : -1;
+            // Another player's button (Controller Enable off, fdHotkeys) makes no chord and ends none of
+            // player 1's: it goes on as a plain key of the menu. Asked for a button only while it matters.
+            const bool chordKey = mKeyReplaying || !(mAnbernicHeld || mAnbernicArmed || pairIdx >= 0 || pairAnyHeld())
+                || !(ev.type == EV_KEY || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))
+                || fdHotkeys(fd);
             // Anbernic + the Switch Screen Button (the top button) in dual screen mode (screenSwap);
             // over an app PhoneWindowManager reads it (screenSwapPoll).
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && (!mOverlayMode || mOverlayShown)
                 && anbernicPhysicallyDown() && screenChordKey(fd, ev.code)) {
                 mAnbernicArmed = false;
                 mChordWaits.add({ev.code, fd, hkcombo::kSwitchScreen, -1});
                 continue;
             }
             // Anbernic + the Button Map Button (the bottom button) opens the button map.
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && anbernicPhysicallyDown()
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value == 1 && anbernicPhysicallyDown()
                 && bmapChordKey(fd, ev.code, ev.value)) {
                 mAnbernicArmed = false;
                 continue;
@@ -4095,7 +4176,7 @@ void NanoMenu::pollInput() {
             // Anbernic + Select turns the display shader on or off (the selected shader is kept), and
             // Anbernic + Start opens or closes the Applications view, each as Select or Start is let go
             // (menuChordRun). The Quick Menu does not open on the Anbernic button's release.
-            if (!mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
+            if (chordKey && !mKeyReplaying && mAnbernicHeld && ev.type == EV_KEY && ev.value != 0
                 && (ev.code == BTN_SELECT || ev.code == BTN_START)
                 && anbernicPhysicallyDown()) {
                 mAnbernicArmed = false;
@@ -4106,10 +4187,10 @@ void NanoMenu::pollInput() {
             // A button pressed while the Anbernic button is held makes it a chord: the Quick Menu does
             // not open on its release, and the chord's button does nothing here. A Volume key still
             // goes on, as Anbernic + Volume (brightness).
-            if (mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
+            if (chordKey && mAnbernicArmed && ev.value != 0 && ev.type == EV_KEY
                 && (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN)) {
                 mAnbernicArmed = false;
-            } else if (mAnbernicArmed && ev.value != 0
+            } else if (chordKey && mAnbernicArmed && ev.value != 0
                 && ((ev.type == EV_KEY && ev.code != KEY_F10 && ev.code != BTN_MODE && ev.code != BTN_TOUCH
                      && ev.code != KEY_POWER)
                     || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
@@ -4118,9 +4199,8 @@ void NanoMenu::pollInput() {
             }
             // Start + Select (or the hotkey combo) + the Button Map Button opens it too, in the menus
             // only (bmapChordKey). Not with a Button Map Button that is one of the pair's own.
-            const int pairIdx = ev.type == EV_KEY ? hkcombo::indexOfLinux(ev.code) : -1;
             if (pairIdx >= 0 && !mKeyReplaying) pairsRefresh();
-            if (!mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
+            if (chordKey && !mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
                 bool pairDown = false;
                 for (const auto& p : mPairs)
                     pairDown = pairDown || (p.a >= 0 && !p.has(pairIdx) && mPairHeld[p.a] && mPairHeld[p.b]);
@@ -4132,9 +4212,10 @@ void NanoMenu::pollInput() {
             // Not under a touch-only menu (Dual Screen over a game): Start, Select and the hotkey combo are
             // the game's there, which has them (no drop_input); taken here they would also close Nano's menu.
             if (!mKeyReplaying && !mDualTouchOnly) {
-                if (pairIdx >= 0 && (pairLive(pairIdx) || mPairHeld[pairIdx])) {
+                if (pairIdx >= 0 && (chordKey ? pairLive(pairIdx) || mPairHeld[pairIdx]
+                                              : mPairHeld[pairIdx] && mPairFd[pairIdx] == fd)) {
                     if (pairButtonKey(ev.code, ev.value)) continue;
-                } else if (pairAnyHeld() && ev.value != 0
+                } else if (chordKey && pairAnyHeld() && ev.value != 0
                            && ((ev.type == EV_KEY && ev.value == 1)
                                || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)))) {
                     pairMarkUsed(-1);
@@ -4214,30 +4295,18 @@ void NanoMenu::pollInput() {
                 TouchPanel& p = touchPanel(fd);
                 if (p.slot >= 0 && p.slot < kTouchSlots) p.sx[p.slot] = ev.value;   // slot 0: the primary finger (mirrored)
                 mTouchFromPointer = false;                    // a real finger now owns the touch
-                if (mTouchMaxX <= mTouchMinX) {
-                    struct input_absinfo a{};
-                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &a) == 0 && a.maximum > a.minimum) {
-                        mTouchMinX = a.minimum; mTouchMaxX = a.maximum;
-                    }
-                }
                 continue;
             }
             if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
                 TouchPanel& p = touchPanel(fd);
                 if (p.slot >= 0 && p.slot < kTouchSlots) p.sy[p.slot] = ev.value;
-                if (mTouchMaxY <= mTouchMinY) {
-                    struct input_absinfo a{};
-                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0 && a.maximum > a.minimum) {
-                        mTouchMinY = a.minimum; mTouchMaxY = a.maximum;
-                    }
-                }
                 continue;
             }
             // Mouse pointer: accumulate relative motion into a logical-pixel cursor, route the
             // wheel to list scrolling, and turn clicks into taps through the existing touch
             // hit-test. nano already opens+grabs any plugged-in mouse, so these events already
             // arrive here; without this they fall through unhandled. Standard relative mice use
-            // EV_REL (absolute pointers report ABS_X/Y and go through the stick path).
+            // EV_REL (an absolute pointer's ABS_X/Y do nothing: it is no stick, nanoabxy::isStickFd).
             // A touch-only pop-up, toast or clock that came by itself over a game (Dual Screen): the mouse
             // stays the game's (sys.gammaos.nano.mouse_hold 0, panelTouchSync), so Nano does not read it
             // too; a click would otherwise answer the pop-up and click the game (review51).
@@ -4650,10 +4719,11 @@ void NanoMenu::pollInput() {
             // other keys don't participate in the repeat scheduler.
             if (ev.type == EV_KEY && ev.value == 0) {
                 switch (ev.code) {
-                case KEY_UP:    navRelease(NavDir::Up);    break;
-                case KEY_DOWN:  navRelease(NavDir::Down);  break;
-                case KEY_LEFT:  navRelease(NavDir::Left);  break;
-                case KEY_RIGHT: navRelease(NavDir::Right); break;
+                // The number pad's arrows too, whatever Num Lock is by now (keypadArrow made the press).
+                case KEY_UP:    case KEY_KP8: navRelease(NavDir::Up);    break;
+                case KEY_DOWN:  case KEY_KP2: navRelease(NavDir::Down);  break;
+                case KEY_LEFT:  case KEY_KP4: navRelease(NavDir::Left);  break;
+                case KEY_RIGHT: case KEY_KP6: navRelease(NavDir::Right); break;
                 case BTN_SOUTH: if (mOskActive) oskARelease(); break;
                 case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT:   // the other one may still be down
                     mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT); break;
@@ -4680,7 +4750,7 @@ void NanoMenu::pollInput() {
                 // the button's own events, and is cleared wherever its release can be missed
                 // (inputEventsLost, the overlay raise and hide), so plain volume stays volume.
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
-                    if (mAnbernicHeld && anbernicPhysicallyDown()) {   // a release can have been drained
+                    if (mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
                                                                       nanoseam::hud::present())) {
@@ -4700,8 +4770,12 @@ void NanoMenu::pollInput() {
                 if (mOskActive) {
                     if (ev.code == KEY_BACKSPACE) { oskBackspace(); continue; }
                     if (ev.code == KEY_TAB) continue;   // Tab = options elsewhere; no-op in the OSK
-                    int cp = kbdCodeToCp(ev.code, mKbdShiftHeld);
+                    const int cp = nanokbd::codepoint(ev.code, mKbdShiftHeld, mKbdLocks);
                     if (cp) { oskInsertCp((uint32_t)cp); continue; }
+                    // The number pad's arrows with Num Lock off. Under a touch-only menu the arrows are the
+                    // game's (the pad gate above), so these are nobody's there.
+                    const int arrow = mDualTouchOnly ? 0 : nanokbd::keypadArrow(ev.code, mKbdLocks);
+                    if (arrow) ev.code = (uint16_t)arrow;
                 }
                 if (ev.value == 1) {
                     // Setup wizard intercepts all input when active.
@@ -5121,32 +5195,21 @@ void NanoMenu::pollInput() {
                     if (ev.value < 0)      navPress(NavDir::Up);
                     else if (ev.value > 0) navPress(NavDir::Down);
                     else                   navRelease(NavDir::None);
-                } else if (ev.code == ABS_X) {
-                    // Left stick X: horizontal navigation
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickXTriggered) {
-                        navPress(NavDir::Left);
-                        mStickXTriggered = true;
-                    } else if (ev.value > threshold && !mStickXTriggered) {
-                        navPress(NavDir::Right);
-                        mStickXTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickXTriggered) navRelease(NavDir::None);
-                        mStickXTriggered = false;
+                } else if (ev.code == ABS_X || ev.code == ABS_Y) {
+                    // The left stick, on its own axis's range and only from a device that has one.
+                    if (!stick || stickFd != fd) {
+                        stick = &stickRangesOf(fd);
+                        stickFd = fd;
                     }
-                } else if (ev.code == ABS_Y) {
-                    // Left stick Y: signed range -32768..32767, 90% deadzone
-                    // Threshold naturally filters touchscreen ABS_Y (max ~960)
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickYTriggered) {
-                        navPress(NavDir::Up);
-                        mStickYTriggered = true;
-                    } else if (ev.value > threshold && !mStickYTriggered) {
-                        navPress(NavDir::Down);
-                        mStickYTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickYTriggered) navRelease(NavDir::None);
-                        mStickYTriggered = false;
+                    nanoslots::StickTarget at;
+                    if (nanoslots::stickEvent(*stick, ev.code, ev.value, &at)) {
+                        const bool x = ev.code == ABS_X;
+                        switch (nanoslots::menuStickStep(at.value, x ? &stick->pushedX : &stick->pushedY)) {
+                        case nanoslots::StickStep::Minus: navPress(x ? NavDir::Left : NavDir::Up); break;
+                        case nanoslots::StickStep::Plus:  navPress(x ? NavDir::Right : NavDir::Down); break;
+                        case nanoslots::StickStep::LetGo: navRelease(NavDir::None); break;
+                        case nanoslots::StickStep::None:  break;
+                        }
                     }
                 }
             }

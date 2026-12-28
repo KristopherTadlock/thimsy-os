@@ -15,17 +15,22 @@
 //     bank or dock that switches itself off and on at a full battery's small current);
 //   - an unplug wakes it only after the power was in for 20 s or more, never at 95 % or more, and
 //     with the screen off only if the power is still out 10 s later (the device dozes meanwhile: the
-//     screen off, a doze reason holding it up); a blip, the power back within 10 s, never wakes it;
+//     screen off, a doze reason holding it up); a blip, the power back within 10 s, never wakes it,
+//     and a screen lit meanwhile (Power, the lid) ends the check: the player has seen the unplug, and
+//     a sleep after that is theirs;
 //   - the times count deep sleep (CLOCK_BOOTTIME), so a device that slept unplugged for hours wakes
 //     when it is plugged in.
 //
 // On Linux the session lights the screen at every wake, so a plug change that must not wake it is a
 // wake kept dark (Services::keepScreenOff): the backlight stays off and the device sleeps again.
-// Whether the charger woke the device is read from the charger's wakeup_count (it rose while the
-// device slept). Only that positive sign keeps a wake dark: with no readable wakeup_count, or a count
-// that did not rise, something else woke the device (or it cannot be told), and the wake lights as
-// usual, so the power key always lights the screen. The count and whether the charger can wake the
-// SoC at all are Phase 0 checks per device (TODO.md, SESSION-POWER). While the screen is
+// Whether the charger woke the device is read from the charger's wakeup_active_count (it rose while the
+// device slept; wakeup_count beside it stands still, since the session does not write
+// /sys/power/wakeup_count). Only that positive sign keeps a wake dark, and only while Power was not
+// pressed (Services::powerPressed): with no readable count, or a count that did not rise, something else
+// woke the device (or it cannot be told), and the wake lights as usual, so the power key always lights
+// the screen. A press during a dark wake, or in the sleep after it, lights it too (Session.cpp). The
+// count and whether the charger can wake the SoC at all are Phase 0 checks per device (TODO.md,
+// SESSION-POWER). While the screen is
 // on a plug change does nothing here (Android's "user activity" has no Linux reader: Nano's idle
 // timer is its own).
 #pragma once
@@ -67,6 +72,8 @@ class PlugWakeRule {
     PlugVerdict change(bool online, Ms now, bool screenOff, int level);
     // At checkAt(): Wake when the power is still out, else StayOff. None when nothing waits.
     PlugVerdict check(bool online, Ms now);
+    // The screen came on before checkAt(): the unplug has been seen, nothing waits any more.
+    void cancelCheck() { pending_ = false; }
     bool checkPending() const { return pending_; }
     Ms checkAt() const { return pending_ ? unplugAt_ + config_.unplugWaitMs : kNever; }
     bool online() const { return online_; }

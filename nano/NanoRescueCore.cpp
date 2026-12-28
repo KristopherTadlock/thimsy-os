@@ -312,8 +312,13 @@ void Core::paint(bool full, int prevSel) {
 
 void Core::paintDialog() {
     const std::string title = mMenu.confirmTitle();
-    const std::string name =
-            nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
+    std::string name = nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
+    // A name in a script the menu's fonts lack (a Japanese ROM name in an English menu) would be a row of
+    // boxes, and no other font may be loaded now: the generic name, or an app's package.
+    if (!mText.covers(name)) {
+        const nanofocus::Focus& f = mMenu.context().focus;
+        name = f.game() || f.pkg.empty() ? t(nanoclose::kNativeGame) : f.pkg;
+    }
     const int bodyMaxW = std::max(mLayout.panel.w - 2 * mLayout.margin, 16 * 8 * mLayout.s) - 2 * mLayout.margin;
     const std::vector<std::string> lines =
             dialogBody(mText, t(mMenu.confirmBodyFormat()), name, bodyMaxW, mLayout.textH);

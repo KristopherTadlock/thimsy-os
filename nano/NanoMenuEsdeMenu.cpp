@@ -14,6 +14,7 @@
 #include "NanoI18n.h"
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
+#include "NanoMenuDrm.h"       // sDrmRotMat
 #include "NanoVideo.h"         // NanoVideo::probe for a game's video
 #include "NanoJson.h"          // njson: themes.json parsing
 #include "NanoLaunch.h"        // isValidRepoName
@@ -572,19 +573,53 @@ void NanoMenu::esdeDrawMenuBackdrop(float a) {
     char mblurP[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.menublur", mblurP, "1");
     bool bgBlurred = false;
-    if (mblurP[0] != '0' && captureGlass(0.0f, 0.0f, W, H)) {
-        // captureGlass leaves the blurred home in mGlassBlurTex already in display sRGB,
-        // so no tonemap (tonemapOverride 0). Draw it opaque, tinted down to dimBright, and
-        // fade with the open ease. radius 0 -> plain full-screen quad, no rounded SDF.
+    if (mblurP[0] != '0') {
+        // The copy of the screen is what costs, so the blurred picture is kept and taken again only when
+        // the home below has changed (NanoMenuBackdrop.h). Without a copy to keep: in every frame.
+        menubackdrop::View v;
+        v.w = mWidth; v.h = mHeight;
+        GLint vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, vp);
+        std::copy(vp, vp + 4, v.port);
+        std::copy(sDrmRotMat, sDrmRotMat + 4, v.turn);
+        v.theme = mEsdeDocSerial;
+        v.system = mEsdeSysSel; v.game = mEsdeGameSel; v.gamelist = mEsdeInGamelist;
+        v.overApp = overAppScrim();
+        const int64_t now = (int64_t)uptimeMillis();
+        if (!mEsdeBackKeep.due(v, mEsdeUnderMoves, now)) {
+            bgBlurred = true;
+        } else {
+            mEsdeBackKeep.forget();
+            bgBlurred = captureGlass(0.0f, 0.0f, W, H);
+            if (bgBlurred && copyGlassBlur(&mEsdeBackTex, &mEsdeBackW, &mEsdeBackH))
+                mEsdeBackKeep.taken(v, mEsdeUnderMoves, now);
+        }
+        mEsdeBackDrawn = true;
+    }
+    if (bgBlurred) {
+        // The blurred home is already in display sRGB, so no tonemap (tonemapOverride 0). Draw it
+        // opaque, tinted down to dimBright, and fade with the open ease. radius 0 -> plain
+        // full-screen quad, no rounded SDF.
         drawFrostedGlass(0.0f, 0.0f, W, H, 0.0f, dimBright, dimBright, dimBright,
-                         1.0f, a, /*waveSpace=*/false, /*tonemapOverride=*/0.0f);
-        bgBlurred = true;
+                         1.0f, a, /*waveSpace=*/false, /*tonemapOverride=*/0.0f,
+                         mEsdeBackKeep.have() ? mEsdeBackTex : 0, mEsdeBackW, mEsdeBackH);
     }
     if (!bgBlurred) {
         // Blur off or readback unavailable: ES-DE still dims, so lay the equivalent black
         // scrim at 1 - dimBright alpha (0.20 for dark, 0.40 for light).
         drawQuad(0, 0, W, H, 0.0f, 0.0f, 0.0f, (1.0f - dimBright) * a);
     }
+}
+
+void NanoMenu::esdeBackdropFree() {
+    if (mEsdeBackTex) { glDeleteTextures(1, &mEsdeBackTex); mEsdeBackTex = 0; }
+    mEsdeBackW = mEsdeBackH = 0;
+    mEsdeBackKeep.forget();
+}
+
+void NanoMenu::esdeBackdropFrameEnd() {
+    if (!mEsdeBackDrawn) esdeBackdropFree();
+    mEsdeBackDrawn = false;
 }
 
 void NanoMenu::renderEsdeMenu() {

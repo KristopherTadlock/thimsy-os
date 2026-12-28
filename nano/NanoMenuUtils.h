@@ -128,7 +128,9 @@ inline std::string readPathFile(const char* path) {
 inline constexpr const char* kLaunchGameFile = "/data/system/nano_launch_game.txt";
 
 inline void setLaunchRomPath(const std::string& romPath) {
-    android::base::SetProperty("sys.gammaos.nano.launch_rom", romPath);
+    // Refused (too long), a property keeps the value it had: the last game's path. Its file has this one.
+    if (!android::base::SetProperty("sys.gammaos.nano.launch_rom", romPath))
+        android::base::SetProperty("sys.gammaos.nano.launch_rom", "");
     writePathFile("/data/system/nano_launch_rom.txt", romPath);
     // Every launch passes here: the button map's record of the game (setLaunchGame) starts over.
     android::base::SetProperty("sys.gammaos.nano.launch_system", "");
@@ -145,9 +147,11 @@ inline void setLaunchRomPath(const std::string& romPath) {
 inline void setLaunchGame(const std::string& systemId, const std::string& romPath,
                           const std::string& corePath = std::string()) {
     android::base::SetProperty("sys.gammaos.nano.launch_system", systemId);
-    if (!android::base::SetProperty("sys.gammaos.nano.launch_game", romPath))
+    if (!android::base::SetProperty("sys.gammaos.nano.launch_game", romPath)) {
+        android::base::SetProperty("sys.gammaos.nano.launch_game", "");   // not the last game's, which readers take first
         writePathFile(kLaunchGameFile,
                       android::base::GetProperty("sys.gammaos.nano.launch_time", "") + "\n" + romPath);
+    }
     android::base::SetProperty("sys.gammaos.nano.launch_game_core", corePath);
 }
 

@@ -17,7 +17,7 @@
 // The keys the speaker EQ reads, as one immutable snapshot (FEATURE-GAPS S-15; DECISIONS.md CU-EQ).
 //
 // EqWatch (EqWatch.h) builds a new Snapshot each time one of these keys changes in the config store
-// and hands it to the audio thread, which loads GammaEqDsp.h's stages from it under a PropScope:
+// and hands it to the audio thread, which loads GammaEqDsp.h's settings from it under a PropScope:
 // GammaEqDsp.h's property_get calls (compat/cutils/properties.h) then read the snapshot. Nothing
 // here reads a file.
 #pragma once
@@ -31,11 +31,10 @@
 
 namespace thimsyeq {
 
-// Every key the EQ reads, by name (EqProps.cpp): the 51 persist keys of the chain's parameters and
-// switches (persist.sys.gammaeq.*, persist.sys.spk.*: the names Android's AudioFlinger
-// reads, here through nano/GammaEqDsp.h), then the session's two audio keys (the card
-// and the headphone jack). EqWatch follows exactly these, so a key GammaEqDsp.h starts reading must
-// join the list (tests/test_golden.py checks it).
+// Every key the EQ reads, by name (EqProps.cpp): the 34 persist keys of Settings > EQ
+// (persist.sys.gammaeq.*, persist.sys.spk.*; the sound's are read through nano/GammaEqDsp.h), then
+// the session's two audio keys (the card and the headphone jack). EqWatch follows exactly these, so a
+// key GammaEqDsp.h starts reading must join the list (tests/test_golden.py checks it).
 extern const char* const kEqKeys[];
 extern const size_t kEqKeyCount;
 
@@ -79,6 +78,5 @@ class PropScope {
 // compat/cutils/properties.h documents them. The gate uses them too, so a key reads the same in
 // the gate as in GammaEqDsp.h.
 bool androidBool(const std::string* value, bool def);
-int32_t androidInt32(const std::string* value, int32_t def);
 
 }  // namespace thimsyeq

@@ -72,6 +72,22 @@ TEST(SoundsModule, PluggingInPlaysTheChargingSoundOnNanosCard) {
     EXPECT_EQ(r.services.spawned[1].env[0], "ALSA_CARD=0");
 }
 
+// RK817's driver tells of the pulled cable while the battery still reads "Charging", and of nothing after.
+TEST(SoundsModule, TheNextPlugInSoundsAfterAnUnplugWithAStaleStatus) {
+    Rig r(makeSoundsModule());
+    ship(&r, "charging-sounds", "charging.wav");
+    r.services.supply("battery", "Battery", {{"capacity", "60"}, {"status", "Charging"}});
+    outside(&r, true);
+    r.start();
+    outside(&r, false);
+    r.uevent();
+    EXPECT_TRUE(r.services.spawned.empty());
+    r.services.supply("battery", "Battery", {{"status", "Discharging"}});   // no event for this
+    outside(&r, true);
+    r.uevent();
+    EXPECT_EQ(r.services.spawned.size(), 1u);
+}
+
 TEST(SoundsModule, ChargingSoundsOffOrNotShippedPlaysNothing) {
     Rig r(makeSoundsModule());
     ship(&r, "charging-sounds", "charging.wav");

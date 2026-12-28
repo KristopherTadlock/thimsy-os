@@ -15,9 +15,9 @@
  */
 
 // NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
-// played, the sample ring, the position clock, the gate that keeps the audio callback out while they
-// change, the menu sounds' voices, and WAV files. Header only, host-tested
-// (test/unit/NanoAudioCore_test.cpp).
+// played, sound in another format than the output's, the sample ring, the position clock, the wait for a
+// video's first picture, the gate that keeps the audio callback out while they change, the menu sounds'
+// voices, and WAV files. Header only, host-tested (test/unit/NanoAudioCore_test.cpp).
 #pragma once
 
 #include <stdint.h>
@@ -70,6 +70,88 @@ inline int16_t pcmFromBytes(const uint8_t* p, int bits, bool isFloat) {
     memcpy(&v, &u, sizeof v);
     return pcmFromFloat(v);
 }
+
+// ---- sound in another format than the output's ----
+
+// Turns the samples of `pcm` from index `from` to its end from `in` channels into `out` (two or more), in
+// place. Mono goes to both sides. More than two are mixed: centre and surrounds at -3 dB, the bass channel
+// left out, and all of it lowered so that nothing clips, as liba52 and Linux's FFmpeg mix 5.1. An output of
+// more than two then has the sound in its first two. The channels are in Android's order: left, right,
+// centre, bass (from six channels on), the surrounds in pairs; one that is left over is behind the listener.
+inline void toChannels(std::vector<int16_t>& pcm, size_t from, int in, int out) {
+    if (in == out || in < 1 || in > kMaxChannels || out < 2 || out > kMaxChannels || from >= pcm.size()) return;
+    const size_t frames = (pcm.size() - from) / (size_t)in;
+    size_t now = (size_t)in;
+    if (in > 2) {
+        constexpr float kSide = 0.70710678f;
+        const int first = in >= 6 ? 4 : 3;
+        const int pairs = (in - first) / 2;
+        const bool behind = (in - first) % 2 != 0;
+        const float whole = 1.0f + kSide + (float)pairs * kSide + (behind ? 0.5f : 0.0f);
+        const int front = (int)(32768.0f / whole), side = (int)(32768.0f * kSide / whole);   // together 32768 at most
+        const int half = (int)(16384.0f / whole);
+        for (size_t f = 0; f < frames; f++) {
+            const int16_t* s = &pcm[from + f * (size_t)in];
+            int l = s[0] * front + s[2] * side, r = s[1] * front + s[2] * side;
+            for (int p = 0; p < pairs; p++) {
+                l += s[first + 2 * p] * side;
+                r += s[first + 2 * p + 1] * side;
+            }
+            if (behind) {
+                l += s[in - 1] * half;
+                r += s[in - 1] * half;
+            }
+            pcm[from + f * 2] = (int16_t)((l + 16384) >> 15);
+            pcm[from + f * 2 + 1] = (int16_t)((r + 16384) >> 15);
+        }
+        now = 2;
+    }
+    const size_t want = (size_t)out;
+    pcm.resize(from + frames * want);
+    if (now == want) return;
+    for (size_t f = frames; f-- > 0;) {   // from the end: a frame only gets longer
+        const int16_t l = pcm[from + f * now], r = pcm[from + f * now + now - 1];
+        for (size_t c = 2; c < want; c++) pcm[from + f * want + c] = 0;
+        pcm[from + f * want] = l;
+        pcm[from + f * want + 1] = r;
+    }
+}
+
+// Sound at another rate, in pieces: each goes on where the last one ended, so no time is lost or won over
+// hours. New samples lie on straight lines between the old ones.
+class RateChange {
+ public:
+    // `out` becomes the interleaved samples of `in` (`channels` of them), which are at `from` Hz, at `to` Hz.
+    void convert(const std::vector<int16_t>& in, int channels, int from, int to, std::vector<int16_t>& out) {
+        out.clear();
+        if (!formatOk(from, channels) || !formatOk(to, channels)) return;
+        const size_t ch = (size_t)channels, frames = in.size() / ch;
+        if (frames == 0) return;
+        if (from != mFrom || to != mTo || channels != mChannels) {
+            mFrom = from;
+            mTo = to;
+            mChannels = channels;
+            mAt = to;   // the first one there is
+        }
+        const int64_t end = (int64_t)frames * to;
+        const size_t count = mAt < end ? (size_t)((end - mAt + from - 1) / from) : 0;
+        out.resize(count * ch);
+        for (size_t k = 0; k < count; k++, mAt += from) {
+            const size_t i = (size_t)(mAt / to);
+            const int64_t part = mAt % to;
+            const int16_t* a = i == 0 ? mLast : &in[(i - 1) * ch];
+            const int16_t* b = &in[i * ch];
+            for (size_t c = 0; c < ch; c++) out[k * ch + c] = (int16_t)(a[c] + (b[c] - a[c]) * part / to);
+        }
+        mAt -= end;
+        for (size_t c = 0; c < ch; c++) mLast[c] = in[(frames - 1) * ch + c];
+    }
+
+ private:
+    int mFrom = 0, mTo = 0, mChannels = 0;
+    int64_t mAt = 0;                     // the next new frame, in 1/mTo of an old one, behind mLast
+    int16_t mLast[kMaxChannels] = {};    // the last piece's last frame
+};
 
 // ---- the audio callback's gate ----
 
@@ -200,6 +282,70 @@ class PlayClock {
     std::atomic<double> mBaseSec{0.0};
     std::atomic<int64_t> mFrames{0};
     std::atomic<int> mRate{0};
+};
+
+// ---- the wait for a video's first picture ----
+
+// A video's sound is silent until its first picture. It waits in the ring, so both start at the same place;
+// where the pictures can only come after sound that has no room any more, drain() lets some of it go. What
+// went is counted: the sound that plays first lies that much later in the title, and its clock must say so.
+class Preroll {
+ public:
+    void mute() {
+        mDrain.store(false);
+        mMuted.store(true);
+    }
+    void unmute() { mMuted.store(false); }
+    // Once: what the callback would play next goes. Sound that goes after its picture is on the way would be
+    // missing behind it.
+    void drain() { mDrain.store(true); }
+    bool muted() const { return mMuted.load(std::memory_order_relaxed); }
+
+    // The callback's, while muted: `samples` would have been played (whole frames of `channels`, at most
+    // readable()).
+    void pass(PcmRing& ring, size_t samples, int channels) {
+        if (channels <= 0 || !mDrain.exchange(false)) return;
+        ring.skip(samples);
+        mGone.fetch_add((int64_t)(samples / (size_t)channels), std::memory_order_relaxed);
+    }
+
+    // Ends the wait. SOUND: the time of the first sound there was; PICTURE: of the first picture. Sound from
+    // before the picture is not played, whether it is in the ring already or still to come: a recording can
+    // start seconds before its first key picture. Returns the time of the first sound that is heard. For when
+    // no callback counts, as forget().
+    double arm(double sound, double picture, int rate) {
+        const int64_t gone = mGone.exchange(0);
+        int64_t early = 0;
+        if (rate > 0) {
+            sound += (double)gone / (double)rate;
+            if (picture > sound) early = (int64_t)((picture - sound) * (double)rate);
+            sound += (double)early / (double)rate;
+        }
+        mEarly.store(early);
+        mMuted.store(false);
+        return sound;
+    }
+    void forget() {
+        mGone.store(0);
+        mEarly.store(0);
+    }
+
+    // The callback's, once armed: takes the sound from before the picture out of the ring. False while there
+    // is more of it to come; nothing may be played then.
+    bool skipEarly(PcmRing& ring, int channels) {
+        const int64_t early = mEarly.load(std::memory_order_relaxed);
+        if (early <= 0 || channels <= 0) return true;
+        const int64_t frames = std::min(early, (int64_t)(ring.readable() / (size_t)channels));
+        ring.skip((size_t)frames * (size_t)channels);
+        mEarly.store(early - frames, std::memory_order_relaxed);
+        return frames == early;
+    }
+
+ private:
+    std::atomic<bool> mMuted{false};
+    std::atomic<bool> mDrain{false};
+    std::atomic<int64_t> mGone{0};    // frames that went during the wait
+    std::atomic<int64_t> mEarly{0};   // frames still to go before the first that is heard
 };
 
 // ---- the menu sounds' voices ----

@@ -105,10 +105,16 @@ int64_t functionHeldMsFrom(const std::string& value, int64_t nowMs);
 // D5: Android pings system_server; here the heartbeat says it): a heartbeat whose writer died,
 // GpuUnavailable, or one GPU section older than NanoGpuStall's cap (the display-change cap while
 // a display change overlaps it, as the detector's stall verdict allows). No heartbeat yet is not
-// stuck: only the setting acts then, as Android's DeviceEnv. A healthy overlay answers the hold
+// stuck here: LinuxEnv gives the first one kFirstHeartbeatMs. A healthy overlay answers the hold
 // itself (the Quick Menu on release, the hold to quit at 3 s), so the hold alone never opens the
 // CPU menu.
 bool systemStuckFrom(const android::nanorescue::Snapshot& hb, bool hbOk, bool overlayAlive, int64_t nowMs);
+
+// How long a launch's overlay may take to its first heartbeat, counted from this program's start (the
+// stage starts the two together, with no heartbeat left from an earlier game). Until then a summon is the
+// overlay's to answer once it is up. After it, an overlay that ended before its heartbeat or hangs in its
+// EGL start is a dead one: nobody else would answer the summon. As long as a first menu build may take.
+constexpr int64_t kFirstHeartbeatMs = android::nanostall::kBuildCapMs;
 
 struct Options {
     // A property's value ("" when unset): default property_get.
@@ -148,6 +154,7 @@ public:
 private:
     const Options& mOpt;
     android::nanorescue::OverlayHeartbeat* mHb = nullptr;
+    int64_t mFirstReadMs = -1;   // the first read(), for kFirstHeartbeatMs
     // Whether a summon came while the published hold ran (NanoRescueInput.h's HoldWatch, as
     // Android's main feeds it from evdev).
     android::nanorescueinput::HoldWatch mHoldWatch;

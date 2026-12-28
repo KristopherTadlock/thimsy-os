@@ -35,6 +35,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 
 #include "NanoConfirm.h"
 
@@ -74,10 +75,17 @@ public:
             if (it->first.first == fd) it = mRanges.erase(it);
             else ++it;
         }
+        mGuests.erase(fd);
         if (mFunctionFd == fd) {
             mFunctionFd = -1;
             mFunctionDownMs = -1;
         }
+    }
+    // fd is another player's controller (NanoFirstPad.h): it moves in the menu, but its function button is
+    // nothing and its Back is B alone. A hold it began as player 1's still ends with its release.
+    void setGuest(int fd, bool guest) {
+        if (guest) mGuests.insert(fd);
+        else mGuests.erase(fd);
     }
 
     // One event from fd at nowMs: the menu key it is, if any.
@@ -95,7 +103,9 @@ public:
             return std::nullopt;
         }
         if (type == kEvKey) {
+            const bool guest = mGuests.count(fd) != 0 && mFunctionFd != fd;
             if (mIsFunction && mIsFunction(code)) {
+                if (guest) return std::nullopt;
                 if (value == 1) {
                     if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
                     mFunctionFd = fd;
@@ -110,7 +120,7 @@ public:
                 }
                 return std::nullopt;
             }
-            if (mBackHolds && mIsBack && mIsBack(code)) {
+            if (mBackHolds && !guest && mIsBack && mIsBack(code)) {
                 if (value == 1) {
                     if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
                     mFunctionFd = fd;
@@ -183,6 +193,7 @@ private:
     int64_t mFunctionDownMs = -1;
     int64_t mReleasedPressMs = -1;
     int mFunctionFd = -1;
+    std::set<int> mGuests;
 };
 
 // Whether key, read from an event stamped evMs, is for a menu opened at openedMs. Nothing from before

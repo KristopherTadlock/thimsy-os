@@ -21,6 +21,10 @@ const int kPacRow[16] = { 11, -1, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10 
 
 // Odd-parity table for the low nibble (cc.c p4): used to validate the channel bytes.
 const int kP4[16] = { 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0 };
+
+// How long a caption stays when nothing changes it. Its erase may have been lost, and it must not stay
+// for good; but a caption held over a long scene must not go while the programme still shows it.
+const double kMaxHoldSec = 16.0;
 }  // namespace
 
 void NanoCea608::utf8(char out[4], uint8_t c) {
@@ -87,7 +91,7 @@ int NanoCea608::writingScreen() const {
 void NanoCea608::cursor(int dx) {
     mCursorCol += dx;
     if (mCursorCol < 0) mCursorCol = 0;
-    else if (mCursorCol > kCols - 1) mCursorCol = kCols - 1;
+    else if (mCursorCol > kCols) mCursorCol = kCols;   // kCols: the row is full
 }
 
 void NanoCea608::clearRow(int scr, int row) {
@@ -108,7 +112,8 @@ void NanoCea608::eraseScreen(bool displayed) {
 void NanoCea608::write(uint8_t c) {
     if (mMode == MODE_TEXT) return;
     Screen& s = mScreen[writingScreen()];
-    s.ch[mCursorRow][mCursorCol] = c;
+    // In a full row each further character replaces the last one.
+    s.ch[mCursorRow][mCursorCol < kCols ? mCursorCol : kCols - 1] = c;
     s.rowUsed[mCursorRow] = true;
     cursor(1);
 }
@@ -143,15 +148,18 @@ void NanoCea608::rollUp() {
     clearRow(scr, mCursorRow);
 }
 
-void NanoCea608::parseChannel(const uint8_t d[2]) {
-    // Reject pairs that fail odd parity (corrupt / not a real control code).
-    if (kP4[d[0] & 0xf] == kP4[d[0] >> 4] || kP4[d[1] & 0xf] == kP4[d[1] >> 4]) {
-        mChannel = -1;
-        return;
-    }
+bool NanoCea608::parseChannel(const uint8_t d[2]) {
     const int d1 = d[0] & 0x7f;
+    // A pair that fails odd parity is damaged. Only that pair is lost: the letters after it still belong
+    // to the same channel, and a damaged control code comes a second time.
+    if (kP4[d[0] & 0xf] == kP4[d[0] >> 4] || kP4[d[1] & 0xf] == kP4[d[1] >> 4]) {
+        // The start of an XDS packet (field 2) comes once: its text must not get into the caption.
+        if (mField == 1 && d1 < 0x10) mChannel = 3;
+        return false;
+    }
     if (d1 >= 0x10 && d1 <= 0x1f) mChannel = 1 + ((d1 & 0x08) != 0);
     else if (d1 < 0x10) mChannel = 3;
+    return true;
 }
 
 void NanoCea608::parseTextAttribute(uint8_t /*d2*/) {
@@ -251,13 +259,17 @@ int NanoCea608::parsePair(const uint8_t d[2]) {
     const uint8_t d1 = d[0] & 0x7f;
     const uint8_t d2 = d[1] & 0x7f;
     if (d1 == 0 && d2 == 0) return S_DEFAULT;   // padding
-    parseChannel(d);
-    if (mChannel != mChannelSel) return S_DEFAULT;
+    if (!parseChannel(d) || mChannel != mChannelSel) return S_DEFAULT;
     int st = S_DEFAULT;
     if (d1 >= 0x10) {
-        if (d1 >= 0x20 || d1 != mLastD1 || d2 != mLastD2)   // control codes are sent twice; dedupe
+        if (d1 < 0x20 && d1 == mLastD1 && d2 == mLastD2) {
+            // Control codes are sent twice: this is the second copy. The next equal pair is a new code
+            // (two music notes, three backspaces).
+            mLastD1 = mLastD2 = 0;
+        } else {
             st = parseData(d1, d2);
-        mLastD1 = d1; mLastD2 = d2;
+            mLastD1 = d1; mLastD2 = d2;
+        }
     }
     // d1 0x01-0x0f = XDS, ignored.
     return st;
@@ -281,7 +293,7 @@ void NanoCea608::emit(double ptsSec) {
     if (text == mLastText) return;
     if (!mCues.empty() && mCues.back().endSec > ptsSec) mCues.back().endSec = ptsSec;  // close prev
     if (!text.empty()) {
-        Cue c; c.startSec = ptsSec; c.endSec = ptsSec + 10.0; c.text = text;   // 10s ephemeral cap
+        Cue c; c.startSec = ptsSec; c.endSec = ptsSec + kMaxHoldSec; c.text = text;
         mCues.push_back(std::move(c));
         mHasCaptions = true;
         // Bound the history: only the cues around the current position are rendered (live decode),

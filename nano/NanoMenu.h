@@ -42,7 +42,10 @@
 
 #include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
+#include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoListMove.h"   // listmove::DeletedFiles
+#include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
@@ -52,6 +55,7 @@
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
+#include "NanoKeyboardText.h"   // what a physical keyboard's keys type
 #include "NanoTouch.h"
 #include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
@@ -65,6 +69,8 @@
 #include "NanoScrapePlan.h"  // a game's "not found" note (ScrapeEntry::notFound)
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeArt.h"      // which of the theme engine's pictures stay in graphics memory
+#include "NanoMenuBackdrop.h" // when the blurred home behind the ES-DE menu is taken again
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
@@ -96,6 +102,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
 #include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
@@ -124,6 +131,7 @@ namespace setuprules { enum class Page : int; }   // NanoSetupRules.h
 
 class NanoVideo;   // global; HW video decoder (NanoVideo.h). Forward-declared to keep gui/ headers out of NanoMenu.h.
 class NanoDvbSub;  // global; DVB bitmap subtitle decoder (NanoDvbSub.h).
+class LibretroRunner;  // global; Quick Resume's preview (LibretroRunner.h).
 typedef struct AMediaFormat AMediaFormat;   // NDK media format (kept opaque here; pointer member only).
 struct input_event;   // <linux/input.h>
 
@@ -1388,6 +1396,17 @@ private:
     bool moveAppRequest(bool toMain, bool swap);
     void moveAppTick();                  // the answer, taken from panelAppTick
     void panelAppAdopt(const std::string& pkg);
+    // The app panelLaunch is making ready. Who takes `held` starts it: its worker, or the home as it leaves
+    // for a game (firePanelStart). Shared, since the worker can outlive the menu.
+    struct PanelStart {
+        std::atomic<bool> held{true};
+        std::string pkg;
+        int display = -1;
+        uint32_t gen = 0;                // its launch (mPanelAppGen)
+    };
+    std::shared_ptr<PanelStart> mPanelStart;   // the last one; the render thread's
+    bool panelStartWanted(uint32_t gen) const;   // not closed nor replaced since
+    void firePanelStart();
     bool mainScreenGame();
     bool panelAppToMonitorRestart();
     bool monitorAppToPanelRestart();
@@ -1476,6 +1495,8 @@ private:
     // Menu is never left out of reach (R1).
     bool dualGameOnMain() const;
     bool dualGameBehind() const;   // the part of it that does not depend on the second screen's input
+    bool touchscreenPresent() const;              // the handheld has a touchscreen (InputPolicy::hasTouchscreen)
+    mutable int mTouchscreenPresent = -1;         // its answer; -1 = not asked yet
     void overlayMenuRaised(overlaypause::RaiseKind kind);   // a menu the user summoned is up on a layer already up
     void overlayTouchOnlyReconcile();
     void imeAwayTick();   // gives the Nano keyboard back after the second screen's keyboard
@@ -1735,15 +1756,28 @@ private:
     std::vector<int> mInputFds;
     // padmerge56 (player_slots_plan.md section 8.2): which player each input fd is, read once
     // at open (nanoabxy::playerOfFd): 1..16 a slot device, -1 a raw gamepad node, 0 anything
-    // else. Menus and Thimsy's hotkeys take player 1 and 0, and -1 only while no slot device
-    // is open (Controller Enable off, Q18). Lazily filled by fdPlayer(), dropped on close.
+    // else. Menus take player 1 and 0, and -1 only while no slot device is open (Controller Enable
+    // off, Q18); Thimsy's hotkeys are player 1's then too (fdHotkeys). Lazily filled by fdPlayer(),
+    // dropped on close.
     std::map<int, int> mFdPlayer;
     int mAnySlotCache = -1;        // anySlotFd() cached: -1 unknown, else 0/1 (one lookup per event)
     int fdPlayer(int fd);          // mFdPlayer[fd], classifying on first sight
-    std::map<int, nanoslots::StickRanges> mFdStick;   // NR-5: each fd's stick axis ranges, read once (dropped with mFdPlayer)
-    const nanoslots::StickRanges& stickRangesOf(int fd);
+    // NR-5: each fd's stick axis ranges, read once, and whether its left stick is pushed in the menus (dropped
+    // with mFdPlayer).
+    std::map<int, nanoslots::StickRanges> mFdStick;
+    nanoslots::StickRanges& stickRangesOf(int fd);
+    // Moves when a device was opened (fdPlayer's first sight) or its events were lost, a close included
+    // (inputEventsLost): the Quick Resume preview then reads the controls from the devices.
+    uint32_t mInputGen = 0;
+    void quickResumeReadInput(LibretroRunner& runner, bool* backWasDown, int64_t* backPressStartMs);
     bool anySlotFd();              // a slot device (player 1..16) is open now
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
+    // Whether fd's buttons are hotkeys: player 1's, with Controller Enable off too (NanoFirstPad.h). Asked for a
+    // key only where one is taken, never per frame; the devices are read again only once one came or went.
+    bool fdHotkeys(int fd);
+    nanofirstpad::FirstPad mFirstPad;
+    uint32_t mFirstPadGen = 0;     // the mInputGen it was read at
+    int mFirstPadMerge = -1;       // with this Merge Controllers; -1: not read yet
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
     // and the Quick Resume rescan. runnerSessionStart writes
     // "<seq>;runner:libretro" once; runnerSessionEnd
@@ -1820,10 +1854,6 @@ private:
     // Vertical menu scroll for submenus with more items than fit on screen
     int mMenuScrollTop;     // first visible item index
 
-    // Analog stick state
-    bool mStickYTriggered; // prevents repeat until stick returns to center
-    bool mStickXTriggered; // prevents repeat for horizontal axis
-
     // Gamepad Test / Calibration screens (Settings > Gamepad > Calibrate & Test).
     // While active, pollInput mirrors every raw button/axis into these maps so the
     // screens can visualise the live controller state.
@@ -1889,6 +1919,7 @@ private:
     int64_t mPowerHoldMs = 0;   // a power hold that opened the Power menu (grabbing home)
     void powerHoldTick();
     bool anbernicPhysicallyDown(int* fdOut = nullptr);
+    bool backPhysicallyDown();
     int mBrightness;
     int mMaxBrightness;
     bool mShowBrightnessBar;
@@ -2374,12 +2405,12 @@ private:
     void esdeSwapViewAnim();
     bool mEsdePrebuildOpen = false;               // startup builds may still be adopted
     bool mEsdeEverLoaded = false;                 // ensureEsdeTheme has loaded once
+    unsigned mEsdeDocSerial = 0;                  // counts the themes parsed into mEsdeDoc
     int  mEsdeMediaSig = -1;                      // storage/ES-DE folder state the variants were chosen with
     std::vector<std::pair<std::string, EsdeBuildKey>> mEsdePredict;   // kEsdePrebuildFile records
     void esdePrebuildStart();
     bool esdeBuildTheme(const EsdeBuildKey& k, const char* why);   // build k, swap into mEsdeDoc
     std::string esdeVariantFor(const std::string& selVariant, int sysIdx, const std::string& sysTheme);
-    std::string esdeStandInVariant(const std::string& selVariant, int sysIdx);   // OA-37: a stand-in's, per system
     void esdePredictRecord(const char* tag, const EsdeBuildKey* k);
     // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
     // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
@@ -2414,6 +2445,7 @@ private:
     int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
     int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
+    bool mEsdeNewMedia = false;                   // a scrape brought media since the variants were chosen
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)
     int  mEsdeSysSel = 0;                         // selected system (system view)
@@ -2503,6 +2535,14 @@ private:
     void esdeMenuExitAll();
     void esdeMenuReopen();
     void esdeDrawMenuBackdrop(float a);   // the menu's blurred, dimmed copy of the screen behind it
+    // That copy, kept while the menu or the information panel is up: 1/8 of the screen each way.
+    void esdeBackdropFrameEnd();          // gives it back in the first frame without them
+    void esdeBackdropFree();
+    menubackdrop::Keep mEsdeBackKeep;
+    GLuint mEsdeBackTex = 0;
+    int  mEsdeBackW = 0, mEsdeBackH = 0;
+    bool mEsdeBackDrawn = false;          // in this frame
+    bool mEsdeUnderMoves = true;          // what this frame drew below them is not at rest
     // X in an ES-DE game list: the media viewer, ES-DE's full-screen browser of a game's images.
     bool mEsdeViewerActive = false;
     std::vector<std::string> mEsdeViewerFiles;   // the game's images, in viewing order
@@ -2747,7 +2787,7 @@ private:
     // frame). A caller with a fallback (defaultImage, text label) should draw nothing meanwhile.
     struct EsdeSvg { GLuint tex = 0; int w = 0, h = 0; bool pending = false; };
     std::map<std::string, EsdeSvg> mEsdeSvgCache;
-    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
+    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH, int texW, int texH);
     // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
     // given system's values (the parser leaves ${system.*} raw so art/logos resolve per
     // system: slate uses the folder, Art Book Next the filename stem).
@@ -2756,10 +2796,12 @@ private:
     // within boxW x boxH. SVG goes through esdeRasterSvg; raster art uses mEsdeTexCache +
     // native dims (mEsdePngDims, one stbi_info per file). No double-free: raster textures
     // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
-    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
+    // texW x texH: the box to make the picture for when it is drawn at a passing size, as the focused
+    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in.
+    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0);
     std::map<std::string, std::pair<int, int>> mEsdePngDims;
-    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes (and an
-    // SVG's first raster) to a small pool that decodes into RGBA buffers; the render thread only
+    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes and SVG
+    // rasters to a small pool that decodes into RGBA buffers; the render thread only
     // uploads finished buffers, within mEsdeDecodeBudget per frame. A result is applied only if
     // its ticket still matches mEsdeArtPending, so a cache clear (esdeArtCancelAll) or a replaced
     // file (esdeArtForget) can never receive a stale picture.
@@ -2815,6 +2857,7 @@ private:
     // every image/video mediaType maps onto "has a scraped box". esdeSystemHasMedia scans a
     // system's roms for that; esdeEffectiveVariant resolves the per-system variant name.
     bool esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& mediaTypes);
+    std::map<std::pair<int, std::vector<std::string>>, size_t> mEsdeMediaAt;   // the game it found some at last
     std::string esdeEffectiveVariant(const std::string& selectedVariant, int sysIdx);
     // Shared ES-DE chrome: rounded background plate, help-icon path lookup, and the
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).
@@ -3102,6 +3145,7 @@ private:
     // rather than the default UI font. Loaded on demand and cached by absolute path.
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
+    void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -3325,8 +3369,8 @@ private:
     float   mPs3OptMarquee = 0.0f;       // current scroll offset (device px)
     int     mPs3OptMarqueeSel = -1;      // the row the offset belongs to (reset on selection change)
     int64_t mPs3OptMarqueeStart = 0;     // uptimeMillis when the current row got focus (read pause)
-    // Snapshot of the item the menu was opened on (the column may not change while
-    // the modal is up, but snapshotting keeps the action self-contained).
+    // Snapshot of the item the menu was opened on. The lists may change under it: xmbOptFollow, at each
+    // action, finds a media item's place (CtxA) again by its path or name.
     int    mPs3OptCtxKind = 0;
     int    mPs3OptCtxA = 0, mPs3OptCtxB = 0;
     std::string mPs3OptCtxLabel, mPs3OptCtxPayload, mPs3OptCtxDesc;
@@ -3364,6 +3408,8 @@ private:
     void   xmbOptCloseSub();      // close the open submenu back to the parent list (Left / Circle)
     void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
     void   xmbOptAction(const std::string& act);
+    void   xmbOptFollow();       // the menu's song, photo, video, album or folder: where it is in its list now
+    void   mediaRowsFollow(int kind);   // songs or videos left the library: the open lists and menu follow
     void   renderXmbOpt();
     // GammaEQ audio preview: a looping PCM clip played through a nanoplat::Audio stream (AAudio on
     // the firmware; CU-MENU-A-7) so the equalizer
@@ -3574,9 +3620,13 @@ private:
     std::atomic<bool> mWpVideoOpenOk{false};      // worker result (stored before mWpVideoOpenDone)
     bool   mWpVideoAdopted = false;               // open succeeded + play() started
     bool   wpIsVideoPath(const std::string& p) const;  // true if the path looks like a video file (by extension)
+    bool   mWpVideoChosen = false;                // chosen or loaded and not opened yet: wpVideoTick opens it in any theme
+    int64_t mWpVideoWaitMs = 0;                   // since when it waits for the decoder (uptimeMillis), 0: it does not
+    void   wpVideoWant(const std::string& path);  // make this video the top wallpaper as soon as the decoder is free
     void   wpVideoStart(const std::string& path); // begin an async open of a video wallpaper (render thread)
     void   wpVideoStop();                          // tear the video wallpaper down (join worker, free decoder)
-    void   wpVideoTick();                          // per-frame: adopt a finished open, loop on end
+    bool   wpVideoClose();                         // wpVideoStop without a wait: false while its open still runs
+    void   wpVideoTick();                          // per-frame: open when its turn comes, adopt a finished open, loop on end
     bool   drawTopVideoWallpaper();                // draw the current video frame cover-fit; true if it drew
     // ES-DE theme background video: a <video> element with a fixed file path (Adroit's Animated
     // backgroundvideo -> background.mp4). A DEDICATED decoder so it does not entangle the user's video
@@ -3622,10 +3672,12 @@ private:
     std::atomic<bool> mVidPreviewOpenOk{false};
     bool   mVidPreviewAdopted = false;
     double mVidPreviewSettleT = 0.0;              // mEffectTime when mVidPreviewWant last changed (debounce)
+    int64_t mVidPreviewWaitMs = 0;                // since when it waits for the decoder (uptimeMillis), 0: it does not
     void   vidClockTick();                        // per-frame: moves the video stamps back when mEffectTime wraps
     float  mVidClockPrev = 0.0f;                  // mEffectTime at the last vidClockTick
     void   vidPreviewStart(const std::string& path);
     void   vidPreviewStop();
+    bool   vidPreviewClose();                     // vidPreviewStop without a wait: false while its open still runs
     void   vidPreviewTick();                       // per-frame (render thread): manage the focused-cell preview
     bool   drawVidPreviewInto(float x, float y, float w, float h);  // draw the live preview frame into a cell
     float  wallpaperScrimAlpha() const;           // adjustable wallpaper dimming (Theme Settings "Wallpaper Dimming")
@@ -4236,6 +4288,7 @@ private:
     std::unordered_map<int, nanotouchviz::EvdevBatch> mTouchVizBatches;
     nanotouchviz::EvdevBatch mTouchVizParkedBatch;   // the parked reader's
     int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
+    nanotouch::TouchRange mTouchVizRange;    // its coordinates
     int64_t  mTouchVizScanMs = 0;            // the last failed search for it (retried every 5 s)
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
@@ -4253,21 +4306,24 @@ private:
     void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
     void touchVizGone(int fd);               // a removed device: its contacts are let go
     void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
-    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b
+    bool touchVizReadDevice(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b);   // the device's state into b (the parked fd only)
+    bool touchVizReadSlots(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b, int slot, bool btn);   // the menu's fd: its own slot and BTN_TOUCH
+    bool touchVizMap(const nanotouch::TouchRange& range, int rawX, int rawY, float& x, float& y);   // touchMapRaw, never the mouse's cursor
     void touchVizFrame();                    // draw over the current frame
     void drawTouchViz();                     // the discs / crosshairs / trails / bar
     void touchVizParkedTick();               // over a game, next to bannerParkedTick
     int  touchVizParkedFd();                 // the fd the parked wait also waits on, or -1
     void touchVizParkedClose();              // the parked reader goes (raise, settings off)
     int  touchVizWaitMs(bool& withTouch);    // the parked wait's timeout, and whether touch wakes it
-    void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
+    void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer, noted only if it went out
     // The volume/brightness bar over a game (parity-08, platform/seams/Hud.h): the parked overlay
     // draws Nano's flat slider on the layer, as the banner does, for 1.5 s after the last step the
     // session took. mHudPark decides when it draws and goes (NanoHudPark.h, unit-tested).
     android::hudpark::Park mHudPark;
+    android::hudpark::Retry mParkedRetry;    // a parked frame (banner, bar or dots) that did not go out
     bool mHudParkedDraw = false;             // drawing the parked frame: the flat slider, every theme
     void hudParkedTick();                    // NanoMenuRender.cpp, right after bannerParkedTick()
-    void renderParkedHud();                  // one parked frame: the banner (if up), then the bars
+    bool renderParkedHud();                  // one parked frame: the banner (if up), then the bars; false: it did not go out
     void drawParkedHudBars();                // the bars in it, or in touchVizParkedTick's frame
     void hudShownTick();                     // the shown overlay: a session step sets the bar (90 frames)
     void hudApplyStep(int kind, int value);  // 0 volume (0-100), 1 brightness (1-255): the bar's state
@@ -4608,14 +4664,7 @@ private:
     void   gsIconFileSelect(const std::string& path); // save the chosen image in nano_user_icons and set a file: iconRef
 
     // ---- Emulator catalog (Daijishou platform configs, NanoMenuPS3EmuCatalog.cpp) ----
-    struct EmuCatEntry {
-        std::string platform;       // platform display name ("Sony - PlayStation 2")
-        std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
-        std::string player;         // player display name ("Aethersx2")
-        std::string amArgs;         // amStartArguments (whitespace-normalized)
-        std::string playerRegex;    // player acceptedFilenameRegex
-        std::string platformRegex;  // platform acceptedFilenameRegex
-    };
+    using EmuCatEntry = nanosys::CatalogEntry;
     std::vector<EmuCatEntry> mEmuCatalog;      // all players across all bundled platforms (loaded once)
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
@@ -4880,10 +4929,18 @@ private:
     struct FeOp {
         std::atomic<bool> done{false}; std::atomic<bool> ok{false}; int kind = 0; std::string name;
         std::string src, dst;   // what it reads and where it writes ("" = nowhere else), set before the worker starts
-        nanoarc::Progress prog;   // Extract / compress only: progress + Cancel shared with the worker
-        std::string result;       // the text to show, written before done; for the others only why they were refused
+        nanoarc::Progress prog;   // progress + Cancel shared with the worker (not for a rename)
+        std::string result;       // the text to show, written before done; copy, move, delete and rename: only why they were refused
+        bool cancelled = false;   // copy, move, delete: ended by Cancel; written before done
+        std::atomic<bool> kept{false};       // copy, move: CopyIo::kept
+        std::atomic<int64_t> aliveMs{0};     // copy, move, delete: when it last got on
+        // feTick's own, never the worker's:
+        int64_t startedMs = 0, shownMs = 0;   // copy, move, delete; when feTick opened the dialog
+        bool onShare = false;          // reads or writes a network share, whose server may not answer
+        int64_t cancelMs = 0;          // when the player chose Cancel; 0: not
     };
     std::shared_ptr<FeOp> mFeOp;
+    void feShowProgress(const char* title);   // mFeOp's progress dialog
     // The Information page's facts, read by a worker; shown: the body it was opened with.
     struct FeInfo { std::atomic<bool> done{false}; std::string shown, body; };
     std::shared_ptr<FeInfo> mFeInfo;
@@ -4892,6 +4949,8 @@ private:
     // waits in mFeRemoteDel.
     std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
+    std::set<std::string> mMpShareDel;   // of these, the music player's own: mpDeletedFile once one is gone
+    bool mFeRemoteScan = false;          // others were among them: photos and videos are scanned after the last
     void feRemoteDelStart();
     void feRemoteDelTick();
     bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
@@ -4904,7 +4963,7 @@ private:
     std::shared_ptr<const nanoarc::Index> mFeArcIndex;
     std::shared_ptr<FeArcLoad> mFeArcLoad;
     std::string mFeExtractArc, mFeExtractInner; // Extract To... source while the folder picker is up
-    bool        mFeProgDlg = false;             // the extract / compress progress dialog is up
+    bool        mFeProgDlg = false;             // feShowProgress's dialog is up
     std::string mFeProgBody;                    // its last body (tells it apart from a dialog that replaced it)
     bool feInArchive() const { return !mFeArcPath.empty(); }
     static bool feCanCompress(const std::string& path);   // false for storage-root / share rows (RAM-backed parent)
@@ -4922,10 +4981,13 @@ private:
     void feAction(const std::string& act);      // dispatch a side-menu action (fecopy/femove/...)
     void feStartOp(int kind, const std::string& src, const std::string& dst);  // spawn the async worker
     bool nanoRemovePath(const std::string& p);  // real recursive delete; true: it is gone
+    listmove::DeletedFiles mMediaGone;          // songs, photos and videos deleted while a media scan runs or waits
+    void mediaFileGone(const std::string& p);   // one was deleted: such a scan's result does not bring it back
     void mediaRemove(const std::vector<std::string>& paths);  // the same for the media menus; on a share by a worker
     void mediaDeleteConfirm(const std::string& title, const std::string& body);  // Cancel/Delete confirm (dialog themeKey 43)
     void mediaCopyToClipboard(const std::string& name);  // stash to the FE clipboard, open the File Explorer, tell the user
     void feTick();                              // per-frame: reap a finished worker, refresh, result dialog
+    void feScansAgain();                        // an op begins: the media scans it overlaps are made once more
     void feShowInfo(const std::string& path, bool isDir);   // open the Information page for a file/folder
     void feInfoDialog(const std::string& title, const std::string& body);  // generic XMB info dialog (kind 0)
 
@@ -5083,7 +5145,8 @@ private:
     std::vector<std::string> mMusicFolders;
     std::vector<MusicTrack>  mMusicTracks;
     std::vector<MusicPlaylist> mMusicPlaylists;
-    int64_t mMusicCfgStamp = -1;           // mtime of nano_music.json (cross-process reload)
+    std::shared_ptr<libraryfile::LibraryFile<MusicLibrary>> mMusicFile =
+        std::make_shared<libraryfile::LibraryFile<MusicLibrary>>("/data/system/nano_music.json");
     // Metadata-parser schema version. Bumped whenever the way we read tags changes
     // so an existing library (mtime-cached) re-probes instead of keeping stale data.
     // v2: read real container tags (title/artist/album) via the fixed getFileFormat.
@@ -5098,30 +5161,33 @@ private:
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
+    uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
     std::map<std::string, uint64_t> mMusicDeleted;   // .m3u playlists deleted since: a scan may have read them
     std::vector<MusicPlaylist> mMusicDeleting;       // whose file is being deleted: out of the menu, but in
                                                      // nano_music.json until the file is gone
     std::set<std::string> mMusicDeleteUnsure;        // .m3u paths Nano ended on before it knew that
-    // The library is written on one thread, the .m3u playlists on another: a share that has stopped
-    // answering holds up the playlists only. What waits is replaced by a newer state, so many quick
-    // changes make few writes. Each is made at its first write.
+    // The music, video and photo libraries are written on one thread, the .m3u playlists on another: a share
+    // that has stopped answering holds up the playlists only. What waits is replaced by a newer state, so
+    // many quick changes make few writes. Each is made at its first write.
     struct MusicWrites {
         std::mutex mu;
-        std::unique_ptr<MusicLibrary> library;
         std::map<std::string, std::vector<nanom3u::Edit>> m3u;   // by the file's path
         std::map<std::string, nanom3u::Written> written;         // what each file has of the changes
     };
     std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
-    std::unique_ptr<nanost::Worker<int>> mMusicWriter;      // nano_music.json
+    std::unique_ptr<nanost::Worker<int>> mLibraryWriter;    // nano_music.json, nano_video.json, nano_photo.json
     std::unique_ptr<nanost::Worker<int>> mMusicM3uWriter;   // the playlists' files, their deleting too
     int mMusicM3uWrites = 0;               // asked for and not answered yet
     bool mMusicTellUnsaved = false;        // a playlist may have saveFailed and not saveTold
     bool mMusicListStale = false;          // a playlist is back whose file could not be deleted
-    static void musicWriterPost(std::unique_ptr<nanost::Worker<int>>& writer, nanost::Worker<int>::Change write,
+    static void mediaWorkerPost(std::unique_ptr<nanost::Worker<int>>& worker, nanost::Worker<int>::Change work,
                                 nanost::Worker<int>::Then then);
     void musicWriterTick();                // tells the outcomes; every frame, in every theme
     void musicTellUnsaved();
-    bool musicWriterIdle() const { return (!mMusicWriter || mMusicWriter->idle()) && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
+    bool libraryWriterIdle() const { return !mLibraryWriter || mLibraryWriter->idle(); }
+    bool musicWriterIdle() const { return libraryWriterIdle() && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
+    static bool libraryPut(libraryfile::Put did, const std::string& path);   // logs it; false: not in the file
+    void libraryWriterFlush();             // waits for the library files (up to 3 s)
     void musicWriterFinish();              // ~NanoMenu: what waits is written first
     std::atomic<bool> mMusicScanReady{false};
     std::atomic<bool> mMusicScanRunning{false};
@@ -5213,11 +5279,10 @@ private:
     // The system folder a rom was scanned in and its path below it ("Game/EBOOT.PBP"); false for
     // a rom outside every scanned folder. sysIdx < 0 searches every system.
     bool esdeRomSubPath(const std::string& romPath, int sysIdx, int* outSys, std::string* outDir, std::string* outRel);
-    // Game media textures in mEsdeTexCache, least recently drawn dropped past 96 images / 128 MB.
-    struct EsdeMediaUse { uint64_t used = 0; size_t bytes = 0; };
-    std::unordered_map<std::string, EsdeMediaUse> mEsdeMediaUse;
-    uint64_t mEsdeMediaClock = 0, mEsdeMediaFrameClock = 0, mEsdeMediaPrevFrameClock = 0;
-    void esdeMediaTouch(const std::string& path);
+    // The pictures in mEsdeTexCache, mEsdeSvgCache and mEsdeAnimCache: the least recently drawn go over a
+    // limit (NanoEsdeArt.h).
+    esdeart::Use mEsdeArtUse;
+    void esdeArtTrim();
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);
@@ -5634,6 +5699,9 @@ private:
     std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
     bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
     int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
+    void mediaStorageTick();               // a card, drive or share came: the media libraries are scanned for it
+    std::set<std::string> mMediaRoots;     // what was mounted at its last look (nanosys::storageRoots)
+    int64_t mMediaRootsLookMs = 0;
     std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
     bool mScrapeMoveNoRoom = false;   // the relocation found too little space and moved nothing (under mScrapeMutex)
     bool mScrapeMoveMode = false;          // the progress modal fronts a relocation (wording), until the next scrape
@@ -5706,7 +5774,6 @@ private:
     void saRequestArt(const std::string& path, int maxDim, int target, const std::string& key);
     void saDrainArt();                           // render thread: upload + route results
     // persistence + lazy load
-    int64_t musicConfigStamp() const;
     bool loadMusicConfig();
     static std::string musicLibraryText(const MusicLibrary& lib);
     void saveMusicConfig();                // asks the writer thread; a failure is told later
@@ -5716,7 +5783,8 @@ private:
     void musicScanAsync();                 // detached worker over mMusicFolders
     using MusicM3uEdits = std::map<std::string, std::vector<nanom3u::Edit>>;   // by the .m3u's path
     void musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                             const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe);   // the worker body, on copies
+                             const MusicM3uEdits& unsaved, uint64_t editSeq, uint64_t gone,
+                             bool forceReprobe);   // the worker body, on copies
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
     static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
@@ -5819,10 +5887,19 @@ private:
     std::vector<VideoItem>   mVideos;
     std::map<std::string, double> mVideoResumeAway;   // Resume positions of files no scan finds now (a card that is out)
     std::vector<VideoPlaylist> mVideoPlaylists;
-    int64_t mVideoCfgStamp = -1;
+    struct VideoLibrary {                   // what nano_video.json holds
+        int version = 0;
+        std::vector<std::string> folders;
+        std::vector<VideoItem> videos;
+        std::map<std::string, double> resumeAway;
+        std::vector<VideoPlaylist> playlists;
+    };
+    std::shared_ptr<libraryfile::LibraryFile<VideoLibrary>> mVideoFile =
+        std::make_shared<libraryfile::LibraryFile<VideoLibrary>>("/data/system/nano_video.json");
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
-    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
-    static const int kVideoMetaVersion = 6;
+    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off);
+    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised)
+    static const int kVideoMetaVersion = 7;
     int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
@@ -5830,19 +5907,20 @@ private:
     int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
     std::mutex mVideoScanMutex;
     std::vector<VideoItem> mVideoScanResults;
+    uint64_t mVideoScanGone = 0;            // mMediaGone.count() when their scan began
     std::atomic<bool> mVideoScanReady{false};
     std::atomic<bool> mVideoScanRunning{false};
     std::atomic<bool> mVideoScanPending{false};
     std::atomic<int64_t> mVideoScanRetryAt{0};    // as mPhotoScanRetryAt
     bool videoStorageReady() const;
-    int64_t videoConfigStamp() const;
     bool loadVideoConfig();
-    void saveVideoConfig();
+    static std::string videoLibraryText(const VideoLibrary& lib);
+    void saveVideoConfig();                 // asks the writer thread
     void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
     void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                             int cfgVersion);
+                             int cfgVersion, uint64_t gone);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)
@@ -5853,12 +5931,15 @@ private:
     // Video "Change Icon": grab the current playback frame into the shared thumb cache (keyed by
     // path) and show it as the video's column icon instead of the film badge.
     bool   videoIconWrite(const std::string& videoPath, const uint8_t* rgba, int w, int h);  // (def in NanoMenuPhotos.cpp: reaches the static cache helpers)
-    GLuint videoIconRead(const std::string& videoPath);                                       // (def in NanoMenuPhotos.cpp)
     bool   videoIconExists(const std::string& videoPath);   // 'v' poster present on disk? (def in NanoMenuPhotos.cpp)
-    GLuint videoIconTexCached(const std::string& videoPath);   // memoised (caches misses as 0 too)
+    GLuint videoPosterTex(const std::string& videoPath);       // to draw now; asks for it when it is not read yet (def in NanoMenuPhotos.cpp)
+    GLuint videoRowIcon(const Ps3Item& it, GLuint* nmap = nullptr);   // a row's icon, the poster for a video that has one; *nmap: 0 with a poster
+    void   videoPosterGone(const std::string& videoPath);      // its file is not there: a new one is made
+    void   videoPosterTick(bool frame);                        // uploads what the worker has read; frame: once per frame, lets go of what is over the limit
     void   videoIconInvalidate(const std::string& videoPath);  // drop + free a cached icon texture
     void   videoIconGrabCurrentFrame();                        // render thread, GL current: FBO grab of the live frame
-    std::map<std::string, GLuint> mVidCustomIconCache;         // custom Change-Icon poster: video path -> loaded tex (0 = miss)
+    PosterCache mVidPosters;                                   // the posters of the rows near the screen
+    std::unique_ptr<nanost::Worker<int>> mPosterReader;        // reads them; made at the first one
     bool mVidIconGrabPending = false;                          // a Change-Icon confirm is waiting for the next rendered frame
     std::string mVidIconGrabPath;                              // video PATH whose icon to set (re-resolved at grab time; index would go stale on a rescan)
     // Auto thumbnail generation: one-off decode of a single frame per fresh video, cached to the
@@ -5883,7 +5964,7 @@ private:
     // Video playlists (a nano addition; the web video section has none) - mirror music/photo.
     void buildVideoPlaylistsScreen(Ps3Level& out);
     void buildVideoPlaylistSubmenu(int plIdx, Ps3Level& out);
-    void videoCreatePlaylist(const std::string& name);
+    int videoCreatePlaylist(const std::string& name);   // the index of the playlist of that name, new or there before; -1: no name
     void videoAddToPlaylist(int plIdx, const std::string& file);
     void videoRemoveFromPlaylist(int plIdx, const std::string& key, bool isStream);   // drop a file/stream from a video playlist + save
     void videoMoveInPlaylist(int plIdx, const std::string& key, bool isStream, int dir); // reorder a file/stream within its vector + save
@@ -6088,7 +6169,8 @@ private:
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks
     int mVidSubCur = -1;                     // -1 = Off, else index into mVidSubTracks
-    void vidBuildTracks(const std::string& file);   // enumerate audio + embedded text subs + sidecars
+    // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
+    void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
     void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
@@ -6317,13 +6399,18 @@ private:
     int  mMpBadRow = 0;                // tracks in a row that did not play
     float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
     bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-                                       // Latch: set in mpPlayCurrent, cleared in musicTick once the
-                                       // player starts or fails (mpOpenDone).
+                                       // Latch: set in mpPlayCurrent, cleared in musicTick and
+                                       // mediaKeysTick once the player starts or fails (mpOpenDone),
+                                       // and by a station's Pause or Stop.
     // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
     void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
 
     // Bluetooth AVRCP media control (NanoMediaBridge in system_server owns an
     // AVRCP-eligible MediaSession and bridges to these via system properties).
+    bool mediaKeysTick(bool run = true);       // the remote's button and the player's state; true: a button came
+    int64_t mMediaKeyMs = 0;                   // uptimeMillis() of the remote's last button pollInput took
+    bool musicKeepsAwake(bool screenOff);      // screen off by the framework: the music holds the device up
+    bool mpLoaded() const { return mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty(); }   // music or radio
     void nanoMediaDispatch(const char* cmd);   // one-shot transport command -> active player
     void nanoPublishMediaState();              // publish now-playing state + metadata for the bridge
     void writeMediaMetaJson(const std::string& title, const std::string& artist,
@@ -6512,7 +6599,7 @@ private:
     bool mMpPlChooserActive = false;
     std::vector<std::string> mMpPlChooserOpts;   // "New Playlist..." + existing names
     int   mMpPlChooserSel = 0;
-    int   mMpPlChooserTrack = -1;                // track index being added
+    std::string mMpPlChooserFile;                // the track being added
     float mMpPlChooserAnim = 0.0f;               // open fade
     void mpOpenAddChooser(int trackIdx = -1);   // build + open the add-to-playlist chooser (trackIdx <0 = the now-playing track)
     void mpPlChooserMove(int dir);    // up/down through the options
@@ -6532,7 +6619,8 @@ private:
     void mpDelConfirmMove(int dir);   // toggle Delete / Cancel
     void mpDelConfirmSelect();        // act on the highlighted choice
     void mpDelConfirmCancel();        // dismiss without deleting
-    void mpDeleteFile(const std::string& f);   // delete a track, drop it from the queue, go on if it was playing
+    void mpDeleteFile(const std::string& f);   // delete a track, then mpDeletedFile
+    void mpDeletedFile(const std::string& f);  // its file is gone: drop it from the queue, go on if it was playing
     void drawMpDelConfirm();          // render the confirm modal
 
     // ======================= Photo viewer (PS3 XMB port) =======================
@@ -6557,7 +6645,13 @@ private:
     std::vector<std::string>   mPhotoFolders;
     std::vector<PhotoItem>     mPhotos;
     std::vector<PhotoPlaylist> mPhotoPlaylists;
-    int64_t mPhotoCfgStamp = -1;          // mtime of nano_photo.json (cross-process reload)
+    struct PhotoLibrary {                 // what nano_photo.json holds
+        std::vector<std::string> folders;
+        std::vector<PhotoItem> photos;
+        std::vector<PhotoPlaylist> playlists;
+    };
+    std::shared_ptr<libraryfile::LibraryFile<PhotoLibrary>> mPhotoFile =
+        std::make_shared<libraryfile::LibraryFile<PhotoLibrary>>("/data/system/nano_photo.json");
     static const int kPhotoMetaVersion = 1;
     int  mPhotoCfgVersion = 0;
     bool mPhotoLoaded = false;            // library parsed once (lazy, first Photo entry)
@@ -6700,11 +6794,18 @@ private:
     // WORKER is not spawned until it is true: vidBeginOpen DEFERS the spawn (mVidOpenDeferred)
     // and videoTick spawns it once the decoder is free. Nothing blocks the render thread.
     std::atomic<bool> mVidPrevCodecFreed{true};
+    // The same for whoever is next, player, wallpaper, preview or theme video: nor is a poster's decoder, the
+    // picker's preview or the wallpaper still open (each is closed by its own tick once something else is wanted).
+    bool vidDecoderFree() const {
+        return mVidPrevCodecFreed.load(std::memory_order_acquire) && !mVidPreviewDec && !mVidThumbDec
+            && !mWpVideoTop;
+    }
     bool mVidOpenDeferred = false;     // open worker held until the prev codec frees the HW decoder
     void vidSpawnOpenWorker();         // spawn the blocking open worker (vidOpenTitle/StreamRun)
     // scan worker
     std::mutex mPhotoScanMutex;
     std::vector<PhotoItem> mPhotoScanResults;
+    uint64_t mPhotoScanGone = 0;           // mMediaGone.count() when their scan began
     std::atomic<bool> mPhotoScanReady{false};
     std::atomic<bool> mPhotoScanRunning{false};
     std::atomic<bool> mPhotoScanPending{false};   // scan again: storage was not mounted yet, or folders changed during one
@@ -6712,16 +6813,16 @@ private:
     bool photoStorageReady() const;
     void photoRefresh();
     // persistence + lazy load
-    int64_t photoConfigStamp() const;
     bool loadPhotoConfig();
-    bool savePhotoConfig();               // false: not written
+    static std::string photoLibraryText(const PhotoLibrary& lib);
+    bool savePhotoConfig();               // asks the writer thread, a failure is told later; false: not asked
     void photoLibraryChanged();           // mPhotos changed: drops what is kept by index into it
     void photoEnsureLoaded();
     void photoOnCatFocus();
     // scan
     void photoScanAsync();
     void photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
-                             bool forceReprobe);
+                             bool forceReprobe, uint64_t gone);
     void photoDrainScanResults();
     // image decode (AImageDecoder scaled-on-decode; NanoMenuPhotos.cpp)
     static bool photoProbeDims(const std::string& path, int* w, int* h, int64_t* sz);
@@ -6978,6 +7079,8 @@ private:
     float mCcPageOffset = 0.0f;
     float mCcPassXoff = 0.0f;
     int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
+    const char* mCcNotice = nullptr;       // why the app tapped there did not start (English), shown until
+    int64_t mCcNoticeUntilMs = 0;          // this time
     void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
     static bool ccHasAppsPage();          // page 1 is the app grid; without it the screen options
     void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
@@ -6992,6 +7095,9 @@ private:
     GLuint appIconTex(const std::string& pkg, bool everyFrame = false);
     int    ccAppAt(float px, float py);    // app-grid hit-test (design space) -> app index or -1
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
+    // The app replacing the top one (a dual-stack app, or one after a dual-stack app); display < 0: the default.
+    void   ccReplaceTopApp(const std::string& cur, const std::string& pkg, int display);
+    std::atomic<bool> mCcTopStart{false};  // such an app is being made ready: no other is taken meanwhile
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
     void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
     void   ccCloseBottomApp();             // the CC has ended: close the app opened from it, unless it is the main app now
@@ -7472,12 +7578,11 @@ private:
     long    mOskPasteNonce = 0;        // request id echoed back by the bridge in clip_ready
     int64_t mOskPasteReqMs = 0;        // when the request was sent (for timeout)
     // Touchscreen OSK input. The digitizer is read straight from the same evdev
-    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); ranges are read lazily via
-    // EVIOCGABS. Raw -> panel-normalized -> logical is corrected per device by
+    // stream (ABS_MT_POSITION_X/Y + BTN_TOUCH); each touchscreen's range is read as it is
+    // first seen (touchPanel). Raw -> panel-normalized -> logical is corrected per device by
     // the osk_touch_swap/flipx/flipy props (DRM-rotated panels need them; SF and
     // upright panels use the defaults). Works on both DRM and SF back-ends.
-    int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
-    int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
+    nanotouch::TouchRange mTouchRange;      // of the panel the gesture is on, or was last (touchPanelsMirror)
     int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
     int   mTouchDevRot = -1;                 // digitizer mounting, quarter turns (-1 = not read yet)
     bool  mTouchDown = false, mTouchWasDown = false;
@@ -7491,7 +7596,10 @@ private:
     int     mTouchInputOff = -1;                // Touch Input set to Off (Nano ignores the touchscreen); -1 = not read yet
     bool    mKbdShiftHeld = false;              // physical-keyboard shift state (for OSK typing)
     void    drawPointerCursor();                // draw the mouse cursor overlay (NanoMenuRender.cpp)
-    int     kbdCodeToCp(int code, bool shift);  // USB-keyboard keycode -> printable codepoint (0 = none)
+    nanokbd::Locks mKbdLocks;                   // physical-keyboard Caps Lock and Num Lock (NanoKeyboardText.h)
+    // The connected keyboards' lamps, read into mKbdLocks. openedFd: a device just plugged in, and nothing is
+    // read when it has no such lamp (a pad); -1: read.
+    void    kbdLocksRead(int openedFd = -1);
     // Multi-touch slot tracking (Type-B), per touchscreen: the pinch-zoom and the two- and three-finger
     // taps. mTouchId/SX/SY are the contacts of the panel the gesture is on (mTouchPanelFd).
     static constexpr int kTouchSlots = 5;
@@ -7501,6 +7609,7 @@ private:
         bool btn = false;                   // BTN_TOUCH
         bool ignored = false;               // down when another panel's gesture ended: ignored until it lifts
         int  slot = 0;                      // current ABS_MT_SLOT selector
+        nanotouch::TouchRange range;
         int  id[kTouchSlots] = { -1, -1, -1, -1, -1 };
         int  sx[kTouchSlots] = {}, sy[kTouchSlots] = {};
         int  contacts() const { int n = 0; for (int v : id) n += v >= 0; return n; }
@@ -7508,6 +7617,7 @@ private:
     std::unordered_map<int, TouchPanel> mTouchPanels;   // by fd
     int   mTouchPanelFd = -1;
     TouchPanel& touchPanel(int fd);
+    static nanotouch::TouchRange touchRangeOf(int fd);
     void  touchPanelsMirror();              // the gesture panel's contacts into mTouchId/SX/SY
     int   mTouchLead = 0;                   // the slot the single-finger path follows: the finger that landed first
     bool  touchLeadNext();                  // two thumbs on the keyboard: the followed one lifted, on to the other
@@ -7563,7 +7673,9 @@ private:
     void  touchGestureAbort();
     void  threeFingerTap();
     float mPvPinchStartDist = 0.0f, mPvPinchStartZoom = 1.0f;
-    bool  touchMapRaw(int rawX, int rawY, float& px, float& py);  // raw -> logical px
+    // raw -> logical px (the first: of the panel the gesture is on)
+    bool  touchMapRaw(int rawX, int rawY, float& px, float& py) { return touchMapRaw(mTouchRange, rawX, rawY, px, py); }
+    bool  touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py);
     void  touchTuneLoad();                  // the calibration and the platform's mounting, once
     bool  mOskTouchTuneRead = false;
     bool  mOskTouchSwap = false, mOskTouchFlipX = false, mOskTouchFlipY = false;
@@ -7581,14 +7693,18 @@ private:
 
     // FreeType font rendering. The array holds the ~10 system faces (Noto Latin/CJK/emoji/Arabic +
     // the DSi DSVec/DSVecNum faces) PLUS every ES-DE theme fontPath loaded on demand (esdeFontFace).
-    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3) and they accumulate
-    // across theme switches, so keep generous headroom - a too-small cap silently drops later theme
-    // fonts to the default face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one
-    // pointer; the glyph-cache key packs the face index into bits 41+, so 48 stays well within range.
+    // A single ES-DE theme can declare many fonts (aura/canvas use 6, atari 3); the last theme's go as
+    // another is loaded (esdeFreeFonts). A too-small cap silently drops a theme's fonts to the default
+    // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
+    // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
     FT_Library mFtLib;
     FT_Face mFtFaces[MAX_FT_FACES];
     int mFtNumFaces;
+    int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
+    int mCjkSlot = -1;     // the CJK file's place in it, -1 = not loaded
+    int mCjkLocale = -1;   // the NanoLocale its face was last chosen for (followCjkFace)
+    void followCjkFace();  // the CJK file's face for the language (NanoCjkFace.h)
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
@@ -7737,6 +7853,9 @@ private:
     // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
     // Returns false if capture is unavailable (e.g. active DRM GL rotation).
     bool captureGlass(float x, float y, float w, float h);
+    // The last captureGlass's blur in a texture of the caller's own (made or resized here), as the next
+    // blur of anything overwrites it. False when the blur did not run in full.
+    bool copyGlassBlur(GLuint* tex, int* w, int* h);
     void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
     // Draw a frosted-glass panel over the captured region (call captureGlass
     // first with the same rect). tint rgb darkens; tintA = panel opacity.
@@ -7945,18 +8064,23 @@ private:
                         bool adopt = false);
     std::string emuSdSlotCard();
     void emuSettingsSyncAsync(const std::string& card, bool appWins = false, bool adopt = false);
-    void emuSettingsSyncLaunch(const std::string& pkg);
+    void emuSettingsSyncLaunch(const std::string& pkg, bool beside = false);
+    // An app opened on a screen of its own: prepared as every launch is, then started. Worker threads only.
+    void startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
+                          const std::function<bool()>& wanted = nullptr);
+    const char* appStartHeld(const std::string& pkg);   // why it must not start now; nullptr: it may
+    // Such starts still being made ready: the watch for an app that has gone (panelAppTick,
+    // ccPollBottomAppExit) begins once they have run.
+    std::atomic<int> mScreenStarts{0};
     void emuSdTick();
     void emuSdAdoptBegin(const std::string& card, bool appWins);
     void emuSdForeignDialog();
     void emuSdForeignChoice(int sel);
     void emuSdAdoptDone(bool ok);
     // A card being adopted: launches wait while its settings sync or its move runs (files moving
-    // under the emulators), or while it waits to move (not when other work holds it up).
-    bool emuSdAdopting() const {
-        return (mEmuSdAdoptPending && (mEmuSyncRunning.load() > 0 || !mEmuSdAdoptStalled))
-               || (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty()));
-    }
+    // under the emulators), or while it waits to move (not when other work holds it up, nor under an app
+    // or game: the move then waits for the home, which can be hours).
+    bool emuSdAdopting() const;
     std::atomic<int> mEmuSyncRunning{0};
     std::atomic<bool> mEmuSyncDone{false};   // a sync ended: the home looks without waiting
     std::atomic<bool> mEmuSdAdoptSynced{false};   // the adoption's sync ran (repointed what names an old card)

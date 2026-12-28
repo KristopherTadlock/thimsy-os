@@ -178,7 +178,7 @@ class Wiring(dual.Sections):
         self.assertIn("source.setSlot(slot);", handle)
         # Only slot 1's events meet the gate, the modes and the Trigger Keys.
         self.assertIn("(slot != 1 || gateEvent(ev))", handle)
-        self.assertIn("slot == 1 && mMouseMode && mMouseMode->processEvent(ev)", handle)
+        self.assertIn("slot == 1 && mouseEvent(memberId, ev, nintendo)", handle)
         self.assertIn("if (slot == 1) flushTriggerKeys();", handle)
         # The calibration is the built-in member's.
         self.assertIn("member.source->setBuiltInSource(member.builtIn)", register)

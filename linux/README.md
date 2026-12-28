@@ -133,7 +133,9 @@ ends a build whose terminal is gone.
 
 `make defconfig`'s warnings are shown, and `tools/defconfig.py --verify-config`
 stops the build when Buildroot dropped a value the defconfig sets (a symbol it
-does not have, or one whose dependencies are not met; BUILD-7). Every download
+does not have, or one whose dependencies are not met; BUILD-7). At the end of a
+build, `--compare-settings` names what our kernel, BusyBox and U-Boot fragments
+ask for and their finished `.config` files lack; it only reports. Every download
 is checked against its hash (`BR2_DOWNLOAD_FORCE_CHECK_HASHES`). A hash that waits
 for its first download (`# sha256  <hash>  <file>`, `lint_packages.py` lists them
 as pending) is filled by `--fetch`: `make source`, and the extract step of each

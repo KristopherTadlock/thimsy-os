@@ -1,6 +1,8 @@
-// Every build, clean, prepare, flash, unlock and driver install leaves a
-// log file; the engine says where (`log_file`) and an error from such a
-// run shows the path with "Open log folder".
+// Every build, clean, prepare, flash, unlock, driver install and save of a
+// Linux card's first-start settings leaves a log file; the engine says where
+// (`log_file`) and an error from such a run shows the path with "Open log
+// folder".
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:thimsy_installer/engine/engine.dart';
@@ -333,6 +335,42 @@ void main() {
       await tap(tester, key('install-driver'));
       expect(s.driverLogPath, isNull);
       expect(key('log-file-line'), findsNothing);
+    });
+
+    testWidgets('first-start settings that could not be saved show their log, '
+        'and Copy details names it', (tester) async {
+      final opened = stubOpenFolder();
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final engine = FakeEngine(step: Duration.zero)..preseedFailure = failure;
+      final s = await start(tester, engine);
+      // Tall enough for the whole page: it builds only what it shows.
+      tester.view.physicalSize = const Size(1600, 2200);
+      await tap(tester, key('device-anbernic-rg-arc-d'));
+      await next(tester);
+      await tester.enterText(key('preseed-root'), '/media/data');
+      await tester.pumpAndSettle();
+      await tap(tester, key('run-preseed'));
+      final path = s.preseedLogPath!;
+      // Shown once, inside the notice.
+      expect(key('log-file-path'), findsOneWidget);
+      expect(logLine(tester, key('preseed-error')), path);
+      Finder inNotice(String k) =>
+          find.descendant(of: key('preseed-error'), matching: key(k));
+      await tap(tester, inNotice('open-log-folder'));
+      expect(opened, [logFolderOf(path)]);
+      await tap(tester, inNotice('copy-details'));
+      expect(copied, contains('log file: $path'));
+      expect(copied, contains(failure.message));
     });
 
     test('an unlock run keeps its log path', () async {

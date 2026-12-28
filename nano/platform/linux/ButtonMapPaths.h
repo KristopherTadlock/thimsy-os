@@ -84,6 +84,10 @@ bool padCodesAt(const std::string& node, PadCodes* out);
 // padd writes may be cut short, so a player value whose name starts with it matches.
 std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::string>& playerValues);
 
+// The key thimsy-prop boot writes the printed name of the handheld's button under (device.json's
+// pad.labels, by the button's gamepad.rst name); "" for a code that is none of a pad's 13 buttons.
+std::string buttonLabelKey(int evdev);
+
 // The readers' places from RetroArch's files (Launcher::retroarchFiles), the pad in hand and the
 // emulator definitions (emulatorDefinitions(); empty: the constants alone). coreDir: the folder
 // the launcher loads cores from (Launcher Options::coreDir).

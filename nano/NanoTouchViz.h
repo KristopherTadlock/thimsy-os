@@ -238,8 +238,10 @@ class EvdevBatch {
         Slot& s = mPend[slot];
         switch (code) {
             case kAbsMtTrackingId:
+                // The id the slot already has is the same contact: resync() read it from the device
+                // before the event that brought it was read.
+                if (value >= 0 && value != s.id) mNewId[slot] = true;
                 s.id = value;
-                if (value >= 0) mNewId[slot] = true;
                 break;
             case kAbsMtPositionX: s.x = value; s.hasX = true; break;
             case kAbsMtPositionY: s.y = value; s.hasY = true; break;
@@ -253,7 +255,7 @@ class EvdevBatch {
     // A drop was read to its end: the caller reads the device (EVIOCGMTSLOTS) and calls resync().
     bool needsResync() const { return mResync || mDropping; }
 
-    // The device's state after a drop or when the reader starts: its slot selector, BTN_TOUCH, and
+    // The device's state after a drop, a drain or when the reader starts: its slot selector, BTN_TOUCH, and
     // per slot (n of them) the tracking id and raw position. Applied as one report.
     template <typename Map>
     bool resync(Model& m, int slot, bool btn, const int* ids, const int* xs, const int* ys, int n,
@@ -267,7 +269,7 @@ class EvdevBatch {
             const int id = i < n ? ids[i] : -1;
             if (id >= 0 && id != mDone[i].id) mNewId[i] = true;
             s.id = id;
-            if (id >= 0) {
+            if (i < n) {   // a lifted slot's too: the next contact sends only what differs from them
                 s.x = xs[i]; s.y = ys[i];
                 s.hasX = s.hasY = true;
             }

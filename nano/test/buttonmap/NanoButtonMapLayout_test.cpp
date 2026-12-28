@@ -61,6 +61,11 @@ std::string firstFile(const std::vector<std::string>& c) {
 
 std::string top() { return getenv("ANDROID_BUILD_TOP") ? getenv("ANDROID_BUILD_TOP") : nanoDir() + "/../../../.."; }
 
+std::string realPath(const std::string& p) {   // a symlink's target must not hang on the working folder
+    char out[PATH_MAX];
+    return realpath(p.c_str(), out) ? out : p;
+}
+
 const Assets& assets() {
     static Catalog cat;
     static Assets a = [] {
@@ -234,6 +239,52 @@ TEST(ButtonMapLayout, RulesAtEverySize) {
             ASSERT_TRUE(layout(sc.second, assets(), sz.w, sz.h, &again));
             EXPECT_EQ(d, dump(again));
         }
+    }
+}
+
+// A note in a language without spaces between its words breaks where the menus' own text does: no line starts
+// with a Thai vowel or tone mark, or with Japanese closing punctuation or the long vowel mark, and none ends
+// with a Thai leading vowel or an opening bracket. (The fonts here have none of these characters: each is as
+// wide as the empty box, so lines wrap all the same.)
+TEST(ButtonMapLayout, ThaiAndJapaneseLineBreaks) {
+    Scene base;
+    for (const auto& sc : scenes())
+        if (sc.first == "snes") base = sc.second;
+    ASSERT_FALSE(base.rows.empty());
+    const auto marks = [](const std::string& s) {   // its characters, all of three bytes
+        std::set<std::string> out;
+        for (size_t i = 0; i + 3 <= s.size(); i += 3) out.insert(s.substr(i, 3));
+        return out;
+    };
+    const std::set<std::string> neverFirst =
+        marks("\u0E30\u0E31\u0E32\u0E33\u0E34\u0E35\u0E36\u0E37\u0E38\u0E39\u0E47\u0E48\u0E49\u0E4A\u0E4B\u0E4C。、」）ー");
+    const std::set<std::string> neverLast = marks("\u0E40\u0E41\u0E42\u0E43\u0E44「（");
+    for (const std::string& part : {std::string("กดปุ่มนี้ค้างไว้เพื่อเปิดเมนูและเลือกเกมที่ต้องการเล่นต่อ"),
+                                    std::string("設定は「コントローラー」の画面で変えられます。（いつでも元に戻せます。）")}) {
+        const std::string note = part + part + part;
+        Scene s = base;
+        s.notes = {note};
+        int wrapped = 0;
+        for (const Size sz : kSizes) {
+            SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+            Layout L;
+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+            std::vector<std::string> lines;
+            std::string joined;
+            for (const auto& t : L.fixed)
+                if (note.find(t.text) != std::string::npos) {
+                    lines.push_back(t.text);
+                    joined += t.text;
+                }
+            EXPECT_EQ(note, joined) << dump(L);
+            for (size_t i = 1; i < lines.size(); i++) {
+                wrapped++;
+                ASSERT_GE(lines[i - 1].size(), 3u);
+                EXPECT_EQ(0u, neverFirst.count(lines[i].substr(0, 3))) << lines[i];
+                EXPECT_EQ(0u, neverLast.count(lines[i - 1].substr(lines[i - 1].size() - 3))) << lines[i - 1];
+            }
+        }
+        EXPECT_GT(wrapped, 0);
     }
 }
 
@@ -743,6 +794,29 @@ const TextBox* textOf(const Item& it, const std::string& text) {
 
 }  // namespace
 
+// Settings > Font Size at its largest (1.30) on the small screens: the text is larger where nothing wraps,
+// never smaller than at the normal size, and everything still has its place.
+TEST(ButtonMapLayout, LargestFontSize) {
+    EXPECT_EQ(21, bodyPxFor(640, 480, 1.30f));
+    EXPECT_EQ(31, bodyPxFor(720, 720, 1.30f));
+    for (const auto& sc : scenes())
+        for (const Size sz : {Size{640, 480}, Size{720, 720}}) {
+            SCOPED_TRACE(sc.first + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h));
+            Layout normal, large;
+            ASSERT_TRUE(layout(sc.second, assets(), sz.w, sz.h, &normal));
+            Scene s = sc.second;
+            s.fontScale = 1.30f;
+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &large));
+            const std::string d = dump(large);
+            EXPECT_GE(large.bodyPx, normal.bodyPx) << d;
+            if (sc.first == "snes" || sc.first == "n64_table") EXPECT_EQ(bodyPxFor(sz.w, sz.h, 1.30f), large.bodyPx) << d;
+            checkInside(large, d);
+            for (const auto& it : large.items) EXPECT_LE(it.h, large.body.h) << d;
+            if (!s.rows.empty()) EXPECT_EQ((int)s.rows.size(), large.rowsPlaced) << d;
+            EXPECT_EQ((int)s.hotkeys.size(), large.hotkeysPlaced) << d;
+        }
+}
+
 // Cases 19, 20, 21: the table's third column at every size (portrait too: the label under the console
 // name), a 24-character label wrapping inside its column, every row once, right to left mirrored.
 TEST(ButtonMapLabelsLayout, ThreeColumnTable) {
@@ -891,6 +965,26 @@ TEST(ButtonMapLabelsLayout, CutCharacterAndFallbackFontAlone) {
     EXPECT_TRUE(layout(s, a, 640, 480, &L));
     a.fallbackFonts.clear();
     EXPECT_FALSE(layout(s, a, 640, 480, &L));
+}
+
+// A Chinese Nano asks for the CJK collection's third face: a plain font under that name has only one, which
+// draws.
+TEST(ButtonMapLabelsLayout, ACollectionWithoutTheLanguagesFaceDrawsWithItsFirst) {
+    char dir[] = "/tmp/bmapttcXXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != nullptr);
+    const std::string ttc = std::string(dir) + "/NotoSansCJK-Regular.ttc";
+    const std::string font = realPath(assets().fontPath);
+    ASSERT_EQ(symlink(font.c_str(), ttc.c_str()), 0);
+    Assets a = assets();
+    a.fallbackFonts = {ttc};
+    a.fontPath = "/nonexistent.ttf";
+    Layout first, third;
+    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &first));
+    a.cjkFace = 2;
+    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &third));
+    EXPECT_EQ(dump(first), dump(third));
+    unlink(ttc.c_str());
+    rmdir(dir);
 }
 
 // Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded

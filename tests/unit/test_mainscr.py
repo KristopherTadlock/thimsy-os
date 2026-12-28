@@ -154,7 +154,7 @@ class PanelTouch(dual.Sections):
         ps3 = self.left(PS3)
         size = dual.function(ps3, "bool NanoMenu::touchSpaceSize(float& w, float& h) const {")
         self.assertIn("mSecondaryCreatedSize[0].first", size)
-        mapper = dual.function(ps3, "bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {")
+        mapper = dual.function(ps3, "bool NanoMenu::touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py) {")
         self.assertIn("const bool panelSpace = touchSpaceSize(spaceW, spaceH);", mapper)
         self.assertIn("if (!panelSpace && (mOverlayMode || (sDrmGlRotation && !sDrmActive))) {", mapper)
         self.assertIn("px = nx * spaceW;", mapper)

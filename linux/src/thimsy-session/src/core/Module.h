@@ -242,6 +242,9 @@ class Services {
     virtual void wakeScreen(const std::string& /*why*/) {}
     virtual void keepScreenOff(const std::string& /*why*/) {}
     virtual bool screenKeptOff() const { return false; }
+    // - powerPressed: Power was pressed since this sleep turned the screen off, also when nobody has
+    //   handled the press yet; true as well when that cannot be told. Such a wake is never kept dark.
+    virtual bool powerPressed() { return true; }
 };
 
 class ModuleHost;
@@ -322,10 +325,11 @@ class Context {
     // Services::portRuns: before a port's first process, and once its last is gone.
     void portRuns(bool on);
 
-    // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
+    // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff, powerPressed).
     void wakeScreen(const std::string& why);
     void keepScreenOff(const std::string& why);
     bool screenKeptOff() const;
+    bool powerPressed();
 
  private:
     friend class ModuleHost;

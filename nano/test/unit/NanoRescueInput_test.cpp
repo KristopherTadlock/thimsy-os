@@ -41,6 +41,34 @@ TEST(RescueInput, ReleasesDoNothing) {
         EXPECT_FALSE(d.feed(3, kEvKey, code, 0, 0).has_value()) << code;
 }
 
+TEST(RescueInput, AnotherPlayersFunctionButtonAndBackHoldNothing) {
+    // Controller Enable off: a second player's controller moves in the menu, and never opens it.
+    Decoder d = decoder();
+    d.setGuest(7, true);
+    EXPECT_FALSE(d.feed(7, kEvKey, kFn, 1, 100).has_value());
+    EXPECT_FALSE(d.functionHeld());
+    EXPECT_FALSE(d.feed(7, kEvKey, kFn, 0, 200).has_value());
+    EXPECT_TRUE(is(d.feed(7, kEvKey, kBtnDpadUp, 1, 300), Key::Up));
+    EXPECT_TRUE(is(d.feed(7, kEvKey, kBtnA, 1, 300), Key::A));
+    // Nor does it end player 1's hold.
+    d.feed(3, kEvKey, kFn, 1, 1000);
+    d.feed(7, kEvKey, kFn, 1, 1500);
+    d.feed(7, kEvKey, kFn, 0, 1600);
+    EXPECT_EQ(d.functionHeldMs(3000), 2000);
+    EXPECT_TRUE(is(d.feed(3, kEvKey, kFn, 0, 3000), Key::Function));
+    // Where Back is the function button too, its Back is B alone.
+    Decoder s([](int) { return false; }, [](int c) { return c == kKeyBack; }, true);
+    s.setGuest(7, true);
+    EXPECT_TRUE(is(s.feed(7, kEvKey, kKeyBack, 1, 0), Key::B));
+    EXPECT_FALSE(s.functionHeld());
+    s.forget(7);   // its number goes to another device
+    s.feed(7, kEvKey, kKeyBack, 1, 0);
+    EXPECT_TRUE(s.functionHeld());
+    s.setGuest(7, true);   // switched during the hold: the release still ends it
+    s.feed(7, kEvKey, kKeyBack, 0, 500);
+    EXPECT_FALSE(s.functionHeld());
+}
+
 TEST(RescueInput, AutoRepeatMovesButNeverChooses) {
     // A held A must not walk through the confirm dialog (A opens it, a repeat would answer it).
     Decoder d = decoder();
@@ -77,6 +105,16 @@ TEST(RescueInput, TheStickPastHalfWayWithHysteresis) {
     // The default range (a signed 16-bit stick) on another device.
     EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, 30000, 0), Key::Right));
     EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, -30000, 0), Key::Left));
+}
+
+// A USB touch monitor (0..32767) or a pad's motion sensors: nano_rescue gives what is no stick an empty range.
+TEST(RescueInput, AnEmptyRangeMovesNothing) {
+    Decoder d = decoder();
+    d.setRange(5, kAbsX, {0, 0});
+    d.setRange(5, kAbsY, {0, 0});
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 30000, 0).has_value());
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsY, 30000, 0).has_value());
+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 0, 0).has_value());
 }
 
 TEST(RescueInput, OtherAxesAndKeysAreIgnored) {

@@ -5,7 +5,8 @@
 // supplies read, the 20 % and 10 % warnings once each while discharging (re-armed by outside power
 // or the level back over 25 %), the notice in toast.json and sys.gammaos.prompt.toast, the empty
 // battery (0 %, or under device.json power.shutdown_mv) read again 10 s later, then the notice and the
-// orderly power-off 3 s after it, outside power stopping it, and a charger too weak to.
+// orderly power-off 3 s after it, outside power or a level put right in a sleep stopping it, and a
+// charger too weak to.
 #include <memory>
 #include <string>
 
@@ -53,6 +54,24 @@ TEST(BatterySupplies, ReadsTheBatteryAndTheChargers) {
     s = readSupplies(r2.services.sysfs());
     EXPECT_EQ(s.percent, 50);
     EXPECT_TRUE(s.externalPower);   // a full battery is on outside power
+}
+
+// The charger's own word decides. RK817's driver tells of a pulled cable before it reads the battery's
+// new status, so "Charging" stands beside online 0 when the event is handled.
+TEST(BatterySupplies, APulledChargerIsOutWhateverTheBatteryStillSays) {
+    for (const char* status : {"Charging", "Full"}) {
+        Rig r(makeBatteryModule());
+        battery(&r, 60, status);
+        charger(&r, false);
+        EXPECT_FALSE(readSupplies(r.services.sysfs()).externalPower) << status;
+        r.services.supply("usb", "USB", {{"online", "1"}});   // another one is in
+        EXPECT_TRUE(readSupplies(r.services.sysfs()).externalPower) << status;
+    }
+    // A charger whose online cannot be read says nothing: the battery's word counts.
+    Rig r(makeBatteryModule());
+    battery(&r, 60, "Charging");
+    r.services.supply("ac", "Mains", {});
+    EXPECT_TRUE(readSupplies(r.services.sysfs()).externalPower);
 }
 
 TEST(BatteryWarner, OnceAtLowOnceAtCriticalRearmedByPowerOrALevelBackUp) {
@@ -150,6 +169,42 @@ TEST(BatteryModule, AReadingThatRecoversIsNotEmpty) {
     EXPECT_TRUE(r.services.logged("not empty after all"));
 }
 
+// Power tapped while the notice shows. The timers stand still in the sleep; RK817's driver puts the
+// drifted level right at the wake, and the rest of the 3 s runs out after it.
+TEST(BatteryModule, ALevelPutRightInASleepDuringTheNoticeIsNotEmpty) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Discharging");
+    r.start();
+    r.advance(11000);   // confirmed at 10 s; power-off due at 13 s
+    EXPECT_TRUE(r.services.logged("powering off in 3 s"));
+    battery(&r, 12, "Discharging");
+    r.sleepSteps(SleepPhase::PostWake);
+    r.advance(5000);
+    EXPECT_TRUE(r.services.requests.empty());
+    EXPECT_TRUE(r.services.logged("not empty after all"));
+    // Empty later: the 10 s and the notice's 3 s from the start, then the power-off.
+    battery(&r, 0, "Discharging");
+    r.uevent();
+    r.advance(12999);
+    EXPECT_TRUE(r.services.requests.empty());
+    r.advance(1);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
+}
+
+TEST(BatteryModule, ABatteryStillEmptyAfterASleepDuringTheNoticePowersOff) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Discharging");
+    r.start();
+    r.advance(11000);
+    r.sleepSteps(SleepPhase::PostWake);
+    r.advance(1999);
+    EXPECT_TRUE(r.services.requests.empty());
+    r.advance(1);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
+}
+
 TEST(BatteryModule, OutsidePowerStopsTheEmptyShutdown) {
     Rig r(makeBatteryModule());
     battery(&r, 0, "Discharging");
@@ -192,6 +247,22 @@ TEST(BatteryModule, AnEmptyBatteryThatChargesStaysOn) {
         EXPECT_TRUE(r.services.requests.empty()) << status;
         EXPECT_EQ(toast(&r), "") << status;
     }
+}
+
+// A battery that charges is never powered off or warned about, not even beside a charger that says
+// offline: after an unplug the status is a few seconds old, and the next read finds it gone.
+TEST(BatteryModule, ABatteryThatChargesIsNotEmptyBesideAnOfflineCharger) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Charging");
+    charger(&r, false);
+    r.start();
+    r.advance(30000);
+    EXPECT_TRUE(r.services.requests.empty());
+    EXPECT_EQ(toast(&r), "");
+    battery(&r, 0, "Discharging");   // the cable is out indeed: the 60 s read
+    r.advance(30000 + 10000 + 3000);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
 }
 
 // Plugged in during the notice. RK817's driver still says "Discharging" for up to 8 s: the 10 s start

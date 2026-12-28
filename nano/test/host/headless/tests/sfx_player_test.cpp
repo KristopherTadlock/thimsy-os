@@ -53,8 +53,8 @@ NanoIcyDemux::NanoIcyDemux(const std::string&, NanoAudioPlayer*, Codec) {}
 NanoIcyDemux::~NanoIcyDemux() {}
 bool NanoIcyDemux::start() { return false; }
 void NanoIcyDemux::requestStop() {}
-bool tsNeedsDescramble(int, int&) { return false; }
-AMediaDataSource* tsMakeDataSource(int, off64_t, int, void**, bool) { return nullptr; }
+bool tsNeedsDescramble(int, nanots::MarkedProgram&, bool) { return false; }
+AMediaDataSource* tsMakeDataSource(int, off64_t, const nanots::MarkedProgram&, void**, bool) { return nullptr; }
 void tsFreeDataSource(AMediaDataSource*, void*) {}
 }  // namespace android
 

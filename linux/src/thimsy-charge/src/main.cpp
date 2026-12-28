@@ -80,6 +80,8 @@ class App {
         const Reading first = readSupply(root_);
         say("start: " + describe(first));
         apply(core_.start(bootNow(), first));
+        // Held since before the key was opened: its 2 s run from here.
+        if (keys_.downAtOpen()) apply(core_.powerKey(bootNow(), true));
         while (core_.exited() == Exit::None && !gStop && !failed_) {
             if (core_.shouldSuspend()) suspend();
             waitAndHandle();

@@ -18,9 +18,6 @@
 
 #include "EqProps.h"
 
-#include <errno.h>
-#include <inttypes.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <cutils/properties.h>
@@ -46,21 +43,24 @@ const char* const kEqKeys[] = {
     "persist.sys.gammaeq.postgain_db",
     "persist.sys.gammaeq.preamp_db",
     "persist.sys.gammaeq.spk_only",
-    // CrystalizerLite (cryst.limit: the menu's row; the stage does not read it).
+    // Crystalizer.
     "persist.sys.spk.cryst",
     "persist.sys.spk.cryst.amount",
     "persist.sys.spk.cryst.hz",
-    "persist.sys.spk.cryst.limit",
     "persist.sys.spk.cryst.mix",
     "persist.sys.spk.cryst.postgain_db",
     "persist.sys.spk.cryst.pregain_db",
-    "persist.sys.spk.cryst.seq",
-    // Low Band Protector.
+    // The five bands.
+    "persist.sys.spk.eq.bass",
+    "persist.sys.spk.eq.high_mid",
+    "persist.sys.spk.eq.low_mid",
+    "persist.sys.spk.eq.mid",
+    "persist.sys.spk.eq.treble",
+    // Bass Limiter.
     "persist.sys.spk.lbp",
     "persist.sys.spk.lbp.atk",
     "persist.sys.spk.lbp.fc",
     "persist.sys.spk.lbp.rel",
-    "persist.sys.spk.lbp.seq",
     "persist.sys.spk.lbp.thr",
     // Mid Protector.
     "persist.sys.spk.mp",
@@ -68,35 +68,16 @@ const char* const kEqKeys[] = {
     "persist.sys.spk.mp.hpf",
     "persist.sys.spk.mp.lpf",
     "persist.sys.spk.mp.rel",
-    "persist.sys.spk.mp.seq",
     "persist.sys.spk.mp.thr",
-    // The speaker PEQ's two stages.
-    "persist.sys.spk.peq",
-    "persist.sys.spk.peq.a1",
-    "persist.sys.spk.peq.a2",
-    "persist.sys.spk.peq.b0",
-    "persist.sys.spk.peq.b1",
-    "persist.sys.spk.peq.b2",
-    "persist.sys.spk.peq.keepheadroom",
-    "persist.sys.spk.peq.limit",
-    "persist.sys.spk.peq.pregain",
+    // The menu's counter: Android's AudioFlinger loads the settings again when it moves.
     "persist.sys.spk.peq.seq",
-    "persist.sys.spk.peq2",
-    "persist.sys.spk.peq2.a1",
-    "persist.sys.spk.peq2.a2",
-    "persist.sys.spk.peq2.b0",
-    "persist.sys.spk.peq2.b1",
-    "persist.sys.spk.peq2.b2",
-    "persist.sys.spk.peq2.seq",
-    // StereoWidenerHB (wide.fc: the menu's Widener Centre; the stage's corner is wide.hpf).
+    // Stereo Widener.
     "persist.sys.spk.wide",
     "persist.sys.spk.wide.amount",
-    "persist.sys.spk.wide.fc",
     "persist.sys.spk.wide.hpf",
     "persist.sys.spk.wide.limit",
     "persist.sys.spk.wide.mix",
     "persist.sys.spk.wide.pre",
-    "persist.sys.spk.wide.seq",
     // The session's.
     kKeyAudioCard,
     kKeyHeadphones,
@@ -137,19 +118,6 @@ bool androidBool(const std::string* value, bool def) {
     return def;
 }
 
-int32_t androidInt32(const std::string* value, int32_t def) {
-    if (value == nullptr || value->empty()) return def;
-    const std::string v = value->substr(0, PROPERTY_VALUE_MAX - 1);
-    const int saved = errno;
-    errno = 0;
-    char* end = nullptr;
-    const intmax_t r = strtoimax(v.c_str(), &end, 0);
-    const bool overflow = (r == INTMAX_MIN || r == INTMAX_MAX) && errno == ERANGE;
-    errno = saved;
-    if (overflow || end == v.c_str() || r < INT32_MIN || r > INT32_MAX) return def;
-    return static_cast<int32_t>(r);
-}
-
 }  // namespace thimsyeq
 
 // ---- compat/cutils/properties.h ----------------------------------------------------------------
@@ -169,8 +137,4 @@ int property_get(const char* key, char* value, const char* default_value) {
 
 int8_t property_get_bool(const char* key, int8_t default_value) {
     return thimsyeq::androidBool(thimsyeq::currentValue(key), default_value != 0) ? 1 : 0;
-}
-
-int32_t property_get_int32(const char* key, int32_t default_value) {
-    return thimsyeq::androidInt32(thimsyeq::currentValue(key), default_value);
 }

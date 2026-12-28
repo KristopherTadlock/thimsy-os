@@ -217,6 +217,29 @@ void main() {
     expect(shownDeviceIds(tester), hasLength(14));
   });
 
+  testWidgets('a search for a device the filter hides offers to show it', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, key('works-here'));
+    await search(tester, 'mangmi');
+    expect(key('device-no-results'), findsOneWidget);
+    expect(
+      find.text("This computer can't install any of these devices"),
+      findsOneWidget,
+    );
+    expect(key('device-no-results-clear'), findsNothing);
+    // The search stays, so the device itself comes up.
+    await tap(tester, key('device-show-all'));
+    expect(shownDeviceIds(tester), {'mangmi-air-x'});
+
+    // A word no device has is still about the spelling, filter or not.
+    await tap(tester, key('works-here'));
+    await search(tester, 'zzz');
+    expect(find.text('No devices match “zzz”'), findsOneWidget);
+    expect(key('device-show-all'), findsNothing);
+  });
+
   testWidgets('planned devices say so and are not offered as installable', (
     tester,
   ) async {

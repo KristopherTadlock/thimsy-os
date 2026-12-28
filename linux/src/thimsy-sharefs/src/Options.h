@@ -19,6 +19,8 @@
 // comes through --password-fd, read to its end.
 #pragma once
 
+#include <stdint.h>
+
 #include <string>
 #include <vector>
 
@@ -45,6 +47,11 @@ struct Options {
     std::string spoolDir;       // where a file being written is kept until it is sent
     int gid = -1;               // the group the share's files show (-1: this process's own)
     bool probeOnly = false;     // reach the server, print "ok" or the error, exit (by hand)
+    // Not on the command line; the tests make them small. A transfer that moves nothing for quietS
+    // seconds is ended. Once a WebDAV upload is out, its answer may take a second more for each
+    // quietStep bytes: a proxy hands the file on only then, or the server moves it to another disk.
+    int quietS = 30;
+    uint64_t quietStep = 16u << 20;
 };
 
 // args: argv without the program. False with *err for an unknown option, a missing value, a bad

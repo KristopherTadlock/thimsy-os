@@ -15,7 +15,8 @@
 #                    itself, through the NDK calls (compat/src/ndk_media_ffmpeg.cpp,
 #                    imagereader_linux.cpp) and the Linux NanoAc3
 #   yuvcopy_test     decoded pictures into NanoVideo's texture (media/GlConsumerLinux.cpp, YuvCopy.cpp)
-#                    over a stand-in EGL and GLES; needs their headers (libegl-dev, libgles-dev)
+#                    over a stand-in EGL and GLES; needs their headers (libegl-dev, libgles-dev). It has
+#                    a policy() of its own, with a decoder, so V4l2Probe.cpp is left out
 # Without FFmpeg's development files the two are left out and said so, and with THIMSY_NEED_FFMPEG=1
 # (as on GitHub) check fails; the image's build compiles the same files against thimsy-ffmpeg.
 PLAT_TESTS += mediamime_test mediacsd_test ac3frame_test yuvlayout_test
@@ -29,7 +30,7 @@ PLAT_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(PLAT_MED
 ifeq ($(PLAT_HAVE_FFMPEG),yes)
 PLAT_TESTS += media_test yuvcopy_test
 PLAT_SRCS_yuvcopy_test := media/GlConsumerLinux.cpp media/YuvCopy.cpp media/YuvLayout.cpp media/MediaSink.cpp \
-	media/PrimeImport.cpp media/PrimeFrame.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp
+	media/PrimeImport.cpp media/PrimeFrame.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp
 PLAT_SRCS_media_test := media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp media/Ac3Frame.cpp \
 	media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp media/PrimeFrame.cpp
 PLAT_NANO_SRCS_media_test := compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp

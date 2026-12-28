@@ -38,10 +38,11 @@ NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url, const std::funct
                                         std::string* playUrl) {
     const mediafetch::Station s = mediafetch::askStation(url, cancel);
     *playUrl = s.url;
+    if (s.hls) return kHls;
     switch (s.sniff) {
         case mediafetch::IcySniff::kOgg: return kOgg;
         case mediafetch::IcySniff::kAac: return kAac;
-        default: return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
+        default: return kUnknown;   // MP3 / unknown -> stays on the AMediaExtractor path, as HLS does
     }
 }
 

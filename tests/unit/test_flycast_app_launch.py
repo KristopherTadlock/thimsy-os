@@ -24,9 +24,9 @@ COMPONENT = f"{PKG}/{ALIAS}"
 
 
 def shipped(rel):
-    """REL as the release ships it: the file the patch creates, else the patch's lines of one it changes."""
+    """REL as the release ships it: nano/'s copy, the file the patch creates, else the patch's lines of one it changes."""
     patch = util.thimsy_patch(text=True)
-    text = arrangement.new_file(patch, rel) or arrangement.section_post(patch, rel)
+    text = arrangement.nano_file(rel) or arrangement.new_file(patch, rel) or arrangement.section_post(patch, rel)
     if text is None:
         raise AssertionError(f"{rel} is not in the patch")
     return text
@@ -49,14 +49,14 @@ class FlycastAppLaunch(util.TestCase):
         self.assertIn(COMPONENT, template)
 
     def test_opening_the_app_uses_the_table(self):
-        """The four places that open an app by itself (the overlay's Applications, the second screen's
+        """The places that open an app by itself (the overlay's Applications, the second screen's
         app list, the Control Center's bottom panel and its move to the panel) take the shell lookup from
         plainAppActCommand; none keeps its own resolve-activity text. The home's launch writes the
-        intent file from plainAppIntentTabbed. On the fork the Control Center's two go through the Apps
-        seam (nanoseam::apps::launchOnDisplay, platform/seams/Apps.h), whose firmware side takes the
-        lookup from plainAppActCommand (CU-SYNC54)."""
+        intent file from plainAppIntentTabbed. The second screen's list and the Control Center go through
+        startAppOnScreen to the Apps seam (nanoseam::apps::launchOnDisplay, platform/seams/Apps.h), whose
+        firmware side takes the lookup from plainAppActCommand (CU-SYNC54)."""
         overlay = shipped(f"{NANO}/NanoMenuOverlay.cpp")
-        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 1)   # the second screen's list
+        self.assertIn("startAppOnScreen(\"\", pkg, disp, ", overlay)   # the second screen's list
         self.assertEqual(overlay.count("nanolaunch::plainAppStartCommand(pkg)"), 2)
         # The Applications list, and a game whose system has neither template nor args (am start without a
         # target started nothing, after the running game was closed for it).
@@ -64,7 +64,8 @@ class FlycastAppLaunch(util.TestCase):
         game = game[:game.index("\n}\n")]
         self.assertIn("cmd = toks.empty() ? nanolaunch::plainAppStartCommand(pkg)", game)
         cc = shipped(f"{NANO}/NanoControlCenter.cpp")
-        self.assertEqual(cc.count("nanoseam::apps::launchOnDisplay("), 2)
+        self.assertEqual(cc.count("self->startAppOnScreen("), 2)   # beside the top app, and in its place
+        self.assertIn("nanoseam::apps::launchOnDisplay(stopPkg, pkg, display);", shipped(f"{NANO}/NanoSdMove.cpp"))
         apps = shipped(f"{NANO}/platform/firmware/Apps.cpp")
         on_display = apps[apps.index("void launchOnDisplay("):]
         on_display = on_display[:on_display.index("\n}\n")]

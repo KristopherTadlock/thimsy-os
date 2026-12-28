@@ -14,24 +14,73 @@
  * limitations under the License.
  */
 
-// The host's second screen seam (platform/seams/SecondScreen.h): none, as Android's (the headless
-// scenarios have one screen). Linux's is tested in platform/linux/tests/secondscreen_test.cpp.
+// The host's second screen seam (platform/seams/SecondScreen.h): none, as Android's, unless a scenario
+// arranges Dual Screen with sys.thimsy.host.second_screen "panel" (test/host/scenarios/overlay_dual_*):
+// the main screen is a monitor then and the second one the handheld's panel, a surface nobody shows.
+// Linux's is tested in platform/linux/tests/secondscreen_test.cpp.
 
 #include "platform/seams/SecondScreen.h"
+
+#include <EGL/egl.h>
+#include <cutils/properties.h>
+
+#include <string>
 
 namespace nanoseam {
 namespace secondscreen {
 
-bool available() { return false; }
-bool poll(State*) { return false; }
-bool create(void*, void*, void*, Created* out) {
-    *out = Created();
-    return false;
+namespace {
+
+constexpr int kPanelSize = 720;   // the RG Cube's
+
+EGLSurface sSurface = EGL_NO_SURFACE;
+bool sOn = false;   // what poll() last reported
+
+bool arranged() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.thimsy.host.second_screen", v, "");
+    return std::string(v) == "panel";
 }
-bool owns(void*) { return false; }
-void bind(void*) {}
-bool present(void*, void*) { return false; }
-void release() {}
+
+}  // namespace
+
+bool available() { return arranged(); }
+
+bool poll(State* out) {
+    const bool on = arranged();
+    if (on == sOn) return false;
+    sOn = on;
+    *out = State();
+    out->on = on;
+    out->id = on ? 1 : 0;
+    out->mainIsMonitor = on;
+    return true;
+}
+
+bool create(void* eglDisplay, void* eglConfig, void* /*eglContext*/, Created* out) {
+    *out = Created();
+    const EGLint attrs[] = {EGL_WIDTH, kPanelSize, EGL_HEIGHT, kPanelSize, EGL_NONE};
+    sSurface = eglCreatePbufferSurface(static_cast<EGLDisplay>(eglDisplay), static_cast<EGLConfig>(eglConfig), attrs);
+    if (sSurface == EGL_NO_SURFACE) return false;
+    out->eglSurface = sSurface;
+    out->width = kPanelSize;
+    out->height = kPanelSize;
+    return true;
+}
+
+bool owns(void* eglSurface) {
+    return sSurface != EGL_NO_SURFACE && static_cast<EGLSurface>(eglSurface) == sSurface;
+}
+
+void bind(void*) {}   // drawn into the surface itself
+
+bool present(void* eglDisplay, void* eglSurface) {
+    if (!owns(eglSurface)) return false;
+    eglSwapBuffers(static_cast<EGLDisplay>(eglDisplay), static_cast<EGLSurface>(eglSurface));
+    return true;
+}
+
+void release() { sSurface = EGL_NO_SURFACE; }   // the caller destroyed it
 
 }  // namespace secondscreen
 }  // namespace nanoseam

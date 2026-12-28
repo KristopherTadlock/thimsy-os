@@ -81,6 +81,7 @@ PROGRAMS = {
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "wifiradio": ("NanoWifiRadio.h", None, "test/unit/NanoWifiRadio_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
+    "thaimarks": ("NanoThaiMarks.h", None, "test/unit/NanoThaiMarks_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
     "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
     "overlaygate": ("NanoOverlayGate.h", None, "test/unit/NanoOverlayGate_test.cpp"),
@@ -89,7 +90,7 @@ PROGRAMS = {
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (its digests go through
 # NanoDigest.h's EVP calls, which OpenSSL 3 doesn't deprecate, CU-W40-A3-4).
 FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
-ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoDigest.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
+ENGINE_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoDigest.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
                   "test/unit/nano_test_util.h", "test/unit/nano_test_zip.h")
 ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
 # Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
@@ -125,7 +126,7 @@ MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h", 
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
                                     "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h",
                    "NanoPadTransform.h", "NanoSlots.h", "NanoSystemsHeal.h",
@@ -262,6 +263,7 @@ def sources_or_skip(case, rels, patch_text):
 # longer finds what it reads would pass by not running.
 MAY_SKIP = {
     "ButtonMapContext.EveryShippedSystemHasAMap": "needs the base's emulator catalogue: check-unit runs it",
+    "FileJob.ExplorerMoveToAFolderOfAnotherGroupCopies": "needs a user in a second group, or root",
     "FileJob.BackupToAnotherDriveIsFlushedBeforeTheOriginalGoes": "needs /dev/shm apart from the temporary folder",
     "EmuMove.AFailingCardDoesNotStopWhatGoesToAnotherDrive": "needs /dev/shm apart from the temporary folder",
     "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles": "needs a folder it cannot write in (not as root)",
@@ -1175,6 +1177,11 @@ class HostTests(util.TestCase):
         for name in ("NanoSlots.ParsesTheSlotsFile", "NanoSlots.RunnerPorts", "NanoSlots.RunnerInputWritesGoToTheDrainedPort",
                      "NanoSlots.RunnerInputReadsAreNeverRedirected", "NanoSlots.RunnerInputPortOneIsItself",
                      "NanoSlots.RunnerInputRangesAndReleases", "NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState",
+                     "NanoSlots.ALostReleaseIsLetGoWhenTheDevicesAreReadAgain",
+                     "NanoSlots.AStickLetGoOrHeldDuringLostEventsReadsAsItIsNow",
+                     "NanoSlots.AnAxisThatNeverSentAnEventIsNotFullLeft",
+                     "NanoSlots.APadAtRestLetsGoOfNothingAnotherPadHolds",
+                     "NanoSlots.ALostBackReleaseIsNoHold",
                      "NanoSlots.DeviceTypesAreAppliedOnlyWhereTheyDiffer",
                      "NanoSlots.ChainFindsTheFoldersByTheLibraryNameNotTheSoName",
                      "NanoSlots.ChainPrefersGameThenFolderThenCoreRemapAndStacksOverrides",
@@ -1237,9 +1244,13 @@ class HostTests(util.TestCase):
         # A launch of the app waits while Nano installs it (pm freezes the package meanwhile).
         patch = util.thimsy_patch(text=True)   # the series (CU-SYNC54-18)
         launch = arrangement.shipped_text(patch, f"{NANO}/NanoSdMove.cpp")
-        self.assertIn("    if (pkg.empty()) return;\n    // owner54-7", launch)
+        start = launch.index("void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {")
+        sync = launch[start:launch.index("\n}\n", start)]
         # Through the Apps seam (CU-SYNC56-5): the firmware waits in NanoMenuAppRefresh, Linux never does.
-        self.assertIn("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n", launch)
+        # Before anything is prepared in the app's files.
+        wait = sync.index("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n")
+        for prepares in ("emuSettingsSync(card", "nanohotkeys::provisionBeforeLaunch(", "nanodsl::beforeLaunch("):
+            self.assertLess(wait, sync.index(prepares), prepares)
         apps = arrangement.shipped_text(patch, f"{NANO}/platform/firmware/Apps.cpp")
         self.assertIn("void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }", apps)
         self.assertIn("void waitWhileAppRefreshes(const std::string& package) "
@@ -1322,6 +1333,8 @@ class HostTests(util.TestCase):
         for name in ("WriteBuffer.ReadsTheStatFile", "WriteBuffer.StartsAndSteps", "WriteBuffer.TheFirstLookAsksFor32MB",
                      "WriteBuffer.AFastCardGrowsQuicklyFromFourAndSettles",
                      "WriteBuffer.ASlowCardShrinksStraightToHalfASecondOfItsRate", "WriteBuffer.AStarvedCardAtFourGrows",
+                     "WriteBuffer.ACardInAStallIsGivenNoMoreData",
+                     "WriteBuffer.ASlowCardWithAnEmptyLookNowAndThenGrowsAtEveryLook",
                      "WriteBuffer.InternalStorageStartsAt32AndStays32To64", "WriteBuffer.TheCapStaysWithin4And64",
                      "WriteBuffer.TheSysctlsAreWrittenOnlyWhenTheCapChanges", "WriteBuffer.AllWritingEndedIs32Again",
                      "WriteBuffer.LooksAreLightUntilSomethingIsWritten", "WriteBuffer.TwoDevicesFollowTheSlowest",
@@ -1762,6 +1775,15 @@ class HostTests(util.TestCase):
                      "ShadowOffsetsAreWholePixelsOfAtLeastOne"):
             self.assertIn("[       OK ] GlyphPack." + name + "\n", proc.stdout)
 
+    def test_thai_marks(self):
+        """Where a Thai tone mark goes over a vowel, and a mark beside a tall consonant's stem (NanoThaiMarks)."""
+        proc = self.build_and_run("thaimarks")
+        for name in ("AToneMarkStandsClearOfTheVowelUnderIt", "AToneMarkBeforeSaraAmStandsOverItsRing",
+                     "AMarkAfterATallConsonantStandsBesideItsStem", "BothAtOnceAndAVowelUnderTheConsonantBetween",
+                     "WhatDoesNotCollideStaysWhereTheFontPutsIt", "AFontWhoseToneMarksAreHighAlreadyKeepsThem",
+                     "TheBoxesOfAFontWithoutThaiStayInTheirRow", "FindsTheToneMarksOfAText"):
+            self.assertIn("[       OK ] ThaiMarks." + name + "\n", proc.stdout)
+
     def test_bluetooth_rows(self):
         """The Quick Menu's Bluetooth list (test 57: a disconnected controller could only be paired again)."""
         proc = self.build_and_run_plain("btrows")
@@ -2065,11 +2087,12 @@ class UsbDockWiring(util.TestCase):
         # Since build 44 (item docknotice2) the notice on screen goes once it is no longer true, the
         # dock gone among those reasons.
         self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
-        # The periodic ROM rescan and the library scans that wait for storage.
+        # The periodic ROM rescan and the library scans that wait for storage; those wait for the
+        # File Explorer's own copy too, whose files have their names from the first byte.
         self.assertIn("(now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {\n"
                       "                        forceRescanAllSystems();\n", menu)
         for kind in ("music", "photo", "video"):
-            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow() && !mFeOp)\n", menu)
         # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
@@ -2686,6 +2709,18 @@ class MoveGateWiring(util.TestCase):
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
 
+    def test_an_adoption_that_waits_for_the_home_holds_no_launch(self):
+        """A new card's adoption goes on only at the home (emuSdTick), so under a browser opened meanwhile
+        every emulator was refused, "Emulator files are moving...", until the browser was left. Its settings
+        sync, once it runs, still holds them."""
+        move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        launched = 'property_get_bool("sys.gammaos.nano.app_launched", false)'
+        tick = SdAdoptWiring.body(move, "void NanoMenu::emuSdTick()")
+        self.assertLess(tick.index("    if (" + launched + ") {"), tick.index("emuMoveStart();"))
+        adopting = SdAdoptWiring.body(move, "bool NanoMenu::emuSdAdopting() const")
+        self.assertLess(adopting.index("if (mEmuSyncRunning.load() > 0) return true;"),
+                        adopting.index("return !mEmuSdAdoptStalled && !" + launched))
+
     def test_every_emulator_whose_files_move_is_known(self):
         """nanomovegate::emulatorPkgs names every package NanoSdMove.cpp's moves (kGroupPkg) and
         NanoEmuSync.cpp's syncs touch."""
@@ -2768,7 +2803,7 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('        mBusyLine1 = trDyn("Waiting for the microSD card...");\n', system)
         card = SdAdoptWiring.body(move, "bool NanoMenu::emuCardWaiting() const")
         self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
-        self.assertIn("        if (!ready) expected = sdSlotVolumeThere();", card)
+        self.assertIn("        if (!ready) expected = raw || sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
         self.assertTrue(card.endswith("\n    return waits;"), card[-200:])
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
@@ -2789,6 +2824,9 @@ class MoveGateWiring(util.TestCase):
         slot = SdAdoptWiring.body(volumes, "static bool sdSlotVolumeThere()")
         self.assertIn('sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2', slot)
         self.assertIn('strstr(real, "/mmc") != nullptr', slot)
+        # A card already mounted is not on its way: with another card in than the one adopted, an emulator
+        # opened from the RG DS's Control Center was refused for 15 s.
+        self.assertIn("&& !sdDeviceMounted(makedev(maj, min))", slot)
         self.assertNotIn("sdPublicVolumeThere", move)
         # And a launch waits for the screens to be arranged again after a dock notice (condition 8).
         self.assertIn("    if (dockArrangeWaiting()) return false;\n", system)
@@ -3075,7 +3113,8 @@ class LaunchHangWiring(util.TestCase):
 
     def test_the_panels_old_app_follows_the_keep_rule(self):
         o = self.overlay
-        panel = o[o.index("    const std::string oldPanel = "):o.index("    panelAppAdopt(pkg);", o.index("    const std::string oldPanel = "))]
+        panel = o[o.index("    const std::string oldPanel = "):]
+        panel = panel[:panel.index("\n}\n")]
         self.assertIn("in.old.onPanel = true;", panel)
         self.assertIn("backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel)", panel)
         self.assertIn("== nanolaunchguard::Step::ForceStopNow", panel)
@@ -3579,6 +3618,15 @@ class TriggerKeysWiring(util.TestCase):
         self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
                       self.side(f"{NANO}/LibretroRunner.h"))
 
+    def test_the_quick_resume_runner_reads_the_devices_again_after_lost_events(self):
+        """The rules are run by NanoSlots_test; here only that the loop asks: a drop is seen before an fd without a
+        port is dropped (Back can be on one), and the devices are read before the Back hold is judged."""
+        menu = self.side(f"{NANO}/NanoMenu.cpp")
+        loop = menu[menu.index("uint32_t inputGen = mInputGen;"):]
+        self.assertLess(loop.index("ev.code == SYN_DROPPED"), loop.index("if (port < 0 &&"))
+        self.assertLess(loop.index("quickResumeReadInput(runner, &backWasDown, &backPressStartMs);"),
+                        loop.index("if (backPressStartMs > 0 && !handoffFired) {"))
+
     def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
         """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
         and qs_summon raise, pop-up, Quick Resume splash, launch wait,
@@ -3760,6 +3808,15 @@ class OverlayGateWiring(util.TestCase):
             self.assertNotIn("mBmapOverTouchOnly", self.side(f"{NANO}/{rel}"), rel)
         # nano-144's NanoSuspendPlan.h is part of NanoOverlayPause.h on the fork (W39-SYNC035B).
         self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoOverlayPause.h"))
+
+    def test_the_button_map_has_the_users_font_size(self):
+        """Its table and its label editor alike (the sizes themselves: NanoButtonMapLayout_test)."""
+        body = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "static void bmapPrepareScene(NanoBmapUi* ui) {")
+        self.assertLess(body.index("s.fontScale = ps3::gFontScale"), body.index("if (ui->editing)"))
+        # Over a game the map can be the overlay's first picture, laid out before render() has read the setting.
+        over = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"),
+                         "void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {")
+        self.assertLess(over.index("refreshUserFontScale();"), over.index("bmapLayout(ui, mWidth, mHeight)"))
 
     def test_anbernic_start_asks_the_gate_over_a_game_only(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")

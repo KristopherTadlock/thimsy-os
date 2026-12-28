@@ -31,6 +31,7 @@
 
 #include "NanoButtonLabels.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoEsdeSystemName.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
 #include "NanoPackageMatch.h"
@@ -772,6 +773,13 @@ std::string emulatorForPackage(const std::vector<ProfileRef>& profiles, const st
     return std::string();
 }
 
+// The system the map draws for one Nano names: a second system of a platform ("psx_2") is drawn, and read
+// by the readers, as the first. Its labels keep its own name (Context.keySystem).
+std::string drawnSystem(const Catalog& cat, const std::string& systemId) {
+    const std::string first = android::esdesys::secondSystemOf(systemId);
+    return first.empty() || !knownSystem(cat, systemId).empty() || knownSystem(cat, first).empty() ? systemId : first;
+}
+
 }  // namespace
 
 std::string knownSystem(const Catalog& cat, const std::string& systemId) {
@@ -806,6 +814,7 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     c.browserTabs = in.browserTabs;
     c.browserNoBookmarks = in.browserNoBookmarks;
     if (!triggerOpens(in.trigger, in.where)) return c;
+    const std::string focusSystem = drawnSystem(cat, in.systemId), launchSystem = drawnSystem(cat, in.launchSystem);
     if (in.where == Where::kNanoMenus) {
         if (in.focus == ContextInputs::kFocusAppRow) {
             if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
@@ -841,9 +850,9 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         }
         // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
         // console the catalogue draws.
-        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, in.systemId).empty())) return Context();
+        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, focusSystem).empty())) return Context();
         c.kind = Context::kGame;
-        c.systemId = in.systemId;
+        c.systemId = focusSystem;
         if (c.systemId.empty() && !c.core.empty())
             if (const CoreMap* cm = cat.core(c.core); cm && !cm->systems.empty()) c.systemId = cm->systems[0];
         if (c.systemId.empty()) c.systemId = defaultSystemFor(c.emulator);
@@ -877,9 +886,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     c.package = in.fgPkg;
     if (c.emulator.empty()) {
         // Any other app gets nothing, unless it is the one Nano launched for a console it draws.
-        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, in.launchSystem).empty())
+        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, launchSystem).empty())
             return Context();
-        c.systemId = in.launchSystem;
+        c.systemId = launchSystem;
+        c.keySystem = in.launchSystem;
         c.romPath = in.launchGame;
         return c;
     }
@@ -888,8 +898,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         c.core = coreFromSo(hist ? in.historyCore : in.launchCore);
         c.romPath = hist ? in.historyPath : in.launchRom;
         const CoreMap* cm = c.core.empty() ? nullptr : cat.core(c.core);
-        if (!hist && !in.launchSystem.empty() && (!cm || !coreSystem(*cm, in.launchSystem).empty()))
-            c.systemId = in.launchSystem;
+        if (!hist && !launchSystem.empty() && (!cm || !coreSystem(*cm, launchSystem).empty()))
+            c.systemId = launchSystem;
         else if (cm && !cm->systems.empty())
             c.systemId = cm->systems[0];
         // The labels' key (wiibmap53): the game Nano launched keeps its list's folder, whether or not
@@ -917,7 +927,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         c.gameUnknown = true;
         return c;
     }
-    c.systemId = in.launchSystem.empty() ? defaultSystemFor(c.emulator) : in.launchSystem;
+    c.systemId = launchSystem.empty() ? defaultSystemFor(c.emulator) : launchSystem;
+    c.keySystem = in.launchSystem;
     c.romPath = in.launchGame;
     c.gameUnknown = in.launchSystem.empty() && in.launchGame.empty();
     return c;
@@ -1266,24 +1277,29 @@ const RuleAxis kRuleAxes[] = {
 };
 
 // The axis a rule names on gammapad's virtual pad, in that space: its right stick is ABS_Z and ABS_RZ and
-// its triggers ABS_BRAKE and ABS_GAS. It has no ABS_RX and ABS_RY, and gammapad ignores them: -1.
+// its triggers ABS_BRAKE and ABS_GAS. ABS_RX and ABS_RY, the menu's Right Stick X and Y, are the right stick
+// too (gammapad PadAxes.h ruleAxis).
 int gammapadRuleAxis(int code) {
     switch (code) {
         case padxform::kAbsZ: return padxform::kAbsRX;
         case padxform::kAbsRZ: return padxform::kAbsRY;
         case padxform::kAbsBrake: return padxform::kAbsZ;
         case padxform::kAbsGas: return padxform::kAbsRZ;
-        case padxform::kAbsRX:
-        case padxform::kAbsRY: return -1;
     }
     return code;
+}
+
+// The right stick's own code on that pad, for a rule that names it ABS_RX or ABS_RY; -1 for any other. Of
+// two Axis Remap or Axis to Button rules on the axis gammapad takes only the one with this code.
+int gammapadOwnAxis(int code) {
+    return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 }
 
 // The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
 // D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 // Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
 // sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
-// of its buttons as it is, and an inverted or scaled stick is still that stick.
+// of its buttons as it is (chordRows has a row for each combo), and an inverted or scaled stick is still that stick.
 PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
     padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
     c.invertLeft = c.invertRight = false;
@@ -1292,18 +1308,29 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
     c.combos.clear();
     if (pad.viaGammapad) {
         std::map<int, int> axes;
-        for (const auto& r : c.remapAxes) {
-            const int from = gammapadRuleAxis(r.first), to = gammapadRuleAxis(r.second);
-            if (from >= 0 && to >= 0) axes[from] = to;
-        }
+        for (const auto& r : c.remapAxes)
+            if (!c.remapAxes.count(gammapadOwnAxis(r.first)))
+                axes[gammapadRuleAxis(r.first)] = gammapadRuleAxis(r.second);
         c.remapAxes = axes;
         for (auto& r : c.buttonAxes) r.axis = gammapadRuleAxis(r.axis);
-        for (auto& r : c.axisButtons) r.axis = gammapadRuleAxis(r.axis);
+        std::set<int> named;
+        for (const auto& r : c.axisButtons) named.insert(r.axis);
+        std::vector<padremap::AxisButton> buttons;
+        for (auto r : c.axisButtons) {
+            if (named.count(gammapadOwnAxis(r.axis))) continue;
+            r.axis = gammapadRuleAxis(r.axis);
+            buttons.push_back(r);
+        }
+        c.axisButtons = buttons;
     }
     if (c.identity()) return pad;
+    // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
+    // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
+    padxform::Config forButtons = c;
+    if (pad.viaGammapad) forButtons.axisButtons.clear();
     // A button that Button Remap made L2 or R2 is no trigger to the rules: it goes in as a stand-in for the key
     // (the code below 0) and becomes the key in the rules' own Button Remap step.
-    c.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
+    c.remapButtons = forButtons.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
     // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
     padxform::Caps caps;
     for (int code = BTN_A; code <= BTN_THUMBR; code++)
@@ -1343,7 +1370,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             continue;
         }
         padxform::Pipeline rules;
-        rules.setConfig(c);
+        rules.setConfig(in.axes.empty() ? forButtons : c);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
             const bool own = in.keys.count(code) || in.keys.count(-code);
@@ -1579,6 +1606,37 @@ std::map<std::string, std::string> profileActions(const std::string& profileJson
     return out;
 }
 
+namespace {
+
+// Button Combo Map (persist.gammaos.gamepad.combo_map): two buttons held together give the game a third.
+// A row for each combo the pad in hand can press, "L3 + R3" and the button the game gets, by the names on
+// the pad. Its codes are the pad rules' (XInput's), after ABXY Swap and Button Remap. Where a pad service
+// is at work, and for player 1, as both services carry it out.
+void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>* rows) {
+    if ((!pad.viaGammapad && !pad.axisHotkeys) || slotFromDeviceName(env.dev.name) >= 2) return;
+    const std::vector<padremap::Combo> combos = padremap::parseCombos(env.prop_(padxform::kComboMapKey));
+    if (combos.empty()) return;
+    const PadModel sent = pad.viaGammapad ? pad : asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"));
+    // The button that gives code: its own one before one that Button Remap turned into it.
+    auto buttonOf = [&](int code) {
+        const std::vector<Phys> ps = sent.physFor(Input::key(genericKl(code)));
+        const Phys own = standardPhysOf(toStandard(PadCodes::XInput, code));
+        if (ps.empty()) return Phys::kCount;
+        return std::find(ps.begin(), ps.end(), own) != ps.end() ? own : ps[0];
+    };
+    for (const padremap::Combo& c : combos) {
+        const Phys a = buttonOf(c.first), b = buttonOf(c.second);
+        if (a == Phys::kCount || b == Phys::kCount) continue;
+        // The game gets the third button whether or not the pad has it (a trigger that is an axis, Home).
+        Phys gives = buttonOf(c.emit);
+        if (gives == Phys::kCount) gives = standardPhysOf(toStandard(PadCodes::XInput, c.emit));
+        if (gives == Phys::kCount) continue;
+        rows->push_back({pad.labelOf(a) + " + " + pad.labelOf(b), pad.labelOf(gives)});
+    }
+}
+
+}  // namespace
+
 bool menuDriverIsKey(const std::string& driver) {
     return driver.compare(0, 3, "key") == 0;   // key, key_toggle, key_hold, key_sequence
 }
@@ -1664,6 +1722,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     rows.push_back({fn + " + Volume", "Brightness"});
     const Phys bm = settingButton(prop("persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH"), pad);
     if (bm != Phys::kCount) rows.push_back({fn + " + " + pad.labelOf(bm), "Button map"});
+    comboRows(env, pad, &rows);
     return rows;
 }
 
@@ -1799,9 +1858,24 @@ int paddPlayerOf(const DeviceId& dev) {
     return dev.name == "Thimsy Gamepad" ? 1 : slotFromDeviceName(dev.name);
 }
 
+DeviceId paddPlayerOne() {
+    DeviceId dev;
+    dev.vendor = 0x5448;
+    dev.product = 0x0001;
+    dev.name = "Thimsy Gamepad";
+    return dev;
+}
+
+int takePaddTag(DeviceId* dev) {
+    if (paddPlayerOf(*dev) == 0) return 0;
+    const int tag = dev->descriptor == "ext" ? 2 : dev->descriptor == "builtin" ? 1 : 0;
+    if (tag != 0) dev->descriptor.clear();
+    return tag;
+}
+
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
-                         int lastMemberId) {
+                         int lastMemberId, const std::function<std::string(int)>& printed) {
     PadModel m = padModelFor(dev, specs, gp);
     const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
     const nanoslots::Member* pick = nullptr;
@@ -1810,7 +1884,15 @@ PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
     if (!pick)
         for (const auto& it : members)
             if (!it.builtin) { pick = &it; break; }
-    if (!pick || pick->builtin) return m;
+    if (!pick || pick->builtin) {
+        if (!printed || (!pick && paddPlayerOf(dev) != 1)) return m;   // another player's device is no handheld's
+        for (const StandardButton& b : kStandardButtons) {
+            const std::string name = printed(b.evdev);
+            if (!name.empty()) m.label[(int)b.phys] = name;
+        }
+        m.readByPrint = m.label[(int)Phys::South] == "B" && m.label[(int)Phys::East] == "A";
+        return m;
+    }
     const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
     m.id = own.id;
     m.name = own.name;

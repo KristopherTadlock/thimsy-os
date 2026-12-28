@@ -597,7 +597,7 @@ fn dest_blocked(root: &Path, rel: &str) -> bool {
 /// renames over `dest`. The temporary is created exclusively, so a
 /// pre-planted file or link at that name is never truncated, and it is
 /// removed on every failure path.
-fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<()> {
+fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str, bar: &mut Bar) -> Result<()> {
     let parent = dest.parent().context("destination has no folder")?;
     std::fs::create_dir_all(parent)?;
     let base = dest
@@ -628,7 +628,19 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
     let (tmp, mut to) = tmp.context("no free temporary name on the card")?;
     let result = (|| -> Result<()> {
         let mut from = std::fs::File::open(src)?;
-        std::io::copy(&mut from, &mut to)?;
+        let size = from.metadata()?.len();
+        bar.pass(2);
+        #[cfg(target_os = "linux")]
+        let out = &mut KeepUp {
+            file: &to,
+            step: 32 << 20,
+            written: 0,
+            sent: 0,
+            stored: 0,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let out = &mut to;
+        crate::util::copy_exact(&mut from, out, size, &mut |d| bar.moved(d, size))?;
         to.sync_all()?;
         // Read back from the card, not the page cache the copy just
         // filled: a fake-capacity card that drops writes would
@@ -676,13 +688,14 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         // on (macOS F_NOCACHE is per-descriptor; reopening would
         // lose it), not by path.
         let len = to.metadata()?.len();
+        bar.pass(1);
         #[cfg(not(windows))]
-        let written = crate::util::sha256_range(&mut to, 0, len, &mut |_, _| {})?;
+        let written = crate::util::sha256_range(&mut to, 0, len, &mut |d, t| bar.moved(d, t))?;
         drop(to);
         // Windows: reopened unbuffered, so the read-back comes from the
         // card, not the cache the copy just filled.
         #[cfg(windows)]
-        let written = sha256_unbuffered(&tmp, len).map_err(|e| {
+        let written = sha256_unbuffered(&tmp, len, &mut |d| bar.moved(d, len)).map_err(|e| {
             EngineError::new(
                 Code::VerifyFailed,
                 format!("{rel}: reading it back from the card: {e}"),
@@ -708,6 +721,73 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
     result
 }
 
+/// Writes a new file from its start, never far ahead of the card. Linux takes
+/// gigabytes into memory much faster than a card stores them, and the bar,
+/// which follows the writes, then stood still for minutes in the sync at the
+/// end. Here each step is sent to the card while the next is written, so the
+/// card is never idle and only about two steps are left for that sync, which
+/// alone makes the file safe.
+#[cfg(target_os = "linux")]
+struct KeepUp<'a> {
+    file: &'a std::fs::File,
+    step: u64,
+    /// The file's bytes so far; those sent to the card; those it has taken.
+    written: u64,
+    sent: u64,
+    stored: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl KeepUp<'_> {
+    fn keep_up(&mut self) -> std::io::Result<()> {
+        if self.written - self.sent < self.step {
+            return Ok(());
+        }
+        let send = libc::SYNC_FILE_RANGE_WRITE;
+        let wait = libc::SYNC_FILE_RANGE_WAIT_BEFORE | send | libc::SYNC_FILE_RANGE_WAIT_AFTER;
+        self.range(self.sent, self.written, send)?;
+        self.range(self.stored, self.sent, wait)?;
+        self.stored = self.sent;
+        self.sent = self.written;
+        Ok(())
+    }
+
+    fn range(&self, from: u64, to: u64, flags: libc::c_uint) -> std::io::Result<()> {
+        use std::os::unix::io::AsRawFd;
+        // A length of 0 would mean all of the file.
+        if from == to {
+            return Ok(());
+        }
+        let (at, len) = (from as libc::off64_t, (to - from) as libc::off64_t);
+        // SAFETY: `file` is open; the call only writes out its cached pages.
+        if unsafe { libc::sync_file_range(self.file.as_raw_fd(), at, len, flags) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            // Not offered here: the sync at the end does it all.
+            Some(libc::ENOSYS | libc::EINVAL) => Ok(()),
+            // A write that failed. The sync might not name it again.
+            _ => Err(e),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl std::io::Write for KeepUp<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // Before the write: an error then never hides bytes that were taken.
+        self.keep_up()?;
+        let n = std::io::Write::write(&mut self.file, buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The sha256 of the first `len` bytes of `path`, read with
 /// FILE_FLAG_NO_BUFFERING: straight from the device, never from the
 /// system cache (Windows' counterpart of the fadvise and F_NOCACHE above).
@@ -717,7 +797,11 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
 /// of the file returns only what is left. A short read before the end
 /// would leave the next offset unaligned, which fails (never a pass).
 #[cfg(windows)]
-fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
+fn sha256_unbuffered(
+    path: &Path,
+    len: u64,
+    progress: &mut dyn FnMut(u64),
+) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
@@ -742,6 +826,7 @@ fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
         let take = (n as u64).min(left) as usize;
         hasher.update(&buf[..take]);
         left -= take as u64;
+        progress(len - left);
     }
     Ok(hasher
         .finalize()
@@ -879,6 +964,83 @@ fn resolve_pending(root: &Path, record: &mut Record, rep: &Reporter) {
     }
 }
 
+/// The bytes of each file of a phase (0 when they can't be told), and of all.
+fn sizes(files: &[(PathBuf, String)]) -> (Vec<u64>, u64) {
+    let sizes: Vec<u64> = files
+        .iter()
+        .map(|(src, _)| std::fs::metadata(src).map_or(0, |m| m.len()))
+        .collect();
+    let all = sizes.iter().copied().fold(0, u64::saturating_add);
+    (sizes, all)
+}
+
+/// The progress of one phase, in bytes of its files. A file is read, written
+/// and read back, or less when it is on the card already: each pass over it
+/// takes a share of its bytes, so that they are all counted only once it is
+/// finished, and the bar moves all through a large one.
+struct Bar<'a> {
+    rep: &'a Reporter,
+    total: u64,
+    /// The current pass goes from here to there.
+    from: u64,
+    to: u64,
+    /// The end of the current file.
+    end: u64,
+    shown: Option<u64>,
+}
+
+impl<'a> Bar<'a> {
+    fn new(rep: &'a Reporter, total: u64) -> Self {
+        let mut bar = Bar {
+            rep,
+            total,
+            from: 0,
+            to: 0,
+            end: 0,
+            shown: None,
+        };
+        bar.show(0);
+        bar
+    }
+
+    /// The turn of a file of `len` bytes. The one before is done with,
+    /// however it ended: copied, kept, failed or not placed.
+    fn file(&mut self, len: u64) {
+        self.from = self.end;
+        self.to = self.end;
+        self.end = self.end.saturating_add(len);
+        self.show(self.from);
+    }
+
+    /// The next pass over the file, the first of `left` it still needs.
+    fn pass(&mut self, left: u64) {
+        self.from = self.to;
+        self.to = self.from + (self.end - self.from) / left;
+    }
+
+    /// The pass is at byte `done` of its `of`.
+    fn moved(&mut self, done: u64, of: u64) {
+        // Of a file of terabytes, more than 64 bits; never more than the
+        // share itself after the division.
+        let part = u128::from(self.to - self.from) * u128::from(done.min(of));
+        let part = part.checked_div(u128::from(of)).unwrap_or(0) as u64;
+        self.show(self.from + part);
+    }
+
+    /// The last file is done with.
+    fn finish(&mut self) {
+        self.file(0);
+    }
+
+    fn show(&mut self, at: u64) {
+        // Many empty files, say: the end is said once.
+        if self.shown != Some(at) {
+            self.shown = Some(at);
+            self.rep.progress("Preparing storage", at, self.total);
+        }
+    }
+}
+
 /// The card a run copies to.
 struct Card<'a> {
     root: &'a Path,
@@ -904,9 +1066,9 @@ fn copy_recorded(
     record: &mut Record,
     claims: &mut BTreeMap<String, String>,
     dry_run: bool,
-    rep: &Reporter,
+    bar: &mut Bar,
 ) -> Result<CopyOutcome> {
-    let root = card.root;
+    let (root, rep) = (card.root, bar.rep);
     if rel == RECORD || !plain_rel(rel) || dest_blocked(root, rel) {
         return Ok(CopyOutcome::KeptChanged);
     }
@@ -927,10 +1089,19 @@ fn copy_recorded(
     }
     let src_hash = match src_hash {
         Some(hash) => hash,
-        None => match crate::util::sha256_file(src, |_, _| {}) {
-            Ok(hash) => hash,
-            Err(e) => return Ok(failed(e)),
-        },
+        None => {
+            // Then the file on the card is read, or the copy is written and
+            // read back, or (a preview) nothing.
+            bar.pass(match (dest.is_file(), dry_run) {
+                (true, _) => 2,
+                (false, false) => 3,
+                (false, true) => 1,
+            });
+            match crate::util::sha256_file(src, |d, t| bar.moved(d, t)) {
+                Ok(hash) => hash,
+                Err(e) => return Ok(failed(e)),
+            }
+        }
     };
     if let Some(claimed) = claims.get(&rel.to_lowercase()) {
         return Ok(if *claimed == src_hash {
@@ -941,7 +1112,10 @@ fn copy_recorded(
     }
     claims.insert(rel.to_lowercase(), src_hash.clone());
     if dest.is_file() {
-        let cur = match crate::util::sha256_file(&dest, |_, _| {}) {
+        // Only a pack-in may be written over what is there.
+        let refresh = origin == Origin::Packin && !dry_run;
+        bar.pass(if refresh { 3 } else { 1 });
+        let cur = match crate::util::sha256_file(&dest, |d, t| bar.moved(d, t)) {
             Ok(cur) => cur,
             Err(e) => {
                 claims.remove(&rel.to_lowercase());
@@ -980,7 +1154,7 @@ fn copy_recorded(
     if !dry_run {
         // Hashing a disc image takes minutes: look again before writing.
         (card.same)()?;
-        if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
+        if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash, bar) {
             claims.remove(&rel.to_lowercase());
             return Ok(failed(e));
         }
@@ -1173,6 +1347,57 @@ fn root_allowed(canon_root: &Path, system: Option<&[PathBuf]>) -> bool {
     system.is_some_and(|places| !places.iter().any(|p| p.starts_with(canon_root)))
 }
 
+/// Keeps two runs off one card, or fails with `busy` while another run has
+/// it: each would take the other's temporary copies for a stopped run's
+/// leftovers, and the last to end would write its own record over the
+/// other's. The lock is on an empty file in this computer's temporary
+/// folder, named after the card (nothing is added to the card itself, and a
+/// lock there may not work), and ends with the engine, however that ends.
+/// `None`: it can't be had here (the file is another user's, say). That is
+/// no reason to keep the user from the card: the run goes on without.
+fn lock_card(root: &Path, id: Option<&str>, rep: &Reporter) -> Result<Option<std::fs::File>> {
+    let card = match id {
+        // Device and inode: the card, whatever path it was given by.
+        Some(id) if cfg!(unix) => id.to_string(),
+        // A Windows volume's serial says nothing about the folder, and may
+        // not be there.
+        id => format!(
+            "{} {}",
+            id.unwrap_or_default(),
+            std::fs::canonicalize(root)?.display()
+        ),
+    };
+    let name = format!(
+        "thimsy-storage-{}.lock",
+        &crate::util::sha256_hex(card.as_bytes())[..16]
+    );
+    match crate::job::lock_file(&std::env::temp_dir().join(name)) {
+        Ok(Some(file)) => Ok(Some(file)),
+        Ok(None) => Err(EngineError::new(
+            Code::Busy,
+            format!(
+                "another Thimsy Installer task is preparing {}",
+                root.display()
+            ),
+        )
+        .hint("Another Thimsy Installer task is still copying to this card. Wait for it to finish, then try again.")
+        .into()),
+        Err(e) => {
+            rep.info(format!(
+                "couldn't make sure that no other run uses this card ({e:#}); going on"
+            ));
+            Ok(None)
+        }
+    }
+}
+
+/// Asked before each file (the one being copied is finished): a run whose
+/// app is gone would keep the card from the next one, for hours with a large
+/// ROM folder. That one goes on from where this stopped.
+fn app_still_there() -> Result<()> {
+    crate::tools::app_still_there("stopped before the next file")
+}
+
 /// Runs the Prepare-storage job on a mounted card root.
 pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
     let places = system_places();
@@ -1218,6 +1443,13 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         Ok(id)
     };
     let root_id = check_root_id(opts)?;
+    // Before the record and the card's files are read. A preview changes
+    // nothing, and needs no lock.
+    let _lock = if opts.dry_run {
+        None
+    } else {
+        lock_card(&opts.root, root_id.as_deref(), rep)?
+    };
     // And before each file: a card unmounted mid-run leaves its empty mount
     // folder, where the rest would land on this computer's own disk. In a
     // preview too: its report and its `root_id` are of one card.
@@ -1388,20 +1620,29 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         if let Some((files, skipped)) = &packins {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
+            let (sizes, bytes) = sizes(files);
+            // A real run goes over them twice: to read them all, then to
+            // copy them.
+            let rounds = if opts.dry_run { 1 } else { 2 };
+            let mut bar = Bar::new(rep, bytes.saturating_mul(rounds));
             // The intent first, in one record write for the whole phase:
             // see Record::pending.
             let mut hashes: Vec<Option<String>> = vec![None; files.len()];
             if !opts.dry_run {
-                for ((src, rel), hash) in files.iter().zip(&mut hashes) {
+                for (((src, rel), hash), len) in files.iter().zip(&mut hashes).zip(&sizes) {
+                    bar.file(*len);
+                    app_still_there()?;
                     if in_packin_layout(rel) {
-                        *hash = crate::util::sha256_file(src, |_, _| {}).ok();
+                        bar.pass(1);
+                        *hash = crate::util::sha256_file(src, |d, t| bar.moved(d, t)).ok();
                     }
                 }
                 record.pending = pending_packins(&opts.root, files, &hashes, &record);
                 flush(&record, &mut written)?;
             }
-            for (i, ((src, rel), hash)) in files.iter().zip(hashes).enumerate() {
-                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+            for (((src, rel), hash), len) in files.iter().zip(hashes).zip(&sizes) {
+                bar.file(*len);
+                app_still_there()?;
                 // Only the pack-in layout crosses: ROMs/ and ES-DE/.
                 // Anything else is reported, not silently dropped.
                 if !in_packin_layout(rel) {
@@ -1418,10 +1659,11 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     &mut record,
                     &mut claims,
                     opts.dry_run,
-                    rep,
+                    &mut bar,
                 )?;
                 tally(&mut report, rel.clone(), outcome);
             }
+            bar.finish();
             // Every copy is in `files` now.
             record.pending.clear();
             flush(&record, &mut written)?;
@@ -1430,8 +1672,11 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         if let Some((files, skipped)) = &roms {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (i, (src, rel)) in files.iter().enumerate() {
-                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+            let (sizes, bytes) = sizes(files);
+            let mut bar = Bar::new(rep, bytes);
+            for ((src, rel), len) in files.iter().zip(&sizes) {
+                bar.file(*len);
+                app_still_there()?;
                 match rom_dest(cat, rel) {
                     Some(dest_rel) => {
                         same_card()?;
@@ -1444,21 +1689,25 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                             &mut record,
                             &mut claims,
                             opts.dry_run,
-                            rep,
+                            &mut bar,
                         )?;
                         tally(&mut report, dest_rel, outcome);
                     }
                     None => report.unplaced.push(rel.clone()),
                 }
             }
+            bar.finish();
             flush(&record, &mut written)?;
         }
 
         if let Some((files, skipped)) = &bios {
             rep.stage("storage_copy", "Preparing storage");
             report.unplaced.extend(skipped.iter().cloned());
-            for (i, (src, rel)) in files.iter().enumerate() {
-                rep.progress("Preparing storage", i as u64 + 1, files.len() as u64);
+            let (sizes, bytes) = sizes(files);
+            let mut bar = Bar::new(rep, bytes);
+            for ((src, rel), len) in files.iter().zip(&sizes) {
+                bar.file(*len);
+                app_still_there()?;
                 let dest_rel = bios_dest(rel);
                 same_card()?;
                 let outcome = copy_recorded(
@@ -1470,10 +1719,11 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     &mut record,
                     &mut claims,
                     opts.dry_run,
-                    rep,
+                    &mut bar,
                 )?;
                 tally(&mut report, dest_rel, outcome);
             }
+            bar.finish();
             flush(&record, &mut written)?;
         }
         Ok(())
@@ -1838,7 +2088,7 @@ mod tests {
             &mut record,
             &mut BTreeMap::new(),
             false,
-            &reporter(),
+            &mut Bar::new(&reporter(), 3),
         );
         assert!(copied.is_err());
         assert!(record.files.is_empty());
@@ -2012,29 +2262,127 @@ mod tests {
     }
 
     #[test]
-    fn progress_counts_files_not_one_event_each_at_100_percent() {
+    fn one_large_game_is_not_shown_as_done_while_it_is_copied() {
         let (d, cat) = fixture();
-        let root = d.path().join("card");
-        let roms = d.path().join("roms");
-        std::fs::create_dir_all(roms.join("gb")).unwrap();
-        for n in 0u8..3 {
-            std::fs::write(roms.join(format!("gb/g{n}.gb")), [n]).unwrap();
-        }
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
         std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("nes/a.nes"), &[1; 3000]);
         let mut o = opts(&root);
         o.roms = Some(roms);
-        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        // A preview only reads it.
+        o.dry_run = true;
+        assert_eq!(bar_of(&cat, &o), [(0, 3000), (3000, 3000)]);
+        // Read, written, read back.
+        o.dry_run = false;
+        assert_eq!(
+            bar_of(&cat, &o),
+            [(0, 3000), (1000, 3000), (2000, 3000), (3000, 3000)]
+        );
+        // The next run finds it there, and reads both.
+        assert_eq!(bar_of(&cat, &o), [(0, 3000), (1500, 3000), (3000, 3000)]);
+    }
+
+    #[test]
+    fn files_that_are_not_copied_count_with_all_their_bytes() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        // On the card already, another file of that name there, no system
+        // for it, and one to copy.
+        write(&root.join("ROMs/nes/a.nes"), &[1; 200]);
+        write(&root.join("ROMs/nes/b.nes"), b"mine");
+        write(&roms.join("nes/a.nes"), &[1; 200]);
+        write(&roms.join("nes/b.nes"), &[2; 400]);
+        write(&roms.join("nes/c.nes"), &[3; 300]);
+        write(&roms.join("mystery.zip"), &[4; 100]);
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let done: Vec<u64> = bar_of(&cat, &o)
+            .into_iter()
+            .map(|(done, total)| {
+                assert_eq!(total, 1000);
+                done
+            })
+            .collect();
+        assert_eq!(done, [0, 100, 200, 300, 500, 700, 800, 900, 1000]);
+    }
+
+    #[test]
+    fn packins_are_read_in_the_first_half_of_the_bar() {
+        let (d, cat) = fixture();
+        let (_, pack, mut o) = with_packin(d.path(), &[1; 600]);
+        // Empty ones at the end do not repeat the last event.
+        for n in 0..5 {
+            write(&pack.join(format!("ROMs/gb/z{n}.gb")), b"");
+        }
+        let bar = bar_of(&cat, &o);
+        assert_eq!(bar, [(0, 1200), (600, 1200), (900, 1200), (1200, 1200)]);
+        // A newer one replaces it: the card's file is read too.
+        write(&pack.join(GAME), &[2; 600]);
+        let bar = bar_of(&cat, &o);
+        let done: Vec<u64> = bar.iter().map(|(done, _)| *done).collect();
+        assert_eq!(done, [0, 600, 800, 1000, 1200]);
+        o.dry_run = true;
+        assert_eq!(bar_of(&cat, &o), [(0, 600), (300, 600), (600, 600)]);
+    }
+
+    #[test]
+    fn the_bar_holds_libraries_of_terabytes() {
+        const TB: u64 = 1 << 40;
+        let sink = std::sync::Arc::new(EveryProgress::default());
         let rep = Reporter::new(sink.clone());
-        prepare(&cat, &o, &rep).unwrap();
-        let events = sink.0.lock().unwrap();
-        let last = events
-            .iter()
-            .rev()
-            .map(|e| serde_json::to_value(e).unwrap())
-            .find(|v| v["type"] == "progress")
-            .unwrap();
-        assert_eq!(last["done"], 3, "{last}");
-        assert_eq!(last["total"], 3, "{last}");
+        let mut bar = Bar::new(&rep, 16 * TB);
+        bar.file(12 * TB);
+        bar.pass(3);
+        bar.moved(6 * TB, 12 * TB);
+        bar.finish();
+        assert_eq!(
+            *sink.0.lock().unwrap(),
+            [(0, 16 * TB), (2 * TB, 16 * TB), (12 * TB, 16 * TB)]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_large_copy_never_runs_far_ahead_of_the_card() {
+        use std::io::Write;
+        let (d, _) = fixture();
+        let path = d.path().join("game.iso");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut out = KeepUp {
+            file: &file,
+            step: 4,
+            written: 0,
+            sent: 0,
+            stored: 0,
+        };
+        let game: Vec<u8> = (0..30).collect();
+        for part in game.chunks(3) {
+            out.write_all(part).unwrap();
+        }
+        assert_eq!((out.written, out.sent, out.stored), (30, 24, 18));
+        assert_eq!(std::fs::read(&path).unwrap(), game);
+    }
+
+    /// Keeps every progress event. It takes longer than the reporter's limit
+    /// over each, so none is left out.
+    #[derive(Default)]
+    struct EveryProgress(std::sync::Mutex<Vec<(u64, u64)>>);
+    impl crate::events::Sink for EveryProgress {
+        fn emit(&self, event: &crate::events::Event) {
+            if let crate::events::Event::Progress { done, total, .. } = event {
+                self.0.lock().unwrap().push((*done, *total));
+                std::thread::sleep(PAST_THE_LIMIT);
+            }
+        }
+    }
+    const PAST_THE_LIMIT: std::time::Duration = std::time::Duration::from_millis(210);
+
+    /// Where the bar was in a run, as (done, total).
+    fn bar_of(cat: &Catalog, o: &StorageOptions) -> Vec<(u64, u64)> {
+        let sink = std::sync::Arc::new(EveryProgress::default());
+        prepare(cat, o, &Reporter::new(sink.clone())).unwrap();
+        let shown = sink.0.lock().unwrap();
+        shown.clone()
     }
 
     fn write(path: &Path, bytes: &[u8]) {
@@ -2068,19 +2416,92 @@ mod tests {
         (root, pack, o)
     }
 
-    /// Keeps what the record on the card says at the first progress event
-    /// of the run: what a run cut there would leave.
+    /// Keeps the record as it is while the first pack-in is copied: what a
+    /// run cut there would leave.
     struct RecordAtFirstCopy {
-        record: PathBuf,
+        root: PathBuf,
         text: std::sync::Mutex<Option<String>>,
     }
     impl crate::events::Sink for RecordAtFirstCopy {
         fn emit(&self, event: &crate::events::Event) {
+            if !matches!(event, crate::events::Event::Progress { .. }) {
+                return;
+            }
             let mut text = self.text.lock().unwrap();
-            if text.is_none() && matches!(event, crate::events::Event::Progress { .. }) {
-                *text = Some(std::fs::read_to_string(&self.record).unwrap_or_default());
+            if text.is_none() {
+                // None before the pack-ins were read.
+                *text = std::fs::read_to_string(self.root.join(RECORD)).ok();
+                assert!(!self.root.join(GAME).exists());
+            }
+            std::thread::sleep(PAST_THE_LIMIT);
+        }
+    }
+
+    #[test]
+    fn a_card_another_run_prepares_is_busy() {
+        let (d, cat) = fixture();
+        let (root, _, o) = with_packin(d.path(), b"v1");
+        // The other run's: its half-written copy is no leftover.
+        let other = lock_card(&root, root_id(&root).as_deref(), &reporter()).unwrap();
+        assert!(other.is_some());
+        let theirs = root.join(format!("{GAME}.tmp.1"));
+        write(&theirs, b"half");
+        let err = prepare(&cat, &o, &reporter()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::Busy, "{err:#}");
+        assert!(theirs.exists());
+        assert!(!root.join(GAME).exists());
+        assert!(!root.join(RECORD).exists());
+        // A preview changes nothing, and another card is free.
+        let preview = StorageOptions {
+            dry_run: true,
+            ..opts(&root)
+        };
+        prepare(&cat, &preview, &reporter()).unwrap();
+        let second = d.path().join("second card");
+        std::fs::create_dir_all(&second).unwrap();
+        prepare(&cat, &opts(&second), &reporter()).unwrap();
+        // The other run ended: its lock is gone with it, though its file in
+        // the temporary folder stays.
+        drop(other);
+        prepare(&cat, &o, &reporter()).unwrap();
+        assert!(!theirs.exists());
+        assert_eq!(std::fs::read(root.join(GAME)).unwrap(), b"v1");
+    }
+
+    /// The app goes away while the first file, of 3 bytes, is copied.
+    struct AppGoneInFirstFile;
+    impl crate::events::Sink for AppGoneInFirstFile {
+        fn emit(&self, event: &crate::events::Event) {
+            if let crate::events::Event::Progress { done, .. } = event {
+                if *done == 1 {
+                    crate::tools::test::PARENT_GONE.with(|g| g.set(true));
+                }
+                std::thread::sleep(PAST_THE_LIMIT);
             }
         }
+    }
+
+    #[test]
+    fn a_run_whose_app_is_gone_stops_and_the_next_goes_on() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("nes/a.nes"), b"AAA");
+        write(&roms.join("nes/b.nes"), b"BBB");
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let rep = Reporter::new(std::sync::Arc::new(AppGoneInFirstFile));
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        crate::tools::test::PARENT_GONE.with(|g| g.set(false));
+        assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+        assert!(root.join("ROMs/nes/a.nes").exists());
+        assert!(!root.join("ROMs/nes/b.nes").exists());
+        // What was copied is in the record, and the card is free again.
+        let record = load_record(&root).unwrap();
+        assert!(record.files.contains_key("ROMs/nes/a.nes"));
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.copied, ["ROMs/nes/b.nes"]);
+        assert_eq!(r.kept_identical, ["ROMs/nes/a.nes"]);
     }
 
     #[test]
@@ -2092,7 +2513,7 @@ mod tests {
         write(&pack.join("ROMs/gb/own.gb"), b"same");
         write(&pack.join("README.txt"), b"about");
         let sink = std::sync::Arc::new(RecordAtFirstCopy {
-            record: root.join(RECORD),
+            root: root.clone(),
             text: std::sync::Mutex::new(None),
         });
         prepare(&cat, &o, &Reporter::new(sink.clone())).unwrap();

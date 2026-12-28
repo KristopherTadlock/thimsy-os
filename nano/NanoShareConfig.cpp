@@ -211,13 +211,19 @@ bool setShareEnabled(int slot, bool enabled) {
     return setShareProp(slot, "enabled", enabled ? "1" : "0");
 }
 
-void deleteShare(int slot) {
-    if (slot < 1 || slot > kMaxShares) return;
-    setShareEnabled(slot, false);   // stop the mount before the config it needs disappears
-    static const char* kFields[] = {"name", "type", "host", "path", "user",
-                                    "domain", "pass", "port", "ro", "tls",
-                                    "insecure"};
-    for (const char* f : kFields) setShareProp(slot, f, "");
+bool deleteShare(int slot) {
+    if (slot < 1 || slot > kMaxShares) return false;
+    // Stop the mount before the config it needs disappears. A share that is off is not written "0": for one
+    // never switched on that is a new key, which a nearly full disk can refuse while it still takes the
+    // clearing below, as that only makes the settings smaller.
+    if (shareProp(slot, "enabled", "0") == "1" && !setShareEnabled(slot, false)) return false;
+    // The password goes first and the name last, and a failed write ends it: a slot without a name counts
+    // as free, so a password or a switch left in one would be seen nowhere.
+    static const char* kFields[] = {"pass", "user", "domain", "host", "path", "port",
+                                    "ro", "tls", "insecure", "type", "name"};
+    for (const char* f : kFields)
+        if (!setShareProp(slot, f, "")) return false;
+    return true;
 }
 
 int firstFreeSlot() {
@@ -297,7 +303,8 @@ std::string shareProblem(const ShareConfig& cfg) {
         return "The name cannot contain a slash";
     if (cfg.type == ShareType::kUnknown) return "Choose a share type";
     if (cfg.host.empty()) return "Enter the server address";
-    if (cfg.type == ShareType::kSmb && cfg.path.empty())
+    // Only slashes (an NFS or WebDAV share's "/" kept by a change of type) name no share either.
+    if (cfg.type == ShareType::kSmb && cfg.path.find_first_not_of("/\\") == std::string::npos)
         return "Enter the share name on the server";
     if (cfg.type == ShareType::kNfs && cfg.path.empty())
         return "Enter the exported path on the server";

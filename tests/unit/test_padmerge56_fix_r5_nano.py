@@ -28,7 +28,8 @@ NANO = "frameworks/base/cmds/gammaos-nano"
 LOG_STUBS = pathlib.Path(util.TESTS) / "fixtures" / "nano_filejob" / "stubs"
 # NanoButtonMap.cpp and what it includes; the readers it can call are never reached (dropped at link).
 SHIPPED = [f"{NANO}/{n}" for n in (
-    "NanoButtonMap.h", "NanoButtonMap.cpp", "NanoButtonMapReaders.h", "NanoAppFiles.h", "NanoButtonLabels.h", "NanoHotkeyCombo.h",
+    "NanoButtonMap.h", "NanoButtonMap.cpp", "NanoButtonMapReaders.h", "NanoAppFiles.h", "NanoButtonLabels.h",
+    "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
     "NanoJson.h", "NanoJson.cpp", "NanoSystemsHeal.h", "NanoSlots.h", "NanoAbxy.h",
     "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h", "NanoPadTransform.h",
 )] + ["frameworks/native/services/gammapad/PadSlots.h"]
@@ -94,6 +95,18 @@ namespace android::bmap {
 std::string rawPath(const std::string& p) { return p; }
 namespace labels { std::string withoutMember(const std::string& path) { return path; } }
 }  // namespace android::bmap
+
+// The handheld's printed names are the platform's (Linux); this one's come from its PadSpec.
+// The menu feed is Linux's too (gFeed): a socket, so no ioctl answers on it.
+static bool gFeed = false;
+static const int kFeedFd = 9;
+namespace nanoseam {
+std::string builtInButtonLabel(int code) {
+    return code == BTN_A ? "B" : code == BTN_B ? "A" : code == BTN_X ? "X" : code == BTN_Y ? "Y" : "";
+}
+bool menuFeedPresent() { return gFeed; }
+int menuFeedFd() { return gFeed ? kFeedFd : -1; }
+}  // namespace nanoseam
 
 static std::map<std::string, std::string> gProps;
 int32_t property_get_int32(const char* key, int32_t def) {
@@ -179,6 +192,7 @@ struct NanoMenu {
     void bmapClose(bool, const char*) { mBmap->open = false; }
     void navRelease(NavDir) {}
     void touchResync(int, bool) {}
+    void refreshUserFontScale() {}
     void ssReleaseTaken(const input_event&) {}
     bmap::MenuFocus bmapMenuFocus() { return bmap::MenuFocus(); }
     nanogate::Verdict overlayGate(nanogate::Chord) { return nanogate::Verdict::Open; }
@@ -347,6 +361,58 @@ static void keysWhileOpen(bool swap) {
             }
 }
 
+// Linux: over a game player 1's keys come on the menu feed, and the overlay opens none of padd's pads. The
+// Quick Menu's row (a key on the feed, or a touch with none) and the chord draw padd's device, by the pad used.
+static void onTheFeed() {
+    gFeed = true;
+    gProps.clear();
+    const nanoslots::Slots before = gSlots;
+    gSlots.members[0].vid = 0x5448;
+    gSlots.members[0].pid = 0x0001;
+    gSlots.members[0].name = "Thimsy Gamepad";
+    auto shows = [](const NanoMenu& menu, bool external) {
+        const bmap::PadModel& m = menu.mBmap->pad;
+        check(m.labelOf(Phys::South) == (external ? "A" : "B"), "the bottom button's name");
+        check(m.labelOf(Phys::East) == (external ? "B" : "A"), "the right button's name");
+        check(m.input(Phys::South, Input::kEvKey).code == BTN_SOUTH, "the bottom button's code is padd's");
+        check(m.readByPrint == !external, "whose print Nano reads");
+    };
+    for (int tag : {0, 2, 1}) {   // no key yet, the external pad, the built-in controls
+        if (tag != 0) {
+            input_event ev{};
+            ev.type = EV_MSC;
+            ev.code = MSC_SERIAL;
+            ev.value = tag;
+            nanoabxy::unswapTagged(nanoabxy::tapKey(1), ev);
+        }
+        for (int fd : {-1, kFeedFd}) {
+            gWhere = "the row on the feed, tag " + std::to_string(tag) + ", fd " + std::to_string(fd);
+            const bmap::DeviceId dev = bmapRowDevice(fd);
+            NanoMenu over;
+            over.mInputFds = {3};
+            over.bmapOpenOverApp(&dev);
+            shows(over, tag == 2);
+            NanoMenu here;
+            here.bmapOpenHere(fd, dev, false, false);
+            shows(here, tag == 2);
+        }
+        for (bool external : {true, false}) {   // whatever pad was seen on the feed last
+            gWhere = "the chord, tag " + std::to_string(tag) + (external ? ", external" : ", built-in");
+            gProps["sys.gammaos.nano.bmap_dev"] =
+                    external ? "5448:0001:ext:Thimsy Gamepad" : "5448:0001:builtin:Thimsy Gamepad";
+            NanoMenu menu;
+            menu.mInputFds = {3};
+            menu.bmapOpenOverApp();
+            shows(menu, external);
+        }
+    }
+    gSlots = before;
+    gFeed = false;
+    gWhere = "no feed (Android)";
+    check(bmapRowDevice(kFd).name == "Thimsy Player 1", "the row's device is the key's");
+    check(bmapRowDevice(-1).name.empty() && bmapRowDevice(-1).vendor == 0, "no key yet: the built-in pad");
+}
+
 int main() {
     bmap::PadSpec cube;
     cube.id = "rg_cube";
@@ -380,6 +446,7 @@ int main() {
         overApp(swap, true);
         keysWhileOpen(swap);
     }
+    onTheFeed();
     std::printf("%d checks, %d failed\n", gChecks, gFailed);
     return gFailed ? 1 : 0;
 }
@@ -414,6 +481,9 @@ class SlotOneWithTwoPads(unittest.TestCase):
             "@PADFOR@": "\n".join(function_text(menu, s) for s in (
                 "bmap::DeviceId deviceOfFd(int fd) {",
                 "bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, int tag = 0) {",
+                "bool onMenuFeed(int fd) {",
+                "int bmapPadTag(bmap::DeviceId* dev, int fd) {",
+                "static bmap::DeviceId bmapRowDevice(int lastKeyFd) {",
                 "int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {")),
             "@MENU@": "\n".join(function_text(menu, s) for s in (
                 "int NanoMenu::padModelCode(int fd, int code) const {",

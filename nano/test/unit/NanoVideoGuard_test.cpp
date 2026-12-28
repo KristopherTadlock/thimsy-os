@@ -15,22 +15,32 @@
  */
 
 // nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
-// picture waits for the sound, when a film is over, when its sound is fetched again, and what of a picture
-// its memory holds.
+// picture waits for the sound, when a film is over, when its sound is fetched again, how a turned picture is
+// shown, what of a picture its memory holds, and which colours its samples are.
 #include <gtest/gtest.h>
+
+#include <algorithm>
 
 #include "NanoVideoGuard.h"
 
+using nanovideo::decoderTurn;
 using nanovideo::FilmEnd;
+using nanovideo::fullRange;
 using nanovideo::kBrokenSoundTries;
 using nanovideo::kSecNs;
 using nanovideo::PicturePace;
 using nanovideo::PlaneFit;
 using nanovideo::planeFit;
+using nanovideo::quarterTurns;
 using nanovideo::RebuildBudget;
+using nanovideo::ShownSize;
+using nanovideo::shownSize;
 using nanovideo::SoundClock;
 using nanovideo::soundRejoins;
 using nanovideo::StallClock;
+using nanovideo::storedCorner;
+using nanovideo::YuvToRgb;
+using nanovideo::yuvToRgb;
 
 namespace {
 
@@ -39,6 +49,17 @@ constexpr int64_t kMs = 1000000;
 // Pictures every 40 ms from FROM to TO.
 void play(RebuildBudget& b, int64_t from, int64_t to) {
     for (int64_t t = from; t <= to; t += 40 * kMs) b.picture(t);
+}
+
+// What the shader makes of a sample with these three bytes, as bytes again.
+void expectRgb(const YuvToRgb& m, int y, int cb, int cr, int r, int g, int b) {
+    const float in[3] = {(float)y / 255.0f - m.off[0], (float)cb / 255.0f - m.off[1],
+                         (float)cr / 255.0f - m.off[2]};
+    const int want[3] = {r, g, b};
+    for (int i = 0; i < 3; i++) {
+        const float out = m.mat[i] * in[0] + m.mat[3 + i] * in[1] + m.mat[6 + i] * in[2];
+        EXPECT_NEAR(std::min(std::max(out, 0.0f), 1.0f) * 255.0f, (float)want[i], 1.5f) << "colour " << i;
+    }
 }
 
 }  // namespace
@@ -330,6 +351,98 @@ TEST(NanoVideoPace, ABroadcastsJumpIsNotWaitedFor) {
     EXPECT_EQ(p.next(5001.16, 1600 * kMs, PicturePace::kRuns, true), PicturePace::kWait);   // after a seek
 }
 
+// Forward by a minute from 0:10. The picture for 1:10 came while the sound still played at 0:10, and it was
+// held for the minute that clock said.
+TEST(NanoVideoPace, AWaitByTheOldPlacesClockEndsWithTheSoundsSeek) {
+    PicturePace p(false);
+    EXPECT_EQ(p.next(70.0, 60 * kSecNs, PicturePace::kRuns, true), PicturePace::kWait);
+    const int64_t left = 60 * kSecNs - 30 * kMs;
+    EXPECT_EQ(p.heldFor(70.0, left, 10.03, true), left);   // the sound has not moved yet
+    EXPECT_EQ(p.heldFor(70.0, left, 70.0, true), 0);       // it has
+    EXPECT_NEAR((double)p.heldFor(70.0, left, 69.8, true), 200.0 * kMs, 1000.0);   // and began a little earlier
+    EXPECT_EQ(p.heldFor(70.0, left, 71.0, true), 0);       // or later
+}
+
+// The sound stops for its own seek, which can take seconds: the picture is shown meanwhile, as one that
+// comes in that time is.
+TEST(NanoVideoPace, AWaitWhoseClockWentAwayAfterASeekEnds) {
+    PicturePace p(false);
+    EXPECT_EQ(p.heldFor(70.0, 50 * kSecNs, -1.0, true), 0);
+    EXPECT_EQ(p.heldFor(70.0, 300 * kMs, -1.0, true), 300 * kMs);    // a picture's own time
+    EXPECT_EQ(p.heldFor(70.0, kSecNs, -1.0, false), kSecNs);         // no seek: the wait was a right one
+}
+
+// The sound of a still scene can end in it, or be on its way after a seek: the scene keeps its time.
+TEST(NanoVideoPace, AStillSceneIsHeldWithoutAClock) {
+    PicturePace p(true);
+    p.seek(10.0);
+    EXPECT_EQ(p.next(14.0, 4 * kSecNs, PicturePace::kNoClock, true), PicturePace::kWait);
+    EXPECT_EQ(p.heldFor(14.0, 3 * kSecNs, -1.0, true), 3 * kSecNs);
+}
+
+// Sound that stands (it ran dry) must not add to a wait, or the picture never goes on.
+TEST(NanoVideoPace, AWaitNeverGrows) {
+    PicturePace p(false);
+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 15.0, false), 200 * kMs);
+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 19.85, false), 200 * kMs);   // 50 ms apart: left alone
+}
+
+TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {
+    EXPECT_EQ(quarterTurns(0), 0);
+    EXPECT_EQ(quarterTurns(90), 1);
+    EXPECT_EQ(quarterTurns(270), 3);
+    EXPECT_EQ(quarterTurns(360), 0);
+    EXPECT_EQ(quarterTurns(-90), 3);
+    EXPECT_EQ(quarterTurns(45), 0);
+}
+
+// A phone held upright stores 1920x1080 and asks for a quarter turn: the picture is taller than wide. Fitted
+// as 1920x1080 it was squashed.
+TEST(NanoVideoTurn, AnUprightPhoneVideoIsTallerThanWide) {
+    const ShownSize up = shownSize(1920.0f, 1080.0f, 0.0f, 1);
+    EXPECT_EQ(up.w, 1080.0f);
+    EXPECT_EQ(up.h, 1920.0f);
+    const ShownSize over = shownSize(1920.0f, 1080.0f, 0.0f, 2);   // held upside down
+    EXPECT_EQ(over.w, 1920.0f);
+    EXPECT_EQ(over.h, 1080.0f);
+    const ShownSize wide = shownSize(720.0f, 480.0f, 1.5f, 3);     // the pixels' shape is the stored picture's
+    EXPECT_EQ(wide.w, 480.0f);
+    EXPECT_EQ(wide.h, 720.0f);
+}
+
+// Turned clockwise, the stored picture's top left comes to the top right.
+TEST(NanoVideoTurn, TheCornersGoRoundClockwise) {
+    for (int k = 0; k < 4; k++) EXPECT_EQ(storedCorner(k, 0), k);
+    EXPECT_EQ(storedCorner(1, 1), 0);
+    EXPECT_EQ(storedCorner(0, 1), 3);
+    EXPECT_EQ(storedCorner(2, 2), 0);
+    EXPECT_EQ(storedCorner(3, 3), 0);
+}
+
+// The picker's next preview, or the wallpaper chosen in it, on a device with one decoder.
+TEST(NanoVideoDecoderTurn, AFreeDecoderIsTakenAtOnce) {
+    int64_t since = 0;
+    EXPECT_TRUE(decoderTurn(true, 1000, &since));
+    EXPECT_EQ(since, 0);
+}
+
+TEST(NanoVideoDecoderTurn, TheNextVideoWaitsUntilTheLastOneHasClosed) {
+    int64_t since = 0;
+    EXPECT_FALSE(decoderTurn(false, 1000, &since));
+    EXPECT_FALSE(decoderTurn(false, 3500, &since));
+    EXPECT_TRUE(decoderTurn(true, 3516, &since));
+    EXPECT_EQ(since, 0);
+}
+
+TEST(NanoVideoDecoderTurn, OneThatNeverClosesHoldsEachVideoUpForSixSeconds) {
+    int64_t since = 0;
+    EXPECT_FALSE(decoderTurn(false, 1000, &since));
+    EXPECT_FALSE(decoderTurn(false, 6999, &since));
+    EXPECT_TRUE(decoderTurn(false, 7000, &since));
+    EXPECT_FALSE(decoderTurn(false, 7016, &since));   // the one after it waits anew
+    EXPECT_TRUE(decoderTurn(false, 13016, &since));
+}
+
 TEST(NanoVideoPlane, ASoundFrameGetsAllItAsksFor) {
     // 1080 visible lines of a 1920x1088 buffer.
     PlaneFit y = planeFit(1920 * 1088, 1920, 1, 0, 0, 1920, 1080);
@@ -367,4 +480,50 @@ TEST(NanoVideoPlane, NonsenseHoldsNothing) {
     EXPECT_EQ(planeFit(640, 64, 1, 0, 10, 64, 10).rows, 0);   // below it
     EXPECT_EQ(planeFit(30, 64, 1, 0, 0, 64, 10).rows, 0);     // not one whole line
     EXPECT_EQ(planeFit(640, 64, 2, 2147483647, 2147483647, 2147483647, 2147483647).rows, 0);
+}
+
+// A phone's recording: MP4 often says nothing, and the decoder finds the range in the picture stream.
+TEST(NanoVideoRange, TheDecodersWordCountsBeforeTheTracks) {
+    EXPECT_TRUE(fullRange(1, false));
+    EXPECT_TRUE(fullRange(1, true));
+    EXPECT_FALSE(fullRange(2, true));
+    EXPECT_FALSE(fullRange(2, false));
+}
+
+TEST(NanoVideoRange, ADecoderThatSaysNothingLeavesItToTheTrack) {
+    for (int told : {0, 3, -1, 65535}) {
+        EXPECT_TRUE(fullRange(told, true)) << told;
+        EXPECT_FALSE(fullRange(told, false)) << told;
+    }
+}
+
+TEST(NanoVideoColours, LimitedRangeBt601) {
+    const YuvToRgb m = yuvToRgb(false, false);
+    expectRgb(m, 16, 128, 128, 0, 0, 0);
+    expectRgb(m, 235, 128, 128, 255, 255, 255);
+    expectRgb(m, 81, 90, 240, 255, 0, 0);
+    expectRgb(m, 41, 240, 110, 0, 0, 255);
+}
+
+TEST(NanoVideoColours, LimitedRangeBt709) {
+    const YuvToRgb m = yuvToRgb(false, true);
+    expectRgb(m, 16, 128, 128, 0, 0, 0);
+    expectRgb(m, 235, 128, 128, 255, 255, 255);
+    expectRgb(m, 63, 102, 240, 255, 0, 0);
+    expectRgb(m, 32, 240, 118, 0, 0, 255);
+}
+
+// Dark and bright greys stay what they are, and colours are not made stronger.
+TEST(NanoVideoColours, FullRangeBt601) {
+    const YuvToRgb m = yuvToRgb(true, false);
+    for (int grey : {0, 8, 16, 128, 235, 245, 255}) expectRgb(m, grey, 128, 128, grey, grey, grey);
+    expectRgb(m, 76, 85, 255, 255, 0, 0);
+    expectRgb(m, 113, 118, 163, 162, 91, 95);
+}
+
+TEST(NanoVideoColours, FullRangeBt709) {
+    const YuvToRgb m = yuvToRgb(true, true);
+    for (int grey : {0, 8, 16, 128, 235, 245, 255}) expectRgb(m, grey, 128, 128, grey, grey, grey);
+    expectRgb(m, 54, 99, 255, 255, 0, 0);
+    expectRgb(m, 106, 122, 164, 163, 90, 95);
 }

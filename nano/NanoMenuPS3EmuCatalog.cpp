@@ -139,6 +139,9 @@ void NanoMenu::loadEmuCatalog() {
             mEmuCatalog.push_back(std::move(e));
         }
     }
+    // The user's own emulators, by their own names (Linux's definitions; none on the firmware).
+    for (const nanoplat::OwnEmulator& o : nanoplat::get().emulators->ownEmulators())
+        nanosys::addOwnEmulator(&mEmuCatalog, o.name, o.package, o.packages, o.system, o.exts);
     std::sort(mEmuCatalog.begin(), mEmuCatalog.end(),
               [](const EmuCatEntry& a, const EmuCatEntry& b) {
                   int c = strcasecmp(a.platform.c_str(), b.platform.c_str());
@@ -149,13 +152,14 @@ void NanoMenu::loadEmuCatalog() {
 }
 
 // The catalog platform (uniqueId) a system plays: its ROM folder, or the folder's catalog name where
-// they differ, else its short name; "" when the catalog has no such platform.
+// they differ, else the first system's for a second one of a platform ("psx_2"), else its short name;
+// "" when the catalog has no such platform.
 std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
     auto known = [this](const std::string& uid) {
         for (const auto& e : mEmuCatalog) if (!strcasecmp(e.platformId.c_str(), uid.c_str())) return true;
         return false;
     };
-    for (const std::string& raw : {sys.romDir, sys.shortname}) {
+    for (const std::string& raw : {sys.romDir, esdesys::secondSystemOf(sys.romDir), sys.shortname}) {
         std::string low = raw;
         for (auto& c : low) c = (char)tolower((unsigned char)c);
         if (low.empty()) continue;
@@ -482,6 +486,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] = 
     { "msxturbor", "Microsoft_-_MSX2" },   // MSX turbo R
     { "n64", "Nintendo_-_Nintendo_64" },   // Nintendo 64
     { "n64dd", "Nintendo_-_Nintendo_64DD" },   // Nintendo 64DD
+    { "namcops2", "MAME" },   // Arcade (Namco 246/256), as Model 2 and 3
     { "naomi", "Sega_-_Dreamcast" },   // Sega Naomi
     { "naomi2", "Sega_-_Dreamcast" },   // Sega Naomi 2
     { "nds", "Nintendo_-_Nintendo_DS" },   // Nintendo DS
@@ -1050,7 +1055,7 @@ int NanoMenu::esdeCatalogForLabel(int sysIdx, const std::string& esdeSys, const 
 // has no system for, the one Nano's system is (its custom system has that one's commands).
 std::string NanoMenu::esdeCommandSystem(const std::string& folder, int sysIdx) {
     if (esdesys::esdeKnownSystem(folder) || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return folder;
-    return esdesys::esdePlatformSystemName(mXmbSystems[sysIdx].romDir, mXmbSystems[sysIdx].shortname);
+    return esdesys::esdePlayedSystemName(mXmbSystems[sysIdx].romDir, mXmbSystems[sysIdx].shortname);
 }
 
 } // namespace android

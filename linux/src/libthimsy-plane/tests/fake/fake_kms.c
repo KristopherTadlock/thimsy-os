@@ -1234,6 +1234,7 @@ drmModeResPtr drmModeGetResources(int fd) {
         r->crtcs[0] = f->crtc;
         r->connectors[0] = f->conn;
     }
+    if (f != NULL && f->revoked) r->count_crtcs = r->count_connectors = 0; /* as the kernel's lists */
     pthread_mutex_unlock(&s_lock);
     return r;
 }

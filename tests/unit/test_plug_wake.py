@@ -75,6 +75,11 @@ class PlugWake(util.TestCase):
         self.assertIn("mHandler.sendMessageAtTime(msg, now + GammaosPlugWake.UNPLUG_WAIT_MS);", added)
         self.assertIn("case MSG_GAMMAOS_PLUG_WAKE:", added)
         self.assertIn("mGammaosPlugWake.takeLater(mClock.elapsedRealtime(), mIsPowered)", added)
+        # The screen lit during the wait ends it, the message and the held CPU with it.
+        self.assertRegex(added, r"if \(getGlobalWakefulnessLocked\(\) == WAKEFULNESS_AWAKE && "
+                                r"mGammaosPlugWake\.screenOn\(\)\) \{\n"
+                                r"\s*mHandler\.removeMessages\(MSG_GAMMAOS_PLUG_WAKE\);\n"
+                                r"\s*setGammaosPlugSuspendBlockerLocked\(false\);")
         self.assertIn('createSuspendBlocker(this, "PowerManagerService.GammaosPlug")', added)
         self.assertIn('pw.println("  mGammaosPlugWake=" + mGammaosPlugWake);', added)
         # The unconditional AOSP wake is gone; Lineage's Wake on plug setting still decides first.

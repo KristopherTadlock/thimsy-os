@@ -154,6 +154,9 @@ const char* tr(StringId id);
 // Get/set the active locale
 NanoLocale nanoGetLocale();
 void nanoSetLocale(NanoLocale locale);
+// The active locale as its translation file is named ("en", "zh-cn", "zh-tw"): LocaleInfo has one code for
+// both Chinese ones.
+const char* nanoLocaleCode();
 
 // Get locale info for the language picker
 const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale);

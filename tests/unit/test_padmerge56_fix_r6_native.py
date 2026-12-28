@@ -319,6 +319,32 @@ static void halfHeldCombo() {
     m.checkExternalToggle();
 }
 
+static void startWithTheCombo() {   // Start + Select + R1 is Save State's, and with L1 the emulator's menu
+    MouseMode m;
+    m.init();
+    m.loadConfig();   // 30 ms, as above
+    auto held = [&m] {
+        usleep(50000);
+        return m.checkComboTimeout();
+    };
+    for (int code : {BTN_START, BTN_SELECT, BTN_TR}) send(m, EV_KEY, code, 1);
+    EXPECT(!held());
+    send(m, EV_KEY, BTN_START, 0);   // letting Start go is no press of the two
+    EXPECT(!held() && !m.isActive());
+    send(m, EV_KEY, BTN_TR, 0);
+    send(m, EV_KEY, BTN_TR, 1);
+    send(m, EV_KEY, BTN_START, 1);   // Start last
+    EXPECT(!held());
+    m.inputLost();   // and a Start whose pad went counts no more
+    send(m, EV_KEY, BTN_SELECT, 1);
+    send(m, EV_KEY, BTN_TR, 1);
+    EXPECT(held() && m.isActive());
+    send(m, EV_KEY, BTN_A, 1);   // once per hold
+    EXPECT(!held() && m.isActive());
+    prop("sys.gammaos.gamepad.mouse_active", "0");
+    m.checkExternalToggle();
+}
+
 static void screenMap() {
     ScreenMapMode m;
     m.init();
@@ -345,6 +371,7 @@ int main() {
     { MouseMode off; ScreenMapMode none; off.inputLost(); none.inputLost(); }   // neither was ever on
     mouse();
     halfHeldCombo();
+    startWithTheCombo();
     screenMap();
     std::printf("done, %d failed\n", failed);
     return failed ? 1 : 0;

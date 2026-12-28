@@ -1743,6 +1743,7 @@ void NanoMenu::renderSetupLanguage() {
     // list (1:1 with the Settings -> System Language picker). renderLanguageList
     // keeps the native names verbatim, so the English row stays "English".
     nanoSetLocale((NanoLocale)mLangSelected);
+    followCjkFace();
     renderLanguageList(tr(STR_SETUP_LANG_TITLE), mSetupTransitionAlpha);
 }
 

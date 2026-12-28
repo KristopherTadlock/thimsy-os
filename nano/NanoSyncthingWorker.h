@@ -92,6 +92,14 @@ public:
         return mState->changes.empty() && !mState->changing && mState->finished.empty();
     }
 
+    // Whether every change asked for is made, waiting up to `ms`. The outcomes are still to be told, and
+    // the thread goes on.
+    bool waitMade(int ms) const {
+        std::unique_lock<std::mutex> lk(mState->mu);
+        return mState->over.wait_for(lk, std::chrono::milliseconds(ms),
+                                     [this] { return mState->changes.empty() && !mState->changing; });
+    }
+
     // Ends the thread once the changes asked for are made. Never waits.
     void stop() {
         std::lock_guard<std::mutex> lk(mState->mu);
@@ -133,6 +141,7 @@ private:
                 lk.lock();
                 s.changing = false;
                 s.finished.push_back(std::move(it));
+                s.over.notify_all();
                 s.refresh = true;   // the outcome, as the daemon has it
                 continue;
             }

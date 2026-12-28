@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,36 @@ inline float untilS(float now, float at) {
     const float d = at - now;
     if (d > kClockWrapS * 0.5f) return d - kClockWrapS;
     return d < -kClockWrapS * 0.5f ? d + kClockWrapS : d;
+}
+
+// The message card (sort order, "Setting changed") where it stands by itself, in device pixels. `scale` is
+// drawText's and measureText's: they draw 16 * scale pixels, times the user's Font Size (fontSize).
+struct BannerCard {
+    float scale;
+    float textPx;   // the letters' height on the screen: the card is measured in it
+    float padX, padY;
+    float margin;   // to the screen's edge
+};
+
+inline BannerCard bannerCard(float panelW, float panelH, float fontSize) {
+    const float shortSide = std::min(panelW, panelH);
+    const float px = std::max(shortSide * 0.030f, 20.0f);
+    const float textPx = px * fontSize;
+    return {px / 16.0f, textPx, textPx * 0.80f, textPx * 0.52f, std::max(shortSide * 0.03f, 16.0f)};
+}
+
+// The room for a text of this measured width: the card takes up to about 44 % of the screen's width, or,
+// for a longer text, up to the margins. What is longer still scrolls in it.
+inline float bannerColumn(const BannerCard& c, float panelW, float textW) {
+    const float usual = std::max(c.textPx * 3.0f, panelW * 0.44f - c.padX * 2.0f);
+    if (textW <= usual) return textW;
+    return std::min(textW, std::max(usual, panelW - (c.margin + c.padX) * 2.0f));
+}
+
+// drawText's y for the message in its card. The letters' baseline lies 0.8 of their height below it, at the
+// user's Font Size, which ps3::baselineToTopY() leaves out: larger letters sat too low.
+inline float bannerTextY(const BannerCard& c, float cardY, float cardH) {
+    return cardY + cardH * 0.5f + c.textPx * (0.34f - 0.8f);
 }
 
 // The size at which a picture covers a side x side square: its short side becomes the square's.
@@ -124,6 +155,27 @@ inline std::vector<std::string> coverFiles(const std::string& track, bool trackF
     std::sort(found.begin(), found.end());
     std::vector<std::string> out;
     for (auto& f : found) out.push_back(std::move(f.second));
+    return out;
+}
+
+// The thumbnail cache's files to delete, those not used for the longest first, until the rest is at most
+// `cap` bytes. The files in `keep` stay and do not count.
+struct CachedPic {
+    std::string file;
+    int64_t bytes = 0;
+    int64_t mtime = 0;   // set when it is read, too
+};
+inline std::vector<std::string> picsToDrop(std::vector<CachedPic> pics, const std::set<std::string>& keep, int64_t cap) {
+    pics.erase(std::remove_if(pics.begin(), pics.end(), [&keep](const CachedPic& p) { return keep.count(p.file) > 0; }),
+               pics.end());
+    std::sort(pics.begin(), pics.end(), [](const CachedPic& a, const CachedPic& b) { return a.mtime < b.mtime; });
+    int64_t total = 0;
+    for (const auto& p : pics) total += p.bytes;
+    std::vector<std::string> out;
+    for (size_t i = 0; i < pics.size() && total > cap; i++) {
+        out.push_back(pics[i].file);
+        total -= pics[i].bytes;
+    }
     return out;
 }
 

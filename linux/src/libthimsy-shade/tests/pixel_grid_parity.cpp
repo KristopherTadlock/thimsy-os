@@ -97,6 +97,7 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (a.mCandidateDoubtful != (b.candidate_doubtful != 0)) return "candidate_doubtful";
     if (a.mCandidateDecisive != (b.candidate_decisive != 0)) return "candidate_decisive";
     if (a.mCandidateDark != (b.candidate_dark != 0)) return "candidate_dark";
+    if (a.mCandidatePastFlat != (b.candidate_past_flat != 0)) return "candidate_past_flat";
     if (a.mDuplicateUsed != (b.duplicate_used != 0)) return "duplicate_used";
     for (int i = 0; i < 3; i++)
         if (a.mHold[i].good != (b.hold[i].good != 0) || a.mHold[i].against != (b.hold[i].against != 0)) return "hold";
@@ -114,7 +115,10 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (a.mVerify != b.verify || a.mVerifyFrames != b.verify_frames) return "verify, verify_frames";
     if (!same(a.mVerifyGrid, b.verify_grid)) return "verify_grid";
     if (a.mLockRho != b.lock_rho || a.mPairChecks != b.pair_checks) return "lock_rho, pair_checks";
-    if (a.mFineTries != b.fine_tries || a.mFineWait != b.fine_wait) return "fine_tries, fine_wait";
+    for (int i = 0; i < 2; i++)
+        if (a.mFineTries[i] != b.fine_tries[i] || a.mFineWait[i] != b.fine_wait[i]) return "fine_tries, fine_wait";
+    if (a.mFineAgain != b.fine_again) return "fine_again";
+    if (a.mLockPastFlat != (b.lock_past_flat != 0)) return "lock_past_flat";
     if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
     return nullptr;
 }
@@ -181,7 +185,7 @@ struct Pair {
     // Pass A reads the raw lines only when the tracker asked for them, two frames before (Pass A of
     // a frame is drawn before the worker has the frame before it), as Android's pushAsked models.
     bool onlyAsked = false;
-    bool asked = true, askedBefore = true;
+    int asked = kAskedAll, askedBefore = kAskedAll;
     // Each copy unpacks its own profiles from Pass A's halves, as every frame on a device goes.
     bool readback = false;
     // The port's: the first frame both axes were locked on (0: none) and their locks then, and how often
@@ -235,7 +239,7 @@ struct Pair {
                 << where;
         EXPECT_TRUE(same(p.x, *px)) << where << ": horizontal profile differs";
         EXPECT_TRUE(same(p.y, *py)) << where << ": vertical profile differs";
-        const bool withLines = !onlyAsked || askedBefore;
+        const bool withLines = !onlyAsked || askedBefore != 0;
         if (readback) {
             const int lines = withLines ? kExactLines : 0;
             const size_t rowTexels = static_cast<size_t>(std::max(f.w, f.h)) + 3;
@@ -273,6 +277,7 @@ struct Pair {
                                          << ", C " << static_cast<int>(ce.evidence) << " s=" << ce.grid.s << ")";
             }
         }
+        if (onlyAsked) p.x.asked = p.y.asked = px->asked = py->asked = askedBefore;
         const bool changed = cpp.push(p.x, p.y, now);
         const bool cchanged = pg_tracker_push(c.get(), px.get(), py.get(), now) != 0;
         frames++;
@@ -302,9 +307,9 @@ struct Pair {
         overlayFrames += cpp.horizontalTracker().overlay() || cpp.verticalTracker().overlay();
         suspectFrames += (cpp.horizontal().locked && cpp.horizontalTracker().suspect()) ||
                          (cpp.vertical().locked && cpp.verticalTracker().suspect());
-        if (cpp.horizontalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->x) != 0) ||
-            cpp.verticalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->y) != 0) ||
-            cpp.wantsLines() != (pg_tracker_wants_lines(c.get()) != 0))
+        if (cpp.horizontalTracker().wantsLines() != pg_axis_tracker_wants_lines(&c->x) ||
+            cpp.verticalTracker().wantsLines() != pg_axis_tracker_wants_lines(&c->y) ||
+            cpp.wantsLines() != pg_tracker_wants_lines(c.get()))
             ok = false;
         askedBefore = asked;
         asked = cpp.wantsLines();
@@ -867,6 +872,51 @@ TEST(PixelGridParity, SharpGrids) {
     EXPECT_GT(sharp, 0);
 }
 
+// Android's FineGridLocksPastAFlatPart, FineLockHoldsWithTextOnTwoLines and
+// FineLockDropsWhenTheOtherLinesShowNothing, on the same frames.
+TEST(PixelGridParity, FlatPartsAndSpoiledLines) {
+    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
+        for (auto [x0, x1] : {std::pair{380, 512}, std::pair{130, 260}}) {
+            Pair flat;
+            int64_t now = 0;
+            const std::string label = std::string("flat part ") + name(m) + " from " + std::to_string(x0);
+            const int from = x0, to = x1;
+            if (!runFrames(flat, [&](int i) {
+                Frame f = blank(720, 720);
+                draw(f, flatColumns(pixelArt(512, 448, 8900 + i), from, to), m, 0, 90, 720, 540);
+                return f;
+            }, 5, &now, label)) continue;
+            expectGrid(flat.c->x.lock, 512, 720.0 / 512, 0.0, label, 0.05);
+        }
+        Pair text;
+        int64_t now = 0;
+        for (int i = 0; i < 14; i++) {
+            Frame f = blank(720, 720);
+            draw(f, calmLeft(pixelArt(512, 448, 9000 + i)), m, 0, 90, 720, 540);
+            if (i >= 4) drawMenu(f, 900 + i, 20, 300, 130, 12);
+            now += kFrameNs;
+            const std::string label = std::string("text on two lines ") + name(m) + " " + std::to_string(i);
+            if (!text.push(f, now, label)) break;
+            if (i >= 3)
+                EXPECT_TRUE(text.c->y.lock.locked && text.c->y.lock.grid.n == 448) << label << " " << describe(text.c->y.lock);
+        }
+        Pair other;
+        now = 0;
+        const std::string label = std::string("another grid on two lines ") + name(m);
+        const bool same = runFrames(other, [&](int i) {
+            Frame f = blank(720, 720);
+            if (i < 4) {
+                draw(f, pixelArt(512, 448, 9100 + i), m, 0, 90, 720, 540);
+            } else {
+                draw(f, pixelArt(512, 480, 9150 + i), m, 0, 90, 720, 540);
+                drawPhoto(f, 9180 + i, 180, 90, 540, 540, 0.0);
+            }
+            return f;
+        }, 9, &now, label);
+        if (same) EXPECT_FALSE(other.c->y.lock.locked && other.c->y.lock.grid.n == 448) << label << " " << describe(other.c->y.lock);
+    }
+}
+
 // 4/3 texels per pixel: the PSP's 480x272 across a 640x480 screen, and 540 lines on 720. The detail falls
 // the same way on every fourth texel, so it alternates between columns like a bilinear grid of 2 and was
 // locked as one (320 columns of 2 for the PSP's 480) until pair_alias() refused it.
@@ -1058,7 +1108,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         const Game g = game(256, 200, m, 720, 450);
         // Android's CoarseGridInsideAWiderUnionTakesThePicturesBounds gives the game's first two frames
         // the raw lines; nearest goes on with what the menu's frames asked for.
-        if (m == Scale::Bilinear) pair.asked = pair.askedBefore = true;
+        if (m == Scale::Bilinear) pair.asked = pair.askedBefore = kAskedAll;
         const std::string label = std::string("coarse in the union ") + name(m);
         if (!runFrames(pair, [&](int i) { return g.frame(8600 + i); }, 6, &now, label)) continue;
         if (m == Scale::Bilinear) expectGrid(pair.c->y.lock, 200, 2.25, 135.0, label, 0.1);
@@ -1077,7 +1127,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         EXPECT_FALSE(pair.c->y.lock.locked) << label << " menu";
         // Android's FineGridLocksInsideAWiderUnion, as above; the other goes on with what was asked for.
         const bool asAndroid = vy == 108.0;
-        if (asAndroid) pair.asked = pair.askedBefore = true;
+        if (asAndroid) pair.asked = pair.askedBefore = kAskedAll;
         const auto ps1 = [&](int i) {
             Frame f = blank(720, 720);
             draw(f, pixelArt(512, 448, 8200 + i), Scale::Bilinear, 0, vy, 720, 504);
@@ -1104,26 +1154,106 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
             if (both && i >= 6) drawMenu(f, 8780 + i, 640, 640, 40, 40);
             return f;
         }, 12, &now, both ? "icons above and below" : "icon above");
-        // (Icons above and below cost the columns their lock.)
-        if (!both) expectPicture(icon, 512, 448, 0, 108, 720, 504, 3);
-        if (both && !icon.diverged) expectGrid(icon.c->y.lock, 448, 1.125, 108.0, "icons above and below y");
+        // (Each crosses one of the columns' lines, two together: the others keep the lock.)
+        expectPicture(icon, 512, 448, 0, 108, 720, 504, 3);
+        if (!icon.diverged) EXPECT_EQ(icon.drops, 0) << icon.last;
     }
     // Icons above and below from the first frame, so the span the fine lock was made on holds them;
     // once they go the content is inside that span at both ends, a move after snapBackNs (the clock
-    // jumps past it).
-    Pair icons;
-    int64_t now = 0;
-    for (int i = 0; i < 14; i++) {
-        Frame f = blank(720, 720);
-        draw(f, pixelArt(512, 448, 8700 + i), Scale::Bilinear, 0, 108, 720, 504);
-        if (i < 8) {
-            drawMenu(f, 8750 + i, 640, 40, 40, 40);
-            drawMenu(f, 8780 + i, 640, 640, 40, 40);
+    // jumps past it). Under the icons a frame now and then shows the columns' grid: that must not move
+    // the next spaced try past frame 11, nor may the frames whose lines the icons cross take the grid
+    // back (from 30800 it's found on two of the first four, and the first try without icons locks it).
+    struct { int seed, by; } const starts[] = {{8700, 13}, {25600, 13}, {30800, 11}};
+    for (const auto& c : starts) {
+        Pair icons;
+        int64_t now = 0;
+        const std::string label = "icons from the start" + (c.seed == 8700 ? "" : " " + std::to_string(c.seed));
+        for (int i = 0; i < 14; i++) {
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, c.seed + i), Scale::Bilinear, 0, 108, 720, 504);
+            if (i < 8) {
+                drawMenu(f, c.seed + 50 + i, 640, 40, 40, 40);
+                drawMenu(f, c.seed + 80 + i, 640, 640, 40, 40);
+            }
+            now += i == 10 ? 1100000000 : kFrameNs;
+            if (!icons.push(f, now, label + " frame " + std::to_string(i))) break;
         }
-        now += i == 10 ? 1100000000 : kFrameNs;
-        if (!icons.push(f, now, "icons from the start frame " + std::to_string(i))) break;
+        expectPicture(icons, 512, 448, 0, 108, 720, 504, c.by);
     }
-    expectPicture(icons, 512, 448, 0, 108, 720, 504, 13);
+}
+
+// A menu over the picture for a few frames, then the picture again (Android's
+// FineGridLocksAgainAfterAMenu): both axes lock by the third frame after it, whatever the finds before
+// the menu did to the schedule of the tries, also with the lines two frames after they were asked for,
+// as on a device.
+TEST(PixelGridParity, AFineGridAgainAfterAMenu) {
+    struct { int before, menu; bool onlyAsked; } const cases[] = {
+        {4, 9, false}, {4, 10, false}, {1, 10, false}, {1, 11, true}, {1, 20, true}};
+    for (const auto& c : cases) {
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = std::to_string(c.menu) + " frames of menu after " + std::to_string(c.before);
+        pair.onlyAsked = c.onlyAsked;
+        for (int i = 0; i < c.before + c.menu + 3; i++) {
+            const int seed = 40000 + 100 * c.menu + i;
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
+            if (i >= c.before && i < c.before + c.menu) drawMenu(f, seed + 7, 90, 150, 540, 420);
+            now += kFrameNs;
+            if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
+            if (i == c.before + c.menu - 1) EXPECT_FALSE(pair.lockedX || pair.lockedY) << label;
+        }
+        if (pair.diverged) continue;
+        expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, label + " x");
+        expectGrid(pair.c->y.lock, 448, 1.125, 108.0, label + " y");
+    }
+}
+
+// A lock made past a flat part of the picture, then a menu, then detail everywhere (Android's
+// ALockPastAFlatPartCostsNoLaterOne): the columns lock by the third frame, as without that lock. From
+// 384 the flat part is a whole window with the picture's edge in it. The raw lines two frames after they
+// were asked for.
+TEST(PixelGridParity, ALockPastAFlatPartCostsNoLaterOne) {
+    for (int from : {380, 384}) {
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = "past a flat part from " + std::to_string(from);
+        pair.onlyAsked = true;
+        for (int i = 0; i < 22; i++) {
+            const int seed = 60000 + i;
+            const Native n = pixelArt(512, 448, seed);
+            Frame f = blank(720, 720);
+            draw(f, i < 14 ? flatColumns(n, from, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
+            if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
+            now += kFrameNs;
+            if (!pair.push(f, now, label + ", frame " + std::to_string(i))) break;
+            if (i == 13) EXPECT_TRUE(pair.lockedX) << label;
+            if (i == 18) EXPECT_FALSE(pair.lockedX) << label;
+        }
+        if (!pair.diverged) expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, label);
+    }
+}
+
+// Text at the screen's resolution over the right side for eleven frames (Android's
+// ALockHeldPastTextCostsTheOtherAxisNothing): the rows keep their lock past it, the columns lose theirs
+// and lock again by the third frame after it. The raw lines two frames after they were asked for.
+TEST(PixelGridParity, ALockHeldPastTextCostsTheOtherAxisNothing) {
+    Pair pair;
+    int64_t now = 0;
+    pair.onlyAsked = true;
+    for (int i = 0; i < 17; i++) {
+        const int seed = 70000 + i;
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
+        if (i >= 3 && i < 14) drawMenu(f, seed + 7, 520, 108, 200, 504);
+        now += kFrameNs;
+        if (!pair.push(f, now, "text over one side, frame " + std::to_string(i))) break;
+        if (i >= 3) EXPECT_TRUE(pair.lockedY) << "frame " << i;
+        if (i == 13) EXPECT_FALSE(pair.lockedX);
+    }
+    if (pair.diverged) return;
+    expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, "text over one side x");
+    expectGrid(pair.c->y.lock, 448, 1.125, 108.0, "text over one side y");
 }
 
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
@@ -1379,7 +1509,8 @@ TEST(PixelGridParity, SameGrid) {
 
 bool same(const ExactFit& a, const pg_exact& b) {
     return a.ok == (b.ok != 0) && a.measured == (b.measured != 0) && a.rms == b.rms && a.contrast == b.contrast &&
-           a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast;
+           a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast &&
+           a.pastFlat == (b.past_flat != 0);
 }
 
 TEST(PixelGridParity, ExactFit) {

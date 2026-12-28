@@ -62,7 +62,8 @@ bool removeTree(const std::string& path, const Options& opt = {});
 bool moveTo(const std::string& from, const std::string& to, const Options& opt = {});
 
 // Gives `path` (and, with recursive, everything under it) the owner and label of the platform's
-// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R].
+// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R],
+// with -D too for a folder in an app's private data (inAppData).
 // Linux and the host: nothing, true.
 bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Options& opt = {});
 
@@ -84,6 +85,16 @@ inline bool removablePath(const std::string& path) {
         i = j;
     }
     return named;
+}
+
+// Something in an app's private data. Android's restorecon -R labels only the path it is given there
+// and goes no deeper without -D. Shared storage and the cards never need it.
+inline bool inAppData(const std::string& path) {
+    for (const char* root : {"/data/data/", "/data/user/"}) {
+        const std::string r = root;
+        if (path.size() > r.size() && path.compare(0, r.size(), r) == 0) return true;
+    }
+    return false;
 }
 
 }  // namespace fileops

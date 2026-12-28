@@ -178,6 +178,19 @@ public final class GammaosPlugWakeCheck {
         p = new GammaosPlugWake();
         check("a check with no wait", false, p.takeLater(5_000, false));
 
+        // Power tapped during the wait to look at the screen, and again to sleep: the unplug was
+        // seen, and the check no longer lights the screen against the second tap.
+        p = new GammaosPlugWake();
+        plug(p, 0, 50, false);
+        check("the screen on with nothing waiting", false, p.screenOn());
+        unplug(p, 600_000, 50, false);
+        check("the screen on during the wait", true, p.screenOn());
+        check("nothing waits after it was seen", false, p.waiting());
+        check("a seen unplug does not wake", false, p.takeLater(600_000 + U, false));
+        check("the plug-in after it still wakes", WAKE, plug(p, 660_000, 50, false));
+        check("and the next unplug waits again", LATER, unplug(p, 1_200_000, 50, false));
+        check("and wakes", true, p.takeLater(1_200_000 + U, false));
+
         // With the screen on the unplug wakes at once (it is on: user activity), as before.
         p = new GammaosPlugWake();
         plug(p, 0, 50, true);

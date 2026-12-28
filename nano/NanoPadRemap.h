@@ -15,7 +15,8 @@
  * bottom, 305 the right, 307 the left, 308 the top: "X (West)" is 0x133), its other buttons
  * gamepad.rst's (310 L1 to 318 R3, 312 and 313 L2 and R2 as keys), its axes ABS_X and ABS_Y (left
  * stick), ABS_RX and ABS_RY (right stick), ABS_Z and ABS_RZ (the triggers), ABS_GAS and ABS_BRAKE
- * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). padd turns its own
+ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). gammapad's own pad has
+ * its right stick on ABS_Z and ABS_RZ: there these two and ABS_RX and ABS_RY both mean it. padd turns its own
  * gamepad.rst codes into this space before it applies a rule (NanoPadTransform.h's ruleFromStandard).
  *
  * The formats are the ones Nano's editors write and gammapad's README names:
@@ -23,7 +24,8 @@
  *   combo_map               "B1+B2=EMIT,..."             both held: EMIT instead of the two
  *   axis_btn                "AXIS:BTN:ON:OFF[:h|b],..."  the button down at ON percent of the axis's
  *                                                        travel, up below OFF; h hides the axis from
- *                                                        games, b keeps it ("2:312:80:60:h")
+ *                                                        games, b (the default) keeps it
+ *                                                        ("9:311:80:60:h")
  *   btn_axis                "BTN:AXIS[:VALUE[:KEEP]],..." the button held sets the axis to VALUE
  *                                                        (32767 by default, full travel); KEEP 1 also
  *                                                        keeps the button ("312:10,313:9")
@@ -59,6 +61,17 @@ inline std::vector<std::string> splitList(const std::string& s, char sep = ',') 
         i = e + 1;
     }
     return out;
+}
+
+// value with entry added at its end in place of the entries replaces(e) is true for: the rest stays as
+// written, spaces and entries no parser reads included.
+template <class Replaces>
+std::string replaceEntry(const std::string& value, const std::string& entry, Replaces&& replaces) {
+    std::string out;
+    for (const std::string& e : splitList(value)) {
+        if (!replaces(e)) out += e + ",";
+    }
+    return out + entry;
 }
 
 // A whole number (decimal, or 0x hex; leading spaces allowed), as strtol with base 0 reads it; false
@@ -151,6 +164,19 @@ inline std::string serializeCombos(const std::vector<Combo>& combos) {
     return out;
 }
 
+// combo_map with entry ("b1+b2=emit") added. It takes the place of the entries for the same two buttons,
+// in either order: of two combos for a pair, only the first ever fires (NanoPadTransform.h's step 7).
+inline std::string addCombo(const std::string& value, const std::string& entry) {
+    const std::vector<Combo> added = parseCombos(entry);
+    return replaceEntry(value, entry, [&added](const std::string& e) {
+        const std::vector<Combo> old = parseCombos(e);
+        if (old.empty() || added.empty()) return false;
+        const Combo& a = added.front();
+        const Combo& o = old.front();
+        return (o.first == a.first && o.second == a.second) || (o.first == a.second && o.second == a.first);
+    });
+}
+
 // ---- blacklist_pass ----
 
 // "code,code,...": codes above 0; anything else is skipped.
@@ -179,10 +205,10 @@ struct AxisButton {
     int button = 0;
     // Percent of the axis's travel from rest: the button goes down at on and up below off. A negative
     // on measures the travel towards the axis's minimum (a stick pushed left or up); off is then read
-    // as a distance the same way. Guess: gammapad's README shows only positive values (triggers).
+    // as a distance the same way. gammapad's processAxisButton does the same.
     int on = 50;
     int off = 40;
-    bool keepAxis = false;  // b: games still get the axis; h (the default): it rests for games
+    bool keepAxis = true;  // b (the default): games still get the axis; h: it rests for games
     bool operator==(const AxisButton& o) const {
         return axis == o.axis && button == o.button && on == o.on && off == o.off && keepAxis == o.keepAxis;
     }
@@ -190,7 +216,7 @@ struct AxisButton {
 
 // "axis:btn:on:off[:h|b]". The thresholds default to 50 and 40 when left out (guess: Nano's editor
 // always writes them); on is clamped to -100..100 and off to 0..|on| in on's direction. The mode
-// defaults to h, the README example's (guess for a value written without it).
+// defaults to b, as gammapad reads a value written without it (its README, Axis-to-Button Triggers).
 inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
     std::vector<AxisButton> out;
     for (const std::string& e : splitList(s)) {
@@ -210,8 +236,8 @@ inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
         if (offMag > mag) offMag = mag;
         r.off = static_cast<int>(offMag);
         if (f.size() == 5) {
-            if (f[4] == "b") r.keepAxis = true;
-            else if (f[4] != "h") continue;
+            if (f[4] == "h") r.keepAxis = false;
+            else if (f[4] != "b") continue;
         }
         out.push_back(r);
     }
@@ -226,6 +252,20 @@ inline std::string serializeAxisButtons(const std::vector<AxisButton>& rules) {
                std::to_string(r.off) + ":" + (r.keepAxis ? "b" : "h");
     }
     return out;
+}
+
+// axis_btn with entry ("axis:btn:on:off[:h|b]") added. It takes the place of the entries for the same
+// axis, direction (on's sign) and button: with both kept, the lower on would press the button and one h
+// would hide the axis, whatever the new entry says (NanoPadTransform.h's step 6).
+inline std::string addAxisButton(const std::string& value, const std::string& entry) {
+    const std::vector<AxisButton> added = parseAxisButtons(entry);
+    return replaceEntry(value, entry, [&added](const std::string& e) {
+        const std::vector<AxisButton> old = parseAxisButtons(e);
+        if (old.empty() || added.empty()) return false;
+        const AxisButton& a = added.front();
+        const AxisButton& o = old.front();
+        return o.axis == a.axis && o.button == a.button && (o.on < 0) == (a.on < 0);
+    });
 }
 
 // ---- btn_axis ----

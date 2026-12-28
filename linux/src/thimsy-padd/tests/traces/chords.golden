@@ -52,7 +52,7 @@ set sys.thimsy.padd.pads="2:2"
 1200 set sys.thimsy.padd.fn_hold="1200"
 1300 set sys.thimsy.padd.fn_hold="0"
 1350 chord summon 3 player 1
-1350 set sys.gammaos.nano.bmap_dev="5448:0001::Thimsy Gamepad"
+1350 set sys.gammaos.nano.bmap_dev="5448:0001:builtin:Thimsy Gamepad"
 1350 set sys.gammaos.nano.qs_summon="3"
 1350 set sys.gammaos.nano.show_overlay="1"
 1350 tap summon 3 player 1 seq 3

@@ -17,7 +17,8 @@
 // NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 // followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-// again, and how much of a decoded picture its memory really holds. Header only, host-tested
+// again, when the next video may take the decoder, how much of a decoded picture its memory really
+// holds, and how its samples become colours. Header only, host-tested
 // (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
@@ -141,6 +142,7 @@ public:
     static constexpr double kJumpSec = 0.5;                  // from one picture to the next
     static constexpr int64_t kLateNs = kSecNs / 2;
     static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
+    static constexpr int64_t kHeldSlackNs = kSecNs / 10;     // a shorter wait is not asked about again
 
     enum Verdict { kWait = 0, kJump = 2, kLate = 3, kWildAhead = 4 };   // all but kWait: now
     enum Sound { kNoClock, kRuns, kStalled };
@@ -167,6 +169,17 @@ public:
         if (waitNs > longest && !patient) return kWildAhead;
         return kWait;
     }
+    // What is left of the wait for the picture for PTS, REMAINING until now, when the sound's clock says CLOCK
+    // (below zero: there is none). A seek moves the picture first, so the wait may have been worked out with
+    // the clock of the old place: a jump of a minute ahead held one picture for that minute. Only ever
+    // shorter: a clock that stands would hold the picture for good.
+    int64_t heldFor(double pts, int64_t remaining, double clock, bool justSought) const {
+        if (clock < 0.0)
+            return justSought && gapSec_ <= 0.0 && remaining > (int64_t)(kJumpSec * 1e9) ? 0 : remaining;
+        const double bySound = (pts - clock) * 1e9;
+        if ((double)remaining - bySound <= (double)kHeldSlackNs) return remaining;
+        return bySound > 0.0 ? (int64_t)bySound : 0;
+    }
     // A wait this long is a still scene: the film goes on in it, and it can be paused.
     bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }
     // The film's time at the moment the picture for PTS is the first one to be paced again (after a pause, a
@@ -189,6 +202,28 @@ private:
     bool shown_ = false;    // a picture came since the start or the last seek
     double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
 };
+
+// A video file can ask for its picture to be turned when it is shown: a phone held upright films on its side
+// and says so in the track ("rotation-degrees", clockwise). A size and a corner below are the stored
+// picture's; corners count clockwise from the top left.
+
+// The quarter turns clockwise for that number, 0 to 3. Other angles are not shown, as on Android.
+inline int quarterTurns(int degrees) {
+    return degrees % 90 == 0 ? ((degrees / 90) % 4 + 4) % 4 : 0;
+}
+
+struct ShownSize {
+    float w, h;
+};
+// What a stored picture of W x H takes up on the screen before it is scaled. DAR: its shape when its pixels
+// are not square, else 0.
+inline ShownSize shownSize(float w, float h, float dar, int turns) {
+    if (dar > 0.0f) w = h * dar;
+    return turns % 2 != 0 ? ShownSize{h, w} : ShownSize{w, h};
+}
+
+// The stored picture's corner that is shown at CORNER.
+inline int storedCorner(int corner, int turns) { return (corner + 4 - turns) % 4; }
 
 // A film (.avi) after its last picture: that one stays for its own time, a slide for as long as the others,
 // and sound that is longer than the picture plays to its end.
@@ -225,6 +260,20 @@ inline bool soundRejoins(double picture, double sound, bool ended, double length
     return !ended || (brokeOff < kBrokenSoundTries && picture < length && sound + kApartSec < length);
 }
 
+// Whether the next video may make its decoder. Some devices have one at a time: a decoder made while the
+// last one still closes hangs or fails there. FREE: no other is open or closing. SINCE (0: not waiting) is
+// the caller's, and is set back when the video may start. A decoder that never finishes closing holds the
+// next one up for kDecoderWaitMs only.
+constexpr int64_t kDecoderWaitMs = 6000;
+inline bool decoderTurn(bool free, int64_t nowMs, int64_t* sinceMs) {
+    if (!free) {
+        if (*sinceMs == 0) *sinceMs = nowMs;
+        if (nowMs - *sinceMs < kDecoderWaitMs) return false;
+    }
+    *sinceMs = 0;
+    return true;
+}
+
 // The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane
 // of LEN bytes. 0 x 0 when it holds none, or when a value makes no sense. A healthy frame gets all it
 // asks for; a crop or stride that a damaged stream made up can never lead past the memory.
@@ -247,6 +296,28 @@ inline PlaneFit planeFit(int64_t len, int64_t rowStride, int64_t pixelStride, in
     fit.cols = (int)cols;
     fit.rows = (int)rows;
     return fit;
+}
+
+// Whether a video's samples use all of 0 to 255, as some phones and cameras record, and not 16 to 235 (240
+// for colour). TOLD: "color-range" in a track's or a decoder's format, 1 full or 2 limited; any other number
+// says nothing, and OTHERWISE holds.
+inline bool fullRange(int32_t told, bool otherwise) { return told == 1 || (told != 2 && otherwise); }
+
+// RGB = mat * (YCbCr - off), all from 0 to 1. The matrix is stored by columns, as GL takes it.
+struct YuvToRgb {
+    float mat[9];
+    float off[3];
+};
+// HD: BT.709's colours, else BT.601's.
+inline YuvToRgb yuvToRgb(bool full, bool hd) {
+    const float y = full ? 1.0f : 255.0f / 219.0f;
+    const float c = full ? 1.0f : 255.0f / 224.0f;
+    const float ug = hd ? -0.1873f : -0.344136f;
+    const float ub = hd ? 1.8556f : 1.772f;
+    const float vr = hd ? 1.5748f : 1.402f;
+    const float vg = hd ? -0.4681f : -0.714136f;
+    return {{y, y, y, 0.0f, ug * c, ub * c, vr * c, vg * c, 0.0f},
+            {full ? 0.0f : 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f}};
 }
 
 }  // namespace nanovideo

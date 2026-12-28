@@ -276,7 +276,8 @@ class Volumes {
     // Volume `id` is mounted on rawRoot(id): not just its folder, made ready before the check.
     virtual bool rawMounted(const std::string& id) = 0;
     // A microSD card is in the slot and its volume is on the way, so a launch that needs a card
-    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there.
+    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there, and
+    // that device is not mounted.
     // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
     virtual bool slotVolumePresent() = 0;
     // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
@@ -654,6 +655,11 @@ class InputPolicy {
     // (nanotouch::mountFromDevice). The host's is not known.
     virtual nanotouch::DigitizerMount digitizerMount() = 0;
 
+    // Render thread, once. Whether the handheld has a touchscreen. Without one Dual Screen's menus over a
+    // game are not touch-only (NanoMenu::dualGameOnMain), as with Touch Input Off. The firmware keeps
+    // true, as before; Linux's answer is device.json's touch block, the host's sys.thimsy.host.touchscreen.
+    virtual bool hasTouchscreen() { return true; }
+
     // Render thread. Whether the platform wants the next touch's press told, and the press: the
     // digitizer's own numbers and where in the picture they fall. Linux logs the first one, so that a
     // log says whether a touch arrived and landed right (CU-APPS-TURN-3); the firmware asks for none.
@@ -979,6 +985,16 @@ struct PlatformSystem {
     std::string gamelist;
 };
 
+// An emulator the user added, for one system it plays: a row of its own in Nano's emulator catalog
+// (nanosys::addOwnEmulator).
+struct OwnEmulator {
+    std::string name;       // shown in Nano ("My DS")
+    std::string package;    // what starts it ("emu:<id>")
+    std::vector<std::string> packages;   // the Android packages it stands for; may be empty
+    std::string system;     // the system's ES-DE folder name ("nds")
+    std::string exts;       // the file types it opens, comma-separated, with dots (".nds,.zip"); "" not said
+};
+
 class Emulators {
  public:
     virtual ~Emulators() = default;
@@ -1025,6 +1041,10 @@ class Emulators {
     // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
     // Games itself; on Linux the PortMaster playlist while a port definition can run here.
     virtual std::vector<PlatformSystem> platformSystems() = 0;
+    // The emulators the user added, which Game Systems lists under their own names (the owner,
+    // 2026-12-27): Linux's from the user's emulator definitions that can run here, one for each system;
+    // none on the firmware, where an emulator is an installed app.
+    virtual std::vector<OwnEmulator> ownEmulators() { return {}; }
     // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
     // runnable browser definitions, so launchUrl never asks Android for the default browser and
     // takes the first listed when none is picked. False on the firmware (Android resolves it).

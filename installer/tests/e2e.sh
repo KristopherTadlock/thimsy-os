@@ -6,6 +6,10 @@
 # (Thimsy-*-anbernic-rg-cube-heavy.tar) and the official firmware (its 7z
 # parts or the unpacked .pac).
 #
+# Every run builds in a new folder of its own in WORKSPACE, removed once all
+# has passed. Nothing else in WORKSPACE is touched: it may be the one real
+# installs were made in, with those devices' backups in its jobs/.
+#
 # The fake spd_dump is found through THIMSY_TOOLS_DIR, which only engines
 # built with the `test-hooks` cargo feature honour (release artifacts never
 # are). So this script builds its own engine with that feature, in its own
@@ -16,7 +20,9 @@ if [ -z "${ENGINE:-}" ]; then
   (cd "$HERE/../engine" && cargo build -q --release --features test-hooks --target-dir target/test-hooks -p thimsy-installer)
   ENGINE="$HERE/../engine/target/test-hooks/release/thimsy-installer"
 fi
-WS="$1"; PACK="$2"
+BASE="$(cd "$1" && pwd)"; PACK="$2"
+WS="$(mktemp -d "$BASE/e2e-run-XXXXXX")"
+trap '[ "$?" = 0 ] || echo "This run is left in $WS; delete that folder once you have looked at it." >&2' EXIT
 JOB="$WS/jobs/anbernic-rg-cube-heavy"
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; exit 1; }
@@ -303,4 +309,5 @@ sys.exit(0 if len(runs) == 10 and any(i.get('info', {}).get('device') == 'anbern
   && pass "clean --path removes one run only" || fail "clean --path"
 "$ENGINE" --json clean --workspace "$WS" --path "$WS/space.jsonl" > "$WS/clean-bad.jsonl" && fail "clean --path must refuse other files" || true
 grep -q '"code":"bad_input"' "$WS/clean-bad.jsonl" && [ -f "$WS/space.jsonl" ] && pass "clean --path refuses what it doesn't own" || fail "clean --path other file"
+rm -rf -- "$WS"
 echo "ALL PASS"

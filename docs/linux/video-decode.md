@@ -17,11 +17,13 @@ The RK3566 has two decoder blocks. Both are V4L2 *stateless* decoders: the kerne
 | VP9 | VDPU346, `rkvdec` | **software**, as HEVC | (4K once it lands) | 8, 10 |
 | H.264 above 1080p | VDPU346, `rkvdec` | software | (4K once it lands) | 8 |
 | MPEG-4 Part 2, DivX, MJPEG | none | software | | |
-| AV1 | none | not played: the build has no software AV1 decoder | | |
+| AV1 | none | software, with dav1d | | 8, 10 |
 
 Sources, read 2026-11-30: mainline `rockchip_vpu_hw.c` (`rk3568_vpu_variant` uses `rockchip_vdpu2_dec_fmts`: H.264 and MPEG-2 to `FMT_FHD` 1920x1088, VP8 to `FMT_UHD` 3840x2160, at least 48x48); mainline `rkvdec.c` matches rk3288, rk3328, rk3399, rk3588 and rk3576 only. The VDPU346 is Christian Hewitt's series (v3, January 2026), still under review; it adds HEVC, H.264 and VP9 for RK3566 and RK3568.
 
 So today a game's video snap (usually H.264 in mp4, at most 640x480) and most theme videos decode in hardware. HEVC and VP9 files decode on the CPU until the imported kernel has the VDPU346 and its device-tree node; then they move to hardware with no change to Nano or FFmpeg.
+
+A video the CPU cannot decode in time still plays, with no picture left out: each one is shown as soon as it is decoded and the sound goes on at its own speed, so the picture falls further and further behind the sound. That is the same for AV1, HEVC and VP9. Which sizes an RK3566 decodes in time is not measured yet.
 
 ## The parts
 
@@ -33,7 +35,7 @@ So today a game's video snap (usually H.264 in mp4, at most 640x480) and most th
 
 - FFmpeg 9.0, as ROCKNIX builds it. Buildroot's own `ffmpeg` (6.1.5) is too old for the request-API series and is never selected with it.
 - The patch: Jonas Karlman's V4L2 request API series, 13 patches (the `v4l2request` hwdevice, its media-device probe through libudev, the MPEG-2, H.264, HEVC, VP8, VP9 and AV1 hwaccels), as ROCKNIX carries it in one file, `packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request.patch`, at ROCKNIX commit `1958e9c97f57e6873c31fbc3518d64843832d270`. The recipe downloads it at the first build (`THIMSY_FFMPEG_PATCH`); its hash goes into `thimsy-ffmpeg.hash` then. The same series is Karlman's branch `v4l2-request-n8.1` and FFmpeg's draft PR 20847, not merged upstream. Drop the patch when upstream FFmpeg has the hwaccels.
-- An LGPL 2.1+ build (no `--enable-gpl`, `--enable-nonfree` or `--enable-version3`), with `--enable-v4l2-request --enable-libudev --enable-libdrm`, the hwaccels for H.264, HEVC, VP8, VP9 and MPEG-2, and only the decoders, demuxers, parsers and bitstream filters Nano's formats need (`h264_mp4toannexb` and `hevc_mp4toannexb`: Nano's extractor gives Annex B samples, as Android's does). The AC-3 and E-AC-3 decoders are Linux's `NanoAc3` (Android keeps liba52). libudev is libudev-zero (the image has no udev daemon).
+- An LGPL 2.1+ build (no `--enable-gpl`, `--enable-nonfree` or `--enable-version3`), with `--enable-v4l2-request --enable-libudev --enable-libdrm`, the hwaccels for H.264, HEVC, VP8, VP9 and MPEG-2, dav1d for AV1 (FFmpeg's own AV1 decoder needs hardware; the image has dav1d for AVIF pictures anyway), and only the decoders, demuxers, parsers and bitstream filters Nano's formats need (`h264_mp4toannexb` and `hevc_mp4toannexb`: Nano's extractor gives Annex B samples, as Android's does). The AC-3 and E-AC-3 decoders are Linux's `NanoAc3` (Android keeps liba52). libudev is libudev-zero (the image has no udev daemon).
 - The tarball's hash is ROCKNIX's (`thimsy-ffmpeg.hash`); the patch and the licence files get theirs at the first download.
 - In every tier's userland. Dev images also get the `ffmpeg` and `ffprobe` programs (`BR2_PACKAGE_THIMSY_FFMPEG_TOOLS`), for the checks below.
 
@@ -46,7 +48,7 @@ Nano plays video itself, inside its own GL scene, so there is no player such as 
 | `nano/compat/src/ndk_media_ffmpeg.cpp` | AMediaFormat, AMediaDataSource, AMediaExtractor (libavformat) and AMediaCodec (libavcodec, libswresample): the calls Nano makes, as Android's behave. Hardware decoding follows the policy below; audio comes out as 16-bit stereo at most |
 | `nano/compat/src/imagereader_linux.cpp` | AImageReader and AImage: NanoVideo's YUV path (only with `persist.gammaos.nano.vid.yuv=1` on Linux) |
 | `GlConsumerLinux.cpp` | BufferQueue, GLConsumer and Surface for NanoVideo's external texture: imports a hardware frame, or draws a frame in memory with `YuvCopy` |
-| `YuvCopy.{h,cpp}`, `YuvLayout.{h,cpp}` | The copy path: NV12, P010, I420 and 10-bit I420 drawn by one shader into an RGBA texture that becomes the external texture's image. Host tests: `tests/yuvlayout_test.cpp`, and `tests/yuvcopy_test.cpp` with `GlConsumerLinux.cpp` over a stand-in EGL and GLES |
+| `YuvCopy.{h,cpp}`, `YuvLayout.{h,cpp}` | The copy path: NV12, P010, I420 and 10-bit I420 drawn by one shader into an RGBA texture that becomes the external texture's image. Host tests: `tests/yuvlayout_test.cpp`, and `tests/yuvcopy_test.cpp` with `GlConsumerLinux.cpp`, hardware frames included, over a stand-in EGL and GLES |
 | `MediaSink.{h,cpp}` | The windows a codec can render into, and the copy to memory |
 | `MediaMime`, `MediaCsd`, `Ac3Frame` | MIME types and codec names, Android's csd and FFmpeg's extradata, AC-3 frame headers. Host tests: `mediamime_test`, `mediacsd_test`, `ac3frame_test`; `media_test` decodes fixtures through the NDK calls where the host has FFmpeg 6.1 or later, as GitHub's runner does |
 | `NanoAc3Ffmpeg.cpp` | `NanoAc3` on libavcodec's AC-3 and E-AC-3 decoder |
@@ -63,11 +65,12 @@ These files decide and do the hardware part:
 
 ## How a video is decoded, and the fallback
 
-1. Nano reads the stream's codec, size and bit depth, and asks the policy.
-2. The policy says **software** when `persist.thimsy.video.hwdec` is `off`, when no probed decoder lists the codec with the request API, when the stream is larger or smaller than the decoder takes, when its bit depth is more than the block decodes (8-bit for H.264, MPEG-2 and VP8; 10-bit for HEVC and VP9), or when hardware already failed for this codec in this run. Otherwise **hardware**.
-3. Hardware: the decoder gets the `v4l2request` device and a `get_format` that takes `DRM_PRIME`. FFmpeg finds the decoder itself through libudev. If the device cannot be made, or the hwaccel does not start (FFmpeg then asks `get_format` again and gets a software format), the video reopens in software and the policy counts a failed start. After 2 failed starts for one codec, that codec stays in software until Nano restarts.
-4. Each hardware frame is imported into GL with no copy. If the GPU refuses it, the frame is copied out instead (NV12 or P010, drawn by `YuvCopy`'s two-plane shader into the external texture's image), and every later video copies too.
-5. A decode error on the hardware path reopens the video in software from where it was. After 3 for one codec, that codec stays in software.
+1. Nano reads the stream's codec, size, bit depth and chroma format, and asks the policy.
+2. The policy says **software** when `persist.thimsy.video.hwdec` is `off`, when no probed decoder lists the codec with the request API, when the stream is larger or smaller than the decoder takes, when its bit depth is more than the block decodes (8-bit for H.264, MPEG-2 and VP8; 10-bit for HEVC and VP9), when it is not 4:2:0 or grey (x264 makes 4:4:4 from PNG or RGB frames unless told otherwise, and Hantro refuses it), or when hardware already failed for this codec in this run. Otherwise **hardware**.
+3. Hardware: the decoder gets the `v4l2request` device and a `get_format` that takes `DRM_PRIME`. FFmpeg finds the decoder itself through libudev. If the device cannot be made, or the hwaccel does not start (FFmpeg then asks `get_format` again and gets a software format), the video reopens in software and the policy counts a failed start. After 2 failed starts for one codec, that codec stays in software until Nano restarts. A fed stream (a .ts, IPTV) can be opened before its format is known; when its first picture shows one the block does not take (10-bit, 4:4:4, too large), nothing is counted.
+4. Each hardware frame is imported into GL with no copy. If the GPU refuses it, the frame is copied out instead (NV12 or P010, drawn by `YuvCopy`'s two-plane shader into the external texture's image), and every later video copies too. A video cropped at the left or top (black bars cut off without re-encoding, by the stream's crop fields) is never offered to the GPU, because the import has no offset for the crop: its frames are copied out and cropped on the decoder's thread, from the first one on, Nano is told the size without the crop, and the other videos stay without a copy. The usual crop at the bottom (1088 rows to 1080) needs none of this.
+5. A decode error on the hardware path reopens the video in software from where it was. Software then gets the packets since the last key picture again. If it refuses one too, the file or the reception is damaged and nothing is counted; if it decodes past them, or the video is closed first, the policy counts a decode failure. After 3 for one codec, that codec stays in software.
+6. The counts are of failures in a row: once a video has had 100 pictures from hardware, both counts of its codec go back to 0. A block that dies after a few pictures never gets that far and is given up as above. A video that has gone to software stays there until it is opened again.
 
 The setting: `persist.thimsy.video.hwdec` is unset by default (hardware where possible). `off`, `0`, `false` or `no` makes every video decode in software, for testing or if a device misbehaves. It is read once, at the first video after Nano starts.
 
@@ -79,7 +82,7 @@ The music, video, IPTV and radio players use the same NDK calls, so they need no
 - **An audio seek lands on the target.** With only audio selected, the samples before the target are dropped after FFmpeg's seek, so the first sample holds it, as on Android. NanoAudio counts its position from the target. A video seek keeps FFmpeg's key frame.
 - **Streams.** IPTV and radio play from NanoHls's custom data source: no size, so the extractor reads it forward only. NanoHls fetches through the Http seam (libcurl on Linux; `nano/NanoMediaFetch.h`).
 
-Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 6.1 or later), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
+Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `aacdec_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 6.1 or later), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
 
 ## Not done yet
 

@@ -707,6 +707,7 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
     if (e.title.empty()) e.title = mBoxartPickName;
     if (!saveScrapeIndex()) photoShowBanner(trDyn("Save failed"));
     esdeForgetGameMedia(rom);   // an Android game's icon gives way to the new cover
+    mEsdeLoadedSysIdx = -1;     // the system's first picture: its layout with pictures again
 
     // Live refresh: drop the cached textures of the old picture (under every name of the game, and
     // the ES-DE media texture of a cover file that was overwritten) so the new one loads.
@@ -721,7 +722,6 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
         mEsdeTexCache.erase(t);
     }
     mEsdePngDims.erase(dest);
-    mEsdeMediaUse.erase(dest);
     esdeArtForget(dest);
     mDisplayDirty = true;
     mBoxartPickRom.clear();
@@ -1107,8 +1107,7 @@ void NanoMenu::scraperReloadFromDisk() {
 void NanoMenu::scraperArtTick() {
     mBoxartPrevFrameClock = mBoxartFrameClock;
     mBoxartFrameClock = mBoxartUseClock;
-    mEsdeMediaPrevFrameClock = mEsdeMediaFrameClock;
-    mEsdeMediaFrameClock = mEsdeMediaClock;
+    mEsdeArtUse.frame();
     mScrapeBoxartOn = scraperBoxartEnabled();
     mNdsTileIcon = mNdsTheme && property_get_bool("persist.gammaos.nano.nds.tileicon", false);
     // The ES-DE theme browses games through its own selection (not the shared mPs3CatIdx
@@ -1785,7 +1784,6 @@ void NanoMenu::scraperDrainResults() {
                     mEsdeTexCache.erase(t);
                 }
                 mEsdePngDims.erase(f);
-                mEsdeMediaUse.erase(f);
                 esdeArtForget(f);
             }
             e.extrasWritten.clear();
@@ -1859,6 +1857,12 @@ void NanoMenu::scraperDrainResults() {
         }
         applyRomNameOverridesToRecents();
         mPs3CatsStale = true;       // refresh columns so new boxart + titles show (Phase 3)
+        mDisplayDirty = true;
+        mEsdeNewMedia = true;
+    }
+    if (mEsdeNewMedia && !mScrapeRunning) {   // the focused system may have been shown as one without pictures
+        mEsdeNewMedia = false;
+        mEsdeLoadedSysIdx = -1;
         mDisplayDirty = true;
     }
     // Results arrive many times a second; write the whole index every few seconds and at the end.

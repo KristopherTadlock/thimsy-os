@@ -29,6 +29,14 @@ class GoldenFile(unittest.TestCase):
             self.assertEqual(len(out), len(pcm), name)
             self.assertGreater(sum(1 for a, b in zip(pcm, out) if a != b), len(pcm) // 2, name)
 
+    def test_the_change_is_heard_in_its_fade(self) -> None:
+        pcm = g.make_input()
+        for name, props, at, then in g.CHANGES:
+            out = g.chain(props, pcm, g.RATE, at, then)
+            stays = g.chain(props, pcm)
+            self.assertEqual(out[:2 * at], stays[:2 * at], name)
+            self.assertNotEqual(out[2 * at:], stays[2 * at:], name)
+
     def test_nothing_on_leaves_the_samples(self) -> None:
         pcm = g.make_input()
         self.assertEqual(g.chain({}, pcm), pcm)
@@ -46,15 +54,6 @@ class LibcutilsRules(unittest.TestCase):
         for k in "klm":   # exact case; anything else and unset give the default
             self.assertTrue(p.bool(k, True), k)
             self.assertFalse(p.bool(k, False), k)
-
-    def test_int32(self) -> None:
-        p = g.Props({"a": "12abc", "b": "0x10", "c": "010", "d": " -7", "e": "x", "f": "4294967296"})
-        self.assertEqual(p.int32("a", 0), 12)
-        self.assertEqual(p.int32("b", 0), 16)
-        self.assertEqual(p.int32("c", 0), 8)
-        self.assertEqual(p.int32("d", 0), -7)
-        self.assertEqual(p.int32("e", 5), 5)
-        self.assertEqual(p.int32("f", 5), 5)
 
     def test_atof(self) -> None:
         self.assertEqual(g.atof(" 6"), 6.0)
@@ -76,17 +75,20 @@ class FollowsGammaEqDsp(unittest.TestCase):
         with open(g.__file__, encoding="utf-8") as f:
             model = f.read()
         for key in sorted(found):
-            if key.endswith(".seq") or key in ("persist.sys.gammaeq.enable", "persist.sys.gammaeq.force",
-                                               "persist.sys.gammaeq.spk_only"):
-                continue   # reload triggers and the gate's switches: not the chain's parameters
             self.assertIn('"%s"' % key, model, key)
-        # The loaders' float defaults (rf("key", d) and propFloat("key", d)) as the model has them.
-        defaults = re.findall(r'(?:rf|propFloat)\s*\(\s*"(persist\.sys\.spk\.[a-z0-9_.]+)",\s*(-?[0-9.]+)f?\s*\)', dsp)
-        self.assertGreater(len(defaults), 25)
-        for key, d in defaults:
-            m = re.search(r'"%s", (-?[0-9.]+)\)' % re.escape(key), model)
-            self.assertIsNotNone(m, key)
-            self.assertAlmostEqual(float(m.group(1)), float(d), places=6, msg=key)
+        self.assertEqual(len(found), 30)
+        # Every number with its default and its range, as the model has them; the other four are the switches.
+        number = r'%s\(%s\("(persist\.sys\.(?:spk|gammaeq)\.[a-z0-9_.]+)", (-?[0-9.]+)f?\), (-?[0-9.]+)f?, (-?[0-9.]+)f?\)'
+        header = {m[0]: tuple(map(float, m[1:])) for m in re.findall(number % ("inRange", "propFloat"), dsp)}
+        self.assertEqual(len(header), 26)
+        self.assertEqual({m[0]: tuple(map(float, m[1:])) for m in re.findall(number % ("ranged", r"p\.float"), model)},
+                         header)
+        # The menu's slider has the same range.
+        with open(os.path.join(NANO, "NanoMenuPS3Menu.cpp"), encoding="utf-8") as f:
+            sliders = dict(re.findall(r'SettingSource::kProp, "(persist\.sys\.[a-z0-9_.]+)", "[^"]*", "slider:([-0-9.:]+)"',
+                                      f.read()))
+        for key, (_, low, high) in header.items():
+            self.assertEqual(tuple(map(float, sliders[key].split(":")[:2])), (low, high), key)
 
     def test_the_plugin_follows_every_key_and_nano_supports_them(self) -> None:
         """EqWatch follows kEqKeys only (src/EqProps.cpp): every key GammaEqDsp.h reads is there, and
@@ -98,15 +100,16 @@ class FollowsGammaEqDsp(unittest.TestCase):
         with open(os.path.join(here, "..", "src", "EqProps.cpp"), encoding="utf-8") as f:
             props = f.read()
         listed = re.findall(r'^\s+"([a-z0-9_.]+)",$', props.split("kEqKeys[] = {", 1)[1].split("};", 1)[0], re.M)
-        self.assertEqual(len(listed), 51)
-        self.assertEqual(len(set(listed)), 51)
+        self.assertEqual(len(listed), 34)
+        self.assertEqual(len(set(listed)), 34)
         self.assertLessEqual(dsp, set(listed))
         with open(os.path.join(NANO, "platform", "linux", "settings.d", "eq.inc"), encoding="utf-8") as f:
             rows = re.findall(r'THIMSY_SETTING_IF\(SpeakerEq, Prop, "([a-z0-9_.]+)", "", AsIs\)', f.read())
         self.assertEqual(sorted(rows), sorted(listed))
         with open(os.path.join(NANO, "NanoMenuPS3Menu.cpp"), encoding="utf-8") as f:
             menu = set(re.findall(r'SettingSource::kProp, "(persist\.sys\.(?:spk|gammaeq)\.[a-z0-9_.]+)"', f.read()))
-        self.assertGreater(len(menu), 30)
+        # The menu has a row for each but the hidden force switch and the counter.
+        self.assertEqual(set(listed) - menu, {"persist.sys.gammaeq.force", "persist.sys.spk.peq.seq"})
         self.assertLessEqual(menu, set(listed))
 
 

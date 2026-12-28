@@ -232,6 +232,17 @@ TEST_F(InputPolicyTest, ThreeFalseFlagsAreTheUnturnedPicture) {
     EXPECT_FALSE(m.swap || m.flipX || m.flipY);
 }
 
+// Dual Screen's menus over a game are touch-only only where a touchscreen can work them: thimsy-prop writes
+// the key for touch.present true alone, so the RG ARC-S (false) has none and keeps the controller's menu.
+TEST_F(InputPolicyTest, NoTouchKeyIsNoTouchscreen) {
+    EXPECT_FALSE(make()->hasTouchscreen());
+}
+
+TEST_F(InputPolicyTest, TheTouchKeyIsATouchscreen) {
+    property_set(kTouchKey, "1");
+    EXPECT_TRUE(make()->hasTouchscreen());
+}
+
 TEST_F(InputPolicyTest, OnlyTheFirstTouchIsAskedFor) {
     std::unique_ptr<LinuxInputPolicy> p = make();
     EXPECT_TRUE(p->wantsTouchPress());

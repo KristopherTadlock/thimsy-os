@@ -72,10 +72,28 @@ static bool sdSelinuxEnforcing() {
     return c != '0';
 }
 
+// The block device is mounted under /mnt/media_rw (a FUSE mount, ntfs-3g's, has a device number of its
+// own and is not seen here).
+static bool sdDeviceMounted(dev_t dev) {
+    DIR* d = opendir("/mnt/media_rw");
+    if (!d) return false;
+    bool found = false;
+    while (dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        struct stat st;
+        if (n == "." || n == ".." || stat(("/mnt/media_rw/" + n).c_str(), &st) != 0) continue;
+        if (st.st_dev == dev) { found = true; break; }
+    }
+    closedir(d);
+    return found;
+}
+
 // A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
 // a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
 // from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
-// every launch waited the full 15 s). Only the names in /dev/block/vold are read; no node is opened.
+// every launch waited the full 15 s). Nor is a card that is mounted: with another card in than the one
+// adopted, each Nano's first launch waited the 15 s for a card that was not there. Only the names in
+// /dev/block/vold are read; no node is opened.
 static bool sdSlotVolumeThere() {
     DIR* d = opendir("/dev/block/vold");
     if (!d) return false;
@@ -85,7 +103,8 @@ static bool sdSlotVolumeThere() {
         if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
         char sys[64], real[PATH_MAX];
         snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
-        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
+        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr
+            && !sdDeviceMounted(makedev(maj, min))) { any = true; break; }
     }
     closedir(d);
     return any;

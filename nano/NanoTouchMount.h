@@ -46,6 +46,21 @@ struct DigitizerMount {
     bool swap = false, flipX = false, flipY = false;
 };
 
+// A touchscreen's own coordinates (EVIOCGABS of ABS_MT_POSITION_X and _Y). Each has its own: the second
+// screen of a dual-screen handheld or a USB monitor need not count as the built-in one does.
+struct TouchRange {
+    int minX = 0, maxX = 0;
+    int minY = 0, maxY = 0;
+    bool known() const { return maxX > minX && maxY > minY; }
+    // A contact as 0..1 on each of the touchscreen's axes. false: the range is not known, or no contact.
+    bool place(int rawX, int rawY, float& nx, float& ny) const {
+        if (!known() || rawX < 0) return false;
+        nx = (float)(rawX - minX) / (float)(maxX - minX);
+        ny = (float)(rawY - minY) / (float)(maxY - minY);
+        return true;
+    }
+};
+
 // The inverse of a mounting turned by quarterTurns (taken modulo 4), on a 0..1 point.
 inline void turnBack(int quarterTurns, float& nx, float& ny) {
     switch (quarterTurns & 3) {

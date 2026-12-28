@@ -65,7 +65,7 @@ std::string launchedRom() {
 
 }  // namespace
 
-void beforeLaunch(const std::string& pkg) {
+void beforeLaunch(const std::string& pkg, bool withGame) {
     bool known = false;
     consoleOf(pkg, &known);
     if (!known) return;
@@ -82,7 +82,7 @@ void beforeLaunch(const std::string& pkg) {
     }
     Places p;
     p.pkg = pkg;
-    p.romPath = launchedRom();
+    if (withGame) p.romPath = launchedRom();
     p.sidecar = nanoowned::kOwnedFile;
     // The platform's places (the EmulatorPaths seam, parity-17): the screens, the running apps, the
     // apps' versions and folders, and how files are written. No Io: not on this platform.

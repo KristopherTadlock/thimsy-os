@@ -24,7 +24,8 @@
 //   - with Enable EQ and a stage on, the card gets the chain's output (EqChain on the same keys);
 //   - headphones in with Speaker Only on: unchanged; with force: the chain again;
 //   - a stream on another card than the built-in one: unchanged unless Speaker Only is off;
-//   - Enable EQ turned on while a stream plays: a later period is processed (the store watch).
+//   - Enable EQ turned on while a stream plays: a later period is processed (the store watch), after the
+//     20 ms fade.
 //   - the session moves a playing stream to the TV or to Bluetooth headphones and back, or a plug goes
 //     into the jack and out: Speaker Only follows it in the same stream.
 
@@ -37,6 +38,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -55,6 +57,7 @@ namespace {
 
 constexpr unsigned kRate = 48000;
 constexpr size_t kFrames = 4800;   // 100 ms
+constexpr size_t kFade = 960;      // a change fades in over 20 ms
 
 void removeTree(const std::string& path) {
     struct stat st;
@@ -90,10 +93,17 @@ std::vector<int16_t> processed(const std::map<std::string, std::string>& kv, con
     Snapshot s;
     for (const auto& p : kv) s.values.emplace(p.first, p.second);
     EqChain chain;
-    chain.load(s, kRate);
+    chain.start(&s, kRate);
     std::vector<int16_t> out = in;
     chain.process(out.data(), out.size() / 2);
     return out;
+}
+
+// Whether frames kFade to kFrames of `want` are what the card got from `from` on.
+bool sameAfterTheFade(const std::vector<int16_t>& card, size_t from, const std::vector<int16_t>& want) {
+    if (card.size() < 2 * (from + kFrames) || want.size() != 2 * kFrames) return false;
+    return std::equal(want.begin() + static_cast<long>(2 * kFade), want.end(),
+                      card.begin() + static_cast<long>(2 * (from + kFade)));
 }
 
 class ExtplugTest : public ::testing::Test {
@@ -259,7 +269,7 @@ TEST_F(ExtplugTest, AChangeReachesAPlayingStream) {
     const std::vector<int16_t> got = card();
     ASSERT_EQ(got.size(), a.size() + b.size());
     EXPECT_TRUE(std::vector<int16_t>(got.begin(), got.begin() + static_cast<long>(a.size())) == a);
-    EXPECT_TRUE(std::vector<int16_t>(got.begin() + static_cast<long>(a.size()), got.end()) == processed(gains, b));
+    EXPECT_TRUE(sameAfterTheFade(got, kFrames, processed(gains, b)));
 }
 
 TEST_F(ExtplugTest, SpeakerOnlyFollowsAPlayingStreamToOtherOutputs) {
@@ -302,8 +312,6 @@ TEST_F(ExtplugTest, SpeakerOnlyFollowsAPlayingStreamToOtherOutputs) {
     snd_pcm_close(pcm);
     const std::vector<int16_t> got = card();
     ASSERT_EQ(got.size(), want.size() * kFrames * 2);
-    for (size_t i = 0; i < want.size(); i++) {
-        const auto from = got.begin() + static_cast<long>(i * kFrames * 2);
-        EXPECT_TRUE(std::vector<int16_t>(from, from + static_cast<long>(kFrames * 2)) == want[i]) << steps[i].what;
-    }
+    for (size_t i = 0; i < want.size(); i++)
+        EXPECT_TRUE(sameAfterTheFade(got, i * kFrames, want[i])) << steps[i].what;
 }

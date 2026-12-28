@@ -114,7 +114,7 @@ int synth(const char* outPath, int frames, const std::vector<std::string>& files
     if (!w.open(outPath, 1)) { std::fprintf(stderr, "can't write %s\n", outPath); return 2; }
     // As the device: the tracker's wantsLines() decides whether the next frame's readback has them.
     PixelGridTracker tracker;
-    bool wantLines = true;
+    int wantLines = kAskedAll;
     for (int i = 0; i < frames; i++) {
         AxisProfile x, y;
         const std::vector<uint8_t>& px = images[i % images.size()];
@@ -128,10 +128,12 @@ int synth(const char* outPath, int frames, const std::vector<std::string>& files
         size_t rowBytes = 0;
         f.pixels = packReadback(x, y, wantLines ? kExactLines : 0, &f.rows, &rowBytes);
         f.rowBytes = static_cast<uint32_t>(rowBytes);
+        f.asked = wantLines;
         // The live run below uses the unpacked half floats, as the device's worker does.
         AxisProfile ux, uy;
         f.unpacked = unpackProfiles(reinterpret_cast<const uint16_t*>(f.pixels.data()), rowBytes,
                                     f.width, f.height, &ux, &uy, (f.rows - 4) / 2);
+        ux.asked = uy.asked = f.asked;
         if (f.unpacked) tracker.push(ux, uy, f.timeNs);
         wantLines = tracker.wantsLines();
         f.x = tracker.horizontal();
@@ -194,6 +196,7 @@ int replay(const char* path, bool states, bool quiet) {
                 haveGeneration = true;
                 generations++;
             }
+            x.asked = y.asked = f.asked;
             tracker.push(x, y, f.timeNs);
         }
         const AxisLock rx = tracker.horizontal(), ry = tracker.vertical();

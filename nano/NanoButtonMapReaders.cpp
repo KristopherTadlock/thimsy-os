@@ -258,6 +258,8 @@ Prefs parsePrefs(const std::string& xml) {
 
 // ---- RetroArch-style key = "value" ----
 
+// Of two lines with one key RetroArch keeps the first, as NanoRaConfig.cpp and NanoArcadeRemap.cpp read it.
+
 std::map<std::string, std::string> parseCfg(const std::string& text) {
     std::map<std::string, std::string> out;
     size_t n = 0;
@@ -273,7 +275,7 @@ std::map<std::string, std::string> parseCfg(const std::string& text) {
             const size_t q = v.find('"', 1);
             v = q == std::string::npos ? v.substr(1) : v.substr(1, q - 1);
         }
-        if (!k.empty()) out[k] = v;
+        if (!k.empty()) out.emplace(k, v);
     }
     return out;
 }
@@ -1163,6 +1165,8 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     std::string remapDir = raRawOf(env, get(cfg, "input_remapping_directory"));
     if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
     std::string remapPath, remapText;   // the effective remap file, "" none
+    // RetroArch's Remap Binds off: a remap file moves no button; its device type and stick mode still hold.
+    const bool remapBinds = cfgOn(cfg, "input_remap_binds_enable", true);
     if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
         std::vector<std::pair<std::string, std::string>> tries;
         if (safeName(romBase)) tries.emplace_back(romBase, "Game remap: ");
@@ -1175,10 +1179,11 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             for (int s = 0; s < 24; s++) {
                 const std::string key = std::string(s < 16 ? "input_player1_btn_" : "input_player1_stk_") + kRaRemapNames[s];
                 int v;
-                if (parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
+                if (remapBinds && parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
             }
             parseInt(get(rmp, "input_libretro_device_p1"), &device);
             parseInt(get(rmp, "input_player1_analog_dpad_mode", std::to_string(dpadMode)), &dpadMode);
+            if (!remapBinds) break;   // the rows are not from the file
             res.notes.push_back(t.second + t.first + ".rmp");
             remapPath = remapDir + "/" + lib + "/" + t.first + ".rmp";
             remapText = text;
@@ -1303,12 +1308,14 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (!map.count(p + "y+")) map[p + "y+"] = a + ":down";
         if (!map.count(p + "y-")) map[p + "y-"] = a + ":up";
     }
-    // Left stick as D-pad, for a core that never reads a stick (it turns off once one does).
+    // Left (1) or right (2) stick as D-pad, for a core that never reads a stick (it turns off once one
+    // does). The forced modes are not shown: their numbers are not checked against RetroArch's source.
     const bool coreUsesLeftStick = map.count("l_x+") && !map["l_x+"].empty();
-    if (dpadMode == 1 && !coreUsesLeftStick) {
-        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus
+    const bool coreUsesRightStick = map.count("r_x+") && !map["r_x+"].empty();
+    if ((dpadMode == 1 && !coreUsesLeftStick) || (dpadMode == 2 && !coreUsesLeftStick && !coreUsesRightStick)) {
+        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus; r_ 4 later
         for (int d = 0; d < 4; d++)
-            for (const auto& in : phys[kFrom[d]]) addIn(&phys[4 + d], in);
+            for (const auto& in : phys[kFrom[d] + (dpadMode == 2 ? 4 : 0)]) addIn(&phys[4 + d], in);
     }
 
     auto anchorLike = [](const std::string& v) {
@@ -3402,20 +3409,50 @@ const char* m64Hotkey(int i) {
     return nullptr;
 }
 
-std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
+// The MD5 the app keeps a game's settings under, in capitals: of its bytes in big-endian (.z64) order,
+// whatever order the file has them in (NanoM64Library.h). "" for a file that can't be read and for an
+// archive (the app hashes the game inside). The last answer is kept by path, size and time: reading a 64 MB
+// game from a card holds the menu, and the map is built again each time it opens. The menu's thread only.
+std::string romMd5(const ReaderEnv& env, const std::string& devicePath) {
+    static std::string lastRom, lastMd5;
     const std::string full = fullPath(env, devicePath);
     if (!nanobios::safePath(full)) return std::string();
     const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return std::string();
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (128 << 20)) { close(fd); return std::string(); }
+    const std::string rom = full + "|" + std::to_string((long long)st.st_size) + "|" +
+                            std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long long)st.st_mtim.tv_nsec);
+    if (rom == lastRom) { close(fd); return lastMd5; }
     nanodigest::Digest c(EVP_md5());
-    char buf[65536];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
+    char buf[65536];   // whole 4-byte words
+    char first = 0;
+    bool start = true;
+    ssize_t n = 0;
+    do {
+        size_t got = 0;   // filled whole: a short read must not split a word
+        while (got < sizeof(buf) && (n = read(fd, buf + got, sizeof(buf) - got)) > 0) got += (size_t)n;
+        if (n < 0 || got == 0) break;
+        if (start) {
+            start = false;
+            first = buf[0];
+            if (got >= 2 && ((buf[0] == 'P' && buf[1] == 'K') || (buf[0] == '7' && buf[1] == 'z'))) {
+                close(fd);
+                return std::string();
+            }
+        }
+        if (first == 0x37) {          // .v64: byte-swapped
+            for (size_t i = 0; i + 1 < got; i += 2) std::swap(buf[i], buf[i + 1]);
+        } else if (first == 0x40) {   // .n64: word-swapped
+            for (size_t i = 0; i + 3 < got; i += 4) { std::swap(buf[i], buf[i + 3]); std::swap(buf[i + 1], buf[i + 2]); }
+        }
+        c.update(buf, got);
+    } while (n > 0);
     close(fd);
     if (n < 0) return std::string();   // part of the game: another game's settings
-    return nanodigest::toHex(c.finish());
+    lastMd5 = nanodigest::toHex(c.finish(), /*upper=*/true);
+    lastRom = rom;
+    return lastMd5;
 }
 
 // ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
@@ -3650,6 +3687,18 @@ ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
     return res;
 }
 
+// The file in M64Plus FZ's shared_prefs with the game's own settings, "<MD5>_preferences.xml", which may
+// not be there. "" when no game has settings of its own: then the game is not read for its MD5.
+std::string m64GamePrefs(const ReaderEnv& env, const std::string& prefsDir, const std::string& romPath) {
+    static const std::string kEnd = "_preferences.xml";
+    bool any = false;
+    for (const std::string& n : filesIn(env, prefsDir, kEnd))
+        any = any || (n.size() == 32 + kEnd.size() && n.find_first_not_of("0123456789ABCDEF") == 32);
+    if (!any) return std::string();
+    const std::string md5 = romMd5(env, romPath);
+    return md5.empty() ? md5 : md5 + kEnd;
+}
+
 }  // namespace
 
 ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
@@ -3657,7 +3706,7 @@ ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
     ReadResult res;
     res.emulatorName = "M64Plus FZ";
     res.console = "n64";
-    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
+    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs";
     std::string profile = "Android Gamepad";
     std::string xml;
     if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
@@ -3667,9 +3716,9 @@ ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
         return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
     }
     if (!ctx.romPath.empty()) {
-        const std::string md5 = fileMd5(env, ctx.romPath);
+        const std::string own = m64GamePrefs(env, prefsDir, ctx.romPath);
         std::string gx;
-        if (!md5.empty() && readAppFile(env, prefsDir + md5 + "_preferences.xml", &gx, 1u << 20)) {
+        if (!own.empty() && readAppFile(env, prefsDir + "/" + own, &gx, 1u << 20)) {
             const Prefs gp = parsePrefs(gx);
             if (gp.values.count("controllerProfile1Game")) {
                 profile = gp.get("controllerProfile1Game");

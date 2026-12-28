@@ -211,9 +211,12 @@ $(foreach p,$(FASTMATH_PROGRAMS),$(eval $(call FASTMATH_RULE,$(p))))
 # (tests/run.sh's THIMSY_NANO_UNIT_LOGS reads them). Totals come from the stand-in's
 # "N tests, M failed" line, or GoogleTest's own lines.
 UNIT_DATA := $(UNIT_O)/data
+# THIMSY_TEST_TMP: a folder for the tests' own files, for a checkout or a home on a slow disk (tests/run.sh).
+UNIT_TMP := $(if $(THIMSY_TEST_TMP),$(THIMSY_TEST_TMP)/nano-unit,$(UNIT_O)/tmp)
+HL_TMP = $(if $(THIMSY_TEST_TMP),$(THIMSY_TEST_TMP)/nano-headless,$(HL_O)/tmp)
 # THIMSY_DIR: the repository, whose mods/ lists some tests hold Nano's catalogues to (skipped without it).
 UNIT_ENV = NANO_TEST_FIXTURES=$(UNIT_DATA)/test/fixtures NANO_DAIJISHOU_DIR=$(UNIT_DATA)/ps3xmb/daijishou \
-	TMPDIR=$(UNIT_O)/tmp THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV) \
+	TMPDIR=$(UNIT_TMP) THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV) \
 	$(addprefix THIMSY_MULTITAP_TABLE=,$(wildcard $(REPO)/mods/retroarch-multitap/games.json))
 ASSET_DIRS := ps3xmb nano_esde_themes nano_esde_assets
 # Real directories, so a test's "fixtures/../../ps3xmb" stays in the data tree. nano/'s files are
@@ -229,11 +232,12 @@ endef
 define UNIT_RUN
 $(if $(strip $(1)),,echo "nano $(2): nothing to run$(if $(PROGRAMS), (PROGRAMS=$(PROGRAMS)))" >&2; exit 1;) \
 	$(UNIT_DATA_SETUP); \
-	rm -rf $(UNIT_O)/log; mkdir -p $(UNIT_O)/log $(UNIT_O)/tmp $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
+	rm -rf $(UNIT_O)/log; mkdir -p $(UNIT_O)/log $(UNIT_TMP) $(UNIT_O)/run; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(1); do \
 		echo "== $$t"; \
 		log=$(UNIT_O)/log/$$t.log; \
-		if (cd $(UNIT_O)/run && $(UNIT_ENV) $(COMPAT_TEST_RUN) $(UNIT_O)/bin/$$t $(TEST_ARGS)) >$$log 2>&1; then ok=1; else ok=0; fi; \
+		if (cd $(UNIT_O)/run && $(UNIT_ENV) $(COMPAT_TEST_RUN) $(UNIT_O)/bin/$$t $(TEST_ARGS)) >$$log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $$log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $$log | tail -n 1); \
 		if [ -n "$$line" ]; then \
@@ -245,7 +249,7 @@ $(if $(strip $(1)),,echo "nano $(2): nothing to run$(if $(PROGRAMS), (PROGRAMS=$
 		fi; \
 		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $$log | tail -n 1); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; fi; \
 	done; \
 	echo "nano $(2): $$total tests, $$failed failed, $$skipped skipped, in $(words $(1)) programs"; \
 	if [ -n "$$bad" ]; then echo "nano $(2): FAILED:$$bad" >&2; exit 1; fi
@@ -572,16 +576,17 @@ check-headless-0-programs: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)
 
 check-headless-0: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)))
 	@$(if $(HL_DRM_MISSING),echo "SKIP drm_host_test: missing $(HL_DRM_MISSING)";)
-	@mkdir -p $(HL_O)/log $(HL_O)/tmp; total=0; failed=0; bad=""; \
+	@mkdir -p $(HL_O)/log $(HL_TMP); total=0; failed=0; bad=""; \
 	for t in $(HL_TESTS); do \
 		echo "== $$t"; log=$(HL_O)/log/$$t.log; \
-		if (cd $(HL_O)/tmp && TMPDIR=$(HL_O)/tmp GLSTUB_QUIET=1 $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) \
-			$(HL_O)/bin/$$t $(TEST_ARGS)) >$$log 2>&1; then ok=1; else ok=0; fi; \
+		if (cd $(HL_TMP) && TMPDIR=$(HL_TMP) GLSTUB_QUIET=1 $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) \
+			$(HL_O)/bin/$$t $(TEST_ARGS)) >$$log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $$log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $$log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; fi; \
 	done; \
 	echo "nano check-headless-0: $$total tests, $$failed failed, in $(words $(HL_TESTS)) programs"; \
 	if [ -n "$$bad" ]; then echo "nano check-headless-0: FAILED:$$bad" >&2; exit 1; fi

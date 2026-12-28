@@ -181,13 +181,14 @@ check-compat: compat-guard $(if $(filter 1,$(COMPAT_WITH_LIBTHIMSY)),compat-libt
 	@mkdir -p $(COMPAT_O)/log; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(COMPAT_TESTS); do \
 		echo "== $$t"; \
-		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(COMPAT_O)/test/$$t >$(COMPAT_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
+		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(COMPAT_O)/test/$$t >$(COMPAT_O)/log/$$t.log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $(COMPAT_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(COMPAT_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
 		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(COMPAT_O)/log/$$t.log | tail -n 1); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; fi; \
 	done; \
 	echo "nano compat: $$total tests, $$failed failed, $$skipped skipped"; \
 	if [ -n "$$bad" ]; then echo "nano compat: FAILED:$$bad" >&2; exit 1; fi

@@ -135,6 +135,7 @@ namespace {
 
 // Android's keys the back end writes that the stub header does not name.
 constexpr const char* kKeyFrameRate = "frame-rate";
+constexpr const char* kKeyRotation = "rotation-degrees";
 constexpr const char* kKeyMaxInputSize = "max-input-size";
 constexpr const char* kKeyStride = "stride";
 constexpr const char* kKeySliceHeight = "slice-height";
@@ -616,6 +617,14 @@ void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st
         setInt32(&f, AMEDIAFORMAT_KEY_HEIGHT, par->height);
         if (st->avg_frame_rate.num > 0 && st->avg_frame_rate.den > 0)
             setInt32(&f, kKeyFrameRate, (int32_t)(av_q2d(st->avg_frame_rate) + 0.5));
+        const AVPacketSideData* turned = av_packet_side_data_get(
+            st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+        if (turned && turned->size >= 9 * sizeof(int32_t)) {
+            int32_t matrix[9];
+            memcpy(matrix, turned->data, sizeof(matrix));
+            const int degrees = nm::rotationOfMatrix(matrix);
+            if (degrees != 0) setInt32(&f, kKeyRotation, degrees);
+        }
         int64_t maxInput = (int64_t)par->width * par->height * 3 / 2 + 64 * 1024;
         setInt32(&f, kKeyMaxInputSize, clampInt32(std::max<int64_t>(maxInput, kDefaultMaxInputSize)));
     } else if (par->codec_type == AVMEDIA_TYPE_AUDIO) {
@@ -1113,6 +1122,7 @@ struct AMediaCodec {
     nm::Codec hwCodec = nm::Codec::kOther;
     bool hardware = false;
     bool firstFrameSeen = false;
+    nm::HwTrial trial;          // whether hardware works, or the file is at fault
 
     struct InBuf {
         std::unique_ptr<uint8_t[]> data;
@@ -1369,26 +1379,40 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
         c->firstFrameSeen = true;
         if (!nm::ff::isHardwareFrame(f)) {
             // FFmpeg fell back inside get_format: the hwaccel did not start. This picture comes
-            // again from the software decoder, with its threads.
-            nm::policy().report(c->hwCodec, nm::Failure::kOpen);
+            // again from the software decoder, with its threads. A fed stream may show only now
+            // that no hardware decodes it (10-bit, 4:4:4, too large): the block is not at fault.
+            const nm::Stream s = nm::ff::streamOf(c->hwCodec, f);
+            if (nm::policy().takes(s)) {
+                nm::policy().report(c->hwCodec, nm::Failure::kOpen);
+            } else {
+                ALOGI("video: %s %dx%d, %d-bit%s: no hardware decoder takes it", nm::codecName(s.codec), s.width,
+                      s.height, s.bitDepth, s.chroma420 ? "" : ", not 4:2:0");
+            }
             reopenSoftware(c);
             return;
         }
     }
     c->firstFrameSeen = true;
     const int64_t us = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+    if (nm::ff::isHardwareFrame(f)) {
+        if (c->trial.hardwareFrame()) nm::policy().worked(c->hwCodec);
+    } else if (c->trial.softwareFrame(us)) {
+        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
+    }
     if (c->dropUntilUs != AV_NOPTS_VALUE) {
         if (us != AV_NOPTS_VALUE && us <= c->dropUntilUs) return;
         c->dropUntilUs = AV_NOPTS_VALUE;
     }
-    if (f->width != c->emittedW || f->height != c->emittedH) pushFormat(c, f->width, f->height, 0, 0);
+    // What the window shows: a hardware frame still has the stream's left and top crop.
+    const nm::ff::FrameSize size = nm::ff::visibleSizeOf(f);
+    if (size.width != c->emittedW || size.height != c->emittedH) pushFormat(c, size.width, size.height, 0, 0);
     const size_t slot = takeOutput(c);
     if (slot >= c->out.size()) return;
     AMediaCodec::OutBuf& o = c->out[slot];
     o.info.offset = 0;
     o.info.flags = 0;
     o.info.presentationTimeUs = us != AV_NOPTS_VALUE ? us : (c->lastQueuedUs != AV_NOPTS_VALUE ? c->lastQueuedUs : 0);
-    const int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
+    const int cw = (size.width + 1) / 2, ch = (size.height + 1) / 2;
     if (c->hasWindow) {
         o.frame = av_frame_alloc();
         if (!o.frame) {
@@ -1396,7 +1420,7 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
             return;
         }
         av_frame_move_ref(o.frame, f);
-        o.info.size = clampInt32((int64_t)o.frame->width * o.frame->height + 2LL * cw * ch);   // as a buffer's size
+        o.info.size = clampInt32((int64_t)size.width * size.height + 2LL * cw * ch);   // as a buffer's size
     } else {
         const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
         AVFrame* m = nm::memoryFrame(f, &i420, 1, AV_PIX_FMT_YUV420P, &c->sws);
@@ -1496,15 +1520,26 @@ bool emitEos(AMediaCodec* c) {
 
 void onDecodeError(AMediaCodec* c, int r) {
     if (c->video && c->hardware) {
-        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
+        // FFmpeg refuses a damaged packet with hardware as without. Software gets the same packets
+        // now, and what it makes of them says whether the block failed.
+        ALOGW("video: %s in hardware: %s", c->ffName.c_str(), errorText(r).c_str());
+        int64_t lastUs = AV_NOPTS_VALUE;
+        for (const AVPacket* p : c->replay) lastUs = std::max(lastUs, p->pts);
+        c->trial.failed(lastUs);
         reopenSoftware(c);
         return;
     }
+    if (c->trial.softwareError()) ALOGI("video: software refuses it too: the file is damaged, hardware stays in use");
     // Software decoders skip a broken packet and go on, as Android's do.
     if (c->errorsLogged < 5) {
         ALOGW("codec: %s: %s", c->ffName.c_str(), errorText(r).c_str());
         c->errorsLogged++;
     }
+}
+
+// Nothing more comes from the packets the hardware refused: without a word from software, it failed.
+void settleTrial(AMediaCodec* c) {
+    if (c->trial.ended()) nm::policy().report(c->hwCodec, nm::Failure::kDecode);
 }
 
 void keepForReplay(AMediaCodec* c, const AVPacket* p) {
@@ -1549,6 +1584,7 @@ void pump(AMediaCodec* c) {
                 continue;
             }
             if (r == AVERROR_EOF) {
+                settleTrial(c);
                 if (emitEos(c)) progress = true;
             } else if (r != AVERROR(EAGAIN)) {
                 onDecodeError(c, r);
@@ -1565,6 +1601,7 @@ void pump(AMediaCodec* c) {
             c->replayQueue.pop_front();
             av_packet_free(&p);
             progress = true;
+            if (r < 0 && r != AVERROR_EOF) onDecodeError(c, r);
         }
         if (c->replayQueue.empty()) {
             while (!c->inQueued.empty()) {
@@ -1602,6 +1639,7 @@ void pump(AMediaCodec* c) {
 
 // Empties every queue and returns every buffer to the codec (flush, stop).
 void resetBuffers(AMediaCodec* c) {
+    settleTrial(c);
     for (AMediaCodec::OutBuf& o : c->out) {
         av_frame_free(&o.frame);
         o.busy = false;
@@ -1714,9 +1752,14 @@ media_status_t AMediaCodec_configure(AMediaCodec* c, const AMediaFormat* format,
     if (c->hasWindow) {
         c->sink = nm::sinkForWindow(surface);
         if (!c->sink) ALOGW("video: the window is not one the media back end made; frames are dropped");
+        int32_t degrees = 0;
+        findInt32(format, kKeyRotation, &degrees);
+        if (degrees % 90 != 0) degrees = 0;
+        if (c->sink) c->sink->setRotation((degrees % 360 + 360) % 360);
     }
     if (!c->frame) c->frame = av_frame_alloc();
     if (!c->packet) c->packet = av_packet_alloc();
+    c->trial = nm::HwTrial();
     if (!c->frame || !c->packet || !openDecoder(c, true)) {
         releaseAll(c);
         return AMEDIA_ERROR_UNKNOWN;

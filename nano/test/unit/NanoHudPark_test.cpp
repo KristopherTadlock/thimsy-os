@@ -205,6 +205,42 @@ TEST(HudPark, TheTouchDotsGoneRedrawsTheBarAndStillHidesAtItsTime) {
     EXPECT_EQ(p.tick(126600, false, false, 0), Action::None);
 }
 
+// A volume step while the game has no picture yet: nothing takes the frame. It is tried again at the re-poll,
+// not at every wake of the loop, and the bar shows once the game's picture is there.
+TEST(HudPark, AFrameThatDidNotGoOutIsTriedAtTheRepollUntilItDoes) {
+    Park p;
+    Retry r;
+    int tries = 0, shownAt = 0;
+    for (int t = 140000; t <= 142000; t += 10) {   // woken every 10 ms, by the loading game's properties
+        const Action a = p.tick(t, t == 140000, false, 0);
+        if (a == Action::Hide) EXPECT_EQ(t, 141500);   // the bar's own time, not one from the late frame
+        if (a != Action::Draw || r.holds(t)) continue;
+        tries++;
+        if (t < 141000) {
+            r.failed(t);
+            EXPECT_EQ(p.waitMs(t), kRepollMs);   // it never shortens the loop's wait
+            continue;
+        }
+        p.drawn(t, false, 0);
+        shownAt = t;
+    }
+    EXPECT_EQ(shownAt, 141000);
+    EXPECT_EQ(tries, 5);
+}
+
+TEST(HudPark, ANewStepIsTriedAtOnceAndNothingIsHeldForLong) {
+    Retry r;
+    EXPECT_FALSE(r.holds(0));
+    r.failed(150000);
+    EXPECT_TRUE(r.holds(150100));
+    EXPECT_EQ(r.leftMs(150100), 150);
+    EXPECT_FALSE(r.holds(150250));
+    r.clear();
+    EXPECT_FALSE(r.holds(150100));
+    r.failed(150000);
+    EXPECT_FALSE(r.holds(149000));   // the clock went back
+}
+
 TEST(HudPark, AClockThatWentBackDoesNotHoldADraw) {
     Park p;
     EXPECT_EQ(tickDraw(p, 130000, true), Action::Draw);

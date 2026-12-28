@@ -450,6 +450,12 @@ class Nano(Sections):
         self.assertIn('kOldCtrlScreenProp = "persist.gammaos.nano.ctrl_screen";',
                       self.added(NANO + "NanoScreenChoice.h"))
 
+    def test_a_chord_on_the_raised_menu_is_read_once(self):
+        """Written between two reads, the chord that closes a touch-only menu went to a later branch, which
+        dropped it: the menu stayed (seen once in overlay_dual_touch_only.jsonl on GitHub)."""
+        poll = function(self.left(NANO + "NanoMenuOverlay.cpp"), "void NanoMenu::overlayPoll() {")
+        self.assertEqual(poll.count('property_get_int32("sys.gammaos.nano.qs_summon"'), 1)
+
     def test_the_switch_screen_chord_only_shows_a_notice(self):
         swap = function(self.left(NANO + "NanoMenuOverlay.cpp"), "void NanoMenu::screenSwap() {")
         self.assertIn('photoShowBanner(trDyn("Swap Screens comes later"));', swap)
