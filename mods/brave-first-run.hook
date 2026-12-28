@@ -79,7 +79,7 @@ PREFS
             chmod 700 "$app/app_chrome" "$app/app_chrome/Default"
         fi
     fi
-    restorecon -R "$app/shared_prefs" "$app/app_chrome" 2>/dev/null
+    restorecon -RD "$app/shared_prefs" "$app/app_chrome" 2>/dev/null
     # No system notification dialog. A failure (an Android without the permission) is not fatal.
     pm revoke com.brave.browser android.permission.POST_NOTIFICATIONS 2>/dev/null
     pm set-permission-flags com.brave.browser android.permission.POST_NOTIFICATIONS user-fixed 2>/dev/null

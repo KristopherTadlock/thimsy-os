@@ -106,7 +106,7 @@ $1() {
         [ -d $drv ] || undo=$drv
         [ -d ${drv%/*} ] || undo=${drv%/*}
         [ -d /$app/files ] || undo=/$app/files
-        if ! { tar -xzf /system/etc/$PACK -C / && $3 && restorecon -R /$app/files && \\
+        if ! { tar -xzf /system/etc/$PACK -C / && $3 && restorecon -RD /$app/files && \\
                 dolphin_ini_add $cfg/GFX.ini Settings DriverLibName $lib; }; then
             rm -rf \$undo
             $2 "warning: MaliSX2 was not set up in Dolphin; the next setup run tries again."

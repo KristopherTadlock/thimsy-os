@@ -67,7 +67,7 @@ post_scummvm() {
     [ -e /$app/files/scummvm.ini ] && return 0
     step "Adding Beneath a Steel Sky to ScummVM."
     extract_archive /system/etc/$PACK && own_app_data org.scummvm.scummvm && \\
-        restorecon -R /$app/files
+        restorecon -RD /$app/files
 }
 EOF
   if setup_has "$SYSTEM" "$work/hook.sh"; then
@@ -112,7 +112,7 @@ launcheruser=\$(stat -c "%U" /$app) && \\
 launchergroup=\$(stat -c "%G" /$app) && \\
 tar -xJf /system/etc/$PACK -C / && \\
 chown -R \$launcheruser:\$launchergroup /$app/files && \\
-restorecon -R /$app/files
+restorecon -RD /$app/files
 fi
 
 EOF

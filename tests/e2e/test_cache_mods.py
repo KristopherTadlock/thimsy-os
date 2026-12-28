@@ -174,7 +174,7 @@ class CacheMods(ModCase):
                 else:
                     self.assertIn("path=/data/user/0/org.scummvm.scummvm/files/games/Beneath a Steel Sky\n", got)
                     self.assertIn("Adding Beneath a Steel Sky to ScummVM.", result.output)
-                    self.assertIn("restorecon -R /data/data/org.scummvm.scummvm/files", result.calls)
+                    self.assertIn("restorecon -RD /data/data/org.scummvm.scummvm/files", result.calls)
 
     def test_57_boot_sound(self):
         self.seed("boot-sound")

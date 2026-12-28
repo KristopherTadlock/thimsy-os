@@ -726,7 +726,7 @@ public class PbCheck {
             self.assertIn(f"chown {owner} {p}", calls[:last])
         self.assertIn(f"chown -hR {owner} {box.files}/controls", calls[:last])
         for p in (box.files, f"{box.app}/shared_prefs"):
-            self.assertIn(f"restorecon -R {p}", calls[:last])
+            self.assertIn(f"restorecon -RD {p}", calls[:last])
 
     def test_a_data_folder_that_is_already_set_is_kept(self):
         """Nano may have brought data_folder.xml back from a card before setup answers the questions. The player's own
