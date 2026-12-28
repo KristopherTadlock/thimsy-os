@@ -4883,8 +4883,10 @@ private:
         nanoarc::Progress prog;   // progress + Cancel shared with the worker (not for a rename)
         std::string result;       // the text to show, written before done; copy, move, delete and rename: only why they were refused
         bool cancelled = false;   // copy, move, delete: ended by Cancel; written before done
+        std::atomic<bool> kept{false};       // copy, move: CopyIo::kept
+        std::atomic<int64_t> aliveMs{0};     // copy, move, delete: when it last got on
         // feTick's own, never the worker's:
-        int64_t startedMs = 0, shownMs = 0;   // copy, move, delete, and when feTick opened the dialog of one
+        int64_t startedMs = 0, shownMs = 0;   // copy, move, delete; when feTick opened the dialog
         bool onShare = false;          // reads or writes a network share, whose server may not answer
         int64_t cancelMs = 0;          // when the player chose Cancel; 0: not
     };

@@ -573,6 +573,8 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
         io.copied = &op->prog.done;
         io.total = &op->prog.total;
         io.stop = &op->prog.cancel;
+        io.alive = [&op]() { op->aliveMs.store(uptimeMillis(), std::memory_order_relaxed); };
+        io.kept = &op->kept;
         bool ok = false;
         errno = 0;
         if (kind == 3) {
@@ -600,6 +602,10 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();   // feTick reaps it on the next frame
     }).detach();
+}
+
+static const char* feProgressTitle(int kind) {
+    return kind == 1 ? "Copy" : kind == 2 ? "Move" : kind == 3 ? "Delete" : kind == FE_OP_COMPRESS ? "Compressing" : "Extracting";
 }
 
 // A plain one-button dialog: Cancel and Back both just close it, which feTick takes as the
@@ -641,7 +647,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();
     }).detach();
-    feShowProgress(kind == FE_OP_COMPRESS ? "Compressing" : "Extracting");
+    feShowProgress(feProgressTitle(kind));
 }
 
 void NanoMenu::feExtractToSelect(const std::string& dir) {
@@ -662,30 +668,31 @@ void NanoMenu::feTick() {
     const bool progUp = mFeProgDlg && mPs3DlgActive && mPs3DlgBody == mFeProgBody;
     if (mFeProgDlg && !progUp) {
         mFeProgDlg = false;
-        // Closed (Cancel, Back, a tap outside) = stop. Replaced by some other dialog = not asked, and so is
-        // a press meant for the list it opened over: it opens again below.
-        if (!mPs3DlgActive && fexp::progressCloseMeant(mFeOp->shownMs, now)) {
+        // Closed (Cancel, Back, a tap outside) = stop. Replaced by some other dialog, put away with the explorer
+        // (a power hold) or closed by a press meant for the list it opened over = not asked: it opens again below.
+        if (!mPs3DlgActive && fexp::progressCloseMeant(ps3TopScreenKind() == FE_BROWSE, mFeOp->shownMs, now)) {
             mFeOp->prog.cancel.store(true, std::memory_order_relaxed);
             mFeOp->cancelMs = now;
         }
     }
     const bool plain = mFeOp->kind >= 1 && mFeOp->kind <= 3;   // copy, move, delete
-    const char* const verb = (mFeOp->kind == 1) ? "Copy" : (mFeOp->kind == 2) ? "Move" : "Delete";
     const bool done = mFeOp->done.load(std::memory_order_acquire);
     if (!done) {
         if (progUp) {
             mFeProgBody = feProgressText(mFeOp->name, mFeOp->prog.done.load(std::memory_order_relaxed),
                                          mFeOp->prog.total.load(std::memory_order_relaxed));
             mPs3DlgBody = mFeProgBody;
-        } else if (plain && mFeOp->cancelMs == 0 && fexp::progressDue(mFeOp->startedMs, now) && ps3TopScreenKind() == FE_BROWSE
-                   && !ndsInModal() && !mPs3DlgClosing && !mPs3OptClosing) {
-            feShowProgress(verb);
+        } else if (mFeOp->kind != FE_OP_RENAME && mFeOp->cancelMs == 0 && fexp::progressDue(mFeOp->startedMs, now)
+                   && ps3TopScreenKind() == FE_BROWSE && !ndsInModal() && !mPs3DlgClosing && !mPs3OptClosing) {
+            feShowProgress(feProgressTitle(mFeOp->kind));
             mFeOp->shownMs = now;
             mDisplayDirty = true;
         }
         // Cancelled, and the share's server does not answer the worker's last call: games wait no longer.
+        // Not while it still gets on: it may be taking the copy back, or deleting what it moved.
         // The worker stops by itself should that call ever end, and takes its half copy away.
-        if (!plain || !mFeOp->onShare || mFeOp->cancelMs == 0 || now - mFeOp->cancelMs < fexp::kShareDeleteStuckMs) return;
+        if (!plain || !mFeOp->onShare
+            || !fexp::cancelStuck(mFeOp->cancelMs, mFeOp->aliveMs.load(std::memory_order_relaxed), now)) return;
     }
     // The op finished, but if the user is in a dialog or the OSK, defer reaping a frame so the
     // result dialog never overwrites their active modal (and never clobbers a pending confirm).
@@ -710,14 +717,17 @@ void NanoMenu::feTick() {
         feInfoDialog(op->kind == FE_OP_RENAME ? "Rename" : "Paste", op->result);
         return;
     }
+    const char* const verb = feProgressTitle(op->kind);   // copy, move, delete
     if (done && op->cancelled) {
         feInfoDialog(verb, (op->kind == 1) ? trDyn("Copy cancelled. The folder was not changed.")
                          : (op->kind == 2) ? trDyn("Moving was cancelled. Nothing was changed.")
                                            : trDyn("Delete was cancelled. What was deleted before that is gone."));
         return;
     }
-    const char* msg = (op->kind == 1) ? (ok ? trDyn("Copy completed.") : trDyn("Copy failed."))
-                    : (op->kind == 2) ? (ok ? trDyn("Move completed.") : trDyn("Move failed."))
+    // Never "failed" when the new folder may hold the only copy of some files: the player would delete it.
+    const bool part = !ok && op->kept.load(std::memory_order_acquire);
+    const char* msg = (op->kind == 1) ? (ok ? trDyn("Copy completed.") : part ? trDyn("Some files could not be copied.") : trDyn("Copy failed."))
+                    : (op->kind == 2) ? (ok ? trDyn("Move completed.") : part ? trDyn("Some files could not be moved.") : trDyn("Move failed."))
                                       : (ok ? trDyn("Delete completed.") : trDyn("Delete failed."));
     feInfoDialog(verb, msg);
 }

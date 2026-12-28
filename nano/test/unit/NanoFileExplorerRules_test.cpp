@@ -101,9 +101,26 @@ TEST(FileExplorerRules, TheProgressWindowDoesNotFlash) {
 
 // The window opens under a thumb that was scrolling the list: that press cancels no copy.
 TEST(FileExplorerRules, APressForTheListDoesNotCancel) {
-    EXPECT_FALSE(fexp::progressCloseMeant(6000, 6100));
-    EXPECT_TRUE(fexp::progressCloseMeant(6000, 8000));
-    EXPECT_TRUE(fexp::progressCloseMeant(0, 100));   // an archive's, which the player opened
+    EXPECT_FALSE(fexp::progressCloseMeant(true, 6000, 6100));
+    EXPECT_TRUE(fexp::progressCloseMeant(true, 6000, 8000));
+    EXPECT_TRUE(fexp::progressCloseMeant(true, 0, 100));   // an archive's, which the player opened
+}
+
+// Power held during a copy: Nano puts the window and the explorer away for the Power menu, and the copy goes on.
+TEST(FileExplorerRules, ThePowerMenuDoesNotCancel) {
+    EXPECT_FALSE(fexp::progressCloseMeant(false, 6000, 600000));
+    EXPECT_FALSE(fexp::progressCloseMeant(false, 0, 600000));
+}
+
+// Cancelled while thousands of originals are deleted on a share, or a copy there is taken back: that can take
+// minutes, and is not given up while it gets on. A server that is gone is, 30 s after the last sign of it.
+TEST(FileExplorerRules, ACancelledOperationIsGivenUpOnlyWhenItStandsStill) {
+    EXPECT_FALSE(fexp::cancelStuck(0, 1000, 900000));   // not cancelled
+    EXPECT_FALSE(fexp::cancelStuck(10000, 9000, 39000));
+    EXPECT_TRUE(fexp::cancelStuck(10000, 9000, 40000));
+    EXPECT_FALSE(fexp::cancelStuck(10000, 299000, 300000));
+    EXPECT_TRUE(fexp::cancelStuck(10000, 299000, 329000));
+    EXPECT_FALSE(fexp::cancelStuck(10000, 10050, 10040));   // the worker's clock is read later than ours
 }
 
 // The explorer's first screen: a Move there would put the file in memory and delete the original.

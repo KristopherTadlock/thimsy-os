@@ -124,8 +124,12 @@ private:
 inline bool progressDue(int64_t startedMs, int64_t nowMs) { return nowMs - startedMs >= 700; }
 // The same for one whose work ends right after it opened.
 inline bool progressMayEnd(int64_t shownMs, int64_t nowMs) { return shownMs == 0 || nowMs - shownMs >= 700; }
-// A press this soon after it opened was not for it.
-inline bool progressCloseMeant(int64_t shownMs, int64_t nowMs) { return shownMs == 0 || nowMs - shownMs >= 500; }
+// The window is gone: whether the player closed it, which cancels. Not when Nano put it away itself with the
+// explorer below it (the Power menu, the Quick Menu over a game), nor by a press so soon after it opened that
+// it was not for it.
+inline bool progressCloseMeant(bool onExplorer, int64_t shownMs, int64_t nowMs) {
+    return onExplorer && (shownMs == 0 || nowMs - shownMs >= 500);
+}
 
 // A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
 struct FolderId {
@@ -227,6 +231,11 @@ inline void runShareDelete(ShareDelete* job, const std::function<bool(const std:
     }
     job->ok = ok;
     job->done.store(true, std::memory_order_release);
+}
+// A copy, move or delete with a share in it is given up only once it was cancelled (cancelMs, 0: not) and
+// nothing was copied, deleted or taken back (aliveMs: when that last was) for as long.
+inline bool cancelStuck(int64_t cancelMs, int64_t aliveMs, int64_t nowMs) {
+    return cancelMs != 0 && nowMs - std::max(cancelMs, aliveMs) >= kShareDeleteStuckMs;
 }
 // A file to delete that is not there although its folder is (another computer was first): that is what the
 // player asked for. With the folder gone too the share is not there, and nothing was deleted.
