@@ -1148,7 +1148,7 @@ static void fit_sharp_line(const double* v, int lo, int hi, double s, double o, 
     f->dof += m - pg_maxi(0, last - first + 1);
 }
 
-/* Model: the model a fit uses, a grid's type and a sharp one's ramps (modelOf, kBilinear, kPlateau). */
+/* Model: the model a fit uses, a grid's type and a sharp one's ramps (modelOf, kPlateau). */
 typedef struct {
     pg_grid_type type;
     double ramp;
@@ -1241,18 +1241,19 @@ static double line_rms(const double* v, const pg_model* model, double s, double 
     return f.dof > 0.0 ? sqrt(f.sse / f.dof) : 1.0;
 }
 
-/* rmsOver(): the residual per degree of freedom over the first `count` lines on texels [a, b),
- * leaving out the worst quarter (an overlay drawn at the display's resolution spoils the lines it
- * crosses for every grid). `all`: every line (comparing two grids, where detail on one line only one
- * of them explains counts). */
-static double rms_over(const pg_fit_lines* lines, int count, const pg_model* model, double s, double o, int a, int b,
-                       int all, pg_workspace* ws) {
+/* LineFits: the first lines' fits to one grid, the best first. */
+typedef struct {
     double key[PG_EXACT_LINES];
     pg_fitted per[PG_EXACT_LINES];
-    int n = 0, l, i, keep;
-    double sse = 0.0, dof = 0.0;
+    int count;
+} pg_line_fits;
+
+/* fitLinesTo(): fits the lines after those `fits` has, up to the first `count`. */
+static void fit_lines_to(const pg_fit_lines* lines, int count, const pg_model* model, double s, double o, int a, int b,
+                         pg_line_fits* fits, pg_workspace* ws) {
+    int l, i;
     count = pg_mini(count, lines->count);
-    for (l = 0; l < count; l++) {
+    for (l = fits->count; l < count; l++) {
         pg_fitted f;
         double k;
         int at;
@@ -1261,23 +1262,42 @@ static double rms_over(const pg_fit_lines* lines, int count, const pg_model* mod
         fit_line(lines->v[l], model, s, o, a, b, &f, ws);
         k = f.dof > 0.0 ? f.sse / f.dof : 1.0;
         /* std::sort of up to 8 entries is an insertion sort: stable, ascending. */
-        at = n;
-        while (at > 0 && k < key[at - 1]) at--;
-        for (i = n; i > at; i--) {
-            key[i] = key[i - 1];
-            per[i] = per[i - 1];
+        at = l;
+        while (at > 0 && k < fits->key[at - 1]) at--;
+        for (i = l; i > at; i--) {
+            fits->key[i] = fits->key[i - 1];
+            fits->per[i] = fits->per[i - 1];
         }
-        key[at] = k;
-        per[at] = f;
-        n++;
+        fits->key[at] = k;
+        fits->per[at] = f;
+        fits->count = l + 1;
     }
-    if (n == 0) return 1.0;
-    keep = all ? n : n - (n + 2) / 4; /* 1 of 3 or 4 left out, 2 of 6 or 8 */
-    for (i = 0; i < keep; i++) {
-        sse += per[i].sse;
-        dof += per[i].dof;
+}
+
+/* worstQuarter(): the lines a residual leaves out: 1 of 3 or 4, 2 of 6 or 8. */
+static int worst_quarter(int count) { return (count + 2) / 4; }
+
+/* fitsRms(): the residual per degree of freedom of the lines but the `leave_out` worst. */
+static double fits_rms(const pg_line_fits* fits, int leave_out) {
+    double sse = 0.0, dof = 0.0;
+    int i;
+    for (i = 0; i < fits->count - leave_out; i++) {
+        sse += fits->per[i].sse;
+        dof += fits->per[i].dof;
     }
     return dof > 0.0 ? sqrt(sse / dof) : 1.0;
+}
+
+/* rmsOver(): the residual per degree of freedom over the first `count` lines on texels [a, b),
+ * leaving out the worst quarter (an overlay drawn at the display's resolution spoils the lines it
+ * crosses for every grid). `all`: every line (comparing two grids, where detail on one line only one
+ * of them explains counts). */
+static double rms_over(const pg_fit_lines* lines, int count, const pg_model* model, double s, double o, int a, int b,
+                       int all, pg_workspace* ws) {
+    pg_line_fits fits;
+    fits.count = 0;
+    fit_lines_to(lines, count, model, s, o, a, b, &fits, ws);
+    return fits_rms(&fits, all ? 0 : worst_quarter(fits.count));
 }
 
 /* edgeOrigin(): nearest scaling allows only a narrow range of origins, which a search in steps can
@@ -1288,16 +1308,18 @@ static double edge_origin(const pg_profile* p, int a, int b, double s, double hi
 }
 
 /* scanOrigin(): the best bilinear (or sharp: `model`) origin among from + i * step * s, |i| <= steps,
- * on texels [a, b), then between the steps by a parabola through the best and its neighbours. */
+ * on texels [a, b), then between the steps by a parabola through the best and its neighbours. rms and
+ * worst (may be NULL): the residuals at the best step and at the worst. */
 static double scan_origin(const pg_fit_lines* lines, int count, double s, double from, int steps, double step, int a,
-                          int b, double* rms, const pg_model* model, pg_workspace* ws) {
+                          int b, double* rms, double* worst, const pg_model* model, pg_workspace* ws) {
     double e[13];
-    int at = 0, i;
+    int at = 0, high = 0, i;
     double offset = 0.0;
     if (steps > 6) steps = 6;
     for (i = -steps; i <= steps; i++) {
         e[i + steps] = rms_over(lines, count, model, s, from + step * i * s, a, b, 0, ws);
         if (e[i + steps] < e[at]) at = i + steps;
+        if (e[i + steps] > e[high]) high = i + steps;
     }
     if (at > 0 && at < 2 * steps) {
         const double l = e[at - 1], m = e[at], r = e[at + 1];
@@ -1305,14 +1327,22 @@ static double scan_origin(const pg_fit_lines* lines, int count, double s, double
         if (den > 1e-12) offset = pg_clampd(0.5 * (l - r) / den, -0.5, 0.5);
     }
     if (rms) *rms = e[at];
+    if (worst) *worst = e[high];
     return from + step * (at - steps + offset) * s;
 }
 
-/* searchOrigin(): a whole period in steps of 0.08 of a pixel, then every 0.02 around the best. */
-static double search_origin(const pg_fit_lines* lines, double s, double from, int a, int b, double* rms,
-                            const pg_model* model, pg_workspace* ws) {
-    const double coarse = scan_origin(lines, PG_SEARCH_LINES, s, from, 6, 0.08, a, b, NULL, model, ws);
-    return scan_origin(lines, PG_SEARCH_LINES, s, coarse, 2, 0.02, a, b, rms, model, ws);
+/* searchOrigin(): a whole period in steps of 0.08 of a pixel, then every 0.02 around the best. Returns
+ * how much the texels say about the origin, for acquire_fit's line through the windows: more the worse
+ * the worst step fits and the better the best one does. 0, without the second scan, for a flat or
+ * smooth part of the picture (plain sky, the empty side of a menu): every origin fits it to the
+ * frame's rounding. */
+static double search_origin(const pg_fit_lines* lines, double s, double from, int a, int b, double floor_rms,
+                            double* origin, const pg_model* model, pg_workspace* ws) {
+    double best = 0.0, worst = 0.0;
+    const double coarse = scan_origin(lines, PG_SEARCH_LINES, s, from, 6, 0.08, a, b, &best, &worst, model, ws);
+    if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
+    *origin = scan_origin(lines, PG_SEARCH_LINES, s, coarse, 2, 0.02, a, b, &best, NULL, model, ws);
+    return worst * worst / (best * best + floor_rms * floor_rms);
 }
 
 /* screenLines(): of the windows of 2 * PG_SCREEN_HALF texels at a quarter, half and three quarters of
@@ -1386,7 +1416,7 @@ static pg_exact screen_fit(const pg_profile* p, const pg_fit_lines* lines, const
     model = model_of(g);
     flat = g->type == PG_PLATEAU;
     r.origin = flat ? edge_origin(p, a, b, g->s, g->origin, ws)
-                    : scan_origin(lines, PG_SCREEN_LINES, g->s, g->origin, 6, 0.08, a, b, NULL, &model, ws);
+                    : scan_origin(lines, PG_SCREEN_LINES, g->s, g->origin, 6, 0.08, a, b, NULL, NULL, &model, ws);
     r.rms = rms_over(lines, PG_SCREEN_LINES, &model, g->s, r.origin, a, b, 0, ws);
     r.contrast = rms_over(lines, PG_SCREEN_LINES, &model, g->s, r.origin + 0.5 * g->s, a, b, 0, ws) /
                  pg_maxd(r.rms, 0.05 / 255.0);
@@ -1416,36 +1446,45 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
     s = g->s;
     origin = g->origin;
     /* Windows of at least 48 texels, four at most: their best origins against position give the
-     * spacing (their drift) and the origin where they meet, in the middle. */
+     * spacing (their drift) and the origin where they meet, in the middle. Each counts
+     * by what it says about the origin, not by its residual alone, which is smallest where the picture
+     * is flat. */
     windows = pg_clampi((hi - lo) / 48, 1, 4);
     if (windows >= 2) {
         double xs[4], ds[4], wts[4];
         double sw = 0, sx = 0, sd = 0, mx, md, sxx = 0, sxd = 0, slope, at_pivot, kk;
-        int w, i;
+        int w, i, used = 0;
         for (w = 0; w < windows; w++) {
             const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-            double e = 0.0;
-            const double o =
-                flat ? edge_origin(p, a, b, s, origin, ws) : search_origin(lines, s, origin, a, b, &e, &model, ws);
-            if (flat) e = rms_over(lines, PG_SEARCH_LINES, &plateau_model, s, o, a, b, 0, ws);
-            xs[w] = 0.5 * (a + b);
-            ds[w] = s * wrap((o - origin) / s);
-            wts[w] = 1.0 / (e * e + floor_rms * floor_rms);
+            double o = origin, weight;
+            if (flat) {
+                double e;
+                o = edge_origin(p, a, b, s, origin, ws);
+                e = rms_over(lines, PG_SEARCH_LINES, &plateau_model, s, o, a, b, 0, ws);
+                weight = 1.0 / (e * e + floor_rms * floor_rms);
+            } else {
+                weight = search_origin(lines, s, origin, a, b, floor_rms, &o, &model, ws);
+                if (weight <= 0.0) continue;
+            }
+            xs[used] = 0.5 * (a + b);
+            ds[used] = s * wrap((o - origin) / s);
+            wts[used] = weight;
+            used++;
         }
-        for (i = 1; i < windows; i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
-        for (i = 0; i < windows; i++) {
+        for (i = 1; i < used; i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
+        for (i = 0; i < used; i++) {
             sw += wts[i];
             sx += wts[i] * xs[i];
             sd += wts[i] * ds[i];
         }
-        mx = sx / sw;
-        md = sd / sw;
-        for (i = 0; i < windows; i++) {
+        pivot = 0.5 * (lo + hi);
+        mx = used > 0 ? sx / sw : pivot;
+        md = used > 0 ? sd / sw : 0.0;
+        for (i = 0; i < used; i++) {
             sxx += wts[i] * (xs[i] - mx) * (xs[i] - mx);
             sxd += wts[i] * (xs[i] - mx) * (ds[i] - md);
         }
         slope = sxx > 0.0 ? sxd / sxx : 0.0; /* the drift per texel */
-        pivot = 0.5 * (lo + hi);
         /* A boundary of the true grid near the pivot, and the spacing that drifts as measured. */
         at_pivot = origin + md + slope * (pivot - mx);
         kk = floor((pivot - at_pivot) / s);
@@ -1460,7 +1499,7 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
     if (flat)
         origin = edge_origin(p, lo, hi, s, origin, ws);
     else
-        origin = scan_origin(lines, PG_SEARCH_LINES, s, origin, 2, 0.02, lo, hi, NULL, &model, ws);
+        origin = scan_origin(lines, PG_SEARCH_LINES, s, origin, 2, 0.02, lo, hi, NULL, NULL, &model, ws);
     best = rms_over(lines, lines->count, &model, s, origin, lo, hi, 0, ws);
     r.s = s;
     r.origin = origin;
@@ -1481,6 +1520,24 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
     r.spacing_contrast = worse / pg_maxd(best, floor_rms);
     r.ok = r.spacing_contrast >= t->exact_spacing_contrast_min;
     return r;
+}
+
+/* holdsOnAllLines(): whether a held grid that its most detailed lines (`fits`) refuse still explains the
+ * frame when every line is asked and the worst quarter left out, as on acquisition: text drawn at the
+ * display's resolution (a frame counter) that crosses two of the lines spoils both for every grid, and
+ * makes them the most detailed. Half a pixel off must fit as much worse as on acquisition: smooth lines
+ * fit any grid and say nothing against a new one that only the two show. The rest of the lines are only
+ * read when all but two of the first fit. Adds them to `fits`. */
+static int holds_on_all_lines(const pg_fit_lines* lines, const pg_model* model, const pg_grid* g, const pg_tuning* t,
+                              pg_line_fits* fits, pg_workspace* ws) {
+    const double limit = 1.5 * t->exact_rms_max;
+    double on;
+    if (worst_quarter(lines->count) < 2 || fits_rms(fits, 2) > limit) return 0;
+    fit_lines_to(lines, lines->count, model, g->s, g->origin, lines->lo, lines->hi, fits, ws);
+    on = fits_rms(fits, worst_quarter(fits->count));
+    if (on > limit) return 0;
+    return rms_over(lines, lines->count, model, g->s, g->origin + 0.5 * g->s, lines->lo, lines->hi, 0, ws) >=
+           t->exact_contrast_min * pg_maxd(on, 0.05 / 255.0);
 }
 
 /* holdFit(): a held lock: the residual on its grid and half a pixel off, on the most detailed lines. */
@@ -2529,6 +2586,7 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
          * fits the grid half a pixel off instead does not hold it, but gives the bob detector its
          * phase. */
         pg_fit_lines lines;
+        pg_line_fits fits;
         pg_model model;
         double on;
         *against = 0;
@@ -2540,7 +2598,11 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
         lines = prepare_lines(p, grid_own_span(span, &g), ws);
         if (lines.count < 3) return 1;
         model = model_of(&g);
-        on = rms_over(&lines, PG_HOLD_LINES, &model, g.s, g.origin, lines.lo, lines.hi, 0, ws);
+        fits.count = 0;
+        fit_lines_to(&lines, PG_HOLD_LINES, &model, g.s, g.origin, lines.lo, lines.hi, &fits, ws);
+        on = fits_rms(&fits, worst_quarter(fits.count));
+        if (on > 1.5 * a->t.exact_rms_max && holds_on_all_lines(&lines, &model, &g, &a->t, &fits, ws))
+            on = fits_rms(&fits, worst_quarter(fits.count));
         *against = on > a->t.exact_rms_against;
         a->frame.rho = 1.0 - pg_mind(1.0, on / a->t.exact_rms_against);
         measured = g;

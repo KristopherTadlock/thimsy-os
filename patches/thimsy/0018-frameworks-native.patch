@@ -9711,10 +9711,10 @@ index 00000000000..1949f6eb1d2
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..1c94c820158
+index 00000000000..b98687f38bb
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3152 @@
+@@ -0,0 +1,3208 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -10695,7 +10695,6 @@ index 00000000000..1c94c820158
 +    return {g.type, g.ramp, g.smooth};
 +}
 +
-+constexpr Model kBilinear{};
 +constexpr Model kPlateau{GridType::Plateau};
 +
 +// Flat cells: each native pixel is the mean of the texels whose centres it covers.
@@ -10765,16 +10764,14 @@ index 00000000000..1c94c820158
 +    return f.dof > 0.0 ? std::sqrt(f.sse / f.dof) : 1.0;
 +}
 +
-+// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
-+// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
-+// spoils the lines it crosses for every grid. `all`: every line (comparing two grids, where detail
-+// on one line only one of them explains counts).
-+double rmsOver(const FitLines& lines, int count, const Model& model, double s, double o, int a,
-+               int b, bool all = false) {
-+    thread_local std::vector<std::pair<double, Fitted>> per;
-+    per.clear();
++// The first lines' fits to one grid, each with its residual per degree of freedom, the best first.
++using LineFits = std::vector<std::pair<double, Fitted>>;
++
++// Fits the lines after those `fits` has, up to the first `count`.
++void fitLinesTo(const FitLines& lines, int count, const Model& model, double s, double o, int a,
++                int b, LineFits* fits) {
 +    count = std::min(count, lines.count());
-+    for (int l = 0; l < count; l++) {
++    for (int l = static_cast<int>(fits->size()); l < count; l++) {
 +        Fitted f;
 +        if (model.type == GridType::Plateau) {
 +            fitPlateauLine(lines.v[l], a, b, s, o, &f);
@@ -10783,18 +10780,37 @@ index 00000000000..1c94c820158
 +        } else {
 +            fitBilinearLine(lines.v[l], a, b, s, o, &f);
 +        }
-+        per.emplace_back(f.dof > 0.0 ? f.sse / f.dof : 1.0, f);
++        fits->emplace_back(f.dof > 0.0 ? f.sse / f.dof : 1.0, f);
 +    }
-+    if (per.empty()) return 1.0;
-+    std::sort(per.begin(), per.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-+    // 1 of 3 or 4 left out, 2 of 6 or 8
-+    const size_t keep = all ? per.size() : per.size() - (per.size() + 2) / 4;
++    std::sort(fits->begin(), fits->end(),
++              [](const auto& x, const auto& y) { return x.first < y.first; });
++}
++
++// The lines a residual leaves out: 1 of 3 or 4, 2 of 6 or 8.
++size_t worstQuarter(size_t count) {
++    return (count + 2) / 4;
++}
++
++// The residual per degree of freedom of the lines but the `leaveOut` worst.
++double fitsRms(const LineFits& fits, size_t leaveOut) {
 +    double sse = 0.0, dof = 0.0;
-+    for (size_t i = 0; i < keep; i++) {
-+        sse += per[i].second.sse;
-+        dof += per[i].second.dof;
++    for (size_t i = 0; i + leaveOut < fits.size(); i++) {
++        sse += fits[i].second.sse;
++        dof += fits[i].second.dof;
 +    }
 +    return dof > 0.0 ? std::sqrt(sse / dof) : 1.0;
++}
++
++// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
++// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
++// spoils the lines it crosses for every grid. `all`: every line (comparing two grids, where detail
++// on one line only one of them explains counts).
++double rmsOver(const FitLines& lines, int count, const Model& model, double s, double o, int a,
++               int b, bool all = false) {
++    thread_local LineFits per;
++    per.clear();
++    fitLinesTo(lines, count, model, s, o, a, b, &per);
++    return fitsRms(per, all ? 0 : worstQuarter(per.size()));
 +}
 +
 +// Nearest scaling allows only a narrow range of origins (at 720 / 512, 1/32 of a texel), which a
@@ -10804,15 +10820,17 @@ index 00000000000..1c94c820158
 +}
 +
 +// The best bilinear (or sharp) origin among from + i * step * s, |i| <= steps, on texels [a, b),
-+// then between the steps by a parabola through the best and its neighbours.
++// then between the steps by a parabola through the best and its neighbours. rms and worst (may be
++// null): the residuals at the best step and at the worst.
 +double scanOrigin(const FitLines& lines, int count, double s, double from, int steps, double step,
-+                  int a, int b, double* rms, const Model& model = kBilinear) {
++                  int a, int b, double* rms, double* worst, const Model& model) {
 +    thread_local std::vector<double> e;
 +    e.assign(2 * steps + 1, 0.0);
-+    int at = 0;
++    int at = 0, high = 0;
 +    for (int i = -steps; i <= steps; i++) {
 +        e[i + steps] = rmsOver(lines, count, model, s, from + step * i * s, a, b);
 +        if (e[i + steps] < e[at]) at = i + steps;
++        if (e[i + steps] > e[high]) high = i + steps;
 +    }
 +    double offset = 0.0;
 +    if (at > 0 && at < 2 * steps) {
@@ -10821,14 +10839,22 @@ index 00000000000..1c94c820158
 +        if (den > 1e-12) offset = std::clamp(0.5 * (l - r) / den, -0.5, 0.5);
 +    }
 +    if (rms) *rms = e[at];
++    if (worst) *worst = e[high];
 +    return from + step * (at - steps + offset) * s;
 +}
 +
-+// A whole period in steps of 0.08 of a pixel, then every 0.02 around the best.
-+double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double* rms,
-+                    const Model& model = kBilinear) {
-+    const double coarse = scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, nullptr, model);
-+    return scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, rms, model);
++// A whole period in steps of 0.08 of a pixel, then every 0.02 around the best. Returns how much the
++// texels say about the origin, for acquireFit's line through the windows: more the worse the worst
++// step fits and the better the best one does. 0, without the second scan, for a flat or smooth part
++// of the picture (plain sky, the empty side of a menu): every origin fits it to the frame's rounding.
++double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double floorRms,
++                    double* origin, const Model& model) {
++    double best = 0.0, worst = 0.0;
++    const double coarse =
++            scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, &best, &worst, model);
++    if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
++    *origin = scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, &best, nullptr, model);
++    return worst * worst / (best * best + floorRms * floorRms);
 +}
 +
 +// The quick screen's lines: of the windows of 2 * kScreenHalf texels at a quarter, half and three
@@ -10880,7 +10906,7 @@ index 00000000000..1c94c820158
 +    const bool flat = g.type == GridType::Plateau;
 +    r.origin = flat ? edgeOrigin(p, a, b, g.s, g.origin)
 +                    : scanOrigin(lines, kScreenLines, g.s, g.origin, 6, 0.08, a, b, nullptr,
-+                                 model);
++                                 nullptr, model);
 +    r.rms = rmsOver(lines, kScreenLines, model, g.s, r.origin, a, b);
 +    r.contrast = rmsOver(lines, kScreenLines, model, g.s, r.origin + 0.5 * g.s, a, b) /
 +            std::max(r.rms, 0.05 / 255.0);
@@ -10905,19 +10931,25 @@ index 00000000000..1c94c820158
 +    double s = g.s;
 +    double origin = g.origin;
 +    // Windows of at least 48 texels, four at most: their best origins against position give the
-+    // spacing (their drift) and the origin where they meet, in the middle.
++    // spacing (their drift) and the origin where they meet, in the middle. Each counts by what it
++    // says about the origin, not by its residual alone, which is smallest where the picture is flat.
 +    const int windows = std::clamp((hi - lo) / 48, 1, 4);
 +    if (windows >= 2) {
 +        std::vector<double> xs, ds, ws;
 +        for (int w = 0; w < windows; w++) {
 +            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-+            double e = 0.0;
-+            const double o = flat ? edgeOrigin(p, a, b, s, origin)
-+                                  : searchOrigin(lines, s, origin, a, b, &e, model);
-+            if (flat) e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++            double o = origin, weight;
++            if (flat) {
++                o = edgeOrigin(p, a, b, s, origin);
++                const double e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++                weight = 1.0 / (e * e + floor * floor);
++            } else {
++                weight = searchOrigin(lines, s, origin, a, b, floor, &o, model);
++                if (weight <= 0.0) continue;
++            }
 +            xs.push_back(0.5 * (a + b));
 +            ds.push_back(s * wrap((o - origin) / s));
-+            ws.push_back(1.0 / (e * e + floor * floor));
++            ws.push_back(weight);
 +        }
 +        for (size_t i = 1; i < ds.size(); i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
 +        double sw = 0, sx = 0, sd = 0;
@@ -10926,14 +10958,14 @@ index 00000000000..1c94c820158
 +            sx += ws[i] * xs[i];
 +            sd += ws[i] * ds[i];
 +        }
-+        const double mx = sx / sw, md = sd / sw;
++        const double pivot = 0.5 * (lo + hi);
++        const double mx = xs.empty() ? pivot : sx / sw, md = xs.empty() ? 0.0 : sd / sw;
 +        double sxx = 0, sxd = 0;
 +        for (size_t i = 0; i < xs.size(); i++) {
 +            sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
 +            sxd += ws[i] * (xs[i] - mx) * (ds[i] - md);
 +        }
 +        const double slope = sxx > 0.0 ? sxd / sxx : 0.0;  // the drift per texel
-+        const double pivot = 0.5 * (lo + hi);
 +        // A boundary of the true grid near the pivot, and the spacing that drifts as measured.
 +        const double atPivot = origin + md + slope * (pivot - mx);
 +        const double k = std::floor((pivot - atPivot) / s);
@@ -10949,7 +10981,8 @@ index 00000000000..1c94c820158
 +    if (flat) {
 +        origin = edgeOrigin(p, lo, hi, s, origin);
 +    } else {
-+        origin = scanOrigin(lines, kSearchLines, s, origin, 2, 0.02, lo, hi, nullptr, model);
++        origin = scanOrigin(lines, kSearchLines, s, origin, 2, 0.02, lo, hi, nullptr, nullptr,
++                            model);
 +    }
 +    best = rmsOver(lines, lines.count(), model, s, origin, lo, hi);
 +    r.s = s;
@@ -10972,6 +11005,23 @@ index 00000000000..1c94c820158
 +    r.spacingContrast = worse / std::max(best, floor);
 +    r.ok = r.spacingContrast >= t.exactSpacingContrastMin;
 +    return r;
++}
++
++// Whether a held grid that its most detailed lines (`fits`) refuse still explains the frame when
++// every line is asked and the worst quarter left out, as on acquisition: text drawn at the display's
++// resolution (a frame counter) that crosses two of the lines spoils both for every grid, and makes
++// them the most detailed. Half a pixel off must fit as much worse as on acquisition: smooth lines fit
++// any grid and say nothing against a new one that only the two show. The rest of the lines are only
++// read when all but two of the first fit. Adds them to `fits`.
++bool holdsOnAllLines(const FitLines& lines, const Model& model, const Grid& g, const Tuning& t,
++                     LineFits* fits) {
++    const double limit = 1.5 * t.exactRmsMax;
++    if (worstQuarter(lines.v.size()) < 2 || fitsRms(*fits, 2) > limit) return false;
++    fitLinesTo(lines, lines.count(), model, g.s, g.origin, lines.lo, lines.hi, fits);
++    const double on = fitsRms(*fits, worstQuarter(fits->size()));
++    if (on > limit) return false;
++    return rmsOver(lines, lines.count(), model, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi) >=
++            t.exactContrastMin * std::max(on, 0.05 / 255.0);
 +}
 +
 +// A held lock: the residual on its grid and half a pixel off (bob deinterlacing moves the picture
@@ -11811,7 +11861,13 @@ index 00000000000..1c94c820158
 +        const FitLines lines = prepareLines(p, own.empty() ? span : own);
 +        if (lines.count() < 3) return true;
 +        const Model model = modelOf(g);
-+        const double on = rmsOver(lines, kHoldLines, model, g.s, g.origin, lines.lo, lines.hi);
++        thread_local LineFits fits;
++        fits.clear();
++        fitLinesTo(lines, kHoldLines, model, g.s, g.origin, lines.lo, lines.hi, &fits);
++        double on = fitsRms(fits, worstQuarter(fits.size()));
++        if (on > 1.5 * mT.exactRmsMax && holdsOnAllLines(lines, model, g, mT, &fits)) {
++            on = fitsRms(fits, worstQuarter(fits.size()));
++        }
 +        *against = on > mT.exactRmsAgainst;
 +        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
 +        Grid measured = g;
@@ -13487,10 +13543,10 @@ index 00000000000..b7a43fdc170
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..f6b094d0af2
+index 00000000000..c5bf4645414
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2648 @@
+@@ -0,0 +1,2724 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14378,6 +14434,82 @@ index 00000000000..f6b094d0af2
 +    }
 +    ASSERT_TRUE(t.horizontal().locked);
 +    EXPECT_EQ(t.horizontal().grid.n, 640);
++}
++
++// N with columns [x0, x1) one flat colour: sky, or a dialog's panel.
++Native flatColumns(Native n, int x0, int x1) {
++    for (int y = 0; y < n.h; y++)
++        for (int x = x0; x < x1; x++) n.at(x, y) = Rgb{0.35f, 0.55f, 0.85f};
++    return n;
++}
++
++// N with its left three quarters at a third of their contrast.
++Native calmLeft(Native n) {
++    for (int y = 0; y < n.h; y++)
++        for (int x = 0; x < n.w * 3 / 4; x++) {
++            Rgb& c = n.at(x, y);
++            c = Rgb{0.45f + (c.r - 0.5f) * 0.35f, 0.45f + (c.g - 0.5f) * 0.35f, 0.45f + (c.b - 0.5f) * 0.35f};
++        }
++    return n;
++}
++
++// A flat part says nothing about where the lines are: any place fits it. Its windows used to give one
++// all the same, at full weight, and the spacing came out too far off to lock.
++TEST(ThimsyPixelGrid, FineGridLocksPastAFlatPart) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        for (auto [x0, x1] : {std::pair{380, 512}, std::pair{130, 260}}) {
++            PixelGridTracker t;
++            for (int i = 0; i < 5; i++) {
++                Frame f = blank(720, 720);
++                draw(f, flatColumns(pixelArt(512, 448, 8900 + i), x0, x1), m, 0, 90, 720, 540);
++                const Profiles p = profilesOf(f);
++                t.push(p.x, p.y, (i + 1) * kFrameNs);
++            }
++            ASSERT_TRUE(t.horizontal().locked) << name(m) << " flat from " << x0;
++            EXPECT_EQ(t.horizontal().grid.n, 512) << name(m) << " flat from " << x0;
++            EXPECT_NEAR(t.horizontal().grid.origin, 0.0, 0.05) << name(m) << " flat from " << x0;
++        }
++    }
++}
++
++// A line of text at screen resolution across two of the raw columns, which it makes the two with the
++// most detail: the hold's four lines then can't show the grid, and the lock used to drop, come back on
++// the lines the text isn't on, and drop again.
++TEST(ThimsyPixelGrid, FineLockHoldsWithTextOnTwoLines) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        PixelGridTracker t;
++        for (int i = 0; i < 14; i++) {
++            Frame f = blank(720, 720);
++            draw(f, calmLeft(pixelArt(512, 448, 9000 + i)), m, 0, 90, 720, 540);
++            if (i >= 4) drawMenu(f, 900 + i, 20, 300, 130, 12);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i < 3) continue;
++            EXPECT_TRUE(t.vertical().locked) << name(m) << " frame " << i;
++            EXPECT_EQ(t.vertical().grid.n, 448) << name(m) << " frame " << i;
++        }
++    }
++}
++
++// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,
++// isn't the lock's own with text over it: the lock drops.
++TEST(ThimsyPixelGrid, FineLockDropsWhenTheOtherLinesShowNothing) {
++    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
++        PixelGridTracker t;
++        for (int i = 0; i < 9; i++) {
++            Frame f = blank(720, 720);
++            if (i < 4) {
++                draw(f, pixelArt(512, 448, 9100 + i), m, 0, 90, 720, 540);
++            } else {
++                draw(f, pixelArt(512, 480, 9150 + i), m, 0, 90, 720, 540);
++                drawPhoto(f, 9180 + i, 180, 90, 540, 540, 0.0);
++            }
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i == 3) EXPECT_TRUE(t.vertical().locked && t.vertical().grid.n == 448) << name(m);
++        }
++        EXPECT_FALSE(t.vertical().locked && t.vertical().grid.n == 448) << name(m);
++    }
 +}
 +
 +// --- No false locks ------------------------------------------------------------------------------

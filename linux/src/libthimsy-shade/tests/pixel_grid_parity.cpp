@@ -867,6 +867,51 @@ TEST(PixelGridParity, SharpGrids) {
     EXPECT_GT(sharp, 0);
 }
 
+// Android's FineGridLocksPastAFlatPart, FineLockHoldsWithTextOnTwoLines and
+// FineLockDropsWhenTheOtherLinesShowNothing, on the same frames.
+TEST(PixelGridParity, FlatPartsAndSpoiledLines) {
+    for (Scale m : {Scale::Bilinear, Scale::Sharp}) {
+        for (auto [x0, x1] : {std::pair{380, 512}, std::pair{130, 260}}) {
+            Pair flat;
+            int64_t now = 0;
+            const std::string label = std::string("flat part ") + name(m) + " from " + std::to_string(x0);
+            const int from = x0, to = x1;
+            if (!runFrames(flat, [&](int i) {
+                Frame f = blank(720, 720);
+                draw(f, flatColumns(pixelArt(512, 448, 8900 + i), from, to), m, 0, 90, 720, 540);
+                return f;
+            }, 5, &now, label)) continue;
+            expectGrid(flat.c->x.lock, 512, 720.0 / 512, 0.0, label, 0.05);
+        }
+        Pair text;
+        int64_t now = 0;
+        for (int i = 0; i < 14; i++) {
+            Frame f = blank(720, 720);
+            draw(f, calmLeft(pixelArt(512, 448, 9000 + i)), m, 0, 90, 720, 540);
+            if (i >= 4) drawMenu(f, 900 + i, 20, 300, 130, 12);
+            now += kFrameNs;
+            const std::string label = std::string("text on two lines ") + name(m) + " " + std::to_string(i);
+            if (!text.push(f, now, label)) break;
+            if (i >= 3)
+                EXPECT_TRUE(text.c->y.lock.locked && text.c->y.lock.grid.n == 448) << label << " " << describe(text.c->y.lock);
+        }
+        Pair other;
+        now = 0;
+        const std::string label = std::string("another grid on two lines ") + name(m);
+        const bool same = runFrames(other, [&](int i) {
+            Frame f = blank(720, 720);
+            if (i < 4) {
+                draw(f, pixelArt(512, 448, 9100 + i), m, 0, 90, 720, 540);
+            } else {
+                draw(f, pixelArt(512, 480, 9150 + i), m, 0, 90, 720, 540);
+                drawPhoto(f, 9180 + i, 180, 90, 540, 540, 0.0);
+            }
+            return f;
+        }, 9, &now, label);
+        if (same) EXPECT_FALSE(other.c->y.lock.locked && other.c->y.lock.grid.n == 448) << label << " " << describe(other.c->y.lock);
+    }
+}
+
 // 4/3 texels per pixel: the PSP's 480x272 across a 640x480 screen, and 540 lines on 720. The detail falls
 // the same way on every fourth texel, so it alternates between columns like a bilinear grid of 2 and was
 // locked as one (320 columns of 2 for the PSP's 480) until pair_alias() refused it.
