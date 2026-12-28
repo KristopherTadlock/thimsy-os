@@ -27,9 +27,10 @@ A check that fails does not stop those after it. The boot clock's timeline
 (/run/thimsy/boot/*, uptime seconds) is printed at the end.
 
 It runs only when THIMSY_QEMU=1, with the card and kernel of a built
-thimsy_qemu_aarch64_hw (THIMSY_QEMU_IMAGES, default
-<repo>/work/linux/images/thimsy_qemu_aarch64_hw), qemu-system-aarch64 on
-PATH and Unix sockets (not Windows). Otherwise it is skipped.
+thimsy_qemu_aarch64_hw (THIMSY_QEMU_IMAGES, default images/thimsy_qemu_aarch64_hw
+in build.sh's work folder: THIMSY_WORK, or <repo>/work/linux), qemu-system-aarch64
+on PATH and Unix sockets (not Windows). Without THIMSY_QEMU=1 it is skipped; with it,
+anything missing is a failure, as nothing would be booted.
 THIMSY_QEMU_ARTIFACTS is the folder that keeps the serial log (serial.log),
 Nano's log, the other logs and the pictures (*.png); without it they go to a
 new folder in the temporary directory, whose name is printed.
@@ -76,8 +77,8 @@ SHELLS = check_rcs.find_shells()
 SH: Optional[List[str]] = SHELLS[0] if SHELLS else None
 PROBE = HERE / "root_orders_probe.sh"
 RUN_QEMU = LINUX / "board/qemu-aarch64-virt/run-qemu.sh"
-IMAGES = Path(os.environ.get("THIMSY_QEMU_IMAGES",
-                             str(REPO / "work/linux/images/thimsy_qemu_aarch64_hw")))
+IMAGES = Path(os.environ.get("THIMSY_QEMU_IMAGES") or Path(
+    os.environ.get("THIMSY_WORK") or REPO / "work/linux") / "images/thimsy_qemu_aarch64_hw")   # as build.sh
 TIMEOUT = float(os.environ.get("THIMSY_QEMU_TIMEOUT", "600"))
 SCREEN = (640, 480)
 # On the serial console (/dev/kmsg): rcS's last line, and the session's each time it starts Nano.
@@ -236,9 +237,8 @@ def probe_commands(kind: str) -> List[str]:
     return lines
 
 
-def _skip_reason() -> Optional[str]:
-    if os.environ.get("THIMSY_QEMU") != "1":
-        return "THIMSY_QEMU=1 is not set (E.9)"
+def _missing() -> Optional[str]:
+    """What the boot needs and this host does not have."""
     if SH is None:
         return "no POSIX shell"
     if not hasattr(socket, "AF_UNIX") or os.name == "nt":
@@ -410,7 +410,7 @@ class Qmp:
         self.sock.close()
 
 
-@unittest.skipIf(_skip_reason() is not None, _skip_reason() or "")
+@unittest.skipIf(os.environ.get("THIMSY_QEMU") != "1", "THIMSY_QEMU=1 is not set (E.9)")
 class QemuBootTest(unittest.TestCase):
     """The checks of one boot, in the order of their names."""
 
@@ -423,6 +423,9 @@ class QemuBootTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        missing = _missing()
+        if missing is not None:
+            raise AssertionError("nothing was booted: " + missing)
         assert SH is not None
         cls.work = Path(tempfile.mkdtemp(prefix="thimsy-qemu-"))
         cls.addClassCleanup(shutil.rmtree, str(cls.work), True)
@@ -979,6 +982,18 @@ class RunQemuScriptTest(unittest.TestCase):
         self.assertEqual(dev["id"], "qemu-virt")
         self.assertIn({"source": "virtio-keyboard", "code": "KEY_ENTER", "to": "BTN_SOUTH"},
                       dev["pad"]["buttons"])
+
+
+class AskedForTest(unittest.TestCase):
+    """THIMSY_QEMU=1 without a card is a failure: skipped, the run would end with OK and nothing booted."""
+
+    def test_no_card(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="thimsy-qemu-") as empty:
+            env = dict(os.environ, THIMSY_QEMU="1", THIMSY_QEMU_IMAGES=empty)
+            r = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "QemuBootTest"], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("nothing was booted: ", r.stdout)
 
 
 if __name__ == "__main__":

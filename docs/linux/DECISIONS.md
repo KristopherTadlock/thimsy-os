@@ -574,7 +574,7 @@ Recorded on 2026-11-25 from the step reports of waves 1 and 2, all merged into t
 - **G8-13:** `10-android-links.sh` makes `/data`, `/sdcard`, `/system/{etc,fonts,bin}` and `/mnt/media_rw -> /run/thimsy/media_rw`, creating the link targets inside the root, empty. It never puts anything under `/storage` (`/storage/self/primary` stays S00base's), replaces empty directories, fails on non-empty ones, and a re-run changes nothing. The design gave this file to G9; G8 wrote it as instructed, and G9 takes it over.
 - **G8-14:** `device.table` makes no device nodes; it sets the modes of `/storage`, `/run`, `/tmp` (1777), `/system` and the link targets, and deliberately does not list `/root`.
 - **G8-15:** `run-qemu.sh` uses E.9's kernel line and devices, boots a sparse copy of the card grown by 1 GiB (`--grow`) so D60firstboot has room for the games partition (`--in-place` boots the card itself), adds `-no-reboot` and virtio-net, and uses KVM on an aarch64 host, TCG `-cpu max` otherwise. *CU-FIRST-BOOT-4 adds `romfile=` and `--panel`.*
-- **G8-16:** `test_qemu_boot.py` runs only with THIMSY_QEMU=1, a built card, qemu-system-aarch64 and Unix sockets; its Nano markers are environment variables (guesses until Phase 2b), and `run-qemu.sh --dry-run`'s tests always run.
+- **G8-16:** `test_qemu_boot.py` runs only with THIMSY_QEMU=1, and then fails without a built card, qemu-system-aarch64 or Unix sockets (it was skipped, and the run read OK; PR 233); its Nano markers are environment variables (guesses until Phase 2b), and `run-qemu.sh --dry-run`'s tests always run.
 
 ### G9a. DRM buffer back end split, Android-surface test
 

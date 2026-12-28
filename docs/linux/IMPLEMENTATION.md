@@ -1190,7 +1190,7 @@ Tests: `tests/thimsy_import/test_firmware.py` (lists and their order, `find_file
 
 ### E.9 The QEMU boot test
 
-`linux/tests/qemu/test_qemu_boot.py`, run only with `THIMSY_QEMU=1` and a built `qemu-virt` card:
+`linux/tests/qemu/test_qemu_boot.py`, run only with `THIMSY_QEMU=1`; it then needs a built `qemu-virt` card and QEMU, and fails without them:
 
 ```
 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 1024 -nographic
