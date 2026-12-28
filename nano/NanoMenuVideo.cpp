@@ -2800,10 +2800,11 @@ void NanoMenu::openVideoPlayer(const std::vector<Ps3Item>& list, int listSel, in
 // player to its fresh on-open state, and spawn the blocking open worker. The spinner shows
 // immediately; videoTick adopts/aborts/cancels the open. No blocking work happens here.
 void NanoMenu::vidBeginOpen(const VidPending& p) {
-    // Single HW decoder: hand it back from the video wallpaper before the player takes it. wpVideoStop
+    // Single HW decoder: hand it back from the video wallpaper before the player takes it. wpVideoClose
     // async-frees through the same mVidDying path, so the player's codec create (spawned only once
-    // mVidPrevCodecFreed) naturally waits for the wallpaper decoder to finish releasing.
-    if (mWpVideoTop) wpVideoStop();
+    // vidDecoderFree) naturally waits for the wallpaper decoder to finish releasing. One that is still
+    // opening is told to give up here and closed by wpVideoTick.
+    if (mWpVideoTop) wpVideoClose();
     esdeBgVideoStop();   // and from an ES-DE theme or game video
     // Supersede any in-flight open: cancel its worker so this join is fast (a still-running worker
     // would otherwise block the render thread here), and drop any pending deferred open. Never
@@ -3228,7 +3229,7 @@ void NanoMenu::wpVideoStop() {
         if (mWpVideoTop) mWpVideoTop->requestOpenCancel();
         // requestOpenCancel only unblocks BETWEEN steps; an in-flight AMediaCodec create/configure/start
         // on a contended/cold HW decoder can hold this join past the ~8s render watchdog. Exempt it (this
-        // runs on the render thread, incl. from vidBeginOpen the instant the player grabs the same decoder).
+        // runs on the render thread, e.g. when an app starts; where a later frame can do it, wpVideoClose is used).
         bool prevExempt = mVidTeardownExempt.exchange(true, std::memory_order_relaxed);
         mWpVideoThread.join();
         mVidTeardownExempt.store(prevExempt, std::memory_order_relaxed);
@@ -3294,7 +3295,7 @@ void NanoMenu::esdeBgVideoTick(const std::string& wantPath, bool audio) {
     if (wantPath != mEsdeBgVideoPath) {            // theme/scheme changed the background video (or "" to stop)
         esdeBgVideoStop();
         if (wantPath.empty()) return;
-        wpVideoStop();                              // free the single HW decoder from the user's wallpaper
+        wpVideoClose();                             // free the single HW decoder from the user's wallpaper
         mWpVideoChosen = false;                     // nor may one that still waits take it in between
         videoThumbAbandon();                        // and from a poster being made
         // One hardware decoder: open only once the last one has been released (a codec created
@@ -3439,8 +3440,8 @@ bool NanoMenu::esdeGameVideoAllowed() const {
 // Per-frame: adopt a finished open (start playback), loop at end of stream, and re-open after the decoder
 // was handed to the video player / an app and has since come free. Called once per home frame (both themes).
 void NanoMenu::wpVideoTick() {
-    // Another video was chosen, or the picker stopped this one while it was opening.
-    if (mWpVideoTop && mWpVideoPath != mWpPathTop && !wpVideoClose()) { mDisplayDirty = true; return; }
+    // Another video or none is wanted, or the picker stopped this one while it was opening.
+    if (mWpVideoTop && (!mWpTopIsVideo || mWpVideoPath != mWpPathTop) && !wpVideoClose()) { mDisplayDirty = true; return; }
     // A wallpaper whose decoder gave up (every rebuild stalled) is torn down and not
     // re-opened again this session: each open costs a full decoder pool that only the
     // teardown returns, and re-opening after every app launch was what drained a 1 GB
@@ -3460,9 +3461,10 @@ void NanoMenu::wpVideoTick() {
         // owns the single HW decoder there (vidPreviewTick stopped the wallpaper on purpose).
         // Also do NOT re-open the wallpaper while the ES-DE theme background video owns the single
         // HW decoder (esdeBgVideoTick stopped the wallpaper on purpose for an Animated ES-DE scheme).
+        // Nor while the player's last film fades out: it holds the decoder until then (videoTick).
         // One just chosen or loaded opens whatever the theme and the wave (Minima shows it over the wave too).
-        if (!mWpTopIsVideo || mWpPathTop.empty() || mWpPathTop == mWpVideoRefused || mVidActive || mWpVideoPick
-                || mEsdeBgVideo || (!mWpVideoChosen && (mEsdeTheme || (!mNdsTheme && mXmbWave)))) {
+        if (!mWpTopIsVideo || mWpPathTop.empty() || mWpPathTop == mWpVideoRefused || mVidActive || mVideoTest
+                || mWpVideoPick || mEsdeBgVideo || (!mWpVideoChosen && (mEsdeTheme || (!mNdsTheme && mXmbWave)))) {
             mWpVideoWaitMs = 0;
             return;
         }
@@ -3473,6 +3475,7 @@ void NanoMenu::wpVideoTick() {
                 return;
             }
         } else if (!vidDecoderFree()) {
+            mDisplayDirty = true;   // looked at again on the next frame, also on a home at rest
             return;
         }
         wpVideoStart(mWpPathTop);
@@ -3929,7 +3932,9 @@ void NanoMenu::videoTick() {
     if (mVidEnterRaw < target) mVidEnterRaw = fminf(target, mVidEnterRaw + step);
     else if (mVidEnterRaw > target) mVidEnterRaw = fmaxf(target, mVidEnterRaw - step);
     mVidEnterT = mVidEnterRaw * mVidEnterRaw * (3.0f - 2.0f * mVidEnterRaw);
-    if (!mVidActive && mVidEnterRaw <= 0.001f && mVideoTest) {
+    // The same limit as ndsPlayerActive(): below it the DSi, Minima and ES-DE looks no longer come here, and
+    // a film that had not been freed by then kept the decoder.
+    if (!mVidActive && mVidEnterT <= 0.001f && mVideoTest) {
         // Async teardown: the worker join + OMX stop run on a bg thread so the render
         // loop never blocks (vidReapDying frees it once done). Stop the demuxer FIRST (it
         // feeds mVideoTest) before handing the decoder to async teardown.

@@ -2743,7 +2743,7 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
         mDisplayDirty = true;
         return true;
     }
-    if (tgt == 0 && mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+    if (tgt == 0 && mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
     // The chosen still goes straight into the target slot. Do NOT go through loadWallpaperTextures(): it
     // re-reads the prop we just set, and property_set may not have propagated to this process's read cache
     // yet (a socket round-trip to property_service), so it would read the stale value and the live apply
@@ -2795,7 +2795,7 @@ void NanoMenu::clearWallpaper() {
                 mPs3BindCache.erase("XMB Wave"); }   // wave restored outside the chooser: drop the cached row so it re-reads
     // Free the textures directly (the just-cleared props may not have propagated to this process's read
     // cache yet, so re-reading them could keep the old wallpaper alive).
-    if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+    if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
     if (mWpTexTop)    { glDeleteTextures(1, &mWpTexTop);    mWpTexTop = 0; }    mWpTopW = 0; mWpTopH = 0; mWpPathTop.clear();
     if (mWpTexBottom) { glDeleteTextures(1, &mWpTexBottom); mWpTexBottom = 0; } mWpBottomW = 0; mWpBottomH = 0; mWpPathBottom.clear();
     mDisplayDirty = true;

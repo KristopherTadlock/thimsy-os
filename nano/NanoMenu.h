@@ -6767,10 +6767,11 @@ private:
     // WORKER is not spawned until it is true: vidBeginOpen DEFERS the spawn (mVidOpenDeferred)
     // and videoTick spawns it once the decoder is free. Nothing blocks the render thread.
     std::atomic<bool> mVidPrevCodecFreed{true};
-    // The same for whoever is next, player, wallpaper, preview or theme video: nor is a poster's decoder or
-    // the picker's preview still open (each is closed by its own tick once something else is wanted).
+    // The same for whoever is next, player, wallpaper, preview or theme video: nor is a poster's decoder, the
+    // picker's preview or the wallpaper still open (each is closed by its own tick once something else is wanted).
     bool vidDecoderFree() const {
-        return mVidPrevCodecFreed.load(std::memory_order_acquire) && !mVidPreviewDec && !mVidThumbDec;
+        return mVidPrevCodecFreed.load(std::memory_order_acquire) && !mVidPreviewDec && !mVidThumbDec
+            && !mWpVideoTop;
     }
     bool mVidOpenDeferred = false;     // open worker held until the prev codec frees the HW decoder
     void vidSpawnOpenWorker();         // spawn the blocking open worker (vidOpenTitle/StreamRun)

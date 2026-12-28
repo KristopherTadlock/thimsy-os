@@ -10647,9 +10647,11 @@ void NanoMenu::loadWallpaperTextures() {
         } else if (!np.empty() && wpIsVideoPath(np)) {
             // Refused this session (too large for the device, or its decoder failed for
             // good): leave the video closed and show nothing extra; no re-open churn.
-            if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+            if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
+            if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; }   // another look's picture
+            mWpTopW = 0; mWpTopH = 0; mWpPathTop = np;
         } else {
-            if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+            if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }   // one still opening: wpVideoTick ends it
             reload(topProp, mWpPathTop, mWpTexTop, mWpTopW, mWpTopH);
         }
     }
@@ -14335,6 +14337,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             applyRomNameOverridesToRecents();
                             mPs3CatsStale = true;
                             if (wantDsi) ensureNdsAssets();
+                            loadWallpaperTextures();   // the DSi look has wallpapers of its own
                             if (wantEsde) {   // force a (re)load of the ES-DE theme set, reset its view
                                 mEsdeLoaded = false; mEsdeInGamelist = false;
                                 mEsdeSysSel = 0; mEsdeGameSel = 0;
