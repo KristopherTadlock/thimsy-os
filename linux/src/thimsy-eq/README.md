@@ -1,8 +1,9 @@
 # thimsy-eq: GammaEQ, the speaker EQ, on Linux
 
 Settings > EQ is GammaEQ: five bands, a crystalizer, a bass limiter, a mid protector and a stereo
-widener. The chain is `nano/GammaEqDsp.h`, for both builds. On Android AudioFlinger's mixer is to run
-it (see "Not done yet"). On Linux there is no AudioFlinger: thimsy-eq runs it as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
+widener. The chain is `nano/GammaEqDsp.h`, for both builds. On Android AudioFlinger's mixers run a copy
+of it, `ThimsyEqDsp.h` (`patches/thimsy/0001-frameworks-av.patch`; `tests/unit/test_audioflinger_eq.py`
+compares the two). On Linux there is no AudioFlinger: thimsy-eq runs it as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
 ("type thimsyeq"), in "default" for every program the
 session starts (FEATURE-GAPS S-15; `docs/linux/DECISIONS.md` CU-EQ).
 
@@ -132,9 +133,6 @@ libtool gives alsa-plugins: alsa-lib's `SND_PCM_PLUGIN_SYMBOL` needs it in a sha
 
 - **Phase 0 measurements (TODO.md, EQ):** `make bench` on an A55 (RK3566) and on the H700; the
   plugin's added latency and CPU at 48 kHz; the speaker by ear against Android's on the same unit.
-- **Android's half:** AudioFlinger (`patches/thimsy/0001-frameworks-av.patch`) still has the older
-  chain with the two Parametric EQs. It must take `nano/GammaEqDsp.h` as it is before a build has this
-  menu.
 - **Android's output:** the golden vectors come from a second working of the same chain, not from a
   capture of Android. A capture on the Cube, with the same keys and the same input, would settle it
   (TODO.md, EQ).

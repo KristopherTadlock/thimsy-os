@@ -16,7 +16,7 @@
 
 // The GammaEQ chain on interleaved stereo S16 (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-2).
 //
-// The chain is nano/GammaEqDsp.h's, the same file Android's AudioFlinger is to run; EqChain.cpp is the
+// The chain is nano/GammaEqDsp.h's, the same file Android's AudioFlinger runs; EqChain.cpp is the
 // only file here that includes it. This class turns S16 into float (/ 32768) and back (* 32768, clamped,
 // lrintf), and reads the settings from a snapshot. The order of the stages, the fade and the limiter are
 // in the header.
