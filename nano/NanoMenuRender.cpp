@@ -88,6 +88,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
 #include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
+#include "NanoStartupWork.h"  // icons shrunk and files parsed by the startup worker (host-tested)
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoThaiMarks.h"    // where a Thai tone mark goes over a vowel (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
@@ -210,29 +211,6 @@ static bool decodePngToRGBA(png_structp png, png_infop info,
     return true;
 }
 
-// Box-average downscale of an RGBA image to (dw x dh). Used to right-size icon
-// textures to the panel before upload (the source art is 256/512 but is drawn
-// far smaller on a 1024x768 panel).
-static void boxDownscaleRGBA(const uint8_t* src, int sw, int sh,
-                             int dw, int dh, std::vector<uint8_t>& dst) {
-    dst.resize((size_t)dw * dh * 4);
-    for (int y = 0; y < dh; y++) {
-        int sy0 = y * sh / dh, sy1 = (y + 1) * sh / dh; if (sy1 <= sy0) sy1 = sy0 + 1;
-        for (int x = 0; x < dw; x++) {
-            int sx0 = x * sw / dw, sx1 = (x + 1) * sw / dw; if (sx1 <= sx0) sx1 = sx0 + 1;
-            uint32_t r = 0, g = 0, b = 0, a = 0, cnt = 0;
-            for (int yy = sy0; yy < sy1 && yy < sh; yy++)
-                for (int xx = sx0; xx < sx1 && xx < sw; xx++) {
-                    const uint8_t* p = src + ((size_t)yy * sw + xx) * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; cnt++;
-                }
-            uint8_t* d = dst.data() + ((size_t)y * dw + x) * 4;
-            if (cnt) { d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt; d[3] = a / cnt; }
-            else     { d[0] = d[1] = d[2] = 0; d[3] = 255; }
-        }
-    }
-}
-
 // Upload decoded RGBA pixels as a GL texture with mipmaps. When maxSize > 0 and
 // the source exceeds it, the image is box-downscaled to fit maxSize first (the
 // caller sizes maxSize from the panel resolution via ps3::iconTexCap, so the
@@ -240,14 +218,7 @@ static void boxDownscaleRGBA(const uint8_t* src, int sw, int sh,
 static GLuint createIconTexture(const uint8_t* pixels, int width, int height,
                                 int maxSize = 0) {
     std::vector<uint8_t> scaled;
-    if (maxSize > 0 && (width > maxSize || height > maxSize)) {
-        int dw = width, dh = height;
-        if (width >= height) { dw = maxSize; dh = (int)((long)height * maxSize / width); }
-        else                 { dh = maxSize; dw = (int)((long)width * maxSize / height); }
-        if (dw < 1) dw = 1; if (dh < 1) dh = 1;
-        boxDownscaleRGBA(pixels, width, height, dw, dh, scaled);
-        pixels = scaled.data(); width = dw; height = dh;
-    }
+    if (startupwork::shrinkIcon(pixels, width, height, maxSize, &scaled, &width, &height)) pixels = scaled.data();
     GLuint tex;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -552,16 +523,23 @@ struct NanoMenu::StartupPreload {
     FT_Library ftLib = nullptr;
     FT_Face faces[MAX_FT_FACES] = {};
     int numFaces = 0, cjkSlot = -1, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
-    // The 21 menu icons decoded to RGBA; initIconTextures resizes and uploads them.
+    // The 21 menu icons decoded to RGBA; initIconTextures uploads them. Once the screen's size is
+    // known (startupPreloadSize) the worker also shrinks them to shrunkTo as createIconTexture would:
+    // most of the 0.09 s they took the render thread on the RG ARC-D (BOOT-1500).
+    startupwork::Later iconCap;
+    int shrunkTo = 0;
     struct Icon {
         bool ok = false, fromFile = false;
         std::string path;
         int w = 0, h = 0;
         std::vector<uint8_t> px;
+        int smallW = 0, smallH = 0;   // the shrunk copy, when it needed one
+        std::vector<uint8_t> small;
     };
     Icon icons[21];
 
     ~StartupPreload() {
+        iconCap.giveUp();   // a start that failed before the size was known
         if (worker.joinable()) worker.join();
         if (ftLib) {   // never adopted (initFonts did not run)
             for (int i = 0; i < numFaces; i++) if (faces[i]) FT_Done_Face(faces[i]);
@@ -627,9 +605,21 @@ void NanoMenu::startupPreloadStart() {
                 close(fd);
             }
         }).detach();
+        if (const int cap = p->iconCap.wait()) {
+            for (StartupPreload::Icon& ic : p->icons)
+                if (ic.ok) startupwork::shrinkIcon(ic.px.data(), ic.w, ic.h, cap, &ic.small, &ic.smallW, &ic.smallH);
+            p->shrunkTo = cap;
+        }
     });
     mStartupPreload = pre;
     ALOGI("startup preload: worker started (fonts=%d)", fonts ? 1 : 0);
+}
+
+// readyToRun, once mWidth and mHeight are the lit screen's. A start that never comes here (through
+// SurfaceFlinger, whose size comes late) leaves the icons to initIconTextures.
+void NanoMenu::startupPreloadSize() {
+    if (mStartupPreload)
+        mStartupPreload->iconCap.set(ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, 256));
 }
 
 // The render thread's first use of the startup work: wait for the worker once.
@@ -638,6 +628,7 @@ NanoMenu::StartupPreload* NanoMenu::startupPreloadJoin() {
     if (!p) return nullptr;
     if (!p->joined) {
         const int64_t t0 = (int64_t)uptimeMillis();
+        p->iconCap.giveUp();   // without a size by now it does not wait for one
         if (p->worker.joinable()) p->worker.join();
         p->joined = true;
         const int64_t waited = (int64_t)uptimeMillis() - t0;
@@ -665,7 +656,10 @@ void NanoMenu::initIconTextures() {
                 ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
                 continue;
             }
-            mIconTextures[i] = createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
+            // The worker's copy when it is this size's; the same pixels either way.
+            const bool ready = pre->shrunkTo == iconCap && !ic.small.empty();
+            mIconTextures[i] = ready ? createIconTexture(ic.small.data(), ic.smallW, ic.smallH, iconCap)
+                                     : createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
             if (ic.fromFile) {
                 ALOGD("NanoMenu: loaded PNG icon %s (%dx%d, %s)", ic.path.c_str(), ic.w, ic.h,
                       mono ? "mono" : "color");
@@ -675,6 +669,7 @@ void NanoMenu::initIconTextures() {
                 embeddedLoaded++;
             }
             std::vector<uint8_t>().swap(ic.px);
+            std::vector<uint8_t>().swap(ic.small);
         }
         ALOGD("NanoMenu: loaded %d file + %d embedded icon textures", fileLoaded, embeddedLoaded);
         return;

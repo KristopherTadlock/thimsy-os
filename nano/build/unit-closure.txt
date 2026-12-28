@@ -95,6 +95,7 @@ NanoSearchMatch_test	-	-
 NanoSettingRows_test	-	-
 NanoSharedFiles_test	-	-
 NanoSoc_test	-	-
+NanoStartupWork_test	-	-
 NanoStorageUse_test	-	-
 NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-

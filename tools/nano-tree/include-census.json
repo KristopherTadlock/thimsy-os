@@ -1399,6 +1399,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:NanoStartupWork.h",
     "nano:NanoSystemsHeal.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1648,6 +1649,7 @@
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
     "nano:NanoRowFit.h",
+    "nano:NanoStartupWork.h",
     "nano:NanoTextDirection.h",
     "nano:NanoThaiMarks.h",
     "nano:platform/seams/Hud.h",
@@ -7444,6 +7446,12 @@
     "nano:NanoSoc.h"
    ]
   },
+  "test/unit/NanoStartupWork_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoStartupWork.h"
+   ]
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11735,6 +11743,12 @@
    "needs": {}
   },
   "test/unit/NanoSoc_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoStartupWork_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

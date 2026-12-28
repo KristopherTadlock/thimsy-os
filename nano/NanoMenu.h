@@ -1091,6 +1091,7 @@ private:
     struct StartupPreload;
     std::shared_ptr<StartupPreload> mStartupPreload;
     void startupPreloadStart();
+    void startupPreloadSize();   // the screen's size is known: the worker shrinks the icons for it
     StartupPreload* startupPreloadJoin();
     // Rasterize (if needed) and return the glyph cached at rasterPx device px.
     // Mono glyphs are rendered at that exact size (crisp, evenly hinted, no
