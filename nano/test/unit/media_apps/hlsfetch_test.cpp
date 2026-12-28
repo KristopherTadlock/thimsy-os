@@ -837,6 +837,34 @@ TEST_F(HlsFetchTest, AStationsNextServerIsAsked) {
     EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 }
 
+// A Shoutcast server that is full, or has no source, says so with its own status line, which comes as body.
+TEST_F(HlsFetchTest, AStationsNextServerIsAskedWhenAShoutcastServerIsFull) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/full") r.statusLine = "ICY 401 Service Unavailable";
+        else if (path == "/no-source") r.statusLine = "ICY 404 Resource Not Found";
+        else r.statusLine = "ICY 200 OK";
+        if (path == "/live") r.body = "OggS" + bytes('o', 100);
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    RouteServer pointer([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = "[playlist]\nFile1=" + s.url("/full") + "\nFile2=" + s.url("/no-source") + "\nFile3=" + s.url("/live") + "\n";
+        return r;
+    });
+    ASSERT_TRUE(pointer.ok());
+    const nanoseam::http::CancelFn stay = [] { return false; };
+    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
+    EXPECT_EQ(st.url, s.url("/live"));
+    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
+    // A station with this one server: its own address, for the player to fail on, as before.
+    const mf::Station one = mf::askStation(s.url("/full"), stay);
+    EXPECT_EQ(one.url, s.url("/full"));
+    EXPECT_EQ(one.sniff, mf::IcySniff::kUnknown);
+    EXPECT_FALSE(one.hls);
+}
+
 // A directory's address that names no playlist: its text leads to a .pls, and that one to the stream.
 TEST_F(HlsFetchTest, APointerIsKnownByItsText) {
     RouteServer s([&](const std::string& path, const std::string&) {

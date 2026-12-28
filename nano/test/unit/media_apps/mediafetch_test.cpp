@@ -210,6 +210,17 @@ TEST(MediaFetch, WhatIsText) {
     EXPECT_FALSE(mf::isText("\x7F" "ELF"));
 }
 
+TEST(MediaFetch, AStationThatRefuses) {
+    EXPECT_TRUE(mf::icyRefuses("ICY 401 Service Unavailable\r\n\r\n"));
+    EXPECT_TRUE(mf::icyRefuses("ICY 404 Resource Not Found\r\n"));
+    EXPECT_TRUE(mf::icyRefuses("ICY 503"));
+    EXPECT_FALSE(mf::icyRefuses("ICY 200 OK\r\nicy-name:404\r\n\r\n"));
+    // No code that can be read: played, as before.
+    for (const char* head : {"", "ICY ", "ICY 40", "ICY OK\r\n", "ICY 4040 x", "HTTP/1.0 404 Not Found", "OggS 404"}) {
+        EXPECT_FALSE(mf::icyRefuses(head)) << head;
+    }
+}
+
 TEST(MediaFetch, StationPointers) {
     const std::string base = "http://dir.example/stations/one.pls";
     using List = std::vector<std::string>;

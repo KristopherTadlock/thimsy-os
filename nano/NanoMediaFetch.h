@@ -246,6 +246,16 @@ inline bool isText(const std::string& head) {
     return true;
 }
 
+// Whether an answer is a Shoutcast server's refusal ("ICY 401 Service Unavailable": the server is full, or
+// has no source). Its status line comes as body (askPlainIcy), so curl reports no error for it.
+inline bool icyRefuses(const std::string& head) {
+    if (!startsWith(head, "ICY ") || head.size() < 7) return false;
+    for (size_t i = 4; i < 7; i++) {
+        if (!isdigit(static_cast<unsigned char>(head[i]))) return false;
+    }
+    return head[4] >= '4' && (head.size() == 7 || !isdigit(static_cast<unsigned char>(head[7])));
+}
+
 // The addresses of a .pls, .m3u or .asx station pointer, in order: a station with several servers names
 // each, and the first one may be down. Empty when there is none.
 inline std::vector<std::string> stationPointers(const std::string& body, const std::string& listUrl) {
@@ -773,7 +783,7 @@ inline bool askAddress(const std::string& url, int pointers, const nanoseam::htt
         // The first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore Range).
         std::string head;
         const nanoseam::http::Response r = nanoseam::http::get(probeRequest(url), &head, kProbeBytes, cancel);
-        if (head.empty()) return false;
+        if (head.empty() || icyRefuses(head)) return false;
         if (isText(head)) {
             // Many addresses do not say that they are a pointer or an HLS list: the text does. The line it
             // was cut in is left out. An .m3u8 is no pointer: its entries are pieces of sound.
