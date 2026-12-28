@@ -561,7 +561,11 @@ automated devices on a host where their unlock doesn't run — it returns
 `unlocked_unverified`, `dry_run` or `probe_ok` (`--probe`, spd-t820
 only: capture + BootROM VER check, nothing beyond the sync byte
 sent; needs `--identity`, no erase consent/lock state; the app never
-passes it). `verified:false` means the tool
+passes it). The probe bypasses catalog host membership only, so
+per-host capture rehearsal runs on Linux/macOS while the full unlock
+is still Windows-claimed; every other gate (six-device allowlist,
+identity, exactly-one, per-host driver check) still applies, and it
+needs only the tool, no payloads. `verified:false` means the tool
 finished but no lock-flag signal was seen: the app asks the user to confirm
 the on-screen flag before installing; exit code alone is never success.
 

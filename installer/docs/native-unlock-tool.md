@@ -213,7 +213,15 @@ connection description/VER/timing, exit 0. It shares the run's
 capture + identity code path verbatim, so rehearsal exercises the
 same gates; the engine exposes it as `unlock --probe --identity
 <device>` (no erase consent or lock state needed, identity still
-required). Capture rehearsal per `docs/unlock-test-plan.md` §1.5. Payload paths resolve
+required). The engine probe bypasses catalog host membership only —
+it is the per-host validation step, so it runs on Linux/macOS while
+`hosts` still claims Windows only — keeping route/method, the
+six-device allowlist, identity, exactly-one and the per-host driver
+check (Windows driver fix is Windows-gated; on Unix no `pnputil`
+ever runs, libusb + udev/accessory guidance applies). It needs only
+the tool beside it, no payloads (Unix artifacts ship the tool
+without them). The full unlock stays guided-refused off-Windows
+until a host is claimed; Android has no tool build and no probe. Capture rehearsal per `docs/unlock-test-plan.md` §1.5. Payload paths resolve
 relative to the working directory (the engine runs the component in its
 folder, as today). Output is line-buffered staged markers the engine
 already parses, plus explicit stage lines:
@@ -275,7 +283,9 @@ signing as today.
 ## 8. Validation and claiming hosts
 
 Per host, before `hosts` gains it: mock tests green in CI for that
-host's build; connect-only capture on a real Cube; locked-Cube
+host's build; connect-only capture on a real Cube (the engine
+`--probe` above, which is deliberately not host-gated so this step
+is reachable on an unclaimed host); locked-Cube
 end-to-end with the owner (erases); already-unlocked no-op via the
 engine gate; mid-sequence unplug staging. Locked-unit sequencing is
 the owner's call (Windows validation unlocks his Cube; later hosts may

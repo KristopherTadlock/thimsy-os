@@ -312,13 +312,18 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
     // (the exec_addr payload). All are checked — present, and matching
     // their pin — before any device step, naming the file, rather than
     // failing halfway through the sequence.
+    // A probe sends nothing beyond the sync byte and loads no
+    // payload, so it needs only the tool itself — on Linux/macOS the
+    // packaged artifact ships the tool without the payloads (the
+    // full unlock isn't claimed there yet), and requiring them
+    // would block the very rehearsal that validates the host.
     let mut names: Vec<String> = vec![exe_name.clone()];
-    for name in &c.requires {
+    for name in if opts.probe { &[][..] } else { &c.requires[..] } {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
             names.push(name.clone());
         }
     }
-    for f in &c.files {
+    for f in if opts.probe { &[][..] } else { &c.files[..] } {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
             names.push(f.name.clone());
         }
@@ -451,7 +456,15 @@ fn spd_unlock(
         .hint("Select the device you actually have, then start again. Unlocking a different Unisoc device with the T820 tool could damage it.")
         .into());
     }
-    if !u.automated_on(opts.host) {
+    // Host gate: the full unlock runs only where the catalog claims
+    // it (`hosts`, Windows today). A probe is the per-host validation
+    // step that earns a host its claim, so it bypasses host
+    // membership — and only that: route/method (checked by the
+    // caller), the six-device allowlist above, identity, exactly-one
+    // and the per-host driver check below all still apply. Android
+    // has no native tool build, so no probe there either.
+    let probe_host = matches!(opts.host, Host::Windows | Host::Linux | Host::Macos);
+    if !u.automated_on(opts.host) && !(opts.probe && probe_host) {
         return Err(guided(format!(
             "{}'s automated unlock runs on {} only; on {} it is unlocked with upstream's own steps",
             d.name,
@@ -637,7 +650,21 @@ fn spd_unlock(
     };
 
     rep.stage("unlock_driver", "Checking the USB driver");
+    // Windows-only inside: on Linux/macOS this is a no-op (libusb
+    // bulk, no pnputil/driver fix ever runs there); the guidance
+    // below is the per-host equivalent.
     drivers::ensure_for_unlock(d, opts.host, opts.consent_driver_fix, rep)?;
+    if opts.probe {
+        match opts.host {
+            Host::Linux => rep.info(
+                "Probe over libusb; if capture fails with access denied, install the udev rule (the drivers step) and plug in again",
+            ),
+            Host::Macos => rep.info(
+                "Probe over libusb; if macOS asks to allow the accessory to connect, allow it — the probe waits the full window",
+            ),
+            _ => {}
+        }
+    }
     check_connected(cat, d, identity)?;
 
     // Pre-arm: the tool starts waiting first, then the user plugs in, so
@@ -1214,6 +1241,87 @@ mod tests {
         assert_eq!(r.outcome, "dry_run");
         assert!(r.commands[0].contains("--probe"), "{}", r.commands[0]);
         assert!(!r.commands[0].contains("exec_addr"), "{}", r.commands[0]);
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_bypasses_host_membership_only() {
+        // Per-host validation: the probe runs on Linux/macOS even
+        // though the catalog claims Windows only, needing only the
+        // tool (no payloads beside it, as packaged there); the full
+        // unlock on those hosts stays guided-refused, and Android
+        // (no tool build) gets no probe either.
+        let cat = Catalog::bundled().unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        for host in [Host::Linux, Host::Macos] {
+            let dir = tempfile::tempdir().unwrap();
+            fake_component(dir.path(), "echo 'stage: probe-ok'");
+            let comp = dir.path().join("component");
+            std::fs::copy(
+                comp.join("thimsy-unlock-t820.exe"),
+                comp.join("thimsy-unlock-t820"),
+            )
+            .unwrap();
+            for name in [
+                "custom_exec_no_verify_65012f48.bin",
+                "fdl1-boot.bin",
+                "fdl2-cboot.bin",
+                "trustos_a.bin",
+                "teecfg_a.bin",
+                "sml_a.bin",
+            ] {
+                std::fs::remove_file(comp.join(name)).unwrap();
+            }
+            let mut o = opts(dir.path());
+            o.host = host;
+            o.probe = true;
+            o.consent_erase = false;
+            o.lock_state = LockState::Unknown;
+            o.workspace = None;
+            // Dry-run probe allowed off-Windows.
+            let mut dry = o.clone();
+            dry.dry_run = true;
+            let r = unlock(&cat, &dry, &rep()).unwrap();
+            assert_eq!(r.outcome, "dry_run", "{host:?}");
+            assert_eq!(
+                r.commands,
+                ["thimsy-unlock-t820 --probe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300"],
+                "{host:?}"
+            );
+            // Real probe allowed, payloads absent.
+            let r = unlock(&cat, &o, &rep()).unwrap();
+            assert_eq!(r.outcome, "probe_ok", "{host:?}");
+            // Identity still required off-Windows.
+            let mut no_id = o.clone();
+            no_id.identity = None;
+            assert_eq!(
+                crate::error::code_of(&unlock(&cat, &no_id, &rep()).unwrap_err()).0,
+                Code::UnlockConsentMissing,
+                "{host:?}"
+            );
+            // Full unlock still guided-refused off-Windows.
+            let mut full = opts(dir.path());
+            full.host = host;
+            assert_eq!(
+                crate::error::code_of(&unlock(&cat, &full, &rep()).unwrap_err()).0,
+                Code::UnlockGuided,
+                "{host:?}"
+            );
+        }
+        // Android: no probe.
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "echo should-not-run");
+        let mut o = opts(dir.path());
+        o.host = Host::Android;
+        o.probe = true;
+        o.consent_erase = false;
+        assert_eq!(
+            crate::error::code_of(&unlock(&cat, &o, &rep()).unwrap_err()).0,
+            Code::UnlockGuided
+        );
         set_driver(None);
         set_devices(None);
     }
