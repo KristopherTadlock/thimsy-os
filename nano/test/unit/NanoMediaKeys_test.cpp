@@ -145,6 +145,12 @@ TEST(MediaKeys, PlayOpensAStationAgainOnceItWasStoppedOrPaused) {
     EXPECT_TRUE(mediakeys::playOpensAgain(true, false, false, false, false));
 }
 
+// The stream ended behind an app, or the station gave no sound: the output runs on, in silence.
+TEST(MediaKeys, PlayOpensAStationAgainThatEndedOrDidNotOpen) {
+    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, true, true, true));
+    EXPECT_TRUE(mediakeys::playOpensAgain(true, true, true, true, true));   // no tick since it failed
+}
+
 TEST(MediaKeys, PlayLeavesAStationAloneThatPlaysOrConnects) {
     EXPECT_FALSE(mediakeys::playOpensAgain(true, false, true, true, false));
     EXPECT_FALSE(mediakeys::playOpensAgain(true, true, false, false, false));

@@ -65,10 +65,9 @@ private:
 // not playing always does: Stop let it go, and after a Pause it is live again rather than going on with
 // what it had stored. Not while it still connects (`opening`), or every press would start that anew.
 // `opened`: the player's answers are about this one, no longer about the last. `over`: it is, and the
-// song ended or did not open.
+// song or the station ended or did not open; its output may run on in silence, which still is `playing`.
 inline bool playOpensAgain(bool radio, bool opening, bool opened, bool playing, bool over) {
-    if (radio) return !opening && !(opened && playing);
-    return over;
+    return over || (radio && !opening && !(opened && playing));
 }
 
 // A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.
