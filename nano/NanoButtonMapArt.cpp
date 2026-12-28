@@ -28,6 +28,7 @@
 
 #include "NanoBidi.h"
 #include "NanoJson.h"
+#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 
 extern "C" {
 #include "nanosvg.h"
@@ -351,8 +352,36 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
 
 int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 
-// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
-// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
+// The end of the character at i with what stays with it: its marks, a Thai vowel.
+size_t clusterEnd(const std::string& s, size_t i) {
+    uint32_t prev = nextCp(s, &i);
+    while (i < s.size()) {
+        size_t next = i;
+        const uint32_t cp = nextCp(s, &next);
+        if (textwrap::clusterBreak(prev, cp)) break;
+        prev = cp;
+        i = next;
+    }
+    return i;
+}
+
+// The next place after i where a line may break inside a word without spaces (Chinese, Japanese), or its end.
+size_t breakEnd(const std::string& s, size_t i) {
+    uint32_t prev = nextCp(s, &i);
+    while (i < s.size()) {
+        size_t next = i;
+        const uint32_t cp = nextCp(s, &next);
+        if (textwrap::cjkBreak(prev, cp)) break;
+        prev = cp;
+        i = next;
+    }
+    return i;
+}
+
+// Greedy word wrap, by textwrap's rules for a script without spaces; a word wider than the line is split
+// between characters. Not textwrap::wrap itself: it makes one space of the footer's five. Splitting measures
+// every start of the word, so a text past any the panel is given (a page of it) is cut, not measured for
+// minutes.
 std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
     const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
     std::vector<std::string> lines;
@@ -362,24 +391,29 @@ std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int max
     while (i < text.size()) {
         size_t sp = text.find(' ', i);
         if (sp == std::string::npos) sp = text.size();
-        std::string word = text.substr(i, sp - i);
+        const std::string word = text.substr(i, sp - i);
         i = sp + 1;
-        const std::string trial = cur.empty() ? word : cur + " " + word;
-        if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
-        if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
-        while (measure(f, word, px) > maxW && word.size() > 1) {   // split a long word
-            size_t cut = 0, j = 0;
-            while (j < word.size()) {
-                size_t k = j;
-                nextCp(word, &k);
-                if (measure(f, word.substr(0, k), px) > maxW) break;
-                cut = j = k;
+        size_t a = 0;
+        do {   // each part of the word a line may break after: all of it, but for Chinese and Japanese
+            const size_t e = word.empty() ? 0 : breakEnd(word, a);
+            std::string part = word.substr(a, e - a);
+            const std::string trial = cur.empty() ? part : cur + (a == 0 ? " " : "") + part;
+            a = e;
+            if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
+            if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
+            while (measure(f, part, px) > maxW && part.size() > 1) {   // split a long word
+                size_t cut = 0, j = 0;
+                while (j < part.size()) {
+                    const size_t k = clusterEnd(part, j);
+                    if (measure(f, part.substr(0, k), px) > maxW) break;
+                    cut = j = k;
+                }
+                if (cut == 0) cut = clusterEnd(part, 0);
+                lines.push_back(part.substr(0, cut));
+                part = part.substr(cut);
             }
-            if (cut == 0) { size_t k = 0; nextCp(word, &k); cut = k; }
-            lines.push_back(word.substr(0, cut));
-            word = word.substr(cut);
-        }
-        cur = word;
+            cur = part;
+        } while (a < word.size());
     }
     if (!cur.empty()) lines.push_back(cur);
     return lines;

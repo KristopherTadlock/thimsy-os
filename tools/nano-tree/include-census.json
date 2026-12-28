@@ -320,6 +320,7 @@
     "nano:NanoBidi.h",
     "nano:NanoButtonMapArt.h",
     "nano:NanoJson.h",
+    "nano:NanoTextWrap.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h"
    ]
@@ -9882,8 +9883,10 @@
   "NanoTextWrap.cpp": {
    "modules": [
     "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
     "gammaos_nano_rescue_e2e_tests",
     "gammaos_nano_unit_tests",
+    "nano-buttonmap",
     "nano-rescue"
    ],
    "needs": {}

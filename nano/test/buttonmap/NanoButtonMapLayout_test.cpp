@@ -237,6 +237,52 @@ TEST(ButtonMapLayout, RulesAtEverySize) {
     }
 }
 
+// A note in a language without spaces between its words breaks where the menus' own text does: no line starts
+// with a Thai vowel or tone mark, or with Japanese closing punctuation or the long vowel mark, and none ends
+// with a Thai leading vowel or an opening bracket. (The fonts here have none of these characters: each is as
+// wide as the empty box, so lines wrap all the same.)
+TEST(ButtonMapLayout, ThaiAndJapaneseLineBreaks) {
+    Scene base;
+    for (const auto& sc : scenes())
+        if (sc.first == "snes") base = sc.second;
+    ASSERT_FALSE(base.rows.empty());
+    const auto marks = [](const std::string& s) {   // its characters, all of three bytes
+        std::set<std::string> out;
+        for (size_t i = 0; i + 3 <= s.size(); i += 3) out.insert(s.substr(i, 3));
+        return out;
+    };
+    const std::set<std::string> neverFirst =
+        marks("\u0E30\u0E31\u0E32\u0E33\u0E34\u0E35\u0E36\u0E37\u0E38\u0E39\u0E47\u0E48\u0E49\u0E4A\u0E4B\u0E4C。、」）ー");
+    const std::set<std::string> neverLast = marks("\u0E40\u0E41\u0E42\u0E43\u0E44「（");
+    for (const std::string& part : {std::string("กดปุ่มนี้ค้างไว้เพื่อเปิดเมนูและเลือกเกมที่ต้องการเล่นต่อ"),
+                                    std::string("設定は「コントローラー」の画面で変えられます。（いつでも元に戻せます。）")}) {
+        const std::string note = part + part + part;
+        Scene s = base;
+        s.notes = {note};
+        int wrapped = 0;
+        for (const Size sz : kSizes) {
+            SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+            Layout L;
+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+            std::vector<std::string> lines;
+            std::string joined;
+            for (const auto& t : L.fixed)
+                if (note.find(t.text) != std::string::npos) {
+                    lines.push_back(t.text);
+                    joined += t.text;
+                }
+            EXPECT_EQ(note, joined) << dump(L);
+            for (size_t i = 1; i < lines.size(); i++) {
+                wrapped++;
+                ASSERT_GE(lines[i - 1].size(), 3u);
+                EXPECT_EQ(0u, neverFirst.count(lines[i].substr(0, 3))) << lines[i];
+                EXPECT_EQ(0u, neverLast.count(lines[i - 1].substr(lines[i - 1].size() - 3))) << lines[i - 1];
+            }
+        }
+        EXPECT_GT(wrapped, 0);
+    }
+}
+
 // The design targets of §7.2: panel sizes and body text.
 TEST(ButtonMapLayout, PanelTargets) {
     Scene s;
