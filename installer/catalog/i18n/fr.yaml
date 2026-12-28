@@ -10,6 +10,7 @@
 "After you take the card out, press Power to turn the {device} on.": "Après avoir retiré la carte, appuyez sur Marche/Arrêt pour allumer le {device}."
 "Already runs GammaOS or Thimsy: install new firmware": "Déjà sous GammaOS ou Thimsy : installer le nouveau firmware"
 "Already unlocked: install new firmware": "Déjà déverrouillé : installer le nouveau firmware"
+"Another Thimsy Installer task is still copying to this card. Wait for it to finish, then try again.": "Une autre tâche de Thimsy Installer copie encore sur cette carte. Attendez qu'elle se termine, puis réessayez."
 "Another Thimsy Installer task is using this workspace. Wait for it to finish, or close the other installer window.": "Une autre tâche de Thimsy Installer utilise cet espace de travail. Attendez qu'elle se termine ou fermez l'autre fenêtre de l'installateur."
 "Arcade (CPS, Neo Geo)": "Arcade (CPS, Neo Geo)"
 "Arcade (MAME 0.289)": "Arcade (MAME 0.289)"

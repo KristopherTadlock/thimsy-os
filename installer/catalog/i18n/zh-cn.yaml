@@ -10,6 +10,7 @@
 "After you take the card out, press Power to turn the {device} on.": "取出存储卡后，按电源键开启 {device}。"
 "Already runs GammaOS or Thimsy: install new firmware": "已在运行 GammaOS 或 Thimsy：安装新固件"
 "Already unlocked: install new firmware": "已解锁：安装新固件"
+"Another Thimsy Installer task is still copying to this card. Wait for it to finish, then try again.": "另一个 Thimsy Installer 任务仍在向此存储卡复制文件。请等待它完成，然后重试。"
 "Another Thimsy Installer task is using this workspace. Wait for it to finish, or close the other installer window.": "另一个 Thimsy Installer 任务正在使用此工作区。请等待它完成，或关闭另一个安装程序窗口。"
 "Arcade (CPS, Neo Geo)": "街机（CPS、Neo Geo）"
 "Arcade (MAME 0.289)": "街机（MAME 0.289）"

@@ -197,7 +197,7 @@
   "errTitleBadInput": "安装程序无法使用所选内容",
   "errTitleBadPackage": "这不是安装程序可以使用的 Thimsy 软件包",
   "errTitleInternal": "安装程序遇到了问题",
-  "errTitleBusy": "另一个 Thimsy 安装程序正在使用此工作文件夹",
+  "errTitleBusy": "另一个 Thimsy 安装程序仍在工作",
   "errTitleFullInstallNeeded": "此设备需要完整安装",
   "errTitleUnknown": "出了点问题",
   "copyDetails": "复制详细信息",

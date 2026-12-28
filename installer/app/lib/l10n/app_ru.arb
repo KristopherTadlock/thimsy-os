@@ -197,7 +197,7 @@
   "errTitleBadInput": "Установщик не может использовать выбранное",
   "errTitleBadPackage": "Это не пакет Thimsy, который может использовать установщик",
   "errTitleInternal": "В установщике возникла проблема",
-  "errTitleBusy": "Другой установщик Thimsy использует эту рабочую папку",
+  "errTitleBusy": "Другой установщик Thimsy ещё работает",
   "errTitleFullInstallNeeded": "Этому устройству нужна полная установка",
   "errTitleUnknown": "Что-то пошло не так",
   "copyDetails": "Скопировать подробности",

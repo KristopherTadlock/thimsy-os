@@ -197,7 +197,7 @@
   "errTitleBadInput": "Het installatieprogramma kan de gemaakte keuze niet gebruiken",
   "errTitleBadPackage": "Dit is geen Thimsy-pakket dat het installatieprogramma kan gebruiken",
   "errTitleInternal": "Het installatieprogramma heeft een probleem ondervonden",
-  "errTitleBusy": "Een ander Thimsy-installatieprogramma gebruikt deze werkmap",
+  "errTitleBusy": "Een ander Thimsy-installatieprogramma is nog bezig",
   "errTitleFullInstallNeeded": "Dit apparaat heeft een volledige installatie nodig",
   "errTitleUnknown": "Er is iets misgegaan",
   "copyDetails": "Details kopiëren",

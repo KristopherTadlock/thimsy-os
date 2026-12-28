@@ -197,7 +197,7 @@
   "errTitleBadInput": "Yükleyici yapılan seçimi kullanamıyor",
   "errTitleBadPackage": "Bu, yükleyicinin kullanabileceği bir Thimsy paketi değil",
   "errTitleInternal": "Yükleyici bir sorunla karşılaştı",
-  "errTitleBusy": "Başka bir Thimsy Yükleyici bu çalışma klasörünü kullanıyor",
+  "errTitleBusy": "Başka bir Thimsy Yükleyici hâlâ çalışıyor",
   "errTitleFullInstallNeeded": "Bu cihaz tam kurulum gerektiriyor",
   "errTitleUnknown": "Bir şeyler ters gitti",
   "copyDetails": "Ayrıntıları kopyala",

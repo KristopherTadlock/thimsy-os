@@ -197,7 +197,7 @@
   "errTitleBadInput": "Asennusohjelma ei voi käyttää valittua",
   "errTitleBadPackage": "Tämä ei ole Thimsy-paketti, jota asennusohjelma voi käyttää",
   "errTitleInternal": "Asennusohjelma kohtasi ongelman",
-  "errTitleBusy": "Toinen Thimsy-asennusohjelma käyttää tätä työkansiota",
+  "errTitleBusy": "Toinen Thimsy-asennusohjelma työskentelee vielä",
   "errTitleFullInstallNeeded": "Tämä laite tarvitsee täyden asennuksen",
   "errTitleUnknown": "Jokin meni vikaan",
   "copyDetails": "Kopioi tiedot",

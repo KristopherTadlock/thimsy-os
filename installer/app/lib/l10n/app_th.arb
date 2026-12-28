@@ -197,7 +197,7 @@
   "errTitleBadInput": "ตัวติดตั้งใช้สิ่งที่เลือกไม่ได้",
   "errTitleBadPackage": "นี่ไม่ใช่แพ็กเกจ Thimsy ที่ตัวติดตั้งใช้ได้",
   "errTitleInternal": "ตัวติดตั้งพบปัญหา",
-  "errTitleBusy": "ตัวติดตั้ง Thimsy อีกตัวกำลังใช้โฟลเดอร์ทำงานนี้",
+  "errTitleBusy": "ตัวติดตั้ง Thimsy อีกตัวยังทำงานอยู่",
   "errTitleFullInstallNeeded": "อุปกรณ์นี้ต้องติดตั้งแบบเต็ม",
   "errTitleUnknown": "เกิดข้อผิดพลาดบางอย่าง",
   "copyDetails": "คัดลอกรายละเอียด",

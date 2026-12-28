@@ -805,7 +805,8 @@ A failed `drivers` ends with the current state:
   failure but a question; the hint says how large the download is. Ask, then
   `build --package newest` or `build --package cached`.
 - `busy`: another build, flash or clean is using the workspace (its
-  `.thimsy.lock`); nothing was done. Wait, or use another workspace.
+  `.thimsy.lock`), or another `storage` run the card; nothing was done. Wait,
+  or use another workspace.
 - `not_enough_space`: the workspace drive is too full, or (`storage`) the
   card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
@@ -925,6 +926,12 @@ reported in `kept_changed`. The pack-ins about to be written are recorded
 before the first copy, so a run that is stopped never turns one into the
 user's; the next run also removes the temporary copies a stopped run left
 beside the files it was writing (LIBRARY-FORMAT.md 4.28). Links are never followed on either side.
+A second run on the same card is `busy` before it reads or changes anything:
+the first holds a lock on an empty `thimsy-storage-….lock` in this computer's
+temporary folder, which ends with that engine, however it ends (a preview
+takes none; where the lock can't be had at all, a `log` says so and the run
+goes on). Once the app is gone, a run stops before its next file
+(`cancelled`), with what it copied recorded.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
 links, unusable names and folders that can't be read). A drive's own

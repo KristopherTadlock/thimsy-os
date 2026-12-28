@@ -197,7 +197,7 @@
   "errTitleBadInput": "설치 프로그램이 선택한 항목을 사용할 수 없습니다",
   "errTitleBadPackage": "설치 프로그램이 사용할 수 있는 Thimsy 패키지가 아닙니다",
   "errTitleInternal": "설치 프로그램에 문제가 발생했습니다",
-  "errTitleBusy": "다른 Thimsy 설치 프로그램이 이 작업 폴더를 사용 중입니다",
+  "errTitleBusy": "다른 Thimsy 설치 프로그램이 아직 작업 중입니다",
   "errTitleFullInstallNeeded": "이 기기는 전체 설치가 필요합니다",
   "errTitleUnknown": "문제가 발생했습니다",
   "copyDetails": "세부 정보 복사",

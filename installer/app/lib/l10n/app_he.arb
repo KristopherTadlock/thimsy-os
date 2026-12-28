@@ -197,7 +197,7 @@
   "errTitleBadInput": "המתקין לא יכול להשתמש במה שנבחר",
   "errTitleBadPackage": "זו לא חבילת Thimsy שהמתקין יכול להשתמש בה",
   "errTitleInternal": "המתקין נתקל בבעיה",
-  "errTitleBusy": "מתקין Thimsy אחר משתמש בתיקיית העבודה הזו",
+  "errTitleBusy": "מתקין Thimsy אחר עדיין עובד",
   "errTitleFullInstallNeeded": "המכשיר הזה צריך התקנה מלאה",
   "errTitleUnknown": "משהו השתבש",
   "copyDetails": "העתקת הפרטים",

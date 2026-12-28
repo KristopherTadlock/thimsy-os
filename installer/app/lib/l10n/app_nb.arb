@@ -197,7 +197,7 @@
   "errTitleBadInput": "Installasjonsprogrammet kan ikke bruke det som ble valgt",
   "errTitleBadPackage": "Dette er ikke en Thimsy-pakke installasjonsprogrammet kan bruke",
   "errTitleInternal": "Installasjonsprogrammet støtte på et problem",
-  "errTitleBusy": "Et annet Thimsy-installasjonsprogram bruker denne arbeidsmappen",
+  "errTitleBusy": "Et annet Thimsy-installasjonsprogram arbeider fortsatt",
   "errTitleFullInstallNeeded": "Denne enheten trenger en full installasjon",
   "errTitleUnknown": "Noe gikk galt",
   "copyDetails": "Kopier detaljer",

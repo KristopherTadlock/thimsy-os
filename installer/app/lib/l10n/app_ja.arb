@@ -197,7 +197,7 @@
   "errTitleBadInput": "選択された内容をインストーラーで使用できません",
   "errTitleBadPackage": "インストーラーで使用できる Thimsy パッケージではありません",
   "errTitleInternal": "インストーラーで問題が発生しました",
-  "errTitleBusy": "別の Thimsy インストーラーがこの作業フォルダーを使用しています",
+  "errTitleBusy": "別の Thimsy インストーラーがまだ作業中です",
   "errTitleFullInstallNeeded": "このデバイスにはフルインストールが必要です",
   "errTitleUnknown": "問題が発生しました",
   "copyDetails": "詳細をコピー",

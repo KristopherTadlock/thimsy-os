@@ -421,7 +421,7 @@ fn app_gone() -> anyhow::Error {
     .into()
 }
 
-fn parent_is_gone() -> bool {
+pub(crate) fn parent_is_gone() -> bool {
     crate::events::parent_gone() || test_parent_gone()
 }
 

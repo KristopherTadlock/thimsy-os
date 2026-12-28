@@ -341,7 +341,7 @@
   "errTitleBadInput": "The installer can't use what was chosen",
   "errTitleBadPackage": "This isn't a Thimsy package the installer can use",
   "errTitleInternal": "The installer ran into a problem",
-  "errTitleBusy": "Another Thimsy Installer is using this workspace",
+  "errTitleBusy": "Another Thimsy Installer is still working",
   "errTitleFullInstallNeeded": "This device needs a full install",
   "errTitleUnknown": "Something went wrong",
   "copyDetails": "Copy details",

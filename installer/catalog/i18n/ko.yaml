@@ -10,6 +10,7 @@
 "After you take the card out, press Power to turn the {device} on.": "카드를 뺀 다음 전원 버튼을 눌러 {device}을(를) 켜세요."
 "Already runs GammaOS or Thimsy: install new firmware": "이미 GammaOS 또는 Thimsy 실행 중: 새 펌웨어 설치"
 "Already unlocked: install new firmware": "이미 잠금 해제됨: 새 펌웨어 설치"
+"Another Thimsy Installer task is still copying to this card. Wait for it to finish, then try again.": "다른 Thimsy Installer 작업이 아직 이 카드에 복사하고 있습니다. 작업이 끝날 때까지 기다린 후 다시 시도하세요."
 "Another Thimsy Installer task is using this workspace. Wait for it to finish, or close the other installer window.": "다른 Thimsy Installer 작업이 이 작업 폴더를 사용 중입니다. 작업이 끝날 때까지 기다리거나 다른 설치 프로그램 창을 닫으세요."
 "Arcade (CPS, Neo Geo)": "아케이드(CPS, Neo Geo)"
 "Arcade (MAME 0.289)": "아케이드(MAME 0.289)"

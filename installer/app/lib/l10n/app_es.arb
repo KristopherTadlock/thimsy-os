@@ -197,7 +197,7 @@
   "errTitleBadInput": "El instalador no puede usar lo que se eligió",
   "errTitleBadPackage": "Esto no es un paquete de Thimsy que el instalador pueda usar",
   "errTitleInternal": "El instalador tuvo un problema",
-  "errTitleBusy": "Otro instalador de Thimsy está usando esta carpeta de trabajo",
+  "errTitleBusy": "Otro instalador de Thimsy sigue trabajando",
   "errTitleFullInstallNeeded": "Este dispositivo necesita una instalación completa",
   "errTitleUnknown": "Algo salió mal",
   "copyDetails": "Copiar detalles",
