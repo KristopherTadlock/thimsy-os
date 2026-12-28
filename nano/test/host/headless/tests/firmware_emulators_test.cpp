@@ -31,6 +31,7 @@ TEST(FirmwareEmulators, NoTableOfItsOwn) {
     EXPECT_TRUE(e->imageDefaults().empty());
     EXPECT_TRUE(e->coreOptions().empty());
     EXPECT_TRUE(e->platformSystems().empty());
+    EXPECT_TRUE(e->ownEmulators().empty());   // an emulator is an installed app: the catalog is as it was
 }
 
 TEST(FirmwareEmulators, TheCatalogCountsThePackageListAlone) {

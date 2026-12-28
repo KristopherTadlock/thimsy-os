@@ -122,6 +122,15 @@ std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<andro
                                                          const android::nanoemudefs::DeviceFacts& facts,
                                                          const std::string& root = std::string());
 
+// The user's own emulators (the owner, 2026-12-27: listed in Game Systems under their own names): each
+// standalone definition of the user's that can run here, one in a shipped definition's place too, once for
+// each system it plays: the definition's, then those only a launch entry names, as the launcher picks an
+// entry (never "app", which starts it without a game). Its file types for a system are that entry's, else
+// the definition's. A user's app is in Applications and a port in the ports playlist (platformSystemsFor).
+std::vector<nanoplat::OwnEmulator> ownEmulatorsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                   const android::nanoemudefs::DeviceFacts& facts,
+                                                   const std::string& root = std::string());
+
 // The browsers (CU-BROWSER): each runnable browser definition, as Nano's browser list holds it
 // (package "emu:<id>", its name, component "emu:<id>/<entry>"), sorted by name.
 std::vector<nanoplat::BrowserApp> browsersFor(const std::vector<android::nanoemudefs::Definition>& defs,

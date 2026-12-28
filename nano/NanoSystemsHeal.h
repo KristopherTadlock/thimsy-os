@@ -230,6 +230,25 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
+// One player of one platform in Nano's emulator catalog (the Daijishou platform files), as they have it.
+struct CatalogEntry {
+    std::string platform;       // platform display name ("Sony - PlayStation 2")
+    std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
+    std::string player;         // player display name ("Aethersx2")
+    std::string amArgs;         // amStartArguments (whitespace-normalized)
+    std::string playerRegex;    // player acceptedFilenameRegex
+    std::string platformRegex;  // platform acceptedFilenameRegex
+};
+
+// Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
+// own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
+// for, the system's ES-DE folder name and the file types it opens (".nds,.zip", "" when it does not say:
+// the platform's then). The catalog's own row of an app it stands for is that program here, so it takes the
+// name and keeps its launch, which systems and games hold; else it gets a row. A system the catalog does
+// not know is a new platform.
+void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
+                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts);
+
 // The file types of a catalog player's games (".cue,.chd"), from the two acceptedFilenameRegex: the
 // player's first (?:a|b) group, without the types the platform's closing (?<!a|b) leaves out. Daijisho
 // lists a file only when both allow it: a PlayStation game's .bin tracks are not games beside its .cue,

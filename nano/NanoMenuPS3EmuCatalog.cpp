@@ -139,6 +139,9 @@ void NanoMenu::loadEmuCatalog() {
             mEmuCatalog.push_back(std::move(e));
         }
     }
+    // The user's own emulators, by their own names (Linux's definitions; none on the firmware).
+    for (const nanoplat::OwnEmulator& o : nanoplat::get().emulators->ownEmulators())
+        nanosys::addOwnEmulator(&mEmuCatalog, o.name, o.package, o.packages, o.system, o.exts);
     std::sort(mEmuCatalog.begin(), mEmuCatalog.end(),
               [](const EmuCatEntry& a, const EmuCatEntry& b) {
                   int c = strcasecmp(a.platform.c_str(), b.platform.c_str());

@@ -1382,6 +1382,58 @@ TEST_F(DefinitionsTest, AUserDefinitionWithARetiredBiosSlotStillStarts) {
     EXPECT_NE(r.errors[0].find("retired_slot"), std::string::npos);
 }
 
+// The owner, 2026-12-27: an emulator the user adds is in Game Systems under its own name. Each system it
+// plays, with the file types of the entry that starts it; the shipped ones are in the catalog already.
+TEST_F(DefinitionsTest, AUsersOwnEmulatorIsListedForEachOfItsSystems) {
+    const char kMine[] = R"({"schema": 1, "id": "myds", "name": "My DS", "kind": "standalone",
+      "packages": ["com.example.myds"], "systems": ["nds", "gba"], "extensions": [".nds", ".zip"],
+      "config": {"home": "/storage/.config/myds"},
+      "launch": {"linux": [{"id": "myds", "argv": ["/usr/bin/myds", "{file.path}"], "sdl": true},
+                           {"id": "gba", "systems": ["gba", "gb"], "extensions": [".gba"],
+                            "argv": ["/usr/bin/myds", "--gba", "{file.path}"], "sdl": true},
+                           {"id": "app", "argv": ["/usr/bin/myds"], "sdl": true}]}})";
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    install("/usr/bin/ppsspp");
+    define(nanolinux::kUserDefinitionsDir, "myds", kMine);
+    auto rows = [](nanoplat::Emulators& e) {
+        std::vector<std::string> out;
+        for (const nanoplat::OwnEmulator& o : e.ownEmulators())
+            out.push_back(o.name + "|" + o.package + "|" + (o.packages.empty() ? "" : o.packages[0]) + "|" + o.system +
+                          "|" + o.exts);
+        return out;
+    };
+    EXPECT_TRUE(rows(*make({"rk3566", 1024})).empty());   // its program is not there
+    install("/usr/bin/myds");
+    EXPECT_EQ(rows(*make({"rk3566", 1024})),
+              (std::vector<std::string>{"My DS|emu:myds|com.example.myds|nds|.nds,.zip",
+                                        "My DS|emu:myds|com.example.myds|gba|.gba",
+                                        "My DS|emu:myds|com.example.myds|gb|.gba"}));
+    EXPECT_TRUE(rows(*make({"rk3566", 1024}, true)).empty());   // safe mode: the image's only
+}
+
+// One in a shipped definition's place is the user's too; one this device hides, an app and a port are not
+// game system emulators.
+TEST_F(DefinitionsTest, OnlyAUsersStandaloneThatRunsHereIsListed) {
+    std::string mine = kPpssppDef;
+    mine.replace(mine.find("\"PPSSPP\""), 8, "\"My PSP\"");
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    install("/usr/bin/ppsspp");
+    EXPECT_TRUE(make({"rk3566", 1024})->ownEmulators().empty());
+    define(nanolinux::kUserDefinitionsDir, "ppsspp", mine);
+    const std::vector<nanoplat::OwnEmulator> own = make({"rk3566", 1024})->ownEmulators();
+    ASSERT_EQ(own.size(), 1u);
+    EXPECT_EQ(own[0].name, "My PSP");
+    EXPECT_EQ(own[0].system, "psp");
+    EXPECT_EQ(own[0].packages[0], "org.ppsspp.ppsspp");
+    EXPECT_TRUE(make({"rk3326", 1024})->ownEmulators().empty());   // its devices block leaves this one out
+
+    for (const char* kind : {"app", "port"})
+        define(nanolinux::kUserDefinitionsDir, kind, std::string(R"({"schema": 1, "id": "my)") + kind +
+               R"(", "name": "Mine", "kind": ")" + kind + R"(", "systems": ["ports"],
+               "launch": {"linux": [{"id": "run", "argv": ["/usr/bin/ppsspp"]}]}})");
+    EXPECT_EQ(make({"rk3566", 1024})->ownEmulators().size(), 1u);
+}
+
 // PR 160: thimsy-session refuses these three, so Nano must not list an emulator from them.
 TEST_F(DefinitionsTest, AUsersFileTheSessionCannotReadIsRefused) {
     install("/usr/bin/ppsspp");

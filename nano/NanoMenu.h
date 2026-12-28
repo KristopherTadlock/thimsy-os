@@ -4613,14 +4613,7 @@ private:
     void   gsIconFileSelect(const std::string& path); // save the chosen image in nano_user_icons and set a file: iconRef
 
     // ---- Emulator catalog (Daijishou platform configs, NanoMenuPS3EmuCatalog.cpp) ----
-    struct EmuCatEntry {
-        std::string platform;       // platform display name ("Sony - PlayStation 2")
-        std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
-        std::string player;         // player display name ("Aethersx2")
-        std::string amArgs;         // amStartArguments (whitespace-normalized)
-        std::string playerRegex;    // player acceptedFilenameRegex
-        std::string platformRegex;  // platform acceptedFilenameRegex
-    };
+    using EmuCatEntry = nanosys::CatalogEntry;
     std::vector<EmuCatEntry> mEmuCatalog;      // all players across all bundled platforms (loaded once)
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
