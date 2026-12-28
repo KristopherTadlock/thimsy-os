@@ -1482,6 +1482,54 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     EXPECT_EQ(0, discRows());
 }
 
+// Button Combo Map: L3 + R3 = Select gives the game Select, so the map says so, by the names on the pad.
+TEST(ButtonMapHotkeys, EachButtonComboHasARow) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    const std::string fn = devkeys::builtin().functionPrompt();
+    // The rows a combo map adds to the ones without it, as "keys=action|...".
+    auto added = [&](const PadModel& pad, const std::string& map) {
+        props.erase("persist.gammaos.gamepad.combo_map");
+        const size_t before = chordRows({}, env, pad, fn).size();
+        props["persist.gammaos.gamepad.combo_map"] = map;
+        const std::vector<HotkeyRow> rows = chordRows({}, env, pad, fn);
+        std::string out;
+        for (size_t i = before; i < rows.size(); i++) out += (i > before ? "|" : "") + rows[i].keys + "=" + rows[i].action;
+        return out;
+    };
+    EXPECT_EQ("L3 + R3=Select", added(cube(true), "317+318=314"));
+    EXPECT_EQ("L3 + R3=Select|L1 + R1=Start", added(cube(true), "317+318=314,310+311=315"));
+    EXPECT_EQ("", added(cube(true), "317+317=314,317=314,x"));   // no combos: malformed
+    EXPECT_EQ("", added(cube(false), "317+318=314"));             // gammapad off: nothing carries it out
+    // The codes are the ones after ABXY Swap (304 what the game takes for the bottom button) and Button Remap.
+    EXPECT_EQ("L3 + B=X", added(cube(true), "317+304=308"));
+    EXPECT_EQ("L3 + A=Y", added(cube(true, true), "317+304=308"));
+    EXPECT_EQ("L3 + L1=Select", added(cube(true, false, "310:318,318:310"), "317+318=314"));
+    EXPECT_EQ("L3 + R3=Select", added(cube(true, false, "310:314"), "317+318=314"));   // Select, not the L1 that gives it too
+    // The virtual pad's L2 is an axis: a combo can pull it, and its switch starts none.
+    EXPECT_EQ("L3 + R3=L2", added(cube(true), "317+318=312"));
+    EXPECT_EQ("", added(cube(true), "312+318=314"));
+
+    // Linux: thimsy-padd's device, whose rules use the same codes; only player 1 has combos.
+    DeviceId padd;
+    padd.vendor = 0x5448;
+    padd.product = 0x0001;
+    padd.name = "Thimsy Gamepad";
+    GamepadState gp;
+    gp.axisHotkeys = true;
+    env.dev = padd;
+    EXPECT_EQ("L3 + R3=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
+    EXPECT_EQ("L3 + Bottom=Top", added(padModelFor(padd, {}, gp), "317+304=308"));
+    props["persist.gammaos.gamepad.remap_btn"] = "310:318,318:310";
+    EXPECT_EQ("L3 + L1=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
+    props.erase("persist.gammaos.gamepad.remap_btn");
+    gp.swap = true;
+    EXPECT_EQ("L3 + Right=Left", added(padModelFor(padd, {}, gp), "317+304=308"));
+    env.dev.name = "Thimsy Player 2";
+    EXPECT_EQ("", added(padModelFor(env.dev, {}, gp), "317+318=314"));
+}
+
 TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     std::map<std::string, std::string> props;
     ReaderEnv env;

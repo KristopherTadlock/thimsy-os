@@ -1579,6 +1579,37 @@ std::map<std::string, std::string> profileActions(const std::string& profileJson
     return out;
 }
 
+namespace {
+
+// Button Combo Map (persist.gammaos.gamepad.combo_map): two buttons held together give the game a third.
+// A row for each combo the pad in hand can press, "L3 + R3" and the button the game gets, by the names on
+// the pad. Its codes are the pad rules' (XInput's), after ABXY Swap and Button Remap. Where a pad service
+// is at work, and for player 1, as both services carry it out.
+void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>* rows) {
+    if ((!pad.viaGammapad && !pad.axisHotkeys) || slotFromDeviceName(env.dev.name) >= 2) return;
+    const std::vector<padremap::Combo> combos = padremap::parseCombos(env.prop_(padxform::kComboMapKey));
+    if (combos.empty()) return;
+    const PadModel sent = pad.viaGammapad ? pad : asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"));
+    // The button that gives code: its own one before one that Button Remap turned into it.
+    auto buttonOf = [&](int code) {
+        const std::vector<Phys> ps = sent.physFor(Input::key(genericKl(code)));
+        const Phys own = standardPhysOf(toStandard(PadCodes::XInput, code));
+        if (ps.empty()) return Phys::kCount;
+        return std::find(ps.begin(), ps.end(), own) != ps.end() ? own : ps[0];
+    };
+    for (const padremap::Combo& c : combos) {
+        const Phys a = buttonOf(c.first), b = buttonOf(c.second);
+        if (a == Phys::kCount || b == Phys::kCount) continue;
+        // The game gets the third button whether or not the pad has it (a trigger that is an axis, Home).
+        Phys gives = buttonOf(c.emit);
+        if (gives == Phys::kCount) gives = standardPhysOf(toStandard(PadCodes::XInput, c.emit));
+        if (gives == Phys::kCount) continue;
+        rows->push_back({pad.labelOf(a) + " + " + pad.labelOf(b), pad.labelOf(gives)});
+    }
+}
+
+}  // namespace
+
 std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions, const ReaderEnv& env,
                                  const PadModel& pad, const std::string& fn, bool tapIsBack) {
     std::vector<HotkeyRow> rows;
@@ -1644,6 +1675,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     rows.push_back({fn + " + Volume", "Brightness"});
     const Phys bm = settingButton(prop("persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH"), pad);
     if (bm != Phys::kCount) rows.push_back({fn + " + " + pad.labelOf(bm), "Button map"});
+    comboRows(env, pad, &rows);
     return rows;
 }
 

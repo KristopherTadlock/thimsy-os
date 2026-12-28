@@ -586,7 +586,8 @@ struct ReaderEnv {
 };
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 
-// The universal and fixed chords for the hotkeys section. actions: the profile's action -> driver
+// The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
+// action is the button the game gets). actions: the profile's action -> driver
 // ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 // button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 // Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
