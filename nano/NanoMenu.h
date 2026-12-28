@@ -68,6 +68,8 @@
 #include "NanoScrapePlan.h"  // a game's "not found" note (ScrapeEntry::notFound)
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeArt.h"      // which of the theme engine's pictures stay in graphics memory
+#include "NanoMenuBackdrop.h" // when the blurred home behind the ES-DE menu is taken again
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
@@ -2377,12 +2379,12 @@ private:
     void esdeSwapViewAnim();
     bool mEsdePrebuildOpen = false;               // startup builds may still be adopted
     bool mEsdeEverLoaded = false;                 // ensureEsdeTheme has loaded once
+    unsigned mEsdeDocSerial = 0;                  // counts the themes parsed into mEsdeDoc
     int  mEsdeMediaSig = -1;                      // storage/ES-DE folder state the variants were chosen with
     std::vector<std::pair<std::string, EsdeBuildKey>> mEsdePredict;   // kEsdePrebuildFile records
     void esdePrebuildStart();
     bool esdeBuildTheme(const EsdeBuildKey& k, const char* why);   // build k, swap into mEsdeDoc
     std::string esdeVariantFor(const std::string& selVariant, int sysIdx, const std::string& sysTheme);
-    std::string esdeStandInVariant(const std::string& selVariant, int sysIdx);   // OA-37: a stand-in's, per system
     void esdePredictRecord(const char* tag, const EsdeBuildKey* k);
     // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
     // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
@@ -2417,6 +2419,7 @@ private:
     int64_t mEsdeAppIconsCheckMs = 0;             // when renderEsde last checked the Android Games icons' folder
     int64_t mEsdeAppIconsStamp = 0;               // and when that folder had last changed (0 = not there)
     void esdeForgetMediaMisses();
+    bool mEsdeNewMedia = false;                   // a scrape brought media since the variants were chosen
     void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                   // a settled system change (XML only, no GL reload)
     int  mEsdeSysSel = 0;                         // selected system (system view)
@@ -2506,6 +2509,14 @@ private:
     void esdeMenuExitAll();
     void esdeMenuReopen();
     void esdeDrawMenuBackdrop(float a);   // the menu's blurred, dimmed copy of the screen behind it
+    // That copy, kept while the menu or the information panel is up: 1/8 of the screen each way.
+    void esdeBackdropFrameEnd();          // gives it back in the first frame without them
+    void esdeBackdropFree();
+    menubackdrop::Keep mEsdeBackKeep;
+    GLuint mEsdeBackTex = 0;
+    int  mEsdeBackW = 0, mEsdeBackH = 0;
+    bool mEsdeBackDrawn = false;          // in this frame
+    bool mEsdeUnderMoves = true;          // what this frame drew below them is not at rest
     // X in an ES-DE game list: the media viewer, ES-DE's full-screen browser of a game's images.
     bool mEsdeViewerActive = false;
     std::vector<std::string> mEsdeViewerFiles;   // the game's images, in viewing order
@@ -2750,7 +2761,7 @@ private:
     // frame). A caller with a fallback (defaultImage, text label) should draw nothing meanwhile.
     struct EsdeSvg { GLuint tex = 0; int w = 0, h = 0; bool pending = false; };
     std::map<std::string, EsdeSvg> mEsdeSvgCache;
-    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
+    EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH, int texW, int texH);
     // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
     // given system's values (the parser leaves ${system.*} raw so art/logos resolve per
     // system: slate uses the folder, Art Book Next the filename stem).
@@ -2759,10 +2770,12 @@ private:
     // within boxW x boxH. SVG goes through esdeRasterSvg; raster art uses mEsdeTexCache +
     // native dims (mEsdePngDims, one stbi_info per file). No double-free: raster textures
     // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
-    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
+    // texW x texH: the box to make the picture for when it is drawn at a passing size, as the focused
+    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in.
+    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0);
     std::map<std::string, std::pair<int, int>> mEsdePngDims;
-    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes (and an
-    // SVG's first raster) to a small pool that decodes into RGBA buffers; the render thread only
+    // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes and SVG
+    // rasters to a small pool that decodes into RGBA buffers; the render thread only
     // uploads finished buffers, within mEsdeDecodeBudget per frame. A result is applied only if
     // its ticket still matches mEsdeArtPending, so a cache clear (esdeArtCancelAll) or a replaced
     // file (esdeArtForget) can never receive a stale picture.
@@ -2818,6 +2831,7 @@ private:
     // every image/video mediaType maps onto "has a scraped box". esdeSystemHasMedia scans a
     // system's roms for that; esdeEffectiveVariant resolves the per-system variant name.
     bool esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& mediaTypes);
+    std::map<std::pair<int, std::vector<std::string>>, size_t> mEsdeMediaAt;   // the game it found some at last
     std::string esdeEffectiveVariant(const std::string& selectedVariant, int sysIdx);
     // Shared ES-DE chrome: rounded background plate, help-icon path lookup, and the
     // helpsystem / systemstatus element renderers (see NanoThemeEngine.cpp).
@@ -5228,11 +5242,10 @@ private:
     // The system folder a rom was scanned in and its path below it ("Game/EBOOT.PBP"); false for
     // a rom outside every scanned folder. sysIdx < 0 searches every system.
     bool esdeRomSubPath(const std::string& romPath, int sysIdx, int* outSys, std::string* outDir, std::string* outRel);
-    // Game media textures in mEsdeTexCache, least recently drawn dropped past 96 images / 128 MB.
-    struct EsdeMediaUse { uint64_t used = 0; size_t bytes = 0; };
-    std::unordered_map<std::string, EsdeMediaUse> mEsdeMediaUse;
-    uint64_t mEsdeMediaClock = 0, mEsdeMediaFrameClock = 0, mEsdeMediaPrevFrameClock = 0;
-    void esdeMediaTouch(const std::string& path);
+    // The pictures in mEsdeTexCache, mEsdeSvgCache and mEsdeAnimCache: the least recently drawn go over a
+    // limit (NanoEsdeArt.h).
+    esdeart::Use mEsdeArtUse;
+    void esdeArtTrim();
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);
@@ -7775,6 +7788,9 @@ private:
     // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
     // Returns false if capture is unavailable (e.g. active DRM GL rotation).
     bool captureGlass(float x, float y, float w, float h);
+    // The last captureGlass's blur in a texture of the caller's own (made or resized here), as the next
+    // blur of anything overwrites it. False when the blur did not run in full.
+    bool copyGlassBlur(GLuint* tex, int* w, int* h);
     void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
     // Draw a frosted-glass panel over the captured region (call captureGlass
     // first with the same rect). tint rgb darkens; tintA = panel opacity.

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -112,6 +113,13 @@ struct Capability {
     // ViewController per-system scan. Empty unless a noMedia override is declared.
     std::vector<std::string> triggerNoMediaTypes;
 };
+
+// The variant to load for a system: the one the noMedia, else the noVideos trigger of the variant in use
+// names when the system has no such media, else `selected` as it is. The variant in use is `selected`, or
+// the theme's first when none, or one the theme does not declare, was selected, as Theme::load has it.
+// hasMedia: whether a game of the system has media of any of these types; asked only when a trigger needs it.
+std::string variantForMedia(const std::string& selected, const std::vector<Capability>& variants,
+                            const std::function<bool(const std::vector<std::string>&)>& hasMedia);
 
 // ES-DE view-transition animation for a single view change (ViewTransitionAnimation).
 enum class XsAnim { INSTANT, SLIDE, FADE };

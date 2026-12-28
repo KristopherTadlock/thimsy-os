@@ -1996,6 +1996,7 @@ void NanoMenu::overlayGpuPark() {
     if (mOverlayGpuParked) return;
     mOverlayGpuParked = true;
     esdeOverlayCloseAll();   // frees the media viewer's texture
+    esdeBackdropFree();      // the ES-DE menu's picture of a home that is another one at the next raise
     esdeBgVideoStop();       // and a theme or game video (and its sound) behind the app
     // A device with room (3 GB or more: the Cube has 8) keeps the XMB's GPU working set and its heap
     // across the park. Dropping them is for the 1 GB RG DS (a launching game starved of memory), but it
@@ -2090,7 +2091,7 @@ void NanoMenu::overlayGpuDrop() {
     esdeArtCancelAll();
     for (auto& kv : mEsdeTexCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mEsdeTexCache.clear();
-    mEsdeMediaUse.clear();
+    mEsdeArtUse.clear();
     for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
     mEsdeSvgCache.clear();
     for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
