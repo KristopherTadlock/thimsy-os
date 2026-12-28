@@ -98,6 +98,28 @@ class Images(util.TestCase):
         self.assertIn("  THIMSY_IMAGE: ${{ inputs.image || 'both' }}", workflow)
         self.assertEqual(sorted(re.findall(r"^          THIMSY_TEST_PART: ([\w-]+)", workflow, re.M)), ["nano-units", "rest"])
 
+    def test_each_checkout_builds_in_its_own_folders(self):
+        """make goes by time alone: in a folder that two checkouts share, one's tests would run the other's programs."""
+        make = self.write("bin/make", '#!/bin/sh\necho "$*"\n', 0o755)
+        self.write("bin/nice", '#!/bin/sh\nshift 2\nexec "$@"\n', 0o755)
+        built = {"image.sh": set(), "archives.sh": set()}
+        for checkout in ("one", "two"):
+            for script in built:
+                shutil.copy(os.path.join(util.TESTS, script), self.write("%s/tests/%s" % (checkout, script), ""))
+            self.write(checkout + "/linux/package/thimsy-fonts/thimsy-fonts.hash", "")
+            self.write(checkout + "/scripts/ci_fonts.sh", "")
+            self.write(checkout + "/scripts/ci_archive_sources.sh", "")
+            for script, folders in built.items():
+                for _ in range(2):   # the same one each time
+                    proc = util.run([util.find_bash(), self.path(checkout, "tests", script), "linux", "--list"],
+                                    path_prepend=(os.path.dirname(make),))
+                    self.assertOk(proc)
+                    folders |= {(checkout, o) for o in re.findall(r" O=(\S+)", proc.stdout)}
+        for script, folders in built.items():
+            with self.subTest(script):
+                self.assertEqual(len(folders), 2, folders)
+                self.assertEqual(len({o for _, o in folders}), 2, folders)
+
     def test_parallel_leaves_the_other_images_files_out(self):
         case = "import unittest\nclass A(unittest.TestCase):\n    def test_one(self): pass\n"
         self.write("tests/__init__.py", "")
