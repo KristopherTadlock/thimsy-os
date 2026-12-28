@@ -2846,7 +2846,7 @@ index 00000000000..70e885160cb
 +
 +}  // namespace vidbox
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-index 9fb770e4fa5..c89582fe71a 100644
+index 9fb770e4fa5..0c13e1ddadf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 @@ -1,9 +1,13 @@
@@ -2881,7 +2881,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                  int32_t w = 0, h = 0;
                  AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w);
                  AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h);
-@@ -129,42 +133,11 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
+@@ -129,42 +133,22 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
      return gotVideo;
  }
  
@@ -2914,13 +2914,6 @@ index 9fb770e4fa5..c89582fe71a 100644
 -    }
 -    AMediaExtractor_delete(ex);
 -    return gotVideo;
--}
--
--// Synchronous wrapper (openBegin + openAsyncRun on the calling thread). Post-refactor the
--// render-thread player never calls this; it is kept only for probing / non-render callers.
--bool NanoVideo::open(const std::string& path) {
--    if (!openBegin(0, 0)) return false;
--    return openAsyncRun(path);
 +// The quarter turns clockwise a track asks for. The key is AMEDIAFORMAT_KEY_ROTATION's value: the Linux back
 +// end's headers do not have the name.
 +static int turnsOf(AMediaFormat* fmt) {
@@ -2928,24 +2921,42 @@ index 9fb770e4fa5..c89582fe71a 100644
 +    return AMediaFormat_getInt32(fmt, "rotation-degrees", &degrees) ? nanovideo::quarterTurns(degrees) : 0;
  }
  
+-// Synchronous wrapper (openBegin + openAsyncRun on the calling thread). Post-refactor the
+-// render-thread player never calls this; it is kept only for probing / non-render callers.
+-bool NanoVideo::open(const std::string& path) {
+-    if (!openBegin(0, 0)) return false;
+-    return openAsyncRun(path);
++// AMEDIAFORMAT_KEY_COLOR_RANGE's value, by its text for the same reason. 0: nothing is said.
++static int32_t colorRangeOf(AMediaFormat* fmt) {
++    int32_t told = 0;
++    return AMediaFormat_getInt32(fmt, "color-range", &told) ? told : 0;
++}
++
++void NanoVideo::takeTrackRange(AMediaFormat* fmt) {
++    mTrackFull = fmt && nanovideo::fullRange(colorRangeOf(fmt), false);
++    mFullRange.store(mTrackFull);
+ }
+ 
  // RENDER THREAD (EGL current): allocate the GL output pipeline only, sized by hint. The
-@@ -180,6 +153,7 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
+@@ -180,6 +164,8 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
      mDurationSec = 0.0;
      mWidth = wHint > 0 ? wHint : 1;
      mHeight = hHint > 0 ? hHint : 1;
 +    mTurns = 0;
++    takeTrackRange(nullptr);
  
      mYuvMode = nanoVideoUseYuvPath();
      if (mYuvMode) {
-@@ -285,6 +259,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
+@@ -285,6 +271,8 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
      AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h);
      AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
      mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
 +    mTurns = turnsOf(fmt);
++    takeTrackRange(fmt);
      mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
      if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
  
-@@ -302,7 +277,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
+@@ -302,7 +290,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
      if (mCancel.load()) return false;
  
      mQuit = false; mEnded = false; mPlaying = true; mPosSec = 0.0;
@@ -2954,7 +2965,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = 0.0; mFirstFramePts = 0.0; }
      mOpen = true;
      mWorker = std::thread(&NanoVideo::decodeLoop, this);   // spawn LAST, only on full success
-@@ -316,17 +291,18 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
+@@ -316,17 +304,18 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
  void NanoVideo::resetForReopen() {
      mCancel.store(false);
      if (mWorker.joinable()) {
@@ -2978,7 +2989,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  }
  
  // Render thread: cancel an in-flight openAsyncRun*. Sets mCancel (checked between blocking
-@@ -338,13 +314,9 @@ void NanoVideo::requestOpenCancel() {
+@@ -338,13 +327,9 @@ void NanoVideo::requestOpenCancel() {
      if (h) h->requestStop();
  }
  
@@ -2995,7 +3006,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  }
  
  // WORKER THREAD: network fetch (NanoHls) + extractor + codec, reusing the GL from openBegin.
-@@ -361,12 +333,12 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
+@@ -361,12 +346,12 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
      if (mCancel.load()) { delete h; return false; }     // not published yet: free locally
      mHls.store(h, std::memory_order_release);            // publish for requestOpenCancel
      if (mCancel.load()) h->requestStop();                // canceled during publish: bail start fast
@@ -3010,7 +3021,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      if (mCancel.load()) return false;
  
      size_t nTracks = AMediaExtractor_getTrackCount(mEx);
-@@ -380,13 +352,14 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
+@@ -380,13 +365,15 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
          }
          AMediaFormat_delete(f);
      }
@@ -3023,10 +3034,11 @@ index 9fb770e4fa5..c89582fe71a 100644
      AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
      mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
 +    mTurns = turnsOf(fmt);
++    takeTrackRange(fmt);
      mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
      if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
  
-@@ -404,27 +377,24 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
+@@ -404,27 +391,24 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
      if (mCancel.load()) return false;
  
      mQuit = false; mEnded = false; mPlaying = true; mPosSec = 0.0;
@@ -3062,11 +3074,12 @@ index 9fb770e4fa5..c89582fe71a 100644
      // MPEG-2 .ts presents video behind audio: the HW MPEG-2 decode pipeline + GLConsumer latch + DRM
      // scanout land the picture later than the AAudio HAL renders the (already-consumed) audio the master
      // clock counts, a constant offset that 480i29.97 on a 60Hz panel makes visible. Pull the picture
-@@ -440,12 +410,13 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height,
+@@ -440,12 +424,14 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height,
          if (AMediaFormat_getInt32(srcFmt, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) height = h;
      }
      mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
 +    mTurns = srcFmt ? turnsOf(srcFmt) : 0;
++    takeTrackRange(srcFmt);
      mDurationSec = 0.0;
      if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
      if (mCancel.load()) { mFed = false; return false; }
@@ -3077,7 +3090,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      if (mCancel.load()) { AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
      media_status_t cs;
      if (srcFmt) {
-@@ -459,62 +430,57 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height,
+@@ -459,62 +445,57 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height,
          cs = AMediaCodec_configure(mCodec, fmt, outputWindow(), nullptr, 0);
          AMediaFormat_delete(fmt);
      }
@@ -3167,7 +3180,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  }
  
  // Pick the fed-mode decoder for the current mime. The Allwinner MPEG-2 HW decoder
-@@ -539,25 +505,27 @@ AMediaCodec* NanoVideo::createFedDecoder(bool forceSw) {
+@@ -539,25 +520,27 @@ AMediaCodec* NanoVideo::createFedDecoder(bool forceSw) {
      return AMediaCodec_createDecoderByType(mFedMime.c_str());
  }
  
@@ -3213,7 +3226,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      return true;
  }
  
-@@ -568,17 +536,15 @@ bool NanoVideo::recreateFedCodec() {
+@@ -568,17 +551,15 @@ bool NanoVideo::recreateFedCodec() {
  // to the current position, and resume. HW first; software only as a last-ditch retry (the swcodec
  // create can itself wedge on this device, so it is gated to later attempts like the fed path).
  // Runs on the decode worker.
@@ -3235,7 +3248,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      AMediaFormat* fmt = AMediaExtractor_getTrackFormat(mEx, mVideoTrack);
      if (!fmt) return false;
      const char* mime = nullptr;
-@@ -589,7 +555,7 @@ bool NanoVideo::recreateExtractorCodec() {
+@@ -589,7 +570,7 @@ bool NanoVideo::recreateExtractorCodec() {
      // system_server) - for hi-res the HW decoder is the only viable path, so keep rebuilding HW even
      // when it cold-start-wedges rather than dropping to a software decoder that cannot keep up.
      bool swOk = (int64_t)mWidth * mHeight > 0 && (int64_t)mWidth * mHeight <= 720 * 576;
@@ -3244,7 +3257,7 @@ index 9fb770e4fa5..c89582fe71a 100644
          const std::string m = mime;
          const char* sw = (m == "video/avc")   ? "c2.android.avc.decoder"
                         : (m == "video/hevc")  ? "c2.android.hevc.decoder"
-@@ -602,9 +568,9 @@ bool NanoVideo::recreateExtractorCodec() {
+@@ -602,9 +583,9 @@ bool NanoVideo::recreateExtractorCodec() {
      media_status_t cs = AMediaCodec_configure(c, fmt, outputWindow(), nullptr, 0);
      AMediaFormat_delete(fmt);
      if (cs != AMEDIA_OK || AMediaCodec_start(c) != AMEDIA_OK) { AMediaCodec_delete(c); return false; }
@@ -3256,7 +3269,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      return true;
  }
  
-@@ -612,37 +578,90 @@ void NanoVideo::decodeLoop() {
+@@ -612,37 +593,90 @@ void NanoVideo::decodeLoop() {
      bool sawInputEos = false;
      int hardErr = 0;   // consecutive hard codec errors -> back off + park (never hot-loop)
      bool queuedAny = false;          // at least one input AU has been queued since (re)start/flush
@@ -3362,7 +3375,7 @@ index 9fb770e4fa5..c89582fe71a 100644
              // Workaround for Android's MatroskaExtractor: on some MKVs the cue-based video seek
              // fails ("Did not locate the video track for seeking") and the fallback can land with
              // no sample or grossly past the target. If so, re-anchor to the PREVIOUS sync sample so
-@@ -651,25 +670,28 @@ void NanoVideo::decodeLoop() {
+@@ -651,25 +685,28 @@ void NanoVideo::decodeLoop() {
              if (landed < 0 || landed > (int64_t)((t + 10.0) * 1e6)) {
                  AMediaExtractor_seekTo(mEx, (int64_t)(t * 1e6), AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
              }
@@ -3399,7 +3412,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                      ssize_t inIdx = AMediaCodec_dequeueInputBuffer(mCodec, 2000);
                      if (inIdx >= 0) {
                          if (have) {
-@@ -686,8 +708,7 @@ void NanoVideo::decodeLoop() {
+@@ -686,8 +723,7 @@ void NanoVideo::decodeLoop() {
                          }
                      } else if (have) {                    // no input buffer free; retry this AU next loop
                          inFail++;                         // an AU is waiting but no buffer: count toward a wedge
@@ -3409,7 +3422,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                      }
                  }
              } else {
-@@ -696,6 +717,7 @@ void NanoVideo::decodeLoop() {
+@@ -696,6 +732,7 @@ void NanoVideo::decodeLoop() {
                      inFail = 0;                           // obtained an input buffer: codec is alive at input
                      size_t cap = 0;
                      uint8_t* buf = AMediaCodec_getInputBuffer(mCodec, inIdx, &cap);
@@ -3417,7 +3430,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                      ssize_t sz = buf ? AMediaExtractor_readSampleData(mEx, buf, cap) : -1;
                      if (sz < 0) {
                          AMediaCodec_queueInputBuffer(mCodec, inIdx, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
-@@ -706,6 +728,7 @@ void NanoVideo::decodeLoop() {
+@@ -706,6 +743,7 @@ void NanoVideo::decodeLoop() {
                          AMediaExtractor_advance(mEx);
                          queuedAny = true;
                      }
@@ -3425,7 +3438,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                  } else {
                      inFail++;                             // no input buffer (released/wedged codec, or backpressure)
                  }
-@@ -721,21 +744,9 @@ void NanoVideo::decodeLoop() {
+@@ -721,21 +759,9 @@ void NanoVideo::decodeLoop() {
          if (!queuedAny && (mCodec == nullptr ||
                             (inFail > 50 && (monoNs() - firstFeedNs) > 3000000000LL))) {
              usleep(20000);
@@ -3449,7 +3462,7 @@ index 9fb770e4fa5..c89582fe71a 100644
              continue;
          }
  
-@@ -751,19 +762,24 @@ void NanoVideo::decodeLoop() {
+@@ -751,19 +777,24 @@ void NanoVideo::decodeLoop() {
          if (outIdx >= 0) {
              double pts = info.presentationTimeUs / 1e6;
              bool render = info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
@@ -3480,7 +3493,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                    // Frames pace to the wall clock by PTS delta (smooth, native frame rate). When an
                    // audio clock is present (A/V), SLEW the video timeline to it - the audio is the
                    // master - by re-anchoring only when the wall-clock-predicted position diverges
-@@ -771,11 +787,13 @@ void NanoVideo::decodeLoop() {
+@@ -771,11 +802,13 @@ void NanoVideo::decodeLoop() {
                    // per-frame gating that, when the decode runs ahead of audio playback, throttled
                    // the picture to the cap rate (the half-frame-rate bug).
                    double aclk = mClockFn ? mClockFn() : -1.0;
@@ -3494,7 +3507,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                    if (aclk >= 0.0) {
                        // Audio-clock stall/crawl guard. Sample the clock VELOCITY over ~1s: a clock
                        // advancing far slower than wall time (frozen 0x OR crawling, e.g. the inline-audio
-@@ -786,13 +804,8 @@ void NanoVideo::decodeLoop() {
+@@ -786,13 +819,8 @@ void NanoVideo::decodeLoop() {
                        // the clock recovers; the slew below re-locks once it advances at ~1x. A legit cold-
                        // start backlog keeps a HEALTHY ~1x clock (vel ~1) so this does NOT fire there - it
                        // only catches a genuinely stalled clock. Healthy A/V is unaffected (.ts/.mov/.mp4).
@@ -3510,7 +3523,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                            aclk = -1.0; mClockBaseNs = now; mClockBasePts = pts;   // render now, pace wall-clock
                        }
                    }
-@@ -810,7 +823,7 @@ void NanoVideo::decodeLoop() {
+@@ -810,7 +838,7 @@ void NanoVideo::decodeLoop() {
                    // POSITIVE waitNs with a CONTINUOUS PTS just means the picture decoded ahead of the
                    // audio (cold-start backlog): it must WAIT for the audio, not render now. Rendering
                    // an ahead frame immediately is exactly what raced the picture to ~2x the audio.
@@ -3519,7 +3532,7 @@ index 9fb770e4fa5..c89582fe71a 100644
                    // A frame should never be held more than ~1.5s for the audio: the decode
                    // backlog is at most the codec's few output buffers (< 0.5s). A far larger
                    // positive wait means the audio clock is in the WRONG DOMAIN - a seek or an
-@@ -826,46 +839,81 @@ void NanoVideo::decodeLoop() {
+@@ -826,56 +854,97 @@ void NanoVideo::decodeLoop() {
                    // ahead, A/V desync when audio finally arrives" bug. Hold the picture for the audio while
                    // the grace is live; only once it expires (audio genuinely not coming) does wildAhead
                    // unfreeze to video-only, so a truly wrong-domain clock still can't freeze forever.
@@ -3622,7 +3635,15 @@ index 9fb770e4fa5..c89582fe71a 100644
              }
          } else if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
              AMediaFormat* of = AMediaCodec_getOutputFormat(mCodec);
-@@ -875,7 +923,7 @@ void NanoVideo::decodeLoop() {
+             int32_t w = 0, h = 0;
+             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &w) && w > 0) mWidth = w;
+             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) mHeight = h;
++            // Many files give the range in the picture stream only, which the decoder reads.
++            const int32_t range = colorRangeOf(of);
++            const bool full = nanovideo::fullRange(range, mTrackFull);
++            mFullRange.store(full);
++            LOGV("decoder output %dx%d, color-range %d, track full %d, full %d, yuv path %d", mWidth, mHeight,
++                 range, (int)mTrackFull, (int)full, (int)mYuvMode);
              if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
              AMediaFormat_delete(of);
              hardErr = 0; inFail = 0;
@@ -3631,7 +3652,7 @@ index 9fb770e4fa5..c89582fe71a 100644
          } else if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER
                     || outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
              hardErr = 0; inFail = 0;   // benign: the dequeue timeout already paced us
-@@ -885,28 +933,11 @@ void NanoVideo::decodeLoop() {
+@@ -885,28 +954,11 @@ void NanoVideo::decodeLoop() {
              if (hardErr == 0) LOGE("decode output error %zd; backing off", (ssize_t)outIdx);
              usleep(20000);
              if (++hardErr > 50) {
@@ -3665,7 +3686,7 @@ index 9fb770e4fa5..c89582fe71a 100644
              }
          }
  
-@@ -920,35 +951,15 @@ void NanoVideo::decodeLoop() {
+@@ -920,35 +972,15 @@ void NanoVideo::decodeLoop() {
          // fresh-boot CPU contention, so give it 7s before declaring a stall (the fed/.ts path keeps
          // 4s). Killing a slow-but-healthy HW codec early just churns rebuilds and ends on the (much
          // slower, CPU-pinning) software decoder - the opposite of what we want for hi-res.
@@ -3709,7 +3730,7 @@ index 9fb770e4fa5..c89582fe71a 100644
          }
      }
  }
-@@ -1066,6 +1077,11 @@ bool NanoVideo::ensureYuvProgram() {
+@@ -1066,6 +1098,11 @@ bool NanoVideo::ensureYuvProgram() {
      return true;
  }
  
@@ -3721,7 +3742,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, float rh,
                       float alpha, int fitMode, const float* rotMat) {
      if (!mOpen || mWidth <= 0 || mHeight <= 0 || alpha <= 0.001f) return;
-@@ -1085,8 +1101,8 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
+@@ -1085,8 +1122,8 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
      float vw = (mYuvMode && mYuvW > 0) ? (float)mYuvW : (float)mWidth;
      float vh = (mYuvMode && mYuvH > 0) ? (float)mYuvH : (float)mHeight;
      float dar = mDisplayAspect.load();
@@ -3732,7 +3753,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      float s;
      switch (fitMode) {
          case 1:  s = fmaxf(rw / dispW, rh / dispH); break;
-@@ -1113,12 +1129,15 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
+@@ -1113,36 +1150,28 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
      float v[4];
      if (mYuvMode) { v[0] = 0.0f; v[1] = 0.0f; v[2] = 1.0f; v[3] = 1.0f; }
      else          { v[0] = 1.0f; v[1] = 1.0f; v[2] = 0.0f; v[3] = 0.0f; }
@@ -3749,7 +3770,37 @@ index 9fb770e4fa5..c89582fe71a 100644
      }
      static const float kId[4] = {1.0f, 0.0f, 0.0f, 1.0f};
  
-@@ -1207,7 +1226,8 @@ bool NanoVideo::updateFrame() {
+     if (mYuvMode) {
+-        // Limited-range YUV->RGB matrix (column-major mat3): BT.709 for HD (>=720 lines),
+-        // BT.601 for SD, matching how the browser the web XMB mirrors decodes each.
+-        const float a = 255.0f / 219.0f;    // luma gain (16..235)
+-        const float c = 255.0f / 224.0f;    // chroma gain (16..240)
+-        bool hd = (vh >= 720.0f);
+-        float ur = hd ?  0.0f      :  0.0f;
+-        float ug = hd ? -0.1873f   : -0.344136f;
+-        float ub = hd ?  1.8556f   :  1.772f;
+-        float vr = hd ?  1.5748f   :  1.402f;
+-        float vg = hd ? -0.4681f   : -0.714136f;
+-        float vb = hd ?  0.0f      :  0.0f;
+-        const float mat[9] = { a, a, a,                 // col0: Yc -> (r,g,b)
+-                               ur * c, ug * c, ub * c,  // col1: Uc -> (r,g,b)
+-                               vr * c, vg * c, vb * c }; // col2: Vc -> (r,g,b)
+-        const float off[3] = { 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f };
++        // BT.709 for HD (>=720 lines), BT.601 for SD, matching how the browser the web XMB mirrors
++        // decodes each. The range is the video's own.
++        const nanovideo::YuvToRgb rgb =
++            nanovideo::yuvToRgb(mFullRange.load(std::memory_order_relaxed), vh >= 720.0f);
+         glUseProgram(mYuvProg);
+         if (mYuvLocRot >= 0)   glUniformMatrix2fv(mYuvLocRot, 1, GL_FALSE, rotMat ? rotMat : kId);
+         if (mYuvLocAlpha >= 0) glUniform1f(mYuvLocAlpha, alpha);
+-        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, mat);
+-        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, off);
++        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, rgb.mat);
++        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, rgb.off);
+         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, mTexY);
+         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, mTexU);
+         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, mTexV);
+@@ -1207,7 +1236,8 @@ bool NanoVideo::updateFrame() {
  void NanoVideo::uploadYuvImage(AImage* img) {
      int32_t cw = 0, ch = 0;
      AImageCropRect crop = {0, 0, 0, 0};
@@ -3759,7 +3810,7 @@ index 9fb770e4fa5..c89582fe71a 100644
          cw = crop.right - crop.left;    // visible width (drops the codec's alignment padding, e.g. 1088->1080)
          ch = crop.bottom - crop.top;
      } else {
-@@ -1216,35 +1236,49 @@ void NanoVideo::uploadYuvImage(AImage* img) {
+@@ -1216,35 +1246,49 @@ void NanoVideo::uploadYuvImage(AImage* img) {
          crop.left = crop.top = 0;
      }
      if (cw <= 0 || ch <= 0) return;
@@ -3828,7 +3879,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  
      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
      glBindTexture(GL_TEXTURE_2D, mTexY);
-@@ -1263,18 +1297,18 @@ void NanoVideo::getTransform(float m[16]) {
+@@ -1263,18 +1307,18 @@ void NanoVideo::getTransform(float m[16]) {
  }
  
  void NanoVideo::play() {
@@ -3851,7 +3902,7 @@ index 9fb770e4fa5..c89582fe71a 100644
  }
  
  double NanoVideo::position() const { return mPosSec.load(); }
-@@ -1285,12 +1319,12 @@ void NanoVideo::release() {
+@@ -1285,12 +1329,12 @@ void NanoVideo::release() {
      mCancel.store(true);             // bail any in-flight openAsyncRun* at its next checkpoint
      mQuit = true; mPlaying = false; mEnded = false;
      { android::NanoHls* h = mHls.load(std::memory_order_acquire); if (h) h->requestStop(); }   // unblock readAt BEFORE joining
@@ -3866,7 +3917,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      if (mWorker.joinable()) mWorker.join();
      if (mReleaseThread.joinable()) mReleaseThread.join();   // in case an async release was in flight
      if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
-@@ -1304,9 +1338,11 @@ void NanoVideo::release() {
+@@ -1304,9 +1348,11 @@ void NanoVideo::release() {
      if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
      if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
      if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
@@ -3879,7 +3930,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      mOpen = false;
  }
  
-@@ -1335,7 +1371,7 @@ void NanoVideo::releaseAsync() {
+@@ -1335,7 +1381,7 @@ void NanoVideo::releaseAsync() {
      mCancel.store(true);                         // bail any in-flight openAsyncRun* checkpoint
      mQuit = true; mPlaying = false; mEnded = false; mOpen = false;
      { android::NanoHls* h = mHls.load(std::memory_order_acquire); if (h) h->requestStop(); }   // unblock readAt BEFORE the bg join
@@ -3888,7 +3939,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      // Hand the worker thread to the bg teardown. CRUCIAL ordering: mCodec / mEx are NOT
      // touched here - the decode worker is still running and reads mCodec inside its
      // AMediaCodec dequeue calls, so nulling/freeing the codec now would crash it (null
-@@ -1350,7 +1386,7 @@ void NanoVideo::releaseAsync() {
+@@ -1350,7 +1396,7 @@ void NanoVideo::releaseAsync() {
          // otherwise the bg thread hangs forever and the single HW decoder is never freed, so
          // every subsequent title also wedges. The worker only reads mCodec inside dequeue, which
          // stop() unblocks; it then exits on mQuit before we delete the codec below.
@@ -3897,7 +3948,7 @@ index 9fb770e4fa5..c89582fe71a 100644
          if (w.joinable()) w.join();              // decode worker fully stopped before we free its codec
          if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
          if (mEx) { AMediaExtractor_delete(mEx); mEx = nullptr; }
-@@ -1371,6 +1407,8 @@ void NanoVideo::finishRelease() {
+@@ -1371,6 +1417,8 @@ void NanoVideo::finishRelease() {
      if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
      if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
      if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
@@ -3907,7 +3958,7 @@ index 9fb770e4fa5..c89582fe71a 100644
      mVideoTrack = -1; mWidth = mHeight = 0; mDurationSec = 0.0; mPosSec = 0.0;
      mSeekPending = false; mAsyncReleasing = false;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.h b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
-index 49374e392a6..7151e3a5fa5 100644
+index 49374e392a6..722ba02bb3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
 @@ -12,9 +12,7 @@
@@ -4077,17 +4128,20 @@ index 49374e392a6..7151e3a5fa5 100644
      // the streaming temp file; freed after mEx in release()/releaseAsync (the extractor read
      // through its data source). null for local files.
      // Atomic so requestOpenCancel() (render thread) can read it race-free while the open
-@@ -197,7 +207,8 @@ private:
+@@ -197,7 +207,11 @@ private:
      std::atomic<android::NanoHls*> mHls{nullptr};
      void freeHls();
      int mVideoTrack = -1;
 -    int mWidth = 0, mHeight = 0;
 +    int mWidth = 0, mHeight = 0;               // as stored
 +    int mTurns = 0;                            // quarter turns clockwise the file asks for; set by the open
++    bool mTrackFull = false;                   // the track says full range; set by the open, before the worker
++    std::atomic<bool> mFullRange{false};       // how the YUV path draws: as the decoder says, else as the track
++    void takeTrackRange(AMediaFormat* fmt);    // the open; null: nothing is said
      std::atomic<float> mDisplayAspect{0.0f};   // intended DAR; 0 = use the coded pixel ratio
      double mDurationSec = 0.0;
  
-@@ -263,25 +274,18 @@ private:
+@@ -263,25 +277,18 @@ private:
      // Seek request handed to the worker.
      std::atomic<bool> mSeekPending{false};
      std::atomic<double> mSeekTarget{0.0};
@@ -4121,10 +4175,10 @@ index 49374e392a6..7151e3a5fa5 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
 new file mode 100644
-index 00000000000..0476e07ec7e
+index 00000000000..33da3d9cff2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,323 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4144,8 +4198,8 @@ index 00000000000..0476e07ec7e
 +// NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 +// decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 +// followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-+// again, when the next video may take the decoder, and how much of a decoded picture its memory really
-+// holds. Header only, host-tested
++// again, when the next video may take the decoder, how much of a decoded picture its memory really
++// holds, and how its samples become colours. Header only, host-tested
 +// (test/unit/NanoVideoGuard_test.cpp).
 +#pragma once
 +
@@ -4423,6 +4477,28 @@ index 00000000000..0476e07ec7e
 +    fit.cols = (int)cols;
 +    fit.rows = (int)rows;
 +    return fit;
++}
++
++// Whether a video's samples use all of 0 to 255, as some phones and cameras record, and not 16 to 235 (240
++// for colour). TOLD: "color-range" in a track's or a decoder's format, 1 full or 2 limited; any other number
++// says nothing, and OTHERWISE holds.
++inline bool fullRange(int32_t told, bool otherwise) { return told == 1 || (told != 2 && otherwise); }
++
++// RGB = mat * (YCbCr - off), all from 0 to 1. The matrix is stored by columns, as GL takes it.
++struct YuvToRgb {
++    float mat[9];
++    float off[3];
++};
++// HD: BT.709's colours, else BT.601's.
++inline YuvToRgb yuvToRgb(bool full, bool hd) {
++    const float y = full ? 1.0f : 255.0f / 219.0f;
++    const float c = full ? 1.0f : 255.0f / 224.0f;
++    const float ug = hd ? -0.1873f : -0.344136f;
++    const float ub = hd ? 1.8556f : 1.772f;
++    const float vr = hd ? 1.5748f : 1.402f;
++    const float vg = hd ? -0.4681f : -0.714136f;
++    return {{y, y, y, 0.0f, ug * c, ub * c, vr * c, vg * c, 0.0f},
++            {full ? 0.0f : 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f}};
 +}
 +
 +}  // namespace nanovideo
