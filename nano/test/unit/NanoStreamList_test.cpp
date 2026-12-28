@@ -270,6 +270,9 @@ TEST(NanoStreamList, TheAddressAPlayerTypes) {
     EXPECT_EQ(sl::address("a.example/L.m3u", kStandard), "http://a.example/L.m3u");
     EXPECT_EQ(sl::address("a.example/get?u=http://b.example", kStandard), "http://a.example/get?u=http://b.example");
     EXPECT_EQ(sl::address("ftp://a.example/L.m3u", kStandard), "ftp://a.example/L.m3u");   // refused, and the player told
+    // A file name as it is on the player's own server.
+    EXPECT_EQ(sl::address("192.168.1.5:8000/Anna's TV.m3u", kStandard), "http://192.168.1.5:8000/Anna%27s%20TV.m3u");
+    EXPECT_EQ(sl::address("http://a.example/My%20List.m3u", kStandard), "http://a.example/My%20List.m3u");
 }
 
 TEST(NanoStreamList, NamesWithQuotesAndCommas) {
@@ -295,6 +298,40 @@ TEST(NanoStreamList, WhatEachListTakes) {
     const sl::List tv = sl::parse(text, kTv);
     EXPECT_EQ(names(tv), Names({"Good"}));
     EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
+}
+
+// A list the player wrote for the files on their own server: each address can be asked.
+TEST(NanoStreamList, AddressesAsPeopleWriteThem) {
+    const std::string text = "#EXTM3U\n#EXTINF:-1,Blank\nhttp://a.example/Channel One.m3u8\n"
+                             "#EXTINF:-1,Quote\nhttp://a.example:8000/Bob's Radio.mp3\n"
+                             "#EXTINF:-1,Capitals\nHTTP://A.example/Live\n"
+                             "#EXTINF:-1,Secure\nHttps://a.example/x\n"
+                             "#EXTINF:-1,Page\nHTTPS://www.youtube.com/watch\n"
+                             "#EXTINF:-1,Local\nhttp:/a.example/x\n#EXTINF:-1,Short\nhttp\n";
+    const sl::List tv = sl::parse(text, kTv);
+    ASSERT_EQ(names(tv), Names({"Blank", "Quote", "Capitals", "Secure"}));
+    EXPECT_EQ(tv.entries[0].url, "http://a.example/Channel%20One.m3u8");
+    EXPECT_EQ(tv.entries[1].url, "http://a.example:8000/Bob%27s%20Radio.mp3");
+    EXPECT_EQ(tv.entries[2].url, "http://A.example/Live");
+    EXPECT_EQ(tv.entries[3].url, "https://a.example/x");
+
+    const sl::List pls = sl::parse("[playlist]\nFile1=HTTP://a.example/Bob's Radio.mp3\nTitle1=Bob's Radio\n"
+                                   "File2=http://b.example/My Song.mp3\n", kRadio);
+    ASSERT_EQ(names(pls), Names({"Bob's Radio", "b.example"}));
+    EXPECT_EQ(pls.entries[0].url, "http://a.example/Bob%27s%20Radio.mp3");
+    EXPECT_EQ(pls.entries[1].url, "http://b.example/My%20Song.mp3");
+}
+
+// An address that could be asked before is the same to the byte: playlists and the player's rows know it by that.
+TEST(NanoStreamList, AnAddressThatWorksIsNotChanged) {
+    const Names addresses = {"http://a.example/Channel%20One%27s.m3u8",
+                             "https://u:p%40x@A.example:8443/L?t=a+b&u=HTTP://x",
+                             "http://a.example/%7Bid%7D/[ID]/{W}?q=\"x\"#Frag", "http://a.example/caf\xC3\xA9"};
+    for (const std::string& url : addresses) {
+        const sl::List l = sl::parse("#EXTINF:-1,One\n" + url + "\n", kTv);
+        ASSERT_EQ(l.entries.size(), 1u) << url;
+        EXPECT_EQ(l.entries[0].url, url);
+    }
 }
 
 // "Internet Radio Playlist URL" takes a .pls too.

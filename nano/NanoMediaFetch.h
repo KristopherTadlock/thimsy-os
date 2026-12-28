@@ -47,6 +47,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoHttpAddress.h"
 #include "platform/seams/Http.h"
 
 namespace android {
@@ -147,29 +148,11 @@ inline std::string urlDir(const std::string& url) {
     return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
 }
 
-// An http(s) address with its scheme in lower case, as the seam wants it ("HTTP://" is as good); "" for
-// anything else.
-inline std::string httpAddress(const std::string& s) {
-    const size_t n = s.find("://");
-    if (n != 4 && n != 5) return std::string();
-    std::string scheme = s.substr(0, n);
-    for (char& c : scheme) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    if (scheme != "http" && scheme != "https") return std::string();
-    return scheme + s.substr(n);
-}
-
-// A possibly relative reference resolved against the URL its list came from. A blank and a single quote,
-// which some lists leave in their file names, are escaped: curl refuses the one, the seam the other.
-// "." and ".." are left to curl, which takes them out of every address.
+// A possibly relative reference resolved against the URL its list came from, and repaired
+// (NanoHttpAddress.h). "." and ".." are left to curl, which takes them out of every address.
 inline std::string urlResolve(const std::string& listUrl, const std::string& reference) {
-    std::string ref;
-    for (char c : reference) {
-        if (c == ' ') ref += "%20";
-        else if (c == '\'') ref += "%27";
-        else ref += c;
-    }
-    const std::string whole = httpAddress(ref);
-    if (!whole.empty()) return whole;
+    std::string ref = reference;
+    if (httpaddress::repair(&ref)) return ref;
     const size_t scheme = ref.find("://");
     if (scheme != std::string::npos && ref.find_first_of("/?#") > scheme) return ref;   // rtmp:// ...: refused by the seam
     if (ref.compare(0, 2, "//") == 0) {
@@ -261,7 +244,7 @@ inline bool icyRefuses(const std::string& head) {
 inline std::vector<std::string> stationPointers(const std::string& body, const std::string& listUrl) {
     std::vector<std::string> out;
     const auto add = [&out, &listUrl](const std::string& entry) {
-        if (!httpAddress(entry).empty()) out.push_back(urlResolve(listUrl, entry));
+        if (httpaddress::schemeLength(entry) > 0) out.push_back(urlResolve(listUrl, entry));
     };
     std::string low = body;
     for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
@@ -688,10 +671,10 @@ inline IcySniff sniffIcy(const uint8_t* buf, size_t n) {
 // ---- the lists -----------------------------------------------------------------------------------
 
 // The first bytes of a list (NUL-terminated, as read): an #EXTM3U or #EXTINF playlist, or with
-// bareUrls (the radio list) a list of http(s) URLs.
+// bareUrls (the radio list) a list of http(s) URLs, "HTTP://" included.
 inline bool listHeadLooksRight(const char* head, bool bareUrls) {
     if (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")) return true;
-    return bareUrls && (strstr(head, "http://") || strstr(head, "https://"));
+    return bareUrls && (strcasestr(head, "http://") || strcasestr(head, "https://"));
 }
 
 // The downloaded list at `path`: longer than moreThanBytes, and its first 511 bytes look right.

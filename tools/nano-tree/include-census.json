@@ -744,6 +744,7 @@
   },
   "NanoMediaFetch.h": {
    "includes": [
+    "nano:NanoHttpAddress.h",
     "nano:platform/seams/Http.h"
    ]
   },
@@ -1897,6 +1898,7 @@
    "includes": [
     "nano:NanoDvbSub.h",
     "nano:NanoHls.h",
+    "nano:NanoHttpAddress.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoListMove.h",
@@ -2361,7 +2363,8 @@
   },
   "NanoStreamList.h": {
    "includes": [
-    "nano:NanoAtomicFile.h"
+    "nano:NanoAtomicFile.h",
+    "nano:NanoHttpAddress.h"
    ]
   },
   "NanoSyncthing.cpp": {

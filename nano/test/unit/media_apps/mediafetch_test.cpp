@@ -192,6 +192,7 @@ TEST(MediaFetch, UrlResolve) {
     // File names with a blank or a quote, an address in capitals, and one that is not the web's.
     EXPECT_EQ(mf::urlResolve(pl, "seg 1.ts"), "https://cdn.example/live/ch1/seg%201.ts");
     EXPECT_EQ(mf::urlResolve(pl, "it's.ts"), "https://cdn.example/live/ch1/it%27s.ts");
+    EXPECT_EQ(mf::urlResolve(pl, "it%27s%201.ts"), "https://cdn.example/live/ch1/it%27s%201.ts");   // not twice
     EXPECT_EQ(mf::urlResolve(pl, "HTTP://Other.example/A.ts"), "http://Other.example/A.ts");
     EXPECT_FALSE(nanoseam::http::urlAllowed(mf::urlResolve(pl, "rtmp://other.example/live")));
 }
@@ -610,6 +611,8 @@ TEST(MediaFetch, ListChecks) {
     EXPECT_TRUE(mf::listHeadLooksRight("junk #EXTINF:-1,A", false));
     EXPECT_FALSE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", false));
     EXPECT_TRUE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", true));
+    EXPECT_TRUE(mf::listHeadLooksRight("HTTP://a.example/one\nHttps://b.example/two\n", true));
+    EXPECT_FALSE(mf::listHeadLooksRight("HTTP://a.example/one\n", false));
     EXPECT_FALSE(mf::listHeadLooksRight("<html>404 Not Found</html>", true));
 
     compat_test::ScratchDir dir;
