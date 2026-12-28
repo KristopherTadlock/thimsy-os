@@ -6161,7 +6161,8 @@ private:
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks
     int mVidSubCur = -1;                     // -1 = Off, else index into mVidSubTracks
-    void vidBuildTracks(const std::string& file);   // enumerate audio + embedded text subs + sidecars
+    // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
+    void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
     void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)

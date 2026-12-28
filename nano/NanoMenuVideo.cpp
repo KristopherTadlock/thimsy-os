@@ -2297,7 +2297,7 @@ void NanoMenu::vidPublishMkvSubCues() {
 
 // Enumerate the file's audio tracks + embedded text-subtitle tracks, then probe for
 // external .srt/.vtt sidecars next to it. Cheap (text + extractor walk); nothing resident.
-void NanoMenu::vidBuildTracks(const std::string& file) {
+void NanoMenu::vidBuildTracks(const std::string& file, bool demuxed) {
     mVidAudTracks.clear();
     mVidSubTracks.clear();
     if (mVidTsVideoFmt) { AMediaFormat_delete(mVidTsVideoFmt); mVidTsVideoFmt = nullptr; }
@@ -2309,12 +2309,14 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
         if (fstat(fd, &st) == 0 && st.st_size > 0) {
             AMediaExtractor* ex = AMediaExtractor_new();
             // Scrambled-flagged .ts (CA descriptor in the PMT): feed the descramble data
-            // source. Strip audio (the demuxer enumerates + decodes the .ts audio; the
-            // system extractor's AC-3 parser can crash on these captures). Freed after.
+            // source. Strip audio where the demuxer enumerates + decodes it (the system
+            // extractor's AC-3 parser can crash on these captures). Any other title's sound
+            // is mVidAudio's, which opens the track by its number in the unstripped file:
+            // there the list must show it, and with the same numbers. Freed after.
             AMediaDataSource* tsDs = nullptr; void* tsUd = nullptr; nanots::MarkedProgram marked;
             media_status_t dst;
             if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {
-                tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd, /*stripAudio=*/true);
+                tsDs = tsMakeDataSource(fd, (off64_t)st.st_size, marked, &tsUd, /*stripAudio=*/demuxed);
                 dst = tsDs ? AMediaExtractor_setDataSourceCustom(ex, tsDs) : AMEDIA_ERROR_UNKNOWN;
             } else {
                 dst = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
@@ -2517,14 +2519,15 @@ bool NanoMenu::vidOpenTitleRun() {
         if (!mVideoTest->openAsyncRun(file)) return false;   // worker open, reuses openBegin's GL
     }
 
-    // Subtitles (sidecars, embedded text, DVB). For .ts vidBuildTracks strips audio so the
-    // system extractor (used only here, briefly, for sub enumeration) never crashes; it is
-    // NOT used during playback. Audio it enumerates is replaced by the demuxer below.
+    // Subtitles (sidecars, embedded text, DVB), and the sound of what the demuxer does not play.
+    // For a demuxed .ts vidBuildTracks strips audio so the system extractor (used only here,
+    // briefly, for sub enumeration) never crashes; it is NOT used during playback. Audio it
+    // enumerates is replaced by the demuxer below.
     // CRUCIAL for .ts: this enumeration opens the SLOW system MPEG2TSExtractor (seconds), so it
     // runs BEFORE the fed HW codec is created/started. Leaving the Allwinner MPEG-2 decoder
     // started-but-unfed for those seconds intermittently wedges it at cold start (it then never
     // produces output and never errors). Create + feed the codec back-to-back instead.
-    vidBuildTracks(file);
+    vidBuildTracks(file, isTs);
     if (!isTs && !isAvi) vidParseChapters(file);   // TS broadcast / AVI have no chapter track
     mVidAudCur = 0; mVidSubCur = -1;
     if (mVidOpenCancelReq) { mVidTsDemux.close(); mVidAviDemux.close(); return false; }   // cancel after track build
@@ -2537,6 +2540,8 @@ bool NanoMenu::vidOpenTitleRun() {
         if (!fedOk) {
             mVidTsDemux.close();
             if (!mVideoTest->openAsyncRun(file)) return false;   // fed->normal fallback on the SAME object (reuses GL)
+            vidBuildTracks(file, false);   // its sound now is mVidAudio's
+            if (mVidOpenCancelReq) return false;
         } else {
             mVidTsMode = true;   // set BEFORE start so a late cancel reliably closes the demuxer
             mVidAudTracks.clear();
