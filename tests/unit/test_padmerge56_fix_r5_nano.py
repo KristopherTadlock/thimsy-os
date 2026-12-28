@@ -10,6 +10,8 @@ What runs here is the shipped code: NanoButtonMap.cpp and NanoAbxy.h whole, gamm
 (PadSlots.h), and the functions of NanoMenuButtonMap.cpp and NanoMenuOverlay.cpp that
 join them, sliced out of the patch, against a stand-in for the evdev node of slot 1. Every face button of
 both pads goes the whole way, raw code -> gammapad -> Nano, with ABXY Swap off and on, and with remap_btn.
+The chords run once more on Linux's device (thimsy-padd's Thimsy Gamepad, which sends gamepad.rst codes), at
+Nano's home, where Nano reads them itself: the bottom button did nothing there and the right one opened the map.
 (The models alone: ButtonMapPad.SlotModelsByMember in NanoButtonMap_test.cpp, run by test_nano_units.)
 """
 import pathlib
@@ -55,20 +57,21 @@ HARNESS = r"""
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-// The evdev node of slot 1: its ids and what is queued on it.
+// The evdev node of slot 1: its ids and what is queued on it. gPadd: it is thimsy-padd's (Linux).
 static const int kFd = 7;
+static bool gPadd = false;
 static std::vector<input_event> gQueue;
 static int fakeIoctl(int fd, unsigned long req, void* arg) {
     if (fd != kFd) return -1;
     const unsigned nr = _IOC_NR(req), size = _IOC_SIZE(req);
     if (nr == _IOC_NR(EVIOCGID)) {
         input_id id{};
-        id.vendor = 0x045e; id.product = 0x0b13;
+        id.vendor = gPadd ? 0x5448 : 0x045e; id.product = gPadd ? 0x0001 : 0x0b13;
         *(input_id*)arg = id;
         return 0;
     }
-    const char* text = nr == _IOC_NR(EVIOCGPHYS(1)) ? "gammapad-virtual:p1"
-                       : nr == _IOC_NR(EVIOCGNAME(1)) ? "Thimsy Player 1" : nullptr;
+    const char* text = nr == _IOC_NR(EVIOCGPHYS(1)) ? (gPadd ? "thimsy-padd/p1" : "gammapad-virtual:p1")
+                       : nr == _IOC_NR(EVIOCGNAME(1)) ? (gPadd ? "Thimsy Gamepad" : "Thimsy Player 1") : nullptr;
     if (!text) return -1;
     snprintf((char*)arg, size, "%s", text);
     return (int)size;
@@ -253,11 +256,14 @@ static const int kOwnEv[4] = {305, 304, 307, 308};
 static std::string gRemap;
 static int remap(int c) { return gRemap.empty() ? c : c == 304 ? 308 : c == 308 ? 304 : c; }
 
-// What gammapad's virtual pad sends for a face button (InputTransformer, VirtualGamepad::writeEvent).
+// What thimsy-padd sends for them, whatever pad is behind it (controls.md 5.5).
+static const int kPaddRaw[4] = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST};
+
+// What gammapad's virtual pad sends for a face button (InputTransformer, VirtualGamepad::writeEvent), or padd's.
 // tagOf: the pad the tag names, p unless gammapad itself releases p's button after another pad was used.
 static std::vector<input_event> sent(const Pad& p, int i, bool swap, int value, const Pad* tagOf = nullptr) {
-    int code = p.raw[i];
-    if (padslots::abxySwapped(p.nintendo, swap, 1)) code = nanoabxy::swapped(code);
+    int code = gPadd ? kPaddRaw[i] : p.raw[i];
+    if (gPadd ? swap : padslots::abxySwapped(p.nintendo, swap, 1)) code = nanoabxy::swapped(code);
     input_event tag{}, key{}, syn{};
     tag.type = EV_MSC; tag.code = MSC_SERIAL; tag.value = (tagOf ? tagOf : &p)->nintendo ? 1 : 2;
     key.type = EV_KEY; key.code = (unsigned short)remap(code); key.value = value;
@@ -413,6 +419,29 @@ static void onTheFeed() {
     check(bmapRowDevice(-1).name.empty() && bmapRowDevice(-1).vendor == 0, "no key yet: the built-in pad");
 }
 
+// Linux, Nano's home: padd leaves the chords to Nano, which reads Thimsy Gamepad itself.
+static void chordsOnPadd() {
+    const nanoslots::Slots before = gSlots;
+    gSlots.members[0].vid = 0x5448;
+    gSlots.members[0].pid = 0x0001;
+    gSlots.members[0].name = "Thimsy Gamepad";
+    gFeed = gPadd = true;
+    nanoabxy::forget(kFd);   // another device on the same number
+    for (bool swap : {false, true}) {
+        gProps = {{"persist.gammaos.gamepad.abxy_swap", swap ? "1" : "0"}};   // no gammapad
+        for (const Pad* p : {&kCube, &kXbox})
+            for (int i = 0; i < 4; i++) chords(swap, *p, i);
+        gWhere = std::string("padd's L1") + (swap ? " swap" : " noswap");
+        gProps["persist.gammaos.hotkeys.buttonmap"] = gProps["persist.gammaos.hotkeys.screen"] = "BUTTON_L1";
+        NanoMenu menu;
+        check(menu.bmapChordKey(kFd, BTN_TL, 1) && menu.screenChordKey(kFd, BTN_TL), "a shoulder button is itself");
+        check(!menu.bmapChordKey(kFd, BTN_TR, 1), "and no other");
+    }
+    gSlots = before;
+    gFeed = gPadd = false;
+    nanoabxy::forget(kFd);
+}
+
 int main() {
     bmap::PadSpec cube;
     cube.id = "rg_cube";
@@ -447,6 +476,7 @@ int main() {
         keysWhileOpen(swap);
     }
     onTheFeed();
+    chordsOnPadd();
     std::printf("%d checks, %d failed\n", gChecks, gFailed);
     return gFailed ? 1 : 0;
 }

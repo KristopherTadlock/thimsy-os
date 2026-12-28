@@ -619,7 +619,8 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 // The chords (Button Map, Switch Screen) take their wanted code from this model, not
 // from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
-// pad's codes, whichever of the slot's members pressed.
+// pad's codes, whichever of the slot's members pressed. For thimsy-padd's device, whose model has the bottom
+// and right codes the other way round, chordCode (NanoMenuButtonMap.cpp) exchanges the two.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
 
 // padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
