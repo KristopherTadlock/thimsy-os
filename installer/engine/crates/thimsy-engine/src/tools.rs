@@ -447,6 +447,21 @@ fn app_gone() -> anyhow::Error {
     .into()
 }
 
+/// Fails once the app that started this run is gone; `stopped` says where the
+/// run ends. A run nobody sees any more would keep the workspace or the card
+/// from the next one. Only for a place where ending does no harm: never once
+/// a device or a card is being erased or written.
+pub(crate) fn app_still_there(stopped: &str) -> Result<()> {
+    if parent_is_gone() {
+        return Err(EngineError::new(
+            Code::Cancelled,
+            format!("the installer app went away; {stopped}"),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub(crate) fn parent_is_gone() -> bool {
     crate::events::parent_gone() || test_parent_gone()
 }

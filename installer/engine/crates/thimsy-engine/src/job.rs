@@ -10,7 +10,7 @@ use crate::host::Host;
 use crate::lp::Super;
 use crate::package::{self, Op, Package};
 use crate::resolve;
-use crate::{archive, delta, pac, util};
+use crate::{archive, delta, pac, tools, util};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -858,6 +858,9 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
 
     if !extracted {
         rep.stage("extract", "Unpacking the firmware");
+        // Here and not in unpack_source, whose errors have the downloads
+        // checked again.
+        tools::app_still_there("stopped before unpacking the firmware")?;
         let tmp = working.with_extension("partial");
         // What a stopped run left makes room first: the space check counts
         // on it.
@@ -894,6 +897,8 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     }
 
     rep.stage("assemble", "Building Thimsy for your device");
+    // Before the state says so: the next build can use the unpacked firmware.
+    tools::app_still_there("stopped before the first build step")?;
     let state = State {
         extracted: true,
         assembling: true,
@@ -906,6 +911,7 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             m.build.len(),
             describe(op)
         ));
+        tools::app_still_there("stopped before the next build step")?;
         run_op(op, &working, &package, &opts.profile, &release, rep)
             .with_context(|| format!("build step {} ({})", i + 1, describe(op)))?;
     }

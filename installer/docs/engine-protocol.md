@@ -122,6 +122,32 @@ The first event of a logged run is `log_file` with its path (without
   next step and for the error, result and `Finished:` lines, with a note
   that lines are missing. `clean` never removes logs.
 
+### When the app goes away
+
+A run whose app crashed or was ended is seen by nobody, and would keep the
+workspace or the card from the next one. So it ends by itself with
+`cancelled`, at a place where that does no harm:
+
+- `build`: within a download (its `.partial` stays, and the next build goes
+  on from it), before the firmware is unpacked, and before each build step.
+  An unpacking, a step or a check that has begun is finished first, and after
+  the last step so is the build.
+- `prepare`, and `flash` before it asks for the device: before each partition
+  is unpacked.
+- `flash`: until the first write is confirmed (see `flash` below).
+- `storage`: before the next file.
+- `sdcard-write`: until right before the first byte is erased.
+
+Once a device or a card is being erased or written, the run goes to its end.
+
+The engine knows that the app is gone when writing a line to it fails, and on
+Linux and macOS also when it gets a new parent process. The second counts only
+for a run as an app starts it: with `--json`, its output read through a pipe,
+and SIGHUP not ignored. A run started by hand goes on after its terminal is
+closed: under `nohup` (with `--json` too), or in the background with its
+output in a file. Without `--json`, messages that nobody reads any more
+(stderr) end nothing, not even a `flash` before its first write.
+
 ### Keeping the computer awake
 
 While it writes to a device or a card, the engine keeps the computer from
@@ -546,10 +572,9 @@ Before anything is written:
   `spd_dump` is also killed with the engine (Windows: it joins a
   kill-on-close job before it starts); on Linux and macOS SIGTERM, SIGINT and
   SIGHUP kill it before the engine exits.
-- If the app goes away (writing an event to it fails, or on Linux and macOS
-  the engine gets a new parent process) before the first "yes", `spd_dump`
-  is killed and the engine stops (`cancelled`), also when it goes away while
-  the checks above are still running. After that the flash runs to
+- If the app goes away (see "When the app goes away") before the first "yes",
+  `spd_dump` is killed and the engine stops (`cancelled`), also when it goes
+  away while the checks above are still running. After that the flash runs to
   its end: stopping in the middle of a partition is worse, and every further
   write still needs its own confirmation from the checked plan.
 
@@ -831,7 +856,10 @@ A failed `drivers` ends with the current state:
   card image (no GPT, a foreign or damaged table, an entry past the file's
   end, an image that runs into where the games drive goes) is
   `bad_package` too; nothing was written.
-- `cancelled`: the app went away before the first write was confirmed.
+- `cancelled`: the app went away, and the run ended before it had erased or
+  written anything on a device or a card, or (`storage`) between two files.
+  A `build` keeps what it downloaded and unpacked: the next one goes on from
+  there.
 - `drive_protected` (`sdcard-write`): the chosen drive may not be written
   -- a system disk, a partition, a fixed internal disk, a drive in use
   (mounted, swap, dm/md/LVM, or held by anything else the kernel knows of),
