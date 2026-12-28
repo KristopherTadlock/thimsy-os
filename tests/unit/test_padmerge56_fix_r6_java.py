@@ -72,6 +72,7 @@ public class BackSelectCheck {
     final InputManager mInputManager = new InputManager();
     volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;
     final AtomicInteger mNanoSlotWarned = new AtomicInteger();
+    final ThimsyDeviceKeys.FirstPad mNanoFirstPad = new ThimsyDeviceKeys.FirstPad();
     boolean mBackPressed, mBackLongPressActivated, mBackBrightnessMode, mRetroarchBlockOverride;
     boolean mRetroarchSelectDown;
     String mRetroarchSelectDevicePath;

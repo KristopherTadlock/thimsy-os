@@ -1,7 +1,6 @@
 {
- "table": null,
- "cases": [],
- "device": ["name", "vendor", "product", "sources", "external", "controller number"],
+ "device": ["name", "vendor", "product", "sources", "external", "controller number", "device id (its place in the list if not given)"],
+ "after": "the state goes on from the one above; without it the policy has just started",
  "player_one": [
   {"name": "the handheld alone", "devices": [["gpio-keys", "0001", "0001", "0x101", false, 0], ["retrogame_joypad", "484b", "1101", "0x1000511", false, 1]], "want": [1, 1]},
   {"name": "one controller, merged", "devices": [["gpio-keys", "0001", "0001", "0x101", false, 0], ["retrogame_joypad", "484b", "1101", "0x1000511", false, 1], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 2]], "want": [1, 1, 1]},
@@ -25,7 +24,19 @@
   {"name": "the virtual pads gammapad left behind", "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Thimsy Player 1", "045e", "0b13", "0x1000511", true, 1], ["Thimsy Player 2", "045e", "0b13", "0x1000511", true, 2], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 18]], "want": [1, 1, 0, 1]},
   {"name": "a device gone since it was listed", "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 1], null, ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 2]], "want": [1, 1, 1]},
   {"name": "no device at all", "devices": [], "want": []},
-  {"name": "gammapad runs: only its player 1, whatever is merged", "running": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Thimsy Player 1", "045e", "0b13", "0x1000511", true, 1], ["Thimsy Player 2", "045e", "0b13", "0x1000511", true, 2], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 18]], "want": [1, 1, 0, 0]}
+  {"name": "gammapad runs: only its player 1, whatever is merged", "running": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Thimsy Player 1", "045e", "0b13", "0x1000511", true, 1], ["Thimsy Player 2", "045e", "0b13", "0x1000511", true, 2], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 18]], "want": [1, 1, 0, 0]},
+  {"name": "the first one was numbered while Controller Enable was on, another connected since", "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 18, 5], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 1, 0]},
+  {"name": "the first one left: the later one has the lowest number and still does not take its place", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 0]},
+  {"name": "it came back", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 2, 10]], "want": [1, 0, 1]},
+  {"name": "both left", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17]], "want": [1]},
+  {"name": "and the other one is the first to connect", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 11]], "want": [1, 1]},
+  {"name": "two controllers with low numbers", "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 1], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 2, 5], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 3, 6]], "want": [1, 1, 0]},
+  {"name": "the first one left and another one connected: that one is the first", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 1], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 3, 6], ["8BitDo Ultimate Wireless", "2dc8", "3106", "0x1000511", true, 2, 8]], "want": [1, 0, 1]},
+  {"name": "the first one, back, has no claim to the place any more", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 1], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 3, 6], ["8BitDo Ultimate Wireless", "2dc8", "3106", "0x1000511", true, 2, 8], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 4, 9]], "want": [1, 0, 1, 0]},
+  {"name": "the first one of two", "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Xbox Wireless Controller", "045e", "0b13", "0x1000511", true, 18, 5], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 1, 0]},
+  {"name": "it left", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 0]},
+  {"name": "Controller Enable on", "after": true, "running": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["Thimsy Player 1", "045e", "0b13", "0x1000511", true, 1, 20], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 1, 0]},
+  {"name": "and off again: whoever is there is looked at anew", "after": true, "devices": [["retrogame_joypad", "484b", "1101", "0x1000511", false, 17], ["DualSense Wireless Controller", "054c", "0ce6", "0x1000511", true, 1, 9]], "want": [1, 1]}
  ],
  "merge_controllers": [
   ["", "", 1], ["0", "", 0], ["false", "1", 0], ["1", "0", 1], ["", "0", 0], ["", "off", 0], ["other", "0", 1]

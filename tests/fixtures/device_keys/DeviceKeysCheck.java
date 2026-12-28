@@ -256,35 +256,7 @@ public final class DeviceKeysCheck {
                     on == null ? 0 : Integer.parseInt(on.getString("product"), 16),
                     on == null ? null : on.getString("name")));
         }
-        // Which devices are player 1's, with gammapad ("running") or without it.
-        JSONArray playerOne = new JSONArray();
-        JSONArray po = doc.optJSONArray("player_one");
-        for (int i = 0; po != null && i < po.length(); i++) {
-            JSONObject c = po.getJSONObject(i);
-            JSONArray list = c.getJSONArray("devices");
-            ThimsyDeviceKeys.Device[] devices = new ThimsyDeviceKeys.Device[list.length()];
-            for (int j = 0; j < devices.length; j++) {
-                JSONArray d = list.optJSONArray(j);
-                devices[j] = d == null ? null : new ThimsyDeviceKeys.Device(d.getString(0),
-                        Integer.parseInt(d.getString(1), 16), Integer.parseInt(d.getString(2), 16),
-                        Integer.decode(d.getString(3)), d.getBoolean(4), d.getInt(5));
-            }
-            JSONArray got = new JSONArray();
-            for (boolean one : ThimsyDeviceKeys.playerOneDevices(c.optBoolean("running", false),
-                    c.optBoolean("merge", true), devices)) {
-                got.put(one ? 1 : 0);
-            }
-            playerOne.put(got);
-        }
-        JSONArray merged = new JSONArray();
-        JSONArray mc = doc.optJSONArray("merge_controllers");
-        for (int i = 0; mc != null && i < mc.length(); i++) {
-            merged.put(ThimsyDeviceKeys.mergeControllers(mc.getJSONArray(i).getString(0),
-                    mc.getJSONArray(i).getString(1)) ? 1 : 0);
-        }
         JSONObject result = new JSONObject();
-        result.put("player_one", playerOne);
-        result.put("merge_controllers", merged);
         result.put("wait_may_run", waits);
         result.put("other_controller", controllers);
         result.put("fn_hold", holds);

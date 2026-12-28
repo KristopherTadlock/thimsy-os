@@ -235,6 +235,7 @@ public final class PhoneWindowManager {
     private volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;
     private final java.util.concurrent.atomic.AtomicInteger mNanoSlotWarned =
             new java.util.concurrent.atomic.AtomicInteger();
+    private final ThimsyDeviceKeys.FirstPad mNanoFirstPad = new ThimsyDeviceKeys.FirstPad();
     private final ThimsyDeviceKeys.Presses mNanoPresses = new ThimsyDeviceKeys.Presses();
     private volatile int mNanoGuestBack;
     private boolean mBackPressed;
