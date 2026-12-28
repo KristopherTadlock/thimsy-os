@@ -71,6 +71,12 @@ inline float bannerColumn(const BannerCard& c, float panelW, float textW) {
     return std::min(textW, std::max(usual, panelW - (c.margin + c.padX) * 2.0f));
 }
 
+// drawText's y for the message in its card. The letters' baseline lies 0.8 of their height below it, at the
+// user's Font Size, which ps3::baselineToTopY() leaves out: larger letters sat too low.
+inline float bannerTextY(const BannerCard& c, float cardY, float cardH) {
+    return cardY + cardH * 0.5f + c.textPx * (0.34f - 0.8f);
+}
+
 // The size at which a picture covers a side x side square: its short side becomes the square's.
 inline void coverSize(int w, int h, int side, int64_t* tw, int64_t* th) {
     *tw = w >= h ? ((int64_t)side * w + h / 2) / h : side;

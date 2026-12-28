@@ -1103,7 +1103,7 @@ void NanoMenu::drawPhotoBanner() {
                                && mPs3ClockBarStamp >= 0.0f && nanophoto::sinceS(mEffectTime, mPs3ClockBarStamp) < 0.5f
                                && (mPs3ClockBarR - mPs3ClockBarL) > mn * 0.10f
                                && (mPs3ClockBarBot - mPs3ClockBarTop) > 4.0f;
-    float bx, by, bW, bH, bRad, tPadX, bFs, tColW, baseY;
+    float bx, by, bW, bH, bRad, tPadX, bFs, tColW, textY;
     if (clockBarFresh) {
         // COVER the clock bar at its exact rect; slide in from the right. Text uses the clock's own font
         // size and baseline so it lines up perfectly (vertically centred) with where the clock time sits.
@@ -1115,13 +1115,13 @@ void NanoMenu::drawPhotoBanner() {
         bFs   = ps3::fontScale(ps3::CLOCK_SIZE);
         tPadX = bH * 0.42f;
         tColW = bW - tPadX * 2.0f;
-        baseY = mPs3ClockBarBaseY;
+        textY = ps3::baselineToTopY(mPs3ClockBarBaseY, bFs);
     } else {
         bW = cardW; bH = cardH; bRad = fpx * 0.42f;
         bx = (W - cardW - margin) + (1.0f - vis) * (cardW + margin);
         by = fmaxf(mn * 0.130f, 64.0f);
         bFs = fs; tPadX = padX; tColW = colW;
-        baseY = by + bH * 0.5f + fpx * 0.34f;
+        textY = nanophoto::bannerTextY(card, by, bH);
     }
 
     // Frosted-glass body: an accent-tinted rounded frame at the OUTER extent (== the clock rect when
@@ -1160,7 +1160,7 @@ void NanoMenu::drawPhotoBanner() {
         shown = vs;
     }
     const float tx = bx + tPadX;
-    drawText(shown.c_str(), tx, ps3::baselineToTopY(baseY, bFs), bFs, iR, iG, iB, alpha);
+    drawText(shown.c_str(), tx, textY, bFs, iR, iG, iB, alpha);
 
     mNdsFontPref = prevFont;
     mTextOutlineMode = prevOutline;

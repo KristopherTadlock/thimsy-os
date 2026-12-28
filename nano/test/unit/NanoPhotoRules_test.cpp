@@ -64,6 +64,17 @@ TEST(NanoPhotoRules, ALongMessagesCardStaysOnTheScreen) {
     EXPECT_FLOAT_EQ(nanophoto::bannerColumn(c, 640, 570.0f), 570.0f);
 }
 
+// At the largest Font Size the letters sat 5 to 10 px too low in the card.
+TEST(NanoPhotoRules, TheMessageSitsInTheMiddleOfItsCardAtEveryFontSize) {
+    for (float size : {0.85f, 1.0f, 1.3f, 1.6f}) {
+        const auto c = nanophoto::bannerCard(640, 480, size);
+        const float cardH = c.textPx + c.padY * 2.0f;
+        const float baseline = nanophoto::bannerTextY(c, 64.0f, cardH) + 0.8f * 16.0f * c.scale * size;   // drawText's
+        EXPECT_NEAR(baseline, 64.0f + cardH * 0.5f + 0.34f * c.textPx, 0.01f);
+        EXPECT_LT(baseline + 0.5f * c.textPx, 64.0f + cardH);   // room for deep descenders too
+    }
+}
+
 TEST(NanoPhotoRules, APictureCoversTheSquare) {
     int64_t w = 0, h = 0;
     nanophoto::coverSize(4000, 3000, 150, &w, &h);
