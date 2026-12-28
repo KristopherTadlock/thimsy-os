@@ -107,7 +107,8 @@ build stops there when one fails or when a library they need is missing
 (`scripts/ci_host_libraries.sh` installs them on Ubuntu; or, without them, `docker
 compose run --rm build tests/before_build.sh linux` runs them in the Android
 build's container and `build.sh` finds that they passed). They do not run again
-while no file changes, nor for `--fetch` and make targets that make no image. The
+while no file changes, nor where GitHub's run for a push to `linux-next` passed on
+exactly these files (`THIMSY_TESTS_HERE=1` runs them here all the same), nor for `--fetch` and make targets that make no image. The
 image is made from `HEAD`, so an uncommitted change in what it takes from there
 (`nano/`, `libthimsy/`, `mods/`, `scripts/`) is refused: its tests would read
 the change. `scripts/build_both.sh` builds Android too and runs both's tests once.

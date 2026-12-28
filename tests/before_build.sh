@@ -5,10 +5,13 @@
 #
 # scripts/build.sh and scripts/build_144.sh run it for Android, linux/build.sh for Linux, and
 # scripts/build_both.sh once for both. Where they already passed on exactly these files (tests/tested.py) it says
-# so and runs nothing, so no build repeats another's tests.
+# so and runs nothing, so no build repeats another's tests. Nor does it where GitHub's passed on exactly these files,
+# for a push to linux-next (tests/tested.py github), but for Android's few that GitHub skips and this machine may be
+# able to run: those that need root, avbtool or the vendor's files under out/. Without a network, or with a change that is not committed, all run here.
 #
 # Usage: tests/before_build.sh android|linux|both
 #
+# THIMSY_TESTS_HERE=1: run them here, whatever GitHub's said. This machine's kernel and speed are not GitHub's.
 # THIMSY_TEST_JOBS and THIMSY_CXX_JOBS: how many run and compile at once. By default as many as there are
 # processors, at 2 GB of free memory each, up to 4 and 8: nothing else builds here meanwhile.
 #
@@ -35,6 +38,17 @@ stop() {
 files="$(python3 -I tests/tested.py digest 2>/dev/null)" || files=""
 if [ -n "$files" ] && python3 -I tests/tested.py passed "$image" "$files"; then
   echo "before_build: $name tests already passed on exactly these files (out/.tests-passed; delete it to run them again)"
+  exit 0
+fi
+if [ -n "$files" ] && [ "${THIMSY_TESTS_HERE:-}" != 1 ] && run="$(python3 -I tests/tested.py github)"; then
+  echo "before_build: GitHub ran both images' tests on exactly these files, and they passed: $run (THIMSY_TESTS_HERE=1 runs them here)"
+  if [ "$image" != linux ]; then
+    echo "before_build: here the tests that GitHub skips for want of root, avbtool or the vendor's files, where this machine has them"
+    THIMSY_IMAGE="$image" bash tests/run.sh quick -k test_as_owner -k test_dtbo -k test_patch_vendor -k test_sprd_ \
+      -k test_vendor_patches || stop "a test that GitHub skips failed; the lines above say which"
+  fi
+  [ "$(python3 -I tests/tested.py digest)" = "$files" ] || stop "files of the checkout changed meanwhile; start the build again"
+  python3 -I tests/tested.py record "github-$image" "$files"
   exit 0
 fi
 
