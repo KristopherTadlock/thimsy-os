@@ -2280,6 +2280,7 @@ void NanoMenu::overlayGoToLauncher() {
         ps3HomeLanding();
         mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
         mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
+        returnPlaceTick();   // a search launch's place, in the first picture already
     }
     // The Back that is still held (and any other key or direction) acts on nothing.
     mAnbernicArmed = mAnbernicHeld = false;

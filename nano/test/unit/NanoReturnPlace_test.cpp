@@ -138,6 +138,14 @@ TEST(ReturnPlace, ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn) {
     EXPECT_FALSE(usesProperty(true, false, false, true));    // DSi
 }
 
+// An overlay that ends with its game reads the place and leaves it for the home that takes over.
+TEST(ReturnPlace, ThePlaceIsTheHomesNotTheEndingOverlays) {
+    EXPECT_TRUE(takesProperty(false, false));   // a home
+    EXPECT_TRUE(takesProperty(false, true));
+    EXPECT_TRUE(takesProperty(true, false));    // Android's overlay is the home itself
+    EXPECT_FALSE(takesProperty(true, true));    // Linux
+}
+
 // The place a search hit gets is the hit's own game in every entry state: the lists the search was opened
 // from play no part in it.
 TEST(ReturnPlace, TheHitsOwnGameWhateverTheListItWasOpenedFromHeld) {
