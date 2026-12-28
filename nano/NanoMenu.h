@@ -5870,6 +5870,7 @@ private:
     bool   videoIconExists(const std::string& videoPath);   // 'v' poster present on disk? (def in NanoMenuPhotos.cpp)
     GLuint videoPosterTex(const std::string& videoPath);       // to draw now; asks for it when it is not read yet (def in NanoMenuPhotos.cpp)
     GLuint videoRowIcon(const Ps3Item& it, GLuint* nmap = nullptr);   // a row's icon, the poster for a video that has one; *nmap: 0 with a poster
+    void   videoPosterGone(const std::string& videoPath);      // its file is not there: a new one is made
     void   videoPosterTick(bool frame);                        // uploads what the worker has read; frame: once per frame, lets go of what is over the limit
     void   videoIconInvalidate(const std::string& videoPath);  // drop + free a cached icon texture
     void   videoIconGrabCurrentFrame();                        // render thread, GL current: FBO grab of the live frame

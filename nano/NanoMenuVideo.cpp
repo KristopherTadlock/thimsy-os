@@ -753,6 +753,21 @@ void NanoMenu::videoPosterTick(bool frame) {
     for (const GLuint t : mVidPosters.frame()) glDeleteTextures(1, &t);
 }
 
+// The poster is not on the drive any more (it was damaged, or cleared from the cache by an older build):
+// the video is one without a poster, and gets a new one as videoThumbEnqueueMissing's do.
+void NanoMenu::videoPosterGone(const std::string& videoPath) {
+    for (auto& v : mVideos) {
+        if (v.file != videoPath) continue;
+        if (!v.hasIcon) return;
+        v.hasIcon = false;
+        if (v.w <= 0 && v.h <= 0 && v.vcodec.empty()) return;
+        const auto waiting = mVidThumbQueue.begin() + (ptrdiff_t)mVidThumbQIdx;
+        if (std::find(waiting, mVidThumbQueue.end(), videoPath) == mVidThumbQueue.end())
+            mVidThumbQueue.push_back(videoPath);
+        return;
+    }
+}
+
 // A new poster was written: the row reads it when it is next drawn.
 void NanoMenu::videoIconInvalidate(const std::string& videoPath) {
     const GLuint t = mVidPosters.forget(videoPath);

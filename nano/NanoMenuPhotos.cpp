@@ -324,15 +324,19 @@ GLuint NanoMenu::videoPosterTex(const std::string& videoPath) {
     uint64_t ticket = 0;
     const GLuint tex = mVidPosters.draw(videoPath, &ticket);
     if (ticket == 0) return tex;
-    struct Pixels { std::vector<uint8_t> px; int w = 0, h = 0; };
+    struct Pixels { std::vector<uint8_t> px; int w = 0, h = 0; bool gone = false; };
     auto pic = std::make_shared<Pixels>();
     mediaWorkerPost(mPosterReader,
         [pic, file = photoCacheFile(videoPath, 0, 0, 'v')](std::string&) {
-            return photoCachePixels565(file, &pic->px, &pic->w, &pic->h);
+            const bool ok = photoCachePixels565(file, &pic->px, &pic->w, &pic->h);
+            pic->gone = !ok && access(file.c_str(), F_OK) != 0 && errno == ENOENT;
+            return ok;
         },
         [this, pic, ticket, videoPath](bool ok, const std::string&) {
-            if (mVidPosters.landed(videoPath, ticket) && ok)
-                mVidPosters.put(videoPath, texFrom565(pic->px, pic->w, pic->h));
+            if (mVidPosters.landed(videoPath, ticket)) {
+                if (ok) mVidPosters.put(videoPath, texFrom565(pic->px, pic->w, pic->h));
+                else if (pic->gone) videoPosterGone(videoPath);
+            }
             mDisplayDirty = true;   // drawn, and the next rows ask for theirs
         });
     return tex;
@@ -344,23 +348,44 @@ bool NanoMenu::videoIconExists(const std::string& videoPath) {
     if (videoPath.empty()) return false;
     return access(photoCacheFile(videoPath, 0, 0, 'v').c_str(), F_OK) == 0;
 }
-// LRU-bound the cache dir to ~96 MB (oldest-mtime first). Runs on the scan thread.
-static void photoThumbCacheGc() {
+// The posters of the video library's videos, from its file. False when that cannot be read.
+static bool postersInUse(const std::string& videoLibrary, std::set<std::string>* files) {
+    const int fd = open(videoLibrary.c_str(), O_RDONLY);
+    if (fd < 0) return errno == ENOENT;
+    struct stat st;
+    std::string text;
+    bool ok = fstat(fd, &st) == 0;
+    if (ok) {
+        text.resize((size_t)st.st_size);
+        ok = readFull(fd, &text[0], text.size());
+    }
+    close(fd);
+    if (ok && text.empty()) return true;
+    njson::Value root;
+    if (!ok || !njson::parse(text, &root) || !root.isObject()) return false;
+    if (const njson::Value* vids = root.find("videos"); vids && vids->isArray())
+        for (const auto& v : vids->arr)
+            if (v.isObject() && v.getInt("icon", 0) != 0) files->insert(photoCacheFile(v.getString("file"), 0, 0, 'v'));
+    return true;
+}
+
+// LRU-bound the cache dir to ~96 MB (oldest-mtime first). Runs on the scan thread. The posters of the video
+// library are neither counted nor deleted: only the rows drawn touch theirs, and the picture a player chose
+// with Change Icon is nowhere else.
+static void photoThumbCacheGc(const std::string& videoLibrary) {
+    std::set<std::string> posters;
+    if (!postersInUse(videoLibrary, &posters)) return;
     DIR* d = opendir(kThumbCacheDir); if (!d) return;
-    struct Ent { std::string path; off_t sz; time_t mt; };
-    std::vector<Ent> ents; long long total = 0;
+    std::vector<nanophoto::CachedPic> pics;
     struct dirent* e;
     while ((e = readdir(d)) != nullptr) {
         if (e->d_name[0] == '.') continue;
         std::string p = std::string(kThumbCacheDir) + "/" + e->d_name;
         struct stat st; if (stat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        ents.push_back({p, st.st_size, st.st_mtime}); total += (long long)st.st_size;
+        pics.push_back({p, (int64_t)st.st_size, (int64_t)st.st_mtime});
     }
     closedir(d);
-    const long long cap = 96LL * 1024 * 1024;
-    if (total <= cap) return;
-    std::sort(ents.begin(), ents.end(), [](const Ent& a, const Ent& b){ return a.mt < b.mt; });
-    for (auto& en : ents) { if (total <= cap) break; if (unlink(en.path.c_str()) == 0) total -= (long long)en.sz; }
+    for (const auto& p : nanophoto::picsToDrop(std::move(pics), posters, 96LL * 1024 * 1024)) unlink(p.c_str());
 }
 
 GLuint NanoMenu::photoDecodeTex(const std::string& path, int maxDim, int* outW, int* outH) {
@@ -729,7 +754,7 @@ void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, cons
             photoCacheWrite565(cf, px.data(), dw, dh);
         usleep(4000);
     }
-    photoThumbCacheGc();
+    photoThumbCacheGc(mVideoFile->path());
 }
 
 void NanoMenu::photoDrainScanResults() {

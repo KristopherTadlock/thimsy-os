@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -124,6 +125,27 @@ inline std::vector<std::string> coverFiles(const std::string& track, bool trackF
     std::sort(found.begin(), found.end());
     std::vector<std::string> out;
     for (auto& f : found) out.push_back(std::move(f.second));
+    return out;
+}
+
+// The thumbnail cache's files to delete, those not used for the longest first, until the rest is at most
+// `cap` bytes. The files in `keep` stay and do not count.
+struct CachedPic {
+    std::string file;
+    int64_t bytes = 0;
+    int64_t mtime = 0;   // set when it is read, too
+};
+inline std::vector<std::string> picsToDrop(std::vector<CachedPic> pics, const std::set<std::string>& keep, int64_t cap) {
+    pics.erase(std::remove_if(pics.begin(), pics.end(), [&keep](const CachedPic& p) { return keep.count(p.file) > 0; }),
+               pics.end());
+    std::sort(pics.begin(), pics.end(), [](const CachedPic& a, const CachedPic& b) { return a.mtime < b.mtime; });
+    int64_t total = 0;
+    for (const auto& p : pics) total += p.bytes;
+    std::vector<std::string> out;
+    for (size_t i = 0; i < pics.size() && total > cap; i++) {
+        out.push_back(pics[i].file);
+        total -= pics[i].bytes;
+    }
     return out;
 }
 
