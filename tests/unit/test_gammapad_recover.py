@@ -25,7 +25,7 @@ CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "boo
        "bool GamepadManager::screenMapOn() const {", "bool GamepadManager::hotkeyPress(",
        "bool GamepadManager::mouseEvent(", "void GamepadManager::updateBrowserMode() {",
        "bool GamepadManager::menuTakesPad() {", "bool GamepadManager::menuTakesPadFromModes() {",
-       "void GamepadManager::handToPad(int code) {")
+       "void GamepadManager::handToPad(int code) {", "void GamepadManager::mappedRelease(")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
                  "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
 
@@ -154,15 +154,17 @@ struct VirtualGamepad {
     std::set<int> down;
     std::map<int, int> axes, presses, releases;
     int written = 0;
+    bool unread = false;   // events with no SYN after them, which Android does not see
     void setSource(int) {}
     bool writeEvent(const struct input_event& ev) {
         ++written;
+        unread = true;
         if (ev.type == EV_KEY && ev.value) { down.insert(ev.code); ++presses[ev.code]; }
         if (ev.type == EV_KEY && !ev.value) { down.erase(ev.code); ++releases[ev.code]; }
         if (ev.type == EV_ABS) axes[ev.code] = ev.value;
         return true;
     }
-    void writeSyn() {}
+    void writeSyn() { unread = false; }
 };
 struct VirtualKeyboard {
     std::set<int> down;
@@ -285,6 +287,7 @@ public:
     bool screenMapOn() const;
     bool hotkeyPress(const struct input_event& ev);
     void handToPad(int code);
+    void mappedRelease(int memberId, const struct input_event& ev, bool sourceNintendo);
     bool mouseEvent(int memberId, const struct input_event& ev, bool sourceNintendo);
     void updateBrowserMode();
     bool menuTakesPad();
@@ -984,6 +987,34 @@ static void aButtonPressedWithTheFunctionButtonIsNoModes() {
     }
 }
 
+// The function button and Select is one hotkey, also with a Start held that a mode has.
+static void aModesButtonIsNotPressedAgainUnderTheFunctionButton() {
+    for (int key : {static_cast<int>(BTN_MODE), static_cast<int>(KEY_F10)}) {
+        for (int held : {BTN_START, BTN_SELECT}) {
+            for (bool mouse : {true, false}) {
+                const int other = held == BTN_START ? BTN_SELECT : BTN_START;
+                GamepadManager m;
+                const int fd = m.add(1);
+                auto& pad = m.mPads[1];
+                auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+                m.mDevices.at(fd).discoveredKeys.insert(key);
+                m.mScreenMapMode->only = {{EV_KEY, held}};
+                m.turn(mode, true);
+                auto press = [&](int code, int value) {
+                    frame(fd, {{EV_KEY, code, value}});
+                    m.handleInputEvent(fd);
+                };
+                press(held, 1);
+                press(key, 1);
+                press(other, 1);
+                EXPECT((pad.down == std::set<int>{key, other}) && (mode.held == std::set<int>{held}));
+                for (int code : {other, held, key}) press(code, 0);
+                EXPECT(pad.down.empty() && mode.held.empty() && pad.presses[held] == 0);
+            }
+        }
+    }
+}
+
 static void theHotkeyComboInMouseMode() {
     for (int first : {BTN_SELECT, BTN_START}) {
         const int second = first == BTN_SELECT ? BTN_START : BTN_SELECT;
@@ -1039,6 +1070,48 @@ static void theHotkeyComboWithTheScreenMapper() {
             press(BTN_START, 1);
             EXPECT(pad.down.empty() && mode.held.count(BTN_START) == 1);   // on its own it is the mapper's again
         }
+    }
+}
+
+// Mouse mode over the screen mapper: Android sees each button of a hotkey let go of, though mouse mode takes the SYNs.
+static void aHotkeyWithBothModesOn() {
+    std::vector<int> order = {BTN_TR, BTN_SELECT, BTN_START};
+    do {
+        GamepadManager m;
+        const int fd = m.add(1);
+        auto& pad = m.mPads[1];
+        for (int code : order) m.mScreenMapMode->only.insert({EV_KEY, code});
+        m.turn(*m.mScreenMapMode, true);
+        m.turn(*m.mMouseMode, true);
+        auto press = [&](int code, int value) {
+            frame(fd, {{EV_KEY, code, value}});
+            m.handleInputEvent(fd);
+        };
+        for (int code : {BTN_START, BTN_SELECT, BTN_TR}) press(code, 1);
+        EXPECT((pad.down == std::set<int>{BTN_TR, BTN_SELECT, BTN_START}) && !pad.unread);
+        for (int code : order) {
+            press(code, 0);
+            EXPECT(pad.down.count(code) == 0 && !pad.unread);
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+
+// Select + R1 held for mouse mode ends with a hotkey's press that mouse mode is not told of.
+static void theEmulatorsMenuEndsMouseModesCombo() {
+    for (int last : {BTN_START, BTN_TL}) {
+        GamepadManager m;
+        const int fd = m.add(1);
+        m.mScreenMapMode->only = {{EV_KEY, BTN_A}};
+        if (last == BTN_TL) m.mScreenMapMode->only.insert({EV_KEY, BTN_START});
+        m.turn(*m.mScreenMapMode, true);
+        auto press = [&](int code) {
+            frame(fd, {{EV_KEY, code, 1}});
+            m.handleInputEvent(fd);
+        };
+        for (int code : {BTN_TR, BTN_SELECT, last == BTN_TL ? BTN_START : BTN_TL}) press(code);
+        EXPECT(m.mMouseMode->lost == 0);
+        press(last);
+        EXPECT((m.mPads[1].down == std::set<int>{BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) && m.mMouseMode->lost == 1);
     }
 }
 
@@ -1501,8 +1574,11 @@ int main() {
     aModeStartingInAChordRunsNoHotkeyTwice();
     theSystemsKeysAreNotMouseModes();
     aButtonPressedWithTheFunctionButtonIsNoModes();
+    aModesButtonIsNotPressedAgainUnderTheFunctionButton();
     theHotkeyComboInMouseMode();
     theHotkeyComboWithTheScreenMapper();
+    aHotkeyWithBothModesOn();
+    theEmulatorsMenuEndsMouseModesCombo();
     theEmulatorsMenuInAMode();
     nanosMenuHasThePadWithAModeOn();
     aMenuOfTouchOnlyLeavesTheModeAlone();
