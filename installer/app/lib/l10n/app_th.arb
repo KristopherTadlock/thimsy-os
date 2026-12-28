@@ -25,6 +25,7 @@
   "androidTitle": "การสร้างและแฟลชจาก Android จะมาในเวอร์ชันถัดไป",
   "androidBody": "ตอนนี้ โปรดใช้ตัวติดตั้ง Thimsy บนคอมพิวเตอร์ Windows, Linux หรือ macOS",
   "needsWindowsTitle": "ใช้พีซี Windows",
+  "useAnotherPc": "ใช้พีซีเครื่องอื่น",
   "needsWindowsDefault": "อุปกรณ์นี้ติดตั้งได้จากพีซี Windows เท่านั้น โปรดเปิดตัวติดตั้ง Thimsy บน Windows เพื่อดำเนินการต่อ",
   "buildExportAnyway": "สร้างและส่งออกต่อไป",
   "spaceTitle": "พื้นที่ว่างไม่พอ",

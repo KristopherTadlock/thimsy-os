@@ -463,7 +463,9 @@ class _DeviceCard extends StatelessWidget {
             icon: Icons.warning_amber,
             // A Linux boot-card device needs Linux to write its card,
             // never Windows.
-            text: device.linux ? l.badgeNeedsLinux : l.badgeNeedsWindows,
+            text: device.linux
+                ? l.badgeNeedsLinux
+                : otherPcText(l, host, l.badgeNeedsWindows),
             color: scheme.error,
           )
         : !device.supported

@@ -25,6 +25,7 @@
   "androidTitle": "البناء والتثبيت من Android سيأتيان في إصدار لاحق",
   "androidBody": "في الوقت الحالي، شغّل مثبّت Thimsy على حاسوب يعمل بنظام Windows أو Linux أو macOS.",
   "needsWindowsTitle": "استخدم حاسوبًا يعمل بنظام Windows",
+  "useAnotherPc": "استخدم حاسوبًا آخر",
   "needsWindowsDefault": "لا يمكن تثبيت هذا الجهاز إلا من حاسوب يعمل بنظام Windows. شغّل مثبّت Thimsy على Windows للمتابعة.",
   "buildExportAnyway": "البناء والتصدير على أي حال",
   "spaceTitle": "لا توجد مساحة خالية كافية",

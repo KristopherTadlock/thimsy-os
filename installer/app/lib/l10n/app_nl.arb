@@ -25,6 +25,7 @@
   "androidTitle": "Bouwen en flashen vanaf Android komt in een latere versie",
   "androidBody": "Gebruik het Thimsy-installatieprogramma voorlopig op een computer met Windows, Linux of macOS.",
   "needsWindowsTitle": "Gebruik een Windows-pc",
+  "useAnotherPc": "Gebruik een andere pc",
   "needsWindowsDefault": "Dit apparaat kan alleen vanaf een Windows-pc worden geïnstalleerd. Start het Thimsy-installatieprogramma op Windows om verder te gaan.",
   "buildExportAnyway": "Toch bouwen en exporteren",
   "spaceTitle": "Onvoldoende vrije ruimte",

@@ -25,6 +25,7 @@
   "androidTitle": "Montar e gravar pelo Android chega numa versão futura",
   "androidBody": "Por enquanto, execute o Instalador do Thimsy num computador com Windows, Linux ou macOS.",
   "needsWindowsTitle": "Use um PC com Windows",
+  "useAnotherPc": "Use outro PC",
   "needsWindowsDefault": "Este dispositivo só pode ser instalado a partir de um PC com Windows. Execute o Instalador do Thimsy no Windows para continuar.",
   "buildExportAnyway": "Montar e exportar mesmo assim",
   "spaceTitle": "Espaço livre insuficiente",

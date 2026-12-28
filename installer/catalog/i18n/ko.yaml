@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "다시 시작되면 케이블 뽑기"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "케이블을 뽑으세요. 전원 버튼과 볼륨 다운 버튼을 60초 이상 누른 다음, 계속 누른 채로 USB 케이블을 연결하세요. 설치가 시작될 때까지 계속 누르고 계세요. {device}을(를) 인식하는 데 30초 이상 걸릴 수 있습니다."
 "Updating checksums": "체크섬 업데이트 중"
+"Use a PC with an Intel or AMD processor": "Intel 또는 AMD 프로세서가 있는 PC 사용하기"
 "Use a Windows PC": "Windows PC 사용하기"
 "Use the firmware version the catalog lists for this device.": "카탈로그에 이 기기용으로 나와 있는 펌웨어 버전을 사용하세요."
 "Use the volume keys to choose Unlock, then press Power.": "볼륨 버튼으로 \"Unlock\"을 선택한 다음 전원 버튼을 누르세요."

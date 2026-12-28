@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "Kabel beim Neustart abziehen"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Zieh das Kabel ab. Halte die Ein/Aus-Taste und die Leiser-Taste mindestens 60 Sekunden lang gedrückt und schließe dann, während du sie weiter hältst, das USB-Kabel an. Halte sie gedrückt, bis die Installation beginnt; es kann 30 Sekunden oder länger dauern, bis dein {device} gefunden wird."
 "Updating checksums": "Prüfsummen werden aktualisiert"
+"Use a PC with an Intel or AMD processor": "PC mit Intel- oder AMD-Prozessor verwenden"
 "Use a Windows PC": "Windows-PC verwenden"
 "Use the firmware version the catalog lists for this device.": "Verwende die Firmware-Version, die der Katalog für dieses Gerät angibt."
 "Use the volume keys to choose Unlock, then press Power.": "Wähle mit den Lautstärketasten „Unlock“ und drücke dann die Ein/Aus-Taste."

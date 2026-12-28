@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "Отсоедините кабель, когда устройство перезагрузится"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Отсоедините кабель. Удерживайте кнопку питания и кнопку уменьшения громкости не менее 60 секунд, затем, не отпуская их, подключите USB-кабель. Не отпускайте, пока не начнётся установка; обнаружение {device} может занять 30 секунд и больше."
 "Updating checksums": "Обновление контрольных сумм"
+"Use a PC with an Intel or AMD processor": "Используйте ПК с процессором Intel или AMD"
 "Use a Windows PC": "Используйте ПК с Windows"
 "Use the firmware version the catalog lists for this device.": "Используйте версию прошивки, указанную в каталоге для этого устройства."
 "Use the volume keys to choose Unlock, then press Power.": "Кнопками громкости выберите «Unlock», затем нажмите кнопку питания."

@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "Yeniden başladığında kabloyu çıkarın"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Kabloyu çıkarın. Güç ve Sesi Kısma tuşlarını en az 60 saniye basılı tutun, ardından bırakmadan USB kablosunu takın. Kurulum başlayana kadar basılı tutmaya devam edin; {device} cihazının bulunması 30 saniye veya daha uzun sürebilir."
 "Updating checksums": "Sağlama toplamları güncelleniyor"
+"Use a PC with an Intel or AMD processor": "Intel veya AMD işlemcili bir bilgisayar kullanın"
 "Use a Windows PC": "Windows PC kullanın"
 "Use the firmware version the catalog lists for this device.": "Katalogda bu cihaz için belirtilen yazılım sürümünü kullanın."
 "Use the volume keys to choose Unlock, then press Power.": "Ses tuşlarıyla \"Unlock\" seçeneğini seçin, ardından Güç tuşuna basın."

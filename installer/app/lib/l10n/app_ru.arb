@@ -25,6 +25,7 @@
   "androidTitle": "Сборка и прошивка с Android появятся в следующей версии",
   "androidBody": "Пока запускайте установщик Thimsy на компьютере с Windows, Linux или macOS.",
   "needsWindowsTitle": "Используйте компьютер с Windows",
+  "useAnotherPc": "Используйте другой компьютер",
   "needsWindowsDefault": "Это устройство можно установить только с компьютера под Windows. Запустите установщик Thimsy в Windows, чтобы продолжить.",
   "buildExportAnyway": "Всё равно собрать и экспортировать",
   "spaceTitle": "Недостаточно свободного места",

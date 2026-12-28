@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "ถอดสายเมื่อเครื่องรีสตาร์ท"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "ถอดสาย กดปุ่มเปิด/ปิดและปุ่มลดเสียงค้างไว้อย่างน้อย 60 วินาที จากนั้นเสียบสาย USB ขณะที่ยังกดอยู่ กดค้างไว้จนกว่าการติดตั้งจะเริ่ม การตรวจพบ {device} อาจใช้เวลา 30 วินาทีขึ้นไป"
 "Updating checksums": "กำลังอัปเดตเช็กซัม"
+"Use a PC with an Intel or AMD processor": "ใช้พีซีที่ใช้โปรเซสเซอร์ Intel หรือ AMD"
 "Use a Windows PC": "ใช้พีซี Windows"
 "Use the firmware version the catalog lists for this device.": "ใช้เฟิร์มแวร์เวอร์ชันที่แค็ตตาล็อกระบุไว้สำหรับอุปกรณ์นี้"
 "Use the volume keys to choose Unlock, then press Power.": "ใช้ปุ่มปรับเสียงเพื่อเลือก \"Unlock\" แล้วกดปุ่มเปิด/ปิด"

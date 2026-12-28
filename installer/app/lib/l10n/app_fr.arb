@@ -25,6 +25,7 @@
   "androidTitle": "La construction et l'installation depuis Android arriveront dans une version ultérieure",
   "androidBody": "Pour l'instant, utilisez le programme d'installation Thimsy sur un ordinateur Windows, Linux ou macOS.",
   "needsWindowsTitle": "Utilisez un PC Windows",
+  "useAnotherPc": "Utilisez un autre PC",
   "needsWindowsDefault": "Cet appareil ne peut être installé que depuis un PC Windows. Lancez le programme d'installation Thimsy sous Windows pour continuer.",
   "buildExportAnyway": "Construire et exporter quand même",
   "spaceTitle": "Espace libre insuffisant",

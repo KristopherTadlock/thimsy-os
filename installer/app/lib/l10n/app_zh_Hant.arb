@@ -25,6 +25,7 @@
   "androidTitle": "從 Android 建置與刷寫將於之後的版本提供",
   "androidBody": "目前請在 Windows、Linux 或 macOS 電腦上執行 Thimsy 安裝程式。",
   "needsWindowsTitle": "請使用 Windows 電腦",
+  "useAnotherPc": "請使用其他電腦",
   "needsWindowsDefault": "此裝置只能從 Windows 電腦安裝。請在 Windows 上執行 Thimsy 安裝程式以繼續。",
   "buildExportAnyway": "仍要建置並匯出",
   "spaceTitle": "可用空間不足",

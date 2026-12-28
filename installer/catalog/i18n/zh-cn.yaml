@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "重启时拔掉数据线"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "拔掉数据线。按住电源键和音量减键至少 60 秒，然后在不松开的情况下插入 USB 数据线。一直按住，直到安装开始；找到 {device} 可能需要 30 秒或更久。"
 "Updating checksums": "正在更新校验和"
+"Use a PC with an Intel or AMD processor": "使用配备 Intel 或 AMD 处理器的电脑"
 "Use a Windows PC": "使用 Windows 电脑"
 "Use the firmware version the catalog lists for this device.": "请使用目录中为此设备列出的固件版本。"
 "Use the volume keys to choose Unlock, then press Power.": "用音量键选择“Unlock”，然后按电源键。"

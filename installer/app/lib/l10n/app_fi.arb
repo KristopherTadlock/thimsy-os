@@ -25,6 +25,7 @@
   "androidTitle": "Rakentaminen ja asentaminen Androidista tulee myöhemmässä versiossa",
   "androidBody": "Käytä toistaiseksi Thimsy-asennusohjelmaa Windows-, Linux- tai macOS-tietokoneella.",
   "needsWindowsTitle": "Käytä Windows-tietokonetta",
+  "useAnotherPc": "Käytä toista tietokonetta",
   "needsWindowsDefault": "Tämän laitteen voi asentaa vain Windows-tietokoneelta. Jatka käynnistämällä Thimsy-asennusohjelma Windowsissa.",
   "buildExportAnyway": "Rakenna ja vie silti",
   "spaceTitle": "Vapaata tilaa ei ole tarpeeksi",

@@ -76,6 +76,14 @@ pub fn arm_text(d: &Device) -> String {
         .replace("{device}", &d.name)
 }
 
+/// The refusal on such a PC. It is a Windows PC already: the usual "Use a
+/// Windows PC" would send the user in circles.
+pub fn arm_error(d: &Device) -> anyhow::Error {
+    EngineError::new(Code::UnsupportedHost, arm_text(d))
+        .hint("Use a PC with an Intel or AMD processor")
+        .into()
+}
+
 /// Whether this PC's own processor is ARM.
 fn arm_pc() -> bool {
     test_arm().unwrap_or_else(native_arm)
@@ -684,9 +692,7 @@ pub fn replace_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
         return Ok(());
     }
     if arm_pc() {
-        return Err(EngineError::new(Code::UnsupportedHost, arm_text(d))
-            .hint("Use a Windows PC")
-            .into());
+        return Err(arm_error(d));
     }
     test_replace(d, rep).unwrap_or_else(|| platform_replace(d, rep))
 }
@@ -1918,8 +1924,11 @@ pub(crate) mod tests {
             replace_for(d, Host::Windows, &rep),
         ] {
             let err = r.unwrap_err();
-            assert_eq!(crate::error::code_of(&err).0, Code::UnsupportedHost);
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::UnsupportedHost);
             assert!(err.to_string().contains(&d.name), "{err}");
+            // Not "Use a Windows PC": this is one.
+            assert!(hint.unwrap().contains("Intel or AMD"));
         }
         // WinUSB is there: it installs like any other PC, with nothing to
         // add.

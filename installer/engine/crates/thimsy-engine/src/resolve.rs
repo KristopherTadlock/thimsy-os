@@ -466,10 +466,13 @@ pub fn host_text(d: &Device, host: Host) -> String {
 
 /// Fails with `unsupported_host` when this computer can't install the device.
 pub fn require_host(d: &Device, host: Host) -> Result<()> {
-    if install_here(d, host) == InstallSupport::None {
+    if d.install_on(host) == InstallSupport::None {
         return Err(EngineError::new(Code::UnsupportedHost, host_text(d, host))
             .hint("Use a Windows PC")
             .into());
+    }
+    if crate::drivers::no_driver_for_arm(d, host) {
+        return Err(crate::drivers::arm_error(d));
     }
     Ok(())
 }

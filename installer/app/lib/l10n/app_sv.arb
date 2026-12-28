@@ -25,6 +25,7 @@
   "androidTitle": "Bygga och flasha från Android kommer i en senare version",
   "androidBody": "Kör tills vidare Thimsy-installationsprogrammet på en dator med Windows, Linux eller macOS.",
   "needsWindowsTitle": "Använd en Windows-dator",
+  "useAnotherPc": "Använd en annan dator",
   "needsWindowsDefault": "Den här enheten kan bara installeras från en Windows-dator. Kör Thimsy-installationsprogrammet i Windows för att fortsätta.",
   "buildExportAnyway": "Bygg och exportera ändå",
   "spaceTitle": "Inte tillräckligt med ledigt utrymme",

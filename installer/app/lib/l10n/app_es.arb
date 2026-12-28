@@ -25,6 +25,7 @@
   "androidTitle": "Compilar e instalar desde Android llegará en una versión posterior",
   "androidBody": "Por ahora, usa el instalador de Thimsy en un ordenador con Windows, Linux o macOS.",
   "needsWindowsTitle": "Usa un PC con Windows",
+  "useAnotherPc": "Usa otro PC",
   "needsWindowsDefault": "Este dispositivo solo se puede instalar desde un PC con Windows. Ejecuta el instalador de Thimsy en Windows para continuar.",
   "buildExportAnyway": "Compilar y exportar de todos modos",
   "spaceTitle": "No hay suficiente espacio libre",

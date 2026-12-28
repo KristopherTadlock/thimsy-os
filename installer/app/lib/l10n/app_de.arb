@@ -25,6 +25,7 @@
   "androidTitle": "Erstellen und Flashen unter Android kommt in einer späteren Version",
   "androidBody": "Verwenden Sie das Thimsy-Installationsprogramm vorerst auf einem Computer mit Windows, Linux oder macOS.",
   "needsWindowsTitle": "Windows-PC verwenden",
+  "useAnotherPc": "Anderen PC verwenden",
   "needsWindowsDefault": "Dieses Gerät kann nur von einem Windows-PC aus installiert werden. Starten Sie das Thimsy-Installationsprogramm unter Windows, um fortzufahren.",
   "buildExportAnyway": "Trotzdem erstellen und exportieren",
   "spaceTitle": "Nicht genügend freier Speicherplatz",

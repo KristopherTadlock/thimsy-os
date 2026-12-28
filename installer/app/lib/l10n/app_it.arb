@@ -25,6 +25,7 @@
   "androidTitle": "La creazione e il flashing da Android arriveranno in una versione successiva",
   "androidBody": "Per ora, usa il programma di installazione Thimsy su un computer Windows, Linux o macOS.",
   "needsWindowsTitle": "Usa un PC Windows",
+  "useAnotherPc": "Usa un altro PC",
   "needsWindowsDefault": "Questo dispositivo può essere installato solo da un PC Windows. Avvia il programma di installazione Thimsy su Windows per continuare.",
   "buildExportAnyway": "Crea ed esporta comunque",
   "spaceTitle": "Spazio libero insufficiente",

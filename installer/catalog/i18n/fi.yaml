@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "Irrota kaapeli, kun laite käynnistyy uudelleen"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Irrota kaapeli. Pidä virtapainiketta ja äänenvoimakkuuden vähennyspainiketta painettuina vähintään 60 sekuntia ja kytke sitten USB-kaapeli niitä päästämättä. Pidä painettuna, kunnes asennus alkaa; {device}-laitteen löytyminen voi kestää 30 sekuntia tai kauemmin."
 "Updating checksums": "Päivitetään tarkistussummia"
+"Use a PC with an Intel or AMD processor": "Käytä tietokonetta, jossa on Intelin tai AMD:n suoritin"
 "Use a Windows PC": "Käytä Windows-tietokonetta"
 "Use the firmware version the catalog lists for this device.": "Käytä laiteohjelmistoversiota, jonka luettelo ilmoittaa tälle laitteelle."
 "Use the volume keys to choose Unlock, then press Power.": "Valitse äänenvoimakkuuspainikkeilla ”Unlock” ja paina sitten virtapainiketta."

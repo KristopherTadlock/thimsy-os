@@ -25,6 +25,7 @@
   "androidTitle": "בנייה וצריבה מ-Android יגיעו בגרסה מאוחרת יותר",
   "androidBody": "בינתיים, הפעילו את מתקין Thimsy במחשב עם Windows‏, Linux או macOS.",
   "needsWindowsTitle": "השתמשו במחשב Windows",
+  "useAnotherPc": "השתמשו במחשב אחר",
   "needsWindowsDefault": "ניתן להתקין מכשיר זה רק ממחשב Windows. הפעילו את מתקין Thimsy ב-Windows כדי להמשיך.",
   "buildExportAnyway": "בנה וייצא בכל זאת",
   "spaceTitle": "אין מספיק מקום פנוי",

@@ -25,6 +25,7 @@
   "androidTitle": "Android からのビルドと書き込みは今後のバージョンで対応します",
   "androidBody": "現時点では、Windows、Linux、macOS のコンピューターで Thimsy インストーラーを実行してください。",
   "needsWindowsTitle": "Windows PC を使用してください",
+  "useAnotherPc": "別の PC を使用してください",
   "needsWindowsDefault": "このデバイスは Windows PC からのみインストールできます。続行するには Windows で Thimsy インストーラーを実行してください。",
   "buildExportAnyway": "それでもビルドしてエクスポート",
   "spaceTitle": "空き容量が不足しています",

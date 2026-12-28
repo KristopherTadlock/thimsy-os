@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "Koppla ur kabeln när den startar om"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Koppla ur kabeln. Håll ned strömknappen och Volym ned i minst 60 sekunder och anslut sedan USB-kabeln medan du fortfarande håller dem. Håll kvar tills installationen startar; det kan ta 30 sekunder eller mer innan {device} hittas."
 "Updating checksums": "Uppdaterar kontrollsummor"
+"Use a PC with an Intel or AMD processor": "Använd en dator med Intel- eller AMD-processor"
 "Use a Windows PC": "Använd en Windows-dator"
 "Use the firmware version the catalog lists for this device.": "Använd den firmwareversion som katalogen anger för den här enheten."
 "Use the volume keys to choose Unlock, then press Power.": "Välj ”Unlock” med volymknapparna och tryck sedan på strömknappen."

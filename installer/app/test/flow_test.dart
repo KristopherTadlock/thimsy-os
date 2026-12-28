@@ -90,6 +90,41 @@ class _HostRefusingEngine extends FakeEngine {
   }
 }
 
+/// A Windows PC with an ARM processor: the engine says the RG Cube can't be
+/// installed from it, and why.
+class _ArmPcEngine extends FakeEngine {
+  static const why = 'No version for this PC\'s ARM processor.';
+  _ArmPcEngine() : super(step: Duration.zero, host: 'windows');
+
+  @override
+  Future<Catalog> catalog() async {
+    final c = await super.catalog();
+    return Catalog(
+      version: c.version,
+      host: c.host,
+      profiles: c.profiles,
+      devices: [
+        for (final d in c.devices)
+          if (d.id != 'anbernic-rg-cube')
+            d
+          else
+            DeviceInfo(
+              id: d.id,
+              name: d.name,
+              maker: d.maker,
+              soc: d.soc,
+              display: d.display,
+              status: d.status,
+              build: d.build,
+              boot: d.boot,
+              install: {...d.install, 'windows': 'none'},
+              hostMessage: why,
+            ),
+      ],
+    );
+  }
+}
+
 /// A fake whose engine process dies during build (while [failBuild]), and
 /// whose catalog can be made to fail.
 class _CrashingEngine extends FakeEngine {
@@ -304,6 +339,36 @@ void main() {
     expect(find.text('Image ready'), findsOneWidget);
     expect(key('rail-install'), findsNothing);
     expect(engine.calls.any((c) => c.startsWith('flash')), isFalse);
+  });
+
+  testWidgets('a Windows PC that can\'t install is not told to use Windows', (
+    tester,
+  ) async {
+    await start(tester, _ArmPcEngine());
+    Finder within(String k, String text) =>
+        find.descendant(of: key(k), matching: find.text(text));
+    expect(
+      within('needs-windows-anbernic-rg-cube', 'Use another PC'),
+      findsOneWidget,
+    );
+    expect(find.text('Needs Windows'), findsNothing);
+
+    await tap(tester, key('device-anbernic-rg-cube'));
+    await next(tester);
+    expect(within('needs-windows-dialog', 'Use another PC'), findsOneWidget);
+    expect(
+      within('needs-windows-dialog', _ArmPcEngine.why),
+      findsOneWidget,
+    );
+    expect(find.text('Use a Windows PC'), findsNothing);
+    await tap(tester, find.text('Build and export anyway'));
+    await next(tester);
+    await tester.enterText(key('workspace-field'), '/tmp/thimsy-ws');
+    await tester.pumpAndSettle();
+    await tap(tester, key('start-build'));
+    await next(tester);
+    expect(within('finish-on-windows', 'Use another PC'), findsOneWidget);
+    expect(find.text('Finish on Windows'), findsNothing);
   });
 
   testWidgets('needs-Windows device without a verified build: no export', (

@@ -221,6 +221,7 @@
 "Unplug the cable when it restarts": "再起動したらケーブルを抜く"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "ケーブルを抜きます。電源ボタンと音量ダウンボタンを 60 秒以上押し続け、押したまま USB ケーブルを接続します。インストールが始まるまで押し続けてください。{device} が認識されるまで 30 秒以上かかることがあります。"
 "Updating checksums": "チェックサムを更新しています"
+"Use a PC with an Intel or AMD processor": "Intel または AMD のプロセッサーを搭載したパソコンを使う"
 "Use a Windows PC": "Windows パソコンを使う"
 "Use the firmware version the catalog lists for this device.": "カタログでこのデバイス用に指定されているファームウェアのバージョンを使用してください。"
 "Use the volume keys to choose Unlock, then press Power.": "音量ボタンで「Unlock」を選び、電源ボタンを押します。"

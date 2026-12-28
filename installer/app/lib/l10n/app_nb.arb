@@ -25,6 +25,7 @@
   "androidTitle": "Bygging og flashing fra Android kommer i en senere versjon",
   "androidBody": "Inntil videre kjører du Thimsy-installasjonsprogrammet på en datamaskin med Windows, Linux eller macOS.",
   "needsWindowsTitle": "Bruk en Windows-PC",
+  "useAnotherPc": "Bruk en annen PC",
   "needsWindowsDefault": "Denne enheten kan bare installeres fra en Windows-PC. Kjør Thimsy-installasjonsprogrammet på Windows for å fortsette.",
   "buildExportAnyway": "Bygg og eksporter likevel",
   "spaceTitle": "Ikke nok ledig plass",

@@ -25,6 +25,7 @@
   "androidTitle": "Android'den oluşturma ve yükleme sonraki bir sürümde gelecek",
   "androidBody": "Şimdilik Thimsy Yükleyici'yi Windows, Linux veya macOS bilgisayarda çalıştırın.",
   "needsWindowsTitle": "Bir Windows bilgisayar kullanın",
+  "useAnotherPc": "Başka bir bilgisayar kullanın",
   "needsWindowsDefault": "Bu cihaz yalnızca bir Windows bilgisayardan yüklenebilir. Devam etmek için Thimsy Yükleyici'yi Windows'ta çalıştırın.",
   "buildExportAnyway": "Yine de oluştur ve dışa aktar",
   "spaceTitle": "Yeterli boş alan yok",
