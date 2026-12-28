@@ -32,6 +32,8 @@ long majorFaults(const std::string& stat) {
 
 namespace {
 
+constexpr int kGiveUp = 1;
+
 class BootEndModule : public Module {
  public:
     const char* name() const override { return "BootEnd"; }
@@ -40,12 +42,21 @@ class BootEndModule : public Module {
 
     bool start(Context& ctx) override {
         over_ = ctx.store().get(bootend::kMenuShownKey) == "1";   // a session started again later on
+        if (over_) {
+            endQuickRcu(ctx);
+        } else {
+            ctx.setTimerIn(kGiveUp, bootend::kGiveUpMs);
+        }
         return true;
     }
+
+    void onTimer(Context& ctx, int) override { endQuickRcu(ctx); }
 
     void onKeyChanged(Context& ctx, const std::string&, const std::string& value) override {
         if (over_ || value != "1") return;
         over_ = true;
+        ctx.cancelTimer(kGiveUp);
+        endQuickRcu(ctx);
         std::string pid, stat;
         long faults = -1;
         if (ctx.sysfs().readLine(bootend::kNanoPid, &pid) && !pid.empty() &&
@@ -57,6 +68,12 @@ class BootEndModule : public Module {
     }
 
  private:
+    void endQuickRcu(Context& ctx) {
+        std::string now, err;
+        if (!ctx.sysfs().readLine(bootend::kRcuExpedited, &now) || now == "0") return;
+        if (!ctx.sysfs().write(bootend::kRcuExpedited, "0", &err)) ctx.log("the quick RCU stays on: " + err);
+    }
+
     bool over_ = false;
 };
 

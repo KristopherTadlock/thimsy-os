@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The BootEnd module (modules/BootEnd.h): Nano's page faults at the menu's first frame, once a boot.
+// The BootEnd module (modules/BootEnd.h): Nano's page faults at the menu's first frame, once a boot, and the end
+// of the start's quick RCU, which no start may leave on.
 #include <string>
 #include <vector>
 
@@ -21,9 +22,11 @@ class BootEndTest : public testing::Test {
     void SetUp() override {
         ASSERT_TRUE(rig.svc.write("/run/thimsy/nano.pid", "266\n"));
         ASSERT_TRUE(rig.svc.write("/proc/266/stat", kStat));
+        ASSERT_TRUE(rig.svc.write(bootend::kRcuExpedited, "1\n"));   // S00base's
     }
     void start() { rig.start(makeBootEndModule()); }
     void menuShown(const char* value = "1") { rig.setKey(bootend::kMenuShownKey, value); }
+    std::string rcu() const { return rig.svc.read(bootend::kRcuExpedited).substr(0, 1); }
     int said(const std::string& what) const {
         int n = 0;
         for (const std::string& l : rig.svc.logs) n += l.find(what) != std::string::npos;
@@ -60,6 +63,30 @@ TEST_F(BootEndTest, ANanoThatHasGoneIsNoNumber) {
     menuShown();
     EXPECT_EQ(said("waited for the card"), 0);
     EXPECT_EQ(said("the menu is on the screen"), 1);
+}
+
+TEST_F(BootEndTest, TheMenuEndsTheQuickRcu) {
+    start();
+    rig.advance(bootend::kGiveUpMs - 1);
+    menuShown("0");
+    EXPECT_EQ(rcu(), "1");
+    menuShown();
+    EXPECT_EQ(rcu(), "0");
+    ASSERT_TRUE(rig.svc.write(bootend::kRcuExpedited, "1\n"));   // someone's own, later: not ours to touch
+    rig.advance(10 * bootend::kGiveUpMs);
+    EXPECT_EQ(rcu(), "1");
+}
+
+TEST_F(BootEndTest, WithoutAMenuTheQuickRcuEndsByItself) {
+    start();   // the charge screen, or no Nano
+    rig.advance(bootend::kGiveUpMs);
+    EXPECT_EQ(rcu(), "0");
+}
+
+TEST_F(BootEndTest, ASessionStartedAgainAfterTheMenuEndsItAtOnce) {
+    rig.svc.store().set(bootend::kMenuShownKey, "1");   // the session before it died in between
+    start();
+    EXPECT_EQ(rcu(), "0");
 }
 
 TEST_F(BootEndTest, ASessionStartedAgainSaysNothing) {

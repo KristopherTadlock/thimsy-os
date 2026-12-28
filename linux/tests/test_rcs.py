@@ -802,6 +802,18 @@ class TestS00Base(WorldCase):
         self.assertEqual(r.stderr, b"")
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
+    def test_the_start_has_the_quick_rcu(self) -> None:
+        # BOOT-1500: on from S00base (the session's boot_end_test has its end), and a kernel without it.
+        self.w.mounted_root("179:19")
+        self.w.write("sys/kernel/rcu_expedited", "0\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("sys/kernel/rcu_expedited"), "1\n")
+        self.w.reboot()
+        (self.w.root / "sys/kernel/rcu_expedited").unlink()
+        r = self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(r.stderr, b"")
+        self.assertFalse((self.w.root / "sys/kernel/rcu_expedited").exists())
+
     def test_base_mounts(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
