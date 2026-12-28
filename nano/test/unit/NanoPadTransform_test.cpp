@@ -212,6 +212,56 @@ TEST(PadTransform, IdentityAndReconfiguration) {
     EXPECT_EQ(origin.at(316), 314);
 }
 
+// Add Combo with two buttons that have a combo already: the new one takes its place, and every other
+// entry stays as written.
+TEST(PadTransform, AnAddedComboReplacesThePairsOldOne) {
+    using padremap::addCombo;
+    EXPECT_EQ(addCombo("", "310+311=317"), "310+311=317");
+    EXPECT_EQ(addCombo("310+311=316", "310+311=317"), "310+311=317");
+    EXPECT_EQ(addCombo("311+310=316", "310+311=317"), "310+311=317");          // the other order
+    EXPECT_EQ(addCombo("0x136 + 0x137=0x13c", "310+311=317"), "310+311=317");  // written another way
+    EXPECT_EQ(addCombo("310+311=316,314+315=316,311+310=318", "310+311=317"), "314+315=316,310+311=317");
+    // One button in common, entries the parser refuses, and other ways of writing: kept.
+    EXPECT_EQ(addCombo("310+312=316,313+311=316", "310+311=317"), "310+312=316,313+311=316,310+311=317");
+    EXPECT_EQ(addCombo("abc,310+311, 0x13a+0x13b=0x13c", "310+311=317"), "abc,310+311, 0x13a+0x13b=0x13c,310+311=317");
+}
+
+// Add Mapping with an axis and button that have a rule already, the same way.
+TEST(PadTransform, AnAddedAxisButtonReplacesTheOldRule) {
+    using padremap::addAxisButton;
+    EXPECT_EQ(addAxisButton("", "10:310:80:60:h"), "10:310:80:60:h");
+    EXPECT_EQ(addAxisButton("10:310:50:40:h", "10:310:80:60:h"), "10:310:80:60:h");
+    EXPECT_EQ(addAxisButton("10:310:80:60:h,9:311:80:60:h", "10:310:80:60:b"), "9:311:80:60:h,10:310:80:60:b");
+    EXPECT_EQ(addAxisButton("0xa:0x136", "10:310:80:60:h"), "10:310:80:60:h");  // the short form
+    // Another button, another axis, the axis's other direction and refused entries: kept.
+    EXPECT_EQ(addAxisButton("10:311:50:40:h,9:310:50:40", "10:310:80:60:h"), "10:311:50:40:h,9:310:50:40,10:310:80:60:h");
+    EXPECT_EQ(addAxisButton("0:310:50:40:h,0:310:-50:40:h", "0:310:80:60:h"), "0:310:-50:40:h,0:310:80:60:h");
+    EXPECT_EQ(addAxisButton("10:310:50:40:q, 5:304:80", "10:310:80:60:h"), "10:310:50:40:q, 5:304:80,10:310:80:60:h");
+}
+
+// What the player then feels: the new combo's button, the new threshold, and the axis kept.
+TEST(PadTransform, TheAddedRuleActs) {
+    padxform::Caps caps;
+    caps.keys = {310, 311, 316, 317};
+    caps.axes = {10};
+    padxform::State in;
+    auto out = [&](const char* key, const std::string& value) {
+        padxform::Pipeline p;
+        p.setConfig(padxform::configFrom([&](const std::string& k) { return k == key ? value : std::string(); }));
+        return p.apply(in, 0, caps);
+    };
+    in.keys = {310, 311};
+    EXPECT_EQ(out(padxform::kComboMapKey, padremap::addCombo("310+311=316", "310+311=317")).keys, (std::set<int>{317}));
+    in.keys.clear();
+    in.axes[10] = 20000;  // 61 percent
+    EXPECT_TRUE(out(padxform::kAxisButtonsKey, padremap::addAxisButton("10:310:50:40:h", "10:310:80:60:h")).keys.empty());
+    in.axes[10] = 32767;
+    const padxform::State kept =
+        out(padxform::kAxisButtonsKey, padremap::addAxisButton("10:310:80:60:h", "10:310:80:60:b"));
+    EXPECT_EQ(kept.keys, (std::set<int>{310}));
+    EXPECT_EQ(kept.axes.at(10), 32767);
+}
+
 // gammapad's code space crosses gamepad.rst's top and left buttons only.
 TEST(PadTransform, RuleCodes) {
     EXPECT_EQ(padxform::ruleFromStandard(307), 308);

@@ -61,6 +61,17 @@ inline std::vector<std::string> splitList(const std::string& s, char sep = ',') 
     return out;
 }
 
+// value with entry added at its end in place of the entries replaces(e) is true for: the rest stays as
+// written, spaces and entries no parser reads included.
+template <class Replaces>
+std::string replaceEntry(const std::string& value, const std::string& entry, Replaces&& replaces) {
+    std::string out;
+    for (const std::string& e : splitList(value)) {
+        if (!replaces(e)) out += e + ",";
+    }
+    return out + entry;
+}
+
 // A whole number (decimal, or 0x hex; leading spaces allowed), as strtol with base 0 reads it; false
 // when tok has no digits or has anything after them but spaces.
 inline bool parseCode(const std::string& tok, long* out) {
@@ -151,6 +162,19 @@ inline std::string serializeCombos(const std::vector<Combo>& combos) {
     return out;
 }
 
+// combo_map with entry ("b1+b2=emit") added. It takes the place of the entries for the same two buttons,
+// in either order: of two combos for a pair, only the first ever fires (NanoPadTransform.h's step 7).
+inline std::string addCombo(const std::string& value, const std::string& entry) {
+    const std::vector<Combo> added = parseCombos(entry);
+    return replaceEntry(value, entry, [&added](const std::string& e) {
+        const std::vector<Combo> old = parseCombos(e);
+        if (old.empty() || added.empty()) return false;
+        const Combo& a = added.front();
+        const Combo& o = old.front();
+        return (o.first == a.first && o.second == a.second) || (o.first == a.second && o.second == a.first);
+    });
+}
+
 // ---- blacklist_pass ----
 
 // "code,code,...": codes above 0; anything else is skipped.
@@ -226,6 +250,20 @@ inline std::string serializeAxisButtons(const std::vector<AxisButton>& rules) {
                std::to_string(r.off) + ":" + (r.keepAxis ? "b" : "h");
     }
     return out;
+}
+
+// axis_btn with entry ("axis:btn:on:off[:h|b]") added. It takes the place of the entries for the same
+// axis, direction (on's sign) and button: with both kept, the lower on would press the button and one h
+// would hide the axis, whatever the new entry says (NanoPadTransform.h's step 6).
+inline std::string addAxisButton(const std::string& value, const std::string& entry) {
+    const std::vector<AxisButton> added = parseAxisButtons(entry);
+    return replaceEntry(value, entry, [&added](const std::string& e) {
+        const std::vector<AxisButton> old = parseAxisButtons(e);
+        if (old.empty() || added.empty()) return false;
+        const AxisButton& a = added.front();
+        const AxisButton& o = old.front();
+        return o.axis == a.axis && o.button == a.button && (o.on < 0) == (a.on < 0);
+    });
 }
 
 // ---- btn_axis ----
