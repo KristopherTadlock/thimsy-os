@@ -1971,11 +1971,7 @@ void NanoMenu::menuSummon(int which) {
             dev = bmap::DeviceId();
         bmapOpenForChord(-1, 0, dev, false);
     } else if (which == overlayraise::kSummonApplications) {
-        if (bmapActive()) return;   // the map takes the keys
-        if (mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
-            if (applicationsViewOpen()) closeApplicationsView();
-            else openApplicationsView();
-        }
+        menuChordRun(hkcombo::kApplications, -1);   // Anbernic + Start's own path, its one-overlay gate included
     }
 }
 
