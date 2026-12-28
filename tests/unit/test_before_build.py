@@ -227,6 +227,7 @@ class Libraries(util.TestCase):
         self.write("repo/tests/run.sh", 'echo ran >"%s"\n' % self.path("ran"), 0o755)
         fake = self.write("bin/pkg-config", '#!/bin/sh\n[ "$2" != libarchive ]\n', 0o755)
         proc = util.run([util.find_bash(), self.path("repo/tests/image.sh"), "android"], path_prepend=(os.path.dirname(fake),))
-        self.assertFails(proc, "\n  libarchive-dev\n", "FAILED: no test ran", "scripts/ci_host_libraries.sh installs all of it")
+        self.assertFails(proc, "\n  libarchive-dev\n", "FAILED: no test ran",
+                         "docker compose build" if os.path.exists("/.dockerenv") else "scripts/ci_host_libraries.sh installs all of it")
         self.assertNotIn("libdrm-dev", proc.stderr)
         self.assertFalse(os.path.exists(self.path("ran")))
