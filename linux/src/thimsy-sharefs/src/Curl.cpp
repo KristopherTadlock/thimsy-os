@@ -128,8 +128,9 @@ int onProgress(void* ud, curl_off_t, curl_off_t, curl_off_t, curl_off_t sent) {
     return 1;   // curl ends the transfer (CURLE_ABORTED_BY_CALLBACK, read as a time-out)
 }
 
-// "https://nas:443", with the port also where the URL leaves it out; "" for what is no URL.
-std::string originOf(const char* url) {
+// "https://nas:443", with the port also where the URL leaves it out; "" for what is no URL. *service: the
+// same without the host.
+std::string originOf(const char* url, std::string* service) {
     std::string out;
     CURLU* u = curl_url();
     if (u == nullptr) return out;
@@ -141,6 +142,7 @@ std::string originOf(const char* url) {
         curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
         curl_url_get(u, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT) == CURLUE_OK) {
         out = std::string(scheme) + "://" + host + ":" + port;
+        *service = std::string(scheme) + ":" + port;
     }
     curl_free(scheme);
     curl_free(host);
@@ -290,8 +292,14 @@ Curl::Response Curl::perform(const Request& r) {
     char* last = nullptr;
     if (!ftp && curl_easy_getinfo(h_, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last != nullptr &&
         r.url != last) {
-        const std::string end = originOf(last);
-        if (strcasecmp(end.c_str(), originOf(r.url.c_str()).c_str()) != 0) res.movedTo = end;
+        std::string service;
+        std::string endService;
+        const std::string start = originOf(r.url.c_str(), &service);
+        const std::string end = originOf(last, &endService);
+        if (strcasecmp(end.c_str(), start.c_str()) != 0) {
+            res.movedTo = end;
+            res.onlyHostMoved = strcasecmp(endService.c_str(), service.c_str()) == 0;
+        }
     }
     if (r.attributes && res.code == CURLE_OK) {
         curl_off_t size = -1;

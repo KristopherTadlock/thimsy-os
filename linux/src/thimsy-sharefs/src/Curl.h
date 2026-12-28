@@ -66,6 +66,7 @@ class Curl {
         // WebDAV: the scheme, host and port that redirects led to, "https://nas:443", when it is not the
         // URL's own: curl leaves the sign-in out there.
         std::string movedTo;
+        bool onlyHostMoved = false;         // with movedTo: the scheme and the port are the URL's own
         std::string error;                  // curl's message, for the log
     };
 

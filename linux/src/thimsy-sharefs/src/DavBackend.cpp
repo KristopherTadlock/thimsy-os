@@ -94,10 +94,11 @@ class DavBackend : public Backend, private StoreSteps {
             if (r.movedTo.empty()) return e;
             *detail += ", redirected to " + r.movedTo;
             // curl does not take the sign-in along to there, so a 401 says nothing about it: the share's
-            // port or encryption setting is wrong. So it is with a certificate, when HTTPS is off: only
-            // with HTTPS on can the player allow a self-signed one.
-            const bool setting = e == Error::SignIn || (e == Error::Certificate && ep_.scheme == "http");
-            return setting ? Error::Protocol : e;
+            // port or encryption setting is wrong, which Nano's text for Protocol names, or only its
+            // server address, which the text for Failed names.
+            if (e == Error::SignIn) return r.onlyHostMoved ? Error::Failed : Error::Protocol;
+            // A certificate, when HTTPS is off: only with HTTPS on can the player allow a self-signed one.
+            return e == Error::Certificate && ep_.scheme == "http" ? Error::Protocol : e;
         }
         std::vector<DavEntry> entries;
         if (r.status != kMultiStatus || !parseMultistatus(r.body, &entries, nullptr) || entries.empty()) {

@@ -61,13 +61,13 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 | Code | Name | When |
 |---|---|---|
 | 21 | `unreachable` | The name does not resolve, nothing answers, or the connection times out |
-| 22 | `signin` | HTTP 401 (but see 27), FTP 530 |
+| 22 | `signin` | HTTP 401 (but see 27 and 28), FTP 530 |
 | 23 | `notfound` | HTTP 404, 409 or 410; FTP cannot enter the folder; the path is a file |
 | 24 | `denied` | HTTP 403 |
 | 25 | `certificate` | The certificate is self-signed or for another name (and Allow Self-Signed is off) |
 | 26 | `tls` | The TLS connection cannot be set up (no HTTPS on that port, AUTH TLS refused) |
-| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 behind a redirect to another scheme, host or port: curl leaves the sign-in out there, and Nano's text for this error names the port and the encryption setting. And an untrusted certificate behind one from http to https |
-| 28 | `failed` | Anything else |
+| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 behind a redirect to another scheme or port: curl leaves the sign-in out there, and Nano's text for this error names the port and the encryption setting. And an untrusted certificate behind one from http to https |
+| 28 | `failed` | Anything else. Also a 401 behind a redirect that changes only the host: the sign-in is left out there too, and Nano's text for this error names the server address |
 
 ## What the mount does
 

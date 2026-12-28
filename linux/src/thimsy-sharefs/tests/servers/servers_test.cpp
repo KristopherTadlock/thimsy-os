@@ -1208,7 +1208,8 @@ TEST(ShareServersScripted, ARedirectToTheSameSchemeIsFollowed) {
     EXPECT_EQ(probed(o), "signin");
 }
 
-// curl leaves the sign-in behind at another port and at another host too.
+// curl leaves the sign-in behind at another port and at another host too. With only the host changed the
+// port and the encryption setting are right, which Nano's text for "protocol" says to check.
 TEST(ShareServersScripted, ASignInLeftAtAnotherPortOrHostIsNotCalledWrong) {
     constexpr char kRefused[] = "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"";
     ScriptedDav s;
@@ -1225,7 +1226,7 @@ TEST(ShareServersScripted, ASignInLeftAtAnotherPortOrHostIsNotCalledWrong) {
     EXPECT_EQ(other.signIns(), 0);
     s.redirectTo("PROPFIND /dav/ 0", "http://localhost:" + std::to_string(o.port) + "/moved/");
     s.say("PROPFIND /moved/ 0", kRefused);
-    EXPECT_EQ(probed(o), "protocol");
+    EXPECT_EQ(probed(o), "failed");
     EXPECT_EQ(s.signIns(), 0);
 }
 
