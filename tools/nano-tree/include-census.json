@@ -167,7 +167,8 @@
     "lib:openssl:openssl/sha.h",
     "lib:zlib:zlib.h",
     "nano:NanoBiosCatalog.h",
-    "nano:NanoDigest.h"
+    "nano:NanoDigest.h",
+    "nano:NanoLocaleCode.h"
    ]
   },
   "NanoBiosInstall.cpp": {
