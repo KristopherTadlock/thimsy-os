@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "FakeInput.h"
@@ -133,6 +134,8 @@ int menuFeedFd() {
     std::lock_guard<std::mutex> lock(nanohost::gMu);
     return nanohost::gRead;
 }
+
+int menuFeedSummonSeq() { return property_get_int32("sys.thimsy.padd.summon_seq", 0); }
 
 size_t readMenuFeed(std::vector<struct input_event>* out, std::vector<int>* ruleCodes) {
     const bool silenced = nanohost::inputRecord().silenced;

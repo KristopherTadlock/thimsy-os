@@ -1913,7 +1913,14 @@ void NanoMenu::menuFeedPoll(bool parked) {
     }
 }
 
-void NanoMenu::menuSummon(int which) {
+void NanoMenu::menuSummon(int which, int seq) {
+    if (seq != 0 && seq == mRaiseSummonSeq) {
+        // The press this raise answered, its record later than the show key (RG ARC-D, 2026-12-28: the
+        // Quick Menu closed 40 ms after it opened).
+        mRaiseSummonSeq = 0;
+        ALOGI("NanoMenu: summon %d on the menu feed is the raise's own", which);
+        return;
+    }
     ALOGI("NanoMenu: summon %d on the menu feed", which);
     if (which == overlayraise::kSummonQuickMenu) {
         // The function button let go on its own: its press and release, through everything that reads
@@ -3823,7 +3830,7 @@ void NanoMenu::pollInput() {
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
             if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
-                menuSummon(ev.code);
+                menuSummon(ev.code, ev.value);
                 continue;
             }
             // The kernel dropped this device's queue: the rest of the packet is incomplete, so it is

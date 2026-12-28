@@ -25,6 +25,7 @@ set sys.thimsy.padd.pads="2:1"
 4000 set sys.thimsy.padd.fn="1"
 4000 set sys.thimsy.padd.fn_hold="4000"
 4100 chord summon 1 player 1
+4100 set sys.thimsy.padd.summon_seq="1"
 4100 set sys.gammaos.nano.qs_summon="1"
 4100 set sys.gammaos.nano.show_overlay="1"
 4100 tap summon 1 player 1 seq 1

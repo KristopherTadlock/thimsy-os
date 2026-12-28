@@ -1449,9 +1449,10 @@ void Router::runActions() {
                     if (!leases_.empty()) setIntercept(true);
                     // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
                     if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity().substr(0, 91));
+                    host_->set(pp::kSummonSeqKey, std::to_string(++summonSeq_));
                     host_->set(pp::kSummonKey, std::to_string(a.summon));
                     host_->set(pp::kShowOverlayKey, "1");
-                    host_->summonTap(player, a.summon, ++summonSeq_);
+                    host_->summonTap(player, a.summon, summonSeq_);
                     break;
                 case ChordAction::Kind::Hotkey:
                     // The profile's action for the game that runs (overlay.md 5.2).

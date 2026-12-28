@@ -74,6 +74,7 @@
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
+#include "platform/seams/MenuFeed.h"       // the number of the summon a raise answers
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
@@ -1460,6 +1461,7 @@ void NanoMenu::overlayShow() {
     const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
     if (summon) property_set("sys.gammaos.nano.qs_summon", "0");
     if (mOverlayShown) return;
+    mRaiseSummonSeq = summon ? nanoseam::menuFeedSummonSeq() : 0;
     overlayReadGoHome();   // it can have come since this poll read it
     mRaiseGoingHome = mGoHomePending;
     const int64_t raiseStartMs = uptimeMillis();

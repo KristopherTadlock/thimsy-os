@@ -1,0 +1,25 @@
+# CU-ARCD-20: padd writes the show keys, then sends the summon's record on its tap. The overlay can have
+# raised and taken the pad in between (RG ARC-D, 2026-12-28: the Quick Menu closed 40 ms after it opened).
+# The record's value is the number the keys gave: the raise's own summon closes nothing, the next one does.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb"}}}
+{"expect": {"event": {"ev": "display", "op": "start", "overlay": true}}, "within_ms": 30000, "note": "no splash: the panel is the game's"}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 10000, "note": "the layer is made once, at start"}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "note": "the parked overlay keeps the feed's standby connection"}
+{"set_prop": {"sys.thimsy.padd.summon_seq": "1", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it, with the number of the summon"}
+{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000, "note": "shown only with a fresh frame"}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000, "note": "drop_input: the menu feed is open"}
+{"expect_prop": {"key": "sys.gammaos.nano.qs_summon", "equals": "0"}, "within_ms": 5000, "note": "the request consumed"}
+{"wait_ms": 200}
+{"feed": [{"event": [245, 1, 1]}], "note": "the raise's own summon, late"}
+{"wait_ms": 1000}
+{"expect_no_event": {"ev": "overlay", "op": "hide", "applied": true}, "note": "the menu stays"}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 1000}
+{"feed": [{"event": [245, 1, 2]}], "note": "the button again"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": false}}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
+{"expect": {"exited": false}, "note": "the overlay instance stays parked for the next summon"}
+{"quit": true}

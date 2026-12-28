@@ -80,6 +80,13 @@ TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
 }
 
+// The summon's number (CU-ARCD-20): padd writes it, the overlay reads it; no setting, not watched.
+TEST(ProtocolTables, TheSummonNumbersKey) {
+    EXPECT_STREQ(tp::kSummonSeqKey, "sys.thimsy.padd.summon_seq");
+    EXPECT_FALSE(tp::isPaddSetting(tp::kSummonSeqKey));
+    EXPECT_FALSE(tp::isWatched(tp::kSummonSeqKey));
+}
+
 // The clean hold's key and value (CU-W40-D13-4): padd writes it, thimsy-rescue reads it; it is no
 // setting and padd does not watch it.
 TEST(ProtocolTables, TheFunctionHoldKeyAndValue) {
