@@ -65,6 +65,10 @@ int forceStopWithin(const std::string& package, int timeoutMs);
 // nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
 void allowAllFilesAccess(const std::string& package);
 
+// This and launchOnDisplay are called by NanoMenu::startAppOnScreen alone, which first does what every
+// launch does (tests/unit/test_hotkeys_first_game.py): a caller of its own would start an app without its
+// hotkeys, its card settings and its screen layout.
+//
 // Starts `package`'s launcher activity on the default display, stopping `stopPackage` first when
 // it is another package ("" stops nothing): the Control Center's dual-stack launch, which replaces
 // whatever app was on top. Android: one shell command, `am force-stop '<stopPackage>' 2>/dev/null;
@@ -109,7 +113,8 @@ void refreshImageApps();
 // Before every launch of `package` (NanoMenu::emuSettingsSyncLaunch): waits while this process installs
 // that package's image build (pm freezes it; a launch meanwhile would fail). Android:
 // nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
-// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
+// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". The home's UI
+// thread, or a launch's worker.
 void waitWhileAppRefreshes(const std::string& package);
 
 // The folder the Android Games helper (tools/android-games) keeps the app icons of the installed games

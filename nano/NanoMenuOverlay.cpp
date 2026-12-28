@@ -4911,21 +4911,24 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
         return monitorAppToPanel();
     const int disp = secondDisplayId();   // the panel's layer stack is its id; the monitor's is named by system_server
     if (disp < 0) return false;
-    std::string c;
+    // As overlayLaunchCommand: no emulator starts while its files move or a BIOS install writes them (the
+    // app already there only comes back).
+    if (const char* held = settings || pkg == mPanelApp ? nullptr : appStartHeld(pkg)) {
+        ALOGI("NanoMenu: %s does not start on the panel now: %s", pkg.c_str(), held);
+        showXmbMessage(trDyn(held));
+        return true;
+    }
     // The panel's old app is closed by the launch guard's rule (launchhang): stopped unless it is kept in
     // the background or runs a foreground service, which a different app's start does not stop.
     const std::string oldPanel = (!mPanelApp.empty() && mPanelApp != pkg) ? mPanelApp : std::string();
     char amc[192];
-    if (settings) {
-        snprintf(amc, sizeof(amc), "am start --display %d -a android.settings.SETTINGS 2>/dev/null", disp);
-        c += amc;
-    } else {
-        c += nanolaunch::plainAppActCommand(pkg);
-        snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", disp);
-        c += amc;
-    }
+    snprintf(amc, sizeof(amc), "am start --display %d -a android.settings.SETTINGS 2>/dev/null", disp);
+    const std::string settingsCmd = settings ? amc : "";
     ALOGI("NanoMenu: %s on the panel (display %d)", pkg.c_str(), disp);
-    std::thread([this, c, oldPanel, pkg]() {
+    panelAppAdopt(pkg);
+    const uint32_t gen = mPanelAppGen.load(std::memory_order_acquire);   // this launch
+    mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
+    std::thread([this, settingsCmd, oldPanel, pkg, disp, gen]() {
         if (!oldPanel.empty()) {
             nanolaunchguard::Input in;
             in.target = pkg;
@@ -4935,9 +4938,17 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
             if (nanolaunchguard::decide(in).step == nanolaunchguard::Step::ForceStopNow)
                 nanoseam::apps::forceStop(oldPanel);
         }
-        (void)system(c.c_str());
+        if (!settingsCmd.empty()) {
+            (void)system(settingsCmd.c_str());
+        } else {
+            // Not when it was closed, or another app chosen, while it was made ready: it would cover that one.
+            startAppOnScreen("", pkg, disp, [this, gen] {
+                return mPanelAppGen.load(std::memory_order_acquire) == gen &&
+                       mPanelAppGoneGen.load(std::memory_order_acquire) != gen;
+            });
+        }
+        mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
     }).detach();
-    panelAppAdopt(pkg);
     if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
         overlayHide();   // back to the game, which keeps running beside the app
     } else {
@@ -5066,6 +5077,10 @@ bool NanoMenu::monitorAppToPanelRestart() {
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() ||
         mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
         return false;   // panelLaunch would refuse it, after the app was sent to the background
+    if (const char* held = appStartHeld(pkg)) {   // nor could it start there now
+        showXmbMessage(trDyn(held));
+        return true;
+    }
     ALOGI("NanoMenu: %s from the monitor to the panel", pkg.c_str());
     overlayQuitToHome(true);
     return panelLaunch(pkg, false, true);
@@ -5355,6 +5370,7 @@ void NanoMenu::panelAppTick() {
         return;
     }
     const int64_t t = uptimeMillis();
+    if (mScreenStarts.load(std::memory_order_acquire) > 0) { mPanelAppWatchMs = t + 2500; return; }   // not started yet
     if (t - mPanelAppWatchMs < (mOverlayMode && !mOverlayShown ? 3000 : 1000)) return;   // lighter beside a game
     // InputDispatcher clears drop_input when a window gains focus on the screen keys go to: keep the
     // apps off the controller while Nano has it.

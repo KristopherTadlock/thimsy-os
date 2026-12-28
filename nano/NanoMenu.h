@@ -7040,6 +7040,8 @@ private:
     float mCcPageOffset = 0.0f;
     float mCcPassXoff = 0.0f;
     int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
+    const char* mCcNotice = nullptr;       // why the app tapped there did not start (English), shown until
+    int64_t mCcNoticeUntilMs = 0;          // this time
     void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
     static bool ccHasAppsPage();          // page 1 is the app grid; without it the screen options
     void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
@@ -8017,7 +8019,14 @@ private:
                         bool adopt = false);
     std::string emuSdSlotCard();
     void emuSettingsSyncAsync(const std::string& card, bool appWins = false, bool adopt = false);
-    void emuSettingsSyncLaunch(const std::string& pkg);
+    void emuSettingsSyncLaunch(const std::string& pkg, bool beside = false);
+    // An app opened on a screen of its own: prepared as every launch is, then started. Worker threads only.
+    void startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
+                          const std::function<bool()>& wanted = nullptr);
+    const char* appStartHeld(const std::string& pkg);   // why it must not start now; nullptr: it may
+    // Such starts still being made ready: the watch for an app that has gone (panelAppTick,
+    // ccPollBottomAppExit) begins once they have run.
+    std::atomic<int> mScreenStarts{0};
     void emuSdTick();
     void emuSdAdoptBegin(const std::string& card, bool appWins);
     void emuSdForeignDialog();

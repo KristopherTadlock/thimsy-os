@@ -967,6 +967,11 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
 
     // header (tiny dim letter-spaced caps, matching the dashboard)
     ccHeader("APPLICATIONS", X(10), Y(8), TS(11.0f), S(2.2f));
+    if (mCcNotice && nowMs() < mCcNoticeUntilMs) {   // the app tapped last has to wait
+        const char* why = trDyn(mCcNotice);
+        const float w = measureText(why, TS(12.0f));
+        textC(why, DW * 0.5f, 30.0f, w > S(DW - 20.0f) ? 12.0f * S(DW - 20.0f) / w : 12.0f, 1.0f, 0.78f, 0.4f, 1.0f);
+    }
 
     ccEnsureAppList();
     const int   cols = nanocc::kAppCols, visRows = nanocc::kAppRows;
@@ -1125,6 +1130,18 @@ static void clearLaunchedGame() {
 // closes the current one first. All the shell work runs off the render thread.
 void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     if (pkg.empty()) return;
+    // As the overlay's launches: no emulator starts while its files move or a BIOS install writes them (the
+    // app already on this panel only comes back). A move that ended behind the game is finished first:
+    // nothing else does that while the overlay is parked.
+    if (mFileJobKind == 4) fileJobTick();
+    const char* held = pkg == mCcBottomApp ? nullptr : appStartHeld(pkg);
+    if (held) {
+        ALOGI("Control Center: %s does not start now: %s", pkg.c_str(), held);
+        mCcNotice = held;
+        mCcNoticeUntilMs = nowMs() + 4000;
+        return;
+    }
+    mCcNoticeUntilMs = 0;
     ccRestoreBacklightIfSlept();   // chosen while the panel still woke up: the app gets it at full light
     if (dualstackHas(pkg)) {
         // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
@@ -1157,7 +1174,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
             // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
             // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
             property_set("sys.gammaos.nano.killing", "1");
-            nanoseam::apps::launchReplacing(cur, pkg);   // stop the old app, start this one (Apps.h)
+            self->startAppOnScreen(cur, pkg, -1);   // made ready; then stop the old app, start this one
             for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
             property_set("sys.gammaos.nano.killing", "0");
         });
@@ -1209,7 +1226,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                 // dual-stack app cannot make the framework raise home in the gap before the new app
                 // registers. Cleared once the new app is the resolved foreground.
                 property_set("sys.gammaos.nano.killing", "1");
-                nanoseam::apps::launchOnDisplay(cur, pkg, td);   // stop the dual-stack app, start on top
+                self->startAppOnScreen(cur, pkg, td);   // made ready; then stop the dual-stack app, start on top
                 for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
                 property_set("sys.gammaos.nano.killing", "0");
             });
@@ -1236,8 +1253,13 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
     mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
 
-    // Close the old bottom app and start this one on the bottom display (Apps.h).
-    ccAppsRun([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); });
+    // Make this one ready, then close the old bottom app and start it on the bottom display.
+    mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
+    NanoMenu* self = this;
+    ccAppsRun([self, prev, pkg, bd] {
+        self->startAppOnScreen(prev, pkg, bd);
+        self->mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
+    });
 }
 
 // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
@@ -1255,6 +1277,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
 void NanoMenu::ccPollBottomAppExit() {
     if (mCcBottomApp.empty()) return;
     int64_t t = nowMs();
+    if (mScreenStarts.load(std::memory_order_acquire) > 0) { mCcBottomWatchMs = t + 2500; return; }   // not started yet
     if (t - mCcBottomWatchMs < 1000) return;
     // Serialize: never run two poll threads at once. dumpsys can take >1s under a foreground game, so
     // without this the 1Hz throttle would still let polls overlap - concurrent fetch_add's break the

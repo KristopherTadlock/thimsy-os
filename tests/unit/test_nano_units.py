@@ -3084,7 +3084,8 @@ class LaunchHangWiring(util.TestCase):
 
     def test_the_panels_old_app_follows_the_keep_rule(self):
         o = self.overlay
-        panel = o[o.index("    const std::string oldPanel = "):o.index("    panelAppAdopt(pkg);", o.index("    const std::string oldPanel = "))]
+        panel = o[o.index("    const std::string oldPanel = "):]
+        panel = panel[:panel.index("\n}\n")]
         self.assertIn("in.old.onPanel = true;", panel)
         self.assertIn("backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel)", panel)
         self.assertIn("== nanolaunchguard::Step::ForceStopNow", panel)

@@ -189,20 +189,78 @@ class Rules(util.TestCase):
 class Wiring(util.TestCase):
     def test_every_launch_provisions_the_launched_app(self):
         """emuSettingsSyncLaunch (every launch path of both homes: Quick Resume's two handoffs,
-        armAppLaunchTrigger, the overlay's launch worker) runs the launched app's rules after the
+        armAppLaunchTrigger, the overlay's launch worker, and startAppOnScreen: below) runs the launched app's rules after the
         card's settings sync, with or without the card mode; a kept app is named as possibly running
         (review: a process list can miss a process named otherwise). The DS/3DS screen profile comes
         after it (dslayout53 merge): these rules make the files the profile needs on a first game."""
-        sync = function(shipped("NanoSdMove.cpp"), "void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {")
+        sync = function(shipped("NanoSdMove.cpp"), "void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {")
         self.assertIn("    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));\n"
-                      "    nanodsl::beforeLaunch(pkg);\n}\n", sync)
+                      "    nanodsl::beforeLaunch(pkg, !beside);\n}\n", sync)
         self.assertLess(sync.index("emuSettingsSync(card, pkg, true, false)"), sync.index("provisionBeforeLaunch"))
         self.assertNotIn("!emuSdMode()) return", sync)
         self.assertIn('#include "NanoHotkeys.h"', shipped("NanoSdMove.cpp"))
-        patch = util.thimsy_patch(text=True)
-        callers = sum(units.SdAdoptWiring.added(patch, f).count("emuSettingsSyncLaunch(")
-                      for f in ("NanoMenu.cpp", "NanoMenuInput.cpp", "NanoMenuOverlay.cpp"))
-        self.assertGreaterEqual(callers, 4)
+        for rel, signature, starts in (
+                ("NanoMenuInput.cpp", "void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {", "retroarch(\"1\")"),
+                ("NanoMenuOverlay.cpp", "void NanoMenu::overlayLaunchCommand(", "nanoseam::overlaylaunch::start(pkg, finalCmd,")):
+            path = function(shipped(rel), signature)
+            self.assertLess(path.index("emuSettingsSyncLaunch(pkg)"), path.index(starts), signature)
+        resume = shipped("NanoMenu.cpp")   # Quick Resume's two handoffs
+        handoffs = [m.start() for m in re.finditer(r'LaunchTuple\(\)\.doLaunch\("1"\)', resume)]
+        self.assertEqual(len(handoffs), 2)
+        for at in handoffs:
+            self.assertIn('emuSettingsSyncLaunch("com.retroarch.aarch64");', resume[at - 400:at])
+
+    def test_an_app_opened_on_its_own_screen_is_made_ready_first(self):
+        """The Control Center's three starts (RG DS) and the second screen's in Dual Screen went straight to
+        `am start`: after a Clear Data the emulator had no hotkeys, and a new DS or 3DS screen layout was not
+        applied. All go through startAppOnScreen, the one caller of the two seam starts."""
+        start = function(shipped("NanoSdMove.cpp"), "void NanoMenu::startAppOnScreen(")
+        ready = start.index("emuSettingsSyncLaunch(pkg, true);")
+        for call in ("wanted()", "nanoseam::apps::launchReplacing(", "nanoseam::apps::launchOnDisplay("):
+            self.assertLess(ready, start.index(call), call)
+        nano = os.path.join(util.ROOT, "nano")
+        for name in sorted(os.listdir(nano)):
+            if not name.endswith((".cpp", ".h")):
+                continue
+            text = util.slurp(os.path.join(nano, name), text=True)
+            if name == "NanoSdMove.cpp":
+                text = text.replace(start, "")
+            for call in ("apps::launchReplacing(", "apps::launchOnDisplay(", "am start --display %d -n"):
+                self.assertNotIn(call, text, name)
+        cc = function(shipped("NanoControlCenter.cpp"), "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {")
+        for call in ("startAppOnScreen(cur, pkg, -1);", "startAppOnScreen(cur, pkg, td);", "startAppOnScreen(prev, pkg, bd);"):
+            self.assertRegex(cc, r"(?s)ccAppsRun\(\[[^\]]*\](?:\(\))? \{(?:(?!ccAppsRun).)*" + re.escape(call))   # never the render thread
+        panel = function(shipped("NanoMenuOverlay.cpp"), "bool NanoMenu::panelLaunch(")
+        self.assertLess(panel.index("std::thread(["), panel.index("startAppOnScreen("))
+
+    def test_an_app_that_runs_is_not_stopped_when_it_is_brought_to_a_screen(self):
+        """emuSettingsSync stops the app it is asked to launch when the card's settings differ: right for a
+        launch, but a game brought to the other screen would be lost. The other two steps leave a running
+        app alone by themselves."""
+        sync = function(shipped("NanoSdMove.cpp"), "void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {")
+        self.assertIn("if (!card.empty() && !(beside && sdPkgRunning(pkg))) {", sync)
+
+    def test_the_gone_watch_waits_for_the_start(self):
+        """Making an app ready can take longer than the watch's grace (2.5 s): it would be taken for closed."""
+        cc = shipped("NanoControlCenter.cpp")
+        overlay = shipped("NanoMenuOverlay.cpp")
+        poll = function(cc, "void NanoMenu::ccPollBottomAppExit() {")
+        self.assertLess(poll.index("if (mScreenStarts.load("), poll.index("if (t - mCcBottomWatchMs < 1000) return;"))
+        tick = function(overlay, "void NanoMenu::panelAppTick() {")
+        self.assertLess(tick.index("if (mScreenStarts.load("), tick.index("if (t - mPanelAppWatchMs <"))
+        for body in (function(cc, "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {"),
+                     function(overlay, "bool NanoMenu::panelLaunch(")):
+            self.assertEqual((body.count("mScreenStarts.fetch_add(1,"), body.count("mScreenStarts.fetch_sub(1,")), (1, 1))
+
+    def test_no_start_while_the_emulators_files_move(self):
+        """As overlayLaunchCommand: an emulator opened on its own screen while its files move to the card (or a
+        BIOS install writes them) would run on half of them."""
+        for rel, signature in (("NanoControlCenter.cpp", "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {"),
+                               ("NanoMenuOverlay.cpp", "bool NanoMenu::panelLaunch(")):
+            body = function(shipped(rel), signature)
+            self.assertLess(body.index("appStartHeld(pkg)"), body.index("startAppOnScreen("), rel)
+        back = function(shipped("NanoMenuOverlay.cpp"), "bool NanoMenu::monitorAppToPanelRestart() {")
+        self.assertLess(back.index("appStartHeld(pkg)"), back.index("overlayQuitToHome(true);"))
 
     def test_launch_provisioning_is_small(self):
         """Only the launched app's profiles and only their private files (no shared storage or card,
