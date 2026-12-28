@@ -1127,6 +1127,146 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     EXPECT_EQ(a.host.profileLoads, 3);
 }
 
+// ---- a switch to another game of the same emulator: the same stage, the same definition ----
+
+namespace {
+
+// The game under stage 100 quit by F held 2 s, its menu up and answering. The profile's quit is the
+// emulator's own key, then the exit 10 s later (Joey64's): due at 13 s.
+void quitWithItsKey(Arc* a) {
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "x", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})",
+                                   &p, &err))
+        << err;
+    a->host.profiles.add(p);
+    a->host.haveProfiles = true;
+    a->host.store[pp::kGameDefinitionKey] = "x";
+    a->set(pp::kStagePidKey, "100", 20);
+    a->router->tapConnected(7, 30 * kMs);
+    a->fn(1, 1000);
+    a->router->tick(3000 * kMs);
+    a->fn(0, 3100);
+    a->host.store[pp::kHomeAckKey] = a->host.store[pp::kGoHomeKey];
+    a->router->tick(4500 * kMs);
+    ASSERT_TRUE(a->host.called("keys KEY_F8 1"));
+    ASSERT_FALSE(a->host.called("stage close"));
+}
+
+}  // namespace
+
+TEST(RouterSwitch, AGameThatIgnoresItsQuitKeyIsClosed) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    a.router->tick(12999 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.router->tick(13000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+}
+
+TEST(RouterSwitch, TheOldGamesQuitDoesNotCloseTheNextOne) {
+    const struct {
+        const char* how;
+        const char* first;
+        const char* then;
+    } cases[] = {
+        {"the next game runs", "", "201"},
+        {"the gap between them was not seen", "201", "201"},
+        {"still between the games", "", ""},
+    };
+    for (const auto& c : cases) {
+        Arc a({{pp::kOverlayPathKey, "a"}});
+        a.host.store[pp::kGamePidKey] = "200";
+        quitWithItsKey(&a);
+        a.set(pp::kGamePidKey, c.first, 8000);
+        a.set(pp::kGamePidKey, c.then, 8500);
+        a.router->tick(13000 * kMs);
+        a.router->tick(20000 * kMs);
+        EXPECT_FALSE(a.host.called("stage close")) << c.how;
+    }
+}
+
+TEST(RouterSwitch, AnExitDueWhileTheOldGameStillSavesDoesNotEndTheSwitch) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    EXPECT_STREQ(kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
+    a.host.store[kGameClosingKey] = "1";   // its "close keep"
+    a.router->tick(13000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+}
+
+TEST(RouterSwitch, AnExitDueBeforeTheLoopHearsTheOldGameIsGoneDoesNotEndTheSwitch) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    a.host.store[pp::kGamePidKey] = "";   // no applySettings yet
+    a.router->tick(13000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+}
+
+TEST(RouterSwitch, AQuitHeldWhileTheOldGameClosesEndsTheSwitchAtOnce) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    a.host.store[kGameClosingKey] = "1";
+    a.fn(1, 6000);
+    a.router->tick(8000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+    EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "keys KEY_F8 1"), 1);   // the first quit's
+}
+
+TEST(RouterSwitch, AQuitHeldBetweenTheGamesEndsTheSwitchAtOnce) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.host.store[pp::kGamePidKey] = "200";
+    quitWithItsKey(&a);
+    a.set(pp::kGamePidKey, "", 5000);   // the old game is gone, the stage no longer says "closing"
+    a.fn(1, 6000);
+    a.router->tick(8000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+    EXPECT_EQ(std::count(a.host.calls.begin(), a.host.calls.end(), "keys KEY_F8 1"), 1);   // the first quit's
+}
+
+TEST(RouterSwitch, AWaitingDiscSwapDoesNotReachTheNextGame) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.set(pp::kGamePidKey, "200", 10);
+    a.fn(1, 1000);
+    a.key(a.buttons, BTN_TR, 1, 1000);
+    a.key(a.buttons, BTN_TR, 0, 1010);
+    a.fn(0, 1030);
+    ASSERT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 1040 * kMs));   // the menu, before the other keys
+    a.router->tick(1110 * kMs);
+    ASSERT_TRUE(a.router->hotkeys().sequenceWaiting());
+    a.set(pp::kGamePidKey, "", 5000);
+    a.set(pp::kGamePidKey, "201", 6000);
+    a.host.calls.clear();
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 8000 * kMs));
+    for (int64_t ms = 8000; ms <= 9500; ms += 50) a.router->tick(ms * kMs);
+    for (const std::string& c : a.host.calls) EXPECT_NE(c.compare(0, 5, "keys "), 0) << c;
+}
+
+// The stage's pid is there before its game's, at a start and when a parked launch comes back: what was
+// pressed in between is that game's.
+TEST(RouterSwitch, ALaunchsFirstGamePidDropsNothing) {
+    for (const bool resumed : {false, true}) {
+        Arc a({{pp::kOverlayPathKey, "a"}, {pp::kKeepRunningKey, "1"}});
+        if (resumed) {
+            a.set(pp::kStagePidKey, "100", 5);
+            a.set(pp::kGamePidKey, "200", 6);
+            a.set(pp::kStagePidKey, "", 7);
+            a.set(pp::kGamePidKey, "", 8);
+        }
+        quitWithItsKey(&a);
+        a.set(pp::kGamePidKey, "200", 5000);
+        a.router->tick(13000 * kMs);
+        EXPECT_TRUE(a.host.called("stage close")) << resumed;
+    }
+}
+
 // ---- a device that goes with its buttons held ----
 
 // One of the built-in pad's devices failing (a driver reload) is the player letting go of nothing: no Quick

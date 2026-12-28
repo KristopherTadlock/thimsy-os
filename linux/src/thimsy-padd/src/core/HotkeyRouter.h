@@ -33,8 +33,8 @@
 //                    or sleep holds back the keys still to come; they go kThawNs after the menu closes
 //                    or the device wakes (the stage resumes the game first), or after a quit that only
 //                    pressed the emulator's own key, and a press of the same action before then sends
-//                    them at once. Once the game is told to close they wait; another app or launch
-//                    drops them.
+//                    them at once. Once the game is told to close they wait; another app or launch,
+//                    or another game in the same one (a switch), drops them.
 //   retroarch_cmd    "command" to RetroArch through the stage, which writes it to RetroArch's stdin
 //                    (stage.sock "ra <COMMAND>"); never the UDP port, which listens on every
 //                    interface. Without a stage: not sent, noted.
@@ -43,8 +43,10 @@
 //   force_stop       the stage's "close now" (the game's cgroup killed at once). Without a stage the
 //                    session's quit-game.
 //   intent, none     nothing (an intent is Android's); noted.
-//   "then": "<driver>" with "timeout_ms": that driver runs once the time is up, if the same launch
-//                    still runs (Android: the app still in front) and the action sent something.
+//   "then": "<driver>" with "timeout_ms": that driver runs once the time is up, if the same game of the
+//                    same launch still runs (Android: the app still in front) and the action sent
+//                    something. An "exit" is left out while the game is closing already, and a quit
+//                    pressed then, or between a switch's two games, goes to its "exit" at once.
 // A quit that can send nothing (a key or driver name not known, no stage for its command) closes the
 // game as "exit" does; "none" is taken at its word.
 //
@@ -176,6 +178,14 @@ class HotkeyRouter {
     // pid, else the game's; "" when nothing runs). A change is another app: holds and taps are let go
     // at once, waiting sequences, queued actions and "then" timers are dropped.
     void setGame(const std::string& definition, const std::string& launch, int64_t nowNs, std::vector<HotkeyOut>* out);
+    // The game has gone and its launch goes on (a switch: the stage and its pid stay): what was pressed for
+    // it is not the next game's, so all is let go and dropped as in setGame.
+    void gameGone(std::vector<HotkeyOut>* out) { dropAll(out); }
+    // The game was asked to end and is still there (sys.thimsy.game.closing). Said right before a quit runs
+    // (then also between a switch's two games), and before a tick() for which thenDue().
+    void setClosing(bool on) { closing_ = on; }
+    // A "then" runs at this tick.
+    bool thenDue(int64_t nowNs) const;
     const std::string& launch() const { return launch_; }
     const std::string& definition() const { return definition_; }
     // The game's profile (the built-in fallback when nothing runs).
@@ -271,7 +281,8 @@ class HotkeyRouter {
     bool stage_ = false;
     bool menu_ = false;
     bool asleep_ = false;
-    bool quitting_ = false;  // told to close: a sequence waits until another launch (or the same action)
+    bool quitting_ = false;  // told to close: a sequence waits until another game (or the same action)
+    bool closing_ = false;   // setClosing's
 
     std::map<uint16_t, int> down_;  // Thimsy Keys' keys the router holds down, with how many hold each
     std::vector<Tap> taps_;

@@ -1073,7 +1073,7 @@ TEST(StageCore, TheLaunchGuardKeysAreTheOnesNanoReads) {
     // nano/platform/linux/LaunchWatch.cpp reads these names; a rename on one side alone breaks the guard.
     EXPECT_STREQ(kKeyGameDrawn, "sys.thimsy.game.drawn");
     EXPECT_STREQ(kKeyGameStartMs, "sys.thimsy.game.start_ms");
-    EXPECT_STREQ(kKeyGameClosing, "sys.thimsy.game.closing");   // GamePause.h's kClosingKey
+    EXPECT_STREQ(kKeyGameClosing, "sys.thimsy.game.closing");   // GamePause.h's kClosingKey, padd's kGameClosingKey
     EXPECT_STREQ(kNoHookWhy, "no-hook");
 }
 
