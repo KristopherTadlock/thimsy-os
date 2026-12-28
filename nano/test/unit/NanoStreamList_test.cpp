@@ -76,7 +76,9 @@ struct Device {
         ASSERT_EQ(utime(files.list.c_str(), &t), 0);
     }
     sl::Result open(const std::string& url = kStandard, const sl::Rules& rules = kRadio) {
-        return sl::refresh(files, rules, url, time(nullptr), &on,
+        // A second later than now: a new file's time can be a little ahead of time()'s coarser clock, so one
+        // written at the end of a second would be from the future, and due.
+        return sl::refresh(files, rules, url, time(nullptr) + 1, &on,
                 [this](const std::string&, const std::string& dst, bool* answered) {
                     fetches++;
                     if (goneInFetch) gone = true;

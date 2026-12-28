@@ -23,6 +23,7 @@ MAKEFILE_DIR = os.path.join(ROOT, "nano", "test", "host")
 DISTRO = os.environ.get("THIMSY_WSL_DISTRO", "Ubuntu")
 TIMEOUT = 1800
 SUMMARY = re.compile(r"^nano check-unit-0: (\d+) tests, (\d+) failed, (\d+) skipped, in (\d+) programs$", re.M)
+FAILURE = re.compile(r"^\[  FAILED  \]|: Failure$|ERROR: AddressSanitizer|runtime error: ")
 REFUSED = re.compile(r"^(build_guard: refused: .*|nano compat: refusing .*|.*: refusing to build: .*)$", re.M)
 
 
@@ -111,7 +112,9 @@ class CheckUnit0(unittest.TestCase):
         refused = REFUSED.findall(out)
         if proc.returncode != 0 and refused:
             self.skipTest("the memory guard refused (%s): %s" % (how, "; ".join(refused)))
-        tail = "\n".join(out.splitlines()[-60:])
+        lines = out.splitlines()
+        # What failed, wherever it stands, before the last lines.
+        tail = "\n".join([ln for ln in lines[:-60] if FAILURE.search(ln)][:40] + lines[-60:])
         self.assertEqual(proc.returncode, 0, "check-unit-0 failed (%s):\n%s" % (how, tail))
         m = SUMMARY.search(out)
         self.assertIsNotNone(m, "no summary line (%s):\n%s" % (how, tail))
@@ -129,6 +132,9 @@ class Helpers(unittest.TestCase):
 
     def test_patterns(self):
         self.assertTrue(SUMMARY.search("x\nnano check-unit-0: 120 tests, 0 failed, 1 skipped, in 19 programs\n"))
+        self.assertTrue(FAILURE.search("[  FAILED  ] NanoStreamList.Names"))
+        self.assertTrue(FAILURE.search("NanoStreamList_test.cpp:166: Failure"))
+        self.assertFalse(FAILURE.search("[       OK ] NanoJson.Grammar"))
         self.assertTrue(REFUSED.search("build_guard: refused: MemAvailable is 1 kB, under the floor of 2 kB"))
 
 
