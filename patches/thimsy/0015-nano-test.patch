@@ -15504,10 +15504,10 @@ index 00000000000..82ba3b7bbdc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
 new file mode 100644
-index 00000000000..0c974299c78
+index 00000000000..7b6f93967b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,206 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15614,6 +15614,29 @@ index 00000000000..0c974299c78
 +    EXPECT_EQ(l.rows[0].cod, 1344);
 +    EXPECT_EQ(l.rows[1].name, "AA:BB:CC:DD:EE:01");
 +    EXPECT_FALSE(l.rows[1].bonded);
++}
++
++// A network changed from open to WPA2: Android keeps both profiles under the one name, and the lower id is the
++// old one's, which cannot join it any more.
++TEST(NanoNetLists, TheSavedProfileFitsTheNetworksSecurity) {
++    using nanowifi::kSecOpen;
++    using nanowifi::kSecOwe;
++    using nanowifi::kSecWep;
++    using nanowifi::kSecWpa2;
++    using nanowifi::kSecWpa3;
++    auto row = [](const std::string& ssid, int security, int id) { return Wifi{ssid, "", -127, security, id, false}; };
++    const std::vector<Wifi> saved = {row("Home", kSecOpen, 1), row("Cafe", kSecWpa2, 2), row("Home", kSecWpa2, 5)};
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa2), 5);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa3), 5);   // WPA2 and WPA3 share a profile
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOpen), 1);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOwe), 1);    // so do open and Enhanced Open
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWep), 1);    // none fits: the lowest, still shown as saved
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Cafe", kSecOpen), 2);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Other", kSecOpen), -1);
++    // Whatever their order; two that fit give the lowest id.
++    const std::vector<Wifi> wep = {row("Home", kSecWpa3, 7), row("Home", kSecWpa2, 6), row("Home", kSecWep, 3)};
++    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWpa2), 6);
++    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWep), 3);
 +}
 +
 +TEST(NanoNetLists, ReadsTheJoinedNetwork) {
@@ -34660,10 +34683,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..917c9976428
+index 00000000000..3b1990914da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,655 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -34936,6 +34959,9 @@ index 00000000000..917c9976428
 +    EXPECT_EQ(sl::address("a.example/L.m3u", kStandard), "http://a.example/L.m3u");
 +    EXPECT_EQ(sl::address("a.example/get?u=http://b.example", kStandard), "http://a.example/get?u=http://b.example");
 +    EXPECT_EQ(sl::address("ftp://a.example/L.m3u", kStandard), "ftp://a.example/L.m3u");   // refused, and the player told
++    // A file name as it is on the player's own server.
++    EXPECT_EQ(sl::address("192.168.1.5:8000/Anna's TV.m3u", kStandard), "http://192.168.1.5:8000/Anna%27s%20TV.m3u");
++    EXPECT_EQ(sl::address("http://a.example/My%20List.m3u", kStandard), "http://a.example/My%20List.m3u");
 +}
 +
 +TEST(NanoStreamList, NamesWithQuotesAndCommas) {
@@ -34961,6 +34987,40 @@ index 00000000000..917c9976428
 +    const sl::List tv = sl::parse(text, kTv);
 +    EXPECT_EQ(names(tv), Names({"Good"}));
 +    EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
++}
++
++// A list the player wrote for the files on their own server: each address can be asked.
++TEST(NanoStreamList, AddressesAsPeopleWriteThem) {
++    const std::string text = "#EXTM3U\n#EXTINF:-1,Blank\nhttp://a.example/Channel One.m3u8\n"
++                             "#EXTINF:-1,Quote\nhttp://a.example:8000/Bob's Radio.mp3\n"
++                             "#EXTINF:-1,Capitals\nHTTP://A.example/Live\n"
++                             "#EXTINF:-1,Secure\nHttps://a.example/x\n"
++                             "#EXTINF:-1,Page\nHTTPS://www.youtube.com/watch\n"
++                             "#EXTINF:-1,Local\nhttp:/a.example/x\n#EXTINF:-1,Short\nhttp\n";
++    const sl::List tv = sl::parse(text, kTv);
++    ASSERT_EQ(names(tv), Names({"Blank", "Quote", "Capitals", "Secure"}));
++    EXPECT_EQ(tv.entries[0].url, "http://a.example/Channel%20One.m3u8");
++    EXPECT_EQ(tv.entries[1].url, "http://a.example:8000/Bob%27s%20Radio.mp3");
++    EXPECT_EQ(tv.entries[2].url, "http://A.example/Live");
++    EXPECT_EQ(tv.entries[3].url, "https://a.example/x");
++
++    const sl::List pls = sl::parse("[playlist]\nFile1=HTTP://a.example/Bob's Radio.mp3\nTitle1=Bob's Radio\n"
++                                   "File2=http://b.example/My Song.mp3\n", kRadio);
++    ASSERT_EQ(names(pls), Names({"Bob's Radio", "b.example"}));
++    EXPECT_EQ(pls.entries[0].url, "http://a.example/Bob%27s%20Radio.mp3");
++    EXPECT_EQ(pls.entries[1].url, "http://b.example/My%20Song.mp3");
++}
++
++// An address that could be asked before is the same to the byte: playlists and the player's rows know it by that.
++TEST(NanoStreamList, AnAddressThatWorksIsNotChanged) {
++    const Names addresses = {"http://a.example/Channel%20One%27s.m3u8",
++                             "https://u:p%40x@A.example:8443/L?t=a+b&u=HTTP://x",
++                             "http://a.example/%7Bid%7D/[ID]/{W}?q=\"x\"#Frag", "http://a.example/caf\xC3\xA9"};
++    for (const std::string& url : addresses) {
++        const sl::List l = sl::parse("#EXTINF:-1,One\n" + url + "\n", kTv);
++        ASSERT_EQ(l.entries.size(), 1u) << url;
++        EXPECT_EQ(l.entries[0].url, url);
++    }
 +}
 +
 +// "Internet Radio Playlist URL" takes a .pls too.
@@ -49578,10 +49638,10 @@ index 00000000000..aa159c3e08c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..34184a80fed
+index 00000000000..6063d29947a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
-@@ -0,0 +1,1151 @@
+@@ -0,0 +1,1203 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50421,6 +50481,34 @@ index 00000000000..34184a80fed
 +    EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 +}
 +
++// A Shoutcast server that is full, or has no source, says so with its own status line, which comes as body.
++TEST_F(HlsFetchTest, AStationsNextServerIsAskedWhenAShoutcastServerIsFull) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/full") r.statusLine = "ICY 401 Service Unavailable";
++        else if (path == "/no-source") r.statusLine = "ICY 404 Resource Not Found";
++        else r.statusLine = "ICY 200 OK";
++        if (path == "/live") r.body = "OggS" + bytes('o', 100);
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    RouteServer pointer([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = "[playlist]\nFile1=" + s.url("/full") + "\nFile2=" + s.url("/no-source") + "\nFile3=" + s.url("/live") + "\n";
++        return r;
++    });
++    ASSERT_TRUE(pointer.ok());
++    const nanoseam::http::CancelFn stay = [] { return false; };
++    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
++    EXPECT_EQ(st.url, s.url("/live"));
++    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
++    // A station with this one server: its own address, for the player to fail on, as before.
++    const mf::Station one = mf::askStation(s.url("/full"), stay);
++    EXPECT_EQ(one.url, s.url("/full"));
++    EXPECT_EQ(one.sniff, mf::IcySniff::kUnknown);
++    EXPECT_FALSE(one.hls);
++}
++
 +// A directory's address that names no playlist: its text leads to a .pls, and that one to the stream.
 +TEST_F(HlsFetchTest, APointerIsKnownByItsText) {
 +    RouteServer s([&](const std::string& path, const std::string&) {
@@ -50562,11 +50650,24 @@ index 00000000000..34184a80fed
 +
 +// What the player is told of a list that did not come: to connect only when nothing answered.
 +TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
-+    RouteServer s([](const std::string&, const std::string&) {
++    RouteServer s([](const std::string& path, const std::string&) {
 +        Reply r;
-+        r.code = 404;
-+        r.reason = "Not Found";
-+        r.body = "<html><body>Not Found</body></html>";
++        if (path == "/shoutcast") {
++            r.statusLine = "ICY 200 OK";
++            r.body = bytes('m', 4096);
++        } else if (path == "/circle") {
++            r.code = 302;
++            r.reason = "Found";
++            r.headers = "Location: /circle\r\n";
++        } else if (path == "/icecast") {
++            r.block = bytes('m', 4096);
++            r.streamBytes = -1;
++            r.blockDelayMs = 20;
++        } else {
++            r.code = 404;
++            r.reason = "Not Found";
++            r.body = "<html><body>Not Found</body></html>";
++        }
 +        return r;
 +    });
 +    ASSERT_TRUE(s.ok());
@@ -50579,6 +50680,17 @@ index 00000000000..34184a80fed
 +    EXPECT_FALSE(answered);
 +    EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
 +    EXPECT_TRUE(answered);
++    // A station's own address in place of a list's, and a page that leads to itself.
++    for (const char* path : {"/shoutcast", "/circle"}) {
++        answered = false;
++        EXPECT_FALSE(mf::fetchList(s.url(path), dst, mf::kRadioUserAgent, 16, true, stay, &answered)) << path;
++        EXPECT_TRUE(answered) << path;
++    }
++    // A stream that never ends takes the whole time limit: one second here.
++    const nanoseam::http::Response r =
++            nanoseam::http::download(mf::request(s.url("/icecast"), mf::kRadioUserAgent, 1), dst);
++    EXPECT_TRUE(r.status == nanoseam::http::Status::Timeout);
++    EXPECT_TRUE(mf::somethingAnswered(r));
 +}
 +
 +// A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.
@@ -51677,10 +51789,10 @@ index 00000000000..3514461ce00
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
 new file mode 100644
-index 00000000000..70e84c4e1af
+index 00000000000..80bf375828b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,697 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51841,6 +51953,25 @@ index 00000000000..70e84c4e1af
 +    for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
 +}
 +
++// "No network connection" is for a list that nothing answered for.
++TEST(MediaFetch, WhatAnswered) {
++    // A station's "ICY 200 OK", and a redirect in a circle.
++    for (int code : {1, 47}) EXPECT_TRUE(mf::somethingAnswered(response(Status::Network, code))) << code;
++    // No name, no connection, a reset, a program that did not start.
++    for (int code : {6, 7, 56, 127, -1}) EXPECT_FALSE(mf::somethingAnswered(response(Status::Network, code))) << code;
++    // The time was up: while a station's stream was coming, or with nothing from the server.
++    Response r = response(Status::Timeout, 28);
++    EXPECT_FALSE(mf::somethingAnswered(r));
++    r.bytes = 480000;
++    EXPECT_TRUE(mf::somethingAnswered(r));
++    r.status = Status::Cancelled;
++    EXPECT_FALSE(mf::somethingAnswered(r));
++    EXPECT_FALSE(mf::somethingAnswered(response(Status::Tls, 60)));
++    for (Status s : {Status::Ok, Status::HttpError, Status::CapReached, Status::BadRequest, Status::Io}) {
++        EXPECT_TRUE(mf::somethingAnswered(response(s, 0)));
++    }
++}
++
 +TEST(MediaFetch, UrlResolve) {
 +    const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
 +    EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");
@@ -51856,6 +51987,7 @@ index 00000000000..70e84c4e1af
 +    // File names with a blank or a quote, an address in capitals, and one that is not the web's.
 +    EXPECT_EQ(mf::urlResolve(pl, "seg 1.ts"), "https://cdn.example/live/ch1/seg%201.ts");
 +    EXPECT_EQ(mf::urlResolve(pl, "it's.ts"), "https://cdn.example/live/ch1/it%27s.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "it%27s%201.ts"), "https://cdn.example/live/ch1/it%27s%201.ts");   // not twice
 +    EXPECT_EQ(mf::urlResolve(pl, "HTTP://Other.example/A.ts"), "http://Other.example/A.ts");
 +    EXPECT_FALSE(nanoseam::http::urlAllowed(mf::urlResolve(pl, "rtmp://other.example/live")));
 +}
@@ -51891,6 +52023,17 @@ index 00000000000..70e84c4e1af
 +    EXPECT_FALSE(mf::isText("ICY 200 OK\r\nicy-name:S\r\n\r\n"));   // sound follows
 +    EXPECT_FALSE(mf::isText(std::string("ID3\x04\0\nhttp://s.example/\n", 24)));
 +    EXPECT_FALSE(mf::isText("\x7F" "ELF"));
++}
++
++TEST(MediaFetch, AStationThatRefuses) {
++    EXPECT_TRUE(mf::icyRefuses("ICY 401 Service Unavailable\r\n\r\n"));
++    EXPECT_TRUE(mf::icyRefuses("ICY 404 Resource Not Found\r\n"));
++    EXPECT_TRUE(mf::icyRefuses("ICY 503"));
++    EXPECT_FALSE(mf::icyRefuses("ICY 200 OK\r\nicy-name:404\r\n\r\n"));
++    // No code that can be read: played, as before.
++    for (const char* head : {"", "ICY ", "ICY 40", "ICY OK\r\n", "ICY 4040 x", "HTTP/1.0 404 Not Found", "OggS 404"}) {
++        EXPECT_FALSE(mf::icyRefuses(head)) << head;
++    }
 +}
 +
 +TEST(MediaFetch, StationPointers) {
@@ -52263,6 +52406,8 @@ index 00000000000..70e84c4e1af
 +    EXPECT_TRUE(mf::listHeadLooksRight("junk #EXTINF:-1,A", false));
 +    EXPECT_FALSE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", false));
 +    EXPECT_TRUE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", true));
++    EXPECT_TRUE(mf::listHeadLooksRight("HTTP://a.example/one\nHttps://b.example/two\n", true));
++    EXPECT_FALSE(mf::listHeadLooksRight("HTTP://a.example/one\n", false));
 +    EXPECT_FALSE(mf::listHeadLooksRight("<html>404 Not Found</html>", true));
 +
 +    compat_test::ScratchDir dir;

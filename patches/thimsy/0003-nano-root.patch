@@ -22967,6 +22967,65 @@ index 00000000000..ba82a7b7c1b
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h b/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h
+new file mode 100644
+index 00000000000..6a6e8b07c4e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// A stream's address as people and programs write it into a list, made one that can be asked. The lists of
++// Internet Radio and IPTV (NanoStreamList.h), what those lists' entries lead to (NanoMediaFetch.h) and the
++// channels saved in a video playlist all take this one rule.
++// Header only and plain C++, for the unit tests.
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <string>
++#include <utility>
++
++namespace android {
++namespace httpaddress {
++
++// The length of the "http" or "https", in any capitals, that S begins with before "://"; 0 for anything else.
++inline size_t schemeLength(const std::string& s) {
++    const size_t n = s.size() > 4 && s[4] == ':' ? 4 : 5;
++    if (s.size() < n + 3 || s.compare(n, 3, "://") != 0) return 0;
++    for (size_t i = 0; i < n; i++) {
++        if ((s[i] | 0x20) != "https"[i]) return 0;   // 0x20: a capital's small letter
++    }
++    return n;
++}
++
++// A blank as %20 and a single quote as %27, which some lists leave in their file names: curl refuses the
++// one, the Http seam the other. Nothing else changes, so an address that is escaped already stays as it is.
++inline void escape(std::string* s) {
++    size_t at = std::min(s->find(' '), s->find('\''));
++    if (at == std::string::npos) return;
++    std::string out(*s, 0, at);
++    for (; at < s->size(); at++) {
++        const char c = (*s)[at];
++        if (c == ' ') out += "%20";
++        else if (c == '\'') out += "%27";
++        else out += c;
++    }
++    *s = std::move(out);
++}
++
++// Escapes S, and writes its "HTTP://" in small letters, as the seam wants it. False when it is no http(s)
++// address. One that could be asked before stays the same, byte for byte.
++inline bool repair(std::string* s) {
++    escape(s);
++    const size_t scheme = schemeLength(*s);
++    for (size_t i = 0; i < scheme; i++) (*s)[i] = "https"[i];
++    return scheme > 0;
++}
++
++}  // namespace httpaddress
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHudPark.h b/frameworks/base/cmds/gammaos-nano/NanoHudPark.h
 new file mode 100644
 index 00000000000..5fd26801bbb
@@ -29535,10 +29594,10 @@ index 00000000000..3a9c5f991ba
 +}  // namespace nanomanual
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
 new file mode 100644
-index 00000000000..b5d87a4f56e
+index 00000000000..4920afeb138
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
-@@ -0,0 +1,842 @@
+@@ -0,0 +1,851 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29588,6 +29647,7 @@ index 00000000000..b5d87a4f56e
 +#include <utility>
 +#include <vector>
 +
++#include "NanoHttpAddress.h"
 +#include "platform/seams/Http.h"
 +
 +namespace android {
@@ -29688,29 +29748,11 @@ index 00000000000..b5d87a4f56e
 +    return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
 +}
 +
-+// An http(s) address with its scheme in lower case, as the seam wants it ("HTTP://" is as good); "" for
-+// anything else.
-+inline std::string httpAddress(const std::string& s) {
-+    const size_t n = s.find("://");
-+    if (n != 4 && n != 5) return std::string();
-+    std::string scheme = s.substr(0, n);
-+    for (char& c : scheme) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-+    if (scheme != "http" && scheme != "https") return std::string();
-+    return scheme + s.substr(n);
-+}
-+
-+// A possibly relative reference resolved against the URL its list came from. A blank and a single quote,
-+// which some lists leave in their file names, are escaped: curl refuses the one, the seam the other.
-+// "." and ".." are left to curl, which takes them out of every address.
++// A possibly relative reference resolved against the URL its list came from, and repaired
++// (NanoHttpAddress.h). "." and ".." are left to curl, which takes them out of every address.
 +inline std::string urlResolve(const std::string& listUrl, const std::string& reference) {
-+    std::string ref;
-+    for (char c : reference) {
-+        if (c == ' ') ref += "%20";
-+        else if (c == '\'') ref += "%27";
-+        else ref += c;
-+    }
-+    const std::string whole = httpAddress(ref);
-+    if (!whole.empty()) return whole;
++    std::string ref = reference;
++    if (httpaddress::repair(&ref)) return ref;
 +    const size_t scheme = ref.find("://");
 +    if (scheme != std::string::npos && ref.find_first_of("/?#") > scheme) return ref;   // rtmp:// ...: refused by the seam
 +    if (ref.compare(0, 2, "//") == 0) {
@@ -29787,12 +29829,22 @@ index 00000000000..b5d87a4f56e
 +    return true;
 +}
 +
++// Whether an answer is a Shoutcast server's refusal ("ICY 401 Service Unavailable": the server is full, or
++// has no source). Its status line comes as body (askPlainIcy), so curl reports no error for it.
++inline bool icyRefuses(const std::string& head) {
++    if (!startsWith(head, "ICY ") || head.size() < 7) return false;
++    for (size_t i = 4; i < 7; i++) {
++        if (!isdigit(static_cast<unsigned char>(head[i]))) return false;
++    }
++    return head[4] >= '4' && (head.size() == 7 || !isdigit(static_cast<unsigned char>(head[7])));
++}
++
 +// The addresses of a .pls, .m3u or .asx station pointer, in order: a station with several servers names
 +// each, and the first one may be down. Empty when there is none.
 +inline std::vector<std::string> stationPointers(const std::string& body, const std::string& listUrl) {
 +    std::vector<std::string> out;
 +    const auto add = [&out, &listUrl](const std::string& entry) {
-+        if (!httpAddress(entry).empty()) out.push_back(urlResolve(listUrl, entry));
++        if (httpaddress::schemeLength(entry) > 0) out.push_back(urlResolve(listUrl, entry));
 +    };
 +    std::string low = body;
 +    for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
@@ -30219,10 +30271,10 @@ index 00000000000..b5d87a4f56e
 +// ---- the lists -----------------------------------------------------------------------------------
 +
 +// The first bytes of a list (NUL-terminated, as read): an #EXTM3U or #EXTINF playlist, or with
-+// bareUrls (the radio list) a list of http(s) URLs.
++// bareUrls (the radio list) a list of http(s) URLs, "HTTP://" included.
 +inline bool listHeadLooksRight(const char* head, bool bareUrls) {
 +    if (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")) return true;
-+    return bareUrls && (strstr(head, "http://") || strstr(head, "https://"));
++    return bareUrls && (strcasestr(head, "http://") || strcasestr(head, "https://"));
 +}
 +
 +// The downloaded list at `path`: longer than moreThanBytes, and its first 511 bytes look right.
@@ -30314,7 +30366,7 @@ index 00000000000..b5d87a4f56e
 +        // The first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore Range).
 +        std::string head;
 +        const nanoseam::http::Response r = nanoseam::http::get(probeRequest(url), &head, kProbeBytes, cancel);
-+        if (head.empty()) return false;
++        if (head.empty() || icyRefuses(head)) return false;
 +        if (isText(head)) {
 +            // Many addresses do not say that they are a pointer or an HLS list: the text does. The line it
 +            // was cut in is left out. An .m3u8 is no pointer: its entries are pieces of sound.
@@ -30350,13 +30402,32 @@ index 00000000000..b5d87a4f56e
 +    return s;
 +}
 +
++// Whether something answered a fetch that ended like this, so that a player whose list did not come is not
++// told to connect. Codes 1 (a station's "ICY 200 OK", a redirect to something else than http) and 47 (a
++// redirect in a circle) come from a server; so does a time limit with bytes before it: a station's stream,
++// which never ends. A stopped fetch and a program that did not start (-1) tell nothing.
++inline bool somethingAnswered(const nanoseam::http::Response& r) {
++    using nanoseam::http::Status;
++    switch (r.status) {
++        case Status::Network:
++            return r.transportCode == 1 || r.transportCode == 47;
++        case Status::Timeout:
++            return r.bytes > 0;
++        case Status::Tls:
++        case Status::Cancelled:
++            return false;
++        default:
++            return true;
++    }
++}
++
 +// The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
 +// True only when the download completed and a list that looks right arrived. `dst` is removed first,
 +// so a stale file from an earlier run is never taken for this download. A download cut short (the
 +// timeout, a dropped connection, the cap) or an answer of 400 or more is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 +// `cancel` stops it (the menu goes). `answered` (may be null): whether it failed for another reason than
-+// the network, so that the player is not told to connect: an error, a page that is no list, an address
-+// that cannot be asked, a full card.
++// the network, so that the player is not told to connect: an error, a page that is no list, a station's
++// own address, an address that cannot be asked, a full card.
 +inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
 +                      int64_t moreThanBytes, bool bareUrls,
 +                      const nanoseam::http::CancelFn& cancel = nanoseam::http::CancelFn(),
@@ -30368,10 +30439,7 @@ index 00000000000..b5d87a4f56e
 +    const nanoseam::http::Response r =
 +            nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
 +                                     cancel, kListCapBytes);
-+    if (answered) {
-+        *answered = r.status != Status::Network && r.status != Status::Timeout && r.status != Status::Tls &&
-+                    r.status != Status::Cancelled;
-+    }
++    if (answered) *answered = somethingAnswered(r);
 +    if (r.status != Status::Ok) {
 +        unlink(dst.c_str());
 +        return false;
