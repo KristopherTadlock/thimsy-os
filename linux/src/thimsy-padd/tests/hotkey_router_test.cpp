@@ -561,6 +561,51 @@ TEST(HotkeyRouter, ThenRunsOnlyIfTheSameLaunchStillRuns) {
     EXPECT_EQ(f.r.nextDeadlineNs(), -1);
 }
 
+TEST(HotkeyRouter, ASwitchTakesTheOldGamesQuitWithIt) {
+    // Another game of the same emulator in the same launch: neither the definition nor the launch changes.
+    Fixture f;
+    f.r.setGame("scummvm", "stage 2", 0, &f.out);
+    f.run("quit", 1000);
+    f.tick(1100);
+    f.out.clear();
+    f.r.gameGone(&f.out);
+    EXPECT_EQ(f.tick(4000), Strings{});
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+    // The next game's own quit still closes it, at its own time.
+    f.run("quit", 5000);
+    f.tick(5100);
+    EXPECT_EQ(f.tick(7999), Strings{});
+    EXPECT_EQ(f.tick(8000), (Strings{"stage close"}));
+}
+
+TEST(HotkeyRouter, AGameGoneAfterItsCloseLeavesTheNextOneItsSequences) {
+    // RetroArch's quit is the exit, which holds sequences back until another game is there.
+    Fixture f;
+    EXPECT_EQ(f.run("quit", 1000), (Strings{"stage close"}));
+    f.r.gameGone(&f.out);
+    EXPECT_EQ(f.run("disc_next", 5000), (Strings{"keys KEY_PAGEUP 1"}));
+}
+
+TEST(HotkeyRouter, AnExitDueWhileTheGameClosesIsLeftOut) {
+    Fixture f;
+    f.r.setGame("scummvm", "stage 2", 0, &f.out);
+    f.run("quit", 1000);
+    f.tick(1100);
+    EXPECT_FALSE(f.r.thenDue(3999 * kMs));
+    EXPECT_TRUE(f.r.thenDue(4000 * kMs));
+    f.r.setClosing(true);
+    EXPECT_EQ(f.tick(4000), Strings{});
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+}
+
+TEST(HotkeyRouter, AQuitPressedWhileTheGameClosesExitsAtOnce) {
+    Fixture f;
+    f.r.setGame("scummvm", "stage 2", 0, &f.out);
+    f.r.setClosing(true);
+    EXPECT_EQ(f.run("quit", 1000), (Strings{"stage close"}));
+    EXPECT_EQ(f.r.nextDeadlineNs(), -1);
+}
+
 TEST(HotkeyRouter, ExitAndForceStopGoToTheStageElseTheSession) {
     Fixture f;
     f.r.setGame("scummvm", "stage 2", 0, &f.out);

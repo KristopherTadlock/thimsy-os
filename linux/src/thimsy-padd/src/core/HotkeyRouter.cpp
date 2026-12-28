@@ -503,6 +503,13 @@ void HotkeyRouter::run(const std::string& action, int64_t nowNs, std::vector<Hot
         if (quit) runPlain(action, HotkeyAction::Driver::Exit, out);
         return;
     }
+    if (quit && closing_ && it->second.hasThen && it->second.then == HotkeyAction::Driver::Exit) {
+        // The game was told to end: its own key adds nothing, and the exit cannot wait for its time, as a
+        // switch may be all that waits for the game and the player wants out of that too.
+        note(action + " " + p.id + ": the game is closing, exit now", out);
+        runPlain(action, HotkeyAction::Driver::Exit, out);
+        return;
+    }
     if (!runAction(action, it->second, nowNs, out) && quit) {
         note(action + " " + p.id + ": closing the game instead", out);
         runPlain(action, HotkeyAction::Driver::Exit, out);
@@ -689,9 +696,22 @@ void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
         const Then t = *it;
         it = thens_.erase(it);
         if (t.launch.empty() || t.launch != launch_) continue;  // the app went: the fallback is moot
+        if (closing_ && t.driver == HotkeyAction::Driver::Exit) {
+            // The stage ends the game by itself, to its kill. A close now would only end a switch that waits
+            // for that: the game picked next would never start.
+            note(t.action + " " + profile().id + ": the game is closing, no exit", out);
+            continue;
+        }
         note(t.action + " " + profile().id + ": then " + driverName(t.driver), out);
         runPlain(t.action, t.driver, out);
     }
+}
+
+bool HotkeyRouter::thenDue(int64_t nowNs) const {
+    for (const Then& t : thens_) {
+        if (t.at <= nowNs) return true;
+    }
+    return false;
 }
 
 int64_t HotkeyRouter::nextDeadlineNs() const {

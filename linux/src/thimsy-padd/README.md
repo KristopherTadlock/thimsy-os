@@ -54,8 +54,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
   `/storage/.config/thimsy/hotkeys` then `/usr/share/thimsy/hotkeys`, read once per launch). Keys are
   tapped for 100 ms (or held, or sent in a sequence) on Thimsy Keys, which always stands; held keys
-  are let go when the menu opens, at quit, at another launch and at sleep. `exit` is the stage's
-  `close`, `force_stop` its `close now`, `retroarch_cmd` goes to RetroArch's stdin through the stage
+  are let go when the menu opens, at quit, at another launch, at a switch's next game and at sleep.
+  `exit` is the stage's `close`, `force_stop` its `close now`, `retroarch_cmd` goes to RetroArch's stdin through the stage
   (`stage.sock`'s `ra`); without a stage the session's `quit-game`. The 3 s hold runs the profile's
   quit.
 - **Menu blocking**, intercept as a lease (`overlay.md` section 8, guard 3): a summon gives a lease to

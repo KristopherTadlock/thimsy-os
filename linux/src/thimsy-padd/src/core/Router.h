@@ -142,6 +142,10 @@
 
 namespace padd {
 
+// thimsy-stage's (StageCore.h kKeyGameClosing): "1" from when the game is asked to end until it is gone.
+// Read when a quit runs or its "then" is due, never watched.
+constexpr const char* kGameClosingKey = "sys.thimsy.game.closing";
+
 // What the router asks of the daemon (or the replay).
 class RouterHost {
  public:
@@ -468,6 +472,11 @@ class Router {
     void setIntercept(bool on);
     // The hotkey router follows the launch, its definition, the stage and sleep (applySettings).
     void followGame();
+    // The game's pid as it is now. One that went or changed was another game's, under the same stage too (a
+    // switch): its quit's "exit" to come and its waiting keys go with it.
+    void followGamePid(const std::string& gamePid);
+    // A hotkey's action in the game's profile. For a quit the router first hears whether the game is closing.
+    void runHotkey(const std::string& action);
     // Keep Running (parity item 19): a parked launch is back (its stage's pid again): every device
     // lets go of what it holds into the game, as after a sleep's thaw (Merger::releaseHeld).
     void releaseIntoGame();
@@ -614,6 +623,8 @@ class Router {
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;
+    // The game pid last seen (followGamePid), "" between a switch's two games.
+    std::string hotGame_;
     // Keep Running: the launches that went away while the image keeps apps (maybe parked), newest
     // last, at most kGoneLaunchesKept; one that comes back was resumed.
     static constexpr size_t kGoneLaunchesKept = 16;
