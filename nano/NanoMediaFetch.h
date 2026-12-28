@@ -122,6 +122,16 @@ inline int exitCodeOf(const nanoseam::http::Response& r) {
     }
 }
 
+// Whether such an exit code says that the network failed (no route, no name, a drop, a broken handshake, the
+// time was up), so that asking again may help. A refusal, an address that cannot be asked, a full drive, a
+// stopped fetch and a redirect to something else than http (1) or in a circle (47) stay as they are.
+inline bool connectionLost(int exitCode) {
+    using nanoseam::http::Status;
+    if (exitCode <= 0 || exitCode == 1 || exitCode == 47) return false;
+    const Status s = nanoseam::http::statusForCurlCode(exitCode);
+    return s == Status::Network || s == Status::Timeout || s == Status::Tls;
+}
+
 // ---- URLs ----------------------------------------------------------------------------------------
 
 inline std::string urlSchemeHost(const std::string& url) {

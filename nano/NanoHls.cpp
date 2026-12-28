@@ -62,6 +62,19 @@ static const int64_t kAheadMost  = 32LL * 1024 * 1024;
 static const int64_t kAheadLeast = 4LL * 1024 * 1024;     // ... and on a drive that is short of room
 static const int64_t kRoomShort  = 64LL * 1024 * 1024;    // less free than this is short of room
 static const int64_t kRoomFloor  = 16LL * 1024 * 1024;    // never taken: the settings are saved there too
+static const int kStationTries = 6;   // for a station that never sent anything, or that refuses
+
+// How long a stream that played is asked for again while the network is away, and the first pause between
+// two tries (it grows to five of them). A live channel whose list comes while one segment does not gives
+// that segment up after half the time, before the channel itself would end (emptyPolls, about 80 s).
+struct RetryTimes {
+    std::chrono::milliseconds limit{120000};
+    std::chrono::milliseconds pause{1000};
+};
+static RetryTimes& retryTimes() {
+    static RetryTimes times;
+    return times;
+}
 
 // Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
 static std::string& tempDir() {
@@ -89,6 +102,11 @@ static void    hlsClose(void* /*u*/) {}   // fds/source freed in ~NanoHls after 
 
 // ---------------------------------------------------------------------------
 void NanoHls::setTempDir(const std::string& dir) { tempDir() = dir; }
+
+void NanoHls::setRetryTimes(std::chrono::milliseconds limit, std::chrono::milliseconds pause) {
+    retryTimes().limit = limit;
+    retryTimes().pause = pause;
+}
 
 NanoHls::NanoHls(const std::string& url, bool directHint, bool sound)
     : mUrl(url), mDirectHint(directHint), mSound(sound),
@@ -200,6 +218,12 @@ void NanoHls::waitForReader(std::chrono::steady_clock::time_point goneAt) {
     }
 }
 
+void NanoHls::pauseBeforeTry(int failed) {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point until = Clock::now() + retryTimes().pause * std::min(std::max(failed, 1), 5);
+    while (!mStop.load() && Clock::now() < until) usleep(20000);
+}
+
 // A playlist or station pointer as text, stopped by a teardown (mStop).
 mediafetch::Text NanoHls::fetchText(const std::string& url, bool playlistOnly) {
     return mediafetch::fetchText(url, [this]() { return mStop.load(); }, playlistOnly);
@@ -227,14 +251,15 @@ int NanoHls::appendBytes(const nanoseam::http::Request& req, bool paced) {
     return mediafetch::exitCodeOf(r);
 }
 
-bool NanoHls::fetchSegment(const std::string& url, const mediafetch::ByteRange& range) {
+NanoHls::Fetched NanoHls::fetchSegment(const std::string& url, const mediafetch::ByteRange& range) {
     int64_t before = mProduced.load();
     nanoseam::http::Request req =
         mediafetch::request(url, mediafetch::kIptvUserAgent, mediafetch::kSegmentTimeoutSec);
     req.rangeFirst = range.first;
     req.rangeLast = range.last;
-    appendBytes(req, /*paced=*/false);   // its time limit goes on while it waits: the loop waits between two
-    return mProduced.load() > before;
+    const int rc = appendBytes(req, /*paced=*/false);   // its time limit goes on while it waits: the loop waits between two
+    if (mProduced.load() > before) return Fetched::kCame;
+    return !mStop.load() && mediafetch::connectionLost(rc) ? Fetched::kLost : Fetched::kNothing;
 }
 
 void NanoHls::streamDirect(const std::string& url, const std::string& head) {
@@ -251,24 +276,40 @@ void NanoHls::streamDirect(const std::string& url, const std::string& head) {
 
 void NanoHls::streamContinuous(const std::string& url) {
     // Continuous progressive source (icecast/shoutcast radio). One long connection; reconnect on
-    // an unexpected drop so a brief blip does not end playback. A clean end (exit 0 = finite
-    // resource / server close) or our 6 h cap (exit 28) ends it; repeated quick failures give up.
+    // an unexpected drop so a blip does not end playback. A clean end (exit 0 = finite
+    // resource / server close) or our 6 h cap (exit 28) ends it; so does a station that keeps refusing,
+    // or a network that stays away.
+    using Clock = std::chrono::steady_clock;
     nanoseam::http::Request req = mediafetch::request(url, mediafetch::kIptvUserAgent, kDirectMaxTimeSec);
     // An "ICY 200 OK" status line is read as body (--http0.9), and no ICY metadata is interleaved
     // with the audio (Icy-MetaData: 0).
     mediafetch::askPlainIcy(&req);
-    int fails = 0;
-    while (!mStop.load() && !mNoRoom && mProduced.load() <= mCapBytes) {
-        int64_t before = mProduced.load();
-        int rc = appendBytes(req, /*paced=*/true);
-        if (mStop.load()) break;
-        if (rc == mediafetch::kExitOk || rc == mediafetch::kExitTimeout) break;   // clean end / long cap
+    int fails = 0;   // tries that brought little or nothing
+    int away = 0;    // tries in a row that did not reach the station that played
+    Clock::time_point lostAt = Clock::now();   // when the last connection that brought something ended
+    while (!mStop.load() && !full()) {
+        const int64_t before = mProduced.load();
+        const Clock::time_point askedAt = Clock::now();
+        const int rc = appendBytes(req, /*paced=*/true);
+        if (mStop.load() || full()) break;
+        const Clock::time_point now = Clock::now();
+        if (rc == mediafetch::kExitOk) break;           // clean end
+        // The long cap. A connection that never came about ends with the same code, after minutes.
+        if (rc == mediafetch::kExitTimeout && now - askedAt >= std::chrono::seconds(kDirectMaxTimeSec - 60)) break;
         // The station is gone (404) or full (503): the player is told now, not after six tries.
         if (rc == mediafetch::kExitHttpError && mProduced.load() == 0) break;
-        int64_t got = mProduced.load() - before;
+        const int64_t got = mProduced.load() - before;
+        if (got > 0) { lostAt = now; away = 0; }
+        if (got == 0 && mProduced.load() > 0 && mediafetch::connectionLost(rc)) {
+            // Without a network every try fails at once (Android ends the connection too): by time, not by
+            // count. Counted from the drop, which Linux notices only about two minutes after the last sound.
+            if (now - lostAt >= retryTimes().limit) break;
+            pauseBeforeTry(++away);
+            continue;
+        }
         if (got >= 64 * 1024) fails = 0;                // delivered audio then dropped -> reconnect
-        else if (++fails >= 6) break;                   // repeated quick failures -> give up
-        for (int s = 0; s < 2 && !mStop.load(); s++) usleep(500000);   // ~1 s backoff
+        else if (++fails >= kStationTries) break;       // repeated quick failures -> give up
+        pauseBeforeTry(1);
     }
     setDone();
 }
@@ -317,14 +358,30 @@ void NanoHls::fetchThread() {
 
     // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments). Every poll asks
     // playlistUrl again, not the address it was sent on to: that one may be good for a short time only.
-    auto listAt = std::chrono::steady_clock::now();   // when `list` came
+    using Clock = std::chrono::steady_clock;
+    auto listAt = Clock::now();   // when `list` came
     int64_t lastSeq = -1;
     int emptyPolls = 0;
     std::string map;   // the #EXT-X-MAP that is in the file
     bool encrypted = false;
+    int64_t lostSeq = -1;         // the segment whose connection was lost before a byte came, and since when
+    auto lostAt = Clock::now();
+    // One segment, behind the header it needs. A header that was lost with the connection holds the segment
+    // back: nothing could decode it.
+    const auto fetchOne = [&](const mediafetch::Segment& seg) {
+        if (!seg.mapUri.empty()) {
+            const std::string need = seg.mapUri + "@" + std::to_string(seg.mapRange.first);
+            if (need != map) {
+                const Fetched header = fetchSegment(mediafetch::urlResolve(list.url, seg.mapUri), seg.mapRange);
+                if (header == Fetched::kLost) return Fetched::kLost;
+                if (header == Fetched::kCame) map = need;
+                if (mStop.load() || full()) return Fetched::kNothing;
+            }
+        }
+        return fetchSegment(mediafetch::urlResolve(list.url, seg.uri), seg.range);
+    };
     for (;;) {
         if (mStop.load()) break;
-        if (mProduced.load() > mCapBytes) { HLOGI("NanoHls: byte cap reached"); break; }
 
         const mediafetch::MediaPlaylist pl = mediafetch::parseMediaPlaylist(list.body);
 
@@ -338,6 +395,7 @@ void NanoHls::fetchThread() {
             HLOGW("NanoHls: media-sequence reset (%lld < %lld), re-syncing",
                   (long long)(pl.mediaSeq + (int64_t)pl.segments.size() - 1), (long long)lastSeq);
             lastSeq = resynced;
+            lostSeq = -1;   // the numbers begin anew
         }
         if (lastSeq < 0) lastSeq = pl.mediaSeq + (int64_t)mediafetch::firstSegment(pl) - 1;
 
@@ -350,20 +408,33 @@ void NanoHls::fetchThread() {
             if (seq <= lastSeq) continue;
             encrypted = seg.encrypted;
             if (encrypted) break;
-            waitForReader(pl.endList ? std::chrono::steady_clock::time_point::max()
+            waitForReader(pl.endList ? Clock::time_point::max()
                                      : listAt + std::chrono::seconds((int64_t)std::min(std::max(upTo, 0.0), 1e6)));
             if (mStop.load()) break;
-            if (!seg.mapUri.empty()) {
-                const std::string need = seg.mapUri + "@" + std::to_string(seg.mapRange.first);
-                if (need != map && fetchSegment(mediafetch::urlResolve(list.url, seg.mapUri), seg.mapRange)) map = need;
+            Fetched got = fetchOne(seg);
+            if (got == Fetched::kLost) {
+                if (seq != lostSeq) { lostSeq = seq; lostAt = Clock::now(); }
+                // A film's segments stay on the server: the same one again until it comes. When the network
+                // stays away the film ends here; it does not go on somewhere later in the story.
+                for (int tries = 1; pl.endList && got == Fetched::kLost &&
+                                    Clock::now() - lostAt < retryTimes().limit; tries++) {
+                    pauseBeforeTry(tries);
+                    if (mStop.load()) break;
+                    got = fetchOne(seg);
+                }
+                // A live channel's list is asked again first: it says whether the segment is still there.
+                if (got == Fetched::kLost && (pl.endList || Clock::now() - lostAt < retryTimes().limit / 2)) {
+                    if (pl.endList && !mStop.load()) HLOGW("NanoHls: the network stays away, the film ends here");
+                    break;
+                }
             }
-            if (fetchSegment(mediafetch::urlResolve(list.url, seg.uri), seg.range)) fetchedAny = true;
+            if (got == Fetched::kCame) fetchedAny = true;
             lastSeq = seq;
-            if (mNoRoom || mProduced.load() > mCapBytes) break;
+            if (full()) break;
         }
 
         if (encrypted) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
-        if (pl.endList || mNoRoom) break;   // VOD complete / nowhere to put more
+        if (pl.endList || full()) break;   // VOD complete / nowhere to put more
         if (mStop.load()) break;
         // Live: re-poll the media playlist for new segments.
         if (!fetchedAny) { if (++emptyPolls > 40) break; }   // ~2 min with nothing new -> give up
@@ -373,7 +444,9 @@ void NanoHls::fetchThread() {
         mediafetch::Text next = fetchText(playlistUrl, /*playlistOnly=*/true);
         if (mediafetch::takesOver(next, lastSeq)) {
             list = std::move(next);
-            listAt = std::chrono::steady_clock::now();
+            listAt = Clock::now();
+        } else if (!mediafetch::looksLikePlaylist(next.body)) {
+            lostAt = Clock::now();   // the list does not come either: that is not the segment's fault
         }
     }
     setDone();

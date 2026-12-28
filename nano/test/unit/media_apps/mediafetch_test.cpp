@@ -150,6 +150,14 @@ TEST(MediaFetch, ExitCodes) {
     EXPECT_EQ(mf::exitCodeOf(response(Status::BadRequest, -1)), -1);
 }
 
+TEST(MediaFetch, WhatIsAskedForAgain) {
+    // No name, no connection, the end in the middle, the time, no answer, a reset, a broken handshake.
+    for (int code : {6, 7, 18, 28, 52, 56, 35}) EXPECT_TRUE(mf::connectionLost(code)) << code;
+    // A clean end, an address that cannot be asked, a refusal, a full drive, a stopped fetch, the cap; a
+    // redirect to something else than http, and one in a circle.
+    for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
+}
+
 TEST(MediaFetch, UrlResolve) {
     const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
     EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");

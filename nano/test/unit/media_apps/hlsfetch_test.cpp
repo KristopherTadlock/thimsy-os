@@ -19,7 +19,7 @@
 // loopback server whose answers each test chooses (route_server.h). A master playlist's lowest
 // variant, a VOD list's segments in order, a live list polled again with its window sliding, an
 // encrypted list refused, a direct stream, a .pls station pointer to a Shoutcast stream, a dropped
-// radio stream reconnected, a teardown that stops an endless stream at once, a temp file without a
+// radio stream reconnected, a network that goes away and comes back, a teardown that stops an endless stream at once, a temp file without a
 // name, redirects, error pages, fragmented MP4, sound in a list of its own, a long live window and how
 // far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 // IPTV and radio list downloads (mediafetch::fetchList).
@@ -114,6 +114,7 @@ class HlsFetchTest : public compat_test::StoreTest {
         tmp_ = dir_ / "hls";
         ASSERT_EQ(mkdir(tmp_.c_str(), 0755), 0);
         NanoHls::setTempDir(tmp_);
+        NanoHls::setRetryTimes(std::chrono::minutes(2), std::chrono::seconds(1));   // what a device has
     }
     std::string tmp_;
 };
@@ -341,6 +342,268 @@ TEST_F(HlsFetchTest, AnErrorPageIsNoPicture) {
     NanoHls h(s.url("/v.m3u8"));
     ASSERT_TRUE(h.start());
     EXPECT_EQ(readAll(h), "a" + bytes('.', 500) + "b" + bytes('.', 500));
+}
+
+// The network goes for a moment in the middle of a film: it goes on at the same place, each segment once.
+TEST_F(HlsFetchTest, AFilmWaitsForTheNetwork) {
+    NanoHls::setRetryTimes(std::chrono::seconds(30), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/v.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/b.ts" && s.hits(path) <= 3;
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/a.ts/b.ts/c.ts");
+    EXPECT_EQ(s.hits("/b.ts"), 4);
+    EXPECT_EQ(s.hits("/c.ts"), 1);
+}
+
+// It stays away: the film ends where it is and does not go on with what comes later.
+TEST_F(HlsFetchTest, AFilmEndsWhenTheNetworkStaysAway) {
+    NanoHls::setRetryTimes(std::chrono::milliseconds(500), std::chrono::milliseconds(20));
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        r.drop = path == "/b.ts";
+        r.body = path == "/v.m3u8"
+                ? "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n" : path;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/a.ts");
+    EXPECT_TRUE(h.finished());
+    EXPECT_GT(s.hits("/b.ts"), 2);
+    EXPECT_EQ(s.hits("/c.ts"), 0);
+}
+
+// Part of a segment may be with the reader already: the rest is lost, and it is not fetched again behind it.
+TEST_F(HlsFetchTest, ASegmentCutInTheMiddleIsNotFetchedTwice) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/v.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\ncut.ts\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n";
+        } else if (path == "/cut.ts") {
+            r.headers = "Content-Length: 5000\r\n";
+            r.block = bytes('c', 1000);
+            r.streamBytes = 1000;
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), bytes('c', 1000) + "/b.ts");
+    EXPECT_EQ(s.hits("/cut.ts"), 1);
+}
+
+// The header of fragmented MP4 is lost with the connection: nothing goes into the file before it.
+TEST_F(HlsFetchTest, NoSegmentComesBeforeItsHeader) {
+    NanoHls::setRetryTimes(std::chrono::seconds(30), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/f.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\n1.m4s\n#EXTINF:6,\n2.m4s\n#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/init.mp4" && s.hits(path) <= 2;
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/f.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/init.mp4/1.m4s/2.m4s");
+    EXPECT_EQ(s.hits("/init.mp4"), 3);
+}
+
+// An address that cannot be asked at all is stepped over, as a refused one is, not waited for.
+TEST_F(HlsFetchTest, ASegmentThatCannotBeAskedIsNotWaitedFor) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        r.body = path == "/v.m3u8"
+                ? "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nrtmp://s.example/x\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n" : path;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/a.ts/b.ts");
+    EXPECT_LT(msSince(t0), 5000);
+}
+
+// A live channel: a lost segment that the list still names comes on the next round, in its place.
+TEST_F(HlsFetchTest, ALiveChannelAsksForALostSegmentAgain) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n#EXTINF:2,\nl2.ts\n";
+            if (s.hits(path) > 1) r.body += "#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/l1.ts" && s.hits(path) <= 1;
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l1.ts/l2.ts");
+    EXPECT_EQ(s.hits("/l0.ts"), 1);
+    EXPECT_EQ(s.hits("/l1.ts"), 2);
+}
+
+// ... and one that has left the list is given up.
+TEST_F(HlsFetchTest, ALiveChannelGoesOnBehindASegmentThatIsGone) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            r.body = s.hits(path) <= 1
+                    ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n"
+                    : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:2\n#EXTINF:2,\nl2.ts\n#EXTINF:2,\nl3.ts\n#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/l1.ts";
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l2.ts/l3.ts");
+    EXPECT_EQ(s.hits("/l1.ts"), 1);
+}
+
+// The list comes and one segment in it never does: a channel with hours to go back in does not stand
+// still at it for good.
+TEST_F(HlsFetchTest, ALiveChannelGivesUpASegmentThatNeverComes) {
+    NanoHls::setRetryTimes(std::chrono::seconds(2), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/live.m3u8") {
+            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n#EXTINF:2,\nl2.ts\n";
+            if (s.hits("/l2.ts") > 0) r.body += "#EXT-X-ENDLIST\n";
+        } else {
+            r.drop = path == "/l1.ts";
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/l0.ts/l2.ts");
+    EXPECT_GE(s.hits("/l1.ts"), 2);
+}
+
+// Closing the player while the network is away: at once, not after the pause or the two minutes.
+TEST_F(HlsFetchTest, ClosingDoesNotWaitForTheNetwork) {
+    NanoHls::setRetryTimes(std::chrono::minutes(2), std::chrono::seconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/v.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n";
+        } else if (path == "/radio" && s.hits(path) <= 1) {
+            r.headers = "Content-Length: 1000000\r\n";
+            r.block = bytes('1', 8192);
+            r.streamBytes = 80 * 1024;
+        } else {
+            r.drop = path != "/a.ts";
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    for (const char* path : {"/v.m3u8", "/radio"}) {
+        const bool radio = path[1] == 'r';
+        std::unique_ptr<NanoHls> h(new NanoHls(s.url(path), radio));
+        ASSERT_TRUE(h->start());
+        ASSERT_TRUE(compat_test::eventually(
+                [&] { return radio ? h->produced() == 80 * 1024 : s.hits("/b.ts") >= 1; }, 10000));
+        usleep(200000);   // it waits for its next try now
+        const auto t0 = std::chrono::steady_clock::now();
+        h.reset();
+        EXPECT_LT(msSince(t0), 2000) << path;
+    }
+}
+
+// Wi-Fi is away for longer than six quick tries take: a station that played goes on all the same.
+TEST_F(HlsFetchTest, AStationIsAskedUntilTheNetworkIsBack) {
+    NanoHls::setRetryTimes(std::chrono::seconds(30), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        const int hit = s.hits(path);
+        if (hit <= 1) {
+            r.headers = "Content-Length: 1000000\r\n";
+            r.block = bytes('1', 8192);
+            r.streamBytes = 80 * 1024;
+        } else {
+            r.drop = hit <= 11;
+            r.body = bytes('2', 3000);
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live"), /*directHint=*/true);
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), bytes('1', 80 * 1024) + bytes('2', 3000));
+    EXPECT_EQ(s.hits("/live"), 12);
+}
+
+// It stays away: the station ends after the time limit.
+TEST_F(HlsFetchTest, AStationEndsWhenTheNetworkStaysAway) {
+    NanoHls::setRetryTimes(std::chrono::seconds(1), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        r.drop = s.hits(path) > 1;
+        r.headers = "Content-Length: 1000000\r\n";
+        r.block = bytes('1', 8192);
+        r.streamBytes = 80 * 1024;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/live"), /*directHint=*/true);
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), bytes('1', 80 * 1024));
+    EXPECT_TRUE(h.finished());
+}
+
+// Six tries, as before: a station that refuses after it played (it did answer), and one that never sent anything.
+TEST_F(HlsFetchTest, SixTriesForAStationThatRefusesOrNeverPlayed) {
+    NanoHls::setRetryTimes(std::chrono::minutes(2), std::chrono::milliseconds(20));
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/dead") {
+            r.drop = true;
+        } else if (s.hits(path) <= 1) {
+            r.headers = "Content-Length: 1000000\r\n";
+            r.block = bytes('1', 8192);
+            r.streamBytes = 80 * 1024;
+        } else {
+            r.code = 503;
+            r.reason = "Service Unavailable";
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls full(s.url("/full"), /*directHint=*/true);
+    ASSERT_TRUE(full.start());
+    EXPECT_EQ(readAll(full), bytes('1', 80 * 1024));
+    EXPECT_EQ(s.hits("/full"), 7);
+    NanoHls dead(s.url("/dead"), /*directHint=*/true);
+    ASSERT_TRUE(dead.start());
+    EXPECT_EQ(readAll(dead), "");
+    EXPECT_EQ(s.hits("/dead"), 6);
 }
 
 TEST_F(HlsFetchTest, AStationThatIsGoneEndsAtOnce) {
