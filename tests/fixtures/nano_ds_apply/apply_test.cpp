@@ -18,12 +18,16 @@
 #include "NanoDsLayout.h"
 #include "NanoDsLayoutApply.h"
 #include "NanoDsLayoutIo.h"
+#include "NanoHotkeys.h"
 #include "NanoRaConfig.h"
 #include "platform/seams/EmulatorPaths.h"
 
 namespace {
 int gRuns = 0;
 bool gLocked = false;   // the config lock was held at the last run
+std::vector<std::string> gWritten;      // what the faked step says it wrote
+std::vector<std::string> gProvisioned;  // the apps whose hotkey rules ran after it
+bool gProvisionLocked = false;          // ...while the lock was still held (they take it themselves)
 
 bool lockHeld() {
     const int fd = open(android::nanora::kRaConfigLock, O_RDWR | O_CLOEXEC);
@@ -37,7 +41,9 @@ int openLock() {
     const char* work = getenv("THIMSY_WORK");
     snprintf(android::nanora::kRaConfigLock, sizeof android::nanora::kRaConfigLock, "%s/config.lock", work ? work : ".");
     gRuns = 0;
-    gLocked = false;
+    gLocked = gProvisionLocked = false;
+    gWritten.clear();
+    gProvisioned.clear();
     return open(android::nanora::kRaConfigLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 }
 
@@ -61,6 +67,7 @@ Result run(const Places&) {
     gLocked = lockHeld();
     Result r;
     r.ran = Ran::kWritten;
+    r.written = gWritten;
     return r;
 }
 // NanoDsLayoutIo.cpp's: read only for a launched game named in the file beside the property (none here).
@@ -68,6 +75,12 @@ bool readFile(const std::string&, std::string*) { return false; }
 const char* ranName(Ran) { return "written"; }
 const char* profileId(Profile) { return "single"; }
 }  // namespace nanodsl
+namespace nanohotkeys {
+void provisionBeforeLaunch(const std::string& pkg, bool) {
+    gProvisioned.push_back(pkg);
+    gProvisionLocked = lockHeld();
+}
+}  // namespace nanohotkeys
 }  // namespace android
 
 // The platform's places: it has an Io, so the step runs (none would mean "not on this platform").
@@ -117,4 +130,29 @@ TEST(DsApply, OtherAppsDoNotWait) {
     EXPECT_LT(launchMs("com.retroarch.aarch64"), 500);
     EXPECT_EQ(0, gRuns);
     close(fd);
+}
+
+// CU-DS-SIDE-DEFAULT: SeedlessDS's L3 and R3 depend on whether Nano moved its screens, so its hotkey rules
+// run once more, with the lock free again, when the step wrote that file; else and for the others not.
+TEST(DsApply, SeedlessDsRulesFollowTheMoves) {
+    const std::string dir = "/data/data/com.seedlessds.app/shared_prefs/";
+    const struct {
+        const char* pkg;
+        std::vector<std::string> wrote;
+        size_t runs;
+    } cases[] = {{android::nanodsl::kSeedlessPkg, {dir + "seedless_config.xml", dir + "ctrl_layout.xml"}, 1},
+                 {android::nanodsl::kSeedlessPkg, {dir + "seedless_config.xml"}, 0},
+                 {android::nanodsl::kSeedlessPkg, {}, 0},
+                 {android::nanodsl::kMelonPkg, {"/data/data/me.magnum.melondualds/files/layouts.json"}, 0}};
+    for (const auto& c : cases) {
+        const int fd = openLock();
+        ASSERT_GE(fd, 0);
+        close(fd);
+        gWritten = c.wrote;
+        launchMs(c.pkg);
+        EXPECT_EQ(1, gRuns);
+        ASSERT_EQ(c.runs, gProvisioned.size());
+        for (const auto& pkg : gProvisioned) EXPECT_EQ(std::string(c.pkg), pkg);
+        EXPECT_FALSE(gProvisionLocked);
+    }
 }

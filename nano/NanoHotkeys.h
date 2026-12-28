@@ -45,7 +45,8 @@ struct ProvisionState {
     // marked "stickClicks" (the DS and 3DS apps' L3 Swap Screens and R3 Cycle Layout, dslayout53-8, CU-ARCD-21)
     // binds nothing then, and the binds Nano made with it are taken off again: the game sees both stick
     // clicks at every combo chord, which would also swap and cycle the screens. They come back when the
-    // combo changes or Universal Hotkeys goes off.
+    // combo changes or Universal Hotkeys goes off. (SeedlessDS's also wait for a layout they work in: the
+    // rule's "while", NanoProvisionFile.h.)
     bool comboOnSticks = false;
     // Controller Enable (persist.gammaos.gamepad.enable; on where unset, a stored Off kept):
     // with it off there are no Thimsy Player slot devices, so the player-binding rules

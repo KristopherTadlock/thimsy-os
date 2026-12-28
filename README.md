@@ -612,12 +612,12 @@ The layouts:
 
 | Layout | What you get |
 |---|---|
-| Auto (the default) | Big + little, arranged to suit the screen: stacked on square and 4:3 screens, side by side on wide screens (DS: 16:9, 3:2; 3DS, whose top screen is wider: 16:10 and wider, while 3:2 stacks). The top screen is the big one. |
+| Auto (the default) | Big + little, arranged to suit the screen, for the DS and the 3DS alike: side by side on 4:3 and wider screens, stacked on square screens like the Cube's and taller ones. The top screen is the big one. |
 | Single Screen | One screen, as big as it fits. Swap shows the touch screen instead. |
 | Stacked | The two screens one above the other, at the same scale. |
 | Stacked Big + Little | A big screen with a little one under it, centred. |
 | Side by Side | The two screens next to each other, at the same scale. |
-| Side by Side Big + Little | A big screen with a little one to its right, centred. |
+| Side by Side Big + Little | A big screen with a little one to its right, centred (SeedlessDS: in the bottom right corner). |
 | Emulator's Own | Nano writes nothing: the emulator keeps its own layout. |
 
 **Swap Top and Bottom** puts the touch screen first (the big, upper or left
@@ -625,7 +625,8 @@ one). The little screen is never smaller than a third of the big one. There is
 no gap between the screens and no integer scaling: the screens keep their shape
 and use the whole screen. On the Cube, Auto gives a 720x540 top screen with a
 240x180 touch screen under it; at 1080p, a 1440x1080 top screen with a 480x360
-touch screen beside it.
+touch screen beside it. SeedlessDS uses its own side by side layouts, whose big
++ little screens are about 4% smaller (1382x1037 and 461x346 at 1080p).
 
 **During a game: L3 swaps the screens, R3 goes to the next layout** (owner
 decision 2026-12-16), in WatermelonDS and Azahar. R3 goes through Single
@@ -651,13 +652,14 @@ leave behind:
   Custom) still makes Nano stand back, as below. After L3, R3's big + little
   stop keeps the unswapped proportion until the next start (the little screen
   may be a little smaller than Nano's).
-- **SeedlessDS** keeps both, and Nano leaves its layout alone until you pick
-  one in Nano or go back with the same button. R3 goes through SeedlessDS's own
-  layouts, one of which turns the picture. On Thimsy's Linux build the screens
-  stay in Nano's places after a swap. On Android they lie past the edge of the
-  display after either button with Nano's layouts, but for Single and Side by
-  Side; the same button brings them back (R3: five presses), or use Swap Top
-  and Bottom and Screen Layout in Nano.
+- **SeedlessDS**: L3 swaps the screens and R3 changes between Side by Side and
+  Side by Side Big + Little (with Single Screen, R3 does nothing). It keeps
+  both, and Nano leaves its layout alone until you pick one in Nano or go back
+  with the same button. With Stacked and Stacked Big + Little, so on the
+  Cube's own screen by default, the two buttons do nothing: SeedlessDS has no
+  such layouts, Nano moves its screens there, and it cannot swap moved screens.
+  Use Swap Top and Bottom and Screen Layout in Nano. The same goes when you
+  moved the screens yourself in its Edit controls.
 - **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
   (one screen on each display whatever the layout).
 - **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
@@ -673,7 +675,8 @@ leave behind:
 A change in Nano's menu applies **the next time the game starts**. Docking or undocking
 during a game: WatermelonDS switches to the right size by itself (on Auto, also
 between stacked and side by side), Azahar refits the same layout, and
-SeedlessDS keeps the old screen's layout until you restart the game.
+SeedlessDS refits its own side by side layouts and keeps the old screen's
+stacked ones until you restart the game.
 
 **Your own layout always wins.** If you change the layout inside the emulator
 (WatermelonDS's layout editor or picking another layout, SeedlessDS's Edit

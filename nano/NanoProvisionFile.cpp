@@ -497,7 +497,7 @@ bool validRule(const njson::Value& rule) {
                                         "section", "type", "template", "mkdir", "always",
                                         "onceFile", "requires", "binds", "separator", "assign",
                                         "freeKey", "stickClicks", "unique", "players", "slots",
-                                        "onlyDefaults"};
+                                        "onlyDefaults", "while"};
     for (const auto& kv : rule.obj) {
         bool known = false;
         for (const char* k : kKeys) known = known || kv.first == k;
@@ -600,6 +600,15 @@ bool validRule(const njson::Value& rule) {
         // Never met: the rule would wait for good and nothing would say so.
         if (r->getString("file").empty() || (trim(r->getString("line")).empty() && r->getString("contains").empty()))
             return false;
+    }
+    if (const njson::Value* w = rule.find("while")) {
+        const njson::Value* values = w->isObject() ? w->find("values") : nullptr;
+        const std::string name = w->isObject() ? w->getString("file") : std::string();
+        if (!rule.getBool("stickClicks") || name.empty() || name.find('/') != std::string::npos || !values ||
+            !values->isObject() || values->obj.empty())
+            return false;
+        for (const auto& kv : values->obj)
+            if (!kv.second.isNumber()) return false;
     }
     // The type is the entry's tag: with one Android does not know, the app loses every setting in the file.
     if (format == "xml_prefs" && !oneOf(rule.getString("type", "string"), {"string", "int", "long", "boolean", "set"}))
@@ -1374,7 +1383,28 @@ bool requirementMet(const njson::Value& rule, const RuleState& st) {
     return false;
 }
 
-bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st) {
+// Whether every value of the rule's "while" stands in its file (NanoProvisionFile.h).
+static bool whileMet(const std::string& path, const njson::Value& rule) {
+    const njson::Value* w = rule.find("while");
+    const njson::Value* values = w ? w->find("values") : nullptr;
+    if (!values) return true;
+    Target t;
+    std::string text;
+    if (!openTarget(path.substr(0, path.rfind('/') + 1) + w->getString("file"), &t) || !readTarget(t, &text)) return true;
+    const std::vector<std::string> lines = toLines(text);
+    for (const auto& kv : values->obj) {
+        size_t first = 0, last = 0;
+        std::string cur;
+        if (findXmlEntry(lines, "name=\"" + xmlEscape(kv.first) + "\"", &first, &last, &cur) == XmlFind::kFound
+            && std::fabs(strtod(cur.c_str(), nullptr) - kv.second.num) > 1e-4)
+            return false;
+    }
+    return true;
+}
+
+bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& given) {
+    RuleState st = given;
+    if (!whileMet(path, rule)) st.comboOnSticks = true;
     // No slot devices with Controller Enable off: a player rule neither writes nor records, so it
     // provisions when the setting goes on.
     if (!st.controllerEnable && playerRule(rule)) return true;

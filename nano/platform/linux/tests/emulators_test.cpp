@@ -1525,8 +1525,10 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/seedless_config.xml", &text));
     EXPECT_NE(text.find("sharp_bilinear"), std::string::npos);
     EXPECT_NE(text.find("name=\"_RotationMode\" value=\"0\""), std::string::npos) << text;
+    // 640x480: SeedlessDS's own Side by Side Big + Little, no moves (CU-DS-SIDE-DEFAULT).
+    EXPECT_NE(text.find("name=\"_DefaultLayout\" value=\"1\""), std::string::npos) << text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/ctrl_layout.xml", &text));
-    EXPECT_NE(text.find("top_scale"), std::string::npos);
+    EXPECT_NE(text.find("name=\"top_scale\" value=\"1.0\""), std::string::npos) << text;
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kUnchanged);
     // While SeedlessDS runs, nothing is written.
     p.running = {"com.seedlessds.app"};

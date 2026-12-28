@@ -166,7 +166,7 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 ### Device (RG ARC-D / ARC-S; TODO.md, SEEDLESS-LINUX)
 
 1. Fresh card: the DS pack-in starts in SeedlessDS from the home (no fallback line in `nano.log`), with no BIOS installed.
-2. Stacked layout fills the 640x480 screen as Auto; Screen Layout Side by Side and Swap Top and Bottom in Nano apply at the next start (`nano.log`: `ds layouts: com.seedlessds.app written`).
+2. Side by Side Big + Little (the app's own layout 1) on the 640x480 screen as Auto (CU-DS-SIDE-DEFAULT; stacked before); Screen Layout Side by Side and Swap Top and Bottom in Nano apply at the next start (`nano.log`: `ds layouts: com.seedlessds.app written`).
 3. Frame rate in two 3D games on ARC-S and ARC-D, compared with melonDS DS.
 4. Function + R1 saves, + L1 loads, + R2 toggles fast forward; L2/R2 press L/R; with `_AnalogTriggers` false, L2/R2 do what `keymap.xml` binds on 104/105.
 5. ARC-D: touch hits the bottom screen where the finger is, with and without swap.

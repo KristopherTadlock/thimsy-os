@@ -105,9 +105,10 @@ class ShippedProfiles(unittest.TestCase):
                 with self.subTest(profile=name, file=rule.get("file")):
                     # OA-86: the players' bindings too, written once where still the emulator's default.
                     once = rule.get("mode") in ("once", "onceIfDefault") or rule.get("onceFile") is True
-                    # SeedlessDS alone has L3 and R3 on Linux (CU-ARCD-21): swap and next layout.
-                    sticks = name == "seedlessds.json" and rule.get("values") == {"s_4": "106", "s_8": "107"}
+                    # SeedlessDS alone has L3 and R3 on Linux (CU-ARCD-21): swap, and the other layout.
+                    sticks = name == "seedlessds.json" and rule.get("values") == {"s_4": "106", "s_5": "107"}
                     self.assertEqual(rule.get("stickClicks", False), sticks)
+                    self.assertEqual("while" in rule, sticks)   # not over Nano's moved screens (CU-DS-SIDE-DEFAULT)
                     if not once:
                         # SeedlessDS's _AnalogTriggers and its L3 and R3 are the repeated "always" rules
                         # Linux keeps (parity-17): settings both builds read, no Dual Screen defaults.

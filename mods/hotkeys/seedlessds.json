@@ -2,7 +2,7 @@
   "id": "seedlessds",
   "name": "SeedlessDS",
   "packages": ["com.seedlessds.app"],
-  "note": "Save and load use SeedlessDS's quick save slot. It has no rewind. L3 swaps the screens and R3 goes to the next layout (its own key map), while the hotkey combo is not L3 + R3.",
+  "note": "Save and load use SeedlessDS's quick save slot. It has no rewind. In its own layouts (Single Screen and the two side by side ones) L3 swaps the screens and R3 changes between Side by Side and Side by Side Big + Little, while the hotkey combo is not L3 + R3.",
   "actions": {
     "save_state": {"driver": "key", "key": "F2"},
     "load_state": {"driver": "key", "key": "F4"},
@@ -34,12 +34,20 @@
       "mode": "add",
       "always": true,
       "stickClicks": true,
+      "while": {
+        "file": "ctrl_layout.xml",
+        "values": {
+          "top_scale": 1, "top_offx": 0, "top_offy": 0,
+          "bot_scale": 1, "bot_offx": 0, "bot_offy": 0,
+          "screen_scale": 1, "screen_offx": 0, "screen_offy": 0
+        }
+      },
       "mkdir": true,
       "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <int name=\"_KeyMapVer\" value=\"2\" />\n</map>\n",
       "unique": ["s_", "k_"],
       "values": {
         "s_4": "106",
-        "s_8": "107"
+        "s_5": "107"
       }
     },
     {

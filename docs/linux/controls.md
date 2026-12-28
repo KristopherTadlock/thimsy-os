@@ -893,7 +893,7 @@ SeedlessDS's Linux program draws a pointer on the DS's touch screen, so a DS gam
 | Put it on a button (it has none by default, CU-ARCD-21) | SeedlessDS Menu → Settings → Controller → Map gamepad buttons → Touch pointer | The same |
 
 - **What the game keeps:** the left stick and every other button. While the pointer is on, the D-pad and the bottom face button are not the game's. With it off nothing is taken.
-- **L3 and R3 are for the screens** (CU-ARCD-21; **Z** and **C** on the RG ARC-D): L3 swaps the two, R3 goes to the next layout, each as it is let go of. With each other, Select or the function button held they are part of a hotkey and do nothing here.
+- **L3 and R3 are for the screens** (CU-ARCD-21, CU-DS-SIDE-DEFAULT; **Z** and **C** on the RG ARC-D): L3 swaps the two, R3 changes between Side by Side and Side by Side Big + Little, each as it is let go of. Over Nano's Stacked layouts, or screens you moved yourself, they do nothing. With each other, Select or the function button held they are part of a hotkey and do nothing here.
 - **Layouts:** the pointer cannot leave the touch screen, in every layout, swapped and turned. When only the DS's top screen is shown, the touch screen takes its place for as long as the pointer is there; the setting stays.
 - **A real touch screen** works beside it, and a finger goes first.
 - **It is off when a game starts,** and stays as it is through the program's menus until the game is closed.

@@ -303,7 +303,8 @@ class Engine(util.TestCase):
                      "LaunchProvisionsOnlyTheLaunchedApp", "LaunchOfAnAppWithoutRulesDoesNothing",
                      "WatermelonDsKeyOnAnAlternateOrChordStays", "NeverTheAppsOwnFolder", "LaunchRunsTheAppsRules",
                      "LaunchWaitsForABusyLockThenRuns", "LaunchLockStaysBusy", "LaunchOfARunningAppTouchesNothing",
-                     "LaunchOfAKeptAppTouchesNothing", "LaunchWithHotkeysOffRunsOnlyAlwaysRules",
+                     "LaunchOfAKeptAppTouchesNothing", "LaunchOfSeedlessDsFollowsItsLayout",
+                     "LaunchWithHotkeysOffRunsOnlyAlwaysRules",
                      "M64PlayersHaveTheirProfileWithHotkeysOff", "M64DeletedProfileComesBackWithHotkeysOff",
                      "LaunchOfAnAppWithoutPrivateRulesDoesNothing", "LaunchMarkCovers"):
             self.assertIn("[       OK ] FirstGame." + name + "\n", proc.stdout)
