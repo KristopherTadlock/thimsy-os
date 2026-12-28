@@ -448,6 +448,23 @@ static void aButtonThatPullsATriggerKeepsItThroughTheGap() {
     EXPECT(pad.axes[ABS_GAS] == pulled);
 }
 
+static void aButtonOnAStickKeepsItAgainstTheStick() {
+    Prop push("btn_axis", "310:0");   // TL -> the left stick to the right
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_TL, 1}});
+    frame(fd, {{EV_ABS, ABS_X, 20000}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    Prop other("remap_btn", "304:307");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767);
+    frame(fd, {{EV_KEY, BTN_TL, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 20000);
+}
+
 static void swapWhileHeld() {
     GamepadManager m;
     const int one = m.add(1), two = m.add(2);
@@ -646,6 +663,7 @@ int main() {
     aStickAtTheEndItReadAtOpenIsHeldOver();
     aStickFirstMovedInTheGapAndLostAgain();
     aButtonThatPullsATriggerKeepsItThroughTheGap();
+    aButtonOnAStickKeepsItAgainstTheStick();
     swapWhileHeld();
     remapWhileHeld();
     aPressStillQueuedGoesOutByTheNewRules();

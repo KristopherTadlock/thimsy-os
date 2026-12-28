@@ -163,6 +163,14 @@ class HostTests(util.TestCase):
                      "AxisRemap.WaitsWhileTheSticksAreCalibrated", "AxisRemap.StartsAfreshAfterMouseMode"):
             self.assertIn(f"[       OK ] InputTransformer{name}", out)
 
+    def test_a_button_holds_its_axis(self):
+        """btn_axis: the axis keeps the button's value while it is held, whatever the resting stick or trigger
+        sends (NanoPadTransform.h step 5), and reads itself again after; axis_btn does not see it."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("TheStickDoesNotLetGoOfIt", "TheTriggerDoesNotLetGoOfIt", "TwoButtonsOnOneAxis",
+                     "TheLeftTriggerAndAChangePlaces", "InMouseModeAndAfterAReset"):
+            self.assertIn(f"[       OK ] InputTransformerButtonToAxis.{name}", out)
+
     def test_slot_rules_through_the_real_transformer(self):
         """padmerge56 §7.3, §7.6: each member has its own transformer; ABXY Swap, View-as-KEY_BACK, combos and
         press actions are slot 1's; calibration is the built-in source's; two members never share a held
@@ -176,7 +184,8 @@ class HostTests(util.TestCase):
                      "AnAxisButtonKeepsItsRuleAcrossAReload",
                      "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
                      "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange",
-                     "AnAxisRemapThatChangesLetsGoOfTheAxisButton", "OffRestIsTheOutputsAndChangesNothing",
+                     "AnAxisRemapThatChangesLetsGoOfTheAxisButton",
+                     "AButtonHeldOnAnAxisAcrossChangesOfTheRules", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
@@ -236,6 +245,8 @@ class HostTests(util.TestCase):
                      "PadAxesRest.AStickThatSpringsBackElsewhereSettles",
                      "PadAxesRest.AMovingThumbIsNeverTakenForTheCentre",
                      "PadAxesRest.TheOtherAxisIsSentAgainWhenTheStickEntersTheDeadZone",
+                     "PadAxesRest.AButtonHoldsItsAxisWhileTheStickRests",
+                     "PadAxesRest.BothAxesOfAStickOnOneTargetGiveTheSame",
                      "PadAxesRest.AnOldCalibrationIsMovedOntoTheCentredStick"):
             self.assertIn(f"[       OK ] {name}\n", out)
 
