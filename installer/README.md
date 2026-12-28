@@ -75,7 +75,9 @@ the device that appears in download mode. Build and run those natively.
 `installer/tests/e2e.sh WORKSPACE PACK_DIR` (the package and the official
 firmware in `PACK_DIR`) runs the real-firmware test: build,
 byte-for-byte comparison, dry runs, a full flash through the fake `spd_dump`,
-host checks and cleanup.
+host checks and cleanup. Each run works in a new folder of its own in
+`WORKSPACE`, removed when everything passed and left for a look when not;
+jobs and backups already in `WORKSPACE` are never touched.
 
 ## Making a Thimsy package
 

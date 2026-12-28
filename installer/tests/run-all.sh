@@ -3,7 +3,8 @@
 # end-to-end test (when WORKSPACE and PACK_DIR are given), the maintainer
 # tools' tests, and the app's analyzer + tests. Prints one summary line per
 # step; when a step fails, its whole output, then stops.
-# Usage: run-all.sh [WORKSPACE PACK_DIR]
+# Usage: run-all.sh [WORKSPACE PACK_DIR] (e2e.sh's; it works in a new folder in
+# WORKSPACE and touches nothing else there)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LOG="$(mktemp)"
@@ -32,10 +33,10 @@ step "engine tests (test hooks)" "$engine_summary" cargo test --workspace --lock
 # The engine as shipped: without the test-hooks feature.
 step "engine build" 'echo ok' cargo build --release --locked -q
 if [ $# -ge 2 ]; then
-  rm -rf "$1/jobs"   # rebuild from the official firmware every time
   step "e2e" 'tail -1' "$HERE/e2e.sh" "$1" "$2"
 fi
 step "apply_pack tests" 'tail -1' python3 -I "$HERE/../tools/test_apply_pack.py"
+step "test script tests" 'tail -1' python3 -I "$HERE/../tools/test_e2e_workspace.py"
 step "docker setup lint" 'tail -1' python3 -I "$HERE/../tools/test_docker_setup.py"
 cd "$HERE/../app"
 step "flutter pub get" 'echo ok' flutter pub get --enforce-lockfile
