@@ -6110,14 +6110,8 @@ int NanoMenu::touchVizParkedFd() {
         const bool isTouch = hasBits && bit(absBits, ABS_MT_POSITION_X) && bit(keyBits, BTN_TOUCH) && direct &&
                              strcmp(name, "virtual_gamepad") != 0;
         if (!isTouch) { close(fd); continue; }
-        struct input_absinfo ax {}, ay {};
-        if (mTouchMaxX <= mTouchMinX && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
-            mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum;
-        }
-        if (mTouchMaxY <= mTouchMinY && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
-            mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum;
-        }
         mTouchVizFd = fd;
+        mTouchVizRange = touchRangeOf(fd);
         ALOGI("touch viz: parked reader on %s (%s), no grab", path, name);
         break;
     }
@@ -6137,7 +6131,7 @@ int NanoMenu::touchVizParkedFd() {
     touchVizSetupBatch(mTouchVizFd, mTouchVizParkedBatch);
     input_event drop[64];
     while (read(mTouchVizFd, drop, sizeof(drop)) > 0) {}
-    if (touchVizReadDevice(mTouchVizFd, mTouchVizParkedBatch)) mTouchVizPending = true;
+    if (touchVizReadDevice(mTouchVizFd, mTouchVizRange, mTouchVizParkedBatch)) mTouchVizPending = true;
     return mTouchVizFd;
 }
 
@@ -6183,7 +6177,7 @@ void NanoMenu::touchVizParkedTick() {
     if (fd >= 0) {
         input_event evs[64];
         ssize_t n;
-        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); };
+        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(mTouchVizRange, rx, ry, x, y); };
         while ((n = read(fd, evs, sizeof(evs))) > 0) {
             const int64_t nowMs = (int64_t)uptimeMillis();
             for (ssize_t i = 0; i < n / (ssize_t)sizeof(input_event); i++) {
@@ -6198,7 +6192,7 @@ void NanoMenu::touchVizParkedTick() {
         if (err == ENODEV) {   // the touchscreen went: searched for again
             ALOGI("touch viz: parked reader's device went");
             touchVizParkedClose();
-        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizParkedBatch)) {
+        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizRange, mTouchVizParkedBatch)) {
             // A drop (SYN_DROPPED): the queue is read to its end, so the device's state is now's.
             mTouchVizPending = true;
         }

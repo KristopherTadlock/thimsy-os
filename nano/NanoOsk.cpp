@@ -895,9 +895,8 @@ void NanoMenu::oskTick() {
 // ---------------------------------------------------------------------------
 void NanoMenu::oskTouchFrame() {
     if (!mOskActive) return;
-    if (mTouchMaxX <= mTouchMinX || mTouchMaxY <= mTouchMinY || mTouchRawX < 0) return;
-    float nx = (float)(mTouchRawX - mTouchMinX) / (float)(mTouchMaxX - mTouchMinX);
-    float ny = (float)(mTouchRawY - mTouchMinY) / (float)(mTouchMaxY - mTouchMinY);
+    float nx = 0.0f, ny = 0.0f;
+    if (!mTouchRange.place(mTouchRawX, mTouchRawY, nx, ny)) return;
     if (mOskTouchSwap)  { float t = nx; nx = ny; ny = t; }
     if (mOskTouchFlipX) nx = 1.0f - nx;
     if (mOskTouchFlipY) ny = 1.0f - ny;

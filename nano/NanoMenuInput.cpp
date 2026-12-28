@@ -1218,8 +1218,9 @@ void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
         it = mTouchVizBatches.emplace(fd, nanotouchviz::EvdevBatch{}).first;
         touchVizSetupBatch(fd, it->second);
     }
+    const nanotouch::TouchRange& range = touchPanel(fd).range;
     it->second.feed(mTouchViz, type, code, value, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this, &range](int rx, int ry, float& x, float& y) { return touchMapRaw(range, rx, ry, x, y); });
 }
 
 // The report's contacts into the model, at its SYN_REPORT, in panel pixels after the existing
@@ -1232,8 +1233,9 @@ void NanoMenu::touchVizFeed(int fd) {
     if (panel == mTouchPanels.end() || !panel->second.direct) return;
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end()) return;
+    const nanotouch::TouchRange& range = panel->second.range;
     if (it->second.feed(mTouchViz, EV_SYN, SYN_REPORT, 0, android::uptimeMillis(),
-                        [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); }))
+                        [this, &range](int rx, int ry, float& x, float& y) { return touchMapRaw(range, rx, ry, x, y); }))
         requestFrame();
 }
 
@@ -1249,7 +1251,7 @@ void NanoMenu::touchVizDropped(int fd) {
 void NanoMenu::touchVizResync(int fd) {
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end() || !it->second.needsResync()) return;
-    if (touchVizReadDevice(fd, it->second)) requestFrame();
+    if (touchVizReadDevice(fd, touchPanel(fd).range, it->second)) requestFrame();
 }
 
 void NanoMenu::touchVizGone(int fd) {
@@ -1274,7 +1276,7 @@ void NanoMenu::touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b) {
 
 // The device's contacts as it holds them now (after a drop, or as the parked reader starts), as
 // touchResync reads them: a device that can't be read has nothing down. True when the model changed.
-bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
+bool NanoMenu::touchVizReadDevice(int fd, const nanotouch::TouchRange& range, nanotouchviz::EvdevBatch& b) {
     constexpr int kSlots = nanotouchviz::kMaxSlots;
     struct { uint32_t code; int32_t v[kSlots]; } mt{};
     int ids[kSlots], xs[kSlots] = {}, ys[kSlots] = {};
@@ -1297,7 +1299,7 @@ bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
     const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
                      ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
     return b.resync(mTouchViz, slot, btn, ids, xs, ys, n, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this, &range](int rx, int ry, float& x, float& y) { return touchMapRaw(range, rx, ry, x, y); });
 }
 
 void NanoMenu::idleUndim() {
@@ -2125,8 +2127,17 @@ void NanoMenu::inputDrained() {
     mSelectSearchArmed = false;
 }
 
+nanotouch::TouchRange NanoMenu::touchRangeOf(int fd) {
+    nanotouch::TouchRange r;
+    struct input_absinfo a{};
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &a) == 0) { r.minX = a.minimum; r.maxX = a.maximum; }
+    a = {};
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0) { r.minY = a.minimum; r.maxY = a.maximum; }
+    return r;
+}
+
 // A device sending touch events: whether it is a touchscreen (direct, or at least not a pointer or
-// button pad, which some touchscreen drivers leave unmarked) and whether it has slots.
+// button pad, which some touchscreen drivers leave unmarked), whether it has slots, and its range.
 NanoMenu::TouchPanel& NanoMenu::touchPanel(int fd) {
     auto it = mTouchPanels.find(fd);
     if (it != mTouchPanels.end()) return it->second;
@@ -2142,6 +2153,7 @@ NanoMenu::TouchPanel& NanoMenu::touchPanel(int fd) {
         p.mt = ((abs[ABS_MT_SLOT / kBits] >> (ABS_MT_SLOT % kBits)) & 1UL) != 0;
     struct input_absinfo a{};
     if (p.mt && ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) >= 0) p.slot = a.value;   // the device keeps its selector
+    p.range = touchRangeOf(fd);
     return p;
 }
 
@@ -2169,6 +2181,7 @@ void NanoMenu::touchPanelsMirror() {
         return;
     }
     const TouchPanel& p = it->second;
+    mTouchRange = p.range;   // kept when the finger lifts: the release is placed with it too
     const bool landing = touchContacts() == 0;   // none was down at the last look
     std::copy(p.id, p.id + kTouchSlots, mTouchId);
     std::copy(p.sx, p.sx + kTouchSlots, mTouchSX);
@@ -2356,7 +2369,7 @@ bool NanoMenu::multiTouchFrame() {
         touchGestureAbort();
     }
     mTouchMultiMax = std::max(mTouchMultiMax, n);
-    const int rx = std::max(1, mTouchMaxX - mTouchMinX), ry = std::max(1, mTouchMaxY - mTouchMinY);
+    const int rx = std::max(1, mTouchRange.maxX - mTouchRange.minX), ry = std::max(1, mTouchRange.maxY - mTouchRange.minY);
     for (int i = 0; i < kTouchSlots; i++) {
         if (mTouchId[i] < 0) continue;
         if (mTouchMultiId[i] != mTouchId[i]) {   // a finger new to the gesture: where it starts
@@ -4215,23 +4228,11 @@ void NanoMenu::pollInput() {
                 TouchPanel& p = touchPanel(fd);
                 if (p.slot >= 0 && p.slot < kTouchSlots) p.sx[p.slot] = ev.value;   // slot 0: the primary finger (mirrored)
                 mTouchFromPointer = false;                    // a real finger now owns the touch
-                if (mTouchMaxX <= mTouchMinX) {
-                    struct input_absinfo a{};
-                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &a) == 0 && a.maximum > a.minimum) {
-                        mTouchMinX = a.minimum; mTouchMaxX = a.maximum;
-                    }
-                }
                 continue;
             }
             if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
                 TouchPanel& p = touchPanel(fd);
                 if (p.slot >= 0 && p.slot < kTouchSlots) p.sy[p.slot] = ev.value;
-                if (mTouchMaxY <= mTouchMinY) {
-                    struct input_absinfo a{};
-                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0 && a.maximum > a.minimum) {
-                        mTouchMinY = a.minimum; mTouchMaxY = a.maximum;
-                    }
-                }
                 continue;
             }
             // Mouse pointer: accumulate relative motion into a logical-pixel cursor, route the
