@@ -213,7 +213,10 @@ bool setShareEnabled(int slot, bool enabled) {
 
 bool deleteShare(int slot) {
     if (slot < 1 || slot > kMaxShares) return false;
-    if (!setShareEnabled(slot, false)) return false;   // stop the mount before the config it needs disappears
+    // Stop the mount before the config it needs disappears. A share that is off is not written "0": for one
+    // never switched on that is a new key, which a nearly full disk can refuse while it still takes the
+    // clearing below, as that only makes the settings smaller.
+    if (shareProp(slot, "enabled", "0") == "1" && !setShareEnabled(slot, false)) return false;
     // The password goes first and the name last, and a failed write ends it: a slot without a name counts
     // as free, so a password or a switch left in one would be seen nowhere.
     static const char* kFields[] = {"pass", "user", "domain", "host", "path", "port",

@@ -452,6 +452,29 @@ TEST_F(SharesTest, AShareThatCannotBeRemovedStaysInTheList) {
     EXPECT_FALSE(deleteShare(0));
 }
 
+// A nearly full disk: the persist file may get smaller, not larger.
+static void noRoomToGrow(const char* temp) {
+    const char* base = strstr(temp, ".persist.props.tmp.");
+    if (base == nullptr) return;
+    const std::string file = std::string(temp, base) + "persist.props";
+    struct stat before, after;
+    if (::stat(file.c_str(), &before) == 0 && ::stat(temp, &after) == 0 && after.st_size > before.st_size)
+        ::unlink(temp);
+}
+
+// Add Share's clean-up after a save that ran out of room, and Remove Share on a share never switched on.
+TEST_F(SharesTest, AShareNeverSwitchedOnIsRemovedWithoutRoomForANewKey) {
+    ASSERT_TRUE(saveShare(nas()));
+    thimsy::setAtomicWriteTestHook(noRoomToGrow);
+    EXPECT_FALSE(setShareEnabled(1, false));   // a new key: no room
+    EXPECT_TRUE(deleteShare(1));
+    thimsy::setAtomicWriteTestHook(nullptr);
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "<unset>");
+    EXPECT_EQ(prop("persist.gammaos.share.1.pass"), "<unset>");
+    EXPECT_EQ(prop("persist.gammaos.share.1.name"), "<unset>");
+    EXPECT_EQ(firstFreeSlot(), 1);
+}
+
 // Backing out of a new share drops it only while it is what Add Share made: a name, a user or a password
 // typed before the server is kept.
 TEST_F(SharesTest, OnlyAnUntouchedNewShareIsDropped) {
