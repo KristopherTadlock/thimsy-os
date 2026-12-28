@@ -2272,6 +2272,15 @@ void NanoMenu::overlayGoToLauncher() {
     pspClockDrop();   // the slide clock too, or it would cover the menu; the game was let go just above
     if (quickMenuOpen()) toggleQuickMenu();
     if (applicationsViewOpen()) closeApplicationsView();
+    // An overlay that ends with its game (Linux): a new home takes over from this picture (CU-ARCD-19), so it
+    // stands where that one will. The DSi and ES-DE homes find their own place.
+    if (nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked && !mPs3Cats.empty() &&
+        !mNdsTheme && !mEsdeTheme) {
+        mPs3Stack.clear();
+        ps3HomeLanding();
+        mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
+        mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
+    }
     // The Back that is still held (and any other key or direction) acts on nothing.
     mAnbernicArmed = mAnbernicHeld = false;
     pairHeldReset();
