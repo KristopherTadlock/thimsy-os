@@ -1323,6 +1323,8 @@ class HostTests(util.TestCase):
         for name in ("WriteBuffer.ReadsTheStatFile", "WriteBuffer.StartsAndSteps", "WriteBuffer.TheFirstLookAsksFor32MB",
                      "WriteBuffer.AFastCardGrowsQuicklyFromFourAndSettles",
                      "WriteBuffer.ASlowCardShrinksStraightToHalfASecondOfItsRate", "WriteBuffer.AStarvedCardAtFourGrows",
+                     "WriteBuffer.ACardInAStallIsGivenNoMoreData",
+                     "WriteBuffer.ASlowCardWithAnEmptyLookNowAndThenGrowsAtEveryLook",
                      "WriteBuffer.InternalStorageStartsAt32AndStays32To64", "WriteBuffer.TheCapStaysWithin4And64",
                      "WriteBuffer.TheSysctlsAreWrittenOnlyWhenTheCapChanges", "WriteBuffer.AllWritingEndedIs32Again",
                      "WriteBuffer.LooksAreLightUntilSomethingIsWritten", "WriteBuffer.TwoDevicesFollowTheSlowest",
