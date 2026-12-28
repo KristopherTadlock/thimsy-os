@@ -168,7 +168,7 @@ class HostTests(util.TestCase):
         sends (NanoPadTransform.h step 5), and reads itself again after; axis_btn does not see it."""
         out = self.build_and_run("transformer").stdout
         for name in ("TheStickDoesNotLetGoOfIt", "TheTriggerDoesNotLetGoOfIt", "TwoButtonsOnOneAxis",
-                     "TheLeftTriggerAndAChangePlaces", "InMouseModeAndAfterAReset"):
+                     "TheLeftTriggerAndAChangePlaces", "WithATriggerThatIsAKey", "InMouseModeAndAfterAReset"):
             self.assertIn(f"[       OK ] InputTransformerButtonToAxis.{name}", out)
 
     def test_slot_rules_through_the_real_transformer(self):
@@ -185,7 +185,8 @@ class HostTests(util.TestCase):
                      "RulesChangedMeansWhatAControlGoesOutAs", "AButtonKeepsItsPlaceUnlessTheNewRulesSendItElsewhere",
                      "AxisButtonsThatAreDownAreLetGoWhenTheirRulesChange",
                      "AnAxisRemapThatChangesLetsGoOfTheAxisButton",
-                     "AButtonHeldOnAnAxisAcrossChangesOfTheRules", "OffRestIsTheOutputsAndChangesNothing",
+                     "AButtonHeldOnAnAxisAcrossChangesOfTheRules",
+                     "AButtonOnAnAxisIsLetGoWhenItsCodeChanges", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
@@ -453,7 +454,7 @@ class TriggerWiring(dual.Sections):
         left = self.left(self.MANAGER)
         # padmerge56: each member has its own source stage; the gate is slot 1's (its chords, §7.6).
         self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
-        self.assertIn("if (!source.triggerKeyToAxis(out) || (slot == 1 && !gateEvent(out))) return;\n"
+        self.assertIn("if (!source.sendTriggerKey(out) || (slot == 1 && !gateEvent(out))) return;\n"
                       "        routeExtra(out);\n        routeGateSynth();", left)
         self.assertIn("for (const auto& extra : extras) sendOutput(extra);", left)
         self.assertIn("source.setSourceTriggers(dev.triggerL, dev.triggerR);", left)

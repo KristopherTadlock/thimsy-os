@@ -15,7 +15,7 @@ CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "boo
        "void GamepadManager::flushTriggerKeys() {", "void GamepadManager::readState(",
        "void GamepadManager::letGoOfChanged(", "void GamepadManager::axesHeldOver(",
        "void GamepadManager::handleInputEvent(int fd) {", "bool GamepadManager::slotWrite(",
-       "void GamepadManager::syncSources() {")
+       "void GamepadManager::syncSources() {", "void GamepadManager::followCalibrating() {")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
                  "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
 
@@ -236,6 +236,7 @@ public:
     void handleInputEvent(int fd);
     bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
     void syncSources();
+    void followCalibrating();
 
     // A pad playing SLOT, as grabDevice leaves it: two sticks' worth of axes, a trigger, a D-pad hat, an axis it
     // never moves (0 of 0..65535) and a touch axis. UNSIGNEDSTICK: the left stick is 0..65535 and reads 0, its left
@@ -465,6 +466,21 @@ static void aButtonOnAStickKeepsItAgainstTheStick() {
     EXPECT(pad.axes[ABS_X] == 20000);
 }
 
+static void aButtonOnAStickKeepsItAsTheStickGoesElsewhere() {
+    Prop push("btn_axis", "310:0");
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_TL, 1}, {EV_ABS, ABS_X, 128}});   // where a stick of 0..255 rests
+    m.handleInputEvent(fd);
+    Prop dpad("analog_to_dpad", "1");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_HAT0X] == 0);
+    frame(fd, {{EV_KEY, BTN_TL, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0);
+}
+
 static void swapWhileHeld() {
     GamepadManager m;
     const int one = m.add(1), two = m.add(2);
@@ -581,16 +597,41 @@ static void anAxisRemapWhileItsRuleChanges() {
     EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
 }
 
+static void theDpadSwapUnderAnAxisRemapThatStays() {
+    Prop remap("remap_axis", "4:0");   // the right stick's Y moves the left stick's X too
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_RZ, 32896}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 32767);
+    Prop dpad("analog_to_dpad", "1");
+    m.changeRules();
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_HAT0X] == 1);
+    frame(fd, {{EV_ABS, ABS_X, 0}, {EV_ABS, ABS_RZ, 32768}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_HAT0X] == 0);
+}
+
 static void noAxisRemapWhileTheSticksAreCalibrated() {
     Prop remap("remap_axis", "0:3");
     GamepadManager m;
     const int fd = m.add(1);
     auto& pad = m.mPads[1];
-    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "1");
+    auto wizard = [&](const char* open) {
+        android::base::SetProperty("sys.gammaos.gamepad.calibrating", open);
+        m.followCalibrating();   // as run() does before a pad's events
+    };
     frame(fd, {{EV_ABS, ABS_X, 32767}});
     m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    wizard("1");   // opened and closed with the stick pushed
     EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_Z] == 0);
-    android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+    wizard("0");
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 32767);
+    frame(fd, {{EV_ABS, ABS_X, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_X] == 0 && pad.axes[ABS_Z] == 0);
 }
 
 static void theDpadSwapWhileControlsAreHeld() {
@@ -664,6 +705,7 @@ int main() {
     aStickFirstMovedInTheGapAndLostAgain();
     aButtonThatPullsATriggerKeepsItThroughTheGap();
     aButtonOnAStickKeepsItAgainstTheStick();
+    aButtonOnAStickKeepsItAsTheStickGoesElsewhere();
     swapWhileHeld();
     remapWhileHeld();
     aPressStillQueuedGoesOutByTheNewRules();
@@ -671,6 +713,7 @@ int main() {
     aHeldComboAndChangesOfRules("304,305");   // A and B are for the combo only
     anAxisButtonWhileItsRuleChanges();
     anAxisRemapWhileItsRuleChanges();
+    theDpadSwapUnderAnAxisRemapThatStays();
     noAxisRemapWhileTheSticksAreCalibrated();
     theDpadSwapWhileControlsAreHeld();
     aHeldStickIsNotUndoneByTheDpadOnIt();
@@ -700,3 +743,5 @@ class Wiring(dual.Sections):
         # The buttons down at open are read before the clock is set, which throws the queue away.
         self.assertLess(added.index("keysDownOn(fd, &downAtOpen);"), added.index("ioctl(fd, EVIOCSCLOCKID, &clockId)"))
         self.assertIn("dev.keysDown = downAtOpen;", added)
+        # Nano's stick wizard opening or closing is seen before a pad's events are read (run).
+        self.assertIn("                followCalibrating();\n", added)
