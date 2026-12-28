@@ -38,6 +38,7 @@ class Builds(util.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.scratch = tempfile.mkdtemp(prefix="thimsy-builds-")
+        os.chmod(cls.scratch, 0o755)   # for nobody, as whom root runs the Linux image's tests
         cls.addClassCleanup(util.rmtree, cls.scratch)
         cls.repo = os.path.join(cls.scratch, "repo")
         git = ["git", "-c", "safe.directory=*", "-C", util.ROOT]
@@ -58,6 +59,7 @@ class Builds(util.TestCase):
 
     def setUp(self):
         super().setUp()
+        os.chmod(self.tmp, 0o755)
         self.git("reset", "-q", "--hard", self.first)
         self.git("clean", "-q", "-f", "-d", "-x")
         for name in ("curl", "sudo", "wget"):
@@ -90,11 +92,12 @@ class Builds(util.TestCase):
     def build(self, *cmd, **env):
         """Runs CMD in the clone; returns what it was, and which images' tests ran (and "compiled")."""
         for name in ("ran", "ran.env", "dockered"):
-            self.write(name, "")
+            self.write(name, "", 0o666)
         base = {k: v for k, v in os.environ.items() if not k.startswith(("THIMSY_", "SKIP_TESTS", "AOSP"))}
         base.update({"PATH": self.path("bin") + os.pathsep + os.environ["PATH"], "HOME": self.path("home"),
                      "RAN": self.path("ran"), "DOCKERED": self.path("dockered"),
-                     "THIMSY_BUILD_DIR": self.path("build"), "THIMSY_GUARD_LOCK": self.path("lock"),
+                     "THIMSY_BUILD_DIR": self.path("build"), "THIMSY_TESTS_COPY": self.path("copy"),
+                     "THIMSY_GUARD_LOCK": self.path("lock"),
                      "THIMSY_GUARD_PROC_VERSION": self.path("version"), "THIMSY_GUARD_WSL": "no-wsl-here",
                      "THIMSY_GUARD_MEMINFO": self.path("meminfo"), "THIMSY_GUARD_LOADAVG": self.path("loadavg"), **env})
         os.makedirs(self.path("home"), exist_ok=True)

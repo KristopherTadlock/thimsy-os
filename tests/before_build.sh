@@ -52,9 +52,35 @@ if [ "$image" = android ] || [ -f /.dockerenv ]; then
   export THIMSY_GUARD_PROC_VERSION=/dev/null THIMSY_GUARD_WSL=no-wsl-here
 fi
 
+# The Linux image's tests need an ordinary user, as GitHub's: its servers and first-run writers refuse root, and a
+# test of what a user may not do proves nothing as root. When root builds (a WSL distro's only user, the build's
+# container) they run as nobody, on a copy of the checkout that nobody can read and that keeps its work/.
+tests() {
+  if [ "$(id -u)" != 0 ] || [ "$image" = android ]; then
+    bash tests/run.sh "image-$image"
+    return
+  fi
+  local own at more_of more=()
+  own="${THIMSY_TESTS_COPY:-/var/tmp/thimsy-tests-$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)}"
+  at="$own/checkout"
+  echo "before_build: as root, so they run as nobody, on a copy in $at"
+  mkdir -p "$own/home" "$at"
+  if [ -d "$at/work" ]; then mv "$at/work" "$own/work"; fi
+  find "$at" -mindepth 1 -delete
+  # Of out/ only the vendor's modules, which some tests read where they are.
+  for more_of in ./out/.dock ./out/dp-evidence; do [ ! -d "$more_of" ] || more+=("$more_of"); done
+  tar --exclude=./work --exclude=./out -cf - . | tar -C "$at" -xf - || return 1
+  [ ${#more[@]} = 0 ] || tar -cf - "${more[@]}" | tar -C "$at" -xf - || return 1
+  if [ -d "$own/work" ]; then mv "$own/work" "$at/work"; else mkdir "$at/work"; fi
+  chown -R 65534:65534 "$own"
+  chmod 755 "$own" "$at"
+  (cd "$at" && unset XDG_CACHE_HOME XDG_RUNTIME_DIR &&
+    HOME="$own/home" exec setpriv --reuid=65534 --regid=65534 --clear-groups --inh-caps=-all bash tests/run.sh "image-$image")
+}
+
 echo "before_build: $name tests, $THIMSY_TEST_JOBS at a time, $THIMSY_CXX_JOBS compilers"
 SECONDS=0
-bash tests/run.sh "image-$image" || stop "a test failed or could not run; the lines above say which"
+tests || stop "a test failed or could not run; the lines above say which"
 if [ -n "$files" ]; then
   [ "$(python3 -I tests/tested.py digest)" = "$files" ] || stop "files of the checkout changed while the tests ran; start the build again"
   python3 -I tests/tested.py record "$image" "$files"
