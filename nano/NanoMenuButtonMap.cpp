@@ -353,9 +353,13 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
         ui->result.browserHint = bmap::browserHint(bs);
     } else {
         std::map<std::string, std::string> actions;
-        for (const auto& p : profiles)
-            if (p.id == ctx.emulator) actions = bmap::profileActions(njson::serialize(p.json, false));
-        std::vector<bmap::HotkeyRow> rows = bmap::chordRows(actions, env, ui->pad, devkeys::functionPrompt(), devkeys::current().sharedBack);
+        std::string name;
+        for (const auto& p : profiles) {
+            if (p.id != ctx.emulator) continue;
+            actions = bmap::profileActions(njson::serialize(p.json, false));
+            name = p.name;
+        }
+        std::vector<bmap::HotkeyRow> rows = bmap::chordRows(actions, env, ui->pad, devkeys::functionPrompt(), devkeys::current().sharedBack, name);
         rows.insert(rows.end(), ui->result.hotkeys.begin(), ui->result.hotkeys.end());
         ui->result.hotkeys = rows;
     }

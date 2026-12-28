@@ -373,6 +373,43 @@ TEST(ButtonMapRetroArch, MenuCombos) {
     }
 }
 
+// Android since 2026-12-27 (DECISIONS.md CU-ARCD-RA-MENU-3): the menu on L1 + R1 + Start + Select, and none
+// of RetroArch's own hotkeys on Select. A hotkey the user puts back is shown again.
+TEST(ButtonMapRetroArch, TheMenuComboWithNoHotkeysOnSelect) {
+    nanotest::TempDir t("bmapmenu");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
+    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+    std::string cfg;
+    std::istringstream in(slurp(path));
+    for (std::string l; std::getline(in, l);) {
+        const std::string key = l.substr(0, l.find(' '));
+        const bool pad = key.size() > 4 && key.compare(key.size() - 4, 4, "_btn") == 0;
+        if (key == "input_menu_toggle_gamepad_combo") l = key + " = \"3\"";
+        else if (key == "input_menu_toggle_btn" || key == "input_toggle_fast_forward_btn") l = key + " = \"1000\"";
+        else if (pad && key.compare(0, 12, "input_player") != 0) l = key + " = \"nul\"";
+        cfg += l + "\n";
+    }
+    writeFile(path, cfg);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
+    EXPECT_EQ("L1 + R1 + Start + Select", h["RetroArch menu"]);
+    for (const char* gone : {"Save state", "Load state", "Fast forward", "Rewind"}) EXPECT_EQ(0u, h.count(gone)) << gone;
+    for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
+             {"input_enable_hotkey_btn", "109"}, {"input_rewind_btn", "97"}}) {
+        const std::string off = kv.first + " = \"nul\"";
+        const size_t at = cfg.find(off);
+        ASSERT_NE(std::string::npos, at) << kv.first;
+        cfg.replace(at, off.size(), kv.first + " = \"" + kv.second + "\"");
+    }
+    writeFile(path, cfg);
+    h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
+    EXPECT_EQ("Select + A", h["Rewind"]);
+    EXPECT_EQ(0u, h.count("Save state"));
+}
+
 // RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it
 // (raConfig), with its override and remap folders on the card too, not the default config.
 TEST(ButtonMapRetroArch, ReadsTheConfigTheLaunchesPass) {

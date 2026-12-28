@@ -200,6 +200,8 @@ KeyHook Router::builtInHook() {
         keep.insert(chordKeep.begin(), chordKeep.end());
         const std::set<uint16_t> given = chords_.takeGiven(Chords::kBuiltIn);
         if (!given.empty()) merger_->giveBack(given);
+        const std::set<uint16_t> letGo = chords_.takeLetGo(Chords::kBuiltIn);
+        if (!letGo.empty()) merger_->letGo(letGo);
         return keep;
     };
 }
@@ -1341,6 +1343,7 @@ void Router::followGame() {
         hot_.setProfiles(std::move(profiles));
     }
     hot_.setGame(definition, launch, now_, &hotOut_);
+    chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);

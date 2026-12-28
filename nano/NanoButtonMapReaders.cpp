@@ -655,8 +655,8 @@ Input raButton(const std::string& v) {
         if (v.substr(1, i - 1) != "0") return Input();
         return hatDir(v.substr(i));
     }
-    int k;
-    return parseInt(v, &k) && k > 0 && k < 1024 ? Input::key(k) : Input();
+    int k;   // 1000: a hotkey Thimsy turned off for good (NanoRaConfig.h kRaNoButton)
+    return parseInt(v, &k) && k > 0 && k < 1000 ? Input::key(k) : Input();
 }
 
 Input raAxis(const std::string& v) {

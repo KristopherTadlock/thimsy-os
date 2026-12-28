@@ -1831,10 +1831,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..58022a9c5d4
+index 00000000000..fa3a96df68d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1507 @@
+@@ -0,0 +1,1438 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -2071,52 +2071,6 @@ index 00000000000..58022a9c5d4
 +            ASSERT_TRUE(layout(sc.second, assets(), sz.w, sz.h, &again));
 +            EXPECT_EQ(d, dump(again));
 +        }
-+    }
-+}
-+
-+// A note in a language without spaces between its words breaks where the menus' own text does: no line starts
-+// with a Thai vowel or tone mark, or with Japanese closing punctuation or the long vowel mark, and none ends
-+// with a Thai leading vowel or an opening bracket. (The fonts here have none of these characters: each is as
-+// wide as the empty box, so lines wrap all the same.)
-+TEST(ButtonMapLayout, ThaiAndJapaneseLineBreaks) {
-+    Scene base;
-+    for (const auto& sc : scenes())
-+        if (sc.first == "snes") base = sc.second;
-+    ASSERT_FALSE(base.rows.empty());
-+    const auto marks = [](const std::string& s) {   // its characters, all of three bytes
-+        std::set<std::string> out;
-+        for (size_t i = 0; i + 3 <= s.size(); i += 3) out.insert(s.substr(i, 3));
-+        return out;
-+    };
-+    const std::set<std::string> neverFirst =
-+        marks("\u0E30\u0E31\u0E32\u0E33\u0E34\u0E35\u0E36\u0E37\u0E38\u0E39\u0E47\u0E48\u0E49\u0E4A\u0E4B\u0E4C。、」）ー");
-+    const std::set<std::string> neverLast = marks("\u0E40\u0E41\u0E42\u0E43\u0E44「（");
-+    for (const std::string& part : {std::string("กดปุ่มนี้ค้างไว้เพื่อเปิดเมนูและเลือกเกมที่ต้องการเล่นต่อ"),
-+                                    std::string("設定は「コントローラー」の画面で変えられます。（いつでも元に戻せます。）")}) {
-+        const std::string note = part + part + part;
-+        Scene s = base;
-+        s.notes = {note};
-+        int wrapped = 0;
-+        for (const Size sz : kSizes) {
-+            SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
-+            Layout L;
-+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
-+            std::vector<std::string> lines;
-+            std::string joined;
-+            for (const auto& t : L.fixed)
-+                if (note.find(t.text) != std::string::npos) {
-+                    lines.push_back(t.text);
-+                    joined += t.text;
-+                }
-+            EXPECT_EQ(note, joined) << dump(L);
-+            for (size_t i = 1; i < lines.size(); i++) {
-+                wrapped++;
-+                ASSERT_GE(lines[i - 1].size(), 3u);
-+                EXPECT_EQ(0u, neverFirst.count(lines[i].substr(0, 3))) << lines[i];
-+                EXPECT_EQ(0u, neverLast.count(lines[i - 1].substr(lines[i - 1].size() - 3))) << lines[i - 1];
-+            }
-+        }
-+        EXPECT_GT(wrapped, 0);
 +    }
 +}
 +
@@ -2625,29 +2579,6 @@ index 00000000000..58022a9c5d4
 +}
 +
 +}  // namespace
-+
-+// Settings > Font Size at its largest (1.30) on the small screens: the text is larger where nothing wraps,
-+// never smaller than at the normal size, and everything still has its place.
-+TEST(ButtonMapLayout, LargestFontSize) {
-+    EXPECT_EQ(21, bodyPxFor(640, 480, 1.30f));
-+    EXPECT_EQ(31, bodyPxFor(720, 720, 1.30f));
-+    for (const auto& sc : scenes())
-+        for (const Size sz : {Size{640, 480}, Size{720, 720}}) {
-+            SCOPED_TRACE(sc.first + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h));
-+            Layout normal, large;
-+            ASSERT_TRUE(layout(sc.second, assets(), sz.w, sz.h, &normal));
-+            Scene s = sc.second;
-+            s.fontScale = 1.30f;
-+            ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &large));
-+            const std::string d = dump(large);
-+            EXPECT_GE(large.bodyPx, normal.bodyPx) << d;
-+            if (sc.first == "snes" || sc.first == "n64_table") EXPECT_EQ(bodyPxFor(sz.w, sz.h, 1.30f), large.bodyPx) << d;
-+            checkInside(large, d);
-+            for (const auto& it : large.items) EXPECT_LE(it.h, large.body.h) << d;
-+            if (!s.rows.empty()) EXPECT_EQ((int)s.rows.size(), large.rowsPlaced) << d;
-+            EXPECT_EQ((int)s.hotkeys.size(), large.hotkeysPlaced) << d;
-+        }
-+}
 +
 +// Cases 19, 20, 21: the table's third column at every size (portrait too: the label under the console
 +// name), a 24-character label wrapping inside its column, every row once, right to left mirrored.
@@ -6174,10 +6105,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..517dfe40879
+index 00000000000..f5a58db3c12
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1991 @@
+@@ -0,0 +1,1839 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6932,24 +6863,6 @@ index 00000000000..517dfe40879
 +      EXPECT_NE(std::string::npos, l.find("aaa1.bin")) << l;
 +    }
 +  EXPECT_TRUE(other) << report;
-+}
-+
-+// An arcade BIOS zip without the files its emulators need (an old set's, or one cut short) is said with its
-+// system, once; another zip (a game's) is not spoken of.
-+TEST_F(GcXboxE2e, AnArcadeBiosZipThatIsNotTheSetIsSaid) {
-+  put(folder + "/NeoGeo.zip", zipOf({{"readme.txt", "an old set"}}));
-+  put(folder + "/pgm.zip", "PK, and no more");
-+  put(folder + "/some game.zip", zipOf({{"game.bin", "a game"}}));
-+  const InstallProgress p = install();
-+  const std::string report = allLines(p);
-+  EXPECT_TRUE(hasLine(p, "Neo Geo: NeoGeo.zip was not recognised (not a known dump)")) << report;
-+  EXPECT_TRUE(hasLine(p, "pgm.zip was not recognised (not a known dump)")) << report;
-+  EXPECT_FALSE(hasLine(p, "some game.zip")) << report;
-+  EXPECT_EQ(2, p.unknown) << report;
-+  EXPECT_FALSE(hasLine(p, "other files were not recognised")) << report;
-+  std::vector<std::string> copied;
-+  findNamed(media, "neogeo.zip", &copied);
-+  EXPECT_TRUE(copied.empty()) << report;
 +}
 +
 +// hakuX's dashboard, from a zip as its own install takes one: into C: (Partition2), names merged in
@@ -8021,140 +7934,6 @@ index 00000000000..517dfe40879
 +  EXPECT_FALSE(exists(root + kReinstallMarker));
 +}
 +
-+// ---- Vita3K's firmware: a whole install, and one that was cut off ----
-+
-+namespace {
-+
-+class VitaE2e : public BiosE2e {
-+protected:
-+  void SetUp() override {
-+    BiosE2e::SetUp();
-+    put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
-+        "org.vita3k.emulator 10112 0 /data/user/0/org.vita3k.emulator default 3003\n");
-+    mkdirs(root + "/data/data/org.vita3k.emulator");
-+    vita = media + "/Android/data/org.vita3k.emulator/files/vita";
-+    mkdirs(vita);
-+    font = vita + "/sa0/data/font/pvf/ltn0.pvf";   // the fixture's PSP2UPDAT.PUP is a font package
-+    shell = vita + "/vs0/vsh/shell/shell.self";
-+  }
-+  // The system software's package: one of 64 MB or more (sparse here).
-+  void putSystemPackage() {
-+    put(folder + "/PSVUPDAT.PUP", "SCEUF");
-+    ASSERT_EQ(0, truncate((folder + "/PSVUPDAT.PUP").c_str(), 64 << 20));
-+    env.freeSpace = [](const std::string&, uint64_t* bsize, uint64_t* avail) {
-+      *bsize = 4096;
-+      *avail = 1ull << 34;
-+      return true;
-+    };
-+  }
-+  // The next install only looks: Vita3K is open, so what is not there already is not installed.
-+  void leaveVita3kOpen() {
-+    env.keptOpen = [](const std::string& pkg) { return pkg == "org.vita3k.emulator"; };
-+  }
-+  // Vita3K as the installer sees it: it writes a file of the package and its work folder, and logs how it ended.
-+  void playVita3k(const std::string& fontEnding, const std::string& systemEnding = "") {
-+    env.run = [this, fontEnding, systemEnding](const std::vector<std::string>& args, std::string* out, int) {
-+      std::lock_guard<std::mutex> lk(rec.mu);
-+      rec.calls.push_back(args);
-+      if (args[0] == "/system/bin/pidof" && out) *out = "4321\n";
-+      if (args[0] == "/system/bin/logcat" && out) *out = "Vita3K Android initialised\n" + logged + "\n";
-+      if (args.size() > 1 && args[1] == "start-foreground-service") {
-+        const bool system = args.back().find("PSVUPDAT.PUP") != std::string::npos;
-+        put(system ? shell : font, system ? "shell" : "font");
-+        logged = system ? systemEnding : fontEnding;
-+        put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
-+        put(vita + "/PUP_DEC/PUP_dec/sa0.img", "an image");
-+      }
-+      return 0;
-+    };
-+  }
-+  // The report calls the package already installed.
-+  static bool already(const InstallProgress& p, const std::string& package = "PSP2UPDAT.PUP") {
-+    return std::any_of(p.lines.begin(), p.lines.end(), [&](const std::string& l) {
-+      return l.find(package) != std::string::npos && l.find("already installed") != std::string::npos;
-+    });
-+  }
-+  std::string vita, font, shell, logged;
-+};
-+
-+}  // namespace
-+
-+TEST_F(VitaE2e, AWholeInstallIsNotMadeAgain) {
-+  put(font, "font");
-+  const InstallProgress p = install();
-+  EXPECT_TRUE(already(p)) << allLines(p);
-+  EXPECT_EQ(0u, rec.forceStopped().count("org.vita3k.emulator"));
-+}
-+
-+// The device went off in the middle: the font is there, and so is Vita3K's work folder.
-+TEST_F(VitaE2e, AnInstallThatWasCutOffIsMadeAgain) {
-+  put(font, "fo");
-+  put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
-+  playVita3k("Firmware installed successfully");
-+  InstallProgress p = install();
-+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
-+  EXPECT_FALSE(already(p)) << allLines(p);
-+  EXPECT_EQ("font", get(font));
-+  // Complete now, though Vita3K was stopped before it removed the folder: never offered again.
-+  EXPECT_FALSE(exists(vita + "/PUP_DEC"));
-+  p = install();
-+  EXPECT_TRUE(already(p)) << allLines(p);
-+}
-+
-+// One that failed keeps the folder, so the next install tries again.
-+TEST_F(VitaE2e, AFailedInstallIsNotCalledInstalledLater) {
-+  playVita3k("Firmware installation failed");
-+  InstallProgress p = install();
-+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSP2UPDAT.PUP")) << allLines(p);
-+  EXPECT_TRUE(exists(vita + "/PUP_DEC")) << allLines(p);
-+  p = install();
-+  EXPECT_FALSE(already(p)) << allLines(p);
-+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSP2UPDAT.PUP")) << allLines(p);
-+}
-+
-+// Cut off before (which package, nothing says), then only the font package is installed: the system software
-+// is still not whole.
-+TEST_F(VitaE2e, AFontInstallDoesNotFinishACutOffSystemInstall) {
-+  put(shell, "sh");
-+  put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
-+  playVita3k("Firmware installed successfully");
-+  InstallProgress p = install();
-+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
-+  EXPECT_FALSE(exists(vita + "/PUP_DEC")) << allLines(p);
-+  putSystemPackage();
-+  leaveVita3kOpen();
-+  p = install();
-+  EXPECT_FALSE(already(p, "PSVUPDAT.PUP")) << allLines(p);
-+  EXPECT_TRUE(hasLine(p, "PSVUPDAT.PUP could not be installed")) << allLines(p);
-+  EXPECT_TRUE(already(p)) << allLines(p);
-+}
-+
-+// Both in one run, the first one failing: the second does not make it count as installed.
-+TEST_F(VitaE2e, ASystemInstallThatFailedBeforeTheFontIsNotCalledInstalledLater) {
-+  putSystemPackage();
-+  playVita3k("Firmware installed successfully", "Firmware installation failed");
-+  InstallProgress p = install();
-+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSVUPDAT.PUP")) << allLines(p);
-+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
-+  leaveVita3kOpen();
-+  p = install();
-+  EXPECT_FALSE(already(p, "PSVUPDAT.PUP")) << allLines(p);
-+  EXPECT_TRUE(already(p)) << allLines(p);
-+}
-+
-+// The other way round: a font package that keeps failing does not have the whole system software made again.
-+TEST_F(VitaE2e, AFailedFontInstallLeavesTheSystemSoftwareInstalled) {
-+  putSystemPackage();
-+  playVita3k("Firmware installation failed", "Firmware installed successfully");
-+  InstallProgress p = install();
-+  EXPECT_TRUE(hasLine(p, "PS Vita system software installed in Vita3K")) << allLines(p);
-+  EXPECT_TRUE(exists(vita + "/PUP_DEC")) << allLines(p);
-+  leaveVita3kOpen();
-+  p = install();
-+  EXPECT_TRUE(already(p, "PSVUPDAT.PUP")) << allLines(p);
-+  EXPECT_FALSE(already(p)) << allLines(p);
-+}
-+
 +// The same PS Vita package downloaded twice: only one is given to Vita3K, and the other is not called
 +// "already installed" (here Vita3K is open, so none is).
 +TEST_F(BiosE2e, ASecondCopyOfAVitaPackageIsNotCalledInstalled) {
@@ -8171,10 +7950,10 @@ index 00000000000..517dfe40879
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..7b92d82fb5a
+index 00000000000..cdef8759df3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,3087 @@
+@@ -0,0 +1,2810 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -8195,7 +7974,6 @@ index 00000000000..7b92d82fb5a
 +#include <time.h>
 +#include <unistd.h>
 +
-+#include <algorithm>
 +#include <atomic>
 +#include <functional>
 +#include <map>
@@ -8207,7 +7985,6 @@ index 00000000000..7b92d82fb5a
 +#include "NanoAppFiles.h"
 +#include "NanoFileJob.h"
 +#include "NanoScraper.h"   // isVolumeRoot
-+#include "NanoSharedFiles.h"   // privateRoots
 +#include "nano_test_fs.h"
 +
 +using namespace android::nanofilejob;
@@ -8224,15 +8001,6 @@ index 00000000000..7b92d82fb5a
 +  h.syncAll = [] { gSyncAlls++; };
 +  return h;
 +}
-+
-+// For the explorer's move: another drive, where a rename does not go.
-+CopyIo otherDrive() {
-+  CopyIo io;
-+  io.rename = [](const std::string&, const std::string&) { return EXDEV; };
-+  return io;
-+}
-+
-+ino_t inodeOf(const std::string& p) { struct stat st; return lstat(p.c_str(), &st) == 0 ? st.st_ino : 0; }
 +
 +std::string realDir(const TempDir& t) {
 +  char buf[PATH_MAX];
@@ -8788,8 +8556,7 @@ index 00000000000..7b92d82fb5a
 +
 +TEST_F(FileJob, ExplorerMoveSkipsSpecialFilesAndKeepsThem) {
 +  ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
-+  const CopyIo io = otherDrive();
-+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
++  ASSERT_TRUE(treeMove(src, root + "/moved"));
 +  EXPECT_EQ("AAAA", get(root + "/moved/a.sav"));
 +  EXPECT_FALSE(exists(root + "/moved/sub/pipe"));
 +  struct stat st;
@@ -8799,154 +8566,10 @@ index 00000000000..7b92d82fb5a
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheFlushFails) {
-+  for (CopyIo io : {CopyIo(), otherDrive()}) {   // moved by its name: it takes the old one again
-+    io.syncfs = [](int) { errno = EIO; return -1; };
-+    EXPECT_FALSE(treeMove(src, root + "/moved", &io));
-+    EXPECT_EQ(3, countFiles(src));
-+    EXPECT_FALSE(exists(root + "/moved"));
-+  }
-+}
-+
-+// 20 GB of games to another folder of the card: no second copy of them, and nothing left out.
-+TEST_F(FileJob, ExplorerMoveOnOneDriveCopiesNothing) {
-+  ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
-+  const ino_t folder = inodeOf(src), file = inodeOf(src + "/sub/b.sav");
-+  std::atomic<uint64_t> copied{0};
-+  int syncs = 0;
 +  CopyIo io;
-+  io.copied = &copied;
-+  io.syncfs = [&](int) { syncs++; return 0; };
-+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
-+  EXPECT_FALSE(exists(src));
-+  EXPECT_EQ(folder, inodeOf(root + "/moved"));
-+  EXPECT_EQ(file, inodeOf(root + "/moved/sub/b.sav"));
-+  EXPECT_TRUE(exists(root + "/moved/sub/pipe"));
-+  EXPECT_EQ(0u, copied.load());
-+  EXPECT_EQ(1, syncs);
-+}
-+
-+// A drive without renameat2's RENAME_NOREPLACE: the name is looked at first.
-+TEST_F(FileJob, ARenameNeverReplacesOnADriveThatCannotPromiseIt) {
-+  put(root + "/there", "mine");
-+  bool unsupported = true;
-+  EXPECT_EQ(EEXIST, renameNoReplace(src + "/a.sav", root + "/there", &unsupported));
-+  EXPECT_EQ("mine", get(root + "/there"));
-+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
-+  EXPECT_EQ(0, renameNoReplace(src + "/a.sav", root + "/free", &unsupported));
-+  EXPECT_EQ("AAAA", get(root + "/free"));
-+}
-+
-+// A drive that cannot rename at all, or not from there: copied, as before. A server that keeps the two folders
-+// on different disks only refuses (FTP's 550 is EACCES, WebDAV's 405 EPERM and 502 EIO).
-+TEST_F(FileJob, ExplorerMoveCopiesWhereARenameDoesNotGo) {
-+  int n = 0;
-+  for (const int err : {EXDEV, ENOSYS, EOPNOTSUPP, EACCES, EPERM, EIO}) {
-+    CopyIo io;
-+    io.rename = [err](const std::string&, const std::string&) { return err; };
-+    const std::string to = root + "/moved" + std::to_string(n++);
-+    ASSERT_TRUE(treeMove(src, to, &io)) << err;
-+    EXPECT_FALSE(exists(src)) << err;
-+    EXPECT_EQ(3, countFiles(to)) << err;
-+    ASSERT_EQ(0, rename(to.c_str(), src.c_str()));
-+  }
-+}
-+
-+// The server did it but its answer was lost, or somebody else took the name: what is there is not touched.
-+TEST_F(FileJob, ExplorerMoveCopiesNothingWhenARenameMayHaveBeenDone) {
-+  CopyIo io;
-+  io.rename = [](const std::string& from, const std::string& to) { return rename(from.c_str(), to.c_str()) == 0 ? EIO : errno; };
++  io.syncfs = [](int) { errno = EIO; return -1; };
 +  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
-+  EXPECT_FALSE(exists(src));
-+  EXPECT_EQ(3, countFiles(root + "/moved"));
-+  io.rename = [&](const std::string&, const std::string& to) { put(to + "/theirs", "x"); return EACCES; };
-+  EXPECT_FALSE(treeMove(root + "/moved", root + "/taken", &io));
-+  EXPECT_EQ(3, countFiles(root + "/moved"));
-+  EXPECT_EQ(1, countFiles(root + "/taken"));
-+}
-+
-+// What is moved is a link to a folder on another drive: the drive to flush is the one the link is on.
-+TEST_F(FileJob, ExplorerMoveFlushesTheFoldersOwnDrive) {
-+  ASSERT_EQ(0, symlink(outside.c_str(), (root + "/lnk").c_str()));
-+  mkdirs(root + "/to");
-+  for (CopyIo io : {CopyIo(), otherDrive()}) {
-+    ino_t flushed = 0;
-+    io.syncfs = [&](int fd) { struct stat st; if (fstat(fd, &st) == 0) flushed = st.st_ino; return 0; };
-+    ASSERT_TRUE(treeMove(root + "/lnk", root + "/to/lnk", &io));
-+    EXPECT_EQ(inodeOf(root + "/to"), flushed);
-+    ASSERT_EQ(0, rename((root + "/to/lnk").c_str(), (root + "/lnk").c_str()));
-+  }
-+}
-+
-+// A link on a card that leads to a folder of Nano's own.
-+TEST_F(FileJob, ExplorerNeverPastesThroughALinkIntoAPrivatePlace) {
-+  mkdirs(root + "/private");
-+  ASSERT_EQ(0, symlink((root + "/private").c_str(), (root + "/lnk").c_str()));
-+  const auto before = nanoshared::privateRoots();
-+  nanoshared::privateRoots().push_back(root + "/private");
-+  mkdirs(root + "/empty");
-+  EXPECT_FALSE(treeMove(src, root + "/lnk/emu"));
-+  EXPECT_FALSE(treeCopy(src, root + "/lnk/emu"));
-+  EXPECT_FALSE(treeCopy(root + "/empty", root + "/lnk/empty"));   // no file in it to be refused
-+  nanoshared::privateRoots() = before;
 +  EXPECT_EQ(3, countFiles(src));
-+  EXPECT_FALSE(exists(root + "/private/emu"));
-+  EXPECT_FALSE(exists(root + "/private/empty"));
-+}
-+
-+// From /data/local/tmp to internal storage: renamed, a file keeps the group and label it has, and no app reads it.
-+TEST_F(FileJob, ExplorerMoveToAFolderOfAnotherGroupCopies) {
-+  mkdirs(root + "/shared");
-+  struct stat st;
-+  ASSERT_EQ(0, stat((root + "/shared").c_str(), &st));
-+  // Root may give it to any group, a user to the groups it is in.
-+  std::vector<gid_t> groups(geteuid() == 0 ? 0 : (size_t)std::max(0, getgroups(0, nullptr)));
-+  if (!groups.empty()) groups.resize((size_t)std::max(0, getgroups((int)groups.size(), groups.data())));
-+  if (geteuid() == 0) groups.push_back(st.st_gid + 1);
-+  bool given = false;
-+  for (const gid_t g : groups)
-+    given = given || (g != st.st_gid && chown((root + "/shared").c_str(), (uid_t)-1, g) == 0);
-+  if (!given) GTEST_SKIP() << "needs a second group (or root)";
-+  const ino_t was = inodeOf(src + "/a.sav");
-+  ASSERT_TRUE(treeMove(src + "/a.sav", root + "/shared/a.sav"));
-+  EXPECT_NE(was, inodeOf(root + "/shared/a.sav"));
-+  EXPECT_EQ("AAAA", get(root + "/shared/a.sav"));
-+  EXPECT_FALSE(exists(src + "/a.sav"));
-+}
-+
-+TEST_F(FileJob, ExplorerDeleteStopsWhenCancelled) {
-+  std::atomic<bool> stop{true};
-+  CopyIo io;
-+  io.stop = &stop;
-+  const bool ok = treeRemove(src, &io);
-+  const int err = errno;
-+  EXPECT_FALSE(ok);
-+  EXPECT_EQ(ECANCELED, err);
-+  EXPECT_EQ(3, countFiles(src));
-+  stop = false;
-+  EXPECT_TRUE(treeRemove(src, &io));
-+  EXPECT_FALSE(exists(src));
-+}
-+
-+// The progress window's numbers: all of it is counted first, and reached at the end. A link counts nothing.
-+TEST_F(FileJob, ExplorerCountsWhatItCopiesAndDeletes) {
-+  ASSERT_EQ(0, symlink(outside.c_str(), (src + "/sub/sys").c_str()));
-+  std::atomic<uint64_t> total{0}, done{0};
-+  uint64_t totalAtFirstWrite = 0;
-+  CopyIo io = otherDrive();
-+  io.total = &total;
-+  io.copied = &done;
-+  io.write = [&](int fd, const void* buf, size_t n) { if (!totalAtFirstWrite) totalAtFirstWrite = total; return write(fd, buf, n); };
-+  ASSERT_TRUE(treeCopy(src, root + "/copied", &io));
-+  EXPECT_EQ(10008u, totalAtFirstWrite);
-+  EXPECT_EQ(10008u, done.load());
-+  done = 0;
-+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
-+  EXPECT_EQ(10008u, done.load());   // what the move deletes is not counted again
-+  total = done = 0;
-+  ASSERT_TRUE(treeRemove(root + "/moved", &io));
-+  EXPECT_EQ(10008u, total.load());
-+  EXPECT_EQ(10008u, done.load());
-+  EXPECT_EQ(2, countFiles(outside));
 +}
 +
 +// Many small files: no flush per file (each one flushes a card's cache), one per drive before the deletes.
@@ -8964,7 +8587,7 @@ index 00000000000..7b92d82fb5a
 +  EXPECT_EQ(303, countFiles(card));
 +  EXPECT_FALSE(exists(src));
 +
-+  CopyIo io = otherDrive();
++  CopyIo io;
 +  int feFsyncs = 0, feSyncs = 0;
 +  io.fsync = [&](int fd) { feFsyncs++; return fsync(fd); };
 +  io.syncfs = [&](int fd) { feSyncs++; return syncfs(fd); };
@@ -9017,8 +8640,7 @@ index 00000000000..7b92d82fb5a
 +    signal(SIGXFSZ, SIG_IGN);
 +    struct rlimit rl = {1000, 1000};
 +    setrlimit(RLIMIT_FSIZE, &rl);
-+    const CopyIo io = otherDrive();
-+    _exit(treeMove(root + "/src.sav", root + "/dst.sav", &io) ? 1 : 0);
++    _exit(treeMove(root + "/src.sav", root + "/dst.sav") ? 1 : 0);
 +  }
 +  int status = 0;
 +  ASSERT_EQ(pid, waitpid(pid, &status, 0));
@@ -9030,8 +8652,7 @@ index 00000000000..7b92d82fb5a
 +
 +TEST_F(FileJob, ExplorerMoveCopiesLinksAsLinks) {
 +  ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/link").c_str()));
-+  const CopyIo io = otherDrive();
-+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
++  ASSERT_TRUE(treeMove(src, root + "/moved"));
 +  char buf[PATH_MAX] = {};
 +  ASSERT_GT(readlink((root + "/moved/link").c_str(), buf, sizeof(buf) - 1), 0);
 +  EXPECT_EQ(outside + "/secret.conf", std::string(buf));
@@ -10103,125 +9724,8 @@ index 00000000000..7b92d82fb5a
 +  put(root + "/copied/a.sav", "mine");
 +  EXPECT_FALSE(treeCopy(src, root + "/copied"));
 +  EXPECT_FALSE(treeMove(src, root + "/copied"));
-+  const CopyIo io = otherDrive();
-+  EXPECT_FALSE(treeMove(src, root + "/copied", &io));
 +  EXPECT_EQ("mine", get(root + "/copied/a.sav"));
-+  EXPECT_EQ(4, countFiles(root + "/copied"));   // and what was there is not taken for its own copy
 +  EXPECT_TRUE(listFiles(src) == before);
-+}
-+
-+// The card is full part way: what was copied goes again, but not a folder that was there, nor what it holds.
-+TEST_F(FileJob, ExplorerCopyThatFailsLeavesNothingBehind) {
-+  const auto before = listFiles(src);
-+  CopyIo io = otherDrive();
-+  uint64_t room = 0;
-+  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
-+    if (n > room) { errno = ENOSPC; return -1; }
-+    room -= n;
-+    return write(fd, buf, n);
-+  };
-+  for (const uint64_t bytes : {0u, 5u, 9000u, 10003u}) {   // the files are 4, 4 and 10000 bytes
-+    room = bytes;
-+    EXPECT_FALSE(treeCopy(src, root + "/to", &io)) << bytes;
-+    EXPECT_FALSE(exists(root + "/to")) << bytes;
-+    room = bytes;
-+    EXPECT_FALSE(treeMove(src, root + "/to", &io)) << bytes;
-+    EXPECT_FALSE(exists(root + "/to")) << bytes;
-+    EXPECT_TRUE(listFiles(src) == before) << bytes;
-+  }
-+  put(root + "/to/mine", "mine");
-+  room = 9000;
-+  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
-+  EXPECT_EQ(1, countFiles(root + "/to"));
-+  EXPECT_EQ("mine", get(root + "/to/mine"));
-+}
-+
-+// One file the card cannot take (a name with a colon, one over 4 GB): a copy brings the rest and says that it is
-+// not all, a move changes nothing.
-+TEST_F(FileJob, ExplorerCopyGoesOnAfterAFileThatDoesNotCopy) {
-+  const auto before = listFiles(src);
-+  std::atomic<bool> kept{false};
-+  CopyIo io = otherDrive();
-+  io.kept = &kept;
-+  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
-+    if (n > 100) { errno = EFBIG; return -1; }   // b.sav
-+    return write(fd, buf, n);
-+  };
-+  const bool ok = treeCopy(src, root + "/to", &io);
-+  const int err = errno;
-+  EXPECT_FALSE(ok);
-+  EXPECT_NE(ECANCELED, err);
-+  EXPECT_TRUE(kept.load());
-+  EXPECT_EQ("AAAA", get(root + "/to/a.sav"));
-+  EXPECT_EQ("c=1\n", get(root + "/to/sub/deeper/c.cfg"));
-+  EXPECT_FALSE(exists(root + "/to/sub/b.sav"));
-+  kept = false;
-+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
-+  EXPECT_FALSE(kept.load());
-+  EXPECT_FALSE(exists(root + "/moved"));
-+  EXPECT_FALSE(treeCopy(src + "/sub/b.sav", root + "/b.sav", &io));   // that file alone: nothing arrived
-+  EXPECT_FALSE(kept.load());
-+  io.write = [](int, const void*, size_t) -> ssize_t { errno = EIO; return -1; };
-+  EXPECT_FALSE(treeCopy(src, root + "/none", &io));   // nor of these: no empty folders are left
-+  EXPECT_FALSE(kept.load());
-+  EXPECT_FALSE(exists(root + "/none"));
-+  EXPECT_TRUE(listFiles(src) == before);
-+}
-+
-+// Files on a server go one by one, and Cancel comes too late for a move whose copy is whole: each one that goes
-+// shows that it gets on, and one that cannot go is not a failed move whose new folder may be deleted.
-+TEST_F(FileJob, ExplorerMoveSaysWhenItsCopyIsWhole) {
-+  std::atomic<bool> kept{false}, stop{false};
-+  int before = 0, after = 0;
-+  CopyIo io = otherDrive();
-+  io.kept = &kept;
-+  io.stop = &stop;
-+  io.alive = [&]() { (kept ? after : before)++; stop = kept.load(); };
-+  io.syncfs = [&](int) { EXPECT_FALSE(kept.load()); put(src + "/a.sav", "longer now"); return 0; };
-+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));   // a.sav changed meanwhile: it stays
-+  EXPECT_TRUE(kept.load());
-+  EXPECT_EQ(9, before);   // the 3 folders and 3 files, and a part of each file
-+  EXPECT_EQ(4, after);    // 2 files and 2 folders
-+  EXPECT_EQ("longer now", get(src + "/a.sav"));
-+  EXPECT_EQ(3, countFiles(root + "/moved"));
-+}
-+
-+// Taking back and deleting show that they get on too.
-+TEST_F(FileJob, ExplorerUndoAndDeleteShowThatTheyGetOn) {
-+  std::atomic<bool> stop{false};
-+  int back = 0;
-+  CopyIo io;
-+  io.stop = &stop;
-+  io.alive = [&]() { if (stop) back++; };
-+  io.syncfs = [&](int) { stop = true; return 0; };
-+  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
-+  EXPECT_FALSE(exists(root + "/to"));
-+  EXPECT_EQ(6, back);
-+  stop = false;
-+  int gone = 0;
-+  io.alive = [&]() { gone++; };
-+  EXPECT_TRUE(treeRemove(src, &io));
-+  EXPECT_GE(gone, 3);
-+}
-+
-+// Cancel in the middle of a file, and while the card takes in what was written.
-+TEST_F(FileJob, ExplorerCancelLeavesEverythingAsItWas) {
-+  const auto before = listFiles(src);
-+  for (const bool move : {false, true}) {
-+    for (const bool flushing : {false, true}) {
-+      std::atomic<bool> stop{false};
-+      CopyIo io = otherDrive();
-+      io.stop = &stop;
-+      io.write = [&](int fd, const void* buf, size_t n) { if (!flushing && n > 100) stop = true; return write(fd, buf, n); };
-+      io.syncfs = [&](int) { stop = true; return 0; };
-+      const bool ok = move ? treeMove(src, root + "/to", &io) : treeCopy(src, root + "/to", &io);
-+      const int err = errno;
-+      EXPECT_FALSE(ok) << move << flushing;
-+      EXPECT_EQ(ECANCELED, err) << move << flushing;
-+      EXPECT_FALSE(exists(root + "/to")) << move << flushing;
-+      EXPECT_TRUE(listFiles(src) == before) << move << flushing;
-+    }
-+  }
 +}
 +
 +// ---- the review of the engine: what a move must never call done, mix or lose ----
@@ -10600,8 +10104,6 @@ index 00000000000..7b92d82fb5a
 +  mkdirs(root + "/internal/empty");
 +  put(root + "/file", "x");
 +  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file"));
-+  const CopyIo io = otherDrive();
-+  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file", &io));
 +  EXPECT_TRUE(isDir(root + "/internal/empty"));
 +}
 +
@@ -10613,7 +10115,7 @@ index 00000000000..7b92d82fb5a
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsAFileWhoseCopyIsGone) {
-+  CopyIo io = otherDrive();
++  CopyIo io;
 +  io.syncfs = [&](int) { return unlink((root + "/moved/a.sav").c_str()); };
 +  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
 +  EXPECT_EQ("AAAA", get(src + "/a.sav"));
@@ -11251,7 +10753,7 @@ index 00000000000..7b92d82fb5a
 +}
 +
 +TEST_F(FileJob, ExplorerMoveKeepsAFileWrittenAgainMeanwhile) {
-+  CopyIo io = otherDrive();
++  CopyIo io;
 +  io.syncfs = [&](int) {   // a save of the same size, some seconds after its copy
 +    put(src + "/a.sav", "BBBB");
 +    struct timespec ts[2] = {};
@@ -17670,10 +17172,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..4173a4d686f
+index 00000000000..917e02a6e98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,313 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -17811,7 +17313,7 @@ index 00000000000..4173a4d686f
 +    {"name": "one button: the old switch", "combo": "BUTTON_THUMBL", "legacy": "0", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
 +    {"name": "none in lower case is not Off", "combo": "none", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"}
 +  ],
-+  "combo_step_note": "Keys through the chord over a game (NanoHotkeyCombo.h step, ThimsyDeviceKeys.comboStep). A step's fresh defaults to down, dev to 0, can_arm to true, other_held and hotkey to false; held to the chord's own down state with this key's; combo to the sequence's, and a step's stays for the rest. A hotkey runs as its button is let go: want wait (its press is kept from the game until then), hotkey (run it now), give (the other shoulder button's press was kept: the game gets it now). l1 and r1 are the shoulder buttons by position, and the other one is held when the steps hold it; keys the steps do not let go stay held.",
++  "combo_step_note": "Keys through the chord over a game (NanoHotkeyCombo.h step, ThimsyDeviceKeys.comboStep). A step's fresh defaults to down, dev to 0, can_arm to true, other_held and hotkey to false; held to the chord's own down state with this key's; combo to the sequence's, and a step's stays for the rest. A hotkey runs as its button is let go: want wait (its press is kept from the game until then), hotkey (run it now), give (the other shoulder button's press was kept: the game gets it now), menu (open the emulator's own menu now). A sequence's menu: the program in front has a menu L1 + R1 + Start + Select opens, pressed in any order (default false: RetroArch, which opens its own, or a program with none); wait on the last of the four is that press kept from the game. menu_button: start or select, where that one opens the menu in the program by itself. l1 and r1 are the shoulder buttons by position, and the other one is held when the steps hold it; keys the steps do not let go stay held.",
 +  "combo_step": [
 +    {"name": "Start + Select: the second press arms, both up ends it", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 600, "want": ["stop_hold"], "armed": false}]},
 +    {"name": "Start + Select has no window", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 2000, "want": ["stop_hold", "start_hold"], "armed": true}]},
@@ -17848,7 +17350,33 @@ index 00000000000..4173a4d686f
 +    {"name": "with L3 + R3 as the combo L1 + R1 are two hotkeys", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 200, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": false, "t": 250, "want": ["hotkey"], "armed": true}]},
 +    {"name": "no longer over the game at the release: forgotten", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 200, "can_arm": false, "want": [], "armed": true}]},
 +    {"name": "the combo changed while a hotkey waits: forgotten", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 200, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": ["stop_hold"], "armed": false}]},
-+    {"name": "key-ups that went missing drop a waiting hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": true, "t": 500, "hotkey": true, "held": [false, false], "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": false, "t": 600, "want": [], "armed": false}]}
++    {"name": "key-ups that went missing drop a waiting hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": true, "t": 500, "hotkey": true, "held": [false, false], "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": false, "t": 600, "want": [], "armed": false}]},
++    {"name": "a program with a menu: L1 + R1 opens it once, as the first of the two is let go", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: R1 + L1 the same, whichever is let go first", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 and R1 with no hotkeys of their own open it too", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 200, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "l1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: one of the two with a hotkey, the other without", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "l1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 alone is still its hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["hotkey"], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 alone with no hotkey runs nothing, and is the game's", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 let go, then R1: two hotkeys, no menu", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 200, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": ["hotkey"], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: a third button that waited runs nothing", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l2", "down": true, "t": 80, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": false, "t": 250, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "l1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: no hotkey after it until Start and Select are let go, then it opens again", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "l1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "l2", "down": true, "t": 500, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "l2", "down": false, "t": 600, "want": [], "armed": true}, {"key": "start", "down": false, "t": 700, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 710, "want": ["stop_hold"], "armed": false}, {"key": "start", "down": true, "t": 1000, "want": [], "armed": false}, {"key": "select", "down": true, "t": 1050, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 1100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 1200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 1300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 1400, "want": [], "armed": true}]},
++    {"name": "a program with a menu: Start and Select let go before L1 and R1: it opens, once", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 300, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 310, "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": false, "t": 400, "want": ["menu"], "armed": false}, {"key": "l1", "down": false, "t": 500, "want": [], "armed": false}]},
++    {"name": "a program with a menu: no longer over the game at the release: forgotten, the other one too", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "can_arm": false, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 waits, Start let go, then R1: nothing, both are the game's", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 200, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "l1", "down": false, "t": 500, "want": [], "armed": true}, {"key": "select", "down": false, "t": 600, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 and R1 first, then Start + Select: the last one, Select, is kept", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "l1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 50, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 100, "other_held": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 150, "other_held": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: with L3 + R3 as the combo L1 + R1 are two hotkeys", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "menu": true, "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["hotkey"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": ["hotkey"], "armed": true}]},
++    {"name": "a program with a menu: Start pressed last", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "select", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 50, "hotkey": true, "want": [], "armed": false}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 150, "other_held": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: R1 pressed last, L1 before Select", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "l1", "down": true, "t": 50, "hotkey": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 100, "other_held": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: L1 pressed last, R1 first of all", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "r1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "other_held": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 100, "other_held": true, "want": [], "armed": false}, {"key": "l1", "down": true, "t": 150, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program that opens its menu with Select by itself (Flycast): Select pressed last is kept, so the menu is opened", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "menu_button": "select", "steps": [{"key": "l1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 50, "other_held": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 150, "other_held": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program that opens its menu with Select by itself: the game had Select, so nothing more is sent", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "menu_button": "select", "steps": [{"key": "l1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "other_held": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 150, "other_held": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program that opens its menu with Select by itself: Start + Select, then L1 and R1: nothing more is sent", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "menu_button": "select", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 400, "want": [], "armed": true}, {"key": "start", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 510, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: two controllers, two buttons each: nothing opens", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "l1", "down": true, "t": 50, "hotkey": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "dev": 3, "hotkey": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 150, "dev": 3, "other_held": true, "want": [], "armed": false}, {"key": "l1", "down": false, "t": 300, "want": [], "armed": false}, {"key": "r1", "down": false, "t": 400, "dev": 3, "want": [], "armed": false}]},
++    {"name": "a program with a menu: L1 waits, Start let go, R1, Start again: the four are down, so it opens", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 300, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 400, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "start", "down": true, "t": 500, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 600, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 700, "want": [], "armed": true}, {"key": "start", "down": false, "t": 800, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 900, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: R1 waits, Select let go, L1, Select again: it opens", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "select", "down": false, "t": 300, "want": ["stop_hold"], "armed": true}, {"key": "l1", "down": true, "t": 400, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "select", "down": true, "t": 500, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 600, "want": ["menu"], "armed": true}, {"key": "l1", "down": false, "t": 700, "want": [], "armed": true}, {"key": "select", "down": false, "t": 800, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 900, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a program with a menu: after it opened, the four one after another: the last is kept again, and nothing opens", "combo": "BUTTON_START+BUTTON_SELECT", "menu": true, "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 400, "want": ["menu"], "armed": true}, {"key": "r1", "down": false, "t": 500, "want": [], "armed": true}, {"key": "select", "down": false, "t": 600, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": true, "t": 700, "want": ["stop_hold"], "armed": true}, {"key": "l1", "down": true, "t": 800, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 900, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l1", "down": false, "t": 1000, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 1100, "want": [], "armed": true}, {"key": "start", "down": false, "t": 1200, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 1300, "want": ["stop_hold"], "armed": false}]},
++    {"name": "no menu: L1 waits, Start let go, R1, Start again: the game has the four, and no hotkey runs until Start and Select are let go", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l1", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "start", "down": false, "t": 300, "want": ["stop_hold"], "armed": true}, {"key": "r1", "down": true, "t": 400, "hotkey": true, "want": ["stop_hold", "give"], "armed": true}, {"key": "start", "down": true, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "l1", "down": false, "t": 600, "want": [], "armed": true}, {"key": "r1", "down": false, "t": 700, "want": [], "armed": true}, {"key": "l2", "down": true, "t": 800, "hotkey": true, "want": ["stop_hold"], "armed": true}, {"key": "l2", "down": false, "t": 900, "want": [], "armed": true}, {"key": "start", "down": false, "t": 1000, "want": ["stop_hold"], "armed": true}, {"key": "select", "down": false, "t": 1100, "want": ["stop_hold"], "armed": false}, {"key": "start", "down": true, "t": 1200, "want": [], "armed": false}, {"key": "select", "down": true, "t": 1300, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 1400, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 1500, "want": ["hotkey"], "armed": true}]},
++    {"name": "no menu: L1 and R1 first: no hotkey and no hold to quit until Start and Select are let go", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "l1", "down": true, "t": 0, "hotkey": true, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}, {"key": "start", "down": true, "t": 200, "other_held": true, "want": [], "armed": false}, {"key": "select", "down": true, "t": 300, "other_held": true, "want": [], "armed": false}, {"key": "l1", "down": false, "t": 400, "want": [], "armed": false}, {"key": "r1", "down": false, "t": 500, "want": [], "armed": false}, {"key": "start", "down": false, "t": 600, "want": [], "armed": false}, {"key": "start", "down": true, "t": 700, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 800, "hotkey": true, "want": [], "armed": false}, {"key": "r1", "down": false, "t": 900, "want": [], "armed": false}, {"key": "start", "down": false, "t": 1000, "want": [], "armed": false}, {"key": "select", "down": false, "t": 1100, "want": [], "armed": false}, {"key": "start", "down": true, "t": 1200, "want": [], "armed": false}, {"key": "select", "down": true, "t": 1300, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 1400, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 1500, "want": ["hotkey"], "armed": true}]}
 +  ],
 +  "combo_other_buttons_note": "The pad buttons (Android keycodes) whose being held keeps the combo from chording (ThimsyDeviceKeys.comboOtherButtons)",
 +  "combo_other_buttons": [
@@ -17886,7 +17414,7 @@ index 00000000000..4173a4d686f
 +    {"active": false, "marked": true, "cur": ["7", ""], "write": ["2", ""], "marked_after": true},
 +    {"active": false, "marked": true, "cur": ["7", "4"], "write": ["2", ""], "marked_after": false}
 +  ],
-+  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). Every hotkey runs as its button is let go. A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true: the Quit Game Button must be held 1 s; off, its release quits; the 3 s holds do not read it), save, load, fastforward, rewind, quit, buttonmap, disc (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, shader, quit or emergency; a step's acts, where given: those of that step alone. to_game, where given: the keys whose press the game gets, in order, a kept one it gets after all (a step's given) as it gets it. thimsy-padd's shared_cases_test runs these; no Android test does, so a change here is read against PhoneWindowManager's chord detector (interceptKeyBeforeQueueing, nanoHotkey, mNanoHoldQuit).",
++  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). Every hotkey runs as its button is let go. A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true: the Quit Game Button must be held 1 s; off, its release quits; the 3 s holds do not read it), save, load, fastforward, rewind, quit, buttonmap, disc, combo (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST, BUTTON_START+BUTTON_SELECT; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), own_menu (the game's emulator has a menu its hotkey profile opens, false: RetroArch, or a program with none), own_menu_button (start or select: the emulator opens it with that button by itself), game (a game in front, true). want: every action in order, summon N, hotkey NAME, shader, quit or emergency; a step's acts, where given: those of that step alone. to_game, where given: the keys whose press the game gets, in order, a kept one it gets after all (a step's given) as it gets it. A step's let_go: the buttons the game has that are let go in it with this step, though still held (it is the last of L1, R1, Start and Select over an emulator with a menu). thimsy-padd's shared_cases_test runs these; no Android test does (test_chord_release runs PhoneWindowManager's own with cases of its own), so a change here is read against PhoneWindowManager's chord detector (interceptKeyBeforeQueueing, nanoHotkey, mNanoHoldQuit).",
 +  "chords": [
 +    {"name": "a tap opens the Quick Menu", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "function + Start: Applications", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "start", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
@@ -17938,7 +17466,27 @@ index 00000000000..4173a4d686f
 +    {"name": "a button that is both the Quit Game Button and Fast Forward quits", "quit": "BUTTON_R2", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r2", "down": true}, {"t": 1100, "tick": true, "acts": ["quit"]}, {"t": 1200, "key": "r2", "down": false, "acts": []}, {"t": 1300, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
 +    {"name": "the Quit Game Button on R1: Start + Select + R1 held 1 s quits, not once L1 is pressed too", "save": "NONE", "quit": "BUTTON_R1", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 600, "key": "l1", "down": true, "given": ["r1"]}, {"t": 1100, "tick": true}, {"t": 5000, "tick": true}, {"t": 5100, "key": "r1", "down": false}, {"t": 5200, "key": "l1", "down": false}, {"t": 5300, "key": "start", "down": false}, {"t": 5310, "key": "select", "down": false}, {"t": 6000, "key": "start", "down": true}, {"t": 6050, "key": "select", "down": true}, {"t": 6100, "key": "r1", "down": true}, {"t": 7100, "tick": true, "acts": ["quit"]}, {"t": 7200, "key": "r1", "down": false, "acts": []}], "want": ["quit"]},
 +    {"name": "Universal Hotkeys off: Start + Select + R1 is the game's", "hotkeys": false, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 300, "key": "r1", "down": false}], "want": [], "to_game": ["start", "select", "r1"]},
-+    {"name": "menu shown: function + Start as Start is let go", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true, "acts": []}, {"t": 200, "key": "start", "down": false, "acts": ["summon 2"]}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]}
++    {"name": "menu shown: function + Start as Start is let go", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true, "acts": []}, {"t": 200, "key": "start", "down": false, "acts": ["summon 2"]}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
++    {"name": "an emulator with a menu: Start + Select + L1 + R1 opens it once, as the first is let go; the 3 s hold does not quit", "own_menu": true, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true, "acts": []}, {"t": 200, "key": "r1", "down": true, "acts": [], "let_go": ["start", "select"]}, {"t": 5000, "tick": true, "acts": []}, {"t": 5100, "key": "r1", "down": false, "acts": ["hotkey menu"]}, {"t": 5200, "key": "l1", "down": false, "acts": []}, {"t": 9000, "tick": true, "acts": []}, {"t": 9100, "key": "start", "down": false}, {"t": 9110, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu: Start let go before L1 and R1", "own_menu": true, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true, "let_go": ["start", "select"]}, {"t": 300, "key": "start", "down": false}, {"t": 400, "key": "r1", "down": false, "acts": ["hotkey menu"]}, {"t": 500, "key": "l1", "down": false, "acts": []}, {"t": 600, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu: Start and Select let go first", "own_menu": true, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true, "let_go": ["start", "select"]}, {"t": 300, "key": "start", "down": false}, {"t": 310, "key": "select", "down": false}, {"t": 400, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 500, "key": "r1", "down": false, "acts": []}], "want": ["hotkey menu"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu: L1 + R1 first, then Start + Select: it opens too, and Select stays from the game", "own_menu": true, "steps": [{"t": 0, "key": "l1", "down": true}, {"t": 20, "key": "r1", "down": true}, {"t": 50, "key": "start", "down": true}, {"t": 90, "key": "select", "down": true, "let_go": ["l1", "r1", "start"]}, {"t": 4000, "tick": true}, {"t": 4100, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 4110, "key": "r1", "down": false}, {"t": 4200, "key": "start", "down": false}, {"t": 4210, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["l1", "r1", "start"]},
++    {"name": "an emulator with a menu: Start + Select + R1 alone is still Save State", "own_menu": true, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 200, "key": "r1", "down": false, "acts": ["hotkey save_state"]}, {"t": 300, "key": "start", "down": false}, {"t": 310, "key": "select", "down": false}], "want": ["hotkey save_state"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu: the Quit Game Button on R1 pressed second does not quit", "own_menu": true, "save": "NONE", "quit": "BUTTON_R1", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true, "let_go": ["start", "select"]}, {"t": 1300, "tick": true, "acts": []}, {"t": 1400, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 1500, "key": "r1", "down": false}, {"t": 1600, "key": "start", "down": false}, {"t": 1610, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu: the Quit Game Button on R1 pressed first does not quit either", "own_menu": true, "save": "NONE", "quit": "BUTTON_R1", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 600, "key": "l1", "down": true, "let_go": ["start", "select"]}, {"t": 1300, "tick": true, "acts": []}, {"t": 1400, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 1500, "key": "r1", "down": false}, {"t": 1600, "key": "start", "down": false}, {"t": 1610, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select"]},
++    {"name": "an emulator with a menu, the combo on L3 + R3: Start + Select + L1 + R1 opens it still", "own_menu": true, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true, "acts": []}, {"t": 200, "key": "r1", "down": true, "acts": [], "let_go": ["start", "select", "l1"]}, {"t": 300, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 400, "key": "r1", "down": false, "acts": []}, {"t": 500, "key": "start", "down": false}, {"t": 510, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select", "l1"]},
++    {"name": "the combo on L3 + R3: Start + Select + L1 runs nothing and L1 is the game's, and Start + Select held does not quit", "own_menu": true, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 4000, "tick": true, "acts": []}, {"t": 4100, "key": "l1", "down": true}, {"t": 4200, "key": "l1", "down": false, "acts": []}, {"t": 4300, "key": "start", "down": false}, {"t": 4310, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1"]},
++    {"name": "an emulator with a menu, the combo off: Start + Select + L1 + R1 opens it still", "own_menu": true, "combo": "NONE", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true, "acts": []}, {"t": 200, "key": "r1", "down": true, "acts": [], "let_go": ["start", "select", "l1"]}, {"t": 300, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 400, "key": "r1", "down": false, "acts": []}, {"t": 500, "key": "start", "down": false}, {"t": 510, "key": "select", "down": false}], "want": ["hotkey menu"], "to_game": ["start", "select", "l1"]},
++    {"name": "the combo off, a game with no menu: the game gets all four, nothing runs", "own_menu": false, "combo": "NONE", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true}, {"t": 300, "key": "l1", "down": false}, {"t": 400, "key": "r1", "down": false}, {"t": 500, "key": "start", "down": false}, {"t": 510, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "the combo on L3 + R3 is its own chord: L3 + R3 + L1 is still Load State over an emulator with a menu", "own_menu": true, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"t": 0, "key": "l3", "down": true}, {"t": 50, "key": "r3", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "l1", "down": false, "acts": ["hotkey load_state"]}, {"t": 300, "key": "l3", "down": false}, {"t": 310, "key": "r3", "down": false}], "want": ["hotkey load_state"], "to_game": ["l3", "r3"]},
++    {"name": "an emulator with a menu, Universal Hotkeys off: nothing opens and the game gets all four", "own_menu": true, "hotkeys": false, "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true}, {"t": 300, "key": "l1", "down": false}, {"t": 400, "key": "r1", "down": false}, {"t": 500, "key": "start", "down": false}, {"t": 510, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "an emulator with a menu, Universal Hotkeys and the combo off: nothing opens", "own_menu": true, "hotkeys": false, "combo": "NONE", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 200, "key": "r1", "down": true}, {"t": 300, "key": "l1", "down": false}, {"t": 400, "key": "r1", "down": false}, {"t": 500, "key": "start", "down": false}, {"t": 510, "key": "select", "down": false}], "want": [], "to_game": ["start", "select", "l1", "r1"]},
++    {"name": "an emulator with a menu: Start last, L1 and R1 in between", "own_menu": true, "steps": [{"t": 0, "key": "select", "down": true}, {"t": 50, "key": "l1", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "start", "down": true, "let_go": ["l1", "r1", "select"]}, {"t": 300, "key": "r1", "down": false, "acts": ["hotkey menu"]}, {"t": 310, "key": "l1", "down": false, "acts": []}, {"t": 320, "key": "start", "down": false, "acts": []}, {"t": 330, "key": "select", "down": false, "acts": []}], "want": ["hotkey menu"], "to_game": ["select", "l1", "r1"]},
++    {"name": "an emulator with a menu: L1 last, R1 first", "own_menu": true, "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 50, "key": "start", "down": true}, {"t": 100, "key": "select", "down": true}, {"t": 150, "key": "l1", "down": true, "let_go": ["r1", "start", "select"]}, {"t": 300, "key": "r1", "down": false, "acts": ["hotkey menu"]}, {"t": 310, "key": "l1", "down": false, "acts": []}, {"t": 320, "key": "start", "down": false, "acts": []}, {"t": 330, "key": "select", "down": false, "acts": []}], "want": ["hotkey menu"], "to_game": ["r1", "start", "select"]},
++    {"name": "an emulator that opens its menu with Select by itself (Flycast): it had Select, so nothing more is sent", "own_menu": true, "own_menu_button": "select", "steps": [{"t": 0, "key": "start", "down": true}, {"t": 50, "key": "select", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "l1", "down": true, "let_go": ["start", "select"]}, {"t": 300, "key": "r1", "down": false, "acts": []}, {"t": 310, "key": "l1", "down": false, "acts": []}, {"t": 320, "key": "start", "down": false, "acts": []}, {"t": 330, "key": "select", "down": false, "acts": []}], "want": [], "to_game": ["start", "select"]},
++    {"name": "an emulator that opens its menu with Select by itself: Start last, nothing more is sent", "own_menu": true, "own_menu_button": "select", "steps": [{"t": 0, "key": "l1", "down": true}, {"t": 50, "key": "r1", "down": true}, {"t": 100, "key": "select", "down": true}, {"t": 150, "key": "start", "down": true, "let_go": ["l1", "r1", "select"]}, {"t": 300, "key": "r1", "down": false, "acts": []}, {"t": 310, "key": "l1", "down": false, "acts": []}, {"t": 320, "key": "start", "down": false, "acts": []}, {"t": 330, "key": "select", "down": false, "acts": []}], "want": [], "to_game": ["l1", "r1", "select"]},
++    {"name": "an emulator that opens its menu with Select by itself: Select last stays from it, so the menu is opened", "own_menu": true, "own_menu_button": "select", "steps": [{"t": 0, "key": "l1", "down": true}, {"t": 50, "key": "r1", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "select", "down": true, "let_go": ["l1", "r1", "start"]}, {"t": 300, "key": "r1", "down": false, "acts": ["hotkey menu"]}, {"t": 310, "key": "l1", "down": false, "acts": []}, {"t": 320, "key": "start", "down": false, "acts": []}, {"t": 330, "key": "select", "down": false, "acts": []}], "want": ["hotkey menu"], "to_game": ["l1", "r1", "start"]},
++    {"name": "an emulator with a menu, the combo on L3 + R3 with L1 waiting for Load State: the menu alone opens", "own_menu": true, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"t": 0, "key": "l3", "down": true}, {"t": 50, "key": "r3", "down": true}, {"t": 100, "key": "l1", "down": true}, {"t": 150, "key": "start", "down": true}, {"t": 200, "key": "select", "down": true}, {"t": 250, "key": "r1", "down": true, "let_go": ["start", "select"]}, {"t": 300, "key": "l1", "down": false, "acts": ["hotkey menu"]}, {"t": 350, "key": "r1", "down": false, "acts": []}], "want": ["hotkey menu"], "to_game": ["l3", "r3", "start", "select"]}
 +  ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
@@ -34725,10 +34273,10 @@ index 00000000000..ef954eeb20b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
 new file mode 100644
-index 00000000000..205907e4ff8
+index 00000000000..d085e14554b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,285 @@
 +// NanoAbxy.h: Nano reading each pad's face buttons by its print (A confirms), from gammapad's source
 +// tag on Android and thimsy-padd's on Linux (docs/linux/controls.md 5.4). Driven through unswapWith
 +// with a fake pad check and a fake ABXY Swap, so no device and no property is needed: both builds run
@@ -35013,21 +34561,6 @@ index 00000000000..205907e4ff8
 +    EXPECT_FALSE(menuEventAllowed(2, true));
 +    EXPECT_FALSE(menuEventAllowed(-1, true));
 +    EXPECT_TRUE(menuEventAllowed(-1, false));   // no slot device (Controller Enable off): every pad
-+}
-+
-+// Which devices' ABS_X and ABS_Y move the menus (isStickFd's rule), as each one's bits give it.
-+TEST(Abxy, OnlyAPadsAxesAreAStick) {
-+    // A USB or built-in pad read directly: ABS_X and BTN_SOUTH.
-+    EXPECT_TRUE(isRawStick(classifyPlayer("usb-1/input0", true, true), false, false, false));
-+    // The touchscreen: ABS_X, BTN_TOUCH, INPUT_PROP_DIRECT, no pad button.
-+    EXPECT_FALSE(isRawStick(classifyPlayer("goodix-ts/input0", true, false), true, true, false));
-+    // A touchscreen driver that also sends keys of a pad.
-+    EXPECT_FALSE(isRawStick(classifyPlayer("input/ts", true, true), true, false, false));
-+    // QEMU's USB tablet, a drawing tablet: an absolute pointer with mouse or pen buttons.
-+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-2/input0", true, false), false, false, false));
-+    // A DualSense's motion sensors: axes alone, INPUT_PROP_ACCELEROMETER.
-+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, false), false, false, true));
-+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, true), false, false, true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
@@ -37106,10 +36639,10 @@ index 00000000000..2464b29c72a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp
 new file mode 100644
-index 00000000000..615ebf77cce
+index 00000000000..e353f53e0e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAudioCore_test.cpp
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,395 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37320,118 +36853,6 @@ index 00000000000..615ebf77cce
 +    EXPECT_NEAR(clock.seconds(), 30.0, 1e-9);
 +    clock.setRate(44100);
 +    EXPECT_NEAR(clock.seconds(), 30.0, 1e-9);
-+}
-+
-+// ---- the wait for a video's first picture ----
-+
-+// The picture took two seconds to come: the sound is still all there, and both start at the same place.
-+TEST(Preroll, TheSoundWaitsForThePicture) {
-+    PcmRing ring;
-+    ring.reserve(8);
-+    const int16_t s[] = {1, 2, 3, 4};
-+    ring.write(s, 4);
-+    Preroll wait;
-+    EXPECT_FALSE(wait.muted());
-+    wait.mute();
-+    EXPECT_TRUE(wait.muted());
-+    wait.pass(ring, 4, 2);
-+    EXPECT_EQ(ring.readable(), (size_t)4);
-+    EXPECT_EQ(wait.arm(0.0, 0.0, 2), 0.0);
-+    EXPECT_FALSE(wait.muted());
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    EXPECT_EQ(ring.readable(), (size_t)4);
-+}
-+
-+// The first key picture lies behind more sound than the ring holds: what is let go is counted, or the sound
-+// would be that far ahead of the picture for the rest of the title. Each time makes room once: a decoder that
-+// is slow to start after that costs no more sound.
-+TEST(Preroll, SoundThatWasLetGoIsCountedOnce) {
-+    PcmRing ring;
-+    ring.reserve(16);
-+    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-+    ring.write(s, 12);
-+    Preroll wait;
-+    wait.mute();
-+    wait.drain();
-+    wait.pass(ring, 4, 2);
-+    wait.drain();
-+    wait.pass(ring, 4, 2);
-+    wait.pass(ring, 4, 2);   // not asked for
-+    EXPECT_EQ(ring.readable(), (size_t)4);
-+    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 2.5, 1e-9);   // four frames of two samples, two a second
-+    EXPECT_NEAR(wait.arm(0.5, -1.0, 2), 0.5, 1e-9);
-+}
-+
-+// A recording that starts in the middle of a group: its first key picture is at 2 s, its sound at 0.
-+TEST(Preroll, SoundFromBeforeTheFirstPictureIsNotPlayed) {
-+    PcmRing ring;
-+    ring.reserve(16);
-+    const int16_t s[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-+    ring.write(s, 12);
-+    Preroll wait;
-+    wait.mute();
-+    EXPECT_NEAR(wait.arm(0.0, 2.0, 2), 2.0, 1e-9);
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    int16_t first = 0;
-+    ring.read(&first, 1, 1.0f);
-+    EXPECT_EQ(first, 9);   // the fifth frame, two seconds in
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    EXPECT_EQ(ring.readable(), (size_t)3);
-+}
-+
-+// Its first key picture is at 4 s, behind more than the ring holds: one second had to go, one is in the ring
-+// and two are still to be read when the picture comes.
-+TEST(Preroll, EarlySoundThatIsStillToComeIsNotPlayedEither) {
-+    PcmRing ring;
-+    ring.reserve(16);
-+    const int16_t s[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-+    ring.write(s, 8);
-+    Preroll wait;
-+    wait.mute();
-+    wait.drain();
-+    wait.pass(ring, 4, 2);
-+    EXPECT_NEAR(wait.arm(0.0, 4.0, 2), 4.0, 1e-9);
-+    EXPECT_FALSE(wait.skipEarly(ring, 2));
-+    EXPECT_EQ(ring.readable(), (size_t)0);
-+    ring.write(s, 6);
-+    EXPECT_FALSE(wait.skipEarly(ring, 2));
-+    ring.write(s, 6);
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    int16_t first = 0;
-+    ring.read(&first, 1, 1.0f);
-+    EXPECT_EQ(first, 3);
-+}
-+
-+// Sound that begins after the first picture plays from its own start.
-+TEST(Preroll, SoundThatBeginsAfterThePictureLosesNothing) {
-+    PcmRing ring;
-+    ring.reserve(8);
-+    const int16_t s[] = {1, 2, 3, 4};
-+    ring.write(s, 4);
-+    Preroll wait;
-+    wait.mute();
-+    EXPECT_NEAR(wait.arm(1.5, 1.0, 2), 1.5, 1e-9);
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    EXPECT_EQ(ring.readable(), (size_t)4);
-+}
-+
-+TEST(Preroll, ASeekForgetsWhatWentAndWaitsAgain) {
-+    PcmRing ring;
-+    ring.reserve(8);
-+    const int16_t s[] = {1, 2, 3, 4};
-+    ring.write(s, 4);
-+    Preroll wait;
-+    wait.mute();
-+    wait.drain();
-+    wait.pass(ring, 2, 2);
-+    wait.mute();
-+    wait.forget();
-+    wait.pass(ring, 2, 2);
-+    EXPECT_EQ(ring.readable(), (size_t)2);
-+    EXPECT_EQ(wait.arm(0.0, 9.0, 2), 9.0);
-+    wait.forget();   // sought before all of the early sound had come
-+    EXPECT_TRUE(wait.skipEarly(ring, 2));
-+    EXPECT_EQ(ring.readable(), (size_t)2);
 +}
 +
 +// ---- the gate ----
@@ -42488,10 +41909,10 @@ index 00000000000..2eaec9d0acc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
 new file mode 100644
-index 00000000000..09a11dc0ec0
+index 00000000000..d37ced64f7a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,790 @@
 +// The button map's pure pieces Nano and PhoneWindowManager feed (button_map_overlay_plan.md
 +// phases 3-5): the handheld's pad table, the chord button per device (the same cases as
 +// ThimsyDeviceKeys.buttonMapKeycode), the "no two hotkeys share a button" rule with the Button Map row,
@@ -43252,6 +42673,10 @@ index 00000000000..09a11dc0ec0
 +    auto rows = chordRows(actions, env, builtin(false), devkeys::builtin().functionPrompt());
 +    const auto backRows = chordRows(actions, env, builtin(false), "Back", true);   // Back doubling as the button
 +    rows.insert(rows.end(), backRows.begin(), backRows.end());
++    // The menu's row: its name is the emulator's, the word around it the language's.
++    const auto menuRows = chordRows({{"menu", "key"}}, env, builtin(false), "Anbernic", false, "Dolphin");
++    EXPECT_EQ(1, std::count_if(menuRows.begin(), menuRows.end(), [](const HotkeyRow& r) { return r.action == "Dolphin Menu"; }));
++    rows.insert(rows.end(), menuRows.begin(), menuRows.end());
 +    ASSERT_FALSE(rows.empty());
 +    for (const auto& r : rows) {
 +        EXPECT_NE(r.action, translate(r.action, marker)) << r.action;
@@ -43809,10 +43234,10 @@ index 00000000000..6bbbd64022c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..262927e837f
+index 00000000000..b817587a790
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5350 @@
+@@ -0,0 +1,5280 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -43821,7 +43246,6 @@ index 00000000000..262927e837f
 +
 +#include <ctype.h>
 +#include <dirent.h>
-+#include <fcntl.h>
 +#include <limits.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -44042,9 +43466,6 @@ index 00000000000..262927e837f
 +    EXPECT_FALSE(iniHasSection(ini, "C"));
 +    EXPECT_EQ("a b", cfgValue("k = \"a b\"\n# k = no\n", "k"));
 +    EXPECT_EQ("bare", cfgValue("k=bare", "k"));
-+    // A line added by hand under RetroArch's own: the game uses the first, so the map names its button.
-+    EXPECT_EQ("96", cfgValue("input_player1_a_btn = \"96\"\ninput_player1_a_btn = \"100\"\n", "input_player1_a_btn"));
-+    EXPECT_EQ("", cfgValue("k = \"\"\nk = \"2\"\n", "k"));
 +}
 +
 +// A file past the 4096th line is still read, up to the per-file line bound.
@@ -44188,6 +43609,43 @@ index 00000000000..262927e837f
 +    }
 +}
 +
++// Android since 2026-12-27 (DECISIONS.md CU-ARCD-RA-MENU-3): the menu on L1 + R1 + Start + Select, and none
++// of RetroArch's own hotkeys on Select. A hotkey the user puts back is shown again.
++TEST(ButtonMapRetroArch, TheMenuComboWithNoHotkeysOnSelect) {
++    nanotest::TempDir t("bmapmenu");
++    const std::string r = realDir(t);
++    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
++    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
++    std::string cfg;
++    std::istringstream in(slurp(path));
++    for (std::string l; std::getline(in, l);) {
++        const std::string key = l.substr(0, l.find(' '));
++        const bool pad = key.size() > 4 && key.compare(key.size() - 4, 4, "_btn") == 0;
++        if (key == "input_menu_toggle_gamepad_combo") l = key + " = \"3\"";
++        else if (key == "input_menu_toggle_btn" || key == "input_toggle_fast_forward_btn") l = key + " = \"1000\"";
++        else if (pad && key.compare(0, 12, "input_player") != 0) l = key + " = \"nul\"";
++        cfg += l + "\n";
++    }
++    writeFile(path, cfg);
++    ReaderEnv e;
++    e.root = r;
++    e.dev = cubeDev();
++    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
++    EXPECT_EQ("L1 + R1 + Start + Select", h["RetroArch menu"]);
++    for (const char* gone : {"Save state", "Load state", "Fast forward", "Rewind"}) EXPECT_EQ(0u, h.count(gone)) << gone;
++    for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
++             {"input_enable_hotkey_btn", "109"}, {"input_rewind_btn", "97"}}) {
++        const std::string off = kv.first + " = \"nul\"";
++        const size_t at = cfg.find(off);
++        ASSERT_NE(std::string::npos, at) << kv.first;
++        cfg.replace(at, off.size(), kv.first + " = \"" + kv.second + "\"");
++    }
++    writeFile(path, cfg);
++    h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
++    EXPECT_EQ("Select + A", h["Rewind"]);
++    EXPECT_EQ(0u, h.count("Save state"));
++}
++
 +// RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it
 +// (raConfig), with its override and remap folders on the card too, not the default config.
 +TEST(ButtonMapRetroArch, ReadsTheConfigTheLaunchesPass) {
@@ -44197,9 +43655,8 @@ index 00000000000..262927e837f
 +    const std::string card = "/storage/ABCD-1234/RetroArch";
 +    const std::string raw = r + "/mnt/media_rw/ABCD-1234/RetroArch";
 +    std::string cfg = slurp(r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg");
-+    // In front of the shipped lines: of two lines with one key RetroArch keeps the first.
-+    cfg = "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n"
-+          "rgui_config_directory = \"" + card + "/config\"\n" + cfg;
++    cfg += "input_player1_a_btn = \"100\"\ninput_player1_x_btn = \"97\"\n";
++    cfg += "rgui_config_directory = \"" + card + "/config\"\n";
 +    writeFile(raw + "/retroarch.cfg", cfg);
 +    writeFile(raw + "/config/Snes9x/Snes9x.cfg", "input_player1_l_btn = \"103\"\ninput_player1_r_btn = \"102\"\n");
 +    ReaderEnv e;
@@ -44290,49 +43747,6 @@ index 00000000000..262927e837f
 +    m = rows(r, pad);
 +    EXPECT_EQ("B", m["btn-a"]);
 +    EXPECT_EQ("A", m["btn-b"]);
-+}
-+
-+// The fixture with one of retroarch.cfg's settings changed.
-+MapResult withRaSetting(const std::string& fixture, const std::string& was, const std::string& is, const Context& c) {
-+    nanotest::TempDir t("bmapraset");
-+    const std::string r = realDir(t);
-+    copyTree(nanotest::fixture("buttonmap/retroarch/" + fixture), r);
-+    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
-+    std::string cfg = slurp(path);
-+    const size_t at = cfg.find(was);
-+    if (at == std::string::npos) {
-+        ADD_FAILURE() << "not in the fixture: " << was;
-+        return MapResult();
-+    }
-+    cfg.replace(at, was.size(), is);
-+    writeFile(path, cfg);
-+    ReaderEnv e;
-+    e.root = r;
-+    e.dev = cubeDev();
-+    return build(e, c, cube(), cat());
-+}
-+
-+// Remap Binds off: the game's remap (L and R swapped, Select unmapped) moves nothing and is not named.
-+TEST(ButtonMapRetroArch, RemapBindsOffMovesNoButton) {
-+    const MapResult r = withRaSetting("remaps", "input_remap_binds_enable = \"true\"", "input_remap_binds_enable = \"false\"",
-+                                      game("retroarch", "snes", "snes9x", "/storage/emulated/0/ROMs/SNES/Super Metroid (USA).sfc"));
-+    auto m = rows(r, cube());
-+    EXPECT_EQ("L1", m["btn-l"]);
-+    EXPECT_EQ("R1", m["btn-r"]);
-+    EXPECT_EQ("Select", m["btn-select"]);
-+    for (const auto& n : r.notes) EXPECT_EQ(std::string::npos, n.find("remap")) << n;
-+}
-+
-+// Analog to Digital Type "Right Analog": the right stick is the D-pad of a core that reads no stick, and
-+// stays a stick for one that does.
-+TEST(ButtonMapRetroArch, RightStickAsTheDpad) {
-+    const std::string was = "input_player1_analog_dpad_mode = \"1\"", is = "input_player1_analog_dpad_mode = \"2\"";
-+    MapResult r = withRaSetting("shipped", was, is, game("retroarch", "snes", "snes9x"));
-+    auto m = rows(r, cube());
-+    EXPECT_EQ("D-pad / Right stick", m["dpad"]);
-+    r = withRaSetting("psx_dualshock", was, is, game("retroarch", "psx", "mednafen_psx_hw"));
-+    m = rows(r, cube());
-+    EXPECT_EQ("D-pad", m["dpad"]);
 +}
 +
 +TEST(ButtonMapRetroArch, DeviceTypeFromTheRemap) {
@@ -45566,19 +44980,12 @@ index 00000000000..262927e837f
 +    EXPECT_EQ("A / X", hotkeys(r)["M64Plus menu"]);   // 97 and 100 (and Escape, not on the pad)
 +}
 +
-+// The name M64Plus FZ gives a game's settings: the MD5 of its big-endian bytes, in capitals.
-+static std::string m64Md5(const std::string& z64) {
-+    nanodigest::Digest d(EVP_md5());
-+    d.update(z64.data(), z64.size());
-+    return nanodigest::toHex(d.finish(), true);
-+}
-+
 +TEST(ButtonMapM64, PerGameProfileByRomMd5) {
 +    nanotest::TempDir t("bmapm64");
 +    const std::string r = realDir(t);
 +    const std::string rom = "N64 ROM BYTES\n";
 +    writeFile(r + "/data/media/0/ROMs/n64/Game.z64", rom);
-+    const std::string hex = m64Md5(rom);
++    const std::string hex = nanodigest::md5Hex(rom.data(), rom.size());
 +    const std::string prefs = r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
 +    writeFile(prefs + std::string(hex) + "_preferences.xml",
 +              "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
@@ -45591,58 +44998,6 @@ index 00000000000..262927e837f
 +    writeFile(prefs + std::string(hex) + "_preferences.xml", "<map>\n    <string name=\"controllerProfile1Game\"></string>\n</map>\n");
 +    rr = readM64PlusFz(e, c);
 +    EXPECT_EQ(Source::kNotMapped, rr.source);
-+}
-+
-+// The settings are found whatever byte order the game's file has: a .v64 has its byte pairs swapped, an .n64
-+// its words.
-+TEST(ButtonMapM64, PerGameProfileInEveryByteOrder) {
-+    nanotest::TempDir t("bmapm64order");
-+    const std::string r = realDir(t);
-+    std::string z64 = "\x80\x37\x12\x40";
-+    for (int i = 0; i < 70000; i++) z64 += (char)(i % 251);   // past one read of 64 KiB, whole words
-+    std::string v64 = z64, n64 = z64;
-+    for (size_t i = 0; i + 3 < z64.size(); i += 4) {
-+        v64[i] = z64[i + 1]; v64[i + 1] = z64[i]; v64[i + 2] = z64[i + 3]; v64[i + 3] = z64[i + 2];
-+        for (size_t k = 0; k < 4; k++) n64[i + k] = z64[i + 3 - k];
-+    }
-+    writeFile(r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/" + m64Md5(z64) + "_preferences.xml",
-+              "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
-+    ReaderEnv e;
-+    e.root = r;
-+    for (const auto& f : {std::make_pair("Game.z64", z64), std::make_pair("Game.v64", v64), std::make_pair("Game.n64", n64)}) {
-+        writeFile(r + "/data/media/0/ROMs/n64/" + f.first, f.second);
-+        const Context c = game("mupen64plus-fz", "n64", "", std::string("/storage/emulated/0/ROMs/n64/") + f.first);
-+        EXPECT_EQ("Game profile: Xbox", readM64PlusFz(e, c).notes.at(0)) << f.first;
-+    }
-+}
-+
-+// Reading a whole game from a card holds the menu: it is not read while no game has settings of its own, and
-+// once at most while the file stays as it is. Told by a file whose bytes change under the same size and time.
-+TEST(ButtonMapM64, TheGameIsReadOnlyWhenItsMd5IsNeeded) {
-+    nanotest::TempDir t("bmapm64once");
-+    const std::string r = realDir(t);
-+    const std::string rom = r + "/data/media/0/ROMs/n64/Once.z64";
-+    const auto put = [&](const std::string& bytes, long mtime) {
-+        writeFile(rom, bytes);
-+        const struct timespec at[2] = {{mtime, 0}, {mtime, 0}};
-+        EXPECT_EQ(0, utimensat(AT_FDCWD, rom.c_str(), at, 0));
-+    };
-+    const std::string prefs = r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
-+    writeFile(prefs + "org.mupen64plusae.v3.fzurita_preferences.xml", "<map/>\n");   // the app's own, no game's
-+    ReaderEnv e;
-+    e.root = r;
-+    const Context c = game("mupen64plus-fz", "n64", "", "/storage/emulated/0/ROMs/n64/Once.z64");
-+    const auto note = [&] { return readM64PlusFz(e, c).notes.at(0); };
-+    put("GAME AAA", 1000);
-+    EXPECT_EQ("Profile: Android Gamepad", note());
-+    put("GAME BBB", 1000);
-+    writeFile(prefs + m64Md5("GAME BBB") + "_preferences.xml",
-+              "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");
-+    EXPECT_EQ("Game profile: Xbox", note());               // AAA was never read
-+    put("GAME CCC", 1000);
-+    EXPECT_EQ("Game profile: Xbox", note());               // BBB's MD5 is kept
-+    put("GAME CCC", 2000);
-+    EXPECT_EQ("Profile: Android Gamepad", note());         // a changed file is read again
 +}
 +
 +// ---- SeedlessDS ----
@@ -49165,10 +48520,10 @@ index 00000000000..262927e837f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..6b0e5c72e3b
+index 00000000000..952ac75240f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2036 @@
+@@ -0,0 +1,1998 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -49709,29 +49064,6 @@ index 00000000000..6b0e5c72e3b
 +    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
 +    // No member line (padd is starting): the device's own.
 +    EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
-+    // The handheld's printed names (Linux: device.json's), for its own controls only: the RG ARC's C and Z
-+    // are its stick clicks. A button they leave out keeps its name by position, and the codes stay.
-+    const auto printed = [](int evdev) -> std::string {
-+        switch (evdev) {
-+            case 304: return "B";
-+            case 305: return "A";
-+            case 317: return "Z";
-+            case 318: return "C";
-+            default: return std::string();
-+        }
-+    };
-+    const PadModel arc = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1), printed);
-+    EXPECT_EQ("B", arc.labelOf(Phys::South));
-+    EXPECT_EQ("A", arc.labelOf(Phys::East));
-+    EXPECT_EQ("Z", arc.labelOf(Phys::L3));
-+    EXPECT_EQ("C", arc.labelOf(Phys::R3));
-+    EXPECT_EQ("Top", arc.labelOf(Phys::North));
-+    EXPECT_EQ(buttonMapEvdev("FACE_SOUTH", plain), buttonMapEvdev("FACE_SOUTH", arc));
-+    EXPECT_EQ("B", padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1, printed).labelOf(Phys::South));
-+    EXPECT_EQ("A", padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2), printed).labelOf(Phys::South));   // the Xbox pad's own
-+    DeviceId other = dev;
-+    other.name = "Thimsy Player 2";   // no member yet: no handheld's buttons
-+    EXPECT_EQ("Bottom", padModelForPadd(other, slots, {}, gp, -1, printed).labelOf(Phys::South));
 +    // A Bluetooth pad that tells no id (0000:0000): its own name and the names by position, not the RG
 +    // Cube's letters, the first of the handhelds' own pads.
 +    slots.members[1].vid = slots.members[1].pid = 0;
@@ -50676,52 +50008,37 @@ index 00000000000..6b0e5c72e3b
 +    EXPECT_EQ(0, discRows());
 +}
 +
-+// Button Combo Map: L3 + R3 = Select gives the game Select, so the map says so, by the names on the pad.
-+TEST(ButtonMapHotkeys, EachButtonComboHasARow) {
++// L1 + R1 + Start + Select: a row where the profile's "menu" action is a key, named for the emulator, whatever
++// the hotkey combo is. None with Universal Hotkeys or Controller Bindings off, or for a program
++// with no menu; RetroArch's own setting has its row from its reader, not from here.
++TEST(ButtonMapHotkeys, TheMenuRowFollowsTheProfile) {
 +    std::map<std::string, std::string> props;
 +    ReaderEnv env;
 +    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
 +    const std::string fn = devkeys::builtin().functionPrompt();
-+    // The rows a combo map adds to the ones without it, as "keys=action|...".
-+    auto added = [&](const PadModel& pad, const std::string& map) {
-+        props.erase("persist.gammaos.gamepad.combo_map");
-+        const size_t before = chordRows({}, env, pad, fn).size();
-+        props["persist.gammaos.gamepad.combo_map"] = map;
-+        const std::vector<HotkeyRow> rows = chordRows({}, env, pad, fn);
-+        std::string out;
-+        for (size_t i = before; i < rows.size(); i++) out += (i > before ? "|" : "") + rows[i].keys + "=" + rows[i].action;
-+        return out;
++    auto keysOf = [&](const std::map<std::string, std::string>& actions, const PadModel& pad, const std::string& name) {
++        std::string keys;
++        for (const auto& r : chordRows(actions, env, pad, fn, false, name))
++            if (r.action.size() > 5 && r.action.substr(r.action.size() - 5) == " Menu" && r.action != "Quick Menu") keys += r.keys + "=" + r.action;
++        return keys;
 +    };
-+    EXPECT_EQ("L3 + R3=Select", added(cube(true), "317+318=314"));
-+    EXPECT_EQ("L3 + R3=Select|L1 + R1=Start", added(cube(true), "317+318=314,310+311=315"));
-+    EXPECT_EQ("", added(cube(true), "317+317=314,317=314,x"));   // no combos: malformed
-+    EXPECT_EQ("", added(cube(false), "317+318=314"));             // gammapad off: nothing carries it out
-+    // The codes are the ones after ABXY Swap (304 what the game takes for the bottom button) and Button Remap.
-+    EXPECT_EQ("L3 + B=X", added(cube(true), "317+304=308"));
-+    EXPECT_EQ("L3 + A=Y", added(cube(true, true), "317+304=308"));
-+    EXPECT_EQ("L3 + L1=Select", added(cube(true, false, "310:318,318:310"), "317+318=314"));
-+    EXPECT_EQ("L3 + R3=Select", added(cube(true, false, "310:314"), "317+318=314"));   // Select, not the L1 that gives it too
-+    // The virtual pad's L2 is an axis: a combo can pull it, and its switch starts none.
-+    EXPECT_EQ("L3 + R3=L2", added(cube(true), "317+318=312"));
-+    EXPECT_EQ("", added(cube(true), "312+318=314"));
-+
-+    // Linux: thimsy-padd's device, whose rules use the same codes; only player 1 has combos.
-+    DeviceId padd;
-+    padd.vendor = 0x5448;
-+    padd.product = 0x0001;
-+    padd.name = "Thimsy Gamepad";
-+    GamepadState gp;
-+    gp.axisHotkeys = true;
-+    env.dev = padd;
-+    EXPECT_EQ("L3 + R3=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
-+    EXPECT_EQ("L3 + Bottom=Top", added(padModelFor(padd, {}, gp), "317+304=308"));
-+    props["persist.gammaos.gamepad.remap_btn"] = "310:318,318:310";
-+    EXPECT_EQ("L3 + L1=Select", added(padModelFor(padd, {}, gp), "317+318=314"));
-+    props.erase("persist.gammaos.gamepad.remap_btn");
-+    gp.swap = true;
-+    EXPECT_EQ("L3 + Right=Left", added(padModelFor(padd, {}, gp), "317+304=308"));
-+    env.dev.name = "Thimsy Player 2";
-+    EXPECT_EQ("", added(padModelFor(env.dev, {}, gp), "317+318=314"));
++    const std::string four = "L1 + R1 + Start + Select=";
++    for (const char* driver : {"key", "key_toggle", "key_hold", "key_sequence"})
++        EXPECT_EQ(four + "Dolphin Menu", keysOf({{"menu", driver}}, cube(), "Dolphin")) << driver;
++    EXPECT_EQ("", keysOf({{"menu", "retroarch_cmd"}}, cube(), "RetroArch"));
++    EXPECT_EQ("", keysOf({{"menu", "none"}}, cube(), "Dolphin"));
++    EXPECT_EQ("", keysOf({{"quit", "exit"}}, cube(), "Other apps"));
++    const std::map<std::string, std::string> acts = {{"save_state", "key"}, {"menu", "key"}};
++    EXPECT_EQ(four + "YabaSanshiro 2 Menu", keysOf(acts, cube(true, true), "YabaSanshiro 2"));   // ABXY Swap on
++    for (const char* combo : {"BUTTON_THUMBL+BUTTON_THUMBR", "NONE"}) {
++        props["persist.gammaos.hotkeys.combo"] = combo;
++        EXPECT_EQ(four + "Dolphin Menu", keysOf(acts, cube(), "Dolphin")) << combo;
++    }
++    for (const char* off : {"persist.gammaos.hotkeys.enable", "sys.gammaos.bindings.enabled"}) {
++        props.clear();
++        props[off] = "0";
++        EXPECT_EQ("", keysOf(acts, cube(), "Dolphin")) << off;
++    }
 +}
 +
 +TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
@@ -51849,10 +51166,10 @@ index 00000000000..9841f0e76c1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
-index 00000000000..d3ef6b66497
+index 00000000000..5881366be97
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,373 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52056,26 +51373,6 @@ index 00000000000..d3ef6b66497
 +        }
 +    }
 +    EXPECT_EQ(kDiscs, seen);
-+}
-+
-+// Of the platforms whose emulators open a .dat, the ROM scan lists them for the Z-machine alone.
-+TEST(Catalog, OnlyInfocomsDatFilesAreGames) {
-+    std::set<std::string> opens, games;
-+    for (const auto& p : catalog()) {
-+        const njson::Value* pf = p.root.find("platform");
-+        ASSERT_NE(nullptr, pf);
-+        for (const njson::Value* v : p.players) {
-+            const std::string list = android::nanosys::catalogExts(v->getString("acceptedFilenameRegex"),
-+                                                                   pf->getString("acceptedFilenameRegex"));
-+            std::set<std::string> exts;
-+            std::stringstream ss(list);
-+            for (std::string e; std::getline(ss, e, ',');) exts.insert(e);
-+            if (exts.count(".dat")) opens.insert(p.uid);
-+            if (android::nanosys::datFilesAreGames(exts)) games.insert(p.uid);
-+        }
-+    }
-+    EXPECT_EQ(games, (std::set<std::string>{"zmachine"}));
-+    EXPECT_TRUE(opens.count("zmachine") && opens.count("naomi")) << opens.size();
 +}
 +
 +// The button map draws every platform's controller (or none, for the book reader and the like).
@@ -60649,54 +59946,6 @@ index 00000000000..f5bbfebfc10
 +    EXPECT_NEAR(gain(1.0f, "100", "60"), 0.1413f, 0.001f);   // -17 dB
 +    EXPECT_NEAR(gain(1.0f, "100", "20"), 0.0100f, 0.0001f);  // -40 dB
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp
-new file mode 100644
-index 00000000000..0b404537a07
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp
-@@ -0,0 +1,42 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The particle wallpapers keep their speed when the menu draws fewer frames.
-+#include <gtest/gtest.h>
-+
-+#include "NanoEffectSteps.h"
-+
-+using android::effectsteps::stepsFor;
-+
-+TEST(NanoEffectSteps, SixtyFramesASecondIsOneStepEach) {
-+    EXPECT_EQ(stepsFor(1.0f / 60.0f), 1);
-+    EXPECT_EQ(stepsFor(0.0145f), 1);   // a frame a little early or late
-+    EXPECT_EQ(stepsFor(0.019f), 1);
-+}
-+
-+TEST(NanoEffectSteps, TheSettledMenusSlowerFramesMoveAsFarASecond) {
-+    EXPECT_EQ(stepsFor(33333e-6f), 2);   // its idle rate, 30 fps
-+    EXPECT_EQ(stepsFor(0.0319f), 2);
-+    EXPECT_EQ(stepsFor(0.0355f), 2);
-+    EXPECT_EQ(stepsFor(0.05f), 3);       // persist.gammaos.nano.ps3xmb.idlefps set to 20
-+}
-+
-+TEST(NanoEffectSteps, NeverNoneAndNeverMoreThanATenthOfASecond) {
-+    EXPECT_EQ(stepsFor(0.0f), 1);
-+    EXPECT_EQ(stepsFor(0.001f), 1);
-+    EXPECT_EQ(stepsFor(0.1f), 6);
-+    EXPECT_EQ(stepsFor(5.0f), 6);
-+}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
 index 00000000000..f82ae488d76
@@ -62433,218 +61682,12 @@ index 00000000000..433a850dbec
 +    EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
 +    EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-new file mode 100644
-index 00000000000..43948e79732
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,200 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoEsdeArt.h: which of the theme engine's pictures stay in graphics memory, and the size of one that is
-+// drawn at a changing size.
-+
-+#include "NanoEsdeArt.h"
-+
-+#include <gtest/gtest.h>
-+
-+#include <algorithm>
-+#include <set>
-+#include <string>
-+#include <vector>
-+
-+using android::esdeart::fit;
-+using android::esdeart::restingScale;
-+using android::esdeart::standsInBetter;
-+using android::esdeart::Use;
-+
-+namespace {
-+
-+constexpr size_t kScreen = 1024u * 768u * 4u;
-+
-+std::string background(int system) { return "/themes/t/" + std::to_string(system) + "/bg.webp"; }
-+
-+// A frame that draws these pictures, making the ones that are not there. Returns how many it made.
-+int draw(Use* use, std::set<std::string>* have, const std::vector<std::string>& keys, size_t bytes) {
-+    use->frame();
-+    for (const std::string& k : use->over()) have->erase(k);
-+    int made = 0;
-+    for (const std::string& k : keys) {
-+        if (have->insert(k).second) { use->made(k, bytes); made++; }
-+        use->drawn(k);
-+    }
-+    return made;
-+}
-+
-+}  // namespace
-+
-+TEST(EsdeArtUse, AHundredBackgroundsScrolledThroughStayUnderTheLimit) {
-+    Use use;
-+    std::set<std::string> have;
-+    size_t most = 0;
-+    for (int s = 0; s < 100; s++) {
-+        draw(&use, &have, {background(s)}, kScreen);
-+        most = std::max(most, use.bytes());
-+        EXPECT_EQ(have.size() * kScreen, use.bytes());
-+    }
-+    EXPECT_LE(most, Use::kMaxBytes + kScreen);   // the one just made
-+    EXPECT_EQ(0, draw(&use, &have, {background(99)}, kScreen));
-+    EXPECT_EQ(0, draw(&use, &have, {background(95)}, kScreen));   // the last ones seen are still there
-+    EXPECT_EQ(1, draw(&use, &have, {background(0)}, kScreen));
-+}
-+
-+TEST(EsdeArtUse, AScreenThatNeedsMoreThanTheLimitKeepsAllItDraws) {
-+    Use use;
-+    std::set<std::string> have;
-+    std::vector<std::string> screen;
-+    for (int i = 0; i < 60; i++) screen.push_back(background(i));   // 180 MB
-+    EXPECT_EQ(60, draw(&use, &have, screen, kScreen));
-+    for (int f = 0; f < 10; f++) EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
-+    EXPECT_EQ(60u, have.size());
-+}
-+
-+TEST(EsdeArtUse, NothingGoesWhileAMenuIsOpenOverSuchAScreen) {
-+    Use use;
-+    std::set<std::string> have;
-+    std::vector<std::string> screen;
-+    for (int i = 0; i < 60; i++) screen.push_back(background(i));
-+    draw(&use, &have, screen, kScreen);
-+    draw(&use, &have, screen, kScreen);
-+    for (int f = 0; f < 10; f++) draw(&use, &have, {}, kScreen);   // the Quick Menu, the home not drawn
-+    EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
-+}
-+
-+TEST(EsdeArtUse, OneDrawnInTheLastFrameOnlyStays) {
-+    Use use;
-+    use.made("last", Use::kMaxBytes);
-+    use.frame();
-+    use.made("now", kScreen);
-+    EXPECT_TRUE(use.over().empty());
-+    use.frame();
-+    use.drawn("now");
-+    use.made("next", kScreen);
-+    EXPECT_EQ(std::vector<std::string>{"last"}, use.over());
-+    EXPECT_EQ(2 * kScreen, use.bytes());
-+}
-+
-+TEST(EsdeArtUse, AStepBackAndForthDecodesNoAnimationAgain) {
-+    // A 64 MB animation for each system, over a full-screen background. Returns the animations made.
-+    Use use;
-+    std::set<std::string> have;
-+    size_t most = 0;
-+    auto visit = [&](int system) {
-+        int decoded = 0;
-+        for (int f = 0; f < 3; f++) {
-+            use.frame();
-+            for (const std::string& k : use.over()) have.erase(k);
-+            const std::string anim = background(system) + " anim";
-+            if (have.insert(background(system)).second) use.made(background(system), kScreen);
-+            if (have.insert(anim).second) { use.made(anim, 64u << 20, true); decoded++; }
-+            use.drawn(background(system));
-+            use.drawn(anim);
-+        }
-+        most = std::max(most, use.bytes());
-+        return decoded;
-+    };
-+    for (int s = 0; s < 3; s++) EXPECT_EQ(1, visit(s));
-+    for (int i = 0; i < 5; i++) {
-+        EXPECT_EQ(0, visit(1));
-+        EXPECT_EQ(0, visit(2));
-+    }
-+    EXPECT_EQ(1, visit(0));   // two steps away: it went
-+    EXPECT_EQ(2 * (64u << 20) + kScreen, most);
-+}
-+
-+TEST(EsdeArtUse, PicturesGoBeforeAnAnimationDrawnLongerAgo) {
-+    Use use;
-+    use.made("anim 1", 8u << 20, true);
-+    use.made("anim 2", 8u << 20, true);
-+    use.frame();
-+    use.made("cover", 60u << 20);
-+    use.frame();
-+    use.frame();
-+    use.made("now", 60u << 20);
-+    EXPECT_EQ(std::vector<std::string>{"cover"}, use.over());
-+    EXPECT_EQ(76u << 20, use.bytes());
-+}
-+
-+TEST(EsdeArtUse, APictureMadeAgainLargerCountsOnceAndAForgottenOneNot) {
-+    Use use;
-+    use.made("logo", 1000);
-+    use.made("logo", 4000);
-+    EXPECT_EQ(4000u, use.bytes());
-+    use.made("cover", 500);
-+    use.forget("logo");
-+    use.forget("logo");
-+    EXPECT_EQ(500u, use.bytes());
-+    use.drawn("logo");   // not made: nothing to count
-+    EXPECT_EQ(1u, use.size());
-+    use.clear();
-+    EXPECT_EQ(0u, use.bytes());
-+}
-+
-+TEST(EsdeArtScale, ASlideMakesALogoAtTwoSizesOnly) {
-+    std::set<int> sizes;
-+    for (int i = 0; i <= 100; i++) {
-+        const float ss = 1.0f + (1.2f - 1.0f) * ((float)i / 100.0f);   // a neighbour becoming the focused one
-+        sizes.insert((int)(160.0f * restingScale(ss, 1.0f, 1.2f)));
-+    }
-+    EXPECT_EQ((std::set<int>{160, (int)(160.0f * 1.2f)}), sizes);
-+}
-+
-+TEST(EsdeArtScale, AtRestItIsMadeAtTheSizeItIsDrawn) {
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.2f));
-+    EXPECT_EQ(1.2f, restingScale(1.2f, 1.0f, 1.2f));
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 0.7f));   // a focused item smaller than the others
-+    EXPECT_EQ(0.7f, restingScale(0.7f, 1.0f, 0.7f));
-+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.0f));
-+}
-+
-+TEST(EsdeArtScale, NeverDrawnAtLessThanHalfItsSize) {
-+    EXPECT_EQ(1.0f, restingScale(1.4f, 1.0f, 3.0f));
-+    EXPECT_EQ(3.0f, restingScale(1.6f, 1.0f, 3.0f));
-+}
-+
-+TEST(EsdeArtFit, KeepsTheShapeInTheBox) {
-+    EXPECT_EQ(std::make_pair(100, 50), fit(200, 100, 100, 100));
-+    EXPECT_EQ(std::make_pair(80, 40), fit(200, 100, 200, 40));
-+    EXPECT_EQ(std::make_pair(240, 120), fit(200, 100, 240, 240));
-+    EXPECT_EQ(std::make_pair(100, 1), fit(4000, 2, 100, 100));   // never nothing
-+    EXPECT_EQ(std::make_pair(0, 0), fit(0, 0, 100, 100));
-+}
-+
-+TEST(EsdeArtFit, TheSmallestLargeEnoughStandsInElseTheLargest) {
-+    auto pick = [](const std::vector<int>& have, int want) {
-+        int best = 0;
-+        for (int w : have) if (standsInBetter(w, best, want)) best = w;
-+        return best;
-+    };
-+    EXPECT_EQ(120, pick({80, 200, 120}, 100));
-+    EXPECT_EQ(120, pick({120, 200, 80}, 100));
-+    EXPECT_EQ(80, pick({40, 80, 60}, 100));
-+    EXPECT_EQ(100, pick({200, 100}, 100));
-+    EXPECT_EQ(0, pick({}, 100));
-+}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
 new file mode 100644
-index 00000000000..531a2f96306
+index 00000000000..0167418a057
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,61 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -62674,8 +61717,6 @@ index 00000000000..531a2f96306
 +#include "NanoEsdeFiles.h"
 +#include "nano_test_util.h"
 +
-+using android::esdefiles::folderHolds;
-+using android::esdefiles::FolderNames;
 +using android::esdefiles::gameRelOk;
 +using android::esdefiles::readFile;
 +
@@ -62706,49 +61747,6 @@ index 00000000000..531a2f96306
 +    EXPECT_FALSE(readFile(file, &text));
 +    unlink(file.c_str());
 +    unlink(fifo.c_str());
-+    rmdir(dir.c_str());
-+}
-+
-+TEST(EsdeFiles, AMediaFolderWithNothingInItIsAsGoodAsNone) {
-+    const std::string dir = nanotest::makeTempDir("esdefolder");
-+    ASSERT_FALSE(dir.empty());
-+    const std::string covers = dir + "/covers", file = covers + "/game.png";
-+    EXPECT_FALSE(folderHolds(covers));   // not there
-+    ASSERT_EQ(0, mkdir(covers.c_str(), 0755));
-+    EXPECT_FALSE(folderHolds(covers));
-+    ASSERT_TRUE(android::atomicfile::writeFile(file, "x"));
-+    EXPECT_TRUE(folderHolds(covers));
-+    EXPECT_FALSE(folderHolds(file));     // no folder
-+    unlink(file.c_str());
-+    rmdir(covers.c_str());
-+    rmdir(dir.c_str());
-+}
-+
-+TEST(EsdeFiles, AGamesPictureIsFoundByTheNamesOfItsMediaFolder) {
-+    const std::string dir = nanotest::makeTempDir("esdenames");
-+    ASSERT_FALSE(dir.empty());
-+    const std::string covers = dir + "/covers", sub = covers + "/Lumines";
-+    ASSERT_EQ(0, mkdir(covers.c_str(), 0755));
-+    ASSERT_EQ(0, mkdir(sub.c_str(), 0755));
-+    const std::string files[] = {covers + "/Zelda v1.0 (USA).png", covers + "/noextension", sub + "/EBOOT.jpg"};
-+    for (const std::string& f : files) ASSERT_TRUE(android::atomicfile::writeFile(f, "x"));
-+    FolderNames names;
-+    EXPECT_TRUE(names.has(covers, "Zelda v1.0 (USA)"));
-+    EXPECT_TRUE(names.has(covers, "ZELDA V1.0 (usa)"));   // a card does not tell the case apart
-+    EXPECT_FALSE(names.has(covers, "Zelda v1"));
-+    EXPECT_FALSE(names.has(covers, "Zelda"));
-+    EXPECT_FALSE(names.has(covers, "noextension"));
-+    EXPECT_FALSE(names.has(covers, "Lumines"));           // a folder is no picture
-+    EXPECT_TRUE(names.has(covers, "Lumines/EBOOT"));      // a game in a folder of its own
-+    EXPECT_FALSE(names.has(covers, "Lumines/Other"));
-+    EXPECT_FALSE(names.has(covers, "Echochrome/EBOOT"));
-+    EXPECT_FALSE(names.has(dir + "/videos", "Zelda v1.0 (USA)"));   // no such folder
-+    // Read once: the folder is not looked at again for the next game.
-+    for (const std::string& f : files) unlink(f.c_str());
-+    EXPECT_TRUE(names.has(covers, "Zelda v1.0 (USA)"));
-+    EXPECT_FALSE(FolderNames().has(covers, "Zelda v1.0 (USA)"));
-+    rmdir(sub.c_str());
-+    rmdir(covers.c_str());
 +    rmdir(dir.c_str());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
@@ -63111,13 +62109,14 @@ index 00000000000..d9fa11d6cea
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp
 new file mode 100644
-index 00000000000..022f2b60de9
+index 00000000000..01488402329
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,80 @@
 +// A chosen ES-DE theme set that is not installed (OA-37): the default stands in, the choice is
 +// remembered, and the set is looked for again at most every few seconds unless something prompts it.
-+// The first load at boot waits for storage a little before the default stands in.
++// The stand-in follows each system's variant trigger, and the first load at boot waits for storage
++// a little before the default stands in.
 +
 +#include <gtest/gtest.h>
 +
@@ -63172,6 +62171,19 @@ index 00000000000..022f2b60de9
 +    EXPECT_FALSE(loadedSetGone(true, kDef, "slate-es-de", kDef, false));            // already a stand-in
 +    EXPECT_FALSE(loadedSetGone(true, kDef, kDef, kDef, false));                     // the default itself
 +    EXPECT_FALSE(loadedSetGone(true, "", "", kDef, false));
++}
++
++TEST(EsdeThemeFallback, TheStandInsTriggerIsItsFirstVariantsWhenNoneIsChosen) {
++    EXPECT_EQ(triggerBase("", false, "withVideos"), "withVideos");         // loaded with none chosen
++    EXPECT_EQ(triggerBase("noVideos", true, "withVideos"), "noVideos");    // a variant it declares
++    EXPECT_EQ(triggerBase("gone", false, "withVideos"), "withVideos");     // one it does not declare
++    EXPECT_EQ(triggerBase("", false, ""), "");                             // it declares no variant
++}
++
++TEST(EsdeThemeFallback, TheStandInIsParsedWithTheTriggeredVariantOrItsOwnSelection) {
++    EXPECT_EQ(standInVariant("", "withVideos", "noMedia"), "noMedia");     // a system without media
++    EXPECT_EQ(standInVariant("", "withVideos", "withVideos"), "");         // no trigger: the load's key
++    EXPECT_EQ(standInVariant("", "", ""), "");
 +}
 +
 +TEST(EsdeThemeFallback, TheFirstLoadWaitsForStorageOnlyUnderTheBootScreenAndBriefly) {

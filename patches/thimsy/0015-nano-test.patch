@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
 new file mode 100644
-index 00000000000..a611b8aeca6
+index 00000000000..f4ca0f0c952
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeTheme_test.cpp
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,544 @@
 +// NanoEsdeTheme: resolution of a small theme, the H6 limits (include and variable bombs), and path
 +// confinement. Every bomb has to be refused or defused in well under a second.
 +#include "NanoEsdeTheme.h"
@@ -243,51 +243,6 @@ index 00000000000..a611b8aeca6
 +        mix(s.data(), s.size() + 1);
 +    }
 +};
-+
-+// Which variant a system without pictures gets (variantForMedia).
-+std::vector<nanoesde::Capability> coverVariants() {
-+    nanoesde::Capability cover, list, video;
-+    cover.name = "cover";
-+    cover.triggerNoMedia = "list";
-+    cover.triggerNoMediaTypes = {"cover", "screenshot"};
-+    list.name = "list";
-+    video.name = "video";
-+    video.triggerNoVideos = "cover";
-+    return {cover, list, video};
-+}
-+
-+TEST(EsdeVariantForMedia, WithNoneChosenASystemWithoutPicturesGetsTheFirstVariantsLayoutForIt) {
-+    std::vector<std::string> asked;
-+    const auto none = [&](const std::vector<std::string>& types) { asked = types; return false; };
-+    EXPECT_EQ("list", nanoesde::variantForMedia("", coverVariants(), none));
-+    EXPECT_EQ((std::vector<std::string>{"cover", "screenshot"}), asked);
-+    EXPECT_EQ("list", nanoesde::variantForMedia("of another theme", coverVariants(), none));
-+    EXPECT_EQ("list", nanoesde::variantForMedia("cover", coverVariants(), none));
-+}
-+
-+TEST(EsdeVariantForMedia, WithPicturesTheChoiceStaysAsItIs) {
-+    const auto all = [](const std::vector<std::string>&) { return true; };
-+    EXPECT_EQ("", nanoesde::variantForMedia("", coverVariants(), all));   // the key of the load before it
-+    EXPECT_EQ("cover", nanoesde::variantForMedia("cover", coverVariants(), all));
-+    EXPECT_EQ("video", nanoesde::variantForMedia("video", coverVariants(), all));
-+}
-+
-+TEST(EsdeVariantForMedia, AVariantWithoutTriggersIsNotAskedAbout) {
-+    int asked = 0;
-+    const auto none = [&](const std::vector<std::string>&) { asked++; return false; };
-+    EXPECT_EQ("list", nanoesde::variantForMedia("list", coverVariants(), none));
-+    EXPECT_EQ("", nanoesde::variantForMedia("", {}, none));
-+    EXPECT_EQ(0, asked);
-+}
-+
-+TEST(EsdeVariantForMedia, NoVideosCountsOnlyWithoutANoMediaThatFires) {
-+    const auto onlyCovers = [](const std::vector<std::string>& types) { return types.front() != "video"; };
-+    EXPECT_EQ("cover", nanoesde::variantForMedia("video", coverVariants(), onlyCovers));
-+    std::vector<nanoesde::Capability> both = coverVariants();
-+    both[0].triggerNoVideos = "video";
-+    EXPECT_EQ("video", nanoesde::variantForMedia("", both, onlyCovers));
-+    EXPECT_EQ("list", nanoesde::variantForMedia("", both, [](const std::vector<std::string>&) { return false; }));
-+}
 +
 +// Every variant x colour scheme x aspect x system, as test/README.md describes; the expected
 +// values were recorded with the parser before the H6 limits were added. Slate's hash is newer: its
@@ -1154,10 +1109,10 @@ index 00000000000..b7cfbb2a203
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
 new file mode 100644
-index 00000000000..7091cd23f13
+index 00000000000..34681e3f656
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFileExplorerRules_test.cpp
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,190 @@
 +// nano/NanoFileExplorerRules.h: what the File Explorer never moves or deletes, and where a paste goes.
 +
 +#include "NanoFileExplorerRules.h"
@@ -1202,85 +1157,6 @@ index 00000000000..7091cd23f13
 +                          "/data/media/0/ROMs", "/mnt/media_rw/1234-ABCD/a.zip", "/mnt/shares/nas/0",
 +                          "/mnt/user/0/emulated/0/ROMs", "/data/local/tmp"})
 +        EXPECT_FALSE(fexp::isDriveTop(p)) << p;
-+}
-+
-+TEST(FileExplorerRules, TheDeleteQuestionNamesTheEmulatorsFolder) {
-+    for (const char* p : {"/storage/emulated/0/Android", "/sdcard/Android", "/data/media/0/Android", "/storage/1234-ABCD/Android",
-+                          "/mnt/shares/nas/ANDROID", "/storage/emulated/0/Android/data"})
-+        EXPECT_TRUE(fexp::isAndroidFolder(p)) << p;
-+    for (const char* p : {"/storage/emulated/0/Android/media", "/storage/emulated/0/ROMs/Android", "/storage/emulated/0/data",
-+                          "/storage/emulated/0/Android Games", "/storage/emulated/0/Android/data/com.armsx2"})
-+        EXPECT_FALSE(fexp::isAndroidFolder(p)) << p;
-+}
-+
-+// Without internal storage's Android folder no game starts: deleted or moved away, it is there again.
-+TEST(FileExplorerRules, TheAndroidFolderIsMadeAgain) {
-+    TempDir t("fexp");
-+    const std::string dir = t / "Android";
-+    makeDir(dir);
-+    ASSERT_EQ(0, ::chmod(dir.c_str(), 0770));
-+    makeFile(dir + "/save");
-+    const fexp::KeptFolder kept(dir.c_str());
-+    ASSERT_EQ(0, ::rename(dir.c_str(), (t / "Android old").c_str()));
-+    EXPECT_TRUE(kept.keep());
-+    struct stat st;
-+    ASSERT_EQ(0, ::lstat(dir.c_str(), &st));
-+    EXPECT_TRUE(S_ISDIR(st.st_mode));
-+    EXPECT_EQ(0770, (int)(st.st_mode & 07777));
-+    EXPECT_NE(0, ::access((dir + "/save").c_str(), F_OK));
-+    EXPECT_EQ(0, ::access((t / "Android old/save").c_str(), F_OK));
-+}
-+
-+// The storage is not mounted yet: a folder made in its place would let games start without their files.
-+TEST(FileExplorerRules, AFolderThatWasNotThereIsNotMade) {
-+    TempDir t("fexp");
-+    const std::string dir = t / "Android";
-+    const fexp::KeptFolder kept(dir.c_str());
-+    EXPECT_FALSE(kept.keep());
-+    EXPECT_NE(0, ::access(dir.c_str(), F_OK));
-+}
-+
-+TEST(FileExplorerRules, AFolderThatStayedKeepsItsFiles) {
-+    TempDir t("fexp");
-+    const std::string dir = t / "Android";
-+    makeDir(dir);
-+    makeFile(dir + "/save");
-+    const fexp::KeptFolder kept(dir.c_str());
-+    EXPECT_TRUE(kept.keep());
-+    EXPECT_EQ(0, ::access((dir + "/save").c_str(), F_OK));
-+}
-+
-+// A rename of 100 ms shows no window; a copy whose window opened just before its end is not a flash.
-+TEST(FileExplorerRules, TheProgressWindowDoesNotFlash) {
-+    EXPECT_FALSE(fexp::progressDue(5000, 5100));
-+    EXPECT_TRUE(fexp::progressDue(5000, 6000));
-+    EXPECT_FALSE(fexp::progressMayEnd(6000, 6050));
-+    EXPECT_TRUE(fexp::progressMayEnd(6000, 7000));
-+    EXPECT_TRUE(fexp::progressMayEnd(0, 100));   // none open: the result shows at once
-+}
-+
-+// The window opens under a thumb that was scrolling the list: that press cancels no copy.
-+TEST(FileExplorerRules, APressForTheListDoesNotCancel) {
-+    EXPECT_FALSE(fexp::progressCloseMeant(true, 6000, 6100));
-+    EXPECT_TRUE(fexp::progressCloseMeant(true, 6000, 8000));
-+    EXPECT_TRUE(fexp::progressCloseMeant(true, 0, 100));   // an archive's, which the player opened
-+}
-+
-+// Power held during a copy: Nano puts the window and the explorer away for the Power menu, and the copy goes on.
-+TEST(FileExplorerRules, ThePowerMenuDoesNotCancel) {
-+    EXPECT_FALSE(fexp::progressCloseMeant(false, 6000, 600000));
-+    EXPECT_FALSE(fexp::progressCloseMeant(false, 0, 600000));
-+}
-+
-+// Cancelled while thousands of originals are deleted on a share, or a copy there is taken back: that can take
-+// minutes, and is not given up while it gets on. A server that is gone is, 30 s after the last sign of it.
-+TEST(FileExplorerRules, ACancelledOperationIsGivenUpOnlyWhenItStandsStill) {
-+    EXPECT_FALSE(fexp::cancelStuck(0, 1000, 900000));   // not cancelled
-+    EXPECT_FALSE(fexp::cancelStuck(10000, 9000, 39000));
-+    EXPECT_TRUE(fexp::cancelStuck(10000, 9000, 40000));
-+    EXPECT_FALSE(fexp::cancelStuck(10000, 299000, 300000));
-+    EXPECT_TRUE(fexp::cancelStuck(10000, 299000, 329000));
-+    EXPECT_FALSE(fexp::cancelStuck(10000, 10050, 10040));   // the worker's clock is read later than ours
 +}
 +
 +// The explorer's first screen: a Move there would put the file in memory and delete the original.
@@ -1397,15 +1273,6 @@ index 00000000000..7091cd23f13
 +    EXPECT_EQ(job.paths, tried);
 +    EXPECT_TRUE(job.done.load());
 +    EXPECT_FALSE(job.ok);
-+    EXPECT_EQ((std::vector<std::string>{"a", "c"}), job.gone);   // the music player drops these and keeps b
-+}
-+
-+TEST(FileExplorerRules, AFileThatIsGoneAlreadyIsDeleted) {
-+    TempDir t("fexp");
-+    makeFile(t / "there");
-+    EXPECT_FALSE(fexp::goneAlready(t / "there"));
-+    EXPECT_TRUE(fexp::goneAlready(t / "song.mp3"));
-+    EXPECT_FALSE(fexp::goneAlready(t / "unmounted/song.mp3"));   // the share is not there
 +}
 +
 +// A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.
@@ -3987,10 +3854,10 @@ index 00000000000..e67d51cff28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
 new file mode 100644
-index 00000000000..cc13a078c5b
+index 00000000000..2b5ac42d557
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,216 @@
 +// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
 +// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
 +// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
@@ -4032,11 +3899,11 @@ index 00000000000..cc13a078c5b
 +    return -1;
 +}
 +
-+std::vector<std::string> acts(unsigned a) {
++std::vector<std::string> acts(unsigned a, int run) {
 +    std::vector<std::string> out;
 +    if (a & hkcombo::kStopHold) out.push_back("stop_hold");
 +    if (a & hkcombo::kStartHold) out.push_back("start_hold");
-+    if (a & hkcombo::kHotkey) out.push_back("hotkey");
++    if (a & hkcombo::kHotkey) out.push_back(run == hkcombo::kMenu ? "menu" : "hotkey");
 +    if (a & hkcombo::kWait) out.push_back("wait");
 +    if (a & hkcombo::kGiveBack) out.push_back("give");
 +    return out;
@@ -4106,10 +3973,10 @@ index 00000000000..cc13a078c5b
 +            k.key = linuxOf(st.getString("key"));
 +            k.hotkey = st.getBool("hotkey", false) ? k.key : hkcombo::kNoHotkey;
 +            k.shoulder = k.key == 310 ? 0 : k.key == 311 ? 1 : -1;
-+            if (k.shoulder >= 0) {
-+                k.otherShoulder = shoulder[1 - k.shoulder];
-+                shoulder[k.shoulder] = k.down;
-+            }
++            if (k.shoulder >= 0) shoulder[k.shoulder] = k.down;
++            for (int i = 0; i < 2; i++) k.shoulderHeld[i] = shoulder[i];
++            k.menu = seq.getBool("menu", false);
++            k.menuSlot = combo.slotOfLinux(linuxOf(seq.getString("menu_button", "")));
 +            const bool same = s.pair == combo.value();
 +            for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
 +            if (const njson::Value* held = st.find("held")) {
@@ -4118,9 +3985,11 @@ index 00000000000..cc13a078c5b
 +            std::vector<std::string> want;
 +            for (const auto& w : st.find("want")->arr) want.push_back(w.str);
 +            const unsigned got = hkcombo::step(s, combo, k);
-+            EXPECT_EQ(acts(got), want) << name << ", step " << n;
++            EXPECT_EQ(acts(got, s.run), want) << name << ", step " << n;
 +            EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
-+            EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
++            if (s.run != hkcombo::kMenu) {
++                EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
++            }
 +            if (got & hkcombo::kGiveBack) {
 +                EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
 +                EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;
@@ -5184,130 +5053,6 @@ index 00000000000..1f008cd916a
 +    EXPECT_FALSE(parkedCloses(closing, ""));
 +    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
 +    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp
-new file mode 100644
-index 00000000000..b56048d6095
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeyboardText_test.cpp
-@@ -0,0 +1,118 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// What a physical keyboard types into the on-screen keyboard (NanoKeyboardText.h).
-+#include <gtest/gtest.h>
-+
-+#include <linux/input.h>
-+
-+#include "NanoKeyboardText.h"
-+
-+using namespace android::nanokbd;
-+
-+namespace {
-+Locks locks(bool caps, bool num) {
-+    Locks l;
-+    l.caps = caps;
-+    l.num = num;
-+    return l;
-+}
-+}  // namespace
-+
-+TEST(KeyboardText, CapsLockIsForLettersOnly) {
-+    const Locks caps = locks(true, true);
-+    EXPECT_EQ(codepoint(KEY_A, false, caps), 'A');
-+    EXPECT_EQ(codepoint(KEY_Z, true, caps), 'z');       // Shift with it: small again
-+    EXPECT_EQ(codepoint(KEY_1, false, caps), '1');
-+    EXPECT_EQ(codepoint(KEY_1, true, caps), '!');
-+    EXPECT_EQ(codepoint(KEY_MINUS, false, caps), '-');
-+    const Locks none = locks(false, true);
-+    EXPECT_EQ(codepoint(KEY_A, false, none), 'a');
-+    EXPECT_EQ(codepoint(KEY_A, true, none), 'A');
-+}
-+
-+TEST(KeyboardText, TheNumberPadTypesWithNumLockOn) {
-+    const Locks on = locks(false, true);
-+    const int keys[] = {KEY_KP0, KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5, KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9};
-+    for (int i = 0; i < 10; i++) {
-+        EXPECT_EQ(codepoint(keys[i], false, on), '0' + i);
-+        EXPECT_EQ(keypadArrow(keys[i], on), 0);
-+    }
-+    EXPECT_EQ(codepoint(KEY_KPDOT, false, on), '.');
-+}
-+
-+TEST(KeyboardText, WithNumLockOffItsDigitsAreArrowsOrNothing) {
-+    const Locks off = locks(false, false);
-+    for (int key : {KEY_KP0, KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5, KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9, KEY_KPDOT})
-+        EXPECT_EQ(codepoint(key, false, off), 0) << key;
-+    EXPECT_EQ(keypadArrow(KEY_KP8, off), KEY_UP);
-+    EXPECT_EQ(keypadArrow(KEY_KP2, off), KEY_DOWN);
-+    EXPECT_EQ(keypadArrow(KEY_KP4, off), KEY_LEFT);
-+    EXPECT_EQ(keypadArrow(KEY_KP6, off), KEY_RIGHT);
-+    EXPECT_EQ(keypadArrow(KEY_KP5, off), 0);
-+    EXPECT_EQ(keypadArrow(KEY_A, off), 0);
-+}
-+
-+TEST(KeyboardText, TheNumberPadsSignsNeedNoNumLock) {
-+    for (const Locks& l : {locks(false, true), locks(false, false)}) {
-+        EXPECT_EQ(codepoint(KEY_KPSLASH, false, l), '/');
-+        EXPECT_EQ(codepoint(KEY_KPASTERISK, false, l), '*');
-+        EXPECT_EQ(codepoint(KEY_KPMINUS, false, l), '-');
-+        EXPECT_EQ(codepoint(KEY_KPPLUS, false, l), '+');
-+    }
-+    EXPECT_EQ(codepoint(KEY_KPENTER, false, locks(false, true)), 0);   // Enter: the caller's
-+}
-+
-+// Nano's home has the keyboard to itself, or padd holds it: no lamp changes, the presses alone count.
-+TEST(KeyboardText, APressSwitchesALockWithNobodyKeepingTheLamps) {
-+    Locks l;
-+    l.fromLamps(false, true, false);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 1);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 2);   // held
-+    l.event(EV_KEY, KEY_CAPSLOCK, 0);
-+    EXPECT_TRUE(l.caps);
-+    l.event(EV_KEY, KEY_NUMLOCK, 1);
-+    l.event(EV_KEY, KEY_NUMLOCK, 0);
-+    EXPECT_TRUE(l.num);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 1);
-+    EXPECT_FALSE(l.caps);
-+}
-+
-+// The system keeps the lamps: Linux's console switches one at the press, Android at the release.
-+TEST(KeyboardText, ALampThatFollowsThePressIsNotCountedTwice) {
-+    Locks l;
-+    l.fromLamps(false, true, false);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 1);
-+    l.event(EV_LED, LED_CAPSL, 1);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 0);
-+    EXPECT_TRUE(l.caps);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 1);
-+    l.event(EV_KEY, KEY_CAPSLOCK, 0);
-+    l.event(EV_LED, LED_CAPSL, 0);
-+    EXPECT_FALSE(l.caps);
-+}
-+
-+TEST(KeyboardText, TheLampsSayHowTheLocksStandAtFirst) {
-+    Locks l;
-+    l.fromLamps(true, true, false);    // plugged in, or left so by the game: Caps lit, Num Lock dark
-+    EXPECT_TRUE(l.caps);
-+    EXPECT_FALSE(l.num);
-+    l.fromLamps(false, true, true);
-+    EXPECT_FALSE(l.caps);
-+    EXPECT_TRUE(l.num);
-+    l.fromLamps(false, false, false);  // no Num Lock lamp at all: digits
-+    EXPECT_TRUE(l.num);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
 new file mode 100644
@@ -6617,201 +6362,6 @@ index 00000000000..eb3ed5b7b6d
 +    ASSERT_TRUE(buildLaunchIntent("", "-n a.b/.C -d {file.path}", v, toks));
 +    EXPECT_EQ(toks, (std::vector<std::string>{"-n", "a.b/.C", "-d", "/sdcard/ROMs/psx/Game.chd"}));
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryFile_test.cpp
-new file mode 100644
-index 00000000000..4ffd0df5ffb
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryFile_test.cpp
-@@ -0,0 +1,189 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoLibraryFile.h: a media library's file, written by a worker, with the other Nano writing it too.
-+
-+#include "NanoLibraryFile.h"
-+
-+#include <gtest/gtest.h>
-+
-+#include <errno.h>
-+#include <signal.h>
-+#include <stdio.h>
-+#include <sys/stat.h>
-+#include <sys/wait.h>
-+#include <unistd.h>
-+
-+#include <chrono>
-+#include <memory>
-+#include <string>
-+#include <thread>
-+
-+#include "nano_test_util.h"
-+
-+using android::libraryfile::gWaiting;
-+using android::libraryfile::LibraryFile;
-+using android::libraryfile::Put;
-+using android::libraryfile::stampOf;
-+
-+namespace {
-+
-+struct Library { std::string text; };
-+
-+std::string textOf(const Library& l) { return l.text; }
-+
-+std::unique_ptr<Library> lib(const std::string& text) { return std::make_unique<Library>(Library{text}); }
-+
-+std::string slurp(const std::string& path) {
-+    std::string s;
-+    FILE* f = fopen(path.c_str(), "rb");
-+    if (!f) return "<none>";
-+    char b[256];
-+    size_t n;
-+    while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n);
-+    fclose(f);
-+    return s;
-+}
-+
-+// The file as a Nano reads it: its text, and its stamp told to `file`.
-+std::string load(LibraryFile<Library>* file) {
-+    struct stat st;
-+    file->wasRead(stat(file->path().c_str(), &st) == 0 ? stampOf(st) : -1);
-+    return slurp(file->path());
-+}
-+
-+// Written a moment after what is there, so that the stamp differs on a file system with coarse times.
-+void later() { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
-+
-+struct LibraryFileTest : ::testing::Test {
-+    std::string dir = nanotest::makeTempDir("libraryfile");
-+    std::string path = dir + "/nano_video.json";
-+    void TearDown() override {
-+        unlink(path.c_str());
-+        rmdir(dir.c_str());
-+        EXPECT_EQ(0, gWaiting.load());
-+    }
-+};
-+
-+}  // namespace
-+
-+TEST_F(LibraryFileTest, ManyChangesWriteTheNewestOnce) {
-+    LibraryFile<Library> file(path);
-+    file.hand(lib("position 10"));
-+    file.hand(lib("position 20"));
-+    file.hand(lib("position 30"));
-+    EXPECT_EQ(1, gWaiting.load());   // one write waits, however many changes
-+    EXPECT_EQ(Put::Written, file.put(textOf));
-+    EXPECT_EQ("position 30", slurp(path));
-+    EXPECT_EQ(0, gWaiting.load());
-+    EXPECT_EQ(Put::Nothing, file.put(textOf));   // the turns of the other two
-+    EXPECT_EQ(Put::Nothing, file.put(textOf));
-+    EXPECT_EQ("position 30", slurp(path));
-+}
-+
-+TEST_F(LibraryFileTest, ItsOwnWriteIsNoChangeToRead) {
-+    LibraryFile<Library> file(path);
-+    EXPECT_FALSE(file.changed());   // none there, none known
-+    file.hand(lib("a"));
-+    ASSERT_EQ(Put::Written, file.put(textOf));
-+    EXPECT_FALSE(file.changed());
-+    later();
-+    file.hand(lib("b"));
-+    ASSERT_EQ(Put::Written, file.put(textOf));   // its own earlier write does not stop it
-+    EXPECT_FALSE(file.changed());
-+    EXPECT_EQ("b", slurp(path));
-+}
-+
-+// The menu over a game and the home's Nano both have the library. The home still holds the older one when
-+// a scan of its own ends.
-+TEST_F(LibraryFileTest, AnOlderCopyNeverGoesOverTheOtherNanosNewerFile) {
-+    LibraryFile<Library> home(path), overGame(path);
-+    home.hand(lib("old"));
-+    ASSERT_EQ(Put::Written, home.put(textOf));
-+    ASSERT_EQ("old", load(&overGame));
-+    later();
-+    overGame.hand(lib("new position"));
-+    ASSERT_EQ(Put::Written, overGame.put(textOf));
-+
-+    home.hand(lib("old, scanned"));
-+    EXPECT_EQ(Put::Changed, home.put(textOf));
-+    EXPECT_EQ("new position", slurp(path));
-+    EXPECT_TRUE(home.changed());   // so the menu reads it again, and can save from there
-+    ASSERT_EQ("new position", load(&home));
-+    later();
-+    home.hand(lib("new position, scanned"));
-+    EXPECT_EQ(Put::Written, home.put(textOf));
-+    EXPECT_EQ("new position, scanned", slurp(path));
-+    EXPECT_TRUE(overGame.changed());
-+}
-+
-+TEST_F(LibraryFileTest, AFileNeverReadIsNotReplaced) {
-+    LibraryFile<Library> first(path), second(path);
-+    first.hand(lib("the library"));
-+    ASSERT_EQ(Put::Written, first.put(textOf));
-+    second.hand(lib("empty"));   // saved before the library was loaded
-+    EXPECT_EQ(Put::Changed, second.put(textOf));
-+    EXPECT_EQ("the library", slurp(path));
-+}
-+
-+TEST_F(LibraryFileTest, AFailedWriteLeavesTheFileAndTheNextOneIsMade) {
-+    LibraryFile<Library> file(dir + "/gone/nano_video.json");
-+    file.hand(lib("a"));
-+    const Put did = file.put(textOf);
-+    const int err = errno;
-+    EXPECT_EQ(Put::Failed, did);
-+    EXPECT_EQ(ENOENT, err);
-+    EXPECT_EQ(0, gWaiting.load());
-+    ASSERT_EQ(0, mkdir((dir + "/gone").c_str(), 0700));
-+    file.hand(lib("b"));
-+    EXPECT_EQ(Put::Written, file.put(textOf));
-+    EXPECT_EQ("b", slurp(file.path()));
-+    unlink(file.path().c_str());
-+    rmdir((dir + "/gone").c_str());
-+}
-+
-+// The overlay ended while a position is being written (SIGTERM as the game ends): the handler waits for it.
-+TEST_F(LibraryFileTest, AnEndingProcessWaitsForTheWrite) {
-+    const pid_t pid = fork();
-+    ASSERT_GE(pid, 0);
-+    if (pid == 0) {
-+        LibraryFile<Library> file(path);
-+        file.hand(lib("the last position"));
-+        std::thread([&file] {
-+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-+            file.put(textOf);
-+        }).detach();
-+        signal(SIGTERM, [](int) {
-+            android::libraryfile::waitWritten(5000);
-+            _exit(0);
-+        });
-+        raise(SIGTERM);
-+        _exit(1);
-+    }
-+    int status = 0;
-+    ASSERT_EQ(pid, waitpid(pid, &status, 0));
-+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-+    EXPECT_EQ("the last position", slurp(path));
-+}
-+
-+TEST_F(LibraryFileTest, AWriteThatHangsHoldsTheEndNoLongerThanAsked) {
-+    LibraryFile<Library> file(path);
-+    file.hand(lib("a"));
-+    const auto from = std::chrono::steady_clock::now();
-+    android::libraryfile::waitWritten(50);
-+    EXPECT_GE(std::chrono::steady_clock::now() - from, std::chrono::milliseconds(50));
-+    EXPECT_EQ(Put::Written, file.put(textOf));
-+}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryRead_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryRead_test.cpp
 new file mode 100644
 index 00000000000..a3e1b818b14
@@ -6867,10 +6417,10 @@ index 00000000000..a3e1b818b14
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
 new file mode 100644
-index 00000000000..925800e71ab
+index 00000000000..80f7da47350
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,109 @@
 +// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
 +// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
 +// is played by the host scenarios games_moved_*.jsonl.
@@ -6882,9 +6432,6 @@ index 00000000000..925800e71ab
 +
 +#include "NanoListMove.h"
 +
-+using android::listmove::DeletedFiles;
-+using android::listmove::FilePlaces;
-+using android::listmove::followFiles;
 +using android::listmove::gained;
 +using android::listmove::highlightedRow;
 +using android::listmove::keepsList;
@@ -6956,125 +6503,6 @@ index 00000000000..925800e71ab
 +    EXPECT_TRUE(found);
 +    EXPECT_EQ(1, highlightedRow(List{"b", "a", "a"}, self, "a", 0, &found));   // another row is there now
 +    EXPECT_TRUE(found);
-+}
-+
-+// Two videos titled "01": the one the highlight is on got its poster, or a card's videos came in before it.
-+TEST(ListMove, TheHighlightStaysOnItsVideoAmongTwoOfOneTitle) {
-+    struct Row { std::string title, file; };
-+    using Rows = std::vector<Row>;
-+    const auto file = [](const Row& r) { return r.file; };
-+    const Row stub = {"Media Folders", ""}, one = {"01", "/a/Season 1/01.mkv"}, two = {"01", "/a/Season 2/01.mkv"};
-+    bool found = false;
-+    EXPECT_EQ(2, highlightedRow(Rows{stub, one, two}, file, two.file, 2, &found));
-+    EXPECT_TRUE(found);
-+    EXPECT_EQ(3, highlightedRow(Rows{stub, {"00", "/b/00.mkv"}, one, two}, file, two.file, 2, &found));
-+    EXPECT_TRUE(found);
-+}
-+
-+struct Film { std::string file; };
-+using Films = std::vector<Film>;
-+struct FilmRow { int kind, a; std::string payloadStr; };
-+constexpr int kFilm = 7, kStream = 8;
-+
-+// Review round 2: the Options menu of film B was open when a card's films came in before it, and Delete took
-+// the film that had B's place by then.
-+TEST(ListMove, AMenuKeepsItsFilmWhenACardsFilmsComeInBeforeIt) {
-+    const Films now = {{"/card/X.mkv"}, {"/card/Y.mkv"}, {"/int/A.mkv"}, {"/int/B.mkv"}};
-+    FilePlaces<Films> places(now);
-+    EXPECT_EQ(3, places.of(1, "/int/B.mkv"));
-+    EXPECT_EQ(2, places.of(0, "/int/A.mkv"));
-+    EXPECT_EQ(0, places.of(0, "/card/X.mkv"));   // did not move
-+}
-+
-+TEST(ListMove, AFileThatLeftTheListIsNoOther) {
-+    const Films now = {{"/a"}, {"/c"}}, none;
-+    FilePlaces<Films> places(now), empty(none);
-+    EXPECT_EQ(-1, places.of(1, "/b"));   // not "/c", which has its place now
-+    EXPECT_EQ(-1, places.of(9, "/b"));
-+    EXPECT_EQ(1, places.of(9, "/c"));
-+    EXPECT_EQ(-1, empty.of(0, "/a"));
-+}
-+
-+// The search's own rows have no path: their place was looked up just before.
-+TEST(ListMove, ARowWithoutAPathKeepsItsPlace) {
-+    const Films now = {{"/a"}, {"/b"}};
-+    FilePlaces<Films> places(now);
-+    EXPECT_EQ(1, places.of(1, ""));
-+    EXPECT_EQ(-1, places.of(2, ""));
-+    EXPECT_EQ(-1, places.of(-1, ""));
-+}
-+
-+// A film deleted from an open playlist or folder: the rows after it named the film after their own.
-+TEST(ListMove, TheRowsOfAnOpenListFollowADelete) {
-+    const Films now = {{"/a"}, {"/c"}, {"/d"}};   // "/b" was deleted
-+    std::vector<FilmRow> rows = {{kFilm, 0, "/a"}, {kFilm, 1, "/b"}, {kFilm, 2, "/c"}, {kFilm, 3, "/d"},
-+                                 {kStream, -1, "http://tv"}};
-+    int sel = 1;
-+    FilePlaces<Films> places(now);
-+    followFiles(&rows, &sel, kFilm, &places);
-+    ASSERT_EQ(4u, rows.size());
-+    EXPECT_EQ("/c", rows[1].payloadStr);
-+    EXPECT_EQ(1, rows[1].a);
-+    EXPECT_EQ(2, rows[2].a);
-+    EXPECT_EQ(-1, rows[3].a);   // a channel of the playlist: no file, it stays
-+    EXPECT_EQ(1, sel);          // the film after the deleted one
-+}
-+
-+TEST(ListMove, TheHighlightStaysOnItsRowWhenAFileBeforeItGoes) {
-+    const Films now = {{"/b"}, {"/c"}};
-+    std::vector<FilmRow> rows = {{kFilm, 0, "/a"}, {kFilm, 1, "/b"}, {kFilm, 2, "/c"}};
-+    int sel = 2;
-+    FilePlaces<Films> places(now);
-+    followFiles(&rows, &sel, kFilm, &places);
-+    ASSERT_EQ(2u, rows.size());
-+    EXPECT_EQ(1, sel);
-+    EXPECT_EQ("/c", rows[1].payloadStr);
-+
-+    const Films none;
-+    FilePlaces<Films> gone(none);
-+    followFiles(&rows, &sel, kFilm, &gone);
-+    EXPECT_TRUE(rows.empty());
-+    EXPECT_EQ(0, sel);
-+}
-+
-+std::vector<std::string> filesOf(const Films& films) {
-+    std::vector<std::string> out;
-+    for (const Film& f : films) out.push_back(f.file);
-+    return out;
-+}
-+
-+// Review round 2: a song deleted while a share was scanned was back in its album until the next scan had ended.
-+TEST(ListMove, AScanDoesNotBringBackWhatWasDeletedMeanwhile) {
-+    DeletedFiles gone;
-+    const uint64_t began = gone.count();
-+    gone.add("/share/b");
-+    Films found = {{"/share/a"}, {"/share/b"}, {"/share/c"}};
-+    std::vector<std::string> playlist = {"/share/b", "/share/c"};
-+    gone.takeOut(&found, began);
-+    gone.takeOut(&playlist, began);
-+    EXPECT_EQ((std::vector<std::string>{"/share/a", "/share/c"}), filesOf(found));
-+    EXPECT_EQ((std::vector<std::string>{"/share/c"}), playlist);
-+}
-+
-+// Deleted, then copied back: the scan that began after the delete saw the new file.
-+TEST(ListMove, ALaterScanBringsBackAFileThatIsThereAgain) {
-+    DeletedFiles gone;
-+    const uint64_t first = gone.count();
-+    gone.add("/a");
-+    const uint64_t second = gone.count();
-+    gone.add("/b");
-+    Films late = {{"/a"}, {"/b"}, {"/c"}}, early = late;
-+    gone.takeOut(&late, second);
-+    EXPECT_EQ((std::vector<std::string>{"/a", "/c"}), filesOf(late));
-+    gone.takeOut(&early, first);   // the first scan's result, taken only now
-+    EXPECT_EQ((std::vector<std::string>{"/c"}), filesOf(early));
-+
-+    gone.forget();
-+    const uint64_t third = gone.count();
-+    gone.add("/c");   // counted on, though the ones before are forgotten
-+    Films last = {{"/a"}, {"/c"}};
-+    gone.takeOut(&last, third);
-+    EXPECT_EQ((std::vector<std::string>{"/a"}), filesOf(last));
 +}
 +
 +// A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
@@ -10694,96 +10122,6 @@ index 00000000000..ac35aa51a48
 +    EXPECT_EQ(v.getString("album"), "Line one");
 +    EXPECT_EQ(v.getString("kind"), "music");
 +    EXPECT_NE(text.find("\"dur\":61"), std::string::npos) << text;
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuBackdrop_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuBackdrop_test.cpp
-new file mode 100644
-index 00000000000..1dd36e3c5d3
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuBackdrop_test.cpp
-@@ -0,0 +1,84 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoMenuBackdrop.h: when the blurred home behind the ES-DE menu is taken again.
-+
-+#include "NanoMenuBackdrop.h"
-+
-+#include <gtest/gtest.h>
-+
-+using android::menubackdrop::Keep;
-+using android::menubackdrop::View;
-+
-+namespace {
-+
-+View home() {
-+    View v;
-+    v.w = 640; v.h = 480;
-+    v.port[2] = 640; v.port[3] = 480;
-+    v.turn[0] = v.turn[3] = 1.0f;
-+    v.theme = 1; v.system = 2; v.game = 0;
-+    return v;
-+}
-+
-+}  // namespace
-+
-+TEST(MenuBackdrop, ScrollingTheMenuOverAStillHomeTakesItOnceASecond) {
-+    Keep k;
-+    int taken = 0;
-+    for (int64_t t = 5000; t < 8000; t += 16)
-+        if (k.due(home(), false, t)) { k.taken(home(), false, t); taken++; }
-+    EXPECT_EQ(3, taken);
-+}
-+
-+TEST(MenuBackdrop, AMovingHomeIsTakenTenTimesASecondAndOnceMoreWhenItStops) {
-+    Keep k;
-+    int taken = 0;
-+    for (int64_t t = 0; t < 1000; t += 20)
-+        if (k.due(home(), true, t)) { k.taken(home(), true, t); taken++; }
-+    EXPECT_EQ(10, taken);
-+    EXPECT_TRUE(k.due(home(), false, 1000));   // the slide's last frame, not one before it
-+    k.taken(home(), false, 1000);
-+    EXPECT_FALSE(k.due(home(), false, 1016));
-+}
-+
-+TEST(MenuBackdrop, WhateverChangesBelowTakesItAtOnce) {
-+    Keep k;
-+    k.taken(home(), false, 0);
-+    ASSERT_FALSE(k.due(home(), false, 1));
-+    auto changed = [&](void (*change)(View&)) {
-+        View v = home();
-+        change(v);
-+        return k.due(v, false, 1);
-+    };
-+    EXPECT_TRUE(changed([](View& v) { v.theme++; }));          // another theme, variant or colours
-+    EXPECT_TRUE(changed([](View& v) { v.w = 1920; }));         // the menu went to a monitor
-+    EXPECT_TRUE(changed([](View& v) { v.port[1] = 8; }));
-+    EXPECT_TRUE(changed([](View& v) { v.turn[0] = -1.0f; }));  // the picture was turned
-+    EXPECT_TRUE(changed([](View& v) { v.system = 3; }));
-+    EXPECT_TRUE(changed([](View& v) { v.game = 1; }));
-+    EXPECT_TRUE(changed([](View& v) { v.gamelist = true; }));
-+    EXPECT_TRUE(changed([](View& v) { v.overApp = true; }));
-+}
-+
-+TEST(MenuBackdrop, AClosedMenuStartsWithANewPicture) {
-+    Keep k;
-+    EXPECT_TRUE(k.due(home(), false, 0));
-+    k.taken(home(), false, 0);
-+    k.forget();
-+    EXPECT_FALSE(k.have());
-+    EXPECT_TRUE(k.due(home(), false, 1));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuSounds_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuSounds_test.cpp
 new file mode 100644
@@ -18715,10 +18053,10 @@ index 00000000000..5246e26aac3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
 new file mode 100644
-index 00000000000..fc6b4cfa446
+index 00000000000..b6a0cbe542f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,168 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18872,18 +18210,6 @@ index 00000000000..fc6b4cfa446
 +    EXPECT_EQ(nanophoto::coverFiles("/song.mp3", false, {"cover.png"}), List{"cover.png"});
 +}
 +
-+// More photos than the thumbnail cache holds, and videos whose rows were not drawn for long.
-+TEST(NanoPhotoRules, TheCacheLetsGoOfOldThumbnailsNeverOfAPosterInUse) {
-+    using List = std::vector<std::string>;
-+    const std::vector<nanophoto::CachedPic> pics = {
-+        {"new photo", 40, 900}, {"poster", 40, 100}, {"old photo", 40, 200}, {"photo", 40, 500}, {"deleted video's", 40, 150}};
-+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 100), (List{"deleted video's", "old photo"}));
-+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 160), List{});   // the poster does not count
-+    EXPECT_EQ(nanophoto::picsToDrop(pics, {"poster"}, 0),
-+              (List{"deleted video's", "old photo", "photo", "new photo"}));
-+    EXPECT_EQ(nanophoto::picsToDrop({}, {}, 0), List{});
-+}
-+
 +TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
 +    const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
 +    EXPECT_EQ(nanophoto::rotateChars(s, 0), s);
@@ -18898,160 +18224,6 @@ index 00000000000..fc6b4cfa446
 +    EXPECT_EQ(t, "");
 +    nanophoto::dropLastChar(&t);
 +    EXPECT_EQ(t, "");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPosterCache_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPosterCache_test.cpp
-new file mode 100644
-index 00000000000..8e59a06c083
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPosterCache_test.cpp
-@@ -0,0 +1,148 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoPosterCache.h: which posters of the video rows are read and which stay in graphics memory.
-+
-+#include "NanoPosterCache.h"
-+
-+#include <gtest/gtest.h>
-+
-+#include <algorithm>
-+#include <string>
-+#include <vector>
-+
-+using android::PosterCache;
-+
-+namespace {
-+
-+std::string video(int i) { return "/storage/A/Movies/" + std::to_string(i) + ".mp4"; }
-+
-+// One frame that draws rows from..to-1; what it asks for is read before the next. Returns how many.
-+int drawRows(PosterCache* c, int from, int to, std::vector<PosterCache::Tex>* deleted) {
-+    for (PosterCache::Tex t : c->frame()) deleted->push_back(t);
-+    int asked = 0;
-+    for (int i = from; i < to; i++) {
-+        uint64_t ticket = 0;
-+        c->draw(video(i), &ticket);
-+        if (ticket == 0) continue;
-+        asked++;
-+        if (c->landed(video(i), ticket)) c->put(video(i), 1000u + (PosterCache::Tex)i);
-+    }
-+    return asked;
-+}
-+
-+}  // namespace
-+
-+TEST(PosterCacheTest, ALibraryOfThousandsReadsOnlyTheRowsDrawn) {
-+    PosterCache c;
-+    std::vector<PosterCache::Tex> deleted;
-+    EXPECT_EQ(9, drawRows(&c, 2000, 2009, &deleted));
-+    EXPECT_EQ(9u, c.size());
-+    EXPECT_EQ(0, drawRows(&c, 2000, 2009, &deleted));   // each once
-+    uint64_t ticket = 0;
-+    EXPECT_EQ(3004u, c.draw(video(2004), &ticket));
-+    EXPECT_EQ(0u, ticket);
-+    EXPECT_TRUE(deleted.empty());
-+}
-+
-+TEST(PosterCacheTest, AFewReadsAreOutAtATime) {
-+    PosterCache c;
-+    c.frame();
-+    std::vector<uint64_t> tickets;
-+    for (int i = 0; i < 9; i++) {
-+        uint64_t ticket = 0;
-+        EXPECT_EQ(0u, c.draw(video(i), &ticket));
-+        if (ticket) tickets.push_back(ticket);
-+    }
-+    ASSERT_EQ((size_t)PosterCache::kReads, tickets.size());
-+    EXPECT_TRUE(c.landed(video(0), tickets[0]));
-+    c.put(video(0), 7);
-+    c.frame();
-+    uint64_t ticket = 0;
-+    EXPECT_EQ(7u, c.draw(video(0), &ticket));
-+    c.draw(video(8), &ticket);   // the next one's turn
-+    EXPECT_NE(0u, ticket);
-+}
-+
-+TEST(PosterCacheTest, ScrollingThroughAThousandKeepsALimitAndTheRowsShown) {
-+    PosterCache c;
-+    std::vector<PosterCache::Tex> deleted;
-+    for (int top = 0; top < 1000; top++) {
-+        drawRows(&c, top, top + 9, &deleted);
-+        ASSERT_LE(c.size(), PosterCache::kKept + 9);
-+        for (int i = top; i < top + 9; i++)
-+            ASSERT_EQ(0, std::count(deleted.begin(), deleted.end(), 1000u + (PosterCache::Tex)i)) << i;
-+    }
-+    drawRows(&c, 999, 1008, &deleted);
-+    EXPECT_EQ(PosterCache::kKept, c.size());
-+    EXPECT_EQ(1008u - PosterCache::kKept, deleted.size());   // each deleted once, none lost
-+    std::sort(deleted.begin(), deleted.end());
-+    EXPECT_TRUE(std::unique(deleted.begin(), deleted.end()) == deleted.end());
-+    EXPECT_EQ(1000u, deleted.front());                       // the longest unseen
-+    EXPECT_GT(drawRows(&c, 0, 9, &deleted), 0);              // back at the top: read again
-+}
-+
-+TEST(PosterCacheTest, AScreenOfMoreThanTheLimitIsNotReadOverAndOver) {
-+    PosterCache c;
-+    std::vector<PosterCache::Tex> deleted;
-+    const int many = (int)PosterCache::kKept + 40;
-+    EXPECT_EQ(many, drawRows(&c, 0, many, &deleted));
-+    EXPECT_EQ(0, drawRows(&c, 0, many, &deleted));
-+    EXPECT_TRUE(deleted.empty());
-+}
-+
-+TEST(PosterCacheTest, AVideoWithoutAPosterIsReadOnce) {
-+    PosterCache c;
-+    uint64_t ticket = 0;
-+    c.frame();
-+    c.draw(video(1), &ticket);
-+    ASSERT_NE(0u, ticket);
-+    c.landed(video(1), ticket);   // nothing there: no put()
-+    c.frame();
-+    EXPECT_EQ(0u, c.draw(video(1), &ticket));
-+    EXPECT_EQ(0u, ticket);
-+}
-+
-+// Change Icon while the old poster is still being read: the old one is not shown for the new one.
-+TEST(PosterCacheTest, ANewPosterIsReadAgainAndTheOldReadDropped) {
-+    PosterCache c;
-+    uint64_t old = 0, fresh = 0;
-+    c.frame();
-+    c.draw(video(1), &old);
-+    EXPECT_EQ(0u, c.forget(video(1)));
-+    c.draw(video(1), &fresh);
-+    ASSERT_NE(0u, fresh);
-+    ASSERT_NE(old, fresh);
-+    EXPECT_FALSE(c.landed(video(1), old));
-+    EXPECT_TRUE(c.landed(video(1), fresh));
-+    c.put(video(1), 5);
-+    EXPECT_EQ(5u, c.forget(video(1)));   // the caller deletes it
-+    EXPECT_EQ(0u, c.size());
-+}
-+
-+// The menu over a game gives its graphics memory back while a read is out.
-+TEST(PosterCacheTest, ClearGivesEveryTextureBackOnce) {
-+    PosterCache c;
-+    std::vector<PosterCache::Tex> deleted;
-+    drawRows(&c, 0, 3, &deleted);
-+    uint64_t ticket = 0;
-+    c.draw(video(9), &ticket);
-+    ASSERT_NE(0u, ticket);
-+    EXPECT_EQ(3u, c.clear().size());
-+    EXPECT_EQ(0u, c.size());
-+    EXPECT_FALSE(c.landed(video(9), ticket));
-+    EXPECT_EQ(3, drawRows(&c, 0, 3, &deleted));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
 new file mode 100644
@@ -21092,10 +20264,10 @@ index 00000000000..2c647aa3a56
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..1cac94a790b
+index 00000000000..c737c68d8d2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1507 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -22309,6 +21481,300 @@ index 00000000000..1cac94a790b
 +  EXPECT_EQ("volume=5\n", slurp(settings));
 +  EXPECT_NE(std::string::npos, slurp(elsewhere).find("core_renderer = \"gl\""));
 +}
++
++// ---- RetroArch's menu on L1 + R1 + Start + Select, once (Android; DECISIONS.md CU-ARCD-RA-MENU-3) ----
++namespace {
++
++// The pad hotkeys of the config Thimsy shipped, between settings of other kinds: a keyboard hotkey, a
++// player's bind, a setting only the name of which looks like one.
++const std::string kRaShippedMenu =
++    "input_enable_hotkey = \"nul\"\n"
++    "input_enable_hotkey_btn = \"109\"\n"
++    "input_exit_emulator_btn = \"190\"\n"
++    "input_fps_toggle_btn = \"99\"\n"
++    "input_hold_fast_forward_btn = \"nul\"\n"
++    "input_load_state = \"f4\"\n"
++    "input_load_state_axis = \"+6\"\n"
++    "input_load_state_btn = \"nul\"\n"
++    "input_menu_toggle_btn = \"189\"\n"
++    "input_menu_toggle_gamepad_combo = \"2\"\n"
++    "input_player1_l_btn = \"102\"\n"
++    "input_rewind_btn = \"97\"\n"
++    "input_save_state = \"f2\"\n"
++    "input_save_state_axis = \"+7\"\n"
++    "input_save_state_btn = \"nul\"\n"
++    "input_screenshot_btn = \"100\"\n"
++    "input_shader_next_axis = \"+2\"\n"
++    "input_shader_prev_axis = \"-2\"\n"
++    "input_shader_toggle_btn = \"107\"\n"
++    "input_toggle_fast_forward_btn = \"103\"\n"
++    "input_toggle_slowmotion_btn = \"102\"\n"
++    "input_toggle_statistics_btn = \"96\"\n"
++    "menu_show_load_content_btn = \"9\"\n";
++const std::string kRaMenuDone =
++    "input_enable_hotkey = \"nul\"\n"
++    "input_enable_hotkey_btn = \"nul\"\n"
++    "input_exit_emulator_btn = \"nul\"\n"
++    "input_fps_toggle_btn = \"nul\"\n"
++    "input_hold_fast_forward_btn = \"nul\"\n"
++    "input_load_state = \"f4\"\n"
++    "input_load_state_axis = \"nul\"\n"
++    "input_load_state_btn = \"nul\"\n"
++    "input_menu_toggle_btn = \"1000\"\n"
++    "input_menu_toggle_gamepad_combo = \"3\"\n"
++    "input_player1_l_btn = \"102\"\n"
++    "input_rewind_btn = \"nul\"\n"
++    "input_save_state = \"f2\"\n"
++    "input_save_state_axis = \"nul\"\n"
++    "input_save_state_btn = \"nul\"\n"
++    "input_screenshot_btn = \"nul\"\n"
++    "input_shader_next_axis = \"nul\"\n"
++    "input_shader_prev_axis = \"nul\"\n"
++    "input_shader_toggle_btn = \"nul\"\n"
++    "input_toggle_fast_forward_btn = \"1000\"\n"
++    "input_toggle_slowmotion_btn = \"nul\"\n"
++    "input_toggle_statistics_btn = \"nul\"\n"
++    "menu_show_load_content_btn = \"9\"\n";
++const std::string kRaMenuMark = "thimsy_menu_combo_set = \"true\"\n";
++
++// text with the line of key set to value.
++std::string withSetting(const std::string& text, const std::string& key, const std::string& value) {
++  const size_t at = ("\n" + text).find("\n" + key + " = ");
++  if (at == std::string::npos) return text + key + " = \"" + value + "\"\n";
++  return text.substr(0, at) + key + " = \"" + value + "\"" + text.substr(text.find('\n', at));
++}
++
++// A folder with a retroarch.cfg and its config folder.
++struct RaMenuCase {
++  TempDir t{"ramenu"};
++  const std::string cfg = t / "retroarch.cfg", dir = t / "config";
++  explicit RaMenuCase(const std::string& text) {
++    mkdir(dir.c_str(), 0755);
++    writeFile(cfg, text);
++  }
++  RaMenu run(bool nanosSeven = false) {
++    return raMenuComboOnce(cfg, dir, [](const std::string& p) { return p; }, nanosSeven);
++  }
++  std::string text() const { return readFile(cfg); }
++  void overrideFile(const std::string& name, const std::string& text) {
++    mkdir((dir + "/mGBA").c_str(), 0755);
++    writeFile(dir + "/mGBA/" + name, text);
++  }
++};
++
++}  // namespace
++
++// The shipped setup: the combo, the hotkey button and all it guards, in one go. Keyboard hotkeys, the
++// players' binds and everything else stay as they are.
++TEST(RaMenuOnce, TheShippedSetupChangesWhole) {
++  RaMenuCase c(kRaShippedMenu);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++  EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// Save and load state still on the trigger keys (the trigger pins' step has not run).
++TEST(RaMenuOnce, TheStateHotkeysOnTheTriggerKeysToo) {
++  std::string text = kRaShippedMenu;
++  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
++           {"input_save_state_axis", "nul"}, {"input_save_state_btn", "105"},
++           {"input_load_state_axis", "nul"}, {"input_load_state_btn", "104"}})
++    text = withSetting(text, kv.first, kv.second);
++  RaMenuCase c(text);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// A 7 is Thimsy's only when Nano moved it there.
++TEST(RaMenuOnce, HoldStartOnlyWhenNanoPutItThere) {
++  const std::string seven = withSetting(kRaShippedMenu, "input_menu_toggle_gamepad_combo", "7");
++  RaMenuCase nanos(seven);
++  EXPECT_TRUE(nanos.run(true) == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, nanos.text());
++  RaMenuCase users(seven);
++  EXPECT_TRUE(users.run(false) == RaMenu::kKept);
++  EXPECT_EQ(seven + kRaMenuMark, users.text());
++}
++
++// One thing of it changed by the user: all of it stays, so no hotkey loses its guard and the combo never
++// goes to 3 beside a hotkey button that blocks it.
++TEST(RaMenuOnce, AChangedSetupStaysWhole) {
++  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
++           {"input_menu_toggle_gamepad_combo", "0"},        // no combo
++           {"input_menu_toggle_gamepad_combo", "4"},        // Start + Select
++           {"input_menu_toggle_gamepad_combo", "3"},        // set by hand, with Select still the hotkey button
++           {"input_enable_hotkey_btn", "108"},              // Start as the hotkey button
++           {"input_enable_hotkey_btn", "nul"},              // none
++           {"input_rewind_btn", "100"},                     // a hotkey on another button
++           {"input_save_state_axis", "+9"},
++           {"input_cheat_toggle_btn", "106"},               // one more hotkey
++           {"input_pause_toggle_axis", "-3"},
++           {"input_screenshot_mbtn", "2"}}) {               // on a mouse button
++    SCOPED_TRACE(kv.first + " " + kv.second);
++    const std::string text = withSetting(kRaShippedMenu, kv.first, kv.second);
++    ASSERT_NE(kRaShippedMenu, text);
++    RaMenuCase c(text);
++    EXPECT_TRUE(c.run() == RaMenu::kKept);
++    EXPECT_EQ(text + kRaMenuMark, c.text());
++    EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
++  }
++}
++
++// A hotkey the user took off needs no guard: the rest is still the shipped setup.
++TEST(RaMenuOnce, AHotkeyTakenOffIsNoReasonToKeepTheRest) {
++  RaMenuCase c(withSetting(kRaShippedMenu, "input_rewind_btn", "nul"));
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
++}
++
++// RetroArch takes a "nul" hotkey from the controller's autoconfig profile, and those bring a menu button and a
++// fast forward button: the two get a button no controller has, also where they were off or had no line.
++TEST(RaMenuOnce, NoAutoconfigProfileBringsItsOwnHotkey) {
++  RaMenuCase off(withSetting(withSetting(kRaShippedMenu, "input_menu_toggle_btn", "nul"),
++                             "input_toggle_fast_forward_btn", "nul"));
++  EXPECT_TRUE(off.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, off.text());
++  RaMenuCase none("input_enable_hotkey_btn = \"109\"\ninput_menu_toggle_gamepad_combo = \"2\"\n");
++  EXPECT_TRUE(none.run() == RaMenu::kSet);
++  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\ninput_menu_toggle_gamepad_combo = \"3\"\n"
++            "input_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" + kRaMenuMark, none.text());
++}
++
++// A config with none of the settings (after Clear Data, before RetroArch saved its own).
++TEST(RaMenuOnce, AConfigWithoutTheSettingsStays) {
++  RaMenuCase c("video_smooth = \"false\"\n");
++  EXPECT_TRUE(c.run() == RaMenu::kKept);
++  EXPECT_EQ("video_smooth = \"false\"\n" + kRaMenuMark, c.text());
++}
++
++// Every later choice stays, the old setup set again included. RetroArch keeps the mark when it saves.
++TEST(RaMenuOnce, LaterChoicesStay) {
++  RaMenuCase c(kRaShippedMenu);
++  ASSERT_TRUE(c.run() == RaMenu::kSet);
++  for (const std::string& text : {withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "2"),
++                                  withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "0"),
++                                  withSetting(kRaMenuDone, "input_enable_hotkey_btn", "109"), kRaShippedMenu}) {
++    writeFile(c.cfg, kRaMenuMark + text);
++    EXPECT_TRUE(c.run(true) == RaMenu::kAlreadyDone);
++    EXPECT_EQ(kRaMenuMark + text, c.text());
++  }
++}
++
++// RetroArch's folder moved to a card after the step: the copy has the mark, also after the move's rewrite,
++// so a choice made since is not overwritten there.
++TEST(RaMenuOnce, ACopyOnACardIsSettledToo) {
++  RaMenuCase c(kRaShippedMenu);
++  ASSERT_TRUE(c.run() == RaMenu::kSet);
++  writeFile(c.cfg, withSetting(c.text(), "input_menu_toggle_gamepad_combo", "2"));
++  RaMenuCase card(c.text());
++  ASSERT_TRUE(rewriteForMove(card.cfg, "", kCard));
++  const std::string moved = card.text();
++  EXPECT_NE(std::string::npos, moved.find(kRaMenuMark));
++  EXPECT_TRUE(card.run() == RaMenu::kAlreadyDone);
++  EXPECT_EQ(moved, card.text());
++}
++
++// A card that was out has its config changed once it is back, whatever became of the internal one.
++TEST(RaMenuOnce, AConfigThatIsNotThereGetsItsTurnLater) {
++  RaMenuCase internal(kRaShippedMenu), card("");
++  ASSERT_EQ(0, unlink(card.cfg.c_str()));
++  EXPECT_TRUE(internal.run() == RaMenu::kSet);
++  EXPECT_TRUE(card.run() == RaMenu::kNoFile);
++  EXPECT_NE(0, access(card.cfg.c_str(), F_OK));   // none is made
++  writeFile(card.cfg, kRaShippedMenu);
++  EXPECT_TRUE(card.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, card.text());
++}
++
++// A core's or game's override with a pad hotkey counts on the hotkey button: all of it stays. One without
++// (the players' binds, a hotkey that is off, a comment) is no reason.
++TEST(RaMenuOnce, AnOverrideWithAHotkeyKeepsTheSetup) {
++  RaMenuCase with(kRaShippedMenu);
++  with.overrideFile("game.cfg", "input_player1_a_btn = \"97\"\ninput_state_slot_increase_btn = \"103\"\n");
++  EXPECT_TRUE(with.run() == RaMenu::kKept);
++  EXPECT_EQ(kRaShippedMenu + kRaMenuMark, with.text());
++  RaMenuCase without(kRaShippedMenu);
++  without.overrideFile("mGBA.cfg", "input_player1_a_btn = \"97\"\ninput_rewind_btn = \"nul\"\n# input_rewind_btn = \"97\"\n");
++  EXPECT_TRUE(without.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + kRaMenuMark, without.text());
++}
++
++// The overrides are on a card that is out: nothing is decided, not even the mark, until they can be seen.
++TEST(RaMenuOnce, OverridesOnACardThatIsOutAreWaitedFor) {
++  const std::string away = "rgui_config_directory = \"" + std::string(kRaVolumes) + "THIMSY-NO-CARD/retroarch/config\"\n";
++  RaMenuCase c(kRaShippedMenu + away);
++  EXPECT_TRUE(c.run() == RaMenu::kWaits);
++  EXPECT_EQ(kRaShippedMenu + away, c.text());
++  const std::string here = "rgui_config_directory = \"" + c.dir + "\"\n";
++  writeFile(c.cfg, kRaShippedMenu + here);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + here + kRaMenuMark, c.text());
++}
++
++// A file edited on a PC, its last line without an end.
++TEST(RaMenuOnce, WindowsLineEndsAndNoLastNewline) {
++  RaMenuCase c("input_enable_hotkey_btn = \"109\"\r\ninput_menu_toggle_gamepad_combo = \"2\"\r\ninput_rewind_btn = 97");
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\r\ninput_menu_toggle_gamepad_combo = \"3\"\r\n"
++            "input_rewind_btn = \"nul\"\ninput_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" +
++            kRaMenuMark, c.text());
++}
++
++// Of two lines with one key RetroArch keeps the first: a dead line neither counts nor changes.
++TEST(RaMenuOnce, TheFirstLineOfAKeyCounts) {
++  const std::string dead = "input_rewind_btn = \"100\"\ninput_enable_hotkey_btn = \"108\"\n";
++  RaMenuCase c(kRaShippedMenu + dead);
++  EXPECT_TRUE(c.run() == RaMenu::kSet);
++  EXPECT_EQ(kRaMenuDone + dead + kRaMenuMark, c.text());
++}
++
++// Through a provisioning run: Android's only, not while RetroArch runs or is being launched. Linux's config gets its combo from its profile's rule.
++TEST(RaMenuOnce, ByProvisioningOnAndroidWithRetroArchClosed) {
++  LinuxHost l;
++  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
++  writeFile(l.ra() + "/retroarch.cfg", dirs + kRaShippedMenu);
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));   // Linux
++  android::nanohotkeys::Host android = l.host();
++  android.androidSteps = true;
++  l.retroarchRuns = true;
++  android::nanohotkeys::provisionWith(android, "");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
++  l.retroarchRuns = false;
++  android::nanohotkeys::provisionWith(android, "com.retroarch.aarch64");
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
++  android::nanohotkeys::provisionWith(android, "");
++  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(l.ra() + "/retroarch.cfg"));
++}
++
++// RetroArch's folder on a card that comes in after the home's start: the sync Nano's watcher asks for then
++// (NanoMenuPS3Folder.cpp retroarchConfigWatchStart) settles the card's config, so the first game has the menu.
++TEST(RaMenuOnce, ACardThatComesInLaterIsSettledByTheSync) {
++  LinuxHost l;
++  const std::string card = l.t / "card.cfg";
++  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
++  android::nanohotkeys::Host android = l.host();
++  android.androidSteps = true;
++  android::nanohotkeys::provisionWith(android, "");
++  writeFile(card, dirs + kRaShippedMenu);
++  const auto files = android.files;
++  android.files = [files, card] {
++    android::nanohotkeys::RaFiles f = files();
++    f.launchCfg = card;
++    return f;
++  };
++  l.retroarchRuns = true;
++  android::nanohotkeys::raComboSyncWith(android);
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
++  l.retroarchRuns = false;
++  android::nanohotkeys::Host linuxHost = android;
++  linuxHost.androidSteps = false;
++  android::nanohotkeys::raComboSyncWith(linuxHost);
++  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
++  android::nanohotkeys::raComboSyncWith(android);
++  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(card));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
 new file mode 100644
 index 00000000000..8a8b811010a
@@ -23368,10 +22834,10 @@ index 00000000000..38a2a9f604f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..fb9bc27a3a6
+index 00000000000..05a539c3ce3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,238 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -23451,16 +22917,6 @@ index 00000000000..fb9bc27a3a6
 +    // The default range (a signed 16-bit stick) on another device.
 +    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, 30000, 0), Key::Right));
 +    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, -30000, 0), Key::Left));
-+}
-+
-+// A USB touch monitor (0..32767) or a pad's motion sensors: nano_rescue gives what is no stick an empty range.
-+TEST(RescueInput, AnEmptyRangeMovesNothing) {
-+    Decoder d = decoder();
-+    d.setRange(5, kAbsX, {0, 0});
-+    d.setRange(5, kAbsY, {0, 0});
-+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 30000, 0).has_value());
-+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsY, 30000, 0).has_value());
-+    EXPECT_FALSE(d.feed(5, kEvAbs, kAbsX, 0, 0).has_value());
 +}
 +
 +TEST(RescueInput, OtherAxesAndKeysAreIgnored) {
@@ -30399,10 +29855,10 @@ index 00000000000..f6cf9c351b5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
 new file mode 100644
-index 00000000000..070765c32a6
+index 00000000000..3483d7f8c94
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
-@@ -0,0 +1,765 @@
+@@ -0,0 +1,702 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30990,69 +30446,6 @@ index 00000000000..070765c32a6
 +    // A pad whose ABS_Z is a unipolar trigger (0..255) is not given a stick it does not have.
 +    EXPECT_FALSE(stickEvent(builtin, ABS_Z, 200, &t));
 +    EXPECT_FALSE(stickEvent(builtin, ABS_RZ, 200, &t));
-+}
-+
-+// The menus' steps from a left stick at VALUE on axis CODE of a device with ranges R.
-+static StickStep menuStep(StickRanges& r, int code, int value) {
-+    StickTarget t;
-+    if (!stickEvent(r, code, value, &t)) return StickStep::None;
-+    return menuStickStep(t.value, code == ABS_X ? &r.pushedX : &r.pushedY);
-+}
-+
-+// Controller Enable off: a pad read directly reports its own range, which never reached the 29490 of the
-+// virtual pad's.
-+TEST(NanoSlots, AStickOf0To255MovesTheMenusAt90Percent) {
-+    StickRanges pad;
-+    pad.x = pad.y = {0, 255};
-+    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_X, 242), StickStep::None);    // 89%
-+    EXPECT_EQ(menuStep(pad, ABS_X, 243), StickStep::Plus);    // 90%
-+    EXPECT_EQ(menuStep(pad, ABS_X, 255), StickStep::None);    // still held: the repeat is the menu's
-+    EXPECT_EQ(menuStep(pad, ABS_X, 130), StickStep::LetGo);
-+    EXPECT_EQ(menuStep(pad, ABS_X, 128), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_X, 0), StickStep::Minus);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 0), StickStep::Minus);     // up, beside the held left
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 128), StickStep::LetGo);
-+}
-+
-+// An Xbox pad over Bluetooth, 0..65535: its rest, 32768, read as a push to the right and down.
-+TEST(NanoSlots, AStickOf0To65535RestsInTheMiddle) {
-+    StickRanges pad;
-+    pad.x = pad.y = {0, 65535};
-+    EXPECT_EQ(menuStep(pad, ABS_X, 32768), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 32768), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_X, 65535), StickStep::Plus);
-+}
-+
-+// The virtual pad steps where it always did: past 29490, let go under it.
-+TEST(NanoSlots, TheVirtualPadsStickMovesTheMenusAsBefore) {
-+    StickRanges pad;
-+    pad.x = pad.y = {-32768, 32767};
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 29491), StickStep::Plus);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 29490), StickStep::None);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, 29489), StickStep::LetGo);
-+    EXPECT_EQ(menuStep(pad, ABS_Y, -29491), StickStep::Minus);
-+}
-+
-+// Two pads, both allowed with Controller Enable off: the one lying still sends its noise all the time.
-+TEST(NanoSlots, APadAtRestDoesNotEndAnothersPush) {
-+    StickRanges a, b;
-+    EXPECT_EQ(menuStep(a, ABS_X, 255), StickStep::Plus);
-+    EXPECT_EQ(menuStep(b, ABS_X, 129), StickStep::None);
-+    EXPECT_EQ(menuStep(a, ABS_X, 254), StickStep::None);
-+    EXPECT_EQ(menuStep(a, ABS_X, 128), StickStep::LetGo);
-+}
-+
-+// A finger on the right edge of a 0..719 panel, scaled, would be a full push.
-+TEST(NanoSlots, ATouchPanelsPositionIsNoStick) {
-+    StickRanges panel;
-+    panel.x = {0, 719};
-+    panel.stick = false;
-+    EXPECT_EQ(menuStep(panel, ABS_X, 719), StickStep::None);
-+    EXPECT_EQ(menuStep(panel, ABS_X, 0), StickStep::None);
-+    StickTarget t;
-+    EXPECT_FALSE(stickEvent(panel, ABS_X, 719, &t));   // nor the Quick Resume preview's left stick
 +}
 +
 +// NR-6: a core asking with the type its port was set to means the RetroPad underneath.
@@ -32443,10 +31836,10 @@ index 00000000000..978b7416b02
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
 new file mode 100644
-index 00000000000..28920fef9e3
+index 00000000000..c48316924a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,139 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -32586,40 +31979,6 @@ index 00000000000..28920fef9e3
 +    w.post(sets(d, 1), nullptr);
 +    EXPECT_TRUE(within5s([&] { return d->changes == 1; }));
 +}
-+
-+// The media libraries' writer before a sleep or a game: what was asked for is on the drive, and the writer
-+// goes on for the next change.
-+TEST(NanoSyncthingWorker, WaitMadeWaitsForEveryChangeAndTheThreadGoesOn) {
-+    auto d = std::make_shared<Daemon>();
-+    Worker<int> w(readsOf(d), kNever);
-+    EXPECT_TRUE(w.waitMade(5000));   // nothing asked for
-+    auto slow = [d](std::string&) {
-+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-+        d->changes++;
-+        return true;
-+    };
-+    w.post(slow, nullptr);
-+    w.post(slow, nullptr);
-+    EXPECT_TRUE(w.waitMade(5000));
-+    EXPECT_EQ(2, d->changes.load());
-+    EXPECT_FALSE(w.idle());          // the outcomes are still to be told
-+    w.post(slow, nullptr);
-+    EXPECT_TRUE(w.waitMade(5000));
-+    EXPECT_EQ(3, d->changes.load());
-+}
-+
-+TEST(NanoSyncthingWorker, WaitMadeGivesUpOnAChangeThatHangs) {
-+    auto d = std::make_shared<Daemon>();
-+    Worker<int> w(readsOf(d), kNever);
-+    d->hold = true;
-+    w.post([d](std::string&) {
-+        while (d->hold) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-+        return true;
-+    }, nullptr);
-+    EXPECT_FALSE(w.waitMade(20));
-+    d->hold = false;
-+    EXPECT_TRUE(w.waitMade(5000));
-+}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp
 new file mode 100644
 index 00000000000..22d7bd863d9
@@ -32693,10 +32052,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..8cdd2578d16
+index 00000000000..f37ad4cbc4f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1741 @@
+@@ -0,0 +1,1614 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33149,14 +32508,6 @@ index 00000000000..8cdd2578d16
 +    EXPECT_EQ(catalogExts("", ""), "");
 +}
 +
-+// Infocom's ZORK1.DAT is a game; a .dat beside arcade games is not, though their emulators open one.
-+TEST(NanoSystemsHeal, DatFilesAreGamesForInfocomOnly) {
-+    EXPECT_TRUE(datFilesAreGames({".dat", ".z1", ".z3"}));
-+    EXPECT_FALSE(datFilesAreGames({".bin", ".chd", ".dat", ".lst", ".zip"}));   // Atomiswave, NAOMI
-+    EXPECT_FALSE(datFilesAreGames({".z1", ".z3"}));                             // the player took .dat out
-+    EXPECT_FALSE(datFilesAreGames({}));
-+}
-+
 +namespace {
 +
 +SeededLaunch coreLaunch(const std::string& so) {
@@ -33176,97 +32527,6 @@ index 00000000000..8cdd2578d16
 +}  // namespace
 +
 +// A system's extra arguments stay when its emulator is picked again, and go with another one.
-+// ---- the user's own emulators in the emulator catalog ----
-+
-+namespace {
-+
-+std::vector<CatalogEntry> smallCatalog() {
-+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";
-+    return {
-+        {"Nintendo DS", "nds", "RetroArch 64 - melondsds",
-+         "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e LIBRETRO melondsds",
-+         "^(.*)\\.(?:nds|dsi)$", any},
-+        {"Nintendo DS", "nds", "melonDS", "-n me.magnum.melonds/.ui.emulator.EmulatorActivity -a LAUNCH --es uri {file.uri}",
-+         "^(.*)\\.(?:nds|zip)$", any},
-+        {"Nintendo DS", "nds", "melonDS (nightly)", "-n me.magnum.melonds/.Nightly", "^(.*)\\.(?:nds)$", any},
-+        {"Sega Genesis", "genesis", "RetroArch 64 - picodrive", "-n com.retroarch.aarch64/x -e LIBRETRO picodrive",
-+         "^(.*)\\.(?:md|bin)$", any},
-+        {"Sony PlayStation", "psx", "DuckStation", "-n com.github.stenzek.duckstation/.EmulationActivity",
-+         "^(.*)\\.(?:bin|cue|chd)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"},
-+    };
-+}
-+
-+std::vector<std::string> rowsOf(const std::vector<CatalogEntry>& catalog, const std::string& platformId) {
-+    std::vector<std::string> out;
-+    for (const CatalogEntry& e : catalog)
-+        if (e.platformId == platformId) out.push_back(e.player);
-+    return out;
-+}
-+
-+}  // namespace
-+
-+// The owner, 2026-12-27: an emulator the user added is listed under its own name.
-+TEST(OwnEmulator, HasARowOfItsOwn) {
-+    std::vector<CatalogEntry> c = smallCatalog();
-+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", ".nds,.srl");
-+    EXPECT_EQ(rowsOf(c, "nds"),
-+              (std::vector<std::string>{"RetroArch 64 - melondsds", "melonDS", "melonDS (nightly)", "My DS"}));
-+    EXPECT_EQ(c.back().amArgs, "-n emu:myds");   // what systems and games keep of the choice
-+    EXPECT_EQ(c.back().platform, "Nintendo DS");
-+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.srl");
-+    // The same system by another folder name is not a second row.
-+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "ds", ".nds,.srl");
-+    EXPECT_EQ(rowsOf(c, "nds").size(), 4u);
-+    EXPECT_EQ(c.size(), smallCatalog().size() + 1);
-+}
-+
-+// One that stands for an app of the list takes that app's row and name; the launch text stays, so what had
-+// it picked still has.
-+TEST(OwnEmulator, TakesTheRowOfAnAppItStandsFor) {
-+    std::vector<CatalogEntry> c = smallCatalog();
-+    addOwnEmulator(&c, "My DS", "emu:myds", {"org.example.myds", "me.magnum.melonds"}, "nds", ".nds");
-+    EXPECT_EQ(rowsOf(c, "nds"), (std::vector<std::string>{"RetroArch 64 - melondsds", "My DS"}));
-+    EXPECT_EQ(c[1].amArgs, smallCatalog()[1].amArgs);
-+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds");
-+    // Only for the systems it plays.
-+    c = smallCatalog();
-+    addOwnEmulator(&c, "My DS", "emu:myds", {"com.github.stenzek.duckstation"}, "nds", ".nds");
-+    EXPECT_EQ(rowsOf(c, "psx"), (std::vector<std::string>{"DuckStation"}));
-+}
-+
-+// ES-DE's folder name for a console the catalog calls something else, and a handheld card's.
-+TEST(OwnEmulator, GoesToTheConsoleItsFolderNames) {
-+    for (const char* folder : {"genesis", "megadrive", "md", "megadrivejp"}) {
-+        std::vector<CatalogEntry> c = smallCatalog();
-+        addOwnEmulator(&c, "My MD", "emu:mymd", {}, folder, ".md");
-+        EXPECT_EQ(rowsOf(c, "genesis"), (std::vector<std::string>{"RetroArch 64 - picodrive", "My MD"})) << folder;
-+    }
-+}
-+
-+TEST(OwnEmulator, OpensThePlatformsFilesWhenItDoesNotSayWhich) {
-+    std::vector<CatalogEntry> c = smallCatalog();
-+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", "");
-+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.dsi,.zip");
-+    addOwnEmulator(&c, "melonDS mine", "emu:mymelon", {"me.magnum.melonds"}, "nds", "");
-+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds,.zip");   // that app's
-+    // A disc's .bin tracks stay out of the list, as with every emulator of the platform.
-+    addOwnEmulator(&c, "My PS", "emu:myps", {}, "psx", ".bin,.cue");
-+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".cue");
-+}
-+
-+// A system the catalog has no emulator for: a platform of its own, named as ES-DE names it.
-+TEST(OwnEmulator, MakesAPlatformTheCatalogDoesNotKnow) {
-+    std::vector<CatalogEntry> c = smallCatalog();
-+    addOwnEmulator(&c, "My 3DO", "emu:my3do", {}, "3do", ".iso");
-+    EXPECT_EQ(c.back().platformId, "3do");
-+    EXPECT_EQ(c.back().platform, "3DO Interactive Multiplayer");
-+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".iso");
-+    addOwnEmulator(&c, "Mine", "emu:mine", {}, "mysystem", "");
-+    EXPECT_EQ(c.back().platform, "mysystem");
-+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), "");
-+    EXPECT_EQ(c.size(), smallCatalog().size() + 2);
-+}
-+
 +TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
 +    const SeededLaunch duck = appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.uri}");
 +    EXPECT_TRUE(sameEmulator(duck, appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.path}")));
@@ -33656,34 +32916,6 @@ index 00000000000..8cdd2578d16
 +    const std::string spaced = usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n/dev/block/sdb1 " + rw.path() + "/my\\040disk vfat rw 0 0\n";
 +    EXPECT_EQ("my disk", driveNotServed(rw.path(), spaced));
 +    EXPECT_TRUE(drivesServed(rw.path(), spaced + "/dev/fuse /storage/my\\040disk fuse rw 0 0\n"));
-+}
-+
-+// The songs, photos and videos of a card that was out come back by themselves: what makes a library scan.
-+TEST(NanoStorageRoots, WhatIsMountedAndWhatHasCome) {
-+    using Roots = std::set<std::string>;
-+    const std::string internal = "tmpfs /storage tmpfs rw 0 0\n/dev/fuse /storage/emulated fuse rw,lazytime 0 0\n";
-+    const std::string card = "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n";
-+    const std::string nas = "//nas/media /mnt/shares/nas cifs rw 0 0\n//nas/media /storage/nas cifs rw 0 0\n";
-+    // Only what is right under the two folders; a share once; a folder nothing is mounted on is not there.
-+    EXPECT_EQ((Roots{"/storage/emulated"}), storageRoots(internal));
-+    EXPECT_EQ((Roots{"/storage/1234-ABCD", "/storage/emulated"}),
-+              storageRoots(internal + card + "/dev/x /storage/1234-ABCD/sub ext4 rw 0 0\n/dev/y /mnt/media_rw/1234-ABCD vfat rw 0 0"));
-+    EXPECT_EQ((Roots{"/mnt/shares/nas", "/storage/emulated"}), storageRoots(internal + nas));
-+    EXPECT_EQ((Roots{"/storage/my disk"}), storageRoots("/dev/sda1 /storage/my\\040disk vfat rw 0 0\n"));
-+    EXPECT_TRUE(storageRoots("").empty());
-+
-+    const Roots without = storageRoots(internal), with = storageRoots(internal + card);
-+    EXPECT_FALSE(storageCame(without, without, {}));
-+    EXPECT_TRUE(storageCame(without, with, {}));        // its Music folder counts, chosen or not
-+    EXPECT_FALSE(storageCame(with, with, {}));          // told once
-+    EXPECT_FALSE(storageCame(with, without, {}));       // taken out: the lists stay as they are
-+    EXPECT_TRUE(storageCame(without, with, {}));        // and put in again
-+    EXPECT_TRUE(storageCame({}, without, {}));          // internal storage that mounts late in the boot
-+    // A share is only read for a library with a folder on it.
-+    const Roots share = storageRoots(internal + nas);
-+    EXPECT_FALSE(storageCame(without, share, {"/storage/emulated/0/Music", "/mnt/shares/nas2/Music"}));
-+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas/Music"}));
-+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas"}));
 +}
 +
 +// OA-46: a system the card has keeps the card's launch fields as read; the rest is this device's.
@@ -34581,10 +33813,10 @@ index 00000000000..76f50d9b871
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
 new file mode 100644
-index 00000000000..9fbbcf8fa6f
+index 00000000000..11f5da01739
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,217 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34632,27 +33864,6 @@ index 00000000000..9fbbcf8fa6f
 +}
 +
 +}  // namespace
-+
-+// The same place on a 720x480 built-in screen and on a USB monitor that counts to 4095.
-+TEST(TouchMount, EachTouchscreenIsPlacedInItsOwnRange) {
-+    const nanotouch::TouchRange builtIn{0, 720, 0, 480}, monitor{0, 4095, 0, 4095};
-+    Pt p{};
-+    ASSERT_TRUE(builtIn.place(180, 240, p.x, p.y));
-+    expectPt(p, 0.25f, 0.5f);
-+    ASSERT_TRUE(monitor.place(4095, 0, p.x, p.y));
-+    expectPt(p, 1.0f, 0.0f);
-+    const nanotouch::TouchRange fromMinus{-100, 100, 50, 150};   // a range need not start at 0
-+    ASSERT_TRUE(fromMinus.place(0, 75, p.x, p.y));
-+    expectPt(p, 0.5f, 0.25f);
-+}
-+
-+TEST(TouchMount, NoRangeOrNoContactHasNoPlace) {
-+    Pt p{0.3f, 0.4f};
-+    EXPECT_FALSE(nanotouch::TouchRange{}.place(10, 10, p.x, p.y));
-+    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 0}).place(10, 10, p.x, p.y));   // one axis unread
-+    EXPECT_FALSE((nanotouch::TouchRange{0, 720, 0, 480}).place(-1, 10, p.x, p.y));
-+    expectPt(p, 0.3f, 0.4f);
-+}
 +
 +// nano-144's table, on a point near the digitizer's top-left corner (0.1, 0.2).
 +TEST(TouchMount, TurnBackIsNano144sTable) {
@@ -34825,10 +34036,10 @@ index 00000000000..9fbbcf8fa6f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
 new file mode 100644
-index 00000000000..ac2bc2881ea
+index 00000000000..1a2f115a962
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchViz_test.cpp
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,321 @@
 +// Show Touches and Pointer Location's model (NanoTouchViz.h, parity-13): contacts,
 +// the fade, trails kept after lift, velocity, the bar text and the layer rule.
 +
@@ -35106,108 +34317,6 @@ index 00000000000..ac2bc2881ea
 +    feedAbs(b, m, kAbsMtPositionX, 55);
 +    EXPECT_TRUE(syn(b, m, 30));
 +    EXPECT_TRUE(nearly(m.contact(1).x, 55));
-+}
-+
-+TEST(TouchVizEvdev, AFingerHeldAsTheMenuOpensHasADot) {
-+    Model m;
-+    EvdevBatch b;
-+    // The batch is made at the held finger's next move, and read from the device before it.
-+    const int ids[2] = {5, -1}, xs[2] = {100, 0}, ys[2] = {200, 0};
-+    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 2, 0, IdentityMap{}));
-+    ASSERT_TRUE(m.contact(0).down);
-+    // The kernel sends only the axis that moved, and no tracking id.
-+    feedAbs(b, m, kAbsMtPositionX, 110, 16);
-+    EXPECT_TRUE(syn(b, m, 16));
-+    EXPECT_TRUE(m.contact(0).down);
-+    EXPECT_TRUE(nearly(m.contact(0).x, 110));
-+    EXPECT_TRUE(nearly(m.contact(0).y, 200));
-+    EXPECT_EQ(m.contact(0).trail.size(), 2u);
-+}
-+
-+TEST(TouchVizEvdev, ALiftLostInADrainIsFoundByResync) {
-+    Model m;
-+    EvdevBatch b;
-+    feedAbs(b, m, kAbsMtTrackingId, 1);
-+    feedAbs(b, m, kAbsMtPositionX, 10);
-+    feedAbs(b, m, kAbsMtPositionY, 20);
-+    syn(b, m, 0);
-+    const int ids[1] = {-1}, xs[1] = {10}, ys[1] = {20};
-+    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 1, 50, IdentityMap{}));
-+    EXPECT_FALSE(m.contact(0).down);
-+    EXPECT_EQ(m.contact(0).upMs, 50);
-+    // Nothing changed since: no new frame.
-+    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 60, IdentityMap{}));
-+}
-+
-+TEST(TouchVizEvdev, TheIdResyncReadIsNoSecondTouchWhenItsEventComes) {
-+    Model m;
-+    EvdevBatch b;
-+    // A new finger: its first event makes the batch, whose read of the device already has the finger.
-+    const int ids[1] = {8}, xs[1] = {30}, ys[1] = {40};
-+    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 1, 100, IdentityMap{}));
-+    feedAbs(b, m, kAbsMtTrackingId, 8, 105);
-+    feedAbs(b, m, kAbsMtPositionX, 30, 105);
-+    feedAbs(b, m, kAbsMtPositionY, 40, 105);
-+    EXPECT_FALSE(syn(b, m, 105));
-+    EXPECT_EQ(m.contact(0).downMs, 100);
-+    EXPECT_EQ(m.contact(0).trail.size(), 1u);
-+    // Lifted and touched again: a new id, a new contact.
-+    feedAbs(b, m, kAbsMtTrackingId, -1, 110);
-+    EXPECT_TRUE(syn(b, m, 110));
-+    feedAbs(b, m, kAbsMtTrackingId, 9, 120);
-+    EXPECT_TRUE(syn(b, m, 120));
-+    EXPECT_EQ(m.contact(0).downMs, 120);
-+}
-+
-+TEST(TouchVizEvdev, ATouchAfterResyncAtTheSameXIsPlaced) {
-+    Model m;
-+    EvdevBatch b;
-+    // Nothing down as the device is read; the slot's last touch was at (300, 50).
-+    const int ids[1] = {-1}, xs[1] = {300}, ys[1] = {50};
-+    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 0, IdentityMap{}));
-+    feedAbs(b, m, kAbsMtTrackingId, 3, 10);
-+    feedAbs(b, m, kAbsMtPositionY, 70, 10);   // X is the same: the kernel leaves it out
-+    EXPECT_TRUE(syn(b, m, 10));
-+    ASSERT_TRUE(m.contact(0).down);
-+    EXPECT_TRUE(nearly(m.contact(0).x, 300));
-+    EXPECT_TRUE(nearly(m.contact(0).y, 70));
-+}
-+
-+TEST(TouchVizEvdev, TwoFingersLandingAsTheReaderStartsKeepTheirSlots) {
-+    Model m;
-+    EvdevBatch b;
-+    // The read is made at the report's first event, slot 0's: the device already has both fingers, and
-+    // the slot given is the one the queued events are at (0), not the device's last (1).
-+    const int ids[2] = {5, 6}, xs[2] = {10, 50}, ys[2] = {20, 60};
-+    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 2, 100, IdentityMap{}));
-+    feedAbs(b, m, kAbsMtTrackingId, 5, 105);
-+    feedAbs(b, m, kAbsMtPositionX, 10, 105);
-+    feedAbs(b, m, kAbsMtPositionY, 20, 105);
-+    feedAbs(b, m, kAbsMtSlot, 1, 105);
-+    feedAbs(b, m, kAbsMtTrackingId, 6, 105);
-+    feedAbs(b, m, kAbsMtPositionX, 50, 105);
-+    feedAbs(b, m, kAbsMtPositionY, 60, 105);
-+    EXPECT_FALSE(syn(b, m, 105));
-+    EXPECT_EQ(m.downCount(), 2);
-+    EXPECT_EQ(m.contact(0).downMs, 100);
-+    EXPECT_EQ(m.contact(1).downMs, 100);
-+    EXPECT_TRUE(nearly(m.contact(0).x, 10));
-+    EXPECT_TRUE(nearly(m.contact(1).x, 50));
-+}
-+
-+TEST(TouchVizEvdev, SlotlessFingerHeldAsTheReaderStartsIsLetGoByItsQueuedLift) {
-+    Model m;
-+    EvdevBatch b;
-+    b.setSlotted(false);
-+    // No slots to read; BTN_TOUCH is given as the events before this one left it.
-+    EXPECT_FALSE(b.resync(m, 0, true, nullptr, nullptr, nullptr, 0, 0, IdentityMap{}));
-+    feedAbs(b, m, kAbsMtPositionX, 7, 10);
-+    feedAbs(b, m, kAbsMtPositionY, 9, 10);
-+    EXPECT_TRUE(syn(b, m, 10));
-+    ASSERT_TRUE(m.contact(0).down);
-+    b.feed(m, kEvKey, kBtnTouch, 0, 20, IdentityMap{});
-+    EXPECT_TRUE(syn(b, m, 20));
-+    EXPECT_FALSE(m.contact(0).down);
 +}
 +
 +TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
@@ -36160,10 +35269,10 @@ index 00000000000..da28433ba45
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
-index 00000000000..7c00dd0c7eb
+index 00000000000..42f19abbeeb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,1050 @@
+@@ -0,0 +1,1061 @@
 +// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
 +// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
 +// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
@@ -36342,6 +35451,17 @@ index 00000000000..7c00dd0c7eb
 +    std::string t = mine;
 +    EXPECT_FALSE(trigpins::retroarchPins(&t));
 +    EXPECT_EQ(mine, t);
++}
++
++// The save and load hotkeys Thimsy took out (DECISIONS.md CU-ARCD-RA-MENU-3) are not put back.
++TEST(TriggerPinsRetroArch, StateHotkeysTakenOutStayOut) {
++    const std::string out =
++        "input_enable_hotkey_btn = \"nul\"\n"
++        "input_load_state_axis = \"nul\"\ninput_load_state_btn = \"nul\"\n"
++        "input_save_state_axis = \"nul\"\ninput_save_state_btn = \"nul\"\n";
++    std::string t = out;
++    EXPECT_FALSE(trigpins::retroarchPins(&t));
++    EXPECT_EQ(out, t);
 +}
 +
 +TEST(TriggerPinsRetroArch, OtherBindsOnTheTriggerKeysMoveToTheAxis) {
@@ -40393,10 +39513,10 @@ index 00000000000..2886c61534a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
 new file mode 100644
-index 00000000000..5b06d7e08ef
+index 00000000000..1c4a2c36d09
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,370 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40414,8 +39534,8 @@ index 00000000000..5b06d7e08ef
 + */
 +
 +// nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
-+// picture waits for the sound, when a film is over, when its sound is fetched again, how a turned picture is
-+// shown, and what of a picture its memory holds.
++// picture waits for the sound, when a film is over, when its sound is fetched again, and what of a picture
++// its memory holds.
 +#include <gtest/gtest.h>
 +
 +#include "NanoVideoGuard.h"
@@ -40426,14 +39546,10 @@ index 00000000000..5b06d7e08ef
 +using nanovideo::PicturePace;
 +using nanovideo::PlaneFit;
 +using nanovideo::planeFit;
-+using nanovideo::quarterTurns;
 +using nanovideo::RebuildBudget;
-+using nanovideo::ShownSize;
-+using nanovideo::shownSize;
 +using nanovideo::SoundClock;
 +using nanovideo::soundRejoins;
 +using nanovideo::StallClock;
-+using nanovideo::storedCorner;
 +
 +namespace {
 +
@@ -40731,74 +39847,6 @@ index 00000000000..5b06d7e08ef
 +    EXPECT_EQ(p.next(5001.08, 1500 * kMs, PicturePace::kRuns, false), PicturePace::kWait);
 +    EXPECT_EQ(p.next(5001.12, 1600 * kMs, PicturePace::kRuns, false), PicturePace::kWildAhead);
 +    EXPECT_EQ(p.next(5001.16, 1600 * kMs, PicturePace::kRuns, true), PicturePace::kWait);   // after a seek
-+}
-+
-+// Forward by a minute from 0:10. The picture for 1:10 came while the sound still played at 0:10, and it was
-+// held for the minute that clock said.
-+TEST(NanoVideoPace, AWaitByTheOldPlacesClockEndsWithTheSoundsSeek) {
-+    PicturePace p(false);
-+    EXPECT_EQ(p.next(70.0, 60 * kSecNs, PicturePace::kRuns, true), PicturePace::kWait);
-+    const int64_t left = 60 * kSecNs - 30 * kMs;
-+    EXPECT_EQ(p.heldFor(70.0, left, 10.03, true), left);   // the sound has not moved yet
-+    EXPECT_EQ(p.heldFor(70.0, left, 70.0, true), 0);       // it has
-+    EXPECT_NEAR((double)p.heldFor(70.0, left, 69.8, true), 200.0 * kMs, 1000.0);   // and began a little earlier
-+    EXPECT_EQ(p.heldFor(70.0, left, 71.0, true), 0);       // or later
-+}
-+
-+// The sound stops for its own seek, which can take seconds: the picture is shown meanwhile, as one that
-+// comes in that time is.
-+TEST(NanoVideoPace, AWaitWhoseClockWentAwayAfterASeekEnds) {
-+    PicturePace p(false);
-+    EXPECT_EQ(p.heldFor(70.0, 50 * kSecNs, -1.0, true), 0);
-+    EXPECT_EQ(p.heldFor(70.0, 300 * kMs, -1.0, true), 300 * kMs);    // a picture's own time
-+    EXPECT_EQ(p.heldFor(70.0, kSecNs, -1.0, false), kSecNs);         // no seek: the wait was a right one
-+}
-+
-+// The sound of a still scene can end in it, or be on its way after a seek: the scene keeps its time.
-+TEST(NanoVideoPace, AStillSceneIsHeldWithoutAClock) {
-+    PicturePace p(true);
-+    p.seek(10.0);
-+    EXPECT_EQ(p.next(14.0, 4 * kSecNs, PicturePace::kNoClock, true), PicturePace::kWait);
-+    EXPECT_EQ(p.heldFor(14.0, 3 * kSecNs, -1.0, true), 3 * kSecNs);
-+}
-+
-+// Sound that stands (it ran dry) must not add to a wait, or the picture never goes on.
-+TEST(NanoVideoPace, AWaitNeverGrows) {
-+    PicturePace p(false);
-+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 15.0, false), 200 * kMs);
-+    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 19.85, false), 200 * kMs);   // 50 ms apart: left alone
-+}
-+
-+TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {
-+    EXPECT_EQ(quarterTurns(0), 0);
-+    EXPECT_EQ(quarterTurns(90), 1);
-+    EXPECT_EQ(quarterTurns(270), 3);
-+    EXPECT_EQ(quarterTurns(360), 0);
-+    EXPECT_EQ(quarterTurns(-90), 3);
-+    EXPECT_EQ(quarterTurns(45), 0);
-+}
-+
-+// A phone held upright stores 1920x1080 and asks for a quarter turn: the picture is taller than wide. Fitted
-+// as 1920x1080 it was squashed.
-+TEST(NanoVideoTurn, AnUprightPhoneVideoIsTallerThanWide) {
-+    const ShownSize up = shownSize(1920.0f, 1080.0f, 0.0f, 1);
-+    EXPECT_EQ(up.w, 1080.0f);
-+    EXPECT_EQ(up.h, 1920.0f);
-+    const ShownSize over = shownSize(1920.0f, 1080.0f, 0.0f, 2);   // held upside down
-+    EXPECT_EQ(over.w, 1920.0f);
-+    EXPECT_EQ(over.h, 1080.0f);
-+    const ShownSize wide = shownSize(720.0f, 480.0f, 1.5f, 3);     // the pixels' shape is the stored picture's
-+    EXPECT_EQ(wide.w, 480.0f);
-+    EXPECT_EQ(wide.h, 720.0f);
-+}
-+
-+// Turned clockwise, the stored picture's top left comes to the top right.
-+TEST(NanoVideoTurn, TheCornersGoRoundClockwise) {
-+    for (int k = 0; k < 4; k++) EXPECT_EQ(storedCorner(k, 0), k);
-+    EXPECT_EQ(storedCorner(1, 1), 0);
-+    EXPECT_EQ(storedCorner(0, 1), 3);
-+    EXPECT_EQ(storedCorner(2, 2), 0);
-+    EXPECT_EQ(storedCorner(3, 3), 0);
 +}
 +
 +TEST(NanoVideoPlane, ASoundFrameGetsAllItAsksFor) {
@@ -45319,7 +44367,7 @@ index 00000000000..4822e687e6f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..0fd9f501e7d
+index 00000000000..750c2d910f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 @@ -0,0 +1,746 @@
@@ -45349,9 +44397,9 @@ index 00000000000..0fd9f501e7d
 +// far ahead a film is fetched. Also the radio probe (NanoIcyDemux::probe is mediafetch::askStation) and the
 +// IPTV and radio list downloads (mediafetch::fetchList).
 +//
-+// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the six calls
++// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
 +// NanoHls makes are defined below (the bytes are read with NanoHls::readAt, as NanoTsDemux and
-+// NanoIcyDemux read them).
++// NanoIcyDemux read them). Written, not compiled yet (decision OA-36).
 +
 +#include "NanoHls.h"
 +
@@ -50245,10 +49293,10 @@ index 00000000000..38fa0b5fd4d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
 new file mode 100644
-index 00000000000..bd420600634
+index 00000000000..dee577d04e0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,415 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -50515,23 +49563,6 @@ index 00000000000..bd420600634
 +    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"Alpha\" 0.5\n")), "/sh/p.slangp").ok);
 +}
 +
-+// Shader authors write notes at the end of these lines; RetroArch reads past them.
-+TEST(ShadercPreset, ACommentAfterAPragmasValuesIsNotRead) {
-+    const Files f{{"/sh/p.slangp", kPreset2},
-+                  {"/sh/a.slang", slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0 0.25 // with a step\n"
-+                                            "#pragma parameter B \"b\" 0.5 0.0 1.0 0.25// no space\n"
-+                                            "#pragma parameter C \"c\" 0.5 0.0 2.0 // without a step\n"
-+                                            "#pragma parameter D \"d\" 0.5 0.0 2.0// neither\n"
-+                                            "#pragma name First // its name\n")},
-+                  {"/sh/b.slang", slangPass("#pragma format R8G8B8A8_SRGB // sRGB\n")}};
-+    const Run r = runFront(f, "/sh/p.slangp");
-+    ASSERT_TRUE(r.ok) << r.error;
-+    EXPECT_EQ("A|a|0.5|0|1|0.25\nB|b|0.5|0|1|0.25\nC|c|0.5|0|2|0.2\nD|d|0.5|0|2|0.2\n",
-+              thimsy::shaderc::paramMetaText(r.front.params));
-+    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 // too few\n")), "/sh/p.slangp").ok);
-+    EXPECT_FALSE(runFront(one(slangPass("#pragma parameter A \"a\" 0.5 0.0 1.0x\n")), "/sh/p.slangp").ok);
-+}
-+
 +TEST(ShadercPreset, PassOptionsAndAliases) {
 +    const std::string preset =
 +        "shaders = 2\nshader0 = a.slang\nshader1 = b.slang\nalias0 = First\nfilter_linear0 = false\n"
@@ -50629,16 +49660,6 @@ index 00000000000..bd420600634
 +        twice["/sh/p" + std::to_string(i) + ".slangp"] = line + line;
 +    }
 +    EXPECT_NE(std::string::npos, runFront(twice, "/sh/p10.slangp").error.find("more than 256 files"));
-+}
-+
-+// A line doubled by hand: RetroArch keeps the first of two equal keys in a file.
-+TEST(ShadercPreset, TheFirstOfTwoEqualKeys) {
-+    const Run r = runFront(Files{{"/sh/p.slangp", std::string(kPreset1) + "shader0 = b.slang\n"},
-+                                 {"/sh/a.slang", slangPass()},
-+                                 {"/sh/b.slang", slangPass()}}, "/sh/p.slangp");
-+    ASSERT_TRUE(r.ok) << r.error;
-+    ASSERT_EQ(1u, r.front.preset.passes.size());
-+    EXPECT_EQ("/sh/a.slang", r.front.preset.passes[0].path);
 +}
 +
 +// Presets written by hand on a PC.
@@ -51017,10 +50038,10 @@ index 00000000000..de5fc0268b2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
 new file mode 100644
-index 00000000000..95d8d70ac37
+index 00000000000..4355a0a14f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,362 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -51170,7 +50191,7 @@ index 00000000000..95d8d70ac37
 +    "layout(set = 0, binding = 4) uniform sampler2D OriginalHistory1;\n"
 +    "void main() {\n"
 +    "  vec4 c = texture(First, vTexCoord) * texture(mask, vTexCoord) + texture(OriginalHistory1, vTexCoord);\n"
-+    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * global.OriginalHistorySize1.x;\n"
++    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * 0.0;\n"
 +    "}\n";
 +
 +}  // namespace
@@ -51182,9 +50203,6 @@ index 00000000000..95d8d70ac37
 +    // K joins the pass's one push-constant block (slang allows one).
 +    std::string first = slangPass("#pragma parameter K \"Knob\" 0.5 0.0 1.0 0.1\n");
 +    first.replace(first.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float K; }");
-+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+    first.replace(first.find(plain), plain.size(),
-+                  "void main() { FragColor = texture(Source, vTexCoord) * params.K * params.SourceSize.x; }");
 +    put("crt/a.slang", first);
 +    put("crt/b.slang", kSecondPass);
 +    put("crt/mask.tga", tga2x2());
@@ -51213,7 +50231,6 @@ index 00000000000..95d8d70ac37
 +    EXPECT_EQ(1, m->fragcoord_last);
 +    EXPECT_TRUE(hasBind(m, 0, "TUV.MVP", SB_BIND_MVP));
 +    EXPECT_TRUE(hasBind(m, 0, "TPF.SourceSize", SB_BIND_SOURCE_SIZE));
-+    EXPECT_TRUE(hasBind(m, 0, "TPF.K", SB_BIND_PARAM));
 +    EXPECT_TRUE(hasBind(m, 0, "Source", SB_BIND_SOURCE));
 +    EXPECT_TRUE(hasBind(m, 1, "First", SB_BIND_PASS_OUTPUT, 0));
 +    EXPECT_TRUE(hasBind(m, 1, "mask", SB_BIND_LUT));
@@ -51309,9 +50326,6 @@ index 00000000000..95d8d70ac37
 +    put("unknown.slangp", "shaders = 1\nshader0 = unknown.slang\n");
 +    std::string mystery = slangPass();
 +    mystery.replace(mystery.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float Mystery; }");
-+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+    mystery.replace(mystery.find(plain), plain.size(),
-+                    "void main() { FragColor = texture(Source, vTexCoord) * params.Mystery; }");
 +    put("unknown.slang", mystery);
 +    const CompileOutcome unk = compile("unknown.slangp");
 +    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, unk.status);
@@ -51341,50 +50355,6 @@ index 00000000000..95d8d70ac37
 +    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
 +    ASSERT_FALSE(out.messages.empty());
 +    EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
-+}
-+
-+TEST_F(ShadercTool, OnlyTheMembersAStageReadsAreBound) {
-+    // Twenty passes that each declare the preset's 200 parameters and read one, as the big bezel
-+    // presets do: 8000 lines if every member were named, far over SB_MAX_BINDS.
-+    const int passes = 20, count = 200;
-+    std::string pragmas, block;
-+    for (int i = 0; i < count; i++) {
-+        const std::string id = "P" + std::to_string(i);
-+        pragmas += "#pragma parameter " + id + " \"" + id + "\" 1.0 0.0 2.0 0.1\n";
-+        block += " float " + id + ";";
-+    }
-+    std::string preset = "shaders = " + std::to_string(passes) + "\n";
-+    for (int i = 0; i < passes; i++) {
-+        const std::string n = std::to_string(i);
-+        preset += "shader" + n + " = p" + n + ".slang\n";
-+        std::string pass = slangPass(pragmas);
-+        const std::string ubo = "uniform UBO { mat4 MVP; }";
-+        // An unread member that maps to nothing (Leftover) does not refuse the pass: RetroArch looks
-+        // only at the members that are read.
-+        pass.replace(pass.find(ubo), ubo.size(), "uniform UBO { mat4 MVP;" + block + " float Leftover; }");
-+        const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+        pass.replace(pass.find(plain), plain.size(),
-+                     "float level() { return global.P" + n + "; }\n"
-+                     "void main() { FragColor = texture(Source, vTexCoord) * level(); }");
-+        put("p" + n + ".slang", pass);
-+    }
-+    put("many.slangp", preset);
-+    const CompileOutcome out = compile("many.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    std::vector<sb_param> params(SB_MAX_PARAMS);
-+    std::vector<sb_bind> binds(SB_MAX_BINDS);
-+    std::unique_ptr<sb_manifest> m(new sb_manifest);
-+    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
-+    const std::string text = readFile(mCache + "/" + out.key + "/manifest");
-+    char err[256];
-+    ASSERT_EQ(SB_PARSE_OK, sb_manifest_parse(text.data(), text.size(), m.get(), err, sizeof(err))) << err;
-+    EXPECT_EQ(passes * 3, m->bind_count);  // MVP, the one parameter, Source
-+    EXPECT_TRUE(hasBind(m.get(), 7, "TUV.MVP", SB_BIND_MVP));
-+    EXPECT_TRUE(hasBind(m.get(), 7, "TUF.P7", SB_BIND_PARAM));
-+    EXPECT_TRUE(hasBind(m.get(), 7, "Source", SB_BIND_SOURCE));
-+    // The player still gets every parameter.
-+    EXPECT_EQ(count, m->param_count);
-+    EXPECT_NE(std::string::npos, readFile(mMeta).find("P199|P199|1|0|2|0.1\n"));
 +}
 +
 +TEST_F(ShadercTool, LegacyGlslPreset) {

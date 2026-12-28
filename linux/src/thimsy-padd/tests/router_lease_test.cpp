@@ -529,6 +529,72 @@ TEST(RouterHotkeyRelease, TheFourButtonsRunNothingAndTheGameGetsThemAll) {
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
 }
 
+// The same over an emulator whose profile has a menu: its key is sent once, as the first of L1 and R1 is let go.
+// The game never sees L1 and R1, and has Start and Select let go as the last of the four is pressed.
+TEST(RouterHotkeyRelease, TheFourButtonsOpenTheEmulatorsMenu) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "x", "actions": {"menu": {"driver": "key", "key": "TAB"}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "x";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_START, 1, 1000);
+    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_TR, 1, 1100);
+    a.key(a.buttons, BTN_TL, 1, 1200);
+    const auto& calls = a.host.calls;
+    EXPECT_TRUE(a.host.called("pad BTN_START 1"));
+    EXPECT_TRUE(a.host.called("pad BTN_SELECT 1"));
+    EXPECT_TRUE(a.host.called("pad BTN_START 0"));
+    EXPECT_TRUE(a.host.called("pad BTN_SELECT 0"));
+    EXPECT_FALSE(a.host.called("keys KEY_TAB 1"));
+    a.key(a.buttons, BTN_TR, 0, 1300);
+    EXPECT_TRUE(a.host.called("keys KEY_TAB 1"));
+    a.key(a.buttons, BTN_TL, 0, 1400);
+    a.router->tick(1500 * kMs);
+    a.key(a.buttons, BTN_START, 0, 1600);
+    a.key(a.buttons, BTN_SELECT, 0, 1700);
+    EXPECT_EQ(std::count(calls.begin(), calls.end(), "keys KEY_TAB 1"), 1);
+    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_START 0"), 1);
+    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_SELECT 0"), 1);
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
+    // And the next press of Start is the game's again.
+    a.key(a.buttons, BTN_START, 1, 2000);
+    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_START 1"), 2);
+}
+
+// Flycast opens its menu at Select's press by itself: its key goes out only when Select, pressed last, stayed
+// from it. The profile says so ("own_button").
+TEST(RouterHotkeyRelease, AMenuTheGameOpenedItselfIsNotClosedAgain) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(
+        R"({"id": "x", "actions": {"menu": {"driver": "key", "key": "TAB", "own_button": "BUTTON_SELECT"}}})", &p, &err))
+        << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "x";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.host.calls.clear();
+    int64_t t = 1000;
+    for (int code : {BTN_START, BTN_SELECT, BTN_TR, BTN_TL}) a.key(a.buttons, code, 1, t += 50);
+    for (int code : {BTN_TR, BTN_TL, BTN_START, BTN_SELECT}) a.key(a.buttons, code, 0, t += 50);
+    a.router->tick((t += 500) * kMs);
+    EXPECT_FALSE(a.host.called("keys KEY_TAB 1"));
+    EXPECT_TRUE(a.host.called("pad BTN_SELECT 1"));
+    a.host.calls.clear();
+    for (int code : {BTN_TR, BTN_TL, BTN_START, BTN_SELECT}) a.key(a.buttons, code, 1, t += 50);
+    for (int code : {BTN_TR, BTN_TL, BTN_START, BTN_SELECT}) a.key(a.buttons, code, 0, t += 50);
+    a.router->tick((t += 500) * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_TAB 1"));
+    EXPECT_FALSE(a.host.called("pad BTN_SELECT 1"));
+    for (const char* k : {"BTN_TL", "BTN_TR", "BTN_START"}) EXPECT_TRUE(a.host.called(std::string("pad ") + k + " 0")) << k;
+}
+
 // The menu raised with one shoulder button held: neither its hotkey nor the button, stuck, reaches anything.
 TEST(RouterHotkeyRelease, AWaitDroppedByTheMenuLeavesNoButtonDown) {
     Arc a({{pp::kOverlayPathKey, "a"}});

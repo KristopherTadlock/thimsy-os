@@ -1610,8 +1610,13 @@ void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>
 
 }  // namespace
 
+bool menuDriverIsKey(const std::string& driver) {
+    return driver.compare(0, 3, "key") == 0;   // key, key_toggle, key_hold, key_sequence
+}
+
 std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions, const ReaderEnv& env,
-                                 const PadModel& pad, const std::string& fn, bool tapIsBack) {
+                                 const PadModel& pad, const std::string& fn, bool tapIsBack,
+                                 const std::string& emulatorName) {
     std::vector<HotkeyRow> rows;
     auto prop = [&](const char* k, const char* def) {
         const std::string v = env.prop_(k);
@@ -1661,6 +1666,21 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
             if (a != Phys::kCount && b != Phys::kCount)
                 rows.push_back({pad.labelOf(a) + " + " + pad.labelOf(b), "Works in place of the function button for these"});
+        }
+        // L1 + R1 + Start + Select: the emulator's own menu, whatever the hotkey combo is.
+        const auto menu = actions.find("menu");
+        if (menu != actions.end() && menuDriverIsKey(menu->second) && !emulatorName.empty()
+                && on("sys.gammaos.bindings.enabled")) {
+            std::string keys;
+            for (const char* b : {"BUTTON_L1", "BUTTON_R1", "BUTTON_START", "BUTTON_SELECT"}) {
+                const Phys p = settingButton(b, pad);
+                if (p == Phys::kCount) {   // the pad lacks one of them
+                    keys.clear();
+                    break;
+                }
+                keys += (keys.empty() ? "" : " + ") + pad.labelOf(p);
+            }
+            if (!keys.empty()) rows.push_back({keys, emulatorName + " Menu"});
         }
     }
     if (tapIsBack) {
@@ -2172,7 +2192,7 @@ const std::vector<const char*>& uiStrings() {
         // hotkeys
         "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
         "Works in place of the function button for these", "Quick Menu", "Applications", "Shader on/off",
-        "Brightness", "Button map",
+        "Brightness", "Button map", "%s Menu",
         // the badge's notes, from the readers
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",

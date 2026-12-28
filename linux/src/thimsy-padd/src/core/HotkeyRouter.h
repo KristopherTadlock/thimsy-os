@@ -89,6 +89,7 @@ struct HotkeyAction {
     std::vector<uint16_t> mods;      // the modifiers' codes, in the profile's order
     int gapMs = 150;                 // key_sequence
     std::string command;             // retroarch_cmd
+    int ownButton = -1;              // menu: the emulator opens it with this button by itself (BTN_START, BTN_SELECT)
     bool badKey = false;             // a key or modifier name not known: the action sends nothing
     bool hasThen = false;
     Driver then = Driver::None;      // "then": exit, force_stop or none (no arguments)
@@ -179,6 +180,12 @@ class HotkeyRouter {
     const std::string& definition() const { return definition_; }
     // The game's profile (the built-in fallback when nothing runs).
     const HotkeyProfile& profile() const { return profiles_.forDefinition(definition_); }
+    // The game's profile has a "menu" action that is a key: L1 + R1 + Start + Select sends it. False for
+    // RetroArch, whose own setting opens its menu with those buttons ("menu" there is a command, for a game
+    // Nano's menu cannot reach): sending it too would open and close the menu.
+    bool opensMenu() const;
+    // The button that opens that menu in the emulator by itself, at its press ("own_button"); -1 for none.
+    int menuButton() const;
     // A stage runs this launch: exit, force_stop and retroarch_cmd go to it.
     void setStage(bool on) { stage_ = on; }
     // The game cannot take keys now: the menu is shown (intercept) or the device sleeps. A sequence

@@ -20,7 +20,7 @@ Hold the **Anbernic button**, or the **hotkey combo** (Start + Select by default
 - R is "forward" (save, fast forward) and L is "back" (load, rewind).
 - **Next disc** changes a multi-disc game started from an `.m3u` playlist to its next disc; on the last disc it stays there (RetroArch shows the disc number). There is no previous-disc hotkey. It works in RetroArch; standalone emulators show it as Not available ([Disc swap](#disc-swap)).
 - **A chord acts when the button that completes it is let go** (owner, 2026-12-27: "hotkeys are always on key release"), everywhere: over a game and in Nano's own menus, on Android and on Linux. Anbernic + R1 saves as R1 is let go, and Anbernic + the Button Map Button shows the map as that button is let go. It acts once however long the button was held, and also when the Anbernic button or the combo was let go before it. The button never reaches the game, neither its press nor its release. If the game ends, a menu opens, Universal Hotkeys is turned off or the controller goes while it is held, nothing runs. Volume with the Anbernic button (brightness) is not a hotkey and still acts on the press.
-- **Start + Select + L1 + R1 is nobody's hotkey**, in every game and whatever L1 and R1 are set to: on Linux it opens RetroArch's own menu ([below](#retroarchs-own-menu)). With Start + Select held, L1 alone still loads and R1 alone still saves, as that button is let go. The second of the two pressed while the first is still down makes it RetroArch's combo instead: the game gets both presses, nothing runs (not a third button's hotkey that was still held, nor the Quit Game Button's hold), the hold to quit does not start again, and no hotkey runs until Start and Select are let go. L1 and R1 held first and Start + Select after them are no chord at all, as with any other button already held.
+- **Start + Select + L1 + R1 opens the emulator's own menu**, pressed in any order, and is nobody's hotkey, whatever L1 and R1 are set to ([below](#an-emulators-own-menu)). With Start + Select held, L1 alone still loads and R1 alone still saves, as that button is let go. With all four down nothing else runs (not a third button's hotkey that was still held, nor the Quit Game Button's hold), the hold to quit does not start again, and no hotkey runs until Start and Select are let go. The menu opens as the first of L1 and R1 is let go. The game never has the four down together: the last one stays from it, and the others are let go in it. That holds too when one of them slipped and is pressed again last. RetroArch opens its menu itself and gets all four buttons; so does an app with no menu Thimsy can open.
 - **A button that starts chords acts on its own only when it is let go**, since until then it may still become a chord: the Anbernic button (the Quick Menu), Back, and Start + Select or the hotkey combo (the Quick Menu, in Nano's menus). Holds stay holds: 3 s to quit (or go Home; 2 s where the function button is the only one), the 1 s *Quit Game Button* hold, and the 10 s recovery.
 - Quit needs a 3 s hold with nothing else pressed, so it can't happen by accident. Any other key during the hold cancels it until every button is let go and the hold starts again.
 - Where the function button is Android's `HOME` key, its 3 s hold goes Home instead of quitting, with Universal Hotkeys on or off ([The function button is `HOME`](#the-function-button-is-home)). The hotkey combo's hold still quits; with Hotkey Combo Off no hold to quit is left there.
@@ -36,9 +36,9 @@ Hold the **Anbernic button**, or the **hotkey combo** (Start + Select by default
 - The game still sees the combo's two buttons: they can't be held back without delaying them (an L3 held to sprint, for one). The combo is not a chord when another pad button is already held (A + B + Start + Select resets many games; Start and Select count as other buttons when the combo is L3 + R3), or when its two buttons come from two controllers. The built-in controls count as one controller.
 - **Hotkey Combo** (Settings → Gamepad Settings → Hotkeys, `persist.gammaos.hotkeys.combo`): Start + Select (default), L3 + R3, or Off. Off leaves the Anbernic button's hotkeys only. L3 + R3 is offered only where the built-in controller has stick clicks (`"stick_clicks": false` in `device_keys.json` says it has none), and is a chord only when both go down within 200 ms, so an L3 held to sprint and a later R3 are not one. Start + Select has no such window.
 - With L3 + R3, put the hotkeys on shoulder buttons: a face button is hard to reach with both thumbs on the sticks. A hotkey or the Button Map Button can still be L3 or R3: Anbernic + L3 runs it, but the combo never makes a chord with its own buttons.
-- With L3 + R3 and Universal Hotkeys on, RetroArch's own menu moves off L3 + R3 to holding Start, so a chord doesn't also open that menu ([RetroArch's own menu](#retroarchs-own-menu)).
+- RetroArch's own menu stays on L1 + R1 + Start + Select with every Hotkey Combo. Only where L3 + R3 was picked for it in RetroArch, and Hotkey Combo is L3 + R3 with Universal Hotkeys on, does it move to holding Start, so a chord doesn't also open that menu ([RetroArch's own menu](#retroarchs-own-menu)).
 - Over a FinalBurn Neo arcade game the button map's hotkeys also show **Service menu**: FinalBurn Neo's own combo for the cabinet's service menu (its Diagnostic Input core option, Hold Start by default; arcade_controls_plan.md §7.6). It is the core's, not a Thimsy hotkey. Where Nano moved RetroArch's menu to Hold Start too, the map shows both on it; pick another Diagnostic Input (Quick Menu → Core Options) to keep them apart. MAME's service and test keys are keyboard keys and are not shown.
-- Select stays RetroArch's own hotkey button (Select + L2 / R2 / R1 / A) whatever the combo is.
+- RetroArch has no hotkeys of its own on the controller, on Android and Linux, apart from its menu's combination ([RetroArch's own menu](#retroarchs-own-menu)). On Android, a RetroArch config whose Select hotkeys the user had changed keeps them.
 - What L3 + R3 also does in some emulators: M64Plus FZ's default profile has L3 = Z and R3 = Start, so the combo presses Z and Start (the game pauses); PS2 and PS1 DualShock games get both stick clicks at once.
 - In WatermelonDS and Azahar, L3 swaps the screens and R3 goes to the next screen profile (dslayout53-8). With the combo on L3 + R3 (and Universal Hotkeys on) Nano takes those two binds off, so a combo chord does not also swap and cycle the screens, and puts them back when the combo changes. Only the binds Nano made: an L3 or R3 bind the user set stays (and then fires with the chord). A combo change made during a DS or 3DS game (from the Quick Menu) takes effect at the next game start: provisioning leaves a running emulator alone, and the emulator keeps its binds in memory until it closes.
 - On the touchscreen, a two-finger tap opens or closes the Quick Menu, and a three-finger tap opens or closes the Applications view, in Nano's own menus (not over a game or app).
@@ -49,9 +49,10 @@ Each emulator has its own hotkeys, or none. A per-emulator **profile** turns the
 
 It opens and closes with a combination of RetroArch's own (`input_menu_toggle_gamepad_combo`), which RetroArch reads on every player's port. Thimsy only leaves the buttons to it.
 
-- **Linux: L1 + R1 + Start + Select** (3; owner, 2026-12-27). New installs have it in the first-boot file. An existing config gets it once, while RetroArch isn't running (the `onceIfDefault` rule in RetroArch's profile): one with None (0, RetroArch's own default), L3 + R3 (2) or the Hold Start (7) Nano itself had put there. After that the setting is the user's, in RetroArch under Settings → Input → Hotkeys → Menu Toggle (Controller Combo), None and L3 + R3 included.
-- **Android: L3 + R3** (2), as before. The owner wants L1 + R1 + Start + Select there too, but it does not work beside RetroArch's own Select hotkeys (Select + L2, R2, R1 and the right face button), which Thimsy ships: Select is RetroArch's hotkey button, and RetroArch stops reading the pad's buttons a moment after it goes down, so the menu would not open, and Select + R1 toggles fast forward. The owner decides whether those four go (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3).
-- **L3 + R3 while Hotkey Combo is L3 + R3** and Universal Hotkeys is on: Nano moves it to holding Start (2 → 7, in the default config and in the one Nano's launches pass) and puts 2 back when the combo changes or Universal Hotkeys goes off. It marks its own 7 in `persist.gammaos.hotkeys.ra_combo_moved`, so a 7 or anything else the user picked is never changed. It looks when the home starts, and when one of the two settings is changed while RetroArch isn't running; Linux's once-only step runs before it. The button map shows whichever combo is set.
+- **L1 + R1 + Start + Select** (3; owner, 2026-12-27), on Linux and Android. New installs have it. An existing config gets it once, while RetroArch isn't running. After that the setting is the user's, in RetroArch under Settings → Input → Hotkeys → Menu Toggle (Controller Combo), None and L3 + R3 included.
+- **Linux, existing config:** changed from None (0, RetroArch's own default), L3 + R3 (2) or the Hold Start (7) Nano itself had put there (the `onceIfDefault` rule in RetroArch's profile).
+- **Android, existing config:** RetroArch's own Select hotkeys (Select + L2, R2, R1, L1, the face buttons, R3 and the right stick) go in the same step, because RetroArch stops reading the pad a moment after its hotkey button goes down and the menu would not open. Thimsy's Start + Select + R1, L1, R2 and L2 do fast forward, rewind, save and load. It is all or nothing: if the user had changed the combination, the hotkey button or any of those hotkeys, or a core's or game's override has a hotkey of its own, the config stays as it is. Two of those hotkeys are set to a button no controller has (1000) instead of none, so that a controller's own RetroArch profile does not bring a menu or fast forward button back. The line `thimsy_menu_combo_set = "true"` in `retroarch.cfg` says the step was done (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3).
+- **L3 + R3 while Hotkey Combo is L3 + R3** and Universal Hotkeys is on: Nano moves it to holding Start (2 → 7, in the default config and in the one Nano's launches pass) and puts 2 back when the combo changes or Universal Hotkeys goes off. It marks its own 7 in `persist.gammaos.hotkeys.ra_combo_moved`, so a 7 or anything else the user picked is never changed. It looks when the home starts, and when one of the two settings is changed while RetroArch isn't running. The once-only step above runs before it. While RetroArch's folder is on a card that is out, the mark is kept until the card is back. The button map shows whichever combo is set.
 - **In the menu, on Linux,** the right button (printed A on the RG ARC-D) confirms and the bottom one goes back: `menu_swap_ok_cancel_buttons = "false"`, written once, as the combination. Android's setting is left as it is.
 
 ## Players: Thimsy's hotkeys are player 1's; emulator binds are unchanged
@@ -86,10 +87,12 @@ a controller with no motor). Only player 1 drives that screen.
 - **Thimsy's own hotkeys and menus belong to player 1.** The chords above,
   the Quick Menu, Nano's and Android's menus: player 1 only. A player 2
   pressing Start + Select + R1 just sends those buttons to the game.
-- **Each emulator's own hotkey binds and menu buttons are left exactly as
-  shipped.** Nothing in the player setup writes or moves them. Who reaches
+- **The player setup leaves each emulator's own hotkey binds and menu
+  buttons exactly as shipped.** Nothing in it writes or moves them.
+  (RetroArch's own Select hotkeys went on 2026-12-27, for its menu's
+  sake: [RetroArch's own menu](#retroarchs-own-menu).) Who reaches
   them follows from the players: a bind an emulator reads only on player
-  1's port (RetroArch's Select + ... hotkeys) is player 1's; a bind it
+  1's port (a hotkey the user sets in RetroArch) is player 1's; a bind it
   reads from every controller (RetroArch's menu combo, Joey64's hotkey
   button, Flycast's Select menu) still answers every player, as it answered
   every controller before; a menu on **Back or Guide** (Joey64's pause menu,
@@ -161,7 +164,8 @@ It runs while a game is in front (`app_launched`, overlay down, screen on):
 4. **Hold to quit:** the Anbernic button held on its own for 3 s runs quit, and its release opens nothing. Any other key pressed during the hold cancels it; one already held when the button went down does not. With Universal Hotkeys off there is no hold to quit, and a release within 10 s opens the Quick Menu as before. Where the button is Android's `HOME` key the hold goes Home instead, with hotkeys on or off, and a release opens the Quick Menu only within 3 s ([The function button is `HOME`](#the-function-button-is-home)). The 10 s emergency recovery hold (BACK, `BUTTON_MODE`, or the function button on a device with no Back) is unchanged, and checks the key is still down when it fires. It also works while Nano's overlay holds input back (`sys.gammaos.nano.drop_input`, which a crash can leave set): `BUTTON_MODE`, F10 and `HOME` get through to it then, as Back does, so it works where the recovery key is the function button. They get through only for the hold: while Nano holds input they don't reach the app, raise the Quick Menu or go Home. Injected keys (a hotkey's own, `input keyevent`) neither start nor cancel it. The D-pad reaches Android as a hat axis, so over an Android app it doesn't cancel a hold.
 5. **The hotkey combo** (Start + Select by default): the second of the two pressed while the other is held, from the same controller, with no other pad button down, arms the chord. With a stick click in the pair (L3 + R3) the second must come within 200 ms of the first. Both keys still reach the app. Their down state is tracked from the key events, and a chord whose key-ups went missing (the overlay holds them back) is dropped at the next key. The decision is `ThimsyDeviceKeys.comboStep`, held to the same cases as Nano's (`NanoHotkeyCombo.h`).
    - A hotkey button pressed while both are held is swallowed like an Anbernic chord and runs its hotkey when it is let go. Any other key reaches the app. A game's own combination that starts with the combo and then adds one hotkey button runs that hotkey instead; another combo, or Off, avoids that.
-   - With Start + Select, L1 and R1 both down run nothing (RetroArch's own combo for its menu, and L + R + Start + Select, which resets DS games). Whatever another button still waited for is forgotten, the Quit Game Button's 1 s included. The first of the two was kept back at its press, so the second one's press gives it to the app first (`InputManagerService.giveBackKey`), then passes itself; both key-ups pass. Until Start and Select are let go no hotkey runs (`ComboState.noop`).
+   - With L1, R1, Start and Select all down on one controller, in whatever order, the emulator's menu is meant. Whatever another button still waited for is forgotten, the Quit Game Button's 1 s included, and until Start and Select are let go no hotkey runs (`ComboState.noop`). If the profile of the app in front has a `menu` action (`ThimsyHotkeyController.hasMenu`), the press that completes the four is swallowed (`lastOfFour`), the others are let go in the app with real key-ups (`nanoLetGo`), and the action runs once, as the first of L1 and R1 is let go; with an `own_button` in the profile only if that button is the swallowed one. If it has none (RetroArch, which opens its own, and L + R + Start + Select, which resets DS games in an app with no profile), the app gets all four: with Start + Select first, L1 or R1 was kept back at its press, so the other one's press gives it to the app first (`InputManagerService.giveBackKey`), then passes itself. Start and Select go ahead of it if they are still held, because keeping the first one made InputDispatcher cancel them in the app.
+   - Where the Hotkey Combo is L3 + R3 or Off, a second chord (`mNanoMenuCombo`) does only this on Start + Select: no hotkeys, no hold to quit.
    - Held for 3 s with nothing else pressed, it runs quit. Any other key, or one of its buttons pressed again, cancels the hold until both are let go.
    - It never opens the Quick Menu over a game.
    - The setting is read at each of its keys. A chord made with a combo that has since changed is dropped.
@@ -244,6 +248,7 @@ Profiles are JSON files, one per emulator:
 - **Key names:** Android `KeyEvent` names without `KEYCODE_` (`F2`, `SPACE`, `R`).
 - **Shared keys:** the profiles use F2 save, F4 load, F6 fast forward, F7 rewind and F8 quit, except RetroArch, which keeps its own defaults. RetroArch's disc keys are Page Up (open and close the disc tray) and Page Down (next disc) ([Disc swap](#disc-swap)).
 - **Actions:** `save_state`, `load_state`, `fast_forward`, `rewind`, `quit` and `disc_next`. Every shipped profile names all six; an action a profile leaves out counts as Not available.
+- **`menu`** (an action too): the key that opens the emulator's own menu, sent for L1 + R1 + Start + Select. Every shipped profile but the fallback has exactly one of `menu`, `menu_elsewhere` (the emulator opens it itself; says how) and `no_menu` (says why); `test_data_lint` checks it. `"own_button": "BUTTON_SELECT"` in it names the one of Start and Select that opens and closes the menu in the emulator by itself (Flycast): the key is sent only when that button was the last of the four, the one the emulator did not get.
 - **`pause`** (optional): how Nano pauses this emulator under its overlay, `{"driver": ..., "fallback": ...}` ([below](#the-game-pauses-under-the-overlay)). Without it: `appctl`, then `none`.
 
 ### The game pauses under the overlay
@@ -333,7 +338,7 @@ The user's own bindings are never replaced in `add` mode: a hotkey whose setting
 | Button Map Button | `persist.gammaos.hotkeys.buttonmap` | Bottom (B) (`FACE_SOUTH`) |
 | Switch Screen Button | `persist.gammaos.hotkeys.screen` | Top (X) (`FACE_NORTH`); acts in Dual Screen mode only |
 | Disc Swap Button | `persist.gammaos.hotkeys.disc` | Left (Y) (`FACE_WEST`); the same options as Button Map Button, Off stored as `NONE` |
-| Emulator Support | read-only: each profile, what works and its note | — |
+| Emulator Support | read-only: each profile, what works, the buttons that open its own menu where Thimsy sends them, and its note | — |
 
 - A button can be A, B, X, Y, L1, R1, L2, R2, L3, R3, or Off. Start and Select are reserved for Anbernic + Start and Anbernic + Select, and a D-pad direction does nothing over apps (the D-pad reaches Android as a hat axis, which `PhoneWindowManager` never sees); a hotkey set to one of these earlier is turned Off.
 - Button Map Button, Switch Screen Button and Disc Swap Button are stored by position (`FACE_SOUTH`, `FACE_EAST`, `FACE_WEST`, `FACE_NORTH`), not as keycodes, so ABXY Swap never moves them.
@@ -372,6 +377,43 @@ Dolphin's Wii controls (wiictl53, README "Wii controls in Dolphin") leave these 
 Thimsy Wii layout binds the Anbernic button, Mode, L2/R2 as keys, or the virtual F2/F4/F6 keys. The
 Wii Remote's Home is **Select held, then R3**, not Start + Select: the hotkey combo (Start + Select by
 default) reaches the game, so a combo hotkey would have opened the Wii's Home menu too.
+
+### An emulator's own menu
+
+L1 + R1 + Start + Select, in any order, opens it as the first of L1 and R1 is let go (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-8). Pressed again with the menu open, the emulator gets the same key again, which closes the menu in most of them (not in ScummVM). It works with every Hotkey Combo setting, L3 + R3 and Off included. With Universal Hotkeys or Controller Bindings off nothing is sent, and only RetroArch's own combination works. A game's own use of the four (a soft reset in many GBA and DS games) does not reach an emulator with a menu while both are on.
+
+**Android** (the profile's `menu` action). "Read" means read in the source of the shipped version; none has been tried on a device.
+
+| Emulator | Sent | What it does | How sure |
+|---|---|---|---|
+| RetroArch | nothing | its own setting opens and closes its menu | – |
+| Dolphin | Back | opens and closes the in-game menu | read |
+| Dolphin MMJR | Back | the same; a long press would stop the game, the 100 ms tap does not | nearly sure: read in public copies |
+| Azahar 2127.1.1 | Back | opens and closes the side menu | read |
+| ARMSX2 2.9.2 | Back | a press under 0.7 s opens the menu, Back closes it; a hotkey the user put on Back comes first | read |
+| Flycast 2.7 | Back, only if Select was the last of the four | opens and closes its menu. Flycast's own Select does too, by itself: with Select pressed earlier the menu is open already and nothing is sent. If you took Select off the menu in Flycast, press it last | read |
+| hakuX | Back | opens its menu; Back closes it | read |
+| Joey64 0.2.14 | Back | opens its pause menu. A Joey64 used before the update still has its own hotkeys on Select + L1 (load), R1 (save) and Start (quit), and all but the last of the four can reach it: one pressed after Select loads, saves or quits. Change them in its Controls > Hotkeys; until then open its menu with Back | read |
+| M64Plus FZ 3.0.335 | Menu | opens its in-game menu. Not Back, which leaves the game when its "in-game menu is swipe gesture" setting is on | nearly sure: read in 3.0.249, the newest public source. A second press closes the menu only if the game still has the focus |
+| PPSSPP 2.0 | Back | opens the pause screen, Back returns | read |
+| ScummVM 2026.3.0 | Ctrl+F5 | its main menu's default key (Back means "skip" there). Start opens the same menu at its press, and the key then does nothing more, so the menu stays open. Select may show ScummVM's on-screen keyboard | read; not if the user bound another key |
+| SeedlessDS 1.0.1 | Back | opens its menu, unless its setting that turns the Back button off is on | read |
+| Vita3K | Back | opens and closes its menu; the game is not paused | read |
+| WatermelonDS 0.8.0.rc3 | Back | opens its pause menu, or closes its rewind screen if that is open; an input the user put on Back comes first | read |
+| YabaSanshiro 2 1.20.55 | Back | opens and closes its menu | nearly sure: read in a public copy and Thimsy's own patch |
+| Any other app | nothing | the app gets the four buttons | – |
+
+**Linux:**
+
+| Emulator | Sent |
+|---|---|
+| RetroArch | nothing: its own setting opens its menu |
+| PPSSPP | Esc |
+| Flycast | Tab, only if Select was the last of the four: its own Select opens the menu too |
+| ScummVM | Ctrl+F5; its own Start opens the same menu |
+| Joey64 | Back |
+| SeedlessDS | Esc |
+| Mupen64Plus, YabaSanshiro 2, ports | nothing: they have no menu, and the game gets the four buttons |
 
 ## Rewind
 
@@ -590,7 +632,7 @@ Other routes to the Quick Menu in Nano's menus, which no setting turns off: Star
 
 Android's Back opens an emulator's own menu; handhelds on the Linux build often have no Back button. So on Linux the Quick Menu has two rows Android does not (docs/linux/DECISIONS.md CU-ARCD-PAD-MENUS):
 
-- **"<Emulator> Menu"**, after Power and Button Map, over PPSSPP, Flycast, ScummVM, Joey64 and SeedlessDS, with a game or opened from Applications: the Quick Menu closes, the game runs on, and half a second later the emulator's menu opens (its profile's `menu` action). RetroArch has no row: its menu has its own button combination, and **Applications → RetroArch** opens it without a game. Mupen64Plus and YabaSanshiro 2 have no menu to open there.
+- **"<Emulator> Menu"**, after Power and Button Map, over PPSSPP, Flycast, ScummVM, Joey64 and SeedlessDS, with a game or opened from Applications: the Quick Menu closes, the game runs on, and half a second later the emulator's menu opens (its profile's `menu` action). L1 + R1 + Start + Select does the same without the Quick Menu. RetroArch has no row: those four buttons are its own, and **Applications → RetroArch** opens it without a game. Mupen64Plus and YabaSanshiro 2 have no menu to open there.
 - **Controller → Mouse Mode**, over any game or app but the browser: the D-pad or the left stick moves a mouse pointer until it is turned off or the game ends. *Select + R1 held for 2 seconds* does the same without the menu. A short message says when it turns on or off. Needs *Controller Bindings*: with it off the row is not shown.
 
 ScummVM needs neither on a handheld without sticks: the D-pad moves its own pointer there and A clicks. Games played with directions (Grim Fandango, Little Big Adventure, Full Throttle's bike fights and others) keep the D-pad for that; Mouse Mode is there for them.
@@ -624,6 +666,7 @@ The Quick Menu is drawn by Nano's overlay with the GPU. A game or emulator that 
 2. Write a profile:
    - `actions` sends unused keys;
    - `provision` binds those keys in the emulator's file;
+   - `menu` is the key that opens the emulator's own menu, read in its source. Never send Back where it leaves the game, asks to quit or reaches the game as a key: use the emulator's menu key, or `no_menu` with the reason. If the emulator's own Start or Select opens and closes the menu, name it in `own_button`;
    - `note` says anything a user should know.
 3. Copy it to `/data/system/gammaos/hotkeys/`. The framework picks it up on the next hotkey; Nano binds the keys the next time it comes to the front. Then test it.
 4. Ship it in `mods/hotkeys/`.
@@ -643,10 +686,10 @@ On the device, for each emulator:
    - on a device whose function button is `HOME` (KT-R1, ZPG A1, Pocket Micro): a tap opens the Quick Menu, a 3 s hold goes Home over a game (RetroArch saves first) and in Nano's menus, with Universal Hotkeys on and off, and with Toolbox's switch showing a fixed On;
    - Toolbox's switch off turns Kiosk Mode off, and Kiosk Mode on turns the switch back on;
    - the combo + R1 saves, and the combo released opens nothing in a game;
-   - with Hotkey Combo set to L3 + R3 (the device checks in hotkey_combo_plan.md section 9): L3 + R3 + R1 saves; L3 held, R3 a second later, then R1 does not; Start + Select + R1 does not; on Linux RetroArch's menu still opens with L1 + R1 + Start + Select; on Android, and on Linux with L3 + R3 picked in RetroArch, it opens on holding Start, and `retroarch.cfg` has `input_menu_toggle_gamepad_combo = "7"` until the combo goes back;
+   - with Hotkey Combo set to L3 + R3 (the device checks in hotkey_combo_plan.md section 9): L3 + R3 + R1 saves; L3 held, R3 a second later, then R1 does not; Start + Select + R1 does not; RetroArch's menu still opens with L1 + R1 + Start + Select; with L3 + R3 picked in RetroArch it opens on holding Start, and `retroarch.cfg` has `input_menu_toggle_gamepad_combo = "7"` until the combo goes back;
    - every hotkey acts as its button is let go, not at its press: Anbernic + R1 held for a while saves only on the release, and so does the combo + R1; Anbernic + Select, + Start and + the Button Map Button too, over a game and in Nano's menus;
-   - on Linux RetroArch's menu opens and closes with L1 + R1 + Start + Select, in whatever order they are pressed: no state is saved or loaded, the game doesn't quit, and no button stays pressed in the game;
-   - the same four buttons in PPSSPP and a DS game run no hotkey;
+   - RetroArch's menu opens and closes with L1 + R1 + Start + Select, in whatever order they are pressed: no state is saved or loaded, the game doesn't quit, and no button stays pressed in the game;
+   - in each emulator of the table L1 + R1 + Start + Select opens its menu once, in several orders of pressing, as the first shoulder button is let go, and no button stays pressed in the game after the menu is closed;
    - Anbernic + an unmapped button does nothing;
    - the 10 s emergency hold still recovers, with Nano's overlay up too;
    - Anbernic + Back over an app opens nothing and, with Universal Hotkeys on, doesn't go back;

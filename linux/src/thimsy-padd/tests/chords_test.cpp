@@ -627,6 +627,234 @@ TEST_F(ChordsTest, AGivenBackPressIsSaidOnce) {
     EXPECT_EQ(chords.takeGiven(kPad), Codes{});
 }
 
+// Over an emulator whose menu padd opens (setOwnMenu): the last of the four stays from the game, and the
+// others it has are let go in it then.
+TEST_F(ChordsTest, TheFourButtonsOpenTheEmulatorsMenuAndLeaveNoneDown) {
+    chords.setOwnMenu(true);
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 400));
+    EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_SELECT, BTN_START}));
+    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});  // said once
+    tick(9000);  // no hold to quit
+    EXPECT_EQ(chords.takeGiven(kPad), Codes{});
+    EXPECT_TRUE(actions.empty());  // nothing before the release
+    key(kPad, BTN_TR, false, 9100);
+    EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
+    key(kPad, BTN_TL, false, 9200);
+    EXPECT_FALSE(key(kPad, BTN_TR2, true, 9300));  // no hotkey until both are up
+    key(kPad, BTN_TR2, false, 9400);
+    key(kPad, BTN_START, false, 9500);
+    key(kPad, BTN_SELECT, false, 9600);
+    tick(30000);
+    EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+}
+
+TEST_F(ChordsTest, TheMenusButtonsInOneReportOpenItOnce) {
+    chords.setOwnMenu(true);
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_EQ(report(kPad, {{BTN_TL, true}, {BTN_TR, true}}, 100), (Codes{BTN_TL, BTN_TR}));
+    report(kPad, {{BTN_TL, false}, {BTN_TR, false}, {BTN_SELECT, false}, {BTN_START, false}}, 200);
+    EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+}
+
+// In each of the 24 orders the game never has all four, has none left once the last is pressed, and the menu
+// opens once. An emulator that opens it with Select by itself gets the key only when Select stayed from it.
+TEST_F(ChordsTest, TheMenuOpensInEveryOrder) {
+    int64_t t = 0;
+    for (int own : {-1, BTN_SELECT}) {
+        chords.setOwnMenu(true, own);
+        std::vector<uint16_t> order = {BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
+        std::sort(order.begin(), order.end());
+        int orders = 0;
+        do {
+            SCOPED_TRACE(std::to_string(own) + ": " + std::to_string(order[0]) + " " + std::to_string(order[1]) + " " +
+                         std::to_string(order[2]) + " " + std::to_string(order[3]));
+            ++orders;
+            actions.clear();
+            Codes game;
+            for (uint16_t code : order) {
+                if (!key(kPad, code, true, t += 50)) game.insert(code);
+                EXPECT_LT(game.size(), 4u);
+                EXPECT_EQ(chords.takeGiven(kPad), Codes{});
+                for (uint16_t c : chords.takeLetGo(kPad)) EXPECT_EQ(game.erase(c), 1u);
+            }
+            EXPECT_EQ(game, Codes{});
+            EXPECT_TRUE(actions.empty());
+            for (uint16_t code : order) key(kPad, code, false, t += 50);
+            EXPECT_EQ(actions, own < 0 || order[3] == own ? Strings{"hotkey menu -1"} : Strings{});
+        } while (std::next_permutation(order.begin(), order.end()));
+        EXPECT_EQ(orders, 24);
+    }
+}
+
+// Start or Select slips while L1 or R1 waits, and is pressed again last: the four are down then, so the menu
+// opens, and the game never has them all.
+TEST_F(ChordsTest, TheMenuOpensWhenStartOrSelectIsPressedAgain) {
+    int64_t t = 0;
+    for (uint16_t slips : {BTN_START, BTN_SELECT}) {
+        for (uint16_t first : {BTN_TL, BTN_TR}) {
+            SCOPED_TRACE(std::to_string(slips) + " " + std::to_string(first));
+            const uint16_t second = first == BTN_TL ? BTN_TR : BTN_TL;
+            const uint16_t stays = slips == BTN_START ? BTN_SELECT : BTN_START;
+            chords.setOwnMenu(true);
+            actions.clear();
+            key(kPad, BTN_START, true, t += 1000);
+            key(kPad, BTN_SELECT, true, t += 50);
+            EXPECT_TRUE(key(kPad, first, true, t += 50));
+            key(kPad, slips, false, t += 50);
+            EXPECT_FALSE(key(kPad, second, true, t += 50));
+            EXPECT_EQ(chords.takeGiven(kPad), Codes{first});  // two shoulder buttons, so far
+            EXPECT_TRUE(key(kPad, slips, true, t += 50));
+            EXPECT_EQ(chords.takeLetGo(kPad), (Codes{first, second, stays}));
+            key(kPad, first, false, t += 50);
+            EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+            for (uint16_t code : Codes{second, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 50);
+            EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+
+            // With no menu the game has the four, and no hotkey runs until Start and Select are let go.
+            chords.setOwnMenu(false);
+            actions.clear();
+            key(kPad, BTN_START, true, t += 1000);
+            key(kPad, BTN_SELECT, true, t += 50);
+            key(kPad, first, true, t += 50);
+            key(kPad, slips, false, t += 50);
+            key(kPad, second, true, t += 50);
+            EXPECT_FALSE(key(kPad, slips, true, t += 50));
+            EXPECT_EQ(chords.takeGiven(kPad), Codes{first});
+            EXPECT_FALSE(key(kPad, BTN_TR2, true, t += 50));
+            tick(t += 5000);
+            for (uint16_t code : Codes{BTN_TR2, first, second, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 50);
+            EXPECT_TRUE(actions.empty());
+        }
+    }
+}
+
+// After the menu opened, with Start held on: the press that completes the four again is kept too.
+TEST_F(ChordsTest, TheGameNeverHasTheFourAfterTheMenuEither) {
+    chords.setOwnMenu(true);
+    int64_t t = 0;
+    for (uint16_t code : {BTN_START, BTN_SELECT, BTN_TL, BTN_TR}) key(kPad, code, true, t += 50);
+    for (uint16_t code : {BTN_TL, BTN_TR, BTN_SELECT}) key(kPad, code, false, t += 50);
+    chords.takeLetGo(kPad);
+    for (uint16_t code : {BTN_SELECT, BTN_TL}) EXPECT_FALSE(key(kPad, code, true, t += 50));
+    EXPECT_TRUE(key(kPad, BTN_TR, true, t += 50));
+    EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_TL, BTN_SELECT, BTN_START}));  // Start has been since the menu
+    for (uint16_t code : {BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) key(kPad, code, false, t += 50);
+    EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+}
+
+// Over RetroArch, or a program with no menu, the game has all four in every order, and nothing runs.
+TEST_F(ChordsTest, WithNoMenuTheGameHasAllFourInEveryOrder) {
+    int64_t t = 0;
+    std::vector<uint16_t> order = {BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
+    std::sort(order.begin(), order.end());
+    do {
+        Codes game;
+        for (uint16_t code : order) {
+            if (!key(kPad, code, true, t += 50)) game.insert(code);
+            for (uint16_t c : chords.takeGiven(kPad)) game.insert(c);
+            EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
+        }
+        EXPECT_EQ(game.size(), 4u);
+        for (uint16_t code : order) key(kPad, code, false, t += 50);
+        EXPECT_TRUE(actions.empty());
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+
+// A button the game was not let go of here is not: another controller's.
+TEST_F(ChordsTest, TheFourMustBeOneControllers) {
+    chords.setOwnMenu(true);
+    key(kPad, BTN_TL, true, 0);
+    key(kPad, BTN_START, true, 10);
+    key(3, BTN_TR, true, 20);
+    EXPECT_FALSE(key(3, BTN_SELECT, true, 30));
+    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
+    EXPECT_EQ(chords.takeLetGo(3), Codes{});
+    key(kPad, BTN_TL, false, 100);
+    key(3, BTN_TR, false, 110);
+    EXPECT_TRUE(actions.empty());
+}
+
+// What drops a hotkey that waits drops the menu too: a view opening, the game ending, the pad going.
+TEST_F(ChordsTest, AMenuThatWaitsIsDroppedAsAHotkeyIs) {
+    int64_t t = 0;
+    for (int how = 0; how < 4; ++how) {
+        SCOPED_TRACE(how);
+        chords.setOwnMenu(true);
+        chords.setGameRunning(true);
+        key(kPad, BTN_START, true, t += 1000);
+        key(kPad, BTN_SELECT, true, t += 10);
+        EXPECT_TRUE(key(kPad, BTN_TL, true, t += 10));
+        EXPECT_TRUE(key(kPad, BTN_TR, true, t += 10));
+        EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_SELECT, BTN_START}));
+        if (how == 0) chords.setMenuShown(true);
+        else if (how == 1) chords.setGameRunning(false);
+        else if (how == 2) chords.controllerGone(kPad);
+        else chords.keysGone(kPad, {BTN_TL, BTN_TR});
+        for (uint16_t code : {BTN_TL, BTN_TR, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 10);
+        if (how == 0) chords.setMenuShown(false);
+        EXPECT_TRUE(actions.empty());
+        EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
+    }
+}
+
+// The hotkey combo on L3 + R3, or off: Start + Select has no hotkeys and no hold to quit, and with L1 and R1
+// it still opens the menu.
+TEST_F(ChordsTest, TheMenuOpensWhateverTheComboIs) {
+    chords.setOwnMenu(true);
+    int64_t t = 0;
+    for (const char* combo : {"BUTTON_THUMBL+BUTTON_THUMBR", "NONE"}) {
+        SCOPED_TRACE(combo);
+        ChordConfig c = chords.config();
+        c.combo = android::hkcombo::resolve(combo, "", true);
+        chords.setConfig(c);
+        actions.clear();
+        key(kPad, BTN_START, true, t += 1000);
+        key(kPad, BTN_SELECT, true, t += 10);
+        tick(t += 5000);
+        EXPECT_FALSE(key(kPad, BTN_TR2, true, t += 10));  // the game's
+        key(kPad, BTN_TR2, false, t += 10);
+        EXPECT_FALSE(key(kPad, BTN_TL, true, t += 10));   // the game's too: it has no hotkey here
+        EXPECT_TRUE(key(kPad, BTN_TR, true, t += 10));
+        EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_TL, BTN_SELECT, BTN_START}));
+        EXPECT_TRUE(actions.empty());
+        key(kPad, BTN_TL, false, t += 10);
+        EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+        for (uint16_t code : {BTN_TR, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 10);
+        // Over a game with no menu the four are the game's, as with the combo.
+        chords.setOwnMenu(false);
+        key(kPad, BTN_START, true, t += 10);
+        key(kPad, BTN_SELECT, true, t += 10);
+        EXPECT_FALSE(key(kPad, BTN_TL, true, t += 10));
+        EXPECT_FALSE(key(kPad, BTN_TR, true, t += 10));
+        for (uint16_t code : {BTN_TL, BTN_TR, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 10);
+        chords.setOwnMenu(true);
+        EXPECT_EQ(actions, Strings{"hotkey menu -1"});
+        EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
+    }
+}
+
+// Universal Hotkeys off, or the Quick Menu's Controller Bindings off: Thimsy sends nothing, and the four
+// buttons are the game's.
+TEST_F(ChordsTest, NoMenuWithHotkeysOrBindingsOff) {
+    chords.setOwnMenu(true);
+    const ChordConfig all = chords.config();
+    for (bool hotkeysOff : {true, false}) {
+        SCOPED_TRACE(hotkeysOff);
+        ChordConfig c = all;
+        if (hotkeysOff) c.hotkeysEnabled = false;
+        else c.bindings = false;
+        chords.setConfig(c);
+        for (uint16_t code : {BTN_START, BTN_SELECT, BTN_TL, BTN_TR}) EXPECT_FALSE(key(kPad, code, true, 0));
+        for (uint16_t code : {BTN_TL, BTN_TR, BTN_START, BTN_SELECT}) key(kPad, code, false, 100);
+        EXPECT_TRUE(actions.empty());
+    }
+}
+
 TEST_F(ChordsTest, AStickClickComboNeedsItsWindow) {
     ChordConfig c = chords.config();
     ASSERT_TRUE(android::hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &c.combo));

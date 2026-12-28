@@ -334,13 +334,9 @@ PY
 # disconnect workaround on so a re-created slot device is recovered by name
 # onto its old port. Existing installs get the same keys once from Nano
 # (mods/hotkeys/retroarch.json, onceIfDefault). No hotkey or menu key is
-# touched: the menu combo, the Select hotkey binds and all_users_control_menu
-# stay as shipped (req 10), and input_playerN_joypad_index is left to
-# RetroArch's exit save. The menu combo cannot be Linux's L1 + R1 + Start +
-# Select (3) while Select is RetroArch's hotkey button (input_enable_hotkey_btn
-# 109): RetroArch stops reading the pad's buttons 5 frames after Select goes
-# down, so that menu would not open, and Select + R1 toggles fast forward
-# (docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3, the owner's decision).
+# touched here (the next step has them), all_users_control_menu stays as
+# shipped (req 10), and input_playerN_joypad_index is left to RetroArch's
+# exit save.
 python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
@@ -382,6 +378,17 @@ with open(path, "w", newline="") as f:
     f.write("".join(out))
 print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
 PYEOF
+
+# RetroArch's menu opens with L1 + R1 + Start + Select, as on Linux (the owner,
+# 2026-12-27; docs/linux/DECISIONS.md CU-ARCD-RA-MENU-3). It cannot while
+# Select is RetroArch's hotkey button, so that button and every pad hotkey it
+# guards are taken out together: with the hotkey button gone each would fire on
+# its own button in a game. Start + Select + R1, L1, R2 and L2 are Thimsy's own.
+# After the trigger step above, which moves two of those hotkeys to the axes.
+# Existing installs get the same once from Nano (NanoRaConfig.cpp
+# raMenuComboOnce).
+python3 -I "$MODS/../scripts/ra_menu_combo.py" \
+  "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
 
 # The slots' autoconfig profile (mods/retroarch/Thimsy Player.cfg): players
 # 1-8 by name, each alt with the same VID/PID (1118/2835; the name

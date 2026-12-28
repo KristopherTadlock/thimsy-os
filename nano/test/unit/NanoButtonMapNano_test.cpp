@@ -758,6 +758,10 @@ TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
     auto rows = chordRows(actions, env, builtin(false), devkeys::builtin().functionPrompt());
     const auto backRows = chordRows(actions, env, builtin(false), "Back", true);   // Back doubling as the button
     rows.insert(rows.end(), backRows.begin(), backRows.end());
+    // The menu's row: its name is the emulator's, the word around it the language's.
+    const auto menuRows = chordRows({{"menu", "key"}}, env, builtin(false), "Anbernic", false, "Dolphin");
+    EXPECT_EQ(1, std::count_if(menuRows.begin(), menuRows.end(), [](const HotkeyRow& r) { return r.action == "Dolphin Menu"; }));
+    rows.insert(rows.end(), menuRows.begin(), menuRows.end());
     ASSERT_FALSE(rows.empty());
     for (const auto& r : rows) {
         EXPECT_NE(r.action, translate(r.action, marker)) << r.action;

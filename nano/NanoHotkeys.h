@@ -115,9 +115,9 @@ Host nanoHost();
 // the app's own folder), as the app would write it. Runs first, with Universal Hotkeys on or off, D1's
 // MAME profiles and the platform's core options (Host::coreOptions), while RetroArch's settings folder is
 // there, and the move of the emulators' L2/R2 key pins to the trigger axes (NanoTriggerPins.h); and after
-// the rules raComboSync, also with them off (after: they bring RetroArch's menu combo to Thimsy's
-// default). A profile whose app is being launched (launchMarkCovers) is left to the launch. provision()
-// is provisionWith the platform's Host (NanoHotkeysRun.cpp).
+// the rules RetroArch's menu on L1 + R1 + Start + Select, once (Android: nanora::raMenuComboOnce; on Linux it
+// is one of the rules), then raComboSync, both also with them off. A profile whose app is being launched
+// (launchMarkCovers) is left to the launch. provision() is provisionWith the platform's Host (NanoHotkeysRun.cpp).
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);
 
@@ -212,8 +212,8 @@ void arcadeRemapWith(const Host& host, const std::string& corePath, const std::s
 void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
 void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, const std::string& systemId);
 
-// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
-// while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
+// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start instead
+// of L3 + R3 while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
 // RetroArch runs: it writes its settings when it closes, and the next run moves them again.
 // raComboSync() is raComboSyncWith the platform's Host (NanoHotkeysRun.cpp).
 void raComboSync();

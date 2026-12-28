@@ -1225,8 +1225,10 @@ It also changes Nano:
   and the game still sees both buttons. Both must come from one controller. L3
   + R3 is offered only where the built-in controller has stick clicks, and
   makes a chord only when both go down within 200 ms. With L3 + R3, Start +
-  Select is the game's again, and RetroArch's own menu moves from L3 + R3 to
-  holding Start. L1 + R1 + Start + Select is never a hotkey. A game that needs
+  Select is the game's again. L1 + R1 + Start + Select, in any order, opens the
+  emulator's own menu (RetroArch's too, by its own setting; if you pick L3 + R3
+  there, it moves to holding Start while the combo is L3 + R3) and is never a
+  hotkey. A game that needs
   the combo's buttons gets them with another combo, Off, or Controller Bindings
   off (Quick Menu). In Nano's menus Start and Select act when released, and
   both pressed together open or close the Quick Menu, whatever the setting; the

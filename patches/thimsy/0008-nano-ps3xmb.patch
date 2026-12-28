@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..bb769ecac2e 100644
+index 41460c4134e..ba1a11d9493 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20329,7 +20329,7 @@ index 41460c4134e..bb769ecac2e 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1756,2148 @@
+@@ -1822,82 +1756,2146 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -21873,8 +21873,6 @@ index 41460c4134e..bb769ecac2e 100644
 + "%s has a name a zip can't store. No zip was created.": "اسم %s لا يمكن تخزينه في zip. لم يُنشأ أي ملف zip.",
 + "Could not read %s. No zip was created.": "تعذرت قراءة %s. لم يُنشأ أي ملف zip.",
 + "Compression was cancelled. No zip was created.": "تم إلغاء الضغط. لم يُنشأ أي ملف zip.",
-+ "Delete was cancelled. What was deleted before that is gone.": "تم إلغاء الحذف. ما حُذف قبل ذلك لا يمكن استعادته.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "سيتم أيضًا حذف الحفظ والإعدادات التي تحتفظ بها المحاكيات في هذا المجلد.",
 + "The destination ran out of space. No zip was created.": "نفدت المساحة في الوجهة. لم يُنشأ أي ملف zip.",
 + "Could not write the zip: %s": "تعذرت كتابة ملف zip: %s",
 + "System default": "افتراضي النظام",
@@ -22542,10 +22540,10 @@ index 41460c4134e..bb769ecac2e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..34db1cdba72
+index 00000000000..d2a8e83e751
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3903 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -25780,8 +25778,6 @@ index 00000000000..34db1cdba72
 + "%s has a name a zip can't store. No zip was created.": "%s har et navn, som en zip ikke kan gemme. Der blev ikke oprettet nogen zip.",
 + "Could not read %s. No zip was created.": "%s kunne ikke læses. Der blev ikke oprettet nogen zip.",
 + "Compression was cancelled. No zip was created.": "Komprimeringen blev annulleret. Der blev ikke oprettet nogen zip.",
-+ "Delete was cancelled. What was deleted before that is gone.": "Sletningen blev annulleret. Det, der blev slettet inden da, er væk.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "Gemte spil og indstillinger, som emulatorer har i denne mappe, slettes også.",
 + "The destination ran out of space. No zip was created.": "Der er ikke mere plads på destinationen. Der blev ikke oprettet nogen zip.",
 + "Could not write the zip: %s": "Zip-filen kunne ikke skrives: %s",
 + "System default": "Systemstandard",
@@ -26450,7 +26446,7 @@ index 00000000000..34db1cdba72
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..8c6557d6fa2 100644
+index 807f860d69d..99a0c68ccb7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27512,7 +27508,7 @@ index 807f860d69d..8c6557d6fa2 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1754,2150 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -29056,8 +29052,6 @@ index 807f860d69d..8c6557d6fa2 100644
 + "%s has a name a zip can't store. No zip was created.": "%s hat einen Namen, den ein Zip nicht speichern kann. Es wurde kein Zip erstellt.",
 + "Could not read %s. No zip was created.": "%s konnte nicht gelesen werden. Es wurde kein Zip erstellt.",
 + "Compression was cancelled. No zip was created.": "Das Komprimieren wurde abgebrochen. Es wurde kein Zip erstellt.",
-+ "Delete was cancelled. What was deleted before that is gone.": "Das Löschen wurde abgebrochen. Was bis dahin gelöscht wurde, ist weg.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "Spielstände und Einstellungen, die Emulatoren in diesem Ordner ablegen, werden ebenfalls gelöscht.",
 + "The destination ran out of space. No zip was created.": "Am Ziel ist kein Platz mehr frei. Es wurde kein Zip erstellt.",
 + "Could not write the zip: %s": "Das Zip konnte nicht geschrieben werden: %s",
 + "System default": "Systemstandard",
@@ -29727,10 +29721,10 @@ index 807f860d69d..8c6557d6fa2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..72aa5371075
+index 00000000000..d5fba6cf7e4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3903 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -32965,8 +32959,6 @@ index 00000000000..72aa5371075
 + "%s has a name a zip can't store. No zip was created.": "Το %s έχει όνομα που δεν μπορεί να αποθηκευτεί σε zip. Δεν δημιουργήθηκε zip.",
 + "Could not read %s. No zip was created.": "Δεν ήταν δυνατή η ανάγνωση του %s. Δεν δημιουργήθηκε zip.",
 + "Compression was cancelled. No zip was created.": "Η συμπίεση ακυρώθηκε. Δεν δημιουργήθηκε zip.",
-+ "Delete was cancelled. What was deleted before that is gone.": "Η διαγραφή ακυρώθηκε. Ό,τι διαγράφηκε πριν από αυτό έχει χαθεί.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "Διαγράφονται επίσης οι αποθηκεύσεις και οι ρυθμίσεις που κρατούν οι εξομοιωτές σε αυτόν τον φάκελο.",
 + "The destination ran out of space. No zip was created.": "Ο προορισμός έμεινε χωρίς χώρο. Δεν δημιουργήθηκε zip.",
 + "Could not write the zip: %s": "Δεν ήταν δυνατή η εγγραφή του zip: %s",
 + "System default": "Προεπιλογή συστήματος",
@@ -33635,7 +33627,7 @@ index 00000000000..72aa5371075
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..bafc1690701 100644
+index 8735fdbe40f..b5c84b80371 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34728,7 +34720,7 @@ index 8735fdbe40f..bafc1690701 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1754,2150 @@
+@@ -1834,82 +1754,2148 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36272,8 +36264,6 @@ index 8735fdbe40f..bafc1690701 100644
 + "%s has a name a zip can't store. No zip was created.": "%s tiene un nombre que un zip no puede guardar. No se creó ningún zip.",
 + "Could not read %s. No zip was created.": "No se pudo leer %s. No se creó ningún zip.",
 + "Compression was cancelled. No zip was created.": "Se canceló la compresión. No se creó ningún zip.",
-+ "Delete was cancelled. What was deleted before that is gone.": "Se canceló la eliminación. Lo que se eliminó antes ya no está.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "También se eliminan las partidas guardadas y los ajustes que los emuladores guardan en esta carpeta.",
 + "The destination ran out of space. No zip was created.": "El destino se quedó sin espacio. No se creó ningún zip.",
 + "Could not write the zip: %s": "No se pudo escribir el zip: %s",
 + "System default": "Predeterminado del sistema",
@@ -36943,10 +36933,10 @@ index 8735fdbe40f..bafc1690701 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..c45eee5664e
+index 00000000000..60cec1a4df1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3903 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -40181,8 +40171,6 @@ index 00000000000..c45eee5664e
 + "%s has a name a zip can't store. No zip was created.": "Kohteen %s nimeä ei voi tallentaa zipiin. Zipiä ei luotu.",
 + "Could not read %s. No zip was created.": "Kohdetta %s ei voitu lukea. Zipiä ei luotu.",
 + "Compression was cancelled. No zip was created.": "Pakkaus peruutettiin. Zipiä ei luotu.",
-+ "Delete was cancelled. What was deleted before that is gone.": "Poisto peruutettiin. Sitä ennen poistetut tiedostot ovat poissa.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "Myös emulaattorien tähän kansioon tallentamat pelitallennukset ja asetukset poistetaan.",
 + "The destination ran out of space. No zip was created.": "Kohteesta loppui tila. Zipiä ei luotu.",
 + "Could not write the zip: %s": "Zipiä ei voitu kirjoittaa: %s",
 + "System default": "Järjestelmän oletus",
@@ -40851,7 +40839,7 @@ index 00000000000..c45eee5664e
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..c68d445e6de 100644
+index 0ced4d0cba7..630a2c08277 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41914,7 +41902,7 @@ index 0ced4d0cba7..c68d445e6de 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1754,2150 @@
+@@ -1820,82 +1754,2148 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43458,8 +43446,6 @@ index 0ced4d0cba7..c68d445e6de 100644
 + "%s has a name a zip can't store. No zip was created.": "%s a un nom qu'un zip ne peut pas stocker. Aucun zip n'a été créé.",
 + "Could not read %s. No zip was created.": "Impossible de lire %s. Aucun zip n'a été créé.",
 + "Compression was cancelled. No zip was created.": "La compression a été annulée. Aucun zip n'a été créé.",
-+ "Delete was cancelled. What was deleted before that is gone.": "La suppression a été annulée. Ce qui a été supprimé avant est perdu.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "Les sauvegardes et les réglages que les émulateurs gardent dans ce dossier sont aussi supprimés.",
 + "The destination ran out of space. No zip was created.": "La destination manque d'espace. Aucun zip n'a été créé.",
 + "Could not write the zip: %s": "Impossible d'écrire le zip : %s",
 + "System default": "Par défaut du système",
@@ -44129,10 +44115,10 @@ index 0ced4d0cba7..c68d445e6de 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..ea92cceaf58
+index 00000000000..11d7941ded0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3903 @@
+@@ -0,0 +1,3901 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -47367,8 +47353,6 @@ index 00000000000..ea92cceaf58
 + "%s has a name a zip can't store. No zip was created.": "ל-%s יש שם ש-zip לא יכול לשמור. לא נוצר zip.",
 + "Could not read %s. No zip was created.": "לא ניתן לקרוא את %s. לא נוצר zip.",
 + "Compression was cancelled. No zip was created.": "הדחיסה בוטלה. לא נוצר zip.",
-+ "Delete was cancelled. What was deleted before that is gone.": "המחיקה בוטלה. מה שנמחק לפני כן אבד.",
-+ "Saves and settings that emulators keep in this folder are deleted too.": "גם השמירות וההגדרות שהאמולטורים שומרים בתיקייה הזו נמחקות.",
 + "The destination ran out of space. No zip was created.": "נגמר המקום ביעד. לא נוצר zip.",
 + "Could not write the zip: %s": "לא ניתן לכתוב את קובץ ה-zip: %s",
 + "System default": "ברירת המחדל של המערכת",

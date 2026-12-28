@@ -1211,3 +1211,297 @@ TEST(RaConfig, CoreOptionsNeverGoIntoNanosOwnPlaces) {
   EXPECT_EQ("volume=5\n", slurp(settings));
   EXPECT_NE(std::string::npos, slurp(elsewhere).find("core_renderer = \"gl\""));
 }
+
+// ---- RetroArch's menu on L1 + R1 + Start + Select, once (Android; DECISIONS.md CU-ARCD-RA-MENU-3) ----
+namespace {
+
+// The pad hotkeys of the config Thimsy shipped, between settings of other kinds: a keyboard hotkey, a
+// player's bind, a setting only the name of which looks like one.
+const std::string kRaShippedMenu =
+    "input_enable_hotkey = \"nul\"\n"
+    "input_enable_hotkey_btn = \"109\"\n"
+    "input_exit_emulator_btn = \"190\"\n"
+    "input_fps_toggle_btn = \"99\"\n"
+    "input_hold_fast_forward_btn = \"nul\"\n"
+    "input_load_state = \"f4\"\n"
+    "input_load_state_axis = \"+6\"\n"
+    "input_load_state_btn = \"nul\"\n"
+    "input_menu_toggle_btn = \"189\"\n"
+    "input_menu_toggle_gamepad_combo = \"2\"\n"
+    "input_player1_l_btn = \"102\"\n"
+    "input_rewind_btn = \"97\"\n"
+    "input_save_state = \"f2\"\n"
+    "input_save_state_axis = \"+7\"\n"
+    "input_save_state_btn = \"nul\"\n"
+    "input_screenshot_btn = \"100\"\n"
+    "input_shader_next_axis = \"+2\"\n"
+    "input_shader_prev_axis = \"-2\"\n"
+    "input_shader_toggle_btn = \"107\"\n"
+    "input_toggle_fast_forward_btn = \"103\"\n"
+    "input_toggle_slowmotion_btn = \"102\"\n"
+    "input_toggle_statistics_btn = \"96\"\n"
+    "menu_show_load_content_btn = \"9\"\n";
+const std::string kRaMenuDone =
+    "input_enable_hotkey = \"nul\"\n"
+    "input_enable_hotkey_btn = \"nul\"\n"
+    "input_exit_emulator_btn = \"nul\"\n"
+    "input_fps_toggle_btn = \"nul\"\n"
+    "input_hold_fast_forward_btn = \"nul\"\n"
+    "input_load_state = \"f4\"\n"
+    "input_load_state_axis = \"nul\"\n"
+    "input_load_state_btn = \"nul\"\n"
+    "input_menu_toggle_btn = \"1000\"\n"
+    "input_menu_toggle_gamepad_combo = \"3\"\n"
+    "input_player1_l_btn = \"102\"\n"
+    "input_rewind_btn = \"nul\"\n"
+    "input_save_state = \"f2\"\n"
+    "input_save_state_axis = \"nul\"\n"
+    "input_save_state_btn = \"nul\"\n"
+    "input_screenshot_btn = \"nul\"\n"
+    "input_shader_next_axis = \"nul\"\n"
+    "input_shader_prev_axis = \"nul\"\n"
+    "input_shader_toggle_btn = \"nul\"\n"
+    "input_toggle_fast_forward_btn = \"1000\"\n"
+    "input_toggle_slowmotion_btn = \"nul\"\n"
+    "input_toggle_statistics_btn = \"nul\"\n"
+    "menu_show_load_content_btn = \"9\"\n";
+const std::string kRaMenuMark = "thimsy_menu_combo_set = \"true\"\n";
+
+// text with the line of key set to value.
+std::string withSetting(const std::string& text, const std::string& key, const std::string& value) {
+  const size_t at = ("\n" + text).find("\n" + key + " = ");
+  if (at == std::string::npos) return text + key + " = \"" + value + "\"\n";
+  return text.substr(0, at) + key + " = \"" + value + "\"" + text.substr(text.find('\n', at));
+}
+
+// A folder with a retroarch.cfg and its config folder.
+struct RaMenuCase {
+  TempDir t{"ramenu"};
+  const std::string cfg = t / "retroarch.cfg", dir = t / "config";
+  explicit RaMenuCase(const std::string& text) {
+    mkdir(dir.c_str(), 0755);
+    writeFile(cfg, text);
+  }
+  RaMenu run(bool nanosSeven = false) {
+    return raMenuComboOnce(cfg, dir, [](const std::string& p) { return p; }, nanosSeven);
+  }
+  std::string text() const { return readFile(cfg); }
+  void overrideFile(const std::string& name, const std::string& text) {
+    mkdir((dir + "/mGBA").c_str(), 0755);
+    writeFile(dir + "/mGBA/" + name, text);
+  }
+};
+
+}  // namespace
+
+// The shipped setup: the combo, the hotkey button and all it guards, in one go. Keyboard hotkeys, the
+// players' binds and everything else stay as they are.
+TEST(RaMenuOnce, TheShippedSetupChangesWhole) {
+  RaMenuCase c(kRaShippedMenu);
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
+  EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
+}
+
+// Save and load state still on the trigger keys (the trigger pins' step has not run).
+TEST(RaMenuOnce, TheStateHotkeysOnTheTriggerKeysToo) {
+  std::string text = kRaShippedMenu;
+  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
+           {"input_save_state_axis", "nul"}, {"input_save_state_btn", "105"},
+           {"input_load_state_axis", "nul"}, {"input_load_state_btn", "104"}})
+    text = withSetting(text, kv.first, kv.second);
+  RaMenuCase c(text);
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
+}
+
+// A 7 is Thimsy's only when Nano moved it there.
+TEST(RaMenuOnce, HoldStartOnlyWhenNanoPutItThere) {
+  const std::string seven = withSetting(kRaShippedMenu, "input_menu_toggle_gamepad_combo", "7");
+  RaMenuCase nanos(seven);
+  EXPECT_TRUE(nanos.run(true) == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, nanos.text());
+  RaMenuCase users(seven);
+  EXPECT_TRUE(users.run(false) == RaMenu::kKept);
+  EXPECT_EQ(seven + kRaMenuMark, users.text());
+}
+
+// One thing of it changed by the user: all of it stays, so no hotkey loses its guard and the combo never
+// goes to 3 beside a hotkey button that blocks it.
+TEST(RaMenuOnce, AChangedSetupStaysWhole) {
+  for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
+           {"input_menu_toggle_gamepad_combo", "0"},        // no combo
+           {"input_menu_toggle_gamepad_combo", "4"},        // Start + Select
+           {"input_menu_toggle_gamepad_combo", "3"},        // set by hand, with Select still the hotkey button
+           {"input_enable_hotkey_btn", "108"},              // Start as the hotkey button
+           {"input_enable_hotkey_btn", "nul"},              // none
+           {"input_rewind_btn", "100"},                     // a hotkey on another button
+           {"input_save_state_axis", "+9"},
+           {"input_cheat_toggle_btn", "106"},               // one more hotkey
+           {"input_pause_toggle_axis", "-3"},
+           {"input_screenshot_mbtn", "2"}}) {               // on a mouse button
+    SCOPED_TRACE(kv.first + " " + kv.second);
+    const std::string text = withSetting(kRaShippedMenu, kv.first, kv.second);
+    ASSERT_NE(kRaShippedMenu, text);
+    RaMenuCase c(text);
+    EXPECT_TRUE(c.run() == RaMenu::kKept);
+    EXPECT_EQ(text + kRaMenuMark, c.text());
+    EXPECT_TRUE(c.run() == RaMenu::kAlreadyDone);
+  }
+}
+
+// A hotkey the user took off needs no guard: the rest is still the shipped setup.
+TEST(RaMenuOnce, AHotkeyTakenOffIsNoReasonToKeepTheRest) {
+  RaMenuCase c(withSetting(kRaShippedMenu, "input_rewind_btn", "nul"));
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, c.text());
+}
+
+// RetroArch takes a "nul" hotkey from the controller's autoconfig profile, and those bring a menu button and a
+// fast forward button: the two get a button no controller has, also where they were off or had no line.
+TEST(RaMenuOnce, NoAutoconfigProfileBringsItsOwnHotkey) {
+  RaMenuCase off(withSetting(withSetting(kRaShippedMenu, "input_menu_toggle_btn", "nul"),
+                             "input_toggle_fast_forward_btn", "nul"));
+  EXPECT_TRUE(off.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, off.text());
+  RaMenuCase none("input_enable_hotkey_btn = \"109\"\ninput_menu_toggle_gamepad_combo = \"2\"\n");
+  EXPECT_TRUE(none.run() == RaMenu::kSet);
+  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\ninput_menu_toggle_gamepad_combo = \"3\"\n"
+            "input_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" + kRaMenuMark, none.text());
+}
+
+// A config with none of the settings (after Clear Data, before RetroArch saved its own).
+TEST(RaMenuOnce, AConfigWithoutTheSettingsStays) {
+  RaMenuCase c("video_smooth = \"false\"\n");
+  EXPECT_TRUE(c.run() == RaMenu::kKept);
+  EXPECT_EQ("video_smooth = \"false\"\n" + kRaMenuMark, c.text());
+}
+
+// Every later choice stays, the old setup set again included. RetroArch keeps the mark when it saves.
+TEST(RaMenuOnce, LaterChoicesStay) {
+  RaMenuCase c(kRaShippedMenu);
+  ASSERT_TRUE(c.run() == RaMenu::kSet);
+  for (const std::string& text : {withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "2"),
+                                  withSetting(kRaMenuDone, "input_menu_toggle_gamepad_combo", "0"),
+                                  withSetting(kRaMenuDone, "input_enable_hotkey_btn", "109"), kRaShippedMenu}) {
+    writeFile(c.cfg, kRaMenuMark + text);
+    EXPECT_TRUE(c.run(true) == RaMenu::kAlreadyDone);
+    EXPECT_EQ(kRaMenuMark + text, c.text());
+  }
+}
+
+// RetroArch's folder moved to a card after the step: the copy has the mark, also after the move's rewrite,
+// so a choice made since is not overwritten there.
+TEST(RaMenuOnce, ACopyOnACardIsSettledToo) {
+  RaMenuCase c(kRaShippedMenu);
+  ASSERT_TRUE(c.run() == RaMenu::kSet);
+  writeFile(c.cfg, withSetting(c.text(), "input_menu_toggle_gamepad_combo", "2"));
+  RaMenuCase card(c.text());
+  ASSERT_TRUE(rewriteForMove(card.cfg, "", kCard));
+  const std::string moved = card.text();
+  EXPECT_NE(std::string::npos, moved.find(kRaMenuMark));
+  EXPECT_TRUE(card.run() == RaMenu::kAlreadyDone);
+  EXPECT_EQ(moved, card.text());
+}
+
+// A card that was out has its config changed once it is back, whatever became of the internal one.
+TEST(RaMenuOnce, AConfigThatIsNotThereGetsItsTurnLater) {
+  RaMenuCase internal(kRaShippedMenu), card("");
+  ASSERT_EQ(0, unlink(card.cfg.c_str()));
+  EXPECT_TRUE(internal.run() == RaMenu::kSet);
+  EXPECT_TRUE(card.run() == RaMenu::kNoFile);
+  EXPECT_NE(0, access(card.cfg.c_str(), F_OK));   // none is made
+  writeFile(card.cfg, kRaShippedMenu);
+  EXPECT_TRUE(card.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, card.text());
+}
+
+// A core's or game's override with a pad hotkey counts on the hotkey button: all of it stays. One without
+// (the players' binds, a hotkey that is off, a comment) is no reason.
+TEST(RaMenuOnce, AnOverrideWithAHotkeyKeepsTheSetup) {
+  RaMenuCase with(kRaShippedMenu);
+  with.overrideFile("game.cfg", "input_player1_a_btn = \"97\"\ninput_state_slot_increase_btn = \"103\"\n");
+  EXPECT_TRUE(with.run() == RaMenu::kKept);
+  EXPECT_EQ(kRaShippedMenu + kRaMenuMark, with.text());
+  RaMenuCase without(kRaShippedMenu);
+  without.overrideFile("mGBA.cfg", "input_player1_a_btn = \"97\"\ninput_rewind_btn = \"nul\"\n# input_rewind_btn = \"97\"\n");
+  EXPECT_TRUE(without.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + kRaMenuMark, without.text());
+}
+
+// The overrides are on a card that is out: nothing is decided, not even the mark, until they can be seen.
+TEST(RaMenuOnce, OverridesOnACardThatIsOutAreWaitedFor) {
+  const std::string away = "rgui_config_directory = \"" + std::string(kRaVolumes) + "THIMSY-NO-CARD/retroarch/config\"\n";
+  RaMenuCase c(kRaShippedMenu + away);
+  EXPECT_TRUE(c.run() == RaMenu::kWaits);
+  EXPECT_EQ(kRaShippedMenu + away, c.text());
+  const std::string here = "rgui_config_directory = \"" + c.dir + "\"\n";
+  writeFile(c.cfg, kRaShippedMenu + here);
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + here + kRaMenuMark, c.text());
+}
+
+// A file edited on a PC, its last line without an end.
+TEST(RaMenuOnce, WindowsLineEndsAndNoLastNewline) {
+  RaMenuCase c("input_enable_hotkey_btn = \"109\"\r\ninput_menu_toggle_gamepad_combo = \"2\"\r\ninput_rewind_btn = 97");
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ("input_enable_hotkey_btn = \"nul\"\r\ninput_menu_toggle_gamepad_combo = \"3\"\r\n"
+            "input_rewind_btn = \"nul\"\ninput_menu_toggle_btn = \"1000\"\ninput_toggle_fast_forward_btn = \"1000\"\n" +
+            kRaMenuMark, c.text());
+}
+
+// Of two lines with one key RetroArch keeps the first: a dead line neither counts nor changes.
+TEST(RaMenuOnce, TheFirstLineOfAKeyCounts) {
+  const std::string dead = "input_rewind_btn = \"100\"\ninput_enable_hotkey_btn = \"108\"\n";
+  RaMenuCase c(kRaShippedMenu + dead);
+  EXPECT_TRUE(c.run() == RaMenu::kSet);
+  EXPECT_EQ(kRaMenuDone + dead + kRaMenuMark, c.text());
+}
+
+// Through a provisioning run: Android's only, not while RetroArch runs or is being launched. Linux's config gets its combo from its profile's rule.
+TEST(RaMenuOnce, ByProvisioningOnAndroidWithRetroArchClosed) {
+  LinuxHost l;
+  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
+  writeFile(l.ra() + "/retroarch.cfg", dirs + kRaShippedMenu);
+  android::nanohotkeys::provisionWith(l.host(), "");
+  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));   // Linux
+  android::nanohotkeys::Host android = l.host();
+  android.androidSteps = true;
+  l.retroarchRuns = true;
+  android::nanohotkeys::provisionWith(android, "");
+  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
+  l.retroarchRuns = false;
+  android::nanohotkeys::provisionWith(android, "com.retroarch.aarch64");
+  EXPECT_EQ(dirs + kRaShippedMenu, readFile(l.ra() + "/retroarch.cfg"));
+  android::nanohotkeys::provisionWith(android, "");
+  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(l.ra() + "/retroarch.cfg"));
+}
+
+// RetroArch's folder on a card that comes in after the home's start: the sync Nano's watcher asks for then
+// (NanoMenuPS3Folder.cpp retroarchConfigWatchStart) settles the card's config, so the first game has the menu.
+TEST(RaMenuOnce, ACardThatComesInLaterIsSettledByTheSync) {
+  LinuxHost l;
+  const std::string card = l.t / "card.cfg";
+  const std::string dirs = readFile(l.ra() + "/retroarch.cfg");
+  android::nanohotkeys::Host android = l.host();
+  android.androidSteps = true;
+  android::nanohotkeys::provisionWith(android, "");
+  writeFile(card, dirs + kRaShippedMenu);
+  const auto files = android.files;
+  android.files = [files, card] {
+    android::nanohotkeys::RaFiles f = files();
+    f.launchCfg = card;
+    return f;
+  };
+  l.retroarchRuns = true;
+  android::nanohotkeys::raComboSyncWith(android);
+  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
+  l.retroarchRuns = false;
+  android::nanohotkeys::Host linuxHost = android;
+  linuxHost.androidSteps = false;
+  android::nanohotkeys::raComboSyncWith(linuxHost);
+  EXPECT_EQ(dirs + kRaShippedMenu, readFile(card));
+  android::nanohotkeys::raComboSyncWith(android);
+  EXPECT_EQ(dirs + kRaMenuDone + kRaMenuMark, readFile(card));
+}
