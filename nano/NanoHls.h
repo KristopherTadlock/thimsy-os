@@ -69,6 +69,10 @@ public:
     // source returning EOS with no bytes (so the extractor open fails cleanly).
     bool start();
 
+    // A station (directHint) whose address was asked already and gave an HLS list, whatever it ends in
+    // (mediafetch::Station::hls). Before start().
+    void takeAsList() { mIsList = true; }
+
     // The custom data source to hand to AMediaExtractor_setDataSourceCustom. Valid until
     // this NanoHls is destroyed; the owning extractor MUST be deleted before this object.
     AMediaDataSource* dataSource() const { return mSource; }
@@ -139,6 +143,7 @@ private:
     AMediaDataSource* mSource = nullptr;
     bool mDirectHint = false;           // audio radio: continuous stream + bounded disk
     bool mSound = false;                // the consumer plays only the sound
+    bool mIsList = false;               // takeAsList()
     bool mNoRoom = false;               // the drive is full: the stream ends (fetch-thread only)
     int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
 

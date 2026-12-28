@@ -51,12 +51,13 @@ class NanoAudioPlayer;
 
 class NanoIcyDemux {
 public:
-    enum Codec { kUnknown = 0, kOgg, kAac };   // detected container
+    enum Codec { kUnknown = 0, kOgg, kAac, kHls };   // detected container
 
     // Sniff the first bytes of `url` (a short standalone fetch) to decide whether this stream
-    // is one NanoIcyDemux handles (Ogg/ADTS-AAC). Returns kUnknown for MP3 / HLS /
-    // anything else (those stay on the AMediaExtractor path). Cheap: grabs ~a few KB. A station
-    // pointer (.pls, .m3u, .asx) is followed: *playUrl is the first of its addresses that answers,
+    // is one NanoIcyDemux handles (Ogg/ADTS-AAC). Returns kHls for an HLS list
+    // (NanoHls::takeAsList) and kUnknown for MP3 / anything else (both stay on the AMediaExtractor
+    // path). Cheap: grabs ~a few KB. A station pointer (.pls, .m3u, .asx, or a text that is one)
+    // is followed: *playUrl is the first of its addresses that answers,
     // else `url`. `cancel` stops it.
     static Codec probe(const std::string& url, const std::function<bool()>& cancel, std::string* playUrl);
 

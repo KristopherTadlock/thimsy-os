@@ -201,6 +201,15 @@ TEST(MediaFetch, WhatIsAPlaylist) {
     EXPECT_FALSE(mf::isHls("#EXTM3U\n#EXTINF:-1,Station\nhttp://s.example/live\n"));
 }
 
+TEST(MediaFetch, WhatIsText) {
+    EXPECT_TRUE(mf::isText("http://s.example/live\r\n"));
+    EXPECT_TRUE(mf::isText("\xEF\xBB\xBF[playlist]\n\tFile1=http://s.example/live\nTitle1=Caf\xE9\n"));
+    EXPECT_FALSE(mf::isText(""));
+    EXPECT_FALSE(mf::isText("ICY 200 OK\r\nicy-name:S\r\n\r\n"));   // sound follows
+    EXPECT_FALSE(mf::isText(std::string("ID3\x04\0\nhttp://s.example/\n", 24)));
+    EXPECT_FALSE(mf::isText("\x7F" "ELF"));
+}
+
 TEST(MediaFetch, StationPointers) {
     const std::string base = "http://dir.example/stations/one.pls";
     using List = std::vector<std::string>;

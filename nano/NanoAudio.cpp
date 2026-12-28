@@ -420,6 +420,7 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
     // over a streaming source (0 tracks). Route those to NanoIcyDemux (custom demux -> AMediaCodec
     // -> fed PCM). MP3 / HLS / unknown fall through to the extractor below (which handles them).
     std::string from = path;       // the station's own address, when `path` is a pointer to it
+    bool list = false;             // the station is an HLS list, whatever its address ends in
     if (radioStream) {
         NanoIcyDemux::Codec c = NanoIcyDemux::probe(path, [this] { return mShutdown.load(); }, &from);
         if (mShutdown.load()) return false;   // release() came while the station was asked
@@ -436,13 +437,14 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
             mOpenFailed.store(true);
             return false;
         }
-        // c == kUnknown: fall through to the extractor (MP3 etc.)
+        list = c == NanoIcyDemux::kHls;
+        // kHls, kUnknown: fall through to the extractor (MP3 etc.)
     }
 
     // Parse the container + select the track ONCE here (fills the meta) and cache the
     // demuxer; the decode thread and every later seek reuse it without re-parsing.
     Meta m;
-    if (!setupExtractor(from, audioTrackIndex, m)) {
+    if (!setupExtractor(from, audioTrackIndex, m, list)) {
         ALOGW("NanoAudio: open failed %s", logUrl(from).c_str());
         mOpenFailed.store(true);
         freeExtractor();
@@ -793,7 +795,7 @@ void NanoAudioPlayer::getBands(Bands& out) {
 
 // Parse the container + select the audio track once, caching the demuxer so seeks (which
 // restart the decode thread) never re-parse. Must run with the decode thread stopped.
-bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta) {
+bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList) {
     freeExtractor();                                  // drop any previous cache
     // Network stream (http/https, incl. HLS .m3u8): point the extractor at the URL; the
     // platform fetches the manifest/segments. No fd, no descramble (IPTV is clear).
@@ -803,6 +805,7 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
         // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
         // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
         NanoHls* hls = new NanoHls(path, mRadioStream, /*sound=*/true);
+        if (hlsList) hls->takeAsList();
         if (!hls->start()) { delete hls; return false; }
         { std::lock_guard<std::mutex> lk(mHlsMx); mExHls = hls; }
         if (mShutdown.load()) { dropHls(); return false; }   // release() came just before

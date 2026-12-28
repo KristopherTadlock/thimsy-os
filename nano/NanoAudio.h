@@ -161,7 +161,8 @@ private:
     // Parse the container + select the audio track ONCE (fills outMeta), caching the
     // extractor/format/datasource/fd below so seek() (decode-thread restart) reuses them
     // instead of re-parsing. Must be called with the decode thread stopped.
-    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta);
+    // hlsList: `path` is a station that answered with an HLS list (NanoHls::takeAsList).
+    bool setupExtractor(const std::string& path, int wantTrack, Meta& outMeta, bool hlsList);
     void freeExtractor();                        // tear the cached demuxer down (thread stopped)
 
     // ---- output ----

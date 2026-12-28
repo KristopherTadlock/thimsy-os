@@ -317,7 +317,7 @@ void NanoHls::streamContinuous(const std::string& url) {
 void NanoHls::fetchThread() {
     // Internet Radio (directHint): resolve a station pointer, stream a direct icecast URL
     // continuously without the wasteful text probe, and let .m3u8 fall through to HLS below.
-    if (mDirectHint) {
+    if (mDirectHint && !mIsList) {
         std::string target = mUrl;
         std::string ext = mediafetch::urlPathExt(target);
         if (ext == "pls" || ext == "asx" || ext == "m3u") {

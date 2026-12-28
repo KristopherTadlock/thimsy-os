@@ -772,6 +772,83 @@ TEST_F(HlsFetchTest, AStationsNextServerIsAsked) {
     EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 }
 
+// A directory's address that names no playlist: its text leads to a .pls, and that one to the stream.
+TEST_F(HlsFetchTest, APointerIsKnownByItsText) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/Tune.ashx?id=s1") r.body = s.url("/listen.pls") + "\r\n";
+        else if (path == "/listen.pls") r.body = "[playlist]\nFile1=" + s.url("/gone") + "\nFile2=" + s.url("/live") + "\n";
+        else if (path == "/live") r.body = "OggS" + bytes('o', 100);
+        else r.code = 404;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const mf::Station st = mf::askStation(s.url("/Tune.ashx?id=s1"), [] { return false; });
+    EXPECT_EQ(st.url, s.url("/live"));
+    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
+    EXPECT_FALSE(st.hls);
+}
+
+// A station whose address leads to an HLS list without saying so.
+TEST_F(HlsFetchTest, AnHlsStationIsKnownByItsText) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/station") {
+            r.code = 302;
+            r.reason = "Found";
+            r.headers = "Location: /cdn/live/index\r\n";
+        } else if (path == "/cdn/live/index") {
+            r.body = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n1.aac\n#EXTINF:6,\n2.aac\n#EXT-X-ENDLIST\n";
+        } else {
+            r.body = path;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const mf::Station st = mf::askStation(s.url("/station"), [] { return false; });
+    EXPECT_TRUE(st.hls);
+    EXPECT_EQ(st.url, s.url("/station"));
+    NanoHls h(st.url, /*directHint=*/true, /*sound=*/true);
+    h.takeAsList();
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/cdn/live/1.aac/cdn/live/2.aac");
+}
+
+// An address among the bytes of a station's head or sound is no pointer; nor are the pieces an .m3u8 names.
+TEST_F(HlsFetchTest, SoundIsNotTakenForAPointer) {
+    RouteServer s([&](const std::string& path, const std::string&) {
+        Reply r;
+        const std::string line = "\n" + s.url("/other") + "\n";
+        if (path == "/icy") {
+            r.statusLine = "ICY 200 OK";
+            r.body = line;
+        } else if (path == "/mp3") {
+            r.body = std::string("\xFF\xFB\x90\0", 4) + line;
+        } else if (path == "/plain.m3u8") {
+            r.body = "#EXTM3U\n#EXTINF:6," + line;
+        }
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    for (const char* path : {"/icy", "/mp3", "/plain.m3u8"}) {
+        const mf::Station st = mf::askStation(s.url(path), [] { return false; });
+        EXPECT_EQ(st.url, s.url(path));
+        EXPECT_FALSE(st.hls) << path;
+    }
+    EXPECT_EQ(s.hits("/other"), 0);
+}
+
+TEST_F(HlsFetchTest, APointerToItselfComesToAnEnd) {
+    RouteServer s([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = s.url("/loop") + "\n" + s.url("/loop") + "\n";
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    EXPECT_EQ(mf::askStation(s.url("/loop"), [] { return false; }).url, s.url("/loop"));
+    EXPECT_LE(s.hits("/loop"), (int)mf::kMaxAsked);
+}
+
 TEST_F(HlsFetchTest, RadioProbeRequest) {
     // NanoIcyDemux::probe: Http get with probeRequest and kProbeBytes, then sniffIcy.
     RouteServer s([](const std::string&, const std::string&) {
