@@ -151,6 +151,8 @@ class HostTests(util.TestCase):
                      "CombosFireFromSlotOneOnly", "PressActionsFireFromSlotOneOnly", "TwoMembersNeverShareAChord",
                      "HatsDoNotMix", "CalibrationIsTheBuiltInSourcesOnly",
                      "AdoptingTheConfigCopiesItAndKeepsTheHeldStateWhenNothingChanged",
+                     "AReloadThatChangesNoRuleLeavesAHeldComboAndAxisButtonTheirRelease",
+                     "AdoptingTellsWhetherAHeldControlGoesOutAsAnother", "OffRestIsTheOutputsAndChangesNothing",
                      "AMoveToAnotherSlotStartsClean"):
             self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
