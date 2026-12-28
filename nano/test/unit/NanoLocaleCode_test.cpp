@@ -24,6 +24,7 @@
 using android::nanolocale::i18nCodeForLocale;
 using android::nanolocale::localeListFor;
 using android::nanolocale::namesChoice;
+using android::nanolocale::regionOf;
 using android::nanolocale::subtags;
 using android::nanolocale::themeLocale;
 
@@ -79,6 +80,32 @@ TEST(LocaleCode, Subtags) {
     EXPECT_TRUE(subtags("").empty());
 }
 
+TEST(LocaleCode, TheRegion) {
+    EXPECT_EQ(regionOf("en-GB"), "GB");
+    EXPECT_EQ(regionOf("pt-BR"), "BR");
+    EXPECT_EQ(regionOf("es_ES"), "ES");
+    EXPECT_EQ(regionOf("es-419"), "419");
+    EXPECT_EQ(regionOf("zh-Hant-TW"), "TW");    // after a script
+    EXPECT_EQ(regionOf("zh-Hans-CN"), "CN");
+    EXPECT_EQ(regionOf("sr-Latn-RS"), "RS");
+    EXPECT_EQ(regionOf("ca-ES-valencia"), "ES");
+    EXPECT_EQ(regionOf("sr-Latn"), "");
+    EXPECT_EQ(regionOf("de"), "");
+    EXPECT_EQ(regionOf(""), "");
+}
+
+// Android's Regional preferences add an extension: "mu" and "celsius" are no regions.
+TEST(LocaleCode, AnExtensionIsNoRegion) {
+    EXPECT_EQ(regionOf("en-GB-u-mu-celsius"), "GB");
+    EXPECT_EQ(regionOf("en-US-u-fw-mon-mu-celsius"), "US");
+    EXPECT_EQ(regionOf("zh-Hant-TW-u-fw-mon"), "TW");
+    EXPECT_EQ(regionOf("es-419-u-mu-celsius"), "419");
+    EXPECT_EQ(regionOf("de-u-mu-celsius"), "");
+    EXPECT_EQ(i18nCodeForLocale("en-GB-u-mu-celsius"), "en");
+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW-u-fw-mon"), "zh-tw");
+    EXPECT_TRUE(namesChoice("en-GB-u-mu-celsius", "en"));   // picked again, the stored value stays whole
+}
+
 // System Language picked again: the region the player has stays.
 TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
     EXPECT_TRUE(namesChoice("en-GB", "en"));
@@ -107,6 +134,18 @@ TEST(LocaleCode, TheThemesChineseIsTheMenus) {
     EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
     EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
     EXPECT_EQ(themeLocale(""), "en_US");
+}
+
+// A theme with several Englishes or Portugueses gets the player's own.
+TEST(LocaleCode, TheThemesLocaleIsLanguageAndRegion) {
+    EXPECT_EQ(themeLocale("en-GB-u-mu-celsius"), "en_GB");
+    EXPECT_EQ(themeLocale("pt-PT-u-fw-mon"), "pt_PT");
+    EXPECT_EQ(themeLocale("zh-Hant-TW-u-mu-celsius"), "zh_TW");
+    EXPECT_EQ(themeLocale("pt-BR"), "pt_BR");
+    EXPECT_EQ(themeLocale("es-419"), "es_419");
+    EXPECT_EQ(themeLocale("sr-Latn-RS"), "sr_RS");
+    EXPECT_EQ(themeLocale("de"), "de");
+    EXPECT_EQ(themeLocale("de-u-mu-celsius"), "de");
 }
 
 // Android's list after a pick of System Language: the picked language first, the player's others after it.

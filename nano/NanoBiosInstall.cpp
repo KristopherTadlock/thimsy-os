@@ -91,20 +91,9 @@ std::string tfmt(const char* english, ...) {
 static nanobios::Region biosRegion() {
     char loc[PROPERTY_VALUE_MAX] = {};
     property_get("persist.sys.locale", loc, "");
-    std::string lang = loc, region;
-    const size_t dash = lang.find('-');
-    if (dash != std::string::npos) {
-        region = lang.substr(dash + 1);
-        lang = lang.substr(0, dash);
-        const size_t more = region.find('-');   // zh-Hant-TW: the last part is the region
-        if (more != std::string::npos) region = region.substr(region.find_last_of('-') + 1);
-    }
-    if (lang.empty()) {
-        const LocaleInfo& li = nanoGetLocaleInfo(nanoGetLocale());
-        lang = li.code;
-        region = li.regionCode;
-    }
-    return nanobios::regionForLocale(lang, region);
+    if (loc[0]) return nanobios::regionForLocaleTag(loc);
+    const LocaleInfo& li = nanoGetLocaleInfo(nanoGetLocale());
+    return nanobios::regionForLocale(li.code, li.regionCode);
 }
 
 std::vector<NanoMenu::BiosDialogRow> NanoMenu::biosDialogRows() const {
