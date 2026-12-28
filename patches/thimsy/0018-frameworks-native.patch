@@ -3098,7 +3098,7 @@ index 6707406864c..da356378d55 100644
  frameworks/native/services/surfaceflinger/
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
 new file mode 100644
-index 00000000000..e73d3184124
+index 00000000000..1c50994cb01
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
 @@ -0,0 +1,379 @@
@@ -3281,7 +3281,7 @@ index 00000000000..e73d3184124
 +    mHanded = 0;
 +    mSeed = false;
 +    mChangeX = mChangeY = Change();
-+    const bool wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
++    const int wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
 +    mView = GridView();
 +    mView.generation = b.generation;
 +    mView.wantLines = wantLines;
@@ -3320,7 +3320,7 @@ index 00000000000..e73d3184124
 +    mStale = true;
 +    mChangeX = mChangeY = Change();
 +    mView.x = mView.y = AxisLock();
-+    mView.wantLines = true;
++    mView.wantLines = kAskedAll;
 +    mView.grids = borderGrids(mView.border, mBuffer.region, mBuffer.imageW, mBuffer.imageH);
 +}
 +
@@ -3422,7 +3422,7 @@ index 00000000000..e73d3184124
 +        mChangeX = mChangeY = Change();
 +        mView.x = mView.y = AxisLock();
 +        mView.shownX = mView.shownY = false;
-+        mView.wantLines = true;
++        mView.wantLines = kAskedAll;
 +    }
 +}
 +
@@ -3483,7 +3483,7 @@ index 00000000000..e73d3184124
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
 new file mode 100644
-index 00000000000..68231ea34ac
+index 00000000000..40fae06d788
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
 @@ -0,0 +1,162 @@
@@ -3557,7 +3557,7 @@ index 00000000000..68231ea34ac
 +struct GridView {
 +    uint32_t generation = 0;
 +    AxisLock x, y;          // the tracker's; unlocked while the detector is off
-+    bool wantLines = true;  // the tracker wants Pass A's raw lines
++    int wantLines = kAskedAll;  // the tracker wants Pass A's raw lines: 0, or what for (wantsLines)
 +    tgb_plan plan{};        // the lines to read next, and whether the detector runs
 +    tgb_border border{};    // valid while there is one
 +    BorderGrids grids;      // its grid
@@ -3651,10 +3651,10 @@ index 00000000000..68231ea34ac
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
 new file mode 100644
-index 00000000000..759c0a873dc
+index 00000000000..4870e5a0875
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
-@@ -0,0 +1,1782 @@
+@@ -0,0 +1,1784 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -4077,6 +4077,7 @@ index 00000000000..759c0a873dc
 +            const int raw = published.wantLines ? kExactLines : 0;
 +            computeProfiles(image.px.data(), static_cast<size_t>(image.w) * 4, r.left, r.top, r.width(),
 +                            r.height(), Tuning(), &f.x, &f.y, raw);
++            f.x.asked = f.y.asked = published.wantLines;
 +            passA++;
 +            bytesA += 8L * std::max(r.width(), r.height()) * (4 + 2 * raw);
 +            flight.push_back(f);
@@ -4536,7 +4537,7 @@ index 00000000000..759c0a873dc
 +    std::vector<Image> c;
 +    for (uint32_t i = 0; i < 4; i++) c.push_back(shot(smooth(640, 480, i), at));
 +    PixelGridTracker plain;
-+    bool wantLines = true;
++    int wantLines = kAskedAll;
 +    Sim s;
 +    s.latency = 0;
 +    long frames = 0;
@@ -4549,6 +4550,7 @@ index 00000000000..759c0a873dc
 +            AxisProfile x, y;
 +            computeProfiles(image.px.data(), 720 * 4, 0, 0, 720, 720, Tuning(), &x, &y,
 +                            wantLines ? kExactLines : 0);
++            x.asked = y.asked = wantLines;
 +            plain.push(x, y, now);
 +            wantLines = plain.wantsLines();
 +            frames++;
@@ -9389,10 +9391,10 @@ index 00000000000..d7a513f50b2
 +}  // namespace
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
 new file mode 100644
-index 00000000000..1949f6eb1d2
+index 00000000000..64e818ea020
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,377 @@
 +#pragma once
 +
 +// A recording of what the pixel-grid worker sees, frame by frame, for replaying a device session on
@@ -9411,7 +9413,8 @@ index 00000000000..1949f6eb1d2
 +//   frame: "FRM1", u32 bytes that follow in this record,
 +//          i64 timeNs, u32 generation, i32 width, i32 height, i32 rows, u32 rowBytes, u8 turned,
 +//          u8 unpacked (unpackProfiles succeeded), u16 flags (bit 0: the tracker was reset before
-+//          this frame, as for a new buffer; the rest 0), u32 pixel bytes, the pixels,
++//          this frame, as for a new buffer; bits 1 to 3: what the raw lines were asked for,
++//          AxisProfile::asked, 0 in older recordings; the rest 0), u32 pixel bytes, the pixels,
 +//          then the horizontal and the vertical lock: u8 locked, u8 bob, u8 type, u8 smooth,
 +//          i32 n, f64 s, f64 origin, f64 ramp.
 +//   lines: "BRD1", u32 bytes that follow: a readback of the line pass, for the border's reader
@@ -9454,6 +9457,7 @@ index 00000000000..1949f6eb1d2
 +    bool turned = false;
 +    bool unpacked = false;
 +    bool reset = false;  // the tracker was reset before this frame
++    int32_t asked = 0;   // AxisProfile::asked
 +    std::vector<uint8_t> pixels;
 +    AxisLock x, y;
 +};
@@ -9597,7 +9601,7 @@ index 00000000000..1949f6eb1d2
 +        before.u32(f.rowBytes);
 +        before.u8(f.turned ? 1 : 0);
 +        before.u8(f.unpacked ? 1 : 0);
-+        before.u16(f.reset ? 1 : 0);
++        before.u16(static_cast<uint16_t>((f.reset ? 1 : 0) | ((f.asked & kAskedAll) << 1)));
 +        before.u32(static_cast<uint32_t>(f.pixels.size()));
 +        detail::Out after;
 +        after.lock(f.x);
@@ -9713,7 +9717,9 @@ index 00000000000..1949f6eb1d2
 +            f->rowBytes = in.u32();
 +            f->turned = in.u8() != 0;
 +            f->unpacked = in.u8() != 0;
-+            f->reset = (in.u16() & 1) != 0;
++            const uint16_t flags = in.u16();
++            f->reset = (flags & 1) != 0;
++            f->asked = (flags >> 1) & kAskedAll;
 +            const uint32_t pixelBytes = in.u32();
 +            if (!in.ok() || !in.bytes(f->pixels, pixelBytes)) return Kind::End;
 +            f->x = in.lock();
@@ -9768,10 +9774,10 @@ index 00000000000..1949f6eb1d2
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..b98687f38bb
+index 00000000000..591d3a67115
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3208 @@
+@@ -0,0 +1,3315 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -10339,6 +10345,7 @@ index 00000000000..b98687f38bb
 +    maxB.assign(n, 0.f);
 +    range.assign(n, 0.f);
 +    lines.clear();
++    asked = 0;
 +}
 +
 +int sampleLine(int r, int lines, int across) {
@@ -10904,13 +10911,15 @@ index 00000000000..b98687f38bb
 +// texels say about the origin, for acquireFit's line through the windows: more the worse the worst
 +// step fits and the better the best one does. 0, without the second scan, for a flat or smooth part
 +// of the picture (plain sky, the empty side of a menu): every origin fits it to the frame's rounding.
++// rms: the residual at the origin found.
 +double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double floorRms,
-+                    double* origin, const Model& model) {
++                    double* origin, double* rms, const Model& model) {
 +    double best = 0.0, worst = 0.0;
 +    const double coarse =
 +            scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, &best, &worst, model);
 +    if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
 +    *origin = scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, &best, nullptr, model);
++    *rms = best;
 +    return worst * worst / (best * best + floorRms * floorRms);
 +}
 +
@@ -10970,6 +10979,44 @@ index 00000000000..b98687f38bb
 +    return r;
 +}
 +
++// The straight line through the best origins of acquireFit's windows.
++struct WindowLine {
++    double x = 0.0, d = 0.0;  // its middle
++    double slope = 0.0;       // the drift per texel
++};
++
++// Through the origins d at x, each counting by its weight.
++WindowLine windowLine(const std::vector<double>& x, const std::vector<double>& d,
++                      const std::vector<double>& weights) {
++    WindowLine r;
++    if (x.empty()) return r;
++    double sw = 0, sx = 0, sd = 0;
++    for (size_t i = 0; i < x.size(); i++) {
++        sw += weights[i];
++        sx += weights[i] * x[i];
++        sd += weights[i] * d[i];
++    }
++    r.x = sx / sw;
++    r.d = sd / sw;
++    double sxx = 0, sxd = 0;
++    for (size_t i = 0; i < x.size(); i++) {
++        sxx += weights[i] * (x[i] - r.x) * (x[i] - r.x);
++        sxd += weights[i] * (x[i] - r.x) * (d[i] - r.d);
++    }
++    if (sxx > 0.0) r.slope = sxd / sxx;
++    return r;
++}
++
++// How far two such lines are from each other at x.
++double linesApart(const WindowLine& p, const WindowLine& q, double x) {
++    return std::abs(p.d + p.slope * (x - p.x) - (q.d + q.slope * (x - q.x)));
++}
++
++// How far, in native pixels, weighing the windows by their residuals alone may move an end of that
++// line before the grid counts as found past a flat part. Pictures whose grid is found that way too
++// gave up to 0.016, the others 0.032 or more.
++constexpr double kFlatPull = 0.02;
++
 +// A grid on acquisition: the spacing and origin from the origins that fit best in windows across
 +// the span (the comb's spacing is only good to about 1e-3, a third of a texel over 512 pixels), then
 +// the residual over every line, how much worse half a pixel off fits, and how much worse a spacing
@@ -10992,42 +11039,41 @@ index 00000000000..b98687f38bb
 +    // says about the origin, not by its residual alone, which is smallest where the picture is flat.
 +    const int windows = std::clamp((hi - lo) / 48, 1, 4);
 +    if (windows >= 2) {
-+        std::vector<double> xs, ds, ws;
++        std::vector<double> xs, ds, ws, byRms;
 +        for (int w = 0; w < windows; w++) {
 +            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-+            double o = origin, weight;
++            double o = origin, e = 0.0, weight;
 +            if (flat) {
 +                o = edgeOrigin(p, a, b, s, origin);
-+                const double e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++                e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
 +                weight = 1.0 / (e * e + floor * floor);
 +            } else {
-+                weight = searchOrigin(lines, s, origin, a, b, floor, &o, model);
-+                if (weight <= 0.0) continue;
++                weight = searchOrigin(lines, s, origin, a, b, floor, &o, &e, model);
++                if (weight <= 0.0) {
++                    r.pastFlat = true;
++                    continue;
++                }
 +            }
 +            xs.push_back(0.5 * (a + b));
 +            ds.push_back(s * wrap((o - origin) / s));
 +            ws.push_back(weight);
++            byRms.push_back(1.0 / (e * e + floor * floor));
 +        }
 +        for (size_t i = 1; i < ds.size(); i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
-+        double sw = 0, sx = 0, sd = 0;
-+        for (size_t i = 0; i < xs.size(); i++) {
-+            sw += ws[i];
-+            sx += ws[i] * xs[i];
-+            sd += ws[i] * ds[i];
++        const WindowLine line = windowLine(xs, ds, ws);
++        // A flat part with an edge, a bar or a few letters in its window says next to nothing, but
++        // not nothing: it was left out all the same when the windows, each counting by its residual
++        // alone, give another line.
++        const WindowLine plain = windowLine(xs, ds, byRms);
++        if (std::max(linesApart(line, plain, lo), linesApart(line, plain, hi)) > kFlatPull * s) {
++            r.pastFlat = true;
 +        }
 +        const double pivot = 0.5 * (lo + hi);
-+        const double mx = xs.empty() ? pivot : sx / sw, md = xs.empty() ? 0.0 : sd / sw;
-+        double sxx = 0, sxd = 0;
-+        for (size_t i = 0; i < xs.size(); i++) {
-+            sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
-+            sxd += ws[i] * (xs[i] - mx) * (ds[i] - md);
-+        }
-+        const double slope = sxx > 0.0 ? sxd / sxx : 0.0;  // the drift per texel
 +        // A boundary of the true grid near the pivot, and the spacing that drifts as measured.
-+        const double atPivot = origin + md + slope * (pivot - mx);
++        const double atPivot = origin + line.d + line.slope * (pivot - line.x);
 +        const double k = std::floor((pivot - atPivot) / s);
-+        if (std::abs(slope) < 0.5) {
-+            const double sNew = s / (1.0 - slope);
++        if (std::abs(line.slope) < 0.5) {
++            const double sNew = s / (1.0 - line.slope);
 +            origin = atPivot + k * s - k * sNew;
 +            s = sNew;
 +        } else {
@@ -11529,6 +11575,7 @@ index 00000000000..b98687f38bb
 +            g.n = 0;
 +            best.grid = g;
 +            exactRms = ef.rms;
++            out.pastFlat = ef.pastFlat;
 +            nearestOff = g.type == GridType::Plateau ? nearestFit(ef.s, ef.origin).off : 1.0;
 +            return true;
 +        };
@@ -11801,12 +11848,21 @@ index 00000000000..b98687f38bb
 +
 +// Whether a frame's lines (over the grid's own texels in the span) fit a grid decisively badly, or
 +// fit it best half a pixel off (bob deinterlacing's other field). Not a frame without the lines or
-+// without detail.
++// without detail, nor one whose other lines show the grid (as for a held one).
 +bool exactAgainst(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t) {
 +    const Span own{std::max(span.start, static_cast<int>(std::floor(g.origin))),
 +                   std::min(span.end, static_cast<int>(std::ceil(g.end())))};
-+    const ExactFit f = holdFit(prepareLines(p, own.empty() ? span : own), g);
-+    return f.measured && (f.rms > t.exactRmsAgainst || f.origin != g.origin);
++    const FitLines lines = prepareLines(p, own.empty() ? span : own);
++    if (lines.count() < 3) return false;
++    const Model model = modelOf(g);
++    thread_local LineFits fits;
++    fits.clear();
++    fitLinesTo(lines, kHoldLines, model, g.s, g.origin, lines.lo, lines.hi, &fits);
++    const double on = fitsRms(fits, worstQuarter(fits.size()));
++    const double off =
++            rmsOver(lines, kHoldLines, model, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi);
++    if (on <= off && on <= t.exactRmsAgainst) return false;
++    return !holdsOnAllLines(lines, model, g, t, &fits);
 +}
 +
 +} // namespace
@@ -11817,7 +11873,8 @@ index 00000000000..b98687f38bb
 +    *this = AxisTracker(mVertical, mT);
 +}
 +
-+void AxisTracker::lockTo(const Grid& g) {
++// pastFlat: the grid was found past a flat part of the picture (mFineTries).
++void AxisTracker::lockTo(const Grid& g, bool pastFlat) {
 +    mLock.locked = true;
 +    mLock.grid = g;
 +    mLockSpan = mMeasured;
@@ -11834,11 +11891,21 @@ index 00000000000..b98687f38bb
 +    mVerifyFrames = 0;
 +    mLockRho = -1.0;
 +    mPairChecks = 0;
++    mLockPastFlat = pastFlat;
++    if (linesGrid(g, mT)) {
++        const int over = pastFlat ? 1 : 0;
++        if (!pastFlat) {
++            mFineTries[1] = mFineTries[0];
++            mFineWait[1] = mFineWait[0];
++        }
++        mFineTries[over] = 0;
++        mFineWait[over] = 0;
++    }
 +}
 +
 +void AxisTracker::lockToCandidate() {
 +    const bool dark = mCandidateDark;
-+    lockTo(mCandidate);
++    lockTo(mCandidate, mCandidatePastFlat);
 +    if (dark) mPairChecks = mT.verifyFrames;
 +}
 +
@@ -11846,7 +11913,7 @@ index 00000000000..b98687f38bb
 +void AxisTracker::lockToMoved() {
 +    const double rho = mLockRho;
 +    const int checks = mPairChecks;
-+    lockTo(mMovedGrid);
++    lockTo(mMovedGrid, mLockPastFlat);
 +    mLockRho = rho;
 +    mPairChecks = checks;
 +}
@@ -11876,20 +11943,51 @@ index 00000000000..b98687f38bb
 +    return mLock.locked && linesGrid(mLock.grid, mT);
 +}
 +
-+bool AxisTracker::wantsLines() const {
-+    return fineLock() || (mFineRecent && mFineWait == 0);
++// What has a frame given to fine grids due: bit k for mFineWait[k], kAskedAgain for mFineAgain; 0 for
++// nothing.
++int AxisTracker::fineDue() const {
++    return (mFineWait[0] == 0 ? 1 : 0) | (mFineWait[1] == 0 ? 2 : 0) |
++            (mFineAgain > 0 ? kAskedAgain : 0);
 +}
 +
-+void AxisTracker::fineTried(bool found) {
-+    if (found) {
-+        mFineTries = 0;
-+        mFineWait = 0;
-+        return;
++int AxisTracker::wantsLines() const {
++    const int due = mFineRecent ? fineDue() : 0;
++    if (!fineLock()) return due;
++    return mLockPastFlat ? due | 2 | kAskedAgain : kAskedAll;
++}
++
++// Counts a try on schedule k that found no grid of its own.
++void AxisTracker::fineMissed(int k) {
++    mFineTries[k]++;
++    mFineWait[k] = mFineTries[k] < kFineTriesBeforeSpacing ? 0
++            : mFineTries[k] < kFineTriesBeforeBackoff ? kFineEvery - 1
++                                                      : kFineBackoffEvery - 1;
++}
++
++// Counts a try on the schedules whose turn the frame was (turns: fineDue). over: the schedule the grid
++// it found starts over (1 past a flat part of the picture, else 0), -1 for none.
++void AxisTracker::fineTried(int over, int turns) {
++    if (over >= 0) {
++        mFineAgain = kFineTriesBeforeSpacing;
++    } else if (mFineAgain > 0) {
++        mFineAgain--;
 +    }
-+    mFineTries++;
-+    mFineWait = mFineTries < kFineTriesBeforeSpacing ? 0
-+            : mFineTries < kFineTriesBeforeBackoff ? kFineEvery - 1
-+                                                  : kFineBackoffEvery - 1;
++    for (int k = 0; k < 2; k++) {
++        if (!(turns & (1 << k))) continue;
++        if (k == over) {
++            mFineTries[k] = 0;
++            mFineWait[k] = 0;
++        } else {
++            fineMissed(k);
++        }
++    }
++}
++
++// A frame brings the next try of the schedules whose turn it wasn't closer.
++void AxisTracker::fineWaited(int turns) {
++    for (int k = 0; k < 2; k++) {
++        if (!(turns & (1 << k)) && mFineWait[k] > 0) mFineWait[k]--;
++    }
 +}
 +
 +// How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
@@ -11897,7 +11995,7 @@ index 00000000000..b98687f38bb
 +// same grid's own frames differ by 0.1.
 +constexpr double kClearerRho = 0.25;
 +
-+bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn,
++bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, int fineTurns,
 +                               bool* against) {
 +    const Grid& g = mLock.grid;
 +    if (linesGrid(g, mT)) {
@@ -11924,6 +12022,12 @@ index 00000000000..b98687f38bb
 +        double on = fitsRms(fits, worstQuarter(fits.size()));
 +        if (on > 1.5 * mT.exactRmsMax && holdsOnAllLines(lines, model, g, mT, &fits)) {
 +            on = fitsRms(fits, worstQuarter(fits.size()));
++            // Kept past text on some lines, as one made past a flat part is (mFineTries).
++            if (!mLockPastFlat) {
++                mLockPastFlat = true;
++                mFineTries[1] = 0;
++                mFineWait[1] = 0;
++            }
 +        }
 +        *against = on > mT.exactRmsAgainst;
 +        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
@@ -11989,10 +12093,10 @@ index 00000000000..b98687f38bb
 +        if (s < mT.exactBelow) {
 +            // Only on the frames given to fine grids, with the raw lines (wantsLines asks for them).
 +            mFineRecent = true;
-+            if (!fineTurn) continue;
-+            const bool ok = exactFit(p, span, Grid{s, cf.origin, 0, g.type}, mT).ok;
-+            fineTried(ok);
-+            if (!ok) continue;
++            if (fineTurns == 0) continue;
++            const ExactFit fit = exactFit(p, span, Grid{s, cf.origin, 0, g.type}, mT);
++            fineTried(!fit.ok ? -1 : fit.pastFlat ? 1 : 0, fineTurns);
++            if (!fit.ok) continue;
 +        }
 +        const double coarseEvent = g.origin + (g.type == GridType::Bilinear ? 0.5 * g.s : 0.0);
 +        const double fineEvent = cf.origin + (g.type == GridType::Bilinear ? 0.5 * s : 0.0);
@@ -12126,8 +12230,11 @@ index 00000000000..b98687f38bb
 +    mDuplicateUsed = false;
 +
 +    const size_t phases = mPhases.size();
-+    // This frame may try grids under exactBelow: it has the raw lines and it is their turn.
-+    const bool fineTurn = mFineWait == 0 && p.lineCount() > 0;
++    // This frame may try grids under exactBelow: it has the raw lines and it is their turn (whose:
++    // fineDue, of the schedules that asked for these lines).
++    const int fineTurns = p.lineCount() > 0
++            ? fineDue() & (p.asked != 0 ? p.asked | kAskedAgain : kAskedAll)
++            : 0;
 +    bool lockGood = true;
 +    bool against = false;
 +    bool moved = false;
@@ -12166,7 +12273,7 @@ index 00000000000..b98687f38bb
 +        const bool snapBack = oneEnd &&
 +                ((contentCentred && !lockCentred) || now - mShrinkSince >= mT.snapBackNs);
 +        moved = outside || shrunk || snapBack;
-+        lockGood = evaluateLock(p, moved ? measured : mUnion, fineTurn, &against);
++        lockGood = evaluateLock(p, moved ? measured : mUnion, fineTurns, &against);
 +        mSpanChanges = moved ? mSpanChanges + 1 : 0;
 +        mMovedFits = false;
 +        if (moved && lockGood) {
@@ -12180,7 +12287,7 @@ index 00000000000..b98687f38bb
 +    if (!mLock.locked || !lockGood || moved) {
 +        // A moved picture is estimated on its own span, not the union of the old one, so the
 +        // candidate counter can confirm its grid while the old lock still holds.
-+        est = estimate(p, moved ? measured : mUnion, mT, fineTurn);
++        est = estimate(p, moved ? measured : mUnion, mT, fineTurns != 0);
 +        if (est.evidence == Evidence::Grid && !moved && !est.mirrored && est.span == mUnion &&
 +            mUnion.start < measured.start && measured.end < mUnion.end &&
 +            !linesGrid(est.grid, mT)) {
@@ -12197,20 +12304,17 @@ index 00000000000..b98687f38bb
 +        if (est.evidence == Evidence::Grid) {
 +            if (mPhases.size() == phases) mPhases.push_back(est.grid);
 +        }
-+        // A fine grid found starts the tries over; a frame with candidates but none found counts a
-+        // try when it was the fine grids' turn, else brings the next try a frame closer.
-+        if (est.evidence == Evidence::Grid && linesGrid(est.grid, mT)) {
-+            fineTried(true);
-+            mFineRecent = true;
-+        } else if (est.fineCandidates) {
-+            mFineRecent = true;
-+            if (fineTurn) {
-+                fineTried(false);
-+            } else if (mFineWait > 0) {
-+                mFineWait--;
-+            }
-+        } else {
-+            mFineRecent = false;
++        // A frame with candidates counts a try, found or not, when it was the fine grids' turn, else
++        // brings the next try a frame closer. A grid just under exactBelow that the coarse stage
++        // found (no candidates) took no try, and starts the tries over.
++        const bool found = est.evidence == Evidence::Grid && linesGrid(est.grid, mT);
++        mFineRecent = found || est.fineCandidates;
++        if (est.fineCandidates) {
++            if (fineTurns != 0) fineTried(!found ? -1 : est.pastFlat ? 1 : 0, fineTurns);
++            fineWaited(fineTurns);
++        } else if (found) {
++            mFineTries[0] = mFineTries[1] = 0;
++            mFineWait[0] = mFineWait[1] = 0;
 +        }
 +        if (est.evidence == Evidence::Grid && !est.edgeFar) {
 +            if (mCandidateFrames > 0 && sameGrid(mCandidate, est.grid, mT)) {
@@ -12219,9 +12323,11 @@ index 00000000000..b98687f38bb
 +                mCandidateFrames = 1;
 +                mCandidateDoubtful = false;
 +                mCandidateDark = false;
++                mCandidatePastFlat = false;
 +            }
 +            mCandidate = est.grid;
 +            mCandidateDark |= est.pairsDark;
++            mCandidatePastFlat |= est.pastFlat;
 +            mCandidateDoubtful |= est.confidence == Confidence::Doubtful;
 +            mCandidateDecisive = est.confidence == Confidence::Decisive;
 +        } else if (!(est.fineCandidates && mCandidateFrames > 0 && linesGrid(mCandidate, mT) &&
@@ -12239,6 +12345,13 @@ index 00000000000..b98687f38bb
 +        est.rho = mFrame.rho;
 +        est.offGrid = mFrame.offGrid;
 +        mCandidateFrames = 0;
++        if (fineLock() && mLockPastFlat) {
++            if ((fineTurns & 1) != 0) {
++                fineMissed(0);
++            } else if (mFineWait[0] > 0) {
++                mFineWait[0]--;
++            }
++        }
 +    }
 +    mFrame = est;
 +    mFrame.duplicate = false;
@@ -12297,7 +12410,7 @@ index 00000000000..b98687f38bb
 +    }
 +    if (mVerify > 0) {
 +        mVerify--;
-+        if (mLock.locked && lockGood && !moved && !(mLock != before)) verifyLock(p, fineTurn);
++        if (mLock.locked && lockGood && !moved && !(mLock != before)) verifyLock(p, fineTurns != 0);
 +    }
 +    noteLockRho(p);
 +    return mLock != before;
@@ -12982,10 +13095,10 @@ index 00000000000..b98687f38bb
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..b7a43fdc170
+index 00000000000..7244d988efc
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,645 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -13095,6 +13208,9 @@ index 00000000000..b7a43fdc170
 +    // vertical one), spread evenly across it like the sample lines: line l's channel c at index j
 +    // is lines[(l * 3 + c) * size() + j]. Empty when Pass A didn't read them.
 +    std::vector<float> lines;
++    // What the raw lines were asked for: PixelGridTracker::wantsLines's answer that Pass A was drawn
++    // with, some frames before this one's push. 0: not known, taken as kAskedAll.
++    int asked = 0;
 +
 +    int size() const { return static_cast<int>(e.size()); }
 +    int lineCount() const { return size() > 0 ? static_cast<int>(lines.size() / (3 * size())) : 0; }
@@ -13103,6 +13219,11 @@ index 00000000000..b7a43fdc170
 +
 +// The raw lines Pass A reads per axis for the exact fit.
 +constexpr int kExactLines = 8;
++
++// What wants the raw lines: the tries of schedule [0] or [1] (AxisTracker's mFineWait), and all of it.
++// kAskedAgain: the frames after a grid was found (mFineAgain).
++constexpr int kAskedAgain = 4;
++constexpr int kAskedAll = 7;
 +
 +struct Span {
 +    int start = 0;
@@ -13160,6 +13281,8 @@ index 00000000000..b7a43fdc170
 +    // The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
 +    // columns): a lock made on it is checked on the first frames that can tell.
 +    bool pairsDark = false;
++    // A grid under exactBelow (or a sharp one) whose exact fit left out a flat part of the picture.
++    bool pastFlat = false;
 +};
 +
 +// Coherence of one grid hypothesis.
@@ -13234,6 +13357,9 @@ index 00000000000..b7a43fdc170
 +    double s = 0.0;  // the spacing, measured on acquisition
 +    // How much worse a spacing a pixel off over the span fits (acquisition only).
 +    double spacingContrast = 0.0;
++    // A flat part of the picture said next to nothing about the origin and counted so (acquisition
++    // only).
++    bool pastFlat = false;
 +};
 +ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
 +                  int search = 1);
@@ -13285,8 +13411,9 @@ index 00000000000..b7a43fdc170
 +
 +    // Whether the next frames' profiles should have the raw lines: a lock under exactBelow is
 +    // checked on them on every frame, and grids under it are tried on the frames given to them.
-+    // Pass A reads them only then.
-+    bool wantsLines() const;
++    // Pass A reads them only then. 0, or what they are for (kAskedAll's bits), which goes with the
++    // frame's profiles (AxisProfile::asked).
++    int wantsLines() const;
 +
 +    const AxisLock& lock() const { return mLock; }
 +    const AxisFrame& lastFrame() const { return mFrame; }
@@ -13298,15 +13425,18 @@ index 00000000000..b7a43fdc170
 +        bool against = false;  // decisively against the lock
 +    };
 +
-+    void lockTo(const Grid& g);
++    void lockTo(const Grid& g, bool pastFlat = false);
 +    void lockToCandidate();
 +    void lockToMoved();
 +    void noteLockRho(const AxisProfile& p);
 +    void unlock();
 +    void noteBob(int64_t timeNs);
-+    bool evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn, bool* againstOut);
++    bool evaluateLock(const AxisProfile& p, const Span& span, int fineTurns, bool* againstOut);
 +    bool fineLock() const;
-+    void fineTried(bool found);
++    int fineDue() const;
++    void fineMissed(int k);
++    void fineTried(int over, int turns);
++    void fineWaited(int turns);
 +
 +    bool mVertical;
 +    Tuning mT;
@@ -13351,6 +13481,7 @@ index 00000000000..b7a43fdc170
 +    bool mCandidateDoubtful = false;
 +    bool mCandidateDecisive = false;
 +    bool mCandidateDark = false;  // one of its frames was pairsDark
++    bool mCandidatePastFlat = false;  // one of its frames was pastFlat
 +    bool mDuplicateUsed = false;
 +
 +    // Holding: the last 3 distinct frames
@@ -13370,10 +13501,25 @@ index 00000000000..b7a43fdc170
 +    // Grids under exactBelow: after kFineTriesBeforeSpacing tries that found none, a try waits
 +    // kFineEvery - 1 distinct frames with candidates, and after kFineTriesBeforeBackoff,
 +    // kFineBackoffEvery - 1 (smooth 3D content never has a fine grid, and its exact fits would
-+    // otherwise run on every frame). A frame without the raw lines tries nothing and doesn't count.
++    // otherwise run on every frame). A frame without the raw lines tries nothing and doesn't count, nor
++    // does one whose lines only something else asked for: they come some frames after they were asked
++    // for, and a schedule tried on them before its own come would have all its next tries early.
++    // Two such schedules run side by side, and a frame is tried when either is due: a grid found on
++    // a try of [0] starts it over, and is one more try on [1], so that a frame that happens to show
++    // the grid through what covers it doesn't move the spaced tries past a later one that shows it
++    // well. A fine lock starts [0] over, so that the next frames try once it's lost, and what [0]
++    // counted goes on as [1]. A grid found past a flat part of the picture has the two change places,
++    // and a lock made on one (mLockPastFlat) starts [1] over while [0] goes on counting the locked
++    // frames: with every part of the picture asked there would be no such lock, only spaced tries, and
++    // one of them may be the first frame after a menu. A lock that only all lines together hold, past
++    // text on some of them, becomes one of those: without them it would be lost, and the other axis
++    // would get no lines from it. Any grid found has the next kFineTriesBeforeSpacing frames try too
++    // (mFineAgain).
 +    // mFineRecent: the last estimate had candidates (or there was none yet).
-+    int mFineTries = 0;
-+    int mFineWait = 0;
++    int mFineTries[2] = {0, 0};
++    int mFineWait[2] = {0, 0};
++    int mFineAgain = 0;
++    bool mLockPastFlat = false;
 +    bool mFineRecent = true;
 +};
 +
@@ -13399,8 +13545,8 @@ index 00000000000..b7a43fdc170
 +    // held and judged from here on as the tracker's own.
 +    void hold(const AxisLock& horizontal, const AxisLock& vertical);
 +
-+    // Whether Pass A should read the raw lines for the next frames (either axis wants them).
-+    bool wantsLines() const { return mX.wantsLines() || mY.wantsLines(); }
++    // Whether Pass A should read the raw lines for the next frames, and what for (either axis's).
++    int wantsLines() const { return mX.wantsLines() | mY.wantsLines(); }
 +
 +    const AxisLock& horizontal() const { return mX.lock(); }
 +    const AxisLock& vertical() const { return mY.lock(); }
@@ -13600,10 +13746,10 @@ index 00000000000..b7a43fdc170
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..c5bf4645414
+index 00000000000..0c423c31e45
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2724 @@
+@@ -0,0 +1,2851 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14548,6 +14694,132 @@ index 00000000000..c5bf4645414
 +    }
 +}
 +
++// Icons drawn at screen resolution above and below the picture, each on one of the raw lines the
++// columns' grid is read from, gone from the ninth frame. A frame under them that happens to show the
++// grid must not make the lock come later than if none had: it used to start the tries over, so the next
++// spaced one came after the eleventh frame, and the next frame's lines took the grid back.
++TEST(ThimsyPixelGrid, FineGridSeenUnderIconsNeverDelaysTheLock) {
++    struct { int seed, frames; } const cases[] = {{8700, 13}, {25600, 13}, {30800, 11}};
++    for (const auto& c : cases) {
++        PixelGridTracker t;
++        int64_t now = 0;
++        for (int i = 0; i < c.frames; i++) {
++            Frame f = blank(720, 720);
++            draw(f, pixelArt(512, 448, c.seed + i), Scale::Bilinear, 0, 108, 720, 504);
++            if (i < 8) {
++                drawMenu(f, c.seed + 50 + i, 640, 40, 40, 40);
++                drawMenu(f, c.seed + 80 + i, 640, 640, 40, 40);
++            }
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, now += i == 10 ? 1'100'000'000 : kFrameNs);
++        }
++        EXPECT_TRUE(t.horizontal().locked) << c.seed;
++        EXPECT_EQ(t.horizontal().grid.n, 512) << c.seed;
++        EXPECT_TRUE(t.vertical().locked) << c.seed;
++        EXPECT_EQ(t.vertical().grid.n, 448) << c.seed;
++    }
++}
++
++// A menu over the picture for a few frames, then the picture again: its tries come as early as a lone
++// find's or a lock's always did, whatever the frames before the menu counted. The rows took six frames
++// more after 9 and 10 frames of menu while the finds that made the lock counted as tries that found
++// none, and seven more after one frame of the picture. With the lines two frames after they were asked
++// for, as on a device, the rows took seven more after one frame of the picture and 11 or 20 of menu,
++// while a try on the lines something else had asked for counted.
++TEST(ThimsyPixelGrid, FineGridLocksAgainAfterAMenu) {
++    struct { int before, menu; bool onlyAsked; } const cases[] = {
++            {4, 9, false}, {4, 10, false}, {1, 10, false}, {1, 11, true}, {1, 20, true}};
++    for (const auto& c : cases) {
++        PixelGridTracker t;
++        int asked = kAskedAll, askedBefore = kAskedAll;
++        for (int i = 0; i < c.before + c.menu + 3; i++) {
++            const int seed = 40000 + 100 * c.menu + i;
++            Frame f = blank(720, 720);
++            draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
++            if (i >= c.before && i < c.before + c.menu) drawMenu(f, seed + 7, 90, 150, 540, 420);
++            Profiles p = profilesOf(f);
++            if (c.onlyAsked) {
++                p.x.asked = p.y.asked = askedBefore;
++                if (askedBefore == 0) {
++                    p.x.lines.clear();
++                    p.y.lines.clear();
++                }
++            }
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            askedBefore = asked;
++            asked = t.wantsLines();
++            if (i != c.before + c.menu - 1) continue;
++            EXPECT_FALSE(t.horizontal().locked || t.vertical().locked) << c.before << ", " << c.menu;
++        }
++        EXPECT_TRUE(t.horizontal().locked) << c.before << ", " << c.menu;
++        EXPECT_EQ(t.horizontal().grid.n, 512) << c.before << ", " << c.menu;
++        EXPECT_TRUE(t.vertical().locked) << c.before << ", " << c.menu;
++        EXPECT_EQ(t.vertical().grid.n, 448) << c.before << ", " << c.menu;
++    }
++}
++
++// The columns of a game with a flat right side, locked past it. A menu for five frames, then a picture
++// with detail everywhere: they lock by its third frame, as they would had the flat side kept them from
++// locking (a spaced try comes then). They took six more while that lock had set the tries back, also
++// with the flat side a whole quarter, whose window has the picture's edge in it. The lines two frames
++// after they were asked for.
++TEST(ThimsyPixelGrid, ALockPastAFlatPartCostsNoLaterOne) {
++    for (int from : {380, 384}) {
++        PixelGridTracker t;
++        int asked = kAskedAll, askedBefore = kAskedAll;
++        for (int i = 0; i < 22; i++) {
++            const int seed = 60000 + i;
++            const Native n = pixelArt(512, 448, seed);
++            Frame f = blank(720, 720);
++            draw(f, i < 14 ? flatColumns(n, from, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
++            if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
++            Profiles p = profilesOf(f);
++            p.x.asked = p.y.asked = askedBefore;
++            if (askedBefore == 0) {
++                p.x.lines.clear();
++                p.y.lines.clear();
++            }
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            askedBefore = asked;
++            asked = t.wantsLines();
++            if (i == 13) EXPECT_TRUE(t.horizontal().locked) << from;
++            if (i == 18) EXPECT_FALSE(t.horizontal().locked) << from;
++        }
++        EXPECT_TRUE(t.horizontal().locked) << from;
++        EXPECT_EQ(t.horizontal().grid.n, 512) << from;
++    }
++}
++
++// A panel of text at the screen's resolution over the right side for eleven frames: the rows keep their
++// lock past it, on the lines it doesn't cross, and the columns lose theirs. Once it goes the columns
++// lock by the third frame, as they did while the rows were lost too: they took seven more while the
++// rows' lines, read on every frame, counted as tries of the columns. The lines two frames after they
++// were asked for.
++TEST(ThimsyPixelGrid, ALockHeldPastTextCostsTheOtherAxisNothing) {
++    PixelGridTracker t;
++    int asked = kAskedAll, askedBefore = kAskedAll;
++    for (int i = 0; i < 17; i++) {
++        const int seed = 70000 + i;
++        Frame f = blank(720, 720);
++        draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
++        if (i >= 3 && i < 14) drawMenu(f, seed + 7, 520, 108, 200, 504);
++        Profiles p = profilesOf(f);
++        p.x.asked = p.y.asked = askedBefore;
++        if (askedBefore == 0) {
++            p.x.lines.clear();
++            p.y.lines.clear();
++        }
++        t.push(p.x, p.y, (i + 1) * kFrameNs);
++        askedBefore = asked;
++        asked = t.wantsLines();
++        if (i >= 3) EXPECT_TRUE(t.vertical().locked) << "frame " << i;
++        if (i == 13) EXPECT_FALSE(t.horizontal().locked);
++    }
++    EXPECT_TRUE(t.horizontal().locked);
++    EXPECT_EQ(t.horizontal().grid.n, 512);
++    EXPECT_EQ(t.vertical().grid.n, 448);
++}
++
 +// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,
 +// isn't the lock's own with text over it: the lock drops.
 +TEST(ThimsyPixelGrid, FineLockDropsWhenTheOtherLinesShowNothing) {
@@ -14585,11 +14857,12 @@ index 00000000000..c5bf4645414
 +// Pushes `n` frames with the raw lines only when the tracker asked for them, two frames before (Pass
 +// A of a frame is drawn before the worker has the frame before it). Returns the frames that had them.
 +int pushAsked(PixelGridTracker& t, const std::function<Frame(int)>& frame, int n, int64_t* now) {
-+    bool asked = true, askedBefore = true;
++    int asked = kAskedAll, askedBefore = kAskedAll;
 +    int with = 0;
 +    for (int i = 0; i < n; i++) {
 +        Profiles p = profilesOf(frame(i));
-+        if (!askedBefore) {
++        p.x.asked = p.y.asked = askedBefore;
++        if (askedBefore == 0) {
 +            p.x.lines.clear();
 +            p.y.lines.clear();
 +        } else {
@@ -16330,10 +16603,10 @@ index 00000000000..c5bf4645414
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 00000000000..4957b3c3fe3
+index 00000000000..d849ec05fb0
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,1416 @@
+@@ -0,0 +1,1420 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
@@ -16854,6 +17127,7 @@ index 00000000000..4957b3c3fe3
 +    uint32_t frame = 0;   // the generation's new game frames, counted
 +    int64_t timeNs = 0;
 +    int rows = 4;         // rows read: Pass A's 4, or kPassARows with the raw lines; the plan's lines
++    int asked = 0;        // what the raw lines are for (AxisProfile::asked)
 +    bool lines = false;   // the line pass's
 +    bool custom = false;  // for a custom preset
 +    tgb_plan plan{};      // the line pass's plan
@@ -16953,6 +17227,7 @@ index 00000000000..4957b3c3fe3
 +                               &vertical, (r.rows - 4) / 2);
 +        LayerGrids::Analysed analysed;
 +        if (unpacked) {
++            horizontal.asked = vertical.asked = r.asked;
 +            analysed = a.grids.pushProfiles(r.buffer, r.frame, horizontal, vertical, r.timeNs);
 +            // Late: the border's grid is in use, or a newer buffer. Not recorded either, as a
 +            // replay would push it.
@@ -17013,6 +17288,7 @@ index 00000000000..4957b3c3fe3
 +        f.width = r.buffer.region.width();
 +        f.height = r.buffer.region.height();
 +        f.rows = r.rows;
++        f.asked = r.asked;
 +        f.rowBytes = static_cast<uint32_t>(job.rowBytes);
 +        f.turned = r.buffer.turned;
 +        f.unpacked = unpacked;
@@ -17242,9 +17518,9 @@ index 00000000000..4957b3c3fe3
 +    return true;
 +}
 +
-+// wantLines: the tracker wants the raw lines (PixelGridTracker::wantsLines).
++// wantLines: the tracker wants the raw lines, and what for (PixelGridTracker::wantsLines).
 +void runPassA(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s,
-+              bool wantLines) {
++              int wantLines) {
 +    ATRACE_NAME("ThimsyPassA");
 +    const Effects& fx = effects();
 +    if (!fx.profile || s.analysis->inFlight >= kMaxInFlight) return;
@@ -17278,6 +17554,7 @@ index 00000000000..4957b3c3fe3
 +    read->buffer = s.buffer;
 +    read->frame = s.frame;
 +    read->rows = rows;
++    read->asked = wantLines;
 +    read->timeNs = nowNs();
 +    s.analysis->inFlight++;
 +    tReading = read;
