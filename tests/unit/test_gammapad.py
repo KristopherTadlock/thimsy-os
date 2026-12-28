@@ -208,6 +208,10 @@ class HostTests(util.TestCase):
                      "TriggerGate.ResetReleasesHeldKeysAndClearsBlocks", "TriggerGate.HotkeyComboParsing",
                      "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
                      "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
+                     "TriggerGate.ATriggerThatIsTheOtherOneAfterAMode",
+                     "TriggerGate.AModeStartingInAChordRunsNoTriggerHotkey",
+                     "TriggerGate.TheLastOfFourInAnyOrderAndWithAnyCombo",
+                     "TriggerGate.TheCombosButtonsOnlyWhileItIsAChord",
                      "TriggerGate.TheChordGatesMatchPhoneWindowManager"):
             self.assertIn(f"[       OK ] {name}", out)
 
@@ -456,7 +460,8 @@ class TriggerWiring(dual.Sections):
         self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
         self.assertIn("if (!source.sendTriggerKey(out) || (slot == 1 && !gateEvent(out))) return;\n"
                       "        routeExtra(out);\n        routeGateSynth();", left)
-        self.assertIn("for (const auto& extra : extras) sendOutput(extra);", left)
+        self.assertIn("for (const auto& extra : extras) {\n"
+                      "            if (!modeChanged || extra.type != EV_KEY) sendOutput(extra);\n        }\n", left)
         self.assertIn("source.setSourceTriggers(dev.triggerL, dev.triggerR);", left)
         # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
         self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*if \(slot == 1\) flushTriggerKeys\(\);\n\s*continue;")

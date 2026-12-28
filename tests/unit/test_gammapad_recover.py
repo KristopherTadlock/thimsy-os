@@ -6,16 +6,26 @@ slot and gate functions run in a stand-in class over the real InputTransformer, 
 nodes that queue, drop and answer EVIOCGKEY and EVIOCGABS as drivers/input/evdev.c does: a button let go in the gap
 comes up, a stick goes home, one still held is not pressed twice. The same class for syncSources: ABXY Swap, a
 remap or a conversion changed while controls are held: what goes out as something else now is let go of, the rest
-stays down. Seeded random sequences of all of it last."""
+stays down. Mouse mode and the screen mapper: what is held as they start or end, the hotkeys in them, and Nano's
+menu over them. Seeded random sequences of all of it last. PlanRestore: the numbers of controllers that are away as
+gammapad starts again."""
+from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r6_native as r6
-from tests.unit.test_gammapad import texts_or_skip
+from tests.unit import test_screen_arrangement as arrangement
+from tests.unit.test_gammapad import PLANNER, texts_or_skip
 
 CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "bool GamepadManager::gateEvent(",
        "void GamepadManager::flushTriggerKeys() {", "void GamepadManager::readState(",
        "void GamepadManager::letGoOfChanged(", "void GamepadManager::axesHeldOver(",
        "void GamepadManager::handleInputEvent(int fd) {", "bool GamepadManager::slotWrite(",
-       "void GamepadManager::syncSources() {", "void GamepadManager::followCalibrating() {")
+       "void GamepadManager::syncSources() {", "void GamepadManager::followCalibrating() {",
+       "void GamepadManager::writeSlot1Direct(", "void GamepadManager::followModes() {",
+       "void GamepadManager::letGoOfPlayerOne() {", "bool GamepadManager::mouseModeOn() const {",
+       "bool GamepadManager::screenMapOn() const {", "bool GamepadManager::hotkeyPress(",
+       "bool GamepadManager::mouseEvent(", "void GamepadManager::updateBrowserMode() {",
+       "bool GamepadManager::menuTakesPad() {", "bool GamepadManager::menuTakesPadFromModes() {",
+       "void GamepadManager::handToPad(int code) {", "void GamepadManager::mappedRelease(")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
                  "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
 
@@ -44,6 +54,7 @@ RECOVER = r'''
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "AnalogTriggers.h"
 #include "InputTransformer.h"
@@ -143,24 +154,45 @@ struct VirtualGamepad {
     std::set<int> down;
     std::map<int, int> axes, presses, releases;
     int written = 0;
+    bool unread = false;   // events with no SYN after them, which Android does not see
     void setSource(int) {}
     bool writeEvent(const struct input_event& ev) {
         ++written;
+        unread = true;
         if (ev.type == EV_KEY && ev.value) { down.insert(ev.code); ++presses[ev.code]; }
         if (ev.type == EV_KEY && !ev.value) { down.erase(ev.code); ++releases[ev.code]; }
         if (ev.type == EV_ABS) axes[ev.code] = ev.value;
         return true;
     }
-    void writeSyn() {}
+    void writeSyn() { unread = false; }
 };
 struct VirtualKeyboard {
     std::set<int> down;
+    int releases = 0;   // each runs what waits for the key
     bool isValid() const { return true; }
-    void emitKey(int code, bool d) { if (d) down.insert(code); else down.erase(code); }
+    void emitKey(int code, bool d) { if (d) down.insert(code); else releases += static_cast<int>(down.erase(code)); }
 };
-struct Mode {
-    bool isActive() const { return false; }
-    bool processEvent(const struct input_event&) { return false; }
+struct Mode {   // takes everything, or the ONLY controls given
+    bool on = false;
+    std::set<std::pair<int, int>> only;   // type and code
+    std::map<int, int> axes;              // the axes it was given
+    std::set<int> held;                   // and the buttons
+    int presses = 0, lost = 0;
+    bool isActive() const { return on; }
+    bool update(bool) { return false; }
+    void setAllowed(bool) {}
+    void inputLost() {
+        axes.clear();
+        held.clear();
+        ++lost;
+    }
+    bool processEvent(const struct input_event& ev) {
+        if (!on || (!only.empty() && only.count({ev.type, ev.code}) == 0)) return false;
+        if (ev.type == EV_ABS) axes[ev.code] = ev.value;
+        if (ev.type == EV_KEY && ev.value != 0) { held.insert(ev.code); ++presses; }
+        if (ev.type == EV_KEY && ev.value == 0) held.erase(ev.code);
+        return true;
+    }
 };
 struct PhysicalDevice {
     std::string path;
@@ -173,11 +205,12 @@ struct PhysicalDevice {
     static constexpr int kAxisUntold = INT_MIN;
     android::padslots::KeyBits keysDown;
     std::vector<int> axisTold = std::vector<int>(ABS_CNT, kAxisUntold);
-    bool letGo = false, resendAxes = false;
+    bool letGo = false, resendAxes = false, modeChanged = false;
 };
 struct ForceFeedback {
     void setLastPad(int, const PhysicalDevice&) {}
 };
+static bool is1(android::base::CachedProperty& p) { return strcmp(p.Get(), "1") == 0; }
 
 class GamepadManager {
 public:
@@ -199,7 +232,14 @@ public:
     std::unique_ptr<VirtualKeyboard> mTriggerKeys = std::make_unique<VirtualKeyboard>();
     std::unique_ptr<InputTransformer> mTransformer = std::make_unique<InputTransformer>();
     std::unique_ptr<ForceFeedback> mForceFeedback = std::make_unique<ForceFeedback>();
-    std::unique_ptr<Mode> mBrowserMode, mMouseMode = std::make_unique<Mode>(), mScreenMapMode;
+    std::unique_ptr<Mode> mBrowserMode = std::make_unique<Mode>(), mMouseMode = std::make_unique<Mode>();
+    std::unique_ptr<Mode> mScreenMapMode = std::make_unique<Mode>();
+    bool mMouseSeen = false, mScreenMapSeen = false, mMenuSeen = false, mMenuHasPad = false;
+    android::base::CachedProperty mBindingsProp{"sys.gammaos.bindings.enabled"};
+    android::base::CachedProperty mShowOverlayProp{"sys.gammaos.nano.show_overlay"};
+    android::base::CachedProperty mTouchOnlyProp{"sys.gammaos.nano.touch_only"};
+    android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
+    android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
     VirtualGamepad* mVirtualGamepad = &mPads[1];
     android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
     bool mIdentifyActive = false, mF9Function = false;
@@ -218,7 +258,6 @@ public:
 
     // What the harness has no use for.
     void drainCompanion(int) {}
-    void updateBrowserMode() {}
     void drainBrowserPadEvents() {}
     void drainMouseFlushEvents() {}
     void dockWakeOnPress() {}
@@ -241,6 +280,27 @@ public:
     bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
     void syncSources();
     void followCalibrating();
+    void writeSlot1Direct(const struct input_event& ev);
+    void followModes();
+    void letGoOfPlayerOne();
+    bool mouseModeOn() const;
+    bool screenMapOn() const;
+    bool hotkeyPress(const struct input_event& ev);
+    void handToPad(int code);
+    void mappedRelease(int memberId, const struct input_event& ev, bool sourceNintendo);
+    bool mouseEvent(int memberId, const struct input_event& ev, bool sourceNintendo);
+    void updateBrowserMode();
+    bool menuTakesPad();
+    bool menuTakesPadFromModes();
+    void turn(Mode& mode, bool on) {   // as run() sees it
+        mode.on = on;
+        followModes();
+    }
+    void menu(const char* prop, bool up) {   // one of Nano's keys, and the property thread wakes run()
+        android::base::SetProperty(prop, up ? "1" : "0");
+        updateBrowserMode();
+        followModes();
+    }
 
     // A pad playing SLOT, as grabDevice leaves it: two sticks' worth of axes, a trigger, a D-pad hat, an axis it
     // never moves (0 of 0..65535) and a touch axis. UNSIGNEDSTICK: the left stick is 0..65535 and reads 0, its left
@@ -712,12 +772,495 @@ static void aNodeThatIsGoneTakesItsMemberWithIt() {
     EXPECT(m.mPads[2].down.empty());
 }
 
+// ---- mouse mode and the screen mapper ----
+static bool centred(const gammapad::VirtualGamepad& pad) {
+    return std::all_of(pad.axes.begin(), pad.axes.end(), [](const auto& axis) { return axis.second == 0; });
+}
+
+static void whatIsHeldAsAModeStartsIsLetGoOfOnce() {
+    for (bool mouse : {true, false}) {
+        GamepadManager m;
+        const int fd = m.add(1);
+        auto& pad = m.mPads[1];
+        auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_GAS, 255}, {EV_ABS, ABS_HAT0X, -1}});
+        m.handleInputEvent(fd);
+        EXPECT(pad.down.count(BTN_A) == 1 && !centred(pad));
+        m.turn(mode, true);
+        EXPECT(pad.down.empty() && pad.releases[BTN_A] == 1 && centred(pad));
+        EXPECT(mode.axes[ABS_X] == 32767 && mode.presses == 0);   // the mode has the stick, not a press
+        frame(fd, {{EV_KEY, BTN_A, 0}, {EV_ABS, ABS_X, 0}, {EV_ABS, ABS_GAS, 0}, {EV_ABS, ABS_HAT0X, 0}});
+        m.handleInputEvent(fd);
+        m.turn(mode, false);
+        EXPECT(pad.down.empty() && centred(pad) && pad.releases[BTN_A] == 1);
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_HAT0X, -1}});
+        m.handleInputEvent(fd);
+        EXPECT(pad.presses[BTN_A] == 2 && pad.axes[ABS_HAT0X] == -1);
+    }
+}
+
+static void whatIsHeldAsAModeEnds() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    frame(fd, {{EV_KEY, BTN_A, 1}});   // held all the time
+    m.handleInputEvent(fd);
+    m.turn(*m.mMouseMode, true);
+    frame(fd, {{EV_KEY, BTN_B, 1}, {EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_GAS, 255}, {EV_ABS, ABS_HAT0X, -1}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.down.empty() && centred(pad));
+    m.turn(*m.mMouseMode, false);
+    // The stick, the trigger and the D-pad are where they are; a button is no press.
+    EXPECT(pad.axes[ABS_X] == 32767 && pad.axes[ABS_GAS] == 32767 && pad.axes[ABS_HAT0X] == -1);
+    EXPECT(pad.down.empty() && pad.presses[BTN_A] == 1 && pad.presses[BTN_B] == 0);
+    frame(fd, {{EV_KEY, BTN_A, 0}, {EV_KEY, BTN_B, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.down.empty() && pad.releases[BTN_A] == 1 && pad.releases[BTN_B] == 0);
+    frame(fd, {{EV_KEY, BTN_A, 1}, {EV_KEY, BTN_B, 1}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.presses[BTN_A] == 2 && pad.presses[BTN_B] == 1);
+}
+
+static void aStickThatPressesAButtonAcrossAMode() {
+    Prop rule("axis_btn", "16:311:80:60:h");   // the D-pad to the right is TR
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    auto push = [&](int value) {
+        frame(fd, {{EV_ABS, ABS_HAT0X, value}});
+        m.handleInputEvent(fd);
+    };
+    push(1);
+    EXPECT((pad.down == std::set<int>{BTN_TR}));
+    m.turn(*m.mMouseMode, true);
+    EXPECT(pad.down.empty());
+    push(0);
+    m.turn(*m.mMouseMode, false);
+    push(1);
+    EXPECT((pad.down == std::set<int>{BTN_TR}) && pad.presses[BTN_TR] == 2);   // this press is not lost
+    m.turn(*m.mMouseMode, true);
+    m.turn(*m.mMouseMode, false);   // held all the time: no press by itself
+    EXPECT(pad.down.empty() && pad.presses[BTN_TR] == 2 && pad.axes[ABS_HAT0X] == 0);
+    push(0);
+    push(1);
+    EXPECT((pad.down == std::set<int>{BTN_TR}) && pad.presses[BTN_TR] == 3);
+}
+
+static void aButtonOnATriggerAcrossAMode() {
+    Prop pull("btn_axis", "310:9");   // TL -> the right trigger
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    auto press = [&](int value) {
+        frame(fd, {{EV_KEY, BTN_TL, value}});
+        m.handleInputEvent(fd);
+    };
+    press(1);
+    EXPECT(pad.axes[ABS_GAS] == 32767);
+    m.turn(*m.mMouseMode, true);
+    EXPECT(pad.axes[ABS_GAS] == 0);
+    m.turn(*m.mMouseMode, false);
+    frame(fd, {{EV_ABS, ABS_GAS, 10}});   // the trigger's own event brings no pull of the held button
+    m.handleInputEvent(fd);
+    EXPECT(pad.axes[ABS_GAS] < 2000);
+    press(0);
+    press(1);
+    EXPECT(pad.axes[ABS_GAS] == 32767);
+}
+
+static void anL2KeyPressedInAModeAndLetGoAfterIt() {
+    Prop pull("btn_axis", "312:9");
+    Prop remap("remap_axis", "10:9");
+    GamepadManager m;
+    m.mTransformer->setAnalogTriggers(true, ABS_BRAKE, ABS_GAS);
+    const int fd = m.add(1);
+    m.mDevices.at(fd).discoveredKeys.insert(BTN_TL2);
+    m.mDevices.at(fd).keyMap[BTN_TL2] = BTN_TL2;
+    m.turn(*m.mMouseMode, true);
+    frame(fd, {{EV_KEY, BTN_TL2, 1}});
+    m.handleInputEvent(fd);
+    m.turn(*m.mMouseMode, false);
+    frame(fd, {{EV_KEY, BTN_TL2, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(centred(m.mPads[1]));
+}
+
+static void aRemappedTriggersPolicyKeyAcrossAMode() {
+    Prop remap("remap_axis", "9:10");   // the right trigger is the left one, but not in the mode
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto pull = [&](int value) {
+        frame(fd, {{EV_ABS, ABS_GAS, value}});
+        m.handleInputEvent(fd);
+    };
+    auto& keys = m.mTriggerKeys->down;
+    pull(255);
+    const std::set<int> left = keys;
+    EXPECT(left.size() == 1);
+    m.turn(*m.mMouseMode, true);
+    EXPECT(keys.size() == 1 && keys != left);
+    m.turn(*m.mMouseMode, false);
+    EXPECT(keys == left);
+    pull(0);
+    EXPECT(keys.empty());
+    m.turn(*m.mMouseMode, true);
+    pull(255);
+    m.turn(*m.mMouseMode, false);
+    pull(0);
+    EXPECT(keys.empty());
+}
+
+static void aModeStartingInAChordRunsNoHotkeyTwice() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    m.mDevices.at(fd).discoveredKeys.insert(BTN_MODE);
+    auto send = [&](int type, int code, int value) {
+        frame(fd, {{type, code, value}});
+        m.handleInputEvent(fd);
+    };
+    send(EV_KEY, BTN_MODE, 1);
+    send(EV_ABS, ABS_GAS, 255);   // fast forward, once the trigger is let go
+    for (bool on : {true, false}) {
+        m.turn(*m.mMouseMode, on);
+        EXPECT(m.mTriggerKeys->down.size() == 1 && m.mTriggerKeys->releases == 0);
+    }
+    send(EV_ABS, ABS_GAS, 0);
+    EXPECT(m.mTriggerKeys->down.empty() && m.mTriggerKeys->releases == 1);
+}
+
+static void theSystemsKeysAreNotMouseModes() {
+    for (int key : {static_cast<int>(KEY_BACK), static_cast<int>(BTN_MODE), static_cast<int>(KEY_VOLUMEUP)}) {
+        GamepadManager m;
+        const int fd = m.add(1);
+        auto& pad = m.mPads[1];
+        m.mDevices.at(fd).discoveredKeys.insert(key);
+        auto press = [&](int code, int value) {
+            frame(fd, {{EV_KEY, code, value}});
+            m.handleInputEvent(fd);
+        };
+        press(key, 1);
+        press(BTN_A, 1);
+        m.turn(*m.mMouseMode, true);   // Back held for Nano stays held, and lets go when the player does
+        EXPECT((pad.down == std::set<int>{key}) && pad.releases[key] == 0);
+        press(key, 0);
+        EXPECT(pad.down.empty() && pad.releases[key] == 1);
+        press(key, 1);
+        EXPECT((pad.down == std::set<int>{key}) && pad.presses[key] == 2);
+        press(key, 0);
+        press(BTN_B, 1);
+        EXPECT(pad.down.empty() && m.mMouseMode->held.count(BTN_B) == 1);
+    }
+}
+
+static void aButtonPressedWithTheFunctionButtonIsNoModes() {
+    for (int key : {static_cast<int>(KEY_BACK), static_cast<int>(BTN_MODE), static_cast<int>(KEY_F10)}) {
+        for (bool mouse : {true, false}) {
+            GamepadManager m;
+            const int fd = m.add(1);
+            auto& pad = m.mPads[1];
+            auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+            m.mDevices.at(fd).discoveredKeys.insert(key);
+            m.mScreenMapMode->only = {{EV_KEY, BTN_TR}, {EV_KEY, BTN_A}};
+            m.turn(mode, true);
+            auto press = [&](int code, int value) {
+                frame(fd, {{EV_KEY, code, value}});
+                m.handleInputEvent(fd);
+            };
+            press(key, 1);
+            press(BTN_TR, 1);
+            EXPECT((pad.down == std::set<int>{key, BTN_TR}) && mode.held.count(BTN_TR) == 0);
+            press(BTN_TR, 0);
+            press(key, 0);
+            EXPECT(pad.down.empty() && pad.releases[BTN_TR] == 1 && mode.held.empty());
+            // Let go in the other order, and one that was the mode's before.
+            press(BTN_A, 1);
+            press(key, 1);
+            press(BTN_TR, 1);
+            press(key, 0);
+            EXPECT((pad.down == std::set<int>{BTN_TR}) && mode.held.count(BTN_A) == 1);
+            press(BTN_TR, 0);
+            press(BTN_A, 0);
+            EXPECT(pad.down.empty() && mode.held.empty() && pad.presses[BTN_A] == 0);
+            press(BTN_TR, 1);   // on its own it is the mode's again
+            EXPECT(pad.down.empty() && mode.held.count(BTN_TR) == 1);
+        }
+    }
+}
+
+// The function button and Select is one hotkey, also with a Start held that a mode has.
+static void aModesButtonIsNotPressedAgainUnderTheFunctionButton() {
+    for (int key : {static_cast<int>(BTN_MODE), static_cast<int>(KEY_F10)}) {
+        for (int held : {BTN_START, BTN_SELECT}) {
+            for (bool mouse : {true, false}) {
+                const int other = held == BTN_START ? BTN_SELECT : BTN_START;
+                GamepadManager m;
+                const int fd = m.add(1);
+                auto& pad = m.mPads[1];
+                auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+                m.mDevices.at(fd).discoveredKeys.insert(key);
+                m.mScreenMapMode->only = {{EV_KEY, held}};
+                m.turn(mode, true);
+                auto press = [&](int code, int value) {
+                    frame(fd, {{EV_KEY, code, value}});
+                    m.handleInputEvent(fd);
+                };
+                press(held, 1);
+                press(key, 1);
+                press(other, 1);
+                EXPECT((pad.down == std::set<int>{key, other}) && (mode.held == std::set<int>{held}));
+                for (int code : {other, held, key}) press(code, 0);
+                EXPECT(pad.down.empty() && mode.held.empty() && pad.presses[held] == 0);
+            }
+        }
+    }
+}
+
+static void theHotkeyComboInMouseMode() {
+    for (int first : {BTN_SELECT, BTN_START}) {
+        const int second = first == BTN_SELECT ? BTN_START : BTN_SELECT;
+        GamepadManager m;
+        const int fd = m.add(1);
+        auto& pad = m.mPads[1];
+        auto& mode = *m.mMouseMode;
+        m.turn(mode, true);
+        auto press = [&](int code, int value) {
+            frame(fd, {{EV_KEY, code, value}});
+            m.handleInputEvent(fd);
+        };
+        press(first, 1);
+        EXPECT(pad.down.empty() && mode.held.count(first) == 1);
+        press(second, 1);
+        press(BTN_TR, 1);
+        EXPECT((pad.down == std::set<int>{BTN_SELECT, BTN_START, BTN_TR}) && mode.held.count(BTN_TR) == 0);
+        press(BTN_TR, 0);
+        press(first, 0);
+        press(BTN_B, 1);   // the combo is over
+        press(second, 0);
+        EXPECT(pad.down.empty() && pad.presses[BTN_B] == 0 && (mode.held == std::set<int>{BTN_B}));
+        press(BTN_B, 0);
+        press(BTN_SELECT, 1);   // Select + R1 is mouse mode's own
+        press(BTN_TR, 1);
+        EXPECT(pad.down.empty() && (mode.held == std::set<int>{BTN_SELECT, BTN_TR}));
+    }
+}
+
+static void theHotkeyComboWithTheScreenMapper() {
+    for (bool both : {false, true}) {
+        for (int first : {BTN_SELECT, BTN_START}) {
+            const int second = first == BTN_SELECT ? BTN_START : BTN_SELECT;
+            GamepadManager m;
+            const int fd = m.add(1);
+            auto& pad = m.mPads[1];
+            auto& mode = *m.mScreenMapMode;
+            mode.only = {{EV_KEY, BTN_START}, {EV_KEY, BTN_TR}};
+            if (both) mode.only.insert({EV_KEY, BTN_SELECT});
+            m.turn(mode, true);
+            auto press = [&](int code, int value) {
+                frame(fd, {{EV_KEY, code, value}});
+                m.handleInputEvent(fd);
+            };
+            press(first, 1);
+            EXPECT(mode.held.size() + pad.down.size() == 1);
+            press(second, 1);
+            EXPECT((pad.down == std::set<int>{BTN_SELECT, BTN_START}) && mode.held.empty());   // the finger is up
+            press(BTN_TR, 1);
+            EXPECT((pad.down == std::set<int>{BTN_SELECT, BTN_START, BTN_TR}) && mode.held.empty());
+            for (int code : {static_cast<int>(BTN_TR), first, second}) press(code, 0);
+            EXPECT(pad.down.empty() && pad.presses[first] == 1 && pad.releases[first] == 1);
+            press(BTN_START, 1);
+            EXPECT(pad.down.empty() && mode.held.count(BTN_START) == 1);   // on its own it is the mapper's again
+        }
+    }
+}
+
+// Mouse mode over the screen mapper: Android sees each button of a hotkey let go of, though mouse mode takes the SYNs.
+static void aHotkeyWithBothModesOn() {
+    std::vector<int> order = {BTN_TR, BTN_SELECT, BTN_START};
+    do {
+        GamepadManager m;
+        const int fd = m.add(1);
+        auto& pad = m.mPads[1];
+        for (int code : order) m.mScreenMapMode->only.insert({EV_KEY, code});
+        m.turn(*m.mScreenMapMode, true);
+        m.turn(*m.mMouseMode, true);
+        auto press = [&](int code, int value) {
+            frame(fd, {{EV_KEY, code, value}});
+            m.handleInputEvent(fd);
+        };
+        for (int code : {BTN_START, BTN_SELECT, BTN_TR}) press(code, 1);
+        EXPECT((pad.down == std::set<int>{BTN_TR, BTN_SELECT, BTN_START}) && !pad.unread);
+        for (int code : order) {
+            press(code, 0);
+            EXPECT(pad.down.count(code) == 0 && !pad.unread);
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+
+// Select + R1 held for mouse mode ends with a hotkey's press that mouse mode is not told of.
+static void theEmulatorsMenuEndsMouseModesCombo() {
+    for (int last : {BTN_START, BTN_TL}) {
+        GamepadManager m;
+        const int fd = m.add(1);
+        m.mScreenMapMode->only = {{EV_KEY, BTN_A}};
+        if (last == BTN_TL) m.mScreenMapMode->only.insert({EV_KEY, BTN_START});
+        m.turn(*m.mScreenMapMode, true);
+        auto press = [&](int code) {
+            frame(fd, {{EV_KEY, code, 1}});
+            m.handleInputEvent(fd);
+        };
+        for (int code : {BTN_TR, BTN_SELECT, last == BTN_TL ? BTN_START : BTN_TL}) press(code);
+        EXPECT(m.mMouseMode->lost == 0);
+        press(last);
+        EXPECT((m.mPads[1].down == std::set<int>{BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) && m.mMouseMode->lost == 1);
+    }
+}
+
+// L1 + R1 + Start + Select, the emulator's own menu: in any order, whatever the hotkey combo is.
+static void theEmulatorsMenuInAMode() {
+    const int combos[][2] = {{BTN_SELECT, BTN_START}, {BTN_THUMBL, BTN_THUMBR}, {0, 0}};
+    std::vector<int> order = {BTN_TL, BTN_TR, BTN_SELECT, BTN_START};   // sorted: next_permutation has all 24
+    const std::set<int> four(order.begin(), order.end());
+    do {
+        for (const auto& combo : combos) {
+            for (bool mouse : {true, false}) {
+                GamepadManager m;
+                m.mTriggerGate.setCombo(combo[0], combo[1]);
+                const int fd = m.add(1);
+                auto& pad = m.mPads[1];
+                auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+                for (int code : order) m.mScreenMapMode->only.insert({EV_KEY, code});
+                m.turn(mode, true);
+                auto press = [&](int code, int value) {
+                    frame(fd, {{EV_KEY, code, value}});
+                    m.handleInputEvent(fd);
+                };
+                for (int code : order) press(code, 1);
+                EXPECT(pad.down == four && mode.held.empty());
+                for (int code : order) press(code, 0);
+                EXPECT(pad.down.empty());
+                for (int code : order) EXPECT(pad.presses[code] == 1 && pad.releases[code] == 1);
+                press(BTN_TL, 1);
+                EXPECT(pad.down.empty() && (mode.held == std::set<int>{BTN_TL}));
+            }
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+
+static void nanosMenuHasThePadWithAModeOn() {
+    for (const char* prop : {"sys.gammaos.nano.drop_input", "sys.gammaos.nano.rescue_active"}) {
+        for (bool mouse : {true, false}) {
+            GamepadManager m;
+            const int fd = m.add(1);
+            auto& pad = m.mPads[1];
+            auto& mode = mouse ? *m.mMouseMode : *m.mScreenMapMode;
+            auto send = [&](int type, int code, int value) {
+                frame(fd, {{type, code, value}});
+                m.handleInputEvent(fd);
+                m.followModes();
+            };
+            m.turn(mode, true);
+            send(EV_KEY, BTN_A, 1);
+            send(EV_ABS, ABS_X, 32767);
+            EXPECT(pad.down.empty() && centred(pad) && mode.held.count(BTN_A) == 1);
+            android::base::SetProperty(prop, "1");
+            send(EV_ABS, ABS_HAT0X, -1);   // the first press is the menu's, before anything woke run()
+            EXPECT(pad.axes[ABS_HAT0X] == -1 && mode.lost == 1 && mode.held.empty() && mode.axes.empty());
+            EXPECT(pad.axes[ABS_X] == 32767 && pad.down.empty() && mode.on);
+            send(EV_KEY, BTN_A, 0);
+            send(EV_KEY, BTN_A, 1);
+            EXPECT((pad.down == std::set<int>{BTN_A}) && mode.held.empty());
+            m.menu(prop, false);
+            EXPECT(pad.down.empty() && pad.releases[BTN_A] == 1 && centred(pad));
+            EXPECT(mode.axes[ABS_X] == 32767 && mode.axes[ABS_HAT0X] == -1 && mode.held.empty());
+            send(EV_KEY, BTN_A, 0);
+            send(EV_KEY, BTN_A, 1);
+            EXPECT(pad.down.empty() && pad.releases[BTN_A] == 1 && mode.held.count(BTN_A) == 1);
+        }
+    }
+}
+
+// Dual Screen: a menu that takes touch only leaves the pad to the game, and so to its mode, from the start.
+static void aMenuOfTouchOnlyLeavesTheModeAlone() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& mode = *m.mMouseMode;
+    m.turn(mode, true);
+    frame(fd, {{EV_KEY, BTN_A, 1}});   // a drag
+    m.handleInputEvent(fd);
+    const char* const overlay = "sys.gammaos.nano.show_overlay";
+    const char* const touchOnly = "sys.gammaos.nano.touch_only";
+    const char* const drop = "sys.gammaos.nano.drop_input";
+    m.menu(overlay, true);   // first, and touch_only once the menu is prepared (NanoMenu::overlayShow)
+    m.menu(touchOnly, true);
+    frame(fd, {{EV_KEY, BTN_B, 1}});
+    m.handleInputEvent(fd);
+    EXPECT(m.mPads[1].down.empty() && (mode.held == std::set<int>{BTN_A, BTN_B}) && mode.lost == 0);
+    m.menu(touchOnly, false);
+    m.menu(overlay, false);
+    EXPECT(mode.lost == 0);
+    m.menu(overlay, true);   // one that takes the pad keeps it as the gate opens for the game's Esc
+    m.menu(drop, true);
+    m.menu(drop, false);
+    EXPECT(mode.lost == 1 && !m.mouseModeOn());
+    m.menu(overlay, false);
+    EXPECT(m.mouseModeOn());
+}
+
+static void theScreenMapperTakesOnlyItsOwn() {
+    GamepadManager m;
+    const int fd = m.add(1);
+    auto& pad = m.mPads[1];
+    m.mScreenMapMode->only = {{EV_KEY, BTN_A}, {EV_ABS, ABS_HAT0X}};
+    frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_HAT0X, 1}});
+    m.handleInputEvent(fd);
+    m.turn(*m.mScreenMapMode, true);
+    EXPECT(pad.down.empty() && pad.axes[ABS_HAT0X] == 0);
+    EXPECT(pad.axes[ABS_X] == 32767);   // not mapped: the game has it still
+    frame(fd, {{EV_KEY, BTN_A, 0}, {EV_ABS, ABS_HAT0X, 0}});
+    frame(fd, {{EV_KEY, BTN_B, 1}});
+    m.handleInputEvent(fd);
+    EXPECT((pad.down == std::set<int>{BTN_B}) && pad.axes[ABS_HAT0X] == 0);
+    // Another mapping takes B while it is down: its release still goes out.
+    m.mScreenMapMode->only = {{EV_KEY, BTN_B}};
+    frame(fd, {{EV_KEY, BTN_B, 0}});
+    m.handleInputEvent(fd);
+    EXPECT(pad.down.empty());
+}
+
+static void twoPadsOfPlayerOneAndOneOfPlayerTwo() {
+    GamepadManager m;
+    const int one = m.add(1), two = m.add(2), three = m.add(3);
+    auto& merged = m.mMembers.at(43);   // the third pad is player 1's too
+    merged.slot = 1;
+    merged.source->setSlot(1);
+    for (int fd : {one, two, three}) {
+        frame(fd, {{EV_KEY, BTN_A, 1}, {EV_ABS, ABS_X, 32767}});
+        m.handleInputEvent(fd);
+    }
+    const int written = m.mPads[2].written;
+    m.turn(*m.mMouseMode, true);
+    EXPECT(m.mPads[1].down.empty() && centred(m.mPads[1]));
+    EXPECT(m.mPads[2].down.count(BTN_A) == 1 && m.mPads[2].written == written);
+    for (int fd : {one, three}) {
+        frame(fd, {{EV_KEY, BTN_A, 0}, {EV_ABS, ABS_X, 0}});
+        m.handleInputEvent(fd);
+    }
+    m.turn(*m.mMouseMode, false);
+    EXPECT(m.mPads[1].down.empty() && centred(m.mPads[1]));
+    const int before = m.mPads[1].written;
+    m.followModes();   // nothing changed: nothing is written
+    EXPECT(m.mPads[1].written == before && m.mPads[2].written == written);
+}
+
 // ---- random sequences ----
-// Rules of every kind change while controls are held, the stick wizard opens and closes, events wait unread or are
-// lost. At the end everything is let go: no button is down then and no axis is pushed. With no rules the pad's own
-// state goes out, after every step. mt19937 and %, no library distribution: the same sequences on every machine.
+// Rules of every kind change while controls are held, the stick wizard opens and closes, mouse mode starts and ends,
+// Nano's menu opens and closes, the function button is held, events wait unread or are lost. At the end everything is
+// let go: no button is down then and no axis is pushed. With no rules the pad's own state goes out, after every step.
+// mt19937 and %, no library distribution: the same sequences on every machine.
 struct Step {
-    char what = 'e';   // e: an event; q: one not read yet; l: one that is lost; w: the stick wizard; r: other rules
+    // e: an event; q: one not read yet; l: one that is lost; w: the stick wizard; m: mouse mode; o: Nano's menu;
+    // f: the function button; r: other rules
+    char what = 'e';
     int pad = 0;       // the slot of the pad
     gammapad::Ev ev = {0, 0, 0};
     std::map<std::string, std::string> rules;
@@ -790,7 +1333,7 @@ static Sequence aSequence(Dice& dice, bool withRules) {
     for (int i = 0; i < length; ++i) {
         Step step;
         step.pad = dice.of(sequence.slots);
-        const int kind = dice.roll(12);
+        const int kind = dice.roll(14);
         if (withRules && (i == 0 || kind < 4)) {   // the same rules but for one kind of them, or none
             step.what = 'r';
             const std::string& name = names[static_cast<size_t>(dice.roll(static_cast<int>(names.size())))];
@@ -804,9 +1347,10 @@ static Sequence aSequence(Dice& dice, bool withRules) {
                 if (list && dice.roll(2) == 0) rules[name] += "," + aRule(dice, name, keys, axes);
             }
             step.rules = rules;
-        } else if (kind == 4) {
-            step.what = 'w';
+        } else if (kind == 4 || kind == 7 || kind > 11) {
+            step.what = kind == 4 ? 'w' : kind == 7 ? 'm' : kind == 12 ? 'o' : 'f';
             step.ev.value = dice.roll(2);
+            if (step.what == 'f') step.ev = {EV_KEY, BTN_MODE, step.ev.value};
         } else {
             step.what = kind == 5 ? 'l' : kind == 6 ? 'q' : 'e';
             if (dice.roll(2) == 0) {
@@ -859,18 +1403,26 @@ static std::string notItsOwn(const gammapad::Node& node, const gammapad::Virtual
 static std::string wrongAfter(const Sequence& sequence) {
     setRules({});
     android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+    android::base::SetProperty("sys.gammaos.nano.drop_input", "0");
     GamepadManager m;
     if (sequence.axesOnly) m.mTransformer->setAnalogTriggers(true, ABS_BRAKE, ABS_GAS);
     std::map<int, int> fds;   // by slot
     for (int slot : sequence.slots) {
         const int fd = m.add(slot);
-        m.mDevices.at(fd).discoveredKeys.insert(BTN_TL2);
-        m.mDevices.at(fd).keyMap[BTN_TL2] = BTN_TL2;
+        for (int key : {BTN_TL2, BTN_MODE}) {
+            m.mDevices.at(fd).discoveredKeys.insert(key);
+            m.mDevices.at(fd).keyMap[key] = key;
+        }
         fds[slot] = fd;
     }
     auto readPad = [&m](int fd) {   // as run() does
         m.followCalibrating();
         m.handleInputEvent(fd);
+        m.followModes();
+    };
+    auto holds = [&m] {   // but for a button pressed with the function button, which is a hotkey
+        const auto& pad = m.mPads[1];
+        return pad.down.count(BTN_MODE) == 0 && !(pad.down.empty() && centred(pad));
     };
     bool ruled = false;
     for (const Step& step : sequence.steps) {
@@ -885,6 +1437,23 @@ static std::string wrongAfter(const Sequence& sequence) {
             android::base::SetProperty("sys.gammaos.gamepad.calibrating", step.ev.value != 0 ? "1" : "0");
             continue;
         }
+        if (step.what == 'm') {
+            ruled = true;   // a button held across it is not the pad's own state
+            const bool was = m.mouseModeOn();
+            m.turn(*m.mMouseMode, step.ev.value != 0);
+            if (!was && m.mouseModeOn() && holds()) return "player 1 holds something in mouse mode";
+            continue;
+        }
+        if (step.what == 'o') {   // seen at the next event, or at once as the property thread wakes run()
+            const bool was = m.mouseModeOn();
+            android::base::SetProperty("sys.gammaos.nano.drop_input", step.ev.value != 0 ? "1" : "0");
+            if (step.pad == 2) continue;
+            m.updateBrowserMode();
+            m.followModes();
+            if (!was && m.mouseModeOn() && holds()) return "player 1 holds something as the menu closes";
+            continue;
+        }
+        if (step.what == 'f') ruled = true;   // a trigger is held back from the game in its chord
         frame(fd, {step.ev});
         if (step.what == 'q') continue;
         if (step.what == 'l') {   // the whole queue goes, as when it runs over
@@ -901,7 +1470,10 @@ static std::string wrongAfter(const Sequence& sequence) {
         if (!other.empty()) return "with no rules " + other;
     }
     android::base::SetProperty("sys.gammaos.gamepad.calibrating", "0");
+    m.menu("sys.gammaos.nano.drop_input", false);
+    m.turn(*m.mMouseMode, false);
     for (const auto& [slot, fd] : fds) {
+        frame(fd, {{EV_KEY, BTN_MODE, 0}});
         for (int key : kPadKeys) frame(fd, {{EV_KEY, key, 0}});
         for (int axis : kPadAxes) {
             int rest = axis == ABS_RZ ? 32768 : 0;
@@ -993,11 +1565,183 @@ int main() {
     aHeldStickIsNotUndoneByTheDpadOnIt();
     aChangeOfNoRuleLeavesHeldButtonsAlone();
     aNodeThatIsGoneTakesItsMemberWithIt();
+    whatIsHeldAsAModeStartsIsLetGoOfOnce();
+    whatIsHeldAsAModeEnds();
+    aStickThatPressesAButtonAcrossAMode();
+    aButtonOnATriggerAcrossAMode();
+    anL2KeyPressedInAModeAndLetGoAfterIt();
+    aRemappedTriggersPolicyKeyAcrossAMode();
+    aModeStartingInAChordRunsNoHotkeyTwice();
+    theSystemsKeysAreNotMouseModes();
+    aButtonPressedWithTheFunctionButtonIsNoModes();
+    aModesButtonIsNotPressedAgainUnderTheFunctionButton();
+    theHotkeyComboInMouseMode();
+    theHotkeyComboWithTheScreenMapper();
+    aHotkeyWithBothModesOn();
+    theEmulatorsMenuEndsMouseModesCombo();
+    theEmulatorsMenuInAMode();
+    nanosMenuHasThePadWithAModeOn();
+    aMenuOfTouchOnlyLeavesTheModeAlone();
+    theScreenMapperTakesOnlyItsOwn();
+    twoPadsOfPlayerOneAndOneOfPlayerTwo();
     nothingStaysPushedWhateverTheRulesDo();
     std::printf("done, %d failed\n", failed);
     return failed ? 1 : 0;
 }
 '''
+
+
+# gammapad starts again in the same boot (a crash, Controller Enable off and on): GamepadManager's own first plan
+# over the real planner and the slots file as it was.
+PLAN = r'''
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+#include "NanoPadMerge.h"
+#include "PadSlots.h"
+
+namespace gammapad {
+static int plannerBus(int bus) { return bus; }
+
+class GamepadManager {
+public:
+    struct SlotMember {
+        int id = 0;
+        std::string key;
+        bool builtIn = false, planned = false;
+        std::vector<int> nodeFds;
+    };
+    struct PhysicalDevice {
+        int bus = 0;
+        std::string phys, uniq;
+    };
+    std::map<int, SlotMember> mMembers;
+    std::map<int, PhysicalDevice> mDevices;
+    android::padmerge::PlayerPlan mPlan, mReloadPlan;
+    android::padslots::SlotsFile mRestored;
+    bool mRestoredValid = false, mFirstPlan = true, mReloading = false, mSlotsDirty = false;
+
+    GamepadManager(bool merge, std::vector<android::padslots::SlotPadLine> pads, bool valid = true)
+          : mPlan(merge), mRestoredValid(valid) {
+        if (valid) mRestored.pads = std::move(pads);   // slotInit
+    }
+    static int64_t slotNowMs() { return 0; }
+    void applyPlanChanges(const std::vector<android::padmerge::PlayerPlan::Change>&) {}
+    void scanCompanions() {}
+    void planPendingMembers();
+
+    void add(int id, const std::string& key) {
+        SlotMember member;
+        member.id = id;
+        member.key = key;
+        member.builtIn = id == 1;
+        member.nodeFds = {id};
+        mMembers[id] = member;
+    }
+    int arrives(int id, const std::string& key) {   // later than the first plan
+        add(id, key);
+        planPendingMembers();
+        return mPlan.playerOf(id);
+    }
+};
+
+@CUT@
+}  // namespace gammapad
+
+using gammapad::GamepadManager;
+static int failed = 0;
+#define EXPECT(c) do { if (!(c)) { ++failed; std::printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
+
+static android::padslots::SlotPadLine line(int id, int player, bool manual, const std::string& key) {
+    android::padslots::SlotPadLine pad;
+    pad.memberId = id;
+    pad.player = player;
+    pad.builtIn = id == 1;
+    pad.manual = manual;
+    pad.waiting = player == 0;
+    pad.key = key;
+    return pad;
+}
+
+static void aChosenNumberComesBackWithItsPad() {
+    for (bool merge : {true, false}) {
+        GamepadManager m(merge, {line(1, 1, false, ""), line(2, 3, true, "aa")});
+        m.add(1, "builtin");
+        m.planPendingMembers();
+        EXPECT(m.mPlan.playerOf(1) == 1);
+        EXPECT(m.mPlan.remembered().count("aa") == 1);   // so the slots file has it too, on a seen line
+        EXPECT(m.arrives(3, "aa") == 3 && m.mPlan.manualOf(3));
+        EXPECT(m.arrives(4, "bb") == (merge ? 1 : 2));    // another pad: the lowest free number
+    }
+}
+
+static void anAutomaticNumberComesBackIfItIsFree() {
+    const std::vector<android::padslots::SlotPadLine> pads = {line(1, 1, false, ""), line(2, 2, false, "aa"),
+                                                              line(3, 3, false, "bb")};
+    GamepadManager m(false, pads);
+    m.add(1, "builtin");
+    m.planPendingMembers();
+    EXPECT(m.arrives(4, "bb") == 3 && !m.mPlan.manualOf(4));
+    GamepadManager n(false, pads);
+    n.add(1, "builtin");
+    n.add(4, "cc");   // a new pad is there, and has the lowest number
+    n.planPendingMembers();
+    EXPECT(n.mPlan.playerOf(4) == 2);
+    EXPECT(n.arrives(5, "aa") == 3 && n.mPlan.playerOf(4) == 2);
+}
+
+static void aPresentPadKeepsItsPlace() {
+    GamepadManager m(true, {line(1, 1, false, ""), line(2, 1, false, "aa"), line(3, 2, false, "bb"),
+                            line(4, 2, true, "cc")});
+    m.add(1, "builtin");
+    m.add(3, "bb");
+    m.planPendingMembers();
+    EXPECT(m.mPlan.playerOf(3) == 2 && m.mPlan.remembered().count("bb") == 0);
+    EXPECT(m.arrives(5, "cc") == 2 && m.mPlan.playerOf(3) == 2);   // a chosen number is shared, as before
+    EXPECT(m.arrives(6, "aa") == 1 && m.mPlan.playerOf(1) == 1);
+}
+
+static void theFirstPlanWithNobodyThere() {
+    GamepadManager m(true, {line(2, 3, true, "aa")});
+    m.planPendingMembers();
+    m.add(1, "builtin");
+    EXPECT(m.arrives(3, "aa") == 3);
+}
+
+static void whatIsNotRemembered() {
+    GamepadManager waiting(true, {line(1, 1, false, ""), line(2, 0, false, "aa")});
+    waiting.add(1, "builtin");
+    waiting.planPendingMembers();
+    EXPECT(waiting.mPlan.remembered().empty());
+    GamepadManager merged(true, {line(2, 3, true, "aa")}, /*valid=*/false);   // Merge changed meanwhile
+    merged.add(1, "builtin");
+    merged.planPendingMembers();
+    EXPECT(merged.arrives(3, "aa") == 1);
+}
+
+int main() {
+    aChosenNumberComesBackWithItsPad();
+    anAutomaticNumberComesBackIfItIsFree();
+    aPresentPadKeepsItsPlace();
+    theFirstPlanWithNobodyThere();
+    whatIsNotRemembered();
+    std::printf("done, %d failed\n", failed);
+    return failed ? 1 : 0;
+}
+'''
+
+
+class PlanRestore(r6.HostCase):
+    def test_the_number_of_a_pad_that_is_away_as_gammapad_starts_again(self):
+        manager, slots = texts_or_skip(self, ("GamepadManager.cpp", "PadSlots.h"))
+        cut = dual.function(manager, "void GamepadManager::planPendingMembers() {") + "\n}\n"
+        planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
+        self.run_program({"PadSlots.h": slots, "NanoPadMerge.h": planner, "harness.cpp": PLAN.replace("@CUT@", cut)},
+                         ["harness.cpp"], ["-Wno-extra", "-Wno-unused-function"])
 
 
 class Recover(r6.HostCase):
@@ -1020,3 +1764,8 @@ class Wiring(dual.Sections):
         self.assertIn("dev.keysDown = downAtOpen;", added)
         # Nano's stick wizard opening or closing is seen before a pad's events are read (run).
         self.assertIn("                followCalibrating();\n", added)
+        # Nano's menu opening is seen as its property changes, not at the next event of the pad.
+        self.assertIn("                updateBrowserMode();\n                slotTick();\n", added)
+        # Once a turn, after everything that can switch a mode.
+        run = added[added.index("                followCalibrating();\n"):]
+        self.assertLess(run.index("            slotTick();\n"), run.index("        followModes();\n"))

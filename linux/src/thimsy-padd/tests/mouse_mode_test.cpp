@@ -201,6 +201,36 @@ TEST(MouseMode, NothingElseReachesTheGame) {
     }
 }
 
+// RetroArch's own menu combo, in whatever order it is pressed.
+TEST(MouseMode, L1R1StartAndSelectTogetherAreTheGames) {
+    const std::vector<uint16_t> four = {BTN_TL, BTN_TR, BTN_START, BTN_SELECT};
+    for (uint16_t last : four) {
+        MouseMode m = on();
+        S expected;
+        for (uint16_t k : four) {
+            if (k == last) continue;
+            EXPECT_EQ(filtered(m, batch({key(k, 1)})), S{}) << k;
+            expected.push_back(show(key(k, 1)));
+        }
+        expected.push_back(show(key(last, 1)));
+        expected.push_back("pad SYN_REPORT 0");
+        EXPECT_EQ(filtered(m, batch({key(last, 1)})), expected) << last;
+        for (uint16_t k : four) {
+            EXPECT_EQ(filtered(m, batch({key(k, 0)})), (S{show(key(k, 0)), "pad SYN_REPORT 0"})) << k;
+        }
+        EXPECT_EQ(filtered(m, batch({key(last, 1)})), S{}) << last;
+    }
+}
+
+TEST(MouseMode, TurningOffWithTheFourHeldLeavesTheGameTheirReleases) {
+    MouseMode m = on();
+    filtered(m, batch({key(BTN_TL, 1), key(BTN_TR, 1), key(BTN_START, 1), key(BTN_SELECT, 1), key(BTN_THUMBL, 1)}));
+    std::vector<OutEvent> out;
+    m.setActive(false, 0, &out);
+    EXPECT_EQ(show(out), S{});
+    EXPECT_EQ(filtered(m, batch({key(BTN_TL, 0), key(BTN_THUMBL, 0)})), (S{"pad BTN_TL 0", "pad SYN_REPORT 0"}));
+}
+
 TEST(MouseMode, TheTriggersClickNoMore) {
     MouseMode m = on();
     for (uint16_t a : {ABS_Z, ABS_RZ}) {

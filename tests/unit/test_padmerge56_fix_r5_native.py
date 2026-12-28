@@ -30,7 +30,7 @@ CUT = ("bool GamepadManager::gateEvent(", "void GamepadManager::flushTriggerKeys
        "void GamepadManager::planPendingMembers() {", "void GamepadManager::releaseMemberSlot(",
        "void GamepadManager::applyPlanChanges(", "void GamepadManager::setSlotGated(",
        "bool GamepadManager::identifyEffective() {", "void GamepadManager::updateGate() {",
-       "bool GamepadManager::slotWrite(")
+       "bool GamepadManager::menuTakesPad() {", "bool GamepadManager::slotWrite(")
 
 HARNESS = r'''
 #include <android-base/logging.h>
@@ -199,6 +199,7 @@ public:
     void setSlotGated(int slot, bool gated);
     bool identifyEffective();
     void updateGate();
+    bool menuTakesPad();
     bool slotWrite(int slot, int memberId, const struct input_event& ev, bool sourceNintendo);
 
     // The nodes that are plugged in, in the order a scan meets them; dead: gone, not yet noticed.
