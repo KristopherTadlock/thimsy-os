@@ -1734,6 +1734,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoSearchMatch.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -4538,6 +4539,7 @@
   "platform/linux/display/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "libthimsy:thimsy/atomic_file.h",
     "libthimsy:thimsy/json.h",
@@ -5041,6 +5043,7 @@
   "platform/linux/tests/display_test.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "missing:compat_test_util.h",
     "missing:display/Display.h",
@@ -5265,6 +5268,7 @@
   "platform/linux/tests/overlay_launch_test.cpp": {
    "includes": [
     "missing:ControlKeys.h",
+    "missing:GamePause.h",
     "missing:Launcher.h",
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
