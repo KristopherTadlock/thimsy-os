@@ -25806,10 +25806,10 @@ index 00000000000..04f4cc7b4c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h b/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h
 new file mode 100644
-index 00000000000..b9b023bf0e3
+index 00000000000..557d4a10584
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,133 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25850,6 +25850,22 @@ index 00000000000..b9b023bf0e3
 +    }
 +    out.erase(std::remove(out.begin(), out.end(), std::string()), out.end());
 +    return out;
++}
++
++// The region of a locale, in capitals ("en-GB": GB, "zh-Hant-TW": TW, "es-419": 419), "" when it names
++// none. Android's Regional preferences (temperature, first day of the week) follow the region as an
++// extension, "en-GB-u-mu-celsius": what comes after a subtag of one letter is no region.
++inline std::string regionOf(const std::string& locale) {
++    const std::vector<std::string> tags = subtags(locale);
++    for (size_t i = 1; i < tags.size() && tags[i].size() > 1; i++) {
++        const bool letters = tags[i].find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos;
++        const bool digits = tags[i].find_first_not_of("0123456789") == std::string::npos;
++        if (!(letters && tags[i].size() == 2) && !(digits && tags[i].size() == 3)) continue;   // a script
++        std::string region = tags[i];
++        for (char& c : region) if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
++        return region;
++    }
++    return std::string();
 +}
 +
 +// Whether Chinese with these subtags is the traditional script: the script subtag says so where there
@@ -25913,14 +25929,16 @@ index 00000000000..b9b023bf0e3
 +
 +// The locale as an ES-DE theme names its languages ("en_GB", "zh_TW"). ES-DE has two Chinese ones, told
 +// apart by region alone, so every Chinese tag becomes the one Nano's own texts are in: "zh-Hant-TW" and
-+// "zh-HK" match neither, and the theme would take the first Chinese it declares. Nothing stored is en_US.
++// "zh-HK" match neither, and the theme would take the first Chinese it declares. Language and region only,
++// or "en-GB-u-mu-celsius" would match no English and get the first one. Nothing stored is en_US.
 +inline std::string themeLocale(const std::string& locale) {
 +    const std::string code = i18nCodeForLocale(locale);
 +    if (code == "zh-tw") return "zh_TW";
 +    if (code == "zh-cn") return "zh_CN";
-+    std::string out = locale.empty() ? std::string("en_US") : locale;
-+    std::replace(out.begin(), out.end(), '-', '_');
-+    return out;
++    const std::vector<std::string> tags = subtags(locale);
++    if (tags.empty()) return "en_US";
++    const std::string region = regionOf(locale);
++    return region.empty() ? tags[0] : tags[0] + "_" + region;
 +}
 +
 +}  // namespace nanolocale
@@ -35242,7 +35260,7 @@ index dcd7bbaf475..e4666d4e076 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..16c61a70b0a 100644
+index 88e7cae6699..d4c76c7d2ac 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -40785,7 +40803,7 @@ index 88e7cae6699..16c61a70b0a 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,49 +7585,115 @@ private:
+@@ -5176,49 +7585,118 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -40920,10 +40938,13 @@ index 88e7cae6699..16c61a70b0a 100644
      FT_Face mFtFaces[MAX_FT_FACES];
      int mFtNumFaces;
 +    int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
++    int mCjkSlot = -1;     // the CJK file's place in it, -1 = not loaded
++    int mCjkLocale = -1;   // the NanoLocale its face was last chosen for (followCjkFace)
++    void followCjkFace();  // the CJK file's face for the language (NanoCjkFace.h)
      int mFontSize;  // render pixel size
      GLuint mGlyphAtlasTex;
      int mAtlasW, mAtlasH;
-@@ -5229,7 +7704,11 @@ private:
+@@ -5229,7 +7707,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -40935,7 +40956,7 @@ index 88e7cae6699..16c61a70b0a 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,12 +7718,14 @@ private:
+@@ -5239,12 +7721,14 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -40953,7 +40974,7 @@ index 88e7cae6699..16c61a70b0a 100644
  
      // Text shader (per-vertex color for emoji support)
      GLuint mTextProgram;
-@@ -5252,7 +7733,7 @@ private:
+@@ -5252,7 +7736,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -40962,7 +40983,7 @@ index 88e7cae6699..16c61a70b0a 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7754,29 @@ private:
+@@ -5273,29 +7757,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -41013,7 +41034,7 @@ index 88e7cae6699..16c61a70b0a 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5361,6 +7842,9 @@ private:
+@@ -5361,6 +7845,9 @@ private:
      // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
      // Returns false if capture is unavailable (e.g. active DRM GL rotation).
      bool captureGlass(float x, float y, float w, float h);
@@ -41023,7 +41044,7 @@ index 88e7cae6699..16c61a70b0a 100644
      void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
      // Draw a frosted-glass panel over the captured region (call captureGlass
      // first with the same rect). tint rgb darkens; tintA = panel opacity.
-@@ -5400,22 +7884,53 @@ private:
+@@ -5400,22 +7887,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -41081,7 +41102,7 @@ index 88e7cae6699..16c61a70b0a 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7939,176 @@ private:
+@@ -5424,7 +7942,176 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -41497,10 +41518,10 @@ index 00000000000..89a349b1eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..a061411d0e6
+index 00000000000..c0760052fcf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1642 @@
+@@ -0,0 +1,1667 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41557,6 +41578,7 @@ index 00000000000..a061411d0e6
 +#include "NanoButtonMapArt.h"
 +#include "NanoButtonMapNav.h"
 +#include "NanoButtonMapReaders.h"
++#include "NanoCjkFace.h"
 +#include "NanoDeviceKeys.h"
 +#include "NanoDolphinWii.h"
 +#include "NanoHotkeys.h"
@@ -41565,6 +41587,7 @@ index 00000000000..a061411d0e6
 +#include "NanoMenuUtils.h"
 +#include "NanoOwnedFiles.h"
 +#include "platform/seams/ButtonMapPaths.h"
++#include "platform/seams/MenuFeed.h"
 +
 +namespace android {
 +
@@ -41684,6 +41707,20 @@ index 00000000000..a061411d0e6
 +    if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
 +        m.label[(int)bmap::Phys::Home] = f[0].label;
 +    return m;
++}
++
++// Whether FD, the pad a map is opened for, is no input node but the menu feed (Linux: player 1's pads while
++// Nano holds the game's input), or none, no pad key having come yet. Never on a platform without a feed.
++bool onMenuFeed(int fd) {
++    return nanoseam::menuFeedPresent() && (fd < 0 || fd == nanoseam::menuFeedFd());
++}
++
++// Which of a slot's members the map is for, as a source tag: the last one seen on FD. With a menu feed: the pad
++// thimsy-padd names in bmap_dev (the chord), else the last one seen on player 1's feed.
++int bmapPadTag(bmap::DeviceId* dev, int fd) {
++    if (!nanoseam::menuFeedPresent()) return nanoabxy::sourceTag(fd);
++    if (const int named = bmap::takePaddTag(dev)) return named;
++    return nanoabxy::sourceTag(onMenuFeed(fd) ? nanoabxy::tapKey(1) : fd);
 +}
 +
 +// The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
@@ -41939,6 +41976,7 @@ index 00000000000..a061411d0e6
 +static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
 +    bmapPrepareScene(ui);
 +    const bmart::Scene shown = bmapTranslated(ui->scene);
++    ui->assets.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
 +    if (!bmart::layout(shown, ui->assets, w, h, &ui->layout)) return false;
 +    bmap::NavModel m = ui->layout.nav();
 +    const float unit = (float)std::min(w, h);
@@ -42063,14 +42101,16 @@ index 00000000000..a061411d0e6
 +    if (rowDev) dev = *rowDev;
 +    else if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
 +    // Which of the slot's members pressed: the tag last seen on its device (for the chord over the game the
-+    // raise read it off the queued events it dropped).
++    // raise read it off the queued events it dropped). On Linux the overlay opens none of padd's pads (bmapPadTag).
 +    int tag = 0;
 +    if (const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev)) {
++        int from = -1;
 +        for (int fd : mInputFds) {
 +            if (fdPlayer(fd) != player) continue;
-+            tag = nanoabxy::sourceTag(fd);
++            from = fd;
 +            break;
 +        }
++        tag = bmapPadTag(&dev, from);
 +    }
 +    ui->editing = false;
 +    if (!bmapBuild(ui, ctx, dev, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
@@ -42242,7 +42282,9 @@ index 00000000000..a061411d0e6
 +    const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
 +    ui->editing = false;
 +    ui->editClosesMap = false;
-+    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(fd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
++    bmap::DeviceId pad = dev;
++    const int tag = bmapPadTag(&pad, fd);
++    if (!bmapBuild(ui, ctx, pad, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
 +                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
 +        || !bmapLayout(ui, mWidth, mHeight)) {
 +        ALOGI("buttonmap: nothing to map here");
@@ -42271,8 +42313,11 @@ index 00000000000..a061411d0e6
 +// The pad that pressed a menu row that opens the map (Nano's OK on the Quick Menu or Game Options row):
 +// the device of the last key pressed, else the built-in pad. Not sys.gammaos.nano.bmap_dev, which
 +// PhoneWindowManager sets only for the chord over a game and so can name another pad, even one gone
-+// (wiibmap53 review): the footer and the "Your controller" column are that pad's labels.
++// (wiibmap53 review): the footer and the "Your controller" column are that pad's labels. Linux: over a game
++// the row's key comes on the menu feed, which is no input device to ask; it is player 1's (bmapPadTag says
++// which of their pads), and so is the map with no key pressed yet.
 +static bmap::DeviceId bmapRowDevice(int lastKeyFd) {
++    if (onMenuFeed(lastKeyFd)) return bmap::paddPlayerOne();
 +    return lastKeyFd >= 0 ? deviceOfFd(lastKeyFd) : bmap::DeviceId();
 +}
 +
@@ -42336,9 +42381,10 @@ index 00000000000..a061411d0e6
 +    browserInputs(&in);
 +    in.profiles = profileRefs(profiles);
 +    const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
-+    const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
++    bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
++    const int tag = bmapPadTag(&dev, mLastKeyDownFd);
 +    ui->editing = false;
-+    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(mLastKeyDownFd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
++    if (!bmapBuild(ui, ctx, dev, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
 +                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
 +        || !bmapLayout(ui, mWidth, mHeight)) {
 +        showXmbMessage(trDyn("Button Labels"), trDyn("Nothing to map here"), 200);
@@ -42420,7 +42466,7 @@ index 00000000000..a061411d0e6
 +    s.hint = ui->editHint;
 +    s.hotkeys.clear();   // only the controls have labels
 +    s.footer.clear();
-+    const bmap::NavConfig nc = bmap::navConfigFor(ui->pad);
++    const bmap::NavConfig nc = bmap::navNamesFor(ui->pad);
 +    if (nc.ok != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.ok) + " Edit");
 +    if (nc.edit != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.edit) + " Reset");
 +    if (ui->pad.has(bmap::Phys::Select)) s.footer.push_back(ui->pad.labelOf(bmap::Phys::Select) + " Reset all");

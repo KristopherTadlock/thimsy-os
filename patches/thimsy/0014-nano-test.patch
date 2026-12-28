@@ -1831,10 +1831,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..58022a9c5d4
+index 00000000000..9bb2576cee3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1507 @@
+@@ -0,0 +1,1532 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -1897,6 +1897,11 @@ index 00000000000..58022a9c5d4
 +}
 +
 +std::string top() { return getenv("ANDROID_BUILD_TOP") ? getenv("ANDROID_BUILD_TOP") : nanoDir() + "/../../../.."; }
++
++std::string realPath(const std::string& p) {   // a symlink's target must not hang on the working folder
++    char out[PATH_MAX];
++    return realpath(p.c_str(), out) ? out : p;
++}
 +
 +const Assets& assets() {
 +    static Catalog cat;
@@ -2797,6 +2802,26 @@ index 00000000000..58022a9c5d4
 +    EXPECT_TRUE(layout(s, a, 640, 480, &L));
 +    a.fallbackFonts.clear();
 +    EXPECT_FALSE(layout(s, a, 640, 480, &L));
++}
++
++// A Chinese Nano asks for the CJK collection's third face: a plain font under that name has only one, which
++// draws.
++TEST(ButtonMapLabelsLayout, ACollectionWithoutTheLanguagesFaceDrawsWithItsFirst) {
++    char dir[] = "/tmp/bmapttcXXXXXX";
++    ASSERT_TRUE(mkdtemp(dir) != nullptr);
++    const std::string ttc = std::string(dir) + "/NotoSansCJK-Regular.ttc";
++    const std::string font = realPath(assets().fontPath);
++    ASSERT_EQ(symlink(font.c_str(), ttc.c_str()), 0);
++    Assets a = assets();
++    a.fallbackFonts = {ttc};
++    a.fontPath = "/nonexistent.ttf";
++    Layout first, third;
++    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &first));
++    a.cjkFace = 2;
++    EXPECT_TRUE(layout(labelledScene(false), a, 640, 480, &third));
++    EXPECT_EQ(dump(first), dump(third));
++    unlink(ttc.c_str());
++    rmdir(dir);
 +}
 +
 +// Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded
@@ -39443,10 +39468,10 @@ index 00000000000..df2630cc3ae
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
 new file mode 100644
-index 00000000000..796d4cb1a1f
+index 00000000000..847dc50767e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
-@@ -0,0 +1,917 @@
+@@ -0,0 +1,950 @@
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
@@ -39709,6 +39734,39 @@ index 00000000000..796d4cb1a1f
 +  EXPECT_EQ(regionForLocale("en", "AU"), REGION_EUR);
 +  EXPECT_EQ(regionForLocale("zh", "TW"), REGION_USA);
 +  EXPECT_EQ(regionForLocale("", ""), REGION_USA);
++}
++
++// The region of the system's locale, as the BIOS dialog and the installer take it.
++TEST(BiosCatalog, RegionForLocaleTag) {
++  EXPECT_EQ(regionForLocaleTag("en-GB"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag("zh-Hant-TW"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("zh-Hans-CN"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("es-419"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("sr-Latn-RS"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag("de"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag(""), REGION_USA);
++}
++
++// A temperature unit or first day of the week set in Android's Regional preferences.
++TEST(BiosCatalog, RegionalPreferencesKeepTheRegion) {
++  EXPECT_EQ(regionForLocaleTag("en-GB-u-mu-celsius"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag("en-IE-u-mu-celsius"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag("en-AU-u-fw-mon"), REGION_EUR);
++  EXPECT_EQ(regionForLocaleTag("en-US-u-fw-mon-mu-celsius"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("es-MX-u-mu-celsius"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("pt-BR-u-mu-celsius"), REGION_USA);
++  EXPECT_EQ(regionForLocaleTag("en-JP-u-mu-celsius"), REGION_JPN);
++  EXPECT_EQ(regionForLocaleTag("ja-JP-u-fw-mon"), REGION_JPN);
++}
++
++// What System Language stores (NanoMenuStrings.cpp kLocaleInfo).
++TEST(BiosCatalog, RegionOfEachSystemLanguage) {
++  EXPECT_EQ(regionForLocaleTag("ja-JP"), REGION_JPN);
++  for (const char* l : {"en-US", "pt-BR", "ko-KR", "zh-CN", "zh-TW", "ar-SA", "th-TH"})
++    EXPECT_EQ(regionForLocaleTag(l), REGION_USA) << l;
++  for (const char* l : {"es-ES", "fr-FR", "de-DE", "it-IT", "nl-NL", "ru-RU", "tr-TR", "pl-PL", "el-GR", "he-IL",
++                        "da-DK", "fi-FI", "sv-SE", "nb-NO"})
++    EXPECT_EQ(regionForLocaleTag(l), REGION_EUR) << l;
 +}
 +
 +TEST(BiosCatalog, Ps2RomverLabel) {
@@ -43561,10 +43619,10 @@ index 00000000000..d37ced64f7a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
 new file mode 100644
-index 00000000000..6bbbd64022c
+index 00000000000..20fc570c7cf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,550 @@
 +// The Button Map's held direction (NanoButtonMapNav.h, NavInput): a D-pad direction or the left stick
 +// repeats while it is held, and drop() ends the hold where what it moves changes under it: the edit mode's
 +// Reset all box and its keyboard, a pad that went (NanoMenu::bmapEditCommand, bmapInputLost). The repeat
@@ -43605,6 +43663,33 @@ index 00000000000..6bbbd64022c
 +const std::vector<std::string> kRows = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-l", "btn-r", "btn-select", "btn-start"};
 +
 +}  // namespace
++
++// The RG ARC-D's own buttons on Linux: B at the bottom, A on the right. padd gives apps 304 for the bottom one and
++// Nano reads it as Back (305), so the hints name B for Close and A for OK. An external pad reads as given.
++TEST(ButtonMapNavNames, TheHintsFollowThePrintNanoReads) {
++    using namespace android::bmap;
++    const auto printed = [](int code) -> std::string {
++        return code == 304 ? "B" : code == 305 ? "A" : code == 307 ? "X" : code == 308 ? "Y" : "";
++    };
++    android::nanoslots::Slots slots;
++    slots.ok = true;
++    android::nanoslots::Member own, xbox;
++    own.id = 0; own.player = 1; own.builtin = true;
++    own.vid = 0x5448; own.pid = 0x0001; own.name = "Thimsy Gamepad";
++    xbox.id = 7; xbox.player = 1;
++    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
++    slots.members = {own, xbox};
++    const GamepadState gp;
++    const PadModel arc = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, 1), printed);
++    EXPECT_EQ("B", arc.labelOf(navNamesFor(arc).back));
++    EXPECT_EQ("A", arc.labelOf(navNamesFor(arc).ok));
++    EXPECT_EQ("Y", arc.labelOf(navNamesFor(arc).toggle));
++    EXPECT_EQ("X", arc.labelOf(navNamesFor(arc).edit));
++    EXPECT_EQ(Phys::East, navConfigFor(arc).back);   // the keys: as the codes Nano reads map on this model
++    const PadModel ext = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, 2), printed);
++    EXPECT_EQ("B", ext.labelOf(navNamesFor(ext).back));
++    EXPECT_EQ("A", ext.labelOf(navNamesFor(ext).ok));
++}
 +
 +// Down still held as the box opens: the box stays on No, and OK resets nothing.
 +TEST(ButtonMapNavDrop, TheResetBoxStaysOnNo) {
@@ -49483,10 +49568,10 @@ index 00000000000..bf0d115eb77
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..376fd9ec4ce
+index 00000000000..74c0074354e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2111 @@
+@@ -0,0 +1,2141 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -50058,6 +50143,36 @@ index 00000000000..376fd9ec4ce
 +    EXPECT_EQ("generic", noId.id);
 +    EXPECT_EQ("Bluetooth Gamepad", noId.name);
 +    EXPECT_EQ("Bottom", noId.labelOf(Phys::South));
++}
++
++// The Quick Menu's row on Linux: its key names no input device, and the map is for player 1's. An unknown
++// device is the first of pads.json, whose bottom button is 305: a game's B, bound to the bottom button (304),
++// was drawn on the right one.
++TEST(ButtonMapPad, PaddsPlayerOneIsNotTheFirstHandheld) {
++    const GamepadState gp;
++    const std::vector<PadSpec> specs = {cubeSpec()};
++    EXPECT_EQ(Phys::East, firstPhys(padModelFor(DeviceId(), specs, gp), Input::evKey(304)));
++    const DeviceId dev = paddPlayerOne();
++    EXPECT_EQ(1, paddPlayerOf(dev));
++    const PadModel m = padModelForPadd(dev, nanoslots::Slots(), specs, gp);
++    EXPECT_EQ(Phys::South, firstPhys(m, Input::evKey(304)));
++    EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
++}
++
++// bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
++// descriptor with the saved one.
++TEST(ButtonMapPad, PaddNamesThePadThatPressed) {
++    DeviceId dev;
++    ASSERT_TRUE(parseDeviceId("5448:0001:ext:Thimsy Gamepad", &dev));
++    EXPECT_EQ(2, takePaddTag(&dev));
++    EXPECT_EQ("", dev.descriptor);
++    EXPECT_EQ("Thimsy Gamepad", dev.name);
++    EXPECT_EQ(0, takePaddTag(&dev));
++    ASSERT_TRUE(parseDeviceId("5448:0001:builtin:Thimsy Gamepad", &dev));
++    EXPECT_EQ(1, takePaddTag(&dev));
++    ASSERT_TRUE(parseDeviceId("045e:0b13:ext:Thimsy Player 1", &dev));   // no padd device: its own descriptor
++    EXPECT_EQ(0, takePaddTag(&dev));
++    EXPECT_EQ("ext", dev.descriptor);
 +}
 +
 +TEST(ButtonMapPad, SouthResolution) {
@@ -52846,6 +52961,87 @@ index 00000000000..545edd4347b
 +    p.text(kLetters31 + "XYZ");
 +    p.showPopUp();
 +    EXPECT_EQ(kLetters31 + "Z", p.last().text);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCjkFace_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCjkFace_test.cpp
+new file mode 100644
+index 00000000000..abf5007d013
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCjkFace_test.cpp
+@@ -0,0 +1,75 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoCjkFace.h: which face of the CJK font file draws a language, for the menus, the Button Map, the
++// boot text and the CPU Quick Menu.
++
++#include "NanoCjkFace.h"
++
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoLocaleCode.h"
++
++using namespace android::nanocjk;
++using android::nanolocale::i18nCodeForLocale;
++
++TEST(CjkFace, EachLanguageHasItsOwn) {
++    EXPECT_EQ(faceFor("ja"), 0);
++    EXPECT_EQ(faceFor("ko"), 1);
++    EXPECT_EQ(faceFor("zh-cn"), 2);
++    EXPECT_EQ(faceFor("zh-tw"), 3);
++    EXPECT_EQ(faceFor("en"), 0);
++    EXPECT_EQ(faceFor(""), 0);
++}
++
++// As the menu reads the system's locale.
++TEST(CjkFace, ChineseFollowsTheScriptOfTheLocale) {
++    EXPECT_EQ(menuFaceFor(i18nCodeForLocale("zh-CN")), 2);
++    EXPECT_EQ(menuFaceFor(i18nCodeForLocale("zh-Hans-HK")), 2);
++    EXPECT_EQ(menuFaceFor(i18nCodeForLocale("zh-TW")), 3);
++    EXPECT_EQ(menuFaceFor(i18nCodeForLocale("zh-Hant-HK")), 3);
++}
++
++// A Japanese game's name keeps its forms in a menu in any language but Chinese.
++TEST(CjkFace, OnlyAChineseMenuLeavesTheJapaneseFace) {
++    for (const char* code : {"en", "ja", "ko", "th", "ar", "de"}) EXPECT_EQ(menuFaceFor(code), 0) << code;
++}
++
++TEST(CjkFace, OnlyTheCollectionIsOpenedAtAnotherFace) {
++    EXPECT_EQ(faceIn("/system/fonts/NotoSansCJK-Regular.ttc", 2), 2);
++    EXPECT_EQ(faceIn("/system/fonts/NotoSansThai-Regular.ttf", 2), 0);
++    EXPECT_EQ(faceIn("", 2), 0);
++}
++
++TEST(CjkFace, AFileWithoutTheFaceIsDrawnFromItsFirst) {
++    std::vector<int> tried;
++    auto file = [&tried](int faces) {
++        return [&tried, faces](int face) {
++            tried.push_back(face);
++            return face < faces;
++        };
++    };
++    EXPECT_TRUE(openFace(3, file(4)));   // it has the face
++    EXPECT_EQ(tried, (std::vector<int>{3}));
++    tried.clear();
++    EXPECT_TRUE(openFace(3, file(1)));   // a plain font under the collection's name
++    EXPECT_EQ(tried, (std::vector<int>{3, 0}));
++    tried.clear();
++    EXPECT_FALSE(openFace(0, file(0)));  // no file: asked once
++    EXPECT_EQ(tried, (std::vector<int>{0}));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCloseLabel_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCloseLabel_test.cpp
 new file mode 100644

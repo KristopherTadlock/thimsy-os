@@ -31308,10 +31308,10 @@ index 00000000000..f5d6805b892
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..eebf91a5e1a
+index 00000000000..807ede34b6e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1323 @@
+@@ -0,0 +1,1329 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31332,6 +31332,7 @@ index 00000000000..eebf91a5e1a
 +
 +#include "NanoBiosCatalog.h"
 +#include "NanoDigest.h"   // streaming SHA-1 and MD5 on EVP (OpenSSL 3 deprecates SHA1_*, MD5_*)
++#include "NanoLocaleCode.h"   // the region of a locale
 +
 +#include <ctype.h>
 +#include <errno.h>
@@ -32176,6 +32177,11 @@ index 00000000000..eebf91a5e1a
 +    return REGION_USA;   // English without a region, and the languages of other regions
 +}
 +
++Region regionForLocaleTag(const std::string& locale) {
++    const std::vector<std::string> tags = nanolocale::subtags(locale);
++    return regionForLocale(tags.empty() ? std::string() : tags[0], nanolocale::regionOf(locale));
++}
++
 +const char* slotPackage(int kind) {
 +    switch (kind) {
 +        case SLOT_RA: case SLOT_RA_FOLDER: return "com.retroarch.aarch64";
@@ -32637,10 +32643,10 @@ index 00000000000..eebf91a5e1a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..3000f80d050
+index 00000000000..843e23f649b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,225 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32784,6 +32790,8 @@ index 00000000000..3000f80d050
 +
 +// The recommended region for a language and region code ("en", "GB"): Japan, Europe or USA.
 +Region regionForLocale(const std::string& lang, const std::string& region);
++// The same for a whole locale as persist.sys.locale holds it ("en-GB", "zh-Hant-TW", "en-GB-u-mu-celsius").
++Region regionForLocaleTag(const std::string& locale);
 +
 +// The emulator app a slot kind belongs to, and its name for reports.
 +const char* slotPackage(int kind);
@@ -32866,10 +32874,10 @@ index 00000000000..3000f80d050
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp
 new file mode 100644
-index 00000000000..0f21cd690e3
+index 00000000000..aeb9fabec1c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,250 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32963,20 +32971,9 @@ index 00000000000..0f21cd690e3
 +static nanobios::Region biosRegion() {
 +    char loc[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.sys.locale", loc, "");
-+    std::string lang = loc, region;
-+    const size_t dash = lang.find('-');
-+    if (dash != std::string::npos) {
-+        region = lang.substr(dash + 1);
-+        lang = lang.substr(0, dash);
-+        const size_t more = region.find('-');   // zh-Hant-TW: the last part is the region
-+        if (more != std::string::npos) region = region.substr(region.find_last_of('-') + 1);
-+    }
-+    if (lang.empty()) {
-+        const LocaleInfo& li = nanoGetLocaleInfo(nanoGetLocale());
-+        lang = li.code;
-+        region = li.regionCode;
-+    }
-+    return nanobios::regionForLocale(lang, region);
++    if (loc[0]) return nanobios::regionForLocaleTag(loc);
++    const LocaleInfo& li = nanoGetLocaleInfo(nanoGetLocale());
++    return nanobios::regionForLocale(li.code, li.regionCode);
 +}
 +
 +std::vector<NanoMenu::BiosDialogRow> NanoMenu::biosDialogRows() const {
@@ -41155,10 +41152,10 @@ index e7eb3c14744..ad9f9f227ce 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..29f445fc110
+index 00000000000..ad0f2fdf13b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,188 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41183,7 +41180,9 @@ index 00000000000..29f445fc110
 +#define LOG_TAG "NanoMenu"
 +
 +#include "NanoMenu.h"
++#include "NanoCjkFace.h"
 +#include "NanoI18n.h"
++#include "NanoMenuStrings.h"
 +#include "NanoOsk.h"
 +#include "NanoPlatform.h"
 +#include "bootscreen/NanoBootArt.h"
@@ -41207,6 +41206,7 @@ index 00000000000..29f445fc110
 +    art.fontPath = kBootFont;
 +    art.fallbackFonts = {"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoNaskhArabic-Regular.ttf",
 +                         "/system/fonts/NotoSansThai-Regular.ttf", "/system/fonts/NotoSansHebrew-Regular.ttf"};
++    art.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
 +    return art;
 +}
 +
@@ -42509,10 +42509,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..989361fc042
+index 00000000000..4ed5098d7f2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2310 @@
+@@ -0,0 +1,2326 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44357,6 +44357,21 @@ index 00000000000..989361fc042
 +    return dev.name == "Thimsy Gamepad" ? 1 : slotFromDeviceName(dev.name);
 +}
 +
++DeviceId paddPlayerOne() {
++    DeviceId dev;
++    dev.vendor = 0x5448;
++    dev.product = 0x0001;
++    dev.name = "Thimsy Gamepad";
++    return dev;
++}
++
++int takePaddTag(DeviceId* dev) {
++    if (paddPlayerOf(*dev) == 0) return 0;
++    const int tag = dev->descriptor == "ext" ? 2 : dev->descriptor == "builtin" ? 1 : 0;
++    if (tag != 0) dev->descriptor.clear();
++    return tag;
++}
++
 +PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
 +                         const std::vector<PadSpec>& specs, const GamepadState& gp,
 +                         int lastMemberId, const std::function<std::string(int)>& printed) {
@@ -44374,6 +44389,7 @@ index 00000000000..989361fc042
 +            const std::string name = printed(b.evdev);
 +            if (!name.empty()) m.label[(int)b.phys] = name;
 +        }
++        m.readByPrint = m.label[(int)Phys::South] == "B" && m.label[(int)Phys::East] == "A";
 +        return m;
 +    }
 +    const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
@@ -44825,10 +44841,10 @@ index 00000000000..989361fc042
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..06000144dd4
+index 00000000000..5c7062f1695
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,735 @@
+@@ -0,0 +1,745 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45035,6 +45051,9 @@ index 00000000000..06000144dd4
 +    bool viaGammapad = false;
 +    bool axisHotkeys = false;        // GamepadState.axisHotkeys
 +    bool swapped = false;            // gammapad swapped this pad's face buttons (Nano undoes the swap)
++    // Linux: thimsy-padd's device with the handheld's own Nintendo print in hand (padModelForPadd). The
++    // codes here are the ones apps get, while Nano reads its bottom and right buttons by their print.
++    bool readByPrint = false;
 +    std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
 +    std::array<bool, kPhysCount> present{};
 +    std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -45472,6 +45491,13 @@ index 00000000000..06000144dd4
 +// Linux: which player's device of thimsy-padd's dev is ("Thimsy Gamepad" 1, "Thimsy Player <N>" 2 to 16, at
 +// 5448:0001); 0 for any other device.
 +int paddPlayerOf(const DeviceId& dev);
++// Player 1's device of thimsy-padd, as bmap_dev and its node name it.
++DeviceId paddPlayerOne();
++// Which of player 1's pads thimsy-padd says pressed the chord: bmap_dev's descriptor is "ext" for an external
++// pad and "builtin" for the handheld's own controls (the slots file's words). As a source tag (slotMemberByTag):
++// 2, 1, or 0 for any other device or word. The word is taken off dev: a padd device has no descriptor, and
++// the readers compare it with the one an emulator saved.
++int takePaddTag(DeviceId* dev);
 +// Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
 +// names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
 +// picks it (lastMemberId; slotMemberByTag). The built-in controls, or player 1's device with no external
@@ -46564,10 +46590,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..2d562511e37
+index 00000000000..b5cf51ab4ac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1725 @@
+@@ -0,0 +1,1726 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46597,6 +46623,7 @@ index 00000000000..2d562511e37
 +#include <memory>
 +
 +#include "NanoBidi.h"
++#include "NanoCjkFace.h"
 +#include "NanoJson.h"
 +#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 +#include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
@@ -46719,7 +46746,7 @@ index 00000000000..2d562511e37
 +        s.rows.push_back(sr);
 +    }
 +    for (const auto& h : r.hotkeys) s.hotkeys.push_back({h.keys, h.action});
-+    const bmap::NavConfig nc = bmap::navConfigFor(pad);
++    const bmap::NavConfig nc = bmap::navNamesFor(pad);
 +    if (nc.back != bmap::Phys::kCount) s.footer.push_back(pad.labelOf(nc.back) + " Close");
 +    if (nc.toggle != bmap::Phys::kCount && !s.drawing.empty()) s.footer.push_back(pad.labelOf(nc.toggle) + " Table");
 +    if (nc.edit != bmap::Phys::kCount && r.labelsEditable) s.footer.push_back(pad.labelOf(nc.edit) + " Edit labels");
@@ -46833,15 +46860,15 @@ index 00000000000..2d562511e37
 +struct Font {
 +    FT_Library lib = nullptr;
 +    std::vector<FT_Face> faces;   // the first, then fallbacks
-+    Font(const std::string& path, const std::vector<std::string>& more) {
++    Font(const std::string& path, const std::vector<std::string>& more, int cjkFace) {
 +        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
 +        open(path);   // a theme's font that does not read leaves the others
-+        for (const auto& m : more) open(m);
++        for (const auto& m : more) open(m, nanocjk::faceIn(m, cjkFace));
 +    }
 +    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
-+    void open(const std::string& path) {
++    void open(const std::string& path, int face = 0) {
 +        FT_Face f = nullptr;
-+        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
++        if (!nanocjk::openFace(face, [&](int i) { return FT_New_Face(lib, path.c_str(), i, &f) == 0; })) return;
 +        if (FT_IS_SCALABLE(f)) faces.push_back(f);
 +        else FT_Done_Face(f);
 +    }
@@ -48036,7 +48063,7 @@ index 00000000000..2d562511e37
 +
 +bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
 +    if (w <= 0 || h <= 0) return false;
-+    Font f(as.fontPath, as.fallbackFonts);
++    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
 +    if (!f.ok()) return false;
 +    const int base = bodyPxFor(w, h, sc.fontScale);
 +    // Shrink in 8 % steps while some body text needs a second line, never below 14 px. The header
@@ -48166,7 +48193,7 @@ index 00000000000..2d562511e37
 +}  // namespace
 +
 +bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, std::vector<uint8_t>* rgba, bool moving) {
-+    Font f(as.fontPath, as.fallbackFonts);
++    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
 +    if (!f.ok() || L.w <= 0 || L.h <= 0) return false;
 +    rgba->assign((size_t)L.w * L.h * 4, 0);
 +    for (size_t i = 0; i < rgba->size(); i += 4) {
@@ -48295,10 +48322,10 @@ index 00000000000..2d562511e37
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..4055d3fea2a
+index 00000000000..19ea8fd0449
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,199 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48425,6 +48452,7 @@ index 00000000000..4055d3fea2a
 +struct Assets {
 +    std::string fontPath;
 +    std::vector<std::string> fallbackFonts;
++    int cjkFace = 0;                   // the face of the .ttc among them, for the language (NanoCjkFace.h)
 +    std::string artDir;                // controllers.json and svg/
 +    const bmap::Catalog* catalog = nullptr;
 +};
@@ -48499,10 +48527,10 @@ index 00000000000..4055d3fea2a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp
 new file mode 100644
-index 00000000000..4f452a53730
+index 00000000000..26bf6d0bd9a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.cpp
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,474 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48894,6 +48922,12 @@ index 00000000000..4f452a53730
 +    return c;
 +}
 +
++NavConfig navNamesFor(const PadModel& pad) {
++    NavConfig c = navConfigFor(pad);
++    if (pad.readByPrint) std::swap(c.back, c.ok);
++    return c;
++}
++
 +void NavInput::hold(NavAction a, int64_t ms) {
 +    mHeld = a;
 +    mNext = ms + mCfg.repeatDelayMs;
@@ -48973,10 +49007,10 @@ index 00000000000..4f452a53730
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h
 new file mode 100644
-index 00000000000..ad374c95611
+index 00000000000..1078e5de363
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapNav.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,175 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49125,6 +49159,9 @@ index 00000000000..ad374c95611
 +    float release = 0.35f;         // ...and stops below this
 +};
 +NavConfig navConfigFor(const PadModel& pad);
++// The same for the panel's hints ("B Close"): the buttons to name. They differ only where the pad's codes are
++// not the ones Nano reads (PadModel::readByPrint); the keys themselves go by navConfigFor.
++NavConfig navNamesFor(const PadModel& pad);
 +
 +class NavInput {
 +public:
@@ -54323,6 +54360,72 @@ index d2480d68610..1f377b0b0af 100644
  
      bool mSawData = false;
      bool mHasCaptions = false;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h b/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h
+new file mode 100644
+index 00000000000..8d3939e1d92
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Which face of NotoSansCJK-Regular.ttc draws a language. The file (Android's own and the Linux image's) is a
++// collection: every face has the same characters, but a Chinese character that is written differently in
++// Japan, Korea, China and Taiwan (将, 置) has that face's own form. The one place that knows their order, for
++// the menus, the Button Map, the boot text and the CPU Quick Menu. A collection with fewer faces, or a plain
++// font under its name, is drawn from its first face: the wrong form of a character, never no text.
++// Pure: no FreeType (host-tested).
++#pragma once
++
++#include <string>
++
++namespace android {
++namespace nanocjk {
++
++enum Face { kJapanese = 0, kKorean = 1, kSimplified = 2, kTraditional = 3 };
++
++// The face for a translation code (nanolocale::i18nCodeForLocale: "ja", "ko", "zh-cn", "zh-tw").
++inline int faceFor(const std::string& code) {
++    if (code == "ko") return kKorean;
++    if (code == "zh-cn") return kSimplified;
++    if (code == "zh-tw") return kTraditional;
++    return kJapanese;
++}
++
++// The same where the text also has names in other languages, most of them Japanese games and songs: only a
++// Chinese Nano leaves the Japanese face. Nano's Korean texts are all Hangul, which looks the same in every
++// face, so a Korean Nano keeps the Japanese forms in those names.
++inline int menuFaceFor(const std::string& code) {
++    const int face = faceFor(code);
++    return face == kKorean ? (int)kJapanese : face;
++}
++
++// The face to open in one file of a list of fonts: `face` in the collection, the first in any other file.
++inline int faceIn(const std::string& path, int face) {
++    return path.size() > 4 && path.compare(path.size() - 4, 4, ".ttc") == 0 ? face : 0;
++}
++
++// open(face), and the file's first face where it has no such one. open: bool(int face).
++template <class Open>
++bool openFace(int face, Open open) {
++    return open(face) || (face != 0 && open(0));
++}
++
++}  // namespace nanocjk
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h b/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h
 new file mode 100644
 index 00000000000..a95d1aa7453

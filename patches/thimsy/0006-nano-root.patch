@@ -8258,10 +8258,10 @@ index 00000000000..71a97d6e812
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
 new file mode 100644
-index 00000000000..3c1a5222584
+index 00000000000..bc9fb0e91f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,271 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8288,6 +8288,7 @@ index 00000000000..3c1a5222584
 +#include <cmath>
 +#include <cstring>
 +
++#include "NanoCjkFace.h"     // the CJK file's face for a language
 +#include "NanoThaiMarks.h"   // where a Thai tone mark goes over a vowel
 +
 +extern "C" {
@@ -8337,12 +8338,14 @@ index 00000000000..3c1a5222584
 +    FT_Library lib = nullptr;
 +    FT_Face face = nullptr;
 +    std::vector<FT_Face> fallbacks;
-+    explicit Font(const std::string& path, const std::vector<std::string>& more = {}) {
++    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
 +        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
 +        if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
 +        for (const auto& m : more) {
 +            FT_Face f = nullptr;
-+            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) fallbacks.push_back(f);
++            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
++                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
++                fallbacks.push_back(f);
 +        }
 +    }
 +    ~Font() {
@@ -8508,7 +8511,7 @@ index 00000000000..3c1a5222584
 +    Line out;
 +    Layout L;
 +    if (text.empty() || !layout(art, w, h, &L)) return out;
-+    Font font(art.fontPath, art.fallbackFonts);
++    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
 +    if (!font.face) return out;
 +    font.weight(400.0f);
 +    const Glyphs t = shape(font, text, L.statusPx);
@@ -8532,10 +8535,10 @@ index 00000000000..3c1a5222584
 +}  // namespace nanoboot
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
 new file mode 100644
-index 00000000000..9115bb1343f
+index 00000000000..554493f2a69
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8568,6 +8571,7 @@ index 00000000000..9115bb1343f
 +    std::string svgPath;    // the logo
 +    std::string fontPath;   // the text's font
 +    std::vector<std::string> fallbackFonts;   // for the characters it lacks (the status line's languages)
++    int cjkFace = 0;        // the face of the .ttc among them, for the status line's language (NanoCjkFace.h)
 +    std::string title = "Thimsy";
 +    uint8_t background[3] = {0x1a, 0x1a, 0x2e};   // Nano's "Midnight" (Background Colour presets)
 +};
@@ -8714,10 +8718,10 @@ index 00000000000..f9b26b8c69f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
 new file mode 100644
-index 00000000000..36c27819f29
+index 00000000000..acff98d73e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8760,6 +8764,7 @@ index 00000000000..36c27819f29
 +
 +#include "NanoBidi.h"
 +#include "NanoBootArt.h"
++#include "NanoCjkFace.h"
 +#include "splash/NanoBootPack.h"
 +#include "NanoBootStatus.h"
 +#include "NanoI18n.h"
@@ -8784,9 +8789,15 @@ index 00000000000..36c27819f29
 +        if (FT_Init_FreeType(&lib_) != 0) return;
 +        std::vector<std::string> paths = {art.fontPath};
 +        paths.insert(paths.end(), art.fallbackFonts.begin(), art.fallbackFonts.end());
-+        for (const std::string& p : paths) {
++        for (size_t i = 0; i < paths.size(); i++) {
++            const std::string& p = paths[i];
 +            FT_Face f = nullptr;
-+            if (FT_New_Face(lib_, p.c_str(), 0, &f) != 0) { bad_ = p; return; }
++            // The face renderStatus draws from.
++            if (!android::nanocjk::openFace(i ? android::nanocjk::faceIn(p, art.cjkFace) : 0,
++                                            [&](int face) { return FT_New_Face(lib_, p.c_str(), face, &f) == 0; })) {
++                bad_ = p;
++                return;
++            }
 +            faces_.push_back(f);
 +        }
 +    }
@@ -8849,8 +8860,8 @@ index 00000000000..36c27819f29
 +        w > 65535 || h > 65535)
 +        return fail("needs --svg, --font, --i18n, --size WxH and the file to write");
 +
-+    const Coverage fonts(art);
-+    if (!fonts.unreadable().empty()) return fail("cannot read the font " + fonts.unreadable());
++    const std::string unreadable = Coverage(art).unreadable();
++    if (!unreadable.empty()) return fail("cannot read the font " + unreadable);
 +
 +    nanoboot::Art titled = art;
 +    if (!titleFont.empty()) titled.fontPath = titleFont;
@@ -8878,6 +8889,8 @@ index 00000000000..36c27819f29
 +        if (lang != "en" && !android::i18nReadFile((i18nDir + "/" + lang + ".json").c_str(), &json))
 +            return fail("cannot read " + i18nDir + "/" + lang + ".json");
 +        android::i18nLoadFromText(lang.c_str(), json);
++        art.cjkFace = android::nanocjk::menuFaceFor(lang);
++        const Coverage fonts(art);
 +        for (const nanoboot::StatusText& t : nanoboot::kStatusTexts) {
 +            if (lang != "en" && !t.translated) continue;
 +            const std::string text = android::trDyn(t.english);

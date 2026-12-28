@@ -9187,10 +9187,10 @@ index 00000000000..925800e71ab
 +}  // namespace
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
 new file mode 100644
-index 00000000000..94897a75831
+index 00000000000..772e71d19ac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,184 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9217,6 +9217,7 @@ index 00000000000..94897a75831
 +using android::nanolocale::i18nCodeForLocale;
 +using android::nanolocale::localeListFor;
 +using android::nanolocale::namesChoice;
++using android::nanolocale::regionOf;
 +using android::nanolocale::subtags;
 +using android::nanolocale::themeLocale;
 +
@@ -9272,6 +9273,32 @@ index 00000000000..94897a75831
 +    EXPECT_TRUE(subtags("").empty());
 +}
 +
++TEST(LocaleCode, TheRegion) {
++    EXPECT_EQ(regionOf("en-GB"), "GB");
++    EXPECT_EQ(regionOf("pt-BR"), "BR");
++    EXPECT_EQ(regionOf("es_ES"), "ES");
++    EXPECT_EQ(regionOf("es-419"), "419");
++    EXPECT_EQ(regionOf("zh-Hant-TW"), "TW");    // after a script
++    EXPECT_EQ(regionOf("zh-Hans-CN"), "CN");
++    EXPECT_EQ(regionOf("sr-Latn-RS"), "RS");
++    EXPECT_EQ(regionOf("ca-ES-valencia"), "ES");
++    EXPECT_EQ(regionOf("sr-Latn"), "");
++    EXPECT_EQ(regionOf("de"), "");
++    EXPECT_EQ(regionOf(""), "");
++}
++
++// Android's Regional preferences add an extension: "mu" and "celsius" are no regions.
++TEST(LocaleCode, AnExtensionIsNoRegion) {
++    EXPECT_EQ(regionOf("en-GB-u-mu-celsius"), "GB");
++    EXPECT_EQ(regionOf("en-US-u-fw-mon-mu-celsius"), "US");
++    EXPECT_EQ(regionOf("zh-Hant-TW-u-fw-mon"), "TW");
++    EXPECT_EQ(regionOf("es-419-u-mu-celsius"), "419");
++    EXPECT_EQ(regionOf("de-u-mu-celsius"), "");
++    EXPECT_EQ(i18nCodeForLocale("en-GB-u-mu-celsius"), "en");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW-u-fw-mon"), "zh-tw");
++    EXPECT_TRUE(namesChoice("en-GB-u-mu-celsius", "en"));   // picked again, the stored value stays whole
++}
++
 +// System Language picked again: the region the player has stays.
 +TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
 +    EXPECT_TRUE(namesChoice("en-GB", "en"));
@@ -9300,6 +9327,18 @@ index 00000000000..94897a75831
 +    EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
 +    EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
 +    EXPECT_EQ(themeLocale(""), "en_US");
++}
++
++// A theme with several Englishes or Portugueses gets the player's own.
++TEST(LocaleCode, TheThemesLocaleIsLanguageAndRegion) {
++    EXPECT_EQ(themeLocale("en-GB-u-mu-celsius"), "en_GB");
++    EXPECT_EQ(themeLocale("pt-PT-u-fw-mon"), "pt_PT");
++    EXPECT_EQ(themeLocale("zh-Hant-TW-u-mu-celsius"), "zh_TW");
++    EXPECT_EQ(themeLocale("pt-BR"), "pt_BR");
++    EXPECT_EQ(themeLocale("es-419"), "es_419");
++    EXPECT_EQ(themeLocale("sr-Latn-RS"), "sr_RS");
++    EXPECT_EQ(themeLocale("de"), "de");
++    EXPECT_EQ(themeLocale("de-u-mu-celsius"), "de");
 +}
 +
 +// Android's list after a pick of System Language: the picked language first, the player's others after it.
@@ -19175,10 +19214,10 @@ index 00000000000..6521cf6873b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadActions_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadActions_test.cpp
 new file mode 100644
-index 00000000000..1c9d9613851
+index 00000000000..40b3b1e01cc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadActions_test.cpp
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,189 @@
 +// Custom Button Actions' rule model (NanoPadActions.h): the keys Nano's Button Mapping editor writes,
 +// the rules that act for an app (the global ones, each replaced by the app's own rule for the same
 +// button), the action specs, and when a press fires its short and long actions. thimsy-padd carries
@@ -19322,6 +19361,34 @@ index 00000000000..1c9d9613851
 +    // No rule: nothing.
 +    EXPECT_TRUE(p.press(400, 0).empty());
 +    EXPECT_FALSE(p.held(400));
++}
++
++// The "press a button" screen on Linux: Add Mapping's button to map.
++TEST(NanoPadActionsTest, OnlyAGamepadsButtonIsTakenAsTheButtonToMap) {
++    for (int code : {304, 305, 307, 308, 310, 311, 312, 313, 315, 317, 318}) {
++        EXPECT_EQ(captureSource(code, false), Capture::Take) << code;
++    }
++    EXPECT_EQ(captureSource(306, false), Capture::Take);    // a pad's C button, sent as its own code
++    EXPECT_EQ(captureSource(0x2c0, false), Capture::Take);  // a pad's first extra button
++    // The device's volume buttons, a keyboard's Ctrl and Caps Lock, a mouse click, Voice Command.
++    for (int code : {115, 114, 29, 58, 272, 582}) EXPECT_EQ(captureSource(code, false), Capture::Refuse) << code;
++}
++
++TEST(NanoPadActionsTest, TheFunctionButtonPowerBackAndEscapeCloseTheButtonToMapScreen) {
++    EXPECT_EQ(captureSource(316, true), Capture::Leave);   // the RG ARC's F button
++    EXPECT_EQ(captureSource(316, false), Capture::Leave);
++    EXPECT_EQ(captureSource(68, true), Capture::Leave);    // a keyboard's F10, the function button there
++    for (int code : {116, 158, 1}) EXPECT_EQ(captureSource(code, false), Capture::Leave) << code;
++}
++
++// The same screen for what an action taps ("press to set").
++TEST(NanoPadActionsTest, TheTargetIsAnyKeyOrButtonThatCanBeTapped) {
++    // Volume, Ctrl, Shift, Alt, punctuation, Escape, the bottom button, Guide, Voice Command.
++    for (int code : {115, 29, 42, 56, 51, 12, 1, 304, 316, 582}) {
++        EXPECT_EQ(captureTarget(code), Capture::Take) << code;
++    }
++    // Caps Lock, Num Lock, the keypad's 7, the 102nd key, a mouse click: no key of Thimsy Keys.
++    for (int code : {58, 69, 71, 86, 272}) EXPECT_EQ(captureTarget(code), Capture::Refuse) << code;
 +}
 +
 +TEST(NanoPadActionsTest, AForgottenPressFiresNothing) {
@@ -26941,10 +27008,10 @@ index 00000000000..eb535a6b3f0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
 new file mode 100644
-index 00000000000..7ef1fcf29e5
+index 00000000000..d4820c3efdf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,236 @@
 +// The CPU Quick Menu's shared text (NanoRescueText.h): the locale rule and font choice both
 +// rescues load by, the bitmap fallback in English, and FreeType drawing a translation when a
 +// font is there to draw it with.
@@ -27068,6 +27135,17 @@ index 00000000000..7ef1fcf29e5
 +    // A code point the face lacks still measures and draws (the .notdef box), never crashes.
 +    EXPECT_GT(text.measure("\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0", 32), 0);
 +    android::i18nLoad("en");
++}
++
++// A plain font where the CJK collection is expected does not have the face asked for: its first draws.
++TEST(RescueText, AFileWithoutTheLanguagesFaceDrawsWithItsFirst) {
++    const std::string font = hostFont();
++    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
++    Text first, absent;
++    ASSERT_TRUE(first.loadFonts({{font, 0}}));
++    ASSERT_TRUE(absent.loadFonts({{font, 200}}));
++    EXPECT_EQ(absent.faceCount(), 1u);
++    EXPECT_EQ(absent.render("Close Game", 32).a, first.render("Close Game", 32).a);
 +}
 +
 +TEST(RescueText, EdgesDoNotCrashOrRunAway) {
