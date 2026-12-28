@@ -1046,3 +1046,18 @@ TEST(ShareServersOldFtp, ListsWithList) {
         EXPECT_EQ(sent.find("\"MLSD"), sent.rfind("\"MLSD")) << sent;
     });
 }
+
+// The folder's listing alone could be a padded one; the share's own, read first, shows that it is not.
+TEST(ShareServersOldFtp, ANameThatStartsWithASpaceIsTheFiles) {
+    on(Kind::OldFtp, [](Share& s) {
+        fs::create_directories(s.root() + "/snes");
+        put(s.root() + "/snes/ Aladdin.zip", "game");
+        Client c(s);
+        ASSERT_EQ(c.probe(), "");
+        const std::vector<Entry> l = c.list("/snes");
+        ASSERT_EQ(l.size(), 1u);
+        EXPECT_EQ(l[0].name, " Aladdin.zip");
+        EXPECT_EQ(c->removeFile("/snes/" + l[0].name), 0);
+        EXPECT_FALSE(there(s.root() + "/snes/ Aladdin.zip"));
+    });
+}

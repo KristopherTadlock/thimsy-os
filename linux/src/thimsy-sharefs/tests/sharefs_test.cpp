@@ -611,6 +611,30 @@ TEST(SharefsFtp, UnixListWithAPaddedNameColumn) {
     EXPECT_EQ(e[0].name, " Aladdin.zip");
 }
 
+// A folder whose every name starts with a blank, and no "." line: the server's other listings show that
+// the blank is the name's own.
+TEST(SharefsFtp, UnixListPaddingIsTheServersNotTheFolders) {
+    const time_t now = 1767323045;
+    const std::string blankOnly = "-rw-r--r--    1 ftp      ftp             7 Jan  1 12:00  Aladdin.zip\r\n";
+    size_t padding = std::string::npos;
+    std::vector<Entry> e = parseListing(
+        "drwxr-xr-x    2 ftp      ftp          4096 Jan  1 12:00 snes\r\n", false, now, &padding);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].name, "snes");
+    EXPECT_TRUE(parseListing("", false, now, &padding).empty());
+    e = parseListing(blankOnly, false, now, &padding);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].name, " Aladdin.zip");
+    // A server that pads every line of every listing.
+    padding = std::string::npos;
+    e = parseListing("drwxr-xr-x    2 ftp      ftp          4096 Jan  1 12:00  snes\r\n", false, now, &padding);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].name, "snes");
+    e = parseListing(blankOnly, false, now, &padding);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].name, "Aladdin.zip");
+}
+
 TEST(SharefsFtp, Replies) {
     // What a rename the server refused looks like: the old name taken, the new one not.
     const std::string refused = "250 CWD ok\r\n350 File exists, ready for destination\r\n550 x 350 : denied\r\n";

@@ -253,9 +253,9 @@ static bool parseListLine(const std::string& raw, time_t now, size_t* padding, E
     return parseUnix(line, now, padding, out);
 }
 
-std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t now) {
+std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t now, size_t* seen) {
     std::vector<Entry> out;
-    size_t padding = std::string::npos;   // the fewest blanks a name of the Unix layout starts with
+    size_t padding = seen != nullptr ? *seen : std::string::npos;
     size_t pos = 0;
     while (pos < listing.size()) {
         size_t eol = listing.find('\n', pos);
@@ -266,6 +266,7 @@ std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t no
         const bool ok = mlsd ? parseMlsdLine(line, &e) : parseListLine(line, now, &padding, &e);
         if (ok) out.push_back(e);
     }
+    if (seen != nullptr) *seen = padding;
     // Blanks before every name are the server's padding, not the names': left in, no file of such a
     // share would open. A name with more of them than the rest keeps what it has over them.
     if (padding == 0 || padding == std::string::npos) return out;

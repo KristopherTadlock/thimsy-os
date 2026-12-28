@@ -35,7 +35,9 @@ namespace thimsysharefs {
 bool parseMlsdLine(const std::string& line, Entry* out);
 // A whole listing (CR LF or LF lines). In a Unix LIST one blank parts the date from the name, which may
 // start with more; blanks before every name of the listing are the server's padding and are dropped.
-std::vector<Entry> parseListing(const std::string& text, bool mlsd, time_t now);
+// *padding: the fewest blanks before a name in this server's listings so far (npos: none seen), lowered
+// here, so that one ordinary name shows for every folder that the server pads nothing.
+std::vector<Entry> parseListing(const std::string& text, bool mlsd, time_t now, size_t* padding = nullptr);
 
 // Whether one of the server's reply lines has this code ("350 File exists, ready for destination").
 bool hasReply(const std::string& replies, int code);

@@ -268,7 +268,7 @@ class FtpBackend : public Backend, private StoreSteps {
             if (last != nullptr) *last = r;
             return -errnoForCurl(r.code);
         }
-        *out = parseListing(r.body, false, time(nullptr));
+        *out = parseListing(r.body, false, time(nullptr), &padding_);
         return 0;
     }
 
@@ -352,6 +352,7 @@ class FtpBackend : public Backend, private StoreSteps {
     Endpoint ep_;
     Curl curl_;
     Mlsd mlsd_ = Mlsd::Unknown;
+    size_t padding_ = std::string::npos;   // LIST's blanks before every name (parseListing)
     FtpLinks links_;
     StoreBeside beside_{*this};
 };
