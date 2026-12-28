@@ -382,7 +382,7 @@ int pickOutputMode(const std::vector<OutputMode>& modes);
 
 // Thimsy Toolbox > Refresh Rate Lock and Refresh Rate, as Android's SurfaceFlinger reads them:
 // persist.gammaos.refresh.lock 1 (or true) locks, persist.gammaos.refresh.rate the rate (0 is
-// Automatic: the panel's own mode, which Nano's KMS never leaves anyway).
+// Automatic: the panel's own mode, pickPanelMode).
 constexpr const char kRefreshLockKey[] = "persist.gammaos.refresh.lock";
 constexpr const char kRefreshRateKey[] = "persist.gammaos.refresh.rate";
 
@@ -392,6 +392,11 @@ uint32_t lockedRefreshHz(const std::string& lock, const std::string& rate);
 // Of `modes`, the progressive one of `width` x `height` at `hz` (its vrefresh): the preferred one if
 // it is one of them, else the first listed. -1 when there is none (the mode stays as it was).
 int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_t height, uint32_t hz);
+
+// A built-in panel's mode: the locked one, else the panel's own of that size (the preferred one, else the
+// first listed, as the kernel's console picks). Never what the CRTC was left at: a game's rate, or an
+// earlier lock's, would stay. -1 when the panel lists none of that size.
+int pickPanelMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_t height, uint32_t hz);
 
 // --- The colour (DISPLAY-2: D-3, S-2/nightlight, S-1/kms-colour, S-25h) ---------------------------
 //

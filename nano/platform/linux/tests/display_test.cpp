@@ -1537,6 +1537,30 @@ TEST(LinuxDisplayRefreshLock, ModePick) {
     EXPECT_EQ(pickLockedMode(tv, 1280, 720, 60), 2);
 }
 
+// The panel's own mode wherever no lock picks one: the pick never sees the rate a game left on the CRTC.
+TEST(LinuxDisplayRefreshLock, ThePanelsOwnMode) {
+    auto mode = [](uint32_t w, uint32_t h, uint32_t hz, bool preferred = false, bool interlaced = false) {
+        OutputMode m;
+        m.width = w;
+        m.height = h;
+        m.refreshHz = hz;
+        m.preferred = preferred;
+        m.interlaced = interlaced;
+        return m;
+    };
+    const std::vector<OutputMode> panel = {mode(640, 480, 120), mode(640, 480, 100), mode(640, 480, 60, true)};
+    EXPECT_EQ(pickPanelMode(panel, 640, 480, 0), 2);
+    EXPECT_EQ(pickPanelMode(panel, 640, 480, 120), 0);   // the lock first
+    EXPECT_EQ(pickPanelMode(panel, 640, 480, 90), 2);    // a rate it does not list
+    EXPECT_EQ(pickPanelMode(panel, 480, 640, 0), -1);    // never another size
+    // None marked: the first of the size, which is what the kernel's console takes.
+    const std::vector<OutputMode> unmarked = {mode(640, 480, 60, false, true), mode(720, 480, 60, true),
+                                              mode(640, 480, 120), mode(640, 480, 60)};
+    EXPECT_EQ(pickPanelMode(unmarked, 640, 480, 0), 2);
+    EXPECT_EQ(pickPanelMode(unmarked, 640, 480, 60), 3);
+    EXPECT_EQ(pickPanelMode({}, 640, 480, 0), -1);
+}
+
 TEST_F(DisplayTest, TheLockGoesToEverySplash) {
     property_set("persist.gammaos.refresh.lock", "1");
     property_set("persist.gammaos.refresh.rate", "50");

@@ -19,7 +19,7 @@
 // Nano's EGL context current, as drmStop() and drmReacquireForHome() need. The platform output
 // switch (sDrmPlatformOutput, sDrmOutputConnector, sDrmOutputModePick; DISP-OUT) is set here only:
 // the firmware never sets it, so Android's splash is as before. So are DISPLAY-2's panel refresh
-// pick (sDrmPanelModePick, only while a lock is asked for) and frame hook (sDrmPlatformFrameHook).
+// pick (sDrmPanelModePick) and frame hook (sDrmPlatformFrameHook).
 //
 // Not in the platform's tests (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): CI compiles it
 // with Nano's Linux program, and only a device runs it.
@@ -71,15 +71,14 @@ std::vector<OutputMode> outputModes(const struct drm_mode_modeinfo* modes, int c
     return list;
 }
 
-// sDrmPanelModePick (NanoMenuDrm.h; S-25b): a panel's mode of the same size at the locked rate, when
-// its connector lists one. Set only while a lock is asked for.
+// sDrmPanelModePick (NanoMenuDrm.h; S-25b): the panel's mode of the same size, pickPanelMode's.
 int pickPanelFromModeinfo(const struct drm_mode_modeinfo* modes, int count, const struct drm_mode_modeinfo* current) {
-    if (sLockedHz == 0 || current == nullptr) return -1;
+    if (current == nullptr) return -1;
     const std::vector<OutputMode> list = outputModes(modes, count);
-    const int pick = pickLockedMode(list, current->hdisplay, current->vdisplay, sLockedHz);
-    if (pick < 0) {
-        ALOGI("refresh lock: the panel lists no %ux%u mode at %u Hz; it stays at %u Hz", current->hdisplay,
-              current->vdisplay, sLockedHz, current->vrefresh);
+    const int pick = pickPanelMode(list, current->hdisplay, current->vdisplay, sLockedHz);
+    if (sLockedHz != 0 && (pick < 0 || list[(size_t)pick].refreshHz != sLockedHz)) {
+        ALOGI("refresh lock: the panel lists no %ux%u mode at %u Hz; its own", current->hdisplay,
+              current->vdisplay, sLockedHz);
     }
     return pick;
 }
@@ -190,6 +189,7 @@ class DrmKms : public Kms {
         // The Linux platform names Nano's output (Display.h); the firmware never sets these.
         android::sDrmPlatformOutput = true;
         android::sDrmOutputModePick = pickFromModeinfo;
+        android::sDrmPanelModePick = pickPanelFromModeinfo;
         // Two built-in panels (DUAL-PANEL): device.json names the main one and a turned mount.
         android::sDrmPanelMainPortHook = panelMainPortHook;
         android::sDrmPanelMountTurnHook = panelMountTurnHook;
@@ -349,8 +349,6 @@ class DrmKms : public Kms {
     void lockRefresh(uint32_t hz) override {
         if (hz != sLockedHz) ALOGI("refresh lock: %u Hz%s", hz, hz == 0 ? " (none)" : "");
         sLockedHz = hz;
-        // The panels' pick is asked for only while there is a lock: without one, no probe.
-        android::sDrmPanelModePick = hz != 0 ? pickPanelFromModeinfo : nullptr;
     }
 
     void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }

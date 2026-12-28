@@ -1521,6 +1521,19 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
     return first;
 }
 
+int pickPanelMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_t height, uint32_t hz) {
+    const int locked = pickLockedMode(modes, width, height, hz);
+    if (locked >= 0) return locked;
+    int first = -1;
+    for (size_t i = 0; i < modes.size(); i++) {
+        const OutputMode& m = modes[i];
+        if (m.interlaced || m.width != width || m.height != height) continue;
+        if (m.preferred) return (int)i;
+        if (first < 0) first = (int)i;
+    }
+    return first;
+}
+
 // --- Two built-in panels (DUAL-PANEL) ---------------------------------------------------------------
 
 int panelMainPort(const std::string& text) {
