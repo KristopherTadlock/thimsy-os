@@ -497,7 +497,8 @@ class ARestartAskedForWithALaunchQueued(ANanoThatCrashesOnItsWayOut):
     nanos = "waits"
 
     def test_the_home(self):
-        wait_for(self.noted, what="the note")
+        # The key is written after the note: a restart between the two would find it never set.
+        wait_for(lambda: self.noted() and self.prop("sys.gammaos.nano.app_launched") == "1", what="the note and its key")
         self.set_prop("sys.thimsy.session.request", "7:restart-nano")
         self.assertEqual(self.runs(2)[1], ["home", "again=unset", "launched=0"])
         self.assertIn("nano exited (signal 15)", self.log())
