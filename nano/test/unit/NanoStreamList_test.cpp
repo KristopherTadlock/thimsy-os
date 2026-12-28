@@ -297,6 +297,111 @@ TEST(NanoStreamList, WhatEachListTakes) {
     EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
 }
 
+// "Internet Radio Playlist URL" takes a .pls too.
+TEST(NanoStreamList, APlsIsAListOfStations) {
+    const std::string pls = "[playlist]\nNumberOfEntries=3\n"
+                            "File1=https://a.example/1\nTitle1=One\nLength1=-1\n"
+                            "File2=http://b.example:8000/2\nLength2=-1\n"
+                            "File3=http://c.example/3\nTitle3=Three = 3\nVersion=2\n";
+    Device d;
+    d.network = pls;
+    EXPECT_TRUE(d.open().refreshed);
+    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
+    // The saved copy opens without the network, after a restart too.
+    d.network.clear();
+    d.on.clear();
+    EXPECT_TRUE(d.open().shown);
+    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
+    EXPECT_EQ(d.fetches, 1);
+
+    const sl::List l = sl::parse(pls, kRadio);
+    ASSERT_EQ(l.entries.size(), 3u);
+    EXPECT_EQ(l.entries[0].url, "https://a.example/1");
+    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
+    ASSERT_EQ(l.groups.size(), 1u);
+    EXPECT_EQ(l.groups[0].title, "All Stations");
+    EXPECT_EQ(l.groups[0].total, 3);
+    EXPECT_TRUE(sl::parse(pls, kTv).entries.empty());   // IPTV takes none, as before
+}
+
+TEST(NanoStreamList, APlsTitleStandsBeforeOrAfterItsFile) {
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\nFile2=http://a.example/2\n"
+                              "Title2=Two\nTitle1=One\n", kRadio)), Names({"One", "Two"}));
+    EXPECT_EQ(names(sl::parse("[playlist]\nTitle1=One\nTitle2=Two\n"
+                              "File2=http://a.example/2\nFile1=http://a.example/1\n", kRadio)), Names({"Two", "One"}));
+}
+
+TEST(NanoStreamList, APlsAsPeopleWriteThem) {
+    // A Windows editor's mark and line ends, capitals, blanks, and no [playlist] line or last line end.
+    const sl::List l = sl::parse("\xEF\xBB\xBF" "file1 = http://a.example/1\r\nTITLE1\t=  One \r\n"
+                                 "FILE2=http://b.example/2\r\ntitle2=\r\n File3= http://c.example/3", kRadio);
+    EXPECT_EQ(names(l), Names({"One", "b.example", "c.example"}));
+    EXPECT_EQ(l.entries[0].url, "http://a.example/1");
+    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n", kRadio)), Names({"a.example"}));
+}
+
+TEST(NanoStreamList, APlsWithOddNumbers) {
+    const std::string huge(400, '9');
+    EXPECT_EQ(names(sl::parse("File0=http://a.example/0\nTitle0=Zero\nTitle" + huge + "=Huge\n"
+                              "File" + huge + "=http://a.example/h\nFile4294967296=http://a.example/w\n"
+                              "File-1=http://a.example/m\nFile=http://a.example/n\nFile7\nTitle7=No file\n", kRadio)),
+              Names({"Zero", "Huge", "a.example"}));
+    // Files this device cannot open: their titles name no other station.
+    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nFile1=C:\\Music\\a.mp3\nTitle1=Song\n"
+                              "File2=\nTitle2=Nothing\n", kRadio)), Names({"a.example"}));
+    EXPECT_TRUE(sl::parse("[playlist]\nTitle1=One\nNumberOfEntries=1\n", kRadio).entries.empty());
+}
+
+TEST(NanoStreamList, SeveralPlsPutTogetherKeepTheirTitles) {
+    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nTitle1=A\nFile1=http://b.example/1\nTitle1=B\n", kRadio)),
+              Names({"A", "B"}));
+    EXPECT_EQ(names(sl::parse("Title1=A\nFile1=http://a.example/1\nTitle1=B\nFile1=http://b.example/1\n", kRadio)),
+              Names({"A", "B"}));
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n"
+                              "[playlist]\nTitle1=B\nFile1=http://b.example/1\n", kRadio)), Names({"a.example", "B"}));
+}
+
+TEST(NanoStreamList, APlsTakesNoMoreThanTheListHolds) {
+    std::string files, titles;
+    for (int i = 1; i <= 150; i++) {
+        files += "File" + std::to_string(i) + "=http://a.example/" + std::to_string(i) + "\n";
+        titles += "Title" + std::to_string(i) + "=S" + std::to_string(i) + "\n";
+    }
+    for (const std::string& text : {files + titles, titles + files}) {
+        const sl::List l = sl::parse(text, kRadio);   // up to 100
+        ASSERT_EQ(l.entries.size(), 100u);
+        EXPECT_EQ(l.entries.front().name, "S1");
+        EXPECT_EQ(l.entries.back().name, "S100");
+        EXPECT_EQ(l.entries.back().url, "http://a.example/100");
+    }
+    std::string same;
+    for (int i = 0; i < 150; i++) same += "File1=http://a.example/\n";
+    EXPECT_EQ(sl::parse(same, kRadio).entries.size(), 100u);
+}
+
+TEST(NanoStreamList, AVeryLongPlsTitleIsCutBetweenCharacters) {
+    const auto nameFor = [](const std::string& title) {
+        const sl::List l = sl::parse("File1=http://a.example/1\nTitle1=" + title + "\n", kRadio);
+        return l.entries.size() == 1 ? l.entries[0].name : std::string();
+    };
+    EXPECT_EQ(nameFor(std::string(200, 'x')), std::string(200, 'x'));
+    EXPECT_EQ(nameFor(std::string(100000, 'x')), std::string(197, 'x') + "...");
+    EXPECT_EQ(nameFor(std::string(196, 'x') + "\xC3\x89" + std::string(50, 'x')), std::string(196, 'x') + "...");
+}
+
+// A file with anything an .m3u has gives what it gave before .pls was read.
+TEST(NanoStreamList, AnM3uWithPlsLinesInItIsReadAsAnM3u) {
+    const sl::List l = sl::parse("#EXTM3U\nFile1=http://no.example/1\nTitle1=No\n"
+                                 "#EXTINF:-1 group-title=\"News\",Lost\nFile2=http://no.example/2\n"
+                                 "http://bare.example/1\n"
+                                 "#EXTINF:-1 group-title=\"News\",Good\nhttp://a.example/2\n", kRadio);
+    EXPECT_EQ(names(l), Names({"bare.example", "Good"}));
+    ASSERT_EQ(l.groups.size(), 2u);
+    EXPECT_EQ(l.groups[0].title, "All Stations");
+    EXPECT_EQ(l.groups[1].title, "News");
+}
+
 TEST(NanoStreamList, PagesOfYouTubeAndTwitchAreNoStreams) {
     EXPECT_TRUE(sl::videoPage("https://www.youtube.com/@news/live"));
     EXPECT_TRUE(sl::videoPage("https://www.YouTube.com/watch?v=x"));
