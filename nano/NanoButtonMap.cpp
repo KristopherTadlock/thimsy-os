@@ -1324,9 +1324,13 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         c.axisButtons = buttons;
     }
     if (c.identity()) return pad;
+    // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
+    // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
+    padxform::Config forButtons = c;
+    if (pad.viaGammapad) forButtons.axisButtons.clear();
     // A button that Button Remap made L2 or R2 is no trigger to the rules: it goes in as a stand-in for the key
     // (the code below 0) and becomes the key in the rules' own Button Remap step.
-    c.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
+    c.remapButtons = forButtons.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
     // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
     padxform::Caps caps;
     for (int code = BTN_A; code <= BTN_THUMBR; code++)
@@ -1366,7 +1370,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             continue;
         }
         padxform::Pipeline rules;
-        rules.setConfig(c);
+        rules.setConfig(in.axes.empty() ? forButtons : c);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
             const bool own = in.keys.count(code) || in.keys.count(-code);

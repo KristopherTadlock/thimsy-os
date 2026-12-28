@@ -2062,13 +2062,20 @@ TEST(ButtonMapPadRules, ButtonToAxis) {
         EXPECT_TRUE(m.phys["stick-l:right"] == right);
         EXPECT_TRUE(m.phys["btn-l"] == l1);
     }
-    // Right Stick X, which a PSP has not: L1 pushes it, and the push presses R1.
+    // Right Stick X, which a PSP has not: L1 pushes it. Behind padd the push presses R1; gammapad's Axis to
+    // Button reads the stick only.
     for (bool padd : {false, true}) {
         SCOPED_TRACE(padd ? "padd" : "gammapad");
         PspMap m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:3"}, {"axis_btn", "3:311:50:40:h"}});
         EXPECT_TRUE(m.phys["btn-l"].empty());
-        EXPECT_TRUE(m.phys["btn-r"] == (std::vector<Phys>{Phys::L1, Phys::R1, Phys::RRight}));
+        std::vector<Phys> r1 = {Phys::R1, Phys::RRight};
+        if (padd) r1.insert(r1.begin(), Phys::L1);
+        EXPECT_TRUE(m.phys["btn-r"] == r1);
     }
+    // gammapad: L1 and the left stick's push to the right change places.
+    PspMap m = pspWith(false, specBehind(false), {{"btn_axis", "310:0"}, {"axis_btn", "0:310:50:40:h"}});
+    EXPECT_TRUE(m.phys["stick-l:right"] == l1);
+    EXPECT_TRUE(m.phys["btn-l"] == std::vector<Phys>{Phys::LRight});
 }
 
 TEST(ButtonMapPadRules, AxisRemapSwapsTheSticks) {
