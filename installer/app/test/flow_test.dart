@@ -519,6 +519,32 @@ void main() {
     expect(engine.calls, contains('unlock retroid-pocket-4-pro'));
   });
 
+  test('spd unlock without model confirmation names the model', () async {
+    // consentErase folds erase + named-model into one engine flag;
+    // startUnlock must surface which confirmation is missing instead
+    // of a generic engine refusal, and send nothing to the engine.
+    final engine = FakeEngine(step: Duration.zero, host: 'windows');
+    final state = AppState(engine, onAndroid: false);
+    await state.loadCatalog();
+    state.selectDevice('anbernic-rg-cube');
+    expect(state.deviceNext(), DeviceNext.proceeded);
+    await state.loadPlans();
+    state.selectJourney('first_time');
+    expect(state.unlockMethod, 'spd-t820');
+    state.setUnlockConsentErase(true);
+    state.startUnlock();
+    expect(state.unlockRun.running, isFalse);
+    expect(state.unlockRun.error?.code, 'unlock_model_unconfirmed');
+    expect(state.unlockRun.error?.message, contains('RG Cube'));
+    expect(engine.calls.any((c) => c.startsWith('unlock')), isFalse);
+    // Erase missing (model ticked) names the erase warning instead.
+    state.setUnlockConsentErase(false);
+    state.setUnlockConsentModel(true);
+    state.startUnlock();
+    expect(state.unlockRun.error?.code, 'unlock_erase_unconfirmed');
+    expect(engine.calls.any((c) => c.startsWith('unlock')), isFalse);
+  });
+
   group('disk space', () {
     testWidgets('not enough space: dialog, and the build is not started', (
       tester,

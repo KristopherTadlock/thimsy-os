@@ -260,5 +260,23 @@
   "errTitleUnlockDriverConflict": "USB-driverkonflikt",
   "errTitleUnlockComponentMissing": "Opplåsingsverktøy ikke funnet",
   "errTitleUnlockLockUnknown": "Låsestatus ukjent",
-  "errTitleUnlockFailed": "Opplåsingen ble ikke ferdig"
+  "errTitleUnlockFailed": "Opplåsingen ble ikke ferdig",
+  "errUnlockEraseUnconfirmed": "Confirm the erase warning for your {device} before unlocking.",
+  "@errUnlockEraseUnconfirmed": {
+    "description": "Shown when the T820 unlock is started without the erase consent.",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "errUnlockModelUnconfirmed": "Confirm the device you will plug in is your {device} (Unisoc T820) before unlocking. Download mode can't tell Unisoc models apart.",
+  "@errUnlockModelUnconfirmed": {
+    "description": "Shown when the T820 unlock is started without the named-model confirmation.",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  }
 }

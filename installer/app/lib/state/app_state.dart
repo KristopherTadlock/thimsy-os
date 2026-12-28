@@ -849,10 +849,33 @@ class AppState extends ChangeNotifier {
 
   void startUnlock() {
     if (busy || _shutDown || deviceId == null) return;
+    final spd = unlockMethod == 'spd-t820';
+    // The engine takes one consent flag, so erase and named-model
+    // confirmation would fold into a generic "erase not confirmed".
+    // Refuse here instead, naming the confirmation that's missing
+    // (the run button already requires both; this covers any other
+    // caller). Nothing is sent to the engine.
+    if (spd && !(unlockConsentErase && unlockConsentModel)) {
+      unlockRun.reset();
+      final name = device?.name ?? deviceId!;
+      unlockRun.error = ErrorEvent(
+        code: unlockConsentErase
+            ? 'unlock_model_unconfirmed'
+            : 'unlock_erase_unconfirmed',
+        message: unlockConsentErase
+            ? 'Confirm the device you will plug in is your $name '
+                  '(Unisoc T820) before unlocking. Download mode '
+                  "can't tell Unisoc models apart."
+            : 'Confirm the erase warning for your $name before unlocking.',
+        local: true,
+        args: {'device': name},
+      );
+      notifyListeners();
+      return;
+    }
     unlockRun.reset();
     unlockRun.running = true;
     notifyListeners();
-    final spd = unlockMethod == 'spd-t820';
     final run = engine.unlock(
       device: deviceId!,
       workspace: spd ? workspace.trim() : null,

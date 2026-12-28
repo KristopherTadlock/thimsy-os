@@ -481,6 +481,12 @@ String errorMessage(AppLocalizations l, ErrorEvent e) {
     'cancelled' => l.errCancelled,
     'no_answer' => l.errNoAnswer,
     'detect_stopped' => l.detectStopped,
+    'unlock_erase_unconfirmed' => l.errUnlockEraseUnconfirmed(
+      e.args['device'] ?? '',
+    ),
+    'unlock_model_unconfirmed' => l.errUnlockModelUnconfirmed(
+      e.args['device'] ?? '',
+    ),
     _ => e.message,
   };
 }
