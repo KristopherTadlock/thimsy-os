@@ -103,6 +103,7 @@ static std::string esdeAssetPath(const char* sub, const std::string& file) {
     return dataP;
 }
 
+using android::esdesys::esdeArtSystemName;
 using android::esdesys::esdeCanonSystemName;
 using android::esdesys::esdeKnownSystem;
 using android::esdesys::esdeSystemFullName;
@@ -141,14 +142,19 @@ std::string android::NanoMenu::esdeSystemFolder(int sysIdx) {
     return n;
 }
 
-// Build the ${system.*} variables ES-DE themes reference. system.fullName resolves to the ES-DE
-// es_systems.xml full name (falling back to nano's own name for a non-standard system); per-system
-// logo resolution keys off system.theme.
+// The name a theme shows for a system: the ES-DE es_systems.xml full name, or nano's own name for a
+// non-standard system. A second system of a platform ("psx_2") is one: it has the first's art
+// (esdeArtSystemName), and its own name tells the two apart.
+static std::string esdeShownName(const android::NanoMenu::XmbSystem& s) {
+    const std::string full = esdeSystemFullName(esdeThemeSystemName(s.romDir, s.shortname));
+    return full.empty() ? s.name : full;
+}
+
+// Build the ${system.*} variables ES-DE themes reference. system.fullName is sysName (esdeShownName);
+// per-system logo resolution keys off system.theme.
 static std::map<std::string, std::string> esdeSysVars(const std::string& sysTheme,
                                                        const std::string& sysName) {
     std::map<std::string, std::string> v;
-    std::string full = esdeSystemFullName(sysTheme);
-    if (full.empty()) full = sysName;
     v["system.theme"] = sysTheme;
     // ES-DE ${system.name} is the es_systems.xml SHORT <name> (e.g. "n64"), not the display
     // fullname - SystemData exposes name (short) and fullName separately, and themes that want the
@@ -157,7 +163,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
     // the full display name; use the short theme id (romDir/shortname) to match, consistent with the
     // per-path resolver which already substitutes ${system.name} with the short id.
     v["system.name"] = sysTheme;
-    v["system.fullName"] = full;   // the parser answers the .noCollections/.autoCollections/... forms
+    v["system.fullName"] = sysName;   // the parser answers the .noCollections/.autoCollections/... forms
     return v;
 }
 
@@ -735,8 +741,8 @@ void NanoMenu::ensureEsdeTheme() {
     int repIdx = -1;
     for (int i = 0; i < (int)mXmbSystems.size(); i++) {
         if (!mXmbSystems[i].enabled) continue;
-        sysTheme = esdeThemeSystemName(mXmbSystems[i].romDir, mXmbSystems[i].shortname);
-        sysName = mXmbSystems[i].name;
+        sysTheme = esdeArtSystemName(mXmbSystems[i].romDir, mXmbSystems[i].shortname);
+        sysName = esdeShownName(mXmbSystems[i]);
         repIdx = i;
         break;
     }
@@ -916,8 +922,8 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
         return;
     }
     const auto& s = mXmbSystems[sysIdx];
-    std::string sysTheme = esdeThemeSystemName(s.romDir, s.shortname);
-    std::string sysName = s.name;
+    std::string sysTheme = esdeArtSystemName(s.romDir, s.shortname);
+    std::string sysName = esdeShownName(s);
     char fs[PROPERTY_VALUE_MAX] = {0}, cs[PROPERTY_VALUE_MAX] = {0}, va[PROPERTY_VALUE_MAX] = {0};
     char ar[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.fontsize", fs, "");
@@ -1692,7 +1698,7 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx) 
     if (raw.find("${system.") == std::string::npos) return raw;
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return raw;
     const auto& s = mXmbSystems[sysIdx];
-    std::string theme = esdeThemeSystemName(s.romDir, s.shortname);
+    std::string theme = esdeArtSystemName(s.romDir, s.shortname);
     std::string out = raw;
     // Resumes after each replacement: a folder named "${system.theme}" must not loop forever.
     auto rep = [&](const char* k, const std::string& v) {

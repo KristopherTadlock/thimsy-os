@@ -277,6 +277,14 @@ TEST(NanoSystemsHeal, NumberedCatalogSystemMatchesByItsFolder) {
     EXPECT_EQ(std::count(ids.begin(), ids.end(), "colecovision"), 0);
 }
 
+// A second PlayStation the player added (its own folder, its own games) is not the first: a heal never takes
+// one for the other.
+TEST(NanoSystemsHeal, ASecondSystemOfAPlatformIsItsOwn) {
+    const SysCore second = catalogMade("psx_2", "Sony PlayS", "PSX Hacks");
+    EXPECT_FALSE(sameSystem(second, core("psx", "pcsx_rearmed_libretro_android.so")));
+    EXPECT_FALSE(sameSystem(second, catalogMade("psx_3", "Sony PlayS", "PSX Translations")));
+}
+
 // A handheld card's short folder name: only ES-DE's names say that FC is the NES.
 TEST(NanoSystemsHeal, AShortFolderNameIsItsConsole) {
     EXPECT_TRUE(sameSystem(catalogMade("fc", "FC", "FC"), core("nes", "mesen_libretro_android.so")));
@@ -1371,6 +1379,22 @@ TEST(FindImageDefault, RomDirThenIdThenNone) {
     EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
     const std::map<std::string, ImageDefault> none;
     EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
+}
+
+TEST(FindImageDefault, ASecondSystemHasItsPlatforms) {
+    std::map<std::string, ImageDefault> defaults = {
+        {"psx", {"pcsx_rearmed_libretro_android.so", "", ""}}, {"wonderswan", {"mednafen_wswan_libretro_android.so", "", ""}}};
+    auto it = findImageDefault(defaults, "psx_2", "psx_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "psx");
+    it = findImageDefault(defaults, "ws_2", "ws_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "wonderswan");
+    EXPECT_TRUE(findImageDefault(defaults, "new_system_2", "new_system_2") == defaults.end());
+    defaults["psx_2"] = {"swanstation_libretro_android.so", "", ""};   // one of its own comes first
+    it = findImageDefault(defaults, "psx_2", "psx_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "psx_2");
 }
 
 TEST(FindImageDefault, AnEmulatorCatalogsNameForTheSystem) {

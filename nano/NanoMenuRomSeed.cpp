@@ -111,10 +111,12 @@ bool dirThere(const std::string& p);
 
 // romseed53-1 (owner 2026-12-16): the emulators a system's folders go to: its player, and every other
 // installed emulator with a writer that can play it (nanoromseed::seedersFor; RetroArch when ES-DE has a core
-// for the system). Not per frame: at the follower's triggers, a few stat() calls per system.
+// for the system). A second system of a platform ("n64_2") is played by the first's. Not per frame: at the
+// follower's triggers, a few stat() calls per system.
 std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {
     const std::string player = playerOf(s);
-    const std::string esde = esdesys::esdeCanonSystemName(s.romDir, s.shortname);
+    const std::string first = esdesys::secondSystemOf(s.romDir);
+    const std::string esde = esdesys::esdeCanonSystemName(first.empty() ? s.romDir : first, s.shortname);
     bool raCan = false;
     if (player != nanoromseed::kRetroarchPkg)
         for (const auto& c : esdesys::esdeSystemCommands(esde))

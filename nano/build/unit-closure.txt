@@ -82,7 +82,7 @@ NanoReturnPlace_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapeFetch_test	-	-
-NanoScrapeMatch_test	-	-
+NanoScrapeMatch_test	NanoEsdeSystemName.cpp	-
 NanoScrapePlan_test	-	-
 NanoScrapeQueue_test	-	-
 NanoScreenChoice_test	-	-

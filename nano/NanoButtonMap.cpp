@@ -31,6 +31,7 @@
 
 #include "NanoButtonLabels.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoEsdeSystemName.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
 #include "NanoPackageMatch.h"
@@ -772,6 +773,13 @@ std::string emulatorForPackage(const std::vector<ProfileRef>& profiles, const st
     return std::string();
 }
 
+// The system the map draws for one Nano names: a second system of a platform ("psx_2") is drawn, and read
+// by the readers, as the first. Its labels keep its own name (Context.keySystem).
+std::string drawnSystem(const Catalog& cat, const std::string& systemId) {
+    const std::string first = android::esdesys::secondSystemOf(systemId);
+    return first.empty() || !knownSystem(cat, systemId).empty() || knownSystem(cat, first).empty() ? systemId : first;
+}
+
 }  // namespace
 
 std::string knownSystem(const Catalog& cat, const std::string& systemId) {
@@ -806,6 +814,7 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     c.browserTabs = in.browserTabs;
     c.browserNoBookmarks = in.browserNoBookmarks;
     if (!triggerOpens(in.trigger, in.where)) return c;
+    const std::string focusSystem = drawnSystem(cat, in.systemId), launchSystem = drawnSystem(cat, in.launchSystem);
     if (in.where == Where::kNanoMenus) {
         if (in.focus == ContextInputs::kFocusAppRow) {
             if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
@@ -841,9 +850,9 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         }
         // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
         // console the catalogue draws.
-        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, in.systemId).empty())) return Context();
+        if (c.emulator.empty() && (c.package.empty() || knownSystem(cat, focusSystem).empty())) return Context();
         c.kind = Context::kGame;
-        c.systemId = in.systemId;
+        c.systemId = focusSystem;
         if (c.systemId.empty() && !c.core.empty())
             if (const CoreMap* cm = cat.core(c.core); cm && !cm->systems.empty()) c.systemId = cm->systems[0];
         if (c.systemId.empty()) c.systemId = defaultSystemFor(c.emulator);
@@ -877,9 +886,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     c.package = in.fgPkg;
     if (c.emulator.empty()) {
         // Any other app gets nothing, unless it is the one Nano launched for a console it draws.
-        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, in.launchSystem).empty())
+        if (in.fgPkg != in.launchApp || in.launchSystem == "androidgames" || knownSystem(cat, launchSystem).empty())
             return Context();
-        c.systemId = in.launchSystem;
+        c.systemId = launchSystem;
+        c.keySystem = in.launchSystem;
         c.romPath = in.launchGame;
         return c;
     }
@@ -888,8 +898,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         c.core = coreFromSo(hist ? in.historyCore : in.launchCore);
         c.romPath = hist ? in.historyPath : in.launchRom;
         const CoreMap* cm = c.core.empty() ? nullptr : cat.core(c.core);
-        if (!hist && !in.launchSystem.empty() && (!cm || !coreSystem(*cm, in.launchSystem).empty()))
-            c.systemId = in.launchSystem;
+        if (!hist && !launchSystem.empty() && (!cm || !coreSystem(*cm, launchSystem).empty()))
+            c.systemId = launchSystem;
         else if (cm && !cm->systems.empty())
             c.systemId = cm->systems[0];
         // The labels' key (wiibmap53): the game Nano launched keeps its list's folder, whether or not
@@ -917,7 +927,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         c.gameUnknown = true;
         return c;
     }
-    c.systemId = in.launchSystem.empty() ? defaultSystemFor(c.emulator) : in.launchSystem;
+    c.systemId = launchSystem.empty() ? defaultSystemFor(c.emulator) : launchSystem;
+    c.keySystem = in.launchSystem;
     c.romPath = in.launchGame;
     c.gameUnknown = in.launchSystem.empty() && in.launchGame.empty();
     return c;

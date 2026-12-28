@@ -2084,7 +2084,7 @@ void NanoMenu::esdeStoreWriteCustomSystems() {
             const std::string base = r.substr(sl + 1);
             if (esdesys::esdeKnownSystem(base) || esdesys::esdeKnownSystem(esdeLower(base))) continue;
             const XmbSystem& sys = mXmbSystems[s];
-            if (!esdesys::esdeKnownSystem(esdesys::esdePlatformSystemName(sys.romDir, sys.shortname))) continue;
+            if (!esdesys::esdeKnownSystem(esdesys::esdePlayedSystemName(sys.romDir, sys.shortname))) continue;
             bool dup = false;
             for (const auto& w : want) dup = dup || esdeLower(w.first) == esdeLower(base);
             if (!dup) want.push_back({base, s});
@@ -2113,7 +2113,7 @@ void NanoMenu::esdeStoreWriteCustomSystems() {
     for (const auto& w : want) {
         if (have.count(esdeLower(w.first))) continue;
         const XmbSystem& sys = mXmbSystems[w.second];
-        const std::string esde = esdesys::esdePlatformSystemName(sys.romDir, sys.shortname);
+        const std::string esde = esdesys::esdePlayedSystemName(sys.romDir, sys.shortname);
         std::string ext, platform, theme;
         if (!esdesys::esdeSystemDef(esde, &ext, &platform, &theme)) continue;
         tinyxml2::XMLElement* e = doc.NewElement("system");

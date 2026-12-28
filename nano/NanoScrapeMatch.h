@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoEsdeSystemName.h"   // secondSystemOf
 #include "NanoSearchMatch.h"   // fold: letters without case and accents
 
 namespace nanoscrapematch {
@@ -291,6 +292,14 @@ const PlatformRow* platformRow(const PlatformRow (&rows)[N], const std::vector<s
             if (key == r.key) return &r;
     }
     return nullptr;
+}
+
+// The row of a Nano system. A second system of a platform ("msx_2") is asked by the first's name before its
+// own, which without its "_" is another platform's (the MSX2).
+template <size_t N>
+const PlatformRow* systemRow(const PlatformRow (&rows)[N], const std::string& romDir, const std::string& shortname,
+                             const std::string& name) {
+    return platformRow(rows, {android::esdesys::secondSystemOf(romDir), romDir, shortname, name});
 }
 
 // A platform id the user typed: a whole number above 0, else -1 (no id: the table's counts).

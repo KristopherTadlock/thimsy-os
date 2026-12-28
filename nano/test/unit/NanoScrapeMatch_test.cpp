@@ -167,6 +167,24 @@ TEST(ScrapeMatch, BothPlatformIdsAreOneSystems) {
     EXPECT_EQ(nullptr, platformRow(kRows, {"", "x"}));
 }
 
+// A second system of a platform is scraped as that platform: "msx_2" is an MSX, not the MSX2.
+TEST(ScrapeMatch, ASecondSystemIsItsPlatform) {
+    static const PlatformRow kRows[] = {{"psx", 57, 10}, {"msx", 113, 4929}, {"msx2", 116, 4929}, {"ps2", 58, 11}};
+    const PlatformRow* r = systemRow(kRows, "psx_2", "Sony PlayS", "Sony PlayStation");
+    ASSERT_NE(nullptr, r);
+    EXPECT_EQ(57, r->ss);
+    r = systemRow(kRows, "msx_2", "MSX", "MSX");
+    ASSERT_NE(nullptr, r);
+    EXPECT_EQ(113, r->ss);
+    r = systemRow(kRows, "msx2", "MSX2", "MSX2");
+    ASSERT_NE(nullptr, r);
+    EXPECT_EQ(116, r->ss);
+    r = systemRow(kRows, "PS_2", "", "");   // a folder's own name
+    ASSERT_NE(nullptr, r);
+    EXPECT_EQ(58, r->ss);
+    EXPECT_EQ(nullptr, systemRow(kRows, "new_system_2", "New System", "New System 2"));
+}
+
 TEST(ScrapeMatch, ATypedPlatformIdIsAWholeNumber) {
     EXPECT_EQ(75, typedPlatformId(" 75 "));
     for (const char* bad : {"", " ", "12abc", "-3", "0", "99999999999", "1 2"}) EXPECT_EQ(-1, typedPlatformId(bad)) << bad;

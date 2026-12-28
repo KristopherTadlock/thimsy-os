@@ -75,7 +75,7 @@ PRIVILEGED = [
     ("DRM ioctl", r"\bDRM_IOCTL_\w+|\bdrmMode\w+|\bDRM_MODE_\w+"),
     ("SurfaceFlinger", r"\bSurfaceComposerClient\b|\bSurfaceControl\b|\bISurfaceComposer\b"),
     ("binder", r"\bdefaultServiceManager\b|\bAServiceManager_\w+|\bIServiceManager\b|\bIBinder\b"),
-    ("chown/chmod/mount", r"(?<![\w.>:])(?:chown|lchown|fchown|mount|umount2?|setuid|setgid)\s*\("),
+    ("chown/chmod/mount", r"(?<![\w.>:])(?:l?chown|fchown|f?chmod|fchmodat|mount|umount2?|setuid|setgid)\s*\("),
     ("symlink", r"(?<![\w.>:])symlink(?:at)?\s*\("),
 ]
 
@@ -120,13 +120,19 @@ def slurp(path):
 
 
 def binary_sources(nano):
-    """The srcs of the first cc_binary in Android.bp (gammaos-nano itself)."""
-    bp = slurp(os.path.join(nano, "Android.bp"))
+    """The srcs of the first cc_binary in Android.bp (gammaos-nano itself), its globs expanded."""
+    bp = strip_comments(slurp(os.path.join(nano, "Android.bp")))
     start = bp.index('name: "gammaos-nano"')
     block = bp[start:bp.index("\ncc_binary", start)]
     srcs = block[block.index("srcs: ["):]
     srcs = srcs[:srcs.index("]")]
-    return [s for s in re.findall(r'"([^"]+\.(?:cpp|c))"', srcs) if os.path.isfile(os.path.join(nano, s))]
+    out = []
+    for entry in re.findall(r'"([^"]+\.(?:cpp|c))"', srcs):
+        hits = [p for p in glob.glob(os.path.join(glob.escape(nano), entry), recursive=True) if os.path.isfile(p)]
+        if not hits:
+            sys.exit(f"ndk_probe: Android.bp's {entry} matches no file in {nano}")
+        out += sorted(os.path.relpath(p, nano).replace(os.sep, "/") for p in hits)
+    return list(dict.fromkeys(out))
 
 
 class Tree:

@@ -386,6 +386,9 @@ class RomSeed53(util.TestCase):
         self.assertIn("systems.push_back(nanoromseed::SystemFolders{s.id, other, dirs, std::string()});", body)
         seeders = function_body(glue, "std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {")
         self.assertIn("nanoromseed::seedersFor({s.id, s.romDir, esde}, player, raCan)", seeders)
+        # A second system of a platform ("n64_2") is looked up, there and in ES-DE's commands, as the first.
+        self.assertIn("const std::string first = esdesys::secondSystemOf(s.romDir);", seeders)
+        self.assertIn("esdesys::esdeCanonSystemName(first.empty() ? s.romDir : first, s.shortname);", seeders)
         # CU-YABA2-LINUX-1: a writer the platform does not run (YabaSanshiro 2's on Linux, where Nano
         # is the library) is dropped; firmware answers true for every writer, so Android is unchanged.
         self.assertIn("if ((p == player || nanoseam::romSeedInstalled(p)) && nanoseam::romSeedWriterOnPlatform(p))"
