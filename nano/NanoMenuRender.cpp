@@ -85,6 +85,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
+#include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
@@ -6999,8 +7000,9 @@ void NanoMenu::render() {
 
     // Once-per-frame state update for background effects (particle motion,
     // XMB ribbon time advance). Must run before either pass below so both
-    // AHBs render the same effect state.
-    updateEffect();
+    // AHBs render the same effect state. A frame that took longer moves the particles
+    // on by as many 1/60 s steps, so they keep their speed at the idle 30 fps.
+    for (int n = effectsteps::stepsFor(mFrameDt); n > 0; --n) updateEffect();
     // Same per-frame gate for the PS3 wave background: the first ps3bg::render
     // call this frame advances the wave/glitter/theme time and rebuilds the
     // work texture; the wallpaper passes for any additional displays then

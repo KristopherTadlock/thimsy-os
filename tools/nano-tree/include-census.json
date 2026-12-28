@@ -1613,6 +1613,7 @@
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoEffectSteps.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -6638,6 +6639,12 @@
     "nano:NanoEarlyAudio.h"
    ]
   },
+  "test/unit/NanoEffectSteps_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEffectSteps.h"
+   ]
+  },
   "test/unit/NanoEmuDefs_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10928,6 +10935,12 @@
    "needs": {}
   },
   "test/unit/NanoEarlyAudio_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEffectSteps_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

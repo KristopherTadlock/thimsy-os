@@ -1,0 +1,3 @@
+# How far the particle wallpapers move in one frame, header-only (NanoEffectSteps.h).
+[test-unit]
+test/unit/NanoEffectSteps_test.cpp
