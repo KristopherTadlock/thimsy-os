@@ -6,10 +6,13 @@ slot and gate functions run in a stand-in class over the real InputTransformer, 
 nodes that queue, drop and answer EVIOCGKEY and EVIOCGABS as drivers/input/evdev.c does: a button let go in the gap
 comes up, a stick goes home, one still held is not pressed twice. The same class for syncSources: ABXY Swap, a
 remap or a conversion changed while controls are held: what goes out as something else now is let go of, the rest
-stays down. Seeded random sequences of all of it last."""
+stays down. Seeded random sequences of all of it last. PlanRestore: the numbers of controllers that are away as
+gammapad starts again."""
+from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r6_native as r6
-from tests.unit.test_gammapad import texts_or_skip
+from tests.unit import test_screen_arrangement as arrangement
+from tests.unit.test_gammapad import PLANNER, texts_or_skip
 
 CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "bool GamepadManager::gateEvent(",
        "void GamepadManager::flushTriggerKeys() {", "void GamepadManager::readState(",
@@ -998,6 +1001,159 @@ int main() {
     return failed ? 1 : 0;
 }
 '''
+
+
+# gammapad starts again in the same boot (a crash, Controller Enable off and on): GamepadManager's own first plan
+# over the real planner and the slots file as it was.
+PLAN = r'''
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+#include "NanoPadMerge.h"
+#include "PadSlots.h"
+
+namespace gammapad {
+static int plannerBus(int bus) { return bus; }
+
+class GamepadManager {
+public:
+    struct SlotMember {
+        int id = 0;
+        std::string key;
+        bool builtIn = false, planned = false;
+        std::vector<int> nodeFds;
+    };
+    struct PhysicalDevice {
+        int bus = 0;
+        std::string phys, uniq;
+    };
+    std::map<int, SlotMember> mMembers;
+    std::map<int, PhysicalDevice> mDevices;
+    android::padmerge::PlayerPlan mPlan, mReloadPlan;
+    android::padslots::SlotsFile mRestored;
+    bool mRestoredValid = false, mFirstPlan = true, mReloading = false, mSlotsDirty = false;
+
+    GamepadManager(bool merge, std::vector<android::padslots::SlotPadLine> pads, bool valid = true)
+          : mPlan(merge), mRestoredValid(valid) {
+        if (valid) mRestored.pads = std::move(pads);   // slotInit
+    }
+    static int64_t slotNowMs() { return 0; }
+    void applyPlanChanges(const std::vector<android::padmerge::PlayerPlan::Change>&) {}
+    void scanCompanions() {}
+    void planPendingMembers();
+
+    void add(int id, const std::string& key) {
+        SlotMember member;
+        member.id = id;
+        member.key = key;
+        member.builtIn = id == 1;
+        member.nodeFds = {id};
+        mMembers[id] = member;
+    }
+    int arrives(int id, const std::string& key) {   // later than the first plan
+        add(id, key);
+        planPendingMembers();
+        return mPlan.playerOf(id);
+    }
+};
+
+@CUT@
+}  // namespace gammapad
+
+using gammapad::GamepadManager;
+static int failed = 0;
+#define EXPECT(c) do { if (!(c)) { ++failed; std::printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
+
+static android::padslots::SlotPadLine line(int id, int player, bool manual, const std::string& key) {
+    android::padslots::SlotPadLine pad;
+    pad.memberId = id;
+    pad.player = player;
+    pad.builtIn = id == 1;
+    pad.manual = manual;
+    pad.waiting = player == 0;
+    pad.key = key;
+    return pad;
+}
+
+static void aChosenNumberComesBackWithItsPad() {
+    for (bool merge : {true, false}) {
+        GamepadManager m(merge, {line(1, 1, false, ""), line(2, 3, true, "aa")});
+        m.add(1, "builtin");
+        m.planPendingMembers();
+        EXPECT(m.mPlan.playerOf(1) == 1);
+        EXPECT(m.mPlan.remembered().count("aa") == 1);   // so the slots file has it too, on a seen line
+        EXPECT(m.arrives(3, "aa") == 3 && m.mPlan.manualOf(3));
+        EXPECT(m.arrives(4, "bb") == (merge ? 1 : 2));    // another pad: the lowest free number
+    }
+}
+
+static void anAutomaticNumberComesBackIfItIsFree() {
+    const std::vector<android::padslots::SlotPadLine> pads = {line(1, 1, false, ""), line(2, 2, false, "aa"),
+                                                              line(3, 3, false, "bb")};
+    GamepadManager m(false, pads);
+    m.add(1, "builtin");
+    m.planPendingMembers();
+    EXPECT(m.arrives(4, "bb") == 3 && !m.mPlan.manualOf(4));
+    GamepadManager n(false, pads);
+    n.add(1, "builtin");
+    n.add(4, "cc");   // a new pad is there, and has the lowest number
+    n.planPendingMembers();
+    EXPECT(n.mPlan.playerOf(4) == 2);
+    EXPECT(n.arrives(5, "aa") == 3 && n.mPlan.playerOf(4) == 2);
+}
+
+static void aPresentPadKeepsItsPlace() {
+    GamepadManager m(true, {line(1, 1, false, ""), line(2, 1, false, "aa"), line(3, 2, false, "bb"),
+                            line(4, 2, true, "cc")});
+    m.add(1, "builtin");
+    m.add(3, "bb");
+    m.planPendingMembers();
+    EXPECT(m.mPlan.playerOf(3) == 2 && m.mPlan.remembered().count("bb") == 0);
+    EXPECT(m.arrives(5, "cc") == 2 && m.mPlan.playerOf(3) == 2);   // a chosen number is shared, as before
+    EXPECT(m.arrives(6, "aa") == 1 && m.mPlan.playerOf(1) == 1);
+}
+
+static void theFirstPlanWithNobodyThere() {
+    GamepadManager m(true, {line(2, 3, true, "aa")});
+    m.planPendingMembers();
+    m.add(1, "builtin");
+    EXPECT(m.arrives(3, "aa") == 3);
+}
+
+static void whatIsNotRemembered() {
+    GamepadManager waiting(true, {line(1, 1, false, ""), line(2, 0, false, "aa")});
+    waiting.add(1, "builtin");
+    waiting.planPendingMembers();
+    EXPECT(waiting.mPlan.remembered().empty());
+    GamepadManager merged(true, {line(2, 3, true, "aa")}, /*valid=*/false);   // Merge changed meanwhile
+    merged.add(1, "builtin");
+    merged.planPendingMembers();
+    EXPECT(merged.arrives(3, "aa") == 1);
+}
+
+int main() {
+    aChosenNumberComesBackWithItsPad();
+    anAutomaticNumberComesBackIfItIsFree();
+    aPresentPadKeepsItsPlace();
+    theFirstPlanWithNobodyThere();
+    whatIsNotRemembered();
+    std::printf("done, %d failed\n", failed);
+    return failed ? 1 : 0;
+}
+'''
+
+
+class PlanRestore(r6.HostCase):
+    def test_the_number_of_a_pad_that_is_away_as_gammapad_starts_again(self):
+        manager, slots = texts_or_skip(self, ("GamepadManager.cpp", "PadSlots.h"))
+        cut = dual.function(manager, "void GamepadManager::planPendingMembers() {") + "\n}\n"
+        planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
+        self.run_program({"PadSlots.h": slots, "NanoPadMerge.h": planner, "harness.cpp": PLAN.replace("@CUT@", cut)},
+                         ["harness.cpp"], ["-Wno-extra", "-Wno-unused-function"])
 
 
 class Recover(r6.HostCase):

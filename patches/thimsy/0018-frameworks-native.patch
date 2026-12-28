@@ -19555,7 +19555,7 @@ index 22c715c..cbac107 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..11a22500445 100644
+index 77d0b8b9aa0..0a0c3f4d339 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -21270,7 +21270,7 @@ index 77d0b8b9aa0..11a22500445 100644
      return true;
  }
  
-@@ -1715,4 +2304,1314 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2304,1324 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -21714,7 +21714,8 @@ index 77d0b8b9aa0..11a22500445 100644
 +    for (auto& [id, member] : mMembers) {
 +        if (!member.planned && !member.nodeFds.empty()) pending.push_back(&member);
 +    }
-+    if (pending.empty()) return;
++    const bool restoring = mFirstPlan && mRestoredValid;
++    if (pending.empty() && !restoring) return;
 +    std::vector<android::padmerge::Member> arrivals;
 +    bool newExternal = false;
 +    for (SlotMember* member : pending) {
@@ -21732,7 +21733,7 @@ index 77d0b8b9aa0..11a22500445 100644
 +        }
 +        if (!member->builtIn) newExternal = true;
 +        bool restored = false;
-+        if (mFirstPlan && mRestoredValid && !member->builtIn) {
++        if (restoring && !member->builtIn) {
 +            for (const auto& pad : mRestored.pads) {
 +                if (pad.memberId != member->id) continue;
 +                // Waiting restores as waiting too (§5.8): it does not take a number just because
@@ -21745,6 +21746,15 @@ index 77d0b8b9aa0..11a22500445 100644
 +            }
 +        }
 +        if (!restored) arrivals.push_back(std::move(m));
++    }
++    if (restoring) {
++        // One that was there and is not now left while no gammapad ran: its number is remembered, as leave()
++        // does (thimsy-padd's Router::planPending). Before the arrivals, which may take a number.
++        for (const auto& pad : mRestored.pads) {
++            if (!pad.builtIn && pad.player > 0 && !mPlan.has(pad.memberId)) {
++                mPlan.remember(pad.key, pad.player, pad.manual);
++            }
++        }
 +    }
 +    applyPlanChanges(mReloading ? mPlan.comeBack(mReloadPlan, std::move(arrivals))
 +                                : mPlan.arriveBoot(std::move(arrivals)));
@@ -26130,7 +26140,7 @@ index 00000000000..53e1c43438d
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f0569..4b846880ce1 100644
+index fff4b1f0569..55a4e464740 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -26150,7 +26160,7 @@ index fff4b1f0569..4b846880ce1 100644
 +
 +### The slots file
 +
-+`/data/misc/gammapad/slots` (mode 0644, in a 0755 directory owned by `system`; gammapad is the only writer) is replaced whole on every change: written to `slots.tmp` (a planted name is removed first, `O_EXCL | O_NOFOLLOW`), `fchmod`-ed, then renamed. Nano and system_server only read it. gammapad itself reads it back (the restart restore) only when it is a regular file owned by its own user, not writable by group or others and at most 64 KiB (`padslots::readTrustedFile`). `sys.gammaos.gamepad.slots_gen` is bumped after each rename. Format (section 7.8): `boot <boot_id>`, `format <n>` (1; a reader refuses a file with a higher number than it knows, no line means 1, and data added later goes on lines of its own, which older readers skip), `session <seq>`, `merge <0 or 1>`, `slot <n> <state>` (live, idle or standby), `pad <member id> <player, 0 = waiting> <builtin or ext> <auto, manual or waiting> <rumble or norumble> <vid:pid:version> <uniq> <name>` and `seen <player> <auto or manual> <controller key>`; an external pad's line is followed by `padkey <member id> <controller key>`, by which a restart tells identical pads apart. After a gammapad restart within the same boot it reads its last slots file back (matching `boot_id`) and restores every number; a file from an earlier boot is ignored.
++`/data/misc/gammapad/slots` (mode 0644, in a 0755 directory owned by `system`; gammapad is the only writer) is replaced whole on every change: written to `slots.tmp` (a planted name is removed first, `O_EXCL | O_NOFOLLOW`), `fchmod`-ed, then renamed. Nano and system_server only read it. gammapad itself reads it back (the restart restore) only when it is a regular file owned by its own user, not writable by group or others and at most 64 KiB (`padslots::readTrustedFile`). `sys.gammaos.gamepad.slots_gen` is bumped after each rename. Format (section 7.8): `boot <boot_id>`, `format <n>` (1; a reader refuses a file with a higher number than it knows, no line means 1, and data added later goes on lines of its own, which older readers skip), `session <seq>`, `merge <0 or 1>`, `slot <n> <state>` (live, idle or standby), `pad <member id> <player, 0 = waiting> <builtin or ext> <auto, manual or waiting> <rumble or norumble> <vid:pid:version> <uniq> <name>` and `seen <player> <auto or manual> <controller key>`; an external pad's line is followed by `padkey <member id> <controller key>`, by which a restart tells identical pads apart. After a gammapad restart within the same boot it reads its last slots file back (matching `boot_id`) and restores every number, also that of a controller that was connected then and is away now: it gets the number when it comes back; a file from an earlier boot is ignored.
 +
 +### Player command and answer properties (section 7.8)
 +
