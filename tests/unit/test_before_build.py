@@ -3,12 +3,15 @@
 """A test that fails stops an image's build before it makes anything: tests/before_build.sh, and the build scripts
 that start with it, each run for real in a clone up to there, with a stand-in for the tests themselves
 (tests/run.sh image-*) and for Docker. No image is built and nothing is downloaded."""
+import http.server
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 from tests import util
@@ -16,7 +19,8 @@ from tests import util
 # Says which image's tests it was asked for, and fails those named in FAIL.
 RUN = """#!/usr/bin/env bash
 echo "$1" >>"$RAN"
-echo "jobs $THIMSY_TEST_JOBS $THIMSY_CXX_JOBS lock ${THIMSY_GUARD_LOCK:-}" >>"$RAN.env"
+[ "$1" != quick ] || echo "$*" >>"$RAN.quick"
+echo "jobs ${THIMSY_TEST_JOBS:-} ${THIMSY_CXX_JOBS:-} lock ${THIMSY_GUARD_LOCK:-}" >>"$RAN.env"
 [ -z "${EDIT:-}" ] || echo changed >>"$EDIT"
 case " ${FAIL:-} " in *" $1 "*) echo "tests/run.sh $1: FAILED: a stand-in" >&2; exit 1 ;; esac
 """
@@ -98,6 +102,8 @@ class Builds(util.TestCase):
                      "RAN": self.path("ran"), "DOCKERED": self.path("dockered"),
                      "THIMSY_BUILD_DIR": self.path("build"), "THIMSY_TESTS_COPY": self.path("copy"),
                      "THIMSY_GUARD_LOCK": self.path("lock"),
+                     "THIMSY_GITHUB_API": "http://127.0.0.1:9",   # nobody there: no test asks the real one
+                     "no_proxy": "127.0.0.1",
                      "THIMSY_GUARD_PROC_VERSION": self.path("version"), "THIMSY_GUARD_WSL": "no-wsl-here",
                      "THIMSY_GUARD_MEMINFO": self.path("meminfo"), "THIMSY_GUARD_LOADAVG": self.path("loadavg"), **env})
         os.makedirs(self.path("home"), exist_ok=True)
@@ -201,6 +207,103 @@ class Builds(util.TestCase):
         for args in (("thimsy_v8_2", "thimsy-nano-dirclean", "all"), ("thimsy_v8_2", "BR2_JLEVEL=4")):
             proc, ran = self.build("linux/build.sh", *args, FAIL="image-linux")
             self.assertEqual(ran, ["image-linux"], args)
+
+    def github(self, *runs, body=None):
+        """A stand-in for GitHub's API with these runs; its address. Each is a good one but for what it is given."""
+        good = {"event": "push", "head_branch": "linux-next", "status": "completed", "conclusion": "success",
+                "html_url": "https://github.example/run/1", "head_commit": {"tree_id": self.git("rev-parse", "HEAD^{tree}").strip()}}
+        body = json.dumps({"workflow_runs": [{**good, **run} for run in runs]}) if body is None else body
+        self.asked = asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.path, dict(self.headers)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return "http://127.0.0.1:%d" % server.server_port
+
+    def test_githubs_pass_on_the_same_files_counts(self):
+        api = self.github({"head_commit": {"tree_id": "0" * 40}, "html_url": "https://github.example/run/2"}, {})
+        proc, ran = self.build(*self.LINUX, THIMSY_GITHUB_API=api)
+        self.assertEqual(ran, [], proc.stderr)
+        self.assertIn("they passed: https://github.example/run/1", proc.stdout + proc.stderr)
+        self.assertIn("build.sh: buildroot:", proc.stderr)   # and the build goes on
+        path, headers = self.asked[0]
+        for part in ("/actions/workflows/host-tests.yml/runs?", "branch=linux-next", "event=push", "status=success"):
+            self.assertIn(part, path)
+        self.assertEqual(headers["User-Agent"], "thimsy-tests")
+        self.assertNotIn("Authorization", headers)
+        # Written down: the next build needs no network. But it is not a pass here, for who asks for one.
+        self.assertEqual(self.build(*self.LINUX)[1], [])
+        self.assertEqual(self.build(*self.LINUX, THIMSY_TESTS_HERE="1", THIMSY_GITHUB_API=api)[1], ["image-linux"])
+        self.assertEqual(self.build(*self.LINUX, THIMSY_TESTS_HERE="1")[1], [])
+        # For one image: the other has tests that GitHub skips.
+        self.assertEqual(self.build("tests/before_build.sh", "android")[1], ["image-android"])
+
+    def test_what_of_githubs_does_not_count(self):
+        tree = {"head_commit": {"tree_id": "0" * 40}}
+        for runs in ([], [tree], [{"event": "pull_request"}], [{"event": "workflow_dispatch"}], [{"head_branch": "other"}],
+                     [{"conclusion": "failure"}], [{"status": "in_progress", "conclusion": None}], [{"head_commit": None}]):
+            with self.subTest(runs):
+                shutil.rmtree(os.path.join(self.repo, "out"), True)
+                proc, ran = self.build("tests/before_build.sh", "linux", THIMSY_GITHUB_API=self.github(*runs))
+                self.assertOk(proc)
+                self.assertEqual(ran, ["image-linux"])
+                self.assertIn("GitHub's tests don't count for this build: ", proc.stderr)
+        for body in ("", "<html>", "[]", '{"message": "API rate limit exceeded"}'):
+            with self.subTest(body):
+                shutil.rmtree(os.path.join(self.repo, "out"), True)
+                proc, ran = self.build("tests/before_build.sh", "linux", THIMSY_GITHUB_API=self.github(body=body))
+                self.assertOk(proc)
+                self.assertEqual(ran, ["image-linux"])
+                self.assertNotIn("Traceback", proc.stderr)
+        # Not committed, new or changed; and where the owner wants them here.
+        api = self.github({})
+        self.assertEqual(self.build("tests/before_build.sh", "both", THIMSY_GITHUB_API=api, THIMSY_TESTS_HERE="1")[1], ["image-both"])
+        for name in ("docs/new.md", "README.md"):
+            self.replace(name, "x")
+            proc, ran = self.build("tests/before_build.sh", "linux", THIMSY_GITHUB_API=api)
+            self.assertEqual(ran, ["image-linux"])
+            self.assertIn("not committed", proc.stderr)
+        self.assertEqual(self.asked, [])
+
+    def test_what_github_skips_runs_here(self):
+        """Android's that need root, avbtool or the vendor's files (util.vendor_file)."""
+        api = self.github({})
+        self.assertEqual(self.build("tests/before_build.sh", "linux", THIMSY_GITHUB_API=api)[1], [])
+        proc, ran = self.build("tests/before_build.sh", "android", THIMSY_GITHUB_API=api, FAIL="quick")
+        self.assertFails(proc, "a test that GitHub skips failed", "STOPPED")
+        self.assertEqual(ran, ["quick"])
+        proc, ran = self.build("tests/before_build.sh", "android", THIMSY_GITHUB_API=api)
+        self.assertOk(proc)
+        self.assertEqual(ran, ["quick"])
+        names = re.findall(r"-k (\S+)", util.slurp(self.path("ran.quick"), text=True))
+        self.assertEqual(self.build("tests/before_build.sh", "android")[1], [])
+        reads = re.compile(r"""vendor_file\(|["']\.dock["']|["']dp-evidence["']|out/(\.dock|dp-evidence)/""")
+        folder = os.path.join(util.TESTS, "unit")
+        found = {name for name in os.listdir(folder) if name.startswith("test_") and name.endswith(".py")
+                 and name != os.path.basename(__file__) and reads.search(util.slurp(os.path.join(folder, name), text=True))}
+        self.assertGreater(len(found), 5)
+        found.add("test_as_owner.py")
+        self.assertEqual({name for name in found if not any(k in name for k in names)}, set())
+
+    def test_tests_here_reaches_the_container(self):
+        """--pac-only has its tests run by scripts/build.sh there, and by nothing else."""
+        self.replace("scripts/aosp/system.sh", self.EXPORT)
+        self.commit()
+        subprocess.run([util.find_bash(), "scripts/aosp/system.sh"], cwd=self.repo, check=True, env={**os.environ, "PWD": self.repo})
+        api = self.github({})
+        proc, ran = self.build("scripts/build_144.sh", "--pac-only", THIMSY_GITHUB_API=api, THIMSY_TESTS_HERE="1")
+        self.assertEqual(ran, ["image-android"], proc.stderr)
+        self.assertRegex(util.slurp(self.path("dockered"), text=True), r"-e THIMSY_TESTS_HERE\b.* build bash")
 
     def test_skip_tests_is_androids_as_before(self):
         for cmd in (self.ANDROID, ("scripts/build_144.sh",)):

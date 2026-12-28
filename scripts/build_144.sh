@@ -21,8 +21,8 @@
 # 3. scripts/build.sh runs in Docker (docker compose run build) with
 #    SYSTEM_IMG and the boot logo's files from out/aosp/, like any other build.
 #    THIMSY_RELEASE, THIMSY_COMMIT, DOCK_FIX, CHARGE_FIX, COMPOSER_FIX,
-#    REFRESH_MODES, EDID_1440, PR_SWAP, SKIP_TESTS, NEW_KEYSTORE, REFRESH_CORES,
-#    ALLOW_BUNDLED_CORES and ALLOW_STALE (the arcade tables' drift guard, README)
+#    REFRESH_MODES, EDID_1440, PR_SWAP, SKIP_TESTS, THIMSY_TESTS_HERE, NEW_KEYSTORE,
+#    REFRESH_CORES, ALLOW_BUNDLED_CORES and ALLOW_STALE (the arcade tables' drift guard, README)
 #    pass through. The apps it signs need their keystores
 #    in the Docker volume (README "1.4.4 base").
 #
@@ -42,7 +42,7 @@ case "${1:-}" in
 esac
 
 if ((compile && pac)) && [[ ${SKIP_TESTS:-} != 1 ]]; then
-  (cd "$ROOT" && MSYS_NO_PATHCONV=1 docker compose run --rm --build -T build tests/before_build.sh android) || {
+  (cd "$ROOT" && MSYS_NO_PATHCONV=1 docker compose run --rm --build -T -e THIMSY_TESTS_HERE build tests/before_build.sh android) || {
     echo "Android's tests failed: nothing is compiled or built (SKIP_TESTS=1 builds without them)" >&2; exit 1; }
 fi
 
@@ -93,7 +93,7 @@ if ((pac)); then
     exit 1
   }
   env_args=()
-  for v in THIMSY_RELEASE THIMSY_COMMIT DOCK_FIX CHARGE_FIX COMPOSER_FIX REFRESH_MODES EDID_1440 PR_SWAP SKIP_TESTS NEW_KEYSTORE REFRESH_CORES ALLOW_BUNDLED_CORES ALLOW_STALE; do
+  for v in THIMSY_RELEASE THIMSY_COMMIT DOCK_FIX CHARGE_FIX COMPOSER_FIX REFRESH_MODES EDID_1440 PR_SWAP SKIP_TESTS THIMSY_TESTS_HERE NEW_KEYSTORE REFRESH_CORES ALLOW_BUNDLED_CORES ALLOW_STALE; do
     [[ -n ${!v+x} ]] && env_args+=(-e "$v")
   done
   cd "$ROOT"
