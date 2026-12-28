@@ -24,6 +24,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -35,6 +36,7 @@
 
 #include <cutils/properties.h>
 #include <nanocompat/nanocompat.h>
+#include <thimsy/atomic_file.h>
 
 #include "NanoShareConfig.h"
 #include "compat_test_util.h"
@@ -129,7 +131,7 @@ TEST_F(SharesTest, ASlotRoundTripsThroughItsKeys) {
     ASSERT_EQ(property_set("sys.gammaos.share.1.error", "from-a-newer-session"), 0);
     EXPECT_EQ(shareError(1), ShareError::kFailed);
 
-    deleteShare(1);
+    EXPECT_TRUE(deleteShare(1));
     EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "0");
     EXPECT_EQ(prop("persist.gammaos.share.1.name"), "<unset>");
     EXPECT_EQ(prop("persist.gammaos.share.1.pass"), "<unset>");
@@ -397,6 +399,43 @@ TEST_F(SharesTest, ARenameThatCannotBeSavedLeavesTheShareOn) {
     after.host = std::string(kMaxPropValue + 1, 'h');
     EXPECT_FALSE(saveShareSwitchedOff(before, after));
     EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "1");
+}
+
+// How many more writes of the persist file go through before the disk is full.
+static int gWritesLeft = 0;
+
+static void fullDiskAfter(const char* temp) {
+    if (strstr(temp, "persist.props") == nullptr) return;
+    if (gWritesLeft > 0) gWritesLeft--;
+    else ::unlink(temp);
+}
+
+// Remove Share on a full disk used to look done: nothing said it was not. When room ran out part way, the
+// name was gone already and the password stayed in a slot that counted as free.
+TEST_F(SharesTest, AShareThatCannotBeRemovedStaysInTheList) {
+    bool removed = false;
+    int writes = 0;
+    for (; writes < 20; writes++) {   // the disk is full after 0, 1, 2 ... writes
+        ASSERT_TRUE(saveShare(nas()));
+        ASSERT_TRUE(setShareEnabled(1, true));
+        gWritesLeft = writes;
+        thimsy::setAtomicWriteTestHook(fullDiskAfter);
+        removed = deleteShare(1);
+        thimsy::setAtomicWriteTestHook(nullptr);
+        ShareConfig left;
+        EXPECT_EQ(loadShare(1, &left), !removed) << writes;
+        if (removed) break;
+        EXPECT_EQ(left.name, "NAS") << writes;
+        EXPECT_EQ(firstFreeSlot(), 2) << writes;
+        EXPECT_EQ(left.enabled, writes == 0) << writes;
+        EXPECT_EQ(left.password, writes < 2 ? "pw,1" : "") << writes;   // the first to go after the switch
+    }
+    ASSERT_TRUE(removed);
+    EXPECT_GT(writes, 2);
+    EXPECT_EQ(prop("persist.gammaos.share.1.pass"), "<unset>");
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "0");
+    EXPECT_EQ(firstFreeSlot(), 1);
+    EXPECT_FALSE(deleteShare(0));
 }
 
 // Backing out of a new share drops it only while it is what Add Share made: a name, a user or a password

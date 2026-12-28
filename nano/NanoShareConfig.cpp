@@ -211,13 +211,16 @@ bool setShareEnabled(int slot, bool enabled) {
     return setShareProp(slot, "enabled", enabled ? "1" : "0");
 }
 
-void deleteShare(int slot) {
-    if (slot < 1 || slot > kMaxShares) return;
-    setShareEnabled(slot, false);   // stop the mount before the config it needs disappears
-    static const char* kFields[] = {"name", "type", "host", "path", "user",
-                                    "domain", "pass", "port", "ro", "tls",
-                                    "insecure"};
-    for (const char* f : kFields) setShareProp(slot, f, "");
+bool deleteShare(int slot) {
+    if (slot < 1 || slot > kMaxShares) return false;
+    if (!setShareEnabled(slot, false)) return false;   // stop the mount before the config it needs disappears
+    // The password goes first and the name last, and a failed write ends it: a slot without a name counts
+    // as free, so a password or a switch left in one would be seen nowhere.
+    static const char* kFields[] = {"pass", "user", "domain", "host", "path", "port",
+                                    "ro", "tls", "insecure", "type", "name"};
+    for (const char* f : kFields)
+        if (!setShareProp(slot, f, "")) return false;
+    return true;
 }
 
 int firstFreeSlot() {

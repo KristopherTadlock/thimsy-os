@@ -137,8 +137,9 @@ std::string trimmed(const std::string& s);
 // a number up to 65535, so that a slip is not stored as the default.
 bool parsePort(const std::string& text, int* port);
 
-// Clear a slot completely, stopping its mount first.
-void deleteShare(int slot);
+// Clear a slot completely, stopping its mount first. False when a write failed (on Linux a full disk): the
+// share then still has its name, so it stays in the list and can be removed again.
+bool deleteShare(int slot);
 
 // The first unused slot, or 0 when all of them are taken.
 int firstFreeSlot();
