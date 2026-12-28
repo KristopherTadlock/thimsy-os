@@ -183,6 +183,7 @@ NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoOtaRules_test	NanoJson.cpp	-
 NanoAviFile_test	NanoAviFile.cpp	-
+NanoCea608_test	NanoCea608.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-
