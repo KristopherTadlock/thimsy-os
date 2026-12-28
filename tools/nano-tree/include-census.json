@@ -5879,6 +5879,7 @@
     "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
     "nano:NanoScraper.h",
+    "nano:NanoSharedFiles.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },

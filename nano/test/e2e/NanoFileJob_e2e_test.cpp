@@ -29,6 +29,7 @@
 #include "NanoAppFiles.h"
 #include "NanoFileJob.h"
 #include "NanoScraper.h"   // isVolumeRoot
+#include "NanoSharedFiles.h"   // privateRoots
 #include "nano_test_fs.h"
 
 using namespace android::nanofilejob;
@@ -45,6 +46,15 @@ Hooks testHooks() {
   h.syncAll = [] { gSyncAlls++; };
   return h;
 }
+
+// For the explorer's move: another drive, where a rename does not go.
+CopyIo otherDrive() {
+  CopyIo io;
+  io.rename = [](const std::string&, const std::string&) { return EXDEV; };
+  return io;
+}
+
+ino_t inodeOf(const std::string& p) { struct stat st; return lstat(p.c_str(), &st) == 0 ? st.st_ino : 0; }
 
 std::string realDir(const TempDir& t) {
   char buf[PATH_MAX];
@@ -600,7 +610,8 @@ TEST_F(FileJob, SkipDirsAndMergedStay) {
 
 TEST_F(FileJob, ExplorerMoveSkipsSpecialFilesAndKeepsThem) {
   ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
-  ASSERT_TRUE(treeMove(src, root + "/moved"));
+  const CopyIo io = otherDrive();
+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
   EXPECT_EQ("AAAA", get(root + "/moved/a.sav"));
   EXPECT_FALSE(exists(root + "/moved/sub/pipe"));
   struct stat st;
@@ -610,10 +621,133 @@ TEST_F(FileJob, ExplorerMoveSkipsSpecialFilesAndKeepsThem) {
 }
 
 TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheFlushFails) {
+  for (CopyIo io : {CopyIo(), otherDrive()}) {   // moved by its name: it takes the old one again
+    io.syncfs = [](int) { errno = EIO; return -1; };
+    EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+    EXPECT_EQ(3, countFiles(src));
+    EXPECT_FALSE(exists(root + "/moved"));
+  }
+}
+
+// 20 GB of games to another folder of the card: no second copy of them, and nothing left out.
+TEST_F(FileJob, ExplorerMoveOnOneDriveCopiesNothing) {
+  ASSERT_EQ(0, mkfifo((src + "/sub/pipe").c_str(), 0644));
+  const ino_t folder = inodeOf(src), file = inodeOf(src + "/sub/b.sav");
+  std::atomic<uint64_t> copied{0};
+  int syncs = 0;
   CopyIo io;
-  io.syncfs = [](int) { errno = EIO; return -1; };
-  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+  io.copied = &copied;
+  io.syncfs = [&](int) { syncs++; return 0; };
+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
+  EXPECT_FALSE(exists(src));
+  EXPECT_EQ(folder, inodeOf(root + "/moved"));
+  EXPECT_EQ(file, inodeOf(root + "/moved/sub/b.sav"));
+  EXPECT_TRUE(exists(root + "/moved/sub/pipe"));
+  EXPECT_EQ(0u, copied.load());
+  EXPECT_EQ(1, syncs);
+}
+
+// A drive without renameat2's RENAME_NOREPLACE: the name is looked at first.
+TEST_F(FileJob, ARenameNeverReplacesOnADriveThatCannotPromiseIt) {
+  put(root + "/there", "mine");
+  bool unsupported = true;
+  EXPECT_EQ(EEXIST, renameNoReplace(src + "/a.sav", root + "/there", &unsupported));
+  EXPECT_EQ("mine", get(root + "/there"));
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_EQ(0, renameNoReplace(src + "/a.sav", root + "/free", &unsupported));
+  EXPECT_EQ("AAAA", get(root + "/free"));
+}
+
+// A drive that cannot rename at all, or not from there: copied, as before.
+TEST_F(FileJob, ExplorerMoveCopiesWhereARenameDoesNotGo) {
+  int n = 0;
+  for (const int err : {EXDEV, ENOSYS, EOPNOTSUPP}) {
+    CopyIo io;
+    io.rename = [err](const std::string&, const std::string&) { return err; };
+    const std::string to = root + "/moved" + std::to_string(n++);
+    ASSERT_TRUE(treeMove(src, to, &io)) << err;
+    EXPECT_FALSE(exists(src)) << err;
+    EXPECT_EQ(3, countFiles(to)) << err;
+    ASSERT_EQ(0, rename(to.c_str(), src.c_str()));
+  }
+}
+
+// What is moved is a link to a folder on another drive: the drive to flush is the one the link is on.
+TEST_F(FileJob, ExplorerMoveFlushesTheFoldersOwnDrive) {
+  ASSERT_EQ(0, symlink(outside.c_str(), (root + "/lnk").c_str()));
+  mkdirs(root + "/to");
+  for (CopyIo io : {CopyIo(), otherDrive()}) {
+    ino_t flushed = 0;
+    io.syncfs = [&](int fd) { struct stat st; if (fstat(fd, &st) == 0) flushed = st.st_ino; return 0; };
+    ASSERT_TRUE(treeMove(root + "/lnk", root + "/to/lnk", &io));
+    EXPECT_EQ(inodeOf(root + "/to"), flushed);
+    ASSERT_EQ(0, rename((root + "/to/lnk").c_str(), (root + "/lnk").c_str()));
+  }
+}
+
+// A link on a card that leads to a folder of Nano's own.
+TEST_F(FileJob, ExplorerNeverPastesThroughALinkIntoAPrivatePlace) {
+  mkdirs(root + "/private");
+  ASSERT_EQ(0, symlink((root + "/private").c_str(), (root + "/lnk").c_str()));
+  const auto before = nanoshared::privateRoots();
+  nanoshared::privateRoots().push_back(root + "/private");
+  mkdirs(root + "/empty");
+  EXPECT_FALSE(treeMove(src, root + "/lnk/emu"));
+  EXPECT_FALSE(treeCopy(src, root + "/lnk/emu"));
+  EXPECT_FALSE(treeCopy(root + "/empty", root + "/lnk/empty"));   // no file in it to be refused
+  nanoshared::privateRoots() = before;
   EXPECT_EQ(3, countFiles(src));
+  EXPECT_FALSE(exists(root + "/private/emu"));
+  EXPECT_FALSE(exists(root + "/private/empty"));
+}
+
+// From /data/local/tmp to internal storage: renamed, a file keeps the group and label it has, and no app reads it.
+TEST_F(FileJob, ExplorerMoveToAFolderOfAnotherGroupCopies) {
+  mkdirs(root + "/shared");
+  struct stat st;
+  ASSERT_EQ(0, stat((root + "/shared").c_str(), &st));
+  if (chown((root + "/shared").c_str(), (uid_t)-1, st.st_gid + 1) != 0) GTEST_SKIP() << "only root may";
+  const ino_t was = inodeOf(src + "/a.sav");
+  ASSERT_TRUE(treeMove(src + "/a.sav", root + "/shared/a.sav"));
+  EXPECT_NE(was, inodeOf(root + "/shared/a.sav"));
+  EXPECT_EQ("AAAA", get(root + "/shared/a.sav"));
+  EXPECT_FALSE(exists(src + "/a.sav"));
+}
+
+TEST_F(FileJob, ExplorerDeleteStopsWhenCancelled) {
+  std::atomic<bool> stop{true};
+  CopyIo io;
+  io.stop = &stop;
+  const bool ok = treeRemove(src, &io);
+  const int err = errno;
+  EXPECT_FALSE(ok);
+  EXPECT_EQ(ECANCELED, err);
+  EXPECT_EQ(3, countFiles(src));
+  stop = false;
+  EXPECT_TRUE(treeRemove(src, &io));
+  EXPECT_FALSE(exists(src));
+}
+
+// The progress window's numbers: all of it is counted first, and reached at the end. A link counts nothing.
+TEST_F(FileJob, ExplorerCountsWhatItCopiesAndDeletes) {
+  ASSERT_EQ(0, symlink(outside.c_str(), (src + "/sub/sys").c_str()));
+  std::atomic<uint64_t> total{0}, done{0};
+  uint64_t totalAtFirstWrite = 0;
+  CopyIo io = otherDrive();
+  io.total = &total;
+  io.copied = &done;
+  io.write = [&](int fd, const void* buf, size_t n) { if (!totalAtFirstWrite) totalAtFirstWrite = total; return write(fd, buf, n); };
+  ASSERT_TRUE(treeCopy(src, root + "/copied", &io));
+  EXPECT_EQ(10008u, totalAtFirstWrite);
+  EXPECT_EQ(10008u, done.load());
+  done = 0;
+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
+  EXPECT_EQ(10008u, done.load());   // what the move deletes is not counted again
+  total = done = 0;
+  ASSERT_TRUE(treeRemove(root + "/moved", &io));
+  EXPECT_EQ(10008u, total.load());
+  EXPECT_EQ(10008u, done.load());
+  EXPECT_EQ(2, countFiles(outside));
 }
 
 // Many small files: no flush per file (each one flushes a card's cache), one per drive before the deletes.
@@ -631,7 +765,7 @@ TEST_F(FileJob, ManyFilesAreFlushedOncePerDrive) {
   EXPECT_EQ(303, countFiles(card));
   EXPECT_FALSE(exists(src));
 
-  CopyIo io;
+  CopyIo io = otherDrive();
   int feFsyncs = 0, feSyncs = 0;
   io.fsync = [&](int fd) { feFsyncs++; return fsync(fd); };
   io.syncfs = [&](int fd) { feSyncs++; return syncfs(fd); };
@@ -684,7 +818,8 @@ TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheDriveFills) {
     signal(SIGXFSZ, SIG_IGN);
     struct rlimit rl = {1000, 1000};
     setrlimit(RLIMIT_FSIZE, &rl);
-    _exit(treeMove(root + "/src.sav", root + "/dst.sav") ? 1 : 0);
+    const CopyIo io = otherDrive();
+    _exit(treeMove(root + "/src.sav", root + "/dst.sav", &io) ? 1 : 0);
   }
   int status = 0;
   ASSERT_EQ(pid, waitpid(pid, &status, 0));
@@ -696,7 +831,8 @@ TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheDriveFills) {
 
 TEST_F(FileJob, ExplorerMoveCopiesLinksAsLinks) {
   ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/link").c_str()));
-  ASSERT_TRUE(treeMove(src, root + "/moved"));
+  const CopyIo io = otherDrive();
+  ASSERT_TRUE(treeMove(src, root + "/moved", &io));
   char buf[PATH_MAX] = {};
   ASSERT_GT(readlink((root + "/moved/link").c_str(), buf, sizeof(buf) - 1), 0);
   EXPECT_EQ(outside + "/secret.conf", std::string(buf));
@@ -1768,8 +1904,57 @@ TEST_F(FileJob, ExplorerCopyAndMoveNeverReplaceAFile) {
   put(root + "/copied/a.sav", "mine");
   EXPECT_FALSE(treeCopy(src, root + "/copied"));
   EXPECT_FALSE(treeMove(src, root + "/copied"));
+  const CopyIo io = otherDrive();
+  EXPECT_FALSE(treeMove(src, root + "/copied", &io));
   EXPECT_EQ("mine", get(root + "/copied/a.sav"));
+  EXPECT_EQ(4, countFiles(root + "/copied"));   // and what was there is not taken for its own copy
   EXPECT_TRUE(listFiles(src) == before);
+}
+
+// The card is full part way: what was copied goes again, but not a folder that was there, nor what it holds.
+TEST_F(FileJob, ExplorerCopyThatFailsLeavesNothingBehind) {
+  const auto before = listFiles(src);
+  CopyIo io = otherDrive();
+  uint64_t room = 0;
+  io.write = [&](int fd, const void* buf, size_t n) -> ssize_t {
+    if (n > room) { errno = ENOSPC; return -1; }
+    room -= n;
+    return write(fd, buf, n);
+  };
+  for (const uint64_t bytes : {0u, 5u, 9000u, 10003u}) {   // the files are 4, 4 and 10000 bytes
+    room = bytes;
+    EXPECT_FALSE(treeCopy(src, root + "/to", &io)) << bytes;
+    EXPECT_FALSE(exists(root + "/to")) << bytes;
+    room = bytes;
+    EXPECT_FALSE(treeMove(src, root + "/to", &io)) << bytes;
+    EXPECT_FALSE(exists(root + "/to")) << bytes;
+    EXPECT_TRUE(listFiles(src) == before) << bytes;
+  }
+  put(root + "/to/mine", "mine");
+  room = 9000;
+  EXPECT_FALSE(treeCopy(src, root + "/to", &io));
+  EXPECT_EQ(1, countFiles(root + "/to"));
+  EXPECT_EQ("mine", get(root + "/to/mine"));
+}
+
+// Cancel in the middle of a file, and while the card takes in what was written.
+TEST_F(FileJob, ExplorerCancelLeavesEverythingAsItWas) {
+  const auto before = listFiles(src);
+  for (const bool move : {false, true}) {
+    for (const bool flushing : {false, true}) {
+      std::atomic<bool> stop{false};
+      CopyIo io = otherDrive();
+      io.stop = &stop;
+      io.write = [&](int fd, const void* buf, size_t n) { if (!flushing && n > 100) stop = true; return write(fd, buf, n); };
+      io.syncfs = [&](int) { stop = true; return 0; };
+      const bool ok = move ? treeMove(src, root + "/to", &io) : treeCopy(src, root + "/to", &io);
+      const int err = errno;
+      EXPECT_FALSE(ok) << move << flushing;
+      EXPECT_EQ(ECANCELED, err) << move << flushing;
+      EXPECT_FALSE(exists(root + "/to")) << move << flushing;
+      EXPECT_TRUE(listFiles(src) == before) << move << flushing;
+    }
+  }
 }
 
 // ---- the review of the engine: what a move must never call done, mix or lose ----
@@ -2148,6 +2333,8 @@ TEST_F(FileJob, ExplorerNeverCopiesThroughALinkOrOntoAFile) {
   mkdirs(root + "/internal/empty");
   put(root + "/file", "x");
   EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file"));
+  const CopyIo io = otherDrive();
+  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file", &io));
   EXPECT_TRUE(isDir(root + "/internal/empty"));
 }
 
@@ -2159,7 +2346,7 @@ TEST_F(FileJob, ExplorerCopyIsNotDoneUntilItsDriveHasIt) {
 }
 
 TEST_F(FileJob, ExplorerMoveKeepsAFileWhoseCopyIsGone) {
-  CopyIo io;
+  CopyIo io = otherDrive();
   io.syncfs = [&](int) { return unlink((root + "/moved/a.sav").c_str()); };
   EXPECT_FALSE(treeMove(src, root + "/moved", &io));
   EXPECT_EQ("AAAA", get(src + "/a.sav"));
@@ -2797,7 +2984,7 @@ TEST_F(FileJob, ASettingsFileThatIsEmptyOnTheCardKeepsItsOriginal) {
 }
 
 TEST_F(FileJob, ExplorerMoveKeepsAFileWrittenAgainMeanwhile) {
-  CopyIo io;
+  CopyIo io = otherDrive();
   io.syncfs = [&](int) {   // a save of the same size, some seconds after its copy
     put(src + "/a.sav", "BBBB");
     struct timespec ts[2] = {};
