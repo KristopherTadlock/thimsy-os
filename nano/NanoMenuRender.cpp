@@ -87,6 +87,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
 #include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
+#include "NanoThaiMarks.h"    // where a Thai tone mark goes over a vowel (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
 #include "NanoMenuDrm.h"
@@ -2218,7 +2219,9 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
                 mDisplayDirty = true;                              // keep the marquee animating
             }
             glEnable(GL_SCISSOR_TEST);
-            scissorLogicalRect(X(16.0f), bandTop, S(224.0f), bandH);
+            // The first line starts at the band's top: room for a Thai tone mark above it.
+            const float over = nanothai::hasToneMark(lines[0].c_str()) ? nanothai::kAboveLine * FONT_CHAR_H * fs * ps3::gFontScale : 0.0f;
+            scissorLogicalRect(X(16.0f), bandTop - over, S(224.0f), bandH + over);
             for (int k = 0; k < total; k++) {
                 float ty = bandTop + (float)k * lineH - off;
                 if (ty > bandBot || ty + lineH < bandTop) continue;   // fully outside the band
@@ -5423,6 +5426,7 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
         const uint32_t atlasGen = mGlyphAtlasGen;
         nGlyphs = 0;
         curX = px;
+        nanothai::Marks thai;
         for (const char* p = str; *p && nGlyphs < TEXT_MAX_CHARS; ) {
             uint32_t cp;
             uint8_t b0 = (uint8_t)*p;
@@ -5440,6 +5444,12 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             // the text is bigger than the master (upscaled) or a color emoji strike.
             float residual = gi.color ? nanoglyph::colorResidual(displayEm, mFontSize)
                                       : nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax);
+            const nanothai::Move move =
+                thai.next(cp, {gi.bearingX, gi.bearingY, gi.bmpW, gi.bmpH, gi.advance}, rasterPx);
+            if (thai.before() > 0 && nGlyphs > 0) {   // the tone mark before sara am, over its ring
+                glyphs[nGlyphs - 1].y0 += thai.before() * residual * invH;
+                glyphs[nGlyphs - 1].y1 += thai.before() * residual * invH;
+            }
             if (gi.bmpW == 0 || gi.bmpH == 0) {
                 curX += gi.advance * gi.scaleW * residual;
                 continue;
@@ -5454,6 +5464,8 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             // fractional (even spacing); only the blit origin snaps. Upscaled/color
             // glyphs keep sub-pixel positions (smooth).
             if (residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
+            gx += move.dx * residual;
+            gy -= move.up * residual;
 
             GlyphPos& gp = glyphs[nGlyphs];
             gp.x0 = gx * invW - 1.0f;
@@ -5575,10 +5587,12 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
     float invW = 2.0f / mWidth, invH = 2.0f / mHeight;
     // Pass 1: resolve glyphs ONCE (the expensive UTF-8 decode + cache lookup).
     const GlyphInfo* gl[TEXT_MAX_CHARS];
+    int markDx[TEXT_MAX_CHARS], markUp[TEXT_MAX_CHARS];   // Thai marks, as drawText moves them
     int nG = 0;
     for (int pass = 0; pass < 2; pass++) {   // again after an atlas recycle (it drops the cached glyphs)
         const uint32_t atlasGen = mGlyphAtlasGen;
         nG = 0;
+        nanothai::Marks thai;
         for (const char* p = str; *p && nG < TEXT_MAX_CHARS; ) {
             uint32_t cp;
             uint8_t b0 = (uint8_t)*p;
@@ -5590,6 +5604,11 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             else { p++; continue; }
             const GlyphInfo* gptr = ensureGlyph(cp, rasterPx);
             if (!gptr) continue;
+            const nanothai::Move move =
+                thai.next(cp, {gptr->bearingX, gptr->bearingY, gptr->bmpW, gptr->bmpH, gptr->advance}, rasterPx);
+            if (nG > 0) markUp[nG - 1] += thai.before();
+            markDx[nG] = move.dx;
+            markUp[nG] = move.up;
             gl[nG++] = gptr;
         }
         if (mGlyphAtlasGen == atlasGen) break;
@@ -5645,6 +5664,8 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             // Snap the crisp centre copy (the actual active label) to the grid;
             // halo copies stay sub-pixel so the glow stays smooth.
             if (isCenter && residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
+            gx += markDx[i] * residual;
+            gy -= markUp[i] * residual;
             if (n >= TEXT_BUF_QUADS) flush();
             float qx0 = gx * invW - 1.0f;
             float qy0 = 1.0f - (gy + gh) * invH;

@@ -29,6 +29,7 @@
 #include "NanoBidi.h"
 #include "NanoJson.h"
 #include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
+#include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
 
 extern "C" {
 #include "nanosvg.h"
@@ -301,7 +302,7 @@ uint32_t nextCp(const std::string& t, size_t* i) {
     return cp;
 }
 
-struct Glyph { int x, y, w, h; std::vector<uint8_t> a; };
+struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool raised = false; };   // raised: a Thai mark over another
 struct Shaped { std::vector<Glyph> g; int advance = 0; };
 
 // One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
@@ -313,6 +314,7 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
     long pen = 0;
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
+    nanothai::Marks thai;
     for (size_t i = 0; i < text.size();) {
         const uint32_t cp = nextCp(text, &i);
         FT_Face face = f.faces[0];
@@ -336,10 +338,17 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         const FT_GlyphSlot s = face->glyph;
         if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
             Glyph g;
-            g.x = (int)(pen >> 6) + s->bitmap_left;
-            g.y = -s->bitmap_top;
             g.w = (int)s->bitmap.width;
             g.h = (int)s->bitmap.rows;
+            const nanothai::Move move =
+                thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, px);
+            if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
+                out.g.back().y -= thai.before();
+                out.g.back().raised = true;
+            }
+            g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
+            g.y = -s->bitmap_top - move.up;
+            g.raised = move.up > 0;
             g.a.resize((size_t)g.w * g.h);
             for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
             out.g.push_back(std::move(g));
@@ -1537,12 +1546,20 @@ struct Canvas {
         if (t.align == 1) x = t.r.x + (t.r.w - s.advance) / 2;
         else if (t.align == 2) x = t.r.r() - s.advance;
         const int base = t.r.y + dy + t.baseline;
-        for (const auto& g : s.g)
+        const Rect edge = clip;
+        for (const auto& g : s.g) {
+            // A line at the body's top keeps its raised marks, which stand above the line's own box.
+            if (g.raised && t.r.y + dy >= edge.y && base + g.y < edge.y) {
+                clip.y = base + g.y;
+                clip.h = edge.b() - clip.y;
+            }
             for (int r = 0; r < g.h; r++)
                 for (int k = 0; k < g.w; k++) {
                     const int a = g.a[(size_t)r * g.w + k];
                     if (a) blend(x + g.x + k, base + g.y + r, c, a / 255.0f);
                 }
+            clip = edge;
+        }
     }
 };
 

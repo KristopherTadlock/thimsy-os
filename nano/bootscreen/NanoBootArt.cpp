@@ -24,6 +24,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "NanoThaiMarks.h"   // where a Thai tone mark goes over a vowel
+
 extern "C" {
 #include "nanosvg.h"
 #include "nanosvgrast.h"
@@ -114,6 +116,7 @@ Glyphs shape(Font& font, const std::string& text, float px) {
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
     bool any = false;
+    android::nanothai::Marks thai;
     for (size_t i = 0; i < text.size();) {
         // UTF-8 to a code point
         uint32_t cp = (unsigned char)text[i];
@@ -143,10 +146,16 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
         if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
         Glyphs::G g;
-        g.x = (int)(pen >> 6) + s->bitmap_left;
-        g.y = -s->bitmap_top;
         g.w = (int)s->bitmap.width;
         g.h = (int)s->bitmap.rows;
+        const android::nanothai::Move move =
+            thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, (int)lroundf(px));
+        if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
+            out.g.back().y -= thai.before();
+            out.top = std::min(out.top, out.g.back().y);
+        }
+        g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
+        g.y = -s->bitmap_top - move.up;
         g.a.resize((size_t)g.w * g.h);
         for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
         if (g.w > 0 && g.h > 0) {

@@ -358,6 +358,36 @@ TEST(CpuRaster, TheDialogPaintsInsideItsBoxWithTheChoiceHighlighted) {
     EXPECT_TRUE(anyPixel(c, d.yes, th.selected));
 }
 
+TEST(CpuRaster, ALineWithRaisedMarksIsWholeInItsRow) {
+    // A Thai line at scale 2: 32 rows of its own and 5 over them (37 in a row of 36), ink in the first
+    // row (a tone mark) and in the last that fits.
+    BitmapText bt;
+    Buffer b(720, 720);
+    Canvas c = b.canvas(0);
+    const Layout l = layoutMenu(720, 720, 1, 4);
+    ASSERT_EQ(l.s, 2);
+    MenuTexts t = texts(bt, l, 1, 4);
+    AlphaImage img;
+    img.w = 40;
+    img.above = 5;
+    img.h = l.textH + img.above;
+    img.a.assign((size_t)img.w * img.h, 0);
+    for (int x = 0; x < img.w; x++) img.a[x] = img.a[(size_t)35 * img.w + x] = 255;
+    t.rows[1] = img;
+    paintMenu(c, l, t, 0, -1);
+    const Theme th;
+    EXPECT_EQ(countPixels(c, l.rows[1], th.text), 2 * img.w);
+    EXPECT_EQ(countPixels(c, Rect{l.rows[1].x, l.rows[1].y, l.rows[1].w, 1}, th.text), img.w);
+    // Another line stands where it stood: the row's middle.
+    img.above = 0;
+    img.h = l.textH;
+    img.a.assign((size_t)img.w * img.h, 255);
+    t.rows[1] = img;
+    paintMenu(c, l, t, 0, -1);
+    const Rect middle{l.rows[1].x, l.rows[1].y + (l.rowH - l.textH) / 2, l.rows[1].w, l.textH};
+    EXPECT_EQ(countPixels(c, middle, th.text), img.w * img.h);
+}
+
 TEST(CpuRaster, CanvasRotationAddsTheMountAndTheUserRotation) {
     EXPECT_EQ(canvasRotation(0, 0), 0);
     EXPECT_EQ(canvasRotation(90, 0), 90);

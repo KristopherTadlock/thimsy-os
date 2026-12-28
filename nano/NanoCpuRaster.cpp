@@ -245,11 +245,13 @@ DialogLayout layoutDialog(const Layout& l, int bodyLines) {
     return d;
 }
 
-// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped.
+// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped. A line
+// with raised Thai marks stands as low as they need: their tips are inside the rectangle.
 static void drawText(Canvas& c, const AlphaImage& img, const Rect& r, int inset, bool centre, Pixel color) {
     if (img.empty()) return;
     const int x = centre ? r.x + std::max(0, (r.w - img.w) / 2) : r.x + inset;
-    const int y = r.y + (r.h - img.h) / 2;
+    int y = r.y + (r.h - img.h) / 2;
+    if (img.above > 0) y = std::max(r.y, r.y + (r.h - (img.h - img.above)) / 2 - img.above);
     blit(c, img, x, y, color, Rect{r.x + (centre ? 0 : inset), r.y, r.w - (centre ? 0 : 2 * inset), r.h});
 }
 
