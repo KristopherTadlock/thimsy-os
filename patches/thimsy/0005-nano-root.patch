@@ -23615,10 +23615,10 @@ index 00000000000..54797899065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
-index 00000000000..9faac676591
+index 00000000000..a12bd9e8cb3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,315 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -23636,7 +23636,8 @@ index 00000000000..9faac676591
 + * bottom, 305 the right, 307 the left, 308 the top: "X (West)" is 0x133), its other buttons
 + * gamepad.rst's (310 L1 to 318 R3, 312 and 313 L2 and R2 as keys), its axes ABS_X and ABS_Y (left
 + * stick), ABS_RX and ABS_RY (right stick), ABS_Z and ABS_RZ (the triggers), ABS_GAS and ABS_BRAKE
-+ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). padd turns its own
++ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). gammapad's own pad has
++ * its right stick on ABS_Z and ABS_RZ: there these two and ABS_RX and ABS_RY both mean it. padd turns its own
 + * gamepad.rst codes into this space before it applies a rule (NanoPadTransform.h's ruleFromStandard).
 + *
 + * The formats are the ones Nano's editors write and gammapad's README names:
@@ -24296,7 +24297,7 @@ index 00000000000..725ab1513da
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 new file mode 100644
-index 00000000000..0b7501be2b3
+index 00000000000..0be2fc63bb8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 @@ -0,0 +1,666 @@
@@ -24393,7 +24394,7 @@ index 00000000000..0b7501be2b3
 +inline constexpr int kCalAxes[] = {0, 1, 3, 4};
 +// "1" while Nano's calibration wizard is open: the platform then shows the sticks without the user
 +// calibration, so the wizard measures them as they are. Nano writes it on both builds while its wizard
-+// is open (NanoMenu.cpp's calibratingKeyFollow, CU-MENU-A-6); gammapad honours it after the AOSP job.
++// is open (NanoMenu.cpp's calibratingKeyFollow, CU-MENU-A-6); gammapad leaves out only its Axis Remap then.
 +inline constexpr const char* kCalibratingKey = "sys.gammaos.gamepad.calibrating";
 +
 +inline std::string calAxisKey(int absCode) { return std::string(kCalAxisPrefix) + std::to_string(absCode); }
