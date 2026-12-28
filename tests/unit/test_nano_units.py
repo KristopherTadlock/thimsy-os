@@ -81,6 +81,7 @@ PROGRAMS = {
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "wifiradio": ("NanoWifiRadio.h", None, "test/unit/NanoWifiRadio_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
+    "thaimarks": ("NanoThaiMarks.h", None, "test/unit/NanoThaiMarks_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
     "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
     "overlaygate": ("NanoOverlayGate.h", None, "test/unit/NanoOverlayGate_test.cpp"),
@@ -1773,6 +1774,15 @@ class HostTests(util.TestCase):
                      "ColourGlyphsStayOnTheMasterStrike", "SnappingGoesToTheNearestPixelEdge",
                      "ShadowOffsetsAreWholePixelsOfAtLeastOne"):
             self.assertIn("[       OK ] GlyphPack." + name + "\n", proc.stdout)
+
+    def test_thai_marks(self):
+        """Where a Thai tone mark goes over a vowel, and a mark beside a tall consonant's stem (NanoThaiMarks)."""
+        proc = self.build_and_run("thaimarks")
+        for name in ("AToneMarkStandsClearOfTheVowelUnderIt", "AToneMarkBeforeSaraAmStandsOverItsRing",
+                     "AMarkAfterATallConsonantStandsBesideItsStem", "BothAtOnceAndAVowelUnderTheConsonantBetween",
+                     "WhatDoesNotCollideStaysWhereTheFontPutsIt", "AFontWhoseToneMarksAreHighAlreadyKeepsThem",
+                     "TheBoxesOfAFontWithoutThaiStayInTheirRow", "FindsTheToneMarksOfAText"):
+            self.assertIn("[       OK ] ThaiMarks." + name + "\n", proc.stdout)
 
     def test_bluetooth_rows(self):
         """The Quick Menu's Bluetooth list (test 57: a disconnected controller could only be paired again)."""

@@ -19,6 +19,7 @@
 #include "NanoI18n.h"
 #include "NanoImageCap.h"      // the size limit of every decoded picture
 #include "NanoLocaleCode.h"    // themeLocale
+#include "NanoThaiMarks.h"     // the room a tone mark needs above its line
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"       // cacheKey (the ES-DE return position)
@@ -3125,7 +3126,10 @@ void NanoMenu::renderEsde() {
         }
 
         if (scrollMode) {
-            scissorLogicalRect(x, y, boxW, boxH);
+            // A Thai tone mark of the first line stands above the inset of a theme with a tight line spacing.
+            const float over = !lines.empty() && nanothai::hasToneMark(lines[0].c_str())
+                                   ? fmaxf(0.0f, nanothai::aboveLine(emPx * mUserFontScale) - topInset) : 0.0f;
+            scissorLogicalRect(x, y - over, boxW, boxH + over);
             for (int li = 0; li < (int)lines.size(); li++) {
                 float ly = y + topInset - scrollY + li * lineH;
                 if (ly > y + boxH || ly + lineH < y) continue;   // cull off-box lines
@@ -4249,6 +4253,7 @@ void NanoMenu::renderEsde() {
             // ES-DE clips textlist rows to the element bounds so a long game name can't bleed past
             // the list; keep every row inside (x,y,w,h).
             if (w > 1 && h > 1) scissorLogicalRect(x, y, w, h);
+            float clipY = y;   // higher for a first row with a Thai tone mark, which stands above the row
             for (int r = 0; r < rows && first + r < count; r++) {
                 int i = first + r;
                 float ry = y + r * rowH;
@@ -4341,6 +4346,10 @@ void NanoMenu::renderEsde() {
                 // default lineSpacing 1.5 while removing the row sink for larger lineSpacing.
                 float availW = w - padX * 2;
                 float ty = ry + (entryBoxH - glyphH) * 0.5f;
+                if (r == 0 && w > 1 && h > 1 && nanothai::hasToneMark(lbl.c_str())) {
+                    clipY = std::min(y, ty - nanothai::aboveLine(glyphH * mUserFontScale));
+                    scissorLogicalRect(x, clipY, w, y + h - clipY);
+                }
                 float tw = cur ? measureText(lbl.c_str(), sc, faceOf(primary)) : 0.0f;
                 // ES-DE TextListComponent marquees the SELECTED entry when its text overflows the
                 // element width (mHorizontalScrolling defaults on): after a delay it scrolls left at a
@@ -4367,12 +4376,12 @@ void NanoMenu::renderEsde() {
                     float st2 = scT + retT, off = 0.0f;
                     if (t >= delay && st2 > 0.0f && t < delay + st2)
                         off = (tw + retLen) * (t - delay) / st2;
-                    scissorLogicalRect(x + padX, y, availW, h);   // clip to the entry text box
+                    scissorLogicalRect(x + padX, clipY, availW, y + h - clipY);   // clip to the entry text box
                     drawText(lbl.c_str(), x + padX - off, ty, sc,
                              col[0], col[1], col[2], col[3], faceOf(primary));
                     drawText(lbl.c_str(), x + padX - off + tw + retLen, ty, sc,
                              col[0], col[1], col[2], col[3], faceOf(primary));
-                    scissorLogicalRect(x, y, w, h);   // restore the row scissor for later entries
+                    scissorLogicalRect(x, clipY, w, y + h - clipY);   // restore the row scissor for later entries
                     mEsdeWantsFastFrame = true; mDisplayDirty = true;
                 } else {
                     drawAligned(lbl, x + padX, ty, availW, sc, align, col, faceOf(primary));

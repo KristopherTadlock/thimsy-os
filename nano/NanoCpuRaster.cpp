@@ -171,6 +171,12 @@ int BitmapText::measure(const std::string& utf8, int pxHeight) {
     return (int)std::min<size_t>(decodeUtf8(utf8).size(), 1u << 20) * nanofont::kGlyphW * scaleFor(pxHeight);
 }
 
+bool BitmapText::covers(const std::string& utf8) {
+    for (char32_t cp : decodeUtf8(utf8))
+        if (cp != U'?' && nanofont::glyph(cp) == nanofont::glyph('?')) return false;
+    return true;
+}
+
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
     // A message is a few lines; the rest of a text of megabytes would be measured word by word.
     size_t end = std::min<size_t>(text.size(), 8192);
@@ -245,12 +251,17 @@ DialogLayout layoutDialog(const Layout& l, int bodyLines) {
     return d;
 }
 
-// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped.
+// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped. A line
+// with raised Thai marks stands as low as they need: their tips are inside the rectangle. A mark left of
+// the line's start is drawn in the inset; the line starts where every other does.
 static void drawText(Canvas& c, const AlphaImage& img, const Rect& r, int inset, bool centre, Pixel color) {
     if (img.empty()) return;
-    const int x = centre ? r.x + std::max(0, (r.w - img.w) / 2) : r.x + inset;
-    const int y = r.y + (r.h - img.h) / 2;
-    blit(c, img, x, y, color, Rect{r.x + (centre ? 0 : inset), r.y, r.w - (centre ? 0 : 2 * inset), r.h});
+    const int side = centre ? 0 : inset;
+    const int start = centre ? r.x + std::max(0, (r.w - (img.w - img.left)) / 2) : r.x + inset;
+    int y = r.y + (r.h - img.h) / 2;
+    if (img.above > 0) y = std::max(r.y, r.y + (r.h - (img.h - img.above)) / 2 - img.above);
+    const int from = std::max(r.x, r.x + side - img.left);
+    blit(c, img, start - img.left, y, color, Rect{from, r.y, r.x + r.w - side - from, r.h});
 }
 
 static void paintRow(Canvas& c, const Layout& l, const MenuTexts& t, int i, bool selected, const Theme& th) {

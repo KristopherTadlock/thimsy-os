@@ -321,6 +321,7 @@
     "nano:NanoButtonMapArt.h",
     "nano:NanoJson.h",
     "nano:NanoTextWrap.h",
+    "nano:NanoThaiMarks.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h"
    ]
@@ -1132,6 +1133,7 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoThaiMarks.h",
     "nano:NanoUtf8Case.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1506,6 +1508,7 @@
     "nano:NanoSettingRows.h",
     "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
+    "nano:NanoThaiMarks.h",
     "nano:NanoVideo.h",
     "nano:NanoWifiRadio.h",
     "nano:NanoWizText.h",
@@ -1630,6 +1633,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoRowFit.h",
     "nano:NanoTextDirection.h",
+    "nano:NanoThaiMarks.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
@@ -2165,7 +2169,8 @@
     "nano:NanoBidi.h",
     "nano:NanoI18n.h",
     "nano:NanoLocaleCode.h",
-    "nano:NanoRescueText.h"
+    "nano:NanoRescueText.h",
+    "nano:NanoThaiMarks.h"
    ]
   },
   "NanoRescueText.h": {
@@ -2391,6 +2396,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
+    "nano:NanoThaiMarks.h",
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
@@ -2512,6 +2518,7 @@
   "bootscreen/NanoBootArt.cpp": {
    "includes": [
     "lib:freetype:ft2build.h",
+    "nano:NanoThaiMarks.h",
     "nano:bootscreen/NanoBootArt.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h"
@@ -7450,6 +7457,12 @@
     "nano:NanoTextWrap.h"
    ]
   },
+  "test/unit/NanoThaiMarks_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoThaiMarks.h"
+   ]
+  },
   "test/unit/NanoTouchMount_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11707,6 +11720,12 @@
    "needs": {}
   },
   "test/unit/NanoTextWrap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoThaiMarks_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

@@ -20,6 +20,7 @@
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoI18n.h"          // trDyn
 #include "NanoUtf8Case.h"      // nanoUtf8Lower (Applications search)
+#include "NanoThaiMarks.h"     // the room a tone mark needs above its line
 
 #include <cutils/properties.h> // property_get (Background Colour)
 #include <linux/input.h>       // BTN_* (touch button hints)
@@ -505,6 +506,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         const float fs = fsRow, tw = measureText(lbl.c_str(), fs);
         const float pillY = listTop + (mMinimaSelAnim - mMinimaScroll) * listRowH + listRowH * 0.07f;
         const float pillH = listRowH * 0.86f;
+        const float markRoom = listRowH * 0.07f;   // a clip from the row's top: Thai tone marks reach past the pill
         const float ckYsel = pillY + (pillH - ckSide) * 0.5f;
         // The selected capsule normally runs to the right list margin, but the FIRST row sits under
         // the top-right status pill (portrait especially): cap the pill's right edge to statusPillLeft
@@ -536,7 +538,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
                     if (mMinimaMarquee >= loopW) mMinimaMarquee -= loopW;
                 }
                 mDisplayDirty = true; mMinimaWantsFrame = true;
-                scissorLogicalRect(vx, pillY, valMax, pillH);
+                scissorLogicalRect(vx, pillY - markRoom, valMax, pillH + markRoom);
                 drawText(val.c_str(), vx - mMinimaMarquee,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
                 drawText(val.c_str(), vx - mMinimaMarquee + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
                 glDisable(GL_SCISSOR_TEST);
@@ -561,7 +563,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
             }
             mDisplayDirty = true; mMinimaWantsFrame = true;   // long label: keeps scrolling, never idle
             const float clipX = pillLblX, tx0 = clipX - mMinimaMarquee;
-            scissorLogicalRect(clipX, pillY, maxTextW, pillH);                    // clip to the pill's text area
+            scissorLogicalRect(clipX, pillY - markRoom, maxTextW, pillH + markRoom);   // clip to the pill's text area
             drawText(lbl.c_str(), tx0,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
             drawText(lbl.c_str(), tx0 + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // wrap copy for a seamless loop
             glDisable(GL_SCISSOR_TEST);
@@ -1684,7 +1686,8 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
                 }
                 mDisplayDirty = true; mMinimaWantsFrame = true;
                 const float tx = cx + (cellW - lblMaxW) * 0.5f;
-                const float clipTop = fmaxf(ly - 2.0f * sc, gridTop), clipBot = fminf(ly + lineH, gridTop + gridH);
+                const float over = fmaxf(2.0f * sc, nanothai::aboveLine(lblPx * lfg));
+                const float clipTop = fmaxf(ly - over, gridTop), clipBot = fminf(ly + lineH, gridTop + gridH);
                 if (clipBot > clipTop) {
                     scissorLogicalRect(tx, clipTop, lblMaxW, clipBot - clipTop);
                     drawText(it.label.c_str(), tx - mMinimaMarquee,         ly, fsLbl, tc, tc, tc, 1.0f);

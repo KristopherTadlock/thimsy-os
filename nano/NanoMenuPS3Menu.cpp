@@ -34,6 +34,7 @@
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
+#include "NanoThaiMarks.h"  // the room a tone mark needs above its line
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWizText.h"    // wiztext: where the texts of the network and Bluetooth wizard go
 #include "NanoOskText.h"    // nanoosk::visibleText: the end of a long value in the wizard's text field
@@ -16836,6 +16837,9 @@ void NanoMenu::renderXmbOpt() {
         const float availW = (float)mWidth - txDev - ps3::devS(24.0f) - (rowHasSub ? ps3::devS(46.0f) : 0.0f);
         const float lblWfull = measureText(txt, fs);
         const float rowHDev = ps3::devS(SP_ITEM_PITCH);
+        // A clipped row's top: past the pitch where the text is large for it, for Thai tone marks.
+        const float clipTop = fminf(cyDev - rowHDev * 0.5f, ty - nanothai::aboveLine(ps3::emPx(fs) * ps3::gFontScale));
+        const float clipH = cyDev + rowHDev * 0.5f - clipTop;
         if (mPs3OptActive)
             mTouch.tap({pLeftDev, cyDev - rowHDev * 0.5f, mainRowRight - pLeftDev, rowHDev}, [this, i]() { xmbOptTouchRow(i); });
         auto drawShadowMain = [&]() {
@@ -16852,13 +16856,13 @@ void NanoMenu::renderXmbOpt() {
                 if (mPs3OptMarquee >= loopW) mPs3OptMarquee -= loopW;
             }
             mDisplayDirty = true;
-            scissorLogicalRect(txDev, cyDev - rowHDev * 0.5f, availW, rowHDev);
+            scissorLogicalRect(txDev, clipTop, availW, clipH);
             const float tx0 = txDev - mPs3OptMarquee;
             drawText(txt, tx0,          ty, fs, 1.0f, 1.0f, 1.0f, a2);
             drawText(txt, tx0 + loopW,  ty, fs, 1.0f, 1.0f, 1.0f, a2);   // wrap copy for a seamless loop
             glDisable(GL_SCISSOR_TEST);
         } else {                                            // non-focused + too long -> clip cleanly
-            scissorLogicalRect(txDev, cyDev - rowHDev * 0.5f, availW, rowHDev);
+            scissorLogicalRect(txDev, clipTop, availW, clipH);
             drawShadowMain();
             glDisable(GL_SCISSOR_TEST);
         }

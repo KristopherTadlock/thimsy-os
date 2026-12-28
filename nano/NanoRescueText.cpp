@@ -28,6 +28,7 @@
 #include "NanoBidi.h"
 #include "NanoI18n.h"
 #include "NanoLocaleCode.h"
+#include "NanoThaiMarks.h"
 
 namespace android {
 namespace nanorescuetext {
@@ -73,11 +74,24 @@ struct Text::Impl {
         nanoraster::AlphaImage img;
         const std::u32string cps = nanoraster::decodeUtf8(visual(utf8));
         img.w = std::max(1, advance(cps, pxHeight));
-        img.h = pxHeight;
+        const int own = pxHeight * 12 / 16;   // the rows over the baseline in the line's own height
+        std::vector<nanothai::Move> moves;    // empty: a line without Thai
+        if (std::any_of(cps.begin(), cps.end(), [](char32_t cp) { return cp >= 0x0E01 && cp <= 0x0E4E; })) {
+            // Room for the marks raised over a vowel. Every Thai line has at least mai ek's over sara ue, the
+            // highest pair, so that they all stand on the same height in their rows.
+            int top = 0;
+            thaiMoves(U"\u0E17\u0E36\u0E48", pxHeight, &top, &img.left);
+            moves = thaiMoves(cps, pxHeight, &top, &img.left);
+            img.above = std::max(0, top - own);
+            img.w += img.left;
+        }
+        img.h = pxHeight + img.above;
         img.a.assign((size_t)img.w * img.h, 0);
-        const int baseline = pxHeight * 12 / 16;
-        int pen = 0;
-        for (char32_t cp : cps) {
+        const int baseline = own + img.above;
+        int pen = img.left;
+        for (size_t i = 0; i < cps.size(); i++) {
+            const char32_t cp = cps[i];
+            const nanothai::Move move = moves.empty() ? nanothai::Move() : moves[i];
             FT_Face f = faceFor(cp);
             setSize(f, pxHeight);
             if (FT_Load_Char(f, cp, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) continue;
@@ -85,10 +99,10 @@ struct Text::Impl {
             const FT_Bitmap& b = g->bitmap;
             if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {
                 for (unsigned y = 0; y < b.rows; y++) {
-                    const int py = baseline - g->bitmap_top + (int)y;
+                    const int py = baseline - g->bitmap_top - move.up + (int)y;
                     if (py < 0 || py >= img.h) continue;
                     for (unsigned x = 0; x < b.width; x++) {
-                        const int px = pen + g->bitmap_left + (int)x;
+                        const int px = pen + g->bitmap_left + move.dx + (int)x;
                         if (px < 0 || px >= img.w) continue;
                         uint8_t& d = img.a[(size_t)py * img.w + px];
                         const uint8_t s = b.buffer[(int)y * b.pitch + (int)x];
@@ -104,6 +118,42 @@ struct Text::Impl {
     int measure(const std::string& utf8, int pxHeight) {
         return advance(nanoraster::decodeUtf8(visual(utf8)), pxHeight);
     }
+
+    // Where the glyphs of a line with Thai in it go (NanoThaiMarks.h), one for each code point; *top: the
+    // highest pixel row over the baseline, if it is above what *top holds; *left: how far a mark moved off a
+    // tall letter's stem reaches before the line's start (ปิด), if it is more than *left holds.
+    std::vector<nanothai::Move> thaiMoves(const std::u32string& cps, int pxHeight, int* top, int* left) {
+        std::vector<nanothai::Move> moves(cps.size());
+        std::vector<int> tops(cps.size(), 0);
+        nanothai::Marks marks;
+        int pen = 0;
+        for (size_t i = 0; i < cps.size(); i++) {
+            FT_Face f = faceFor(cps[i]);
+            setSize(f, pxHeight);
+            if (FT_Load_Char(f, cps[i], FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) continue;
+            const FT_GlyphSlot g = f->glyph;
+            moves[i] = marks.next(cps[i], {g->bitmap_left, g->bitmap_top, (int)g->bitmap.width, (int)g->bitmap.rows,
+                                           (int)(g->advance.x >> 6)}, emPx(pxHeight));
+            tops[i] = g->bitmap_top;
+            if (moves[i].dx < 0) *left = std::max(*left, -(pen + g->bitmap_left + moves[i].dx));
+            pen += (int)(g->advance.x >> 6);
+            if (i > 0) moves[i - 1].up += marks.before();
+        }
+        for (size_t i = 0; i < cps.size(); i++) *top = std::max(*top, tops[i] + moves[i].up);
+        return moves;
+    }
+
+    // Whether a face has each character of the text: one that none has is drawn as a box.
+    bool covers(const std::string& utf8) {
+        for (char32_t cp : nanoraster::decodeUtf8(visual(utf8)))
+            if (std::none_of(faces.begin(), faces.end(),
+                             [cp](const std::unique_ptr<Face>& f) { return FT_Get_Char_Index(f->face, cp) != 0; }))
+                return false;
+        return true;
+    }
+
+    // The font's size in a line of pxHeight.
+    static int emPx(int pxHeight) { return std::max(1, pxHeight * 13 / 16); }
 
     void addFace(const Font& font) {
         if (font.index < 0) return;
@@ -142,7 +192,7 @@ struct Text::Impl {
         for (auto& f : faces) {
             if (f->face != face) continue;
             if (f->size != pxHeight &&
-                FT_Set_Pixel_Sizes(face, 0, std::max(1, pxHeight * 13 / 16)) == 0)
+                FT_Set_Pixel_Sizes(face, 0, emPx(pxHeight)) == 0)
                 f->size = pxHeight;   // a failed set is retried, not remembered
             return;
         }
@@ -198,6 +248,10 @@ int Text::measure(const std::string& utf8, int pxHeight) {
     pxHeight = clampedPx(pxHeight);
     if (!mFt || pxHeight <= 0) return mBitmap.measure(utf8, pxHeight);
     return mImpl->measure(utf8, pxHeight);
+}
+
+bool Text::covers(const std::string& utf8) {
+    return mFt ? mImpl->covers(utf8) : mBitmap.covers(utf8);
 }
 
 std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {

@@ -358,6 +358,68 @@ TEST(CpuRaster, TheDialogPaintsInsideItsBoxWithTheChoiceHighlighted) {
     EXPECT_TRUE(anyPixel(c, d.yes, th.selected));
 }
 
+TEST(CpuRaster, ALineWithRaisedMarksIsWholeInItsRow) {
+    // A Thai line at scale 2: 32 rows of its own and 5 over them (37 in a row of 36), ink in the first
+    // row (a tone mark) and in the last that fits.
+    BitmapText bt;
+    Buffer b(640, 480);
+    Canvas c = b.canvas(0);
+    const Layout l = layoutMenu(640, 480, 1, 4);
+    ASSERT_EQ(l.s, 2);
+    MenuTexts t = texts(bt, l, 1, 4);
+    AlphaImage img;
+    img.w = 40;
+    img.above = 5;
+    img.h = l.textH + img.above;
+    img.a.assign((size_t)img.w * img.h, 0);
+    for (int x = 0; x < img.w; x++) img.a[x] = img.a[(size_t)35 * img.w + x] = 255;
+    t.rows[1] = img;
+    paintMenu(c, l, t, 0, -1);
+    const Theme th;
+    EXPECT_EQ(countPixels(c, l.rows[1], th.text), 2 * img.w);
+    EXPECT_EQ(countPixels(c, Rect{l.rows[1].x, l.rows[1].y, l.rows[1].w, 1}, th.text), img.w);
+    // Another line stands where it stood: the row's middle.
+    img.above = 0;
+    img.h = l.textH;
+    img.a.assign((size_t)img.w * img.h, 255);
+    t.rows[1] = img;
+    paintMenu(c, l, t, 0, -1);
+    const Rect middle{l.rows[1].x, l.rows[1].y + (l.rowH - l.textH) / 2, l.rows[1].w, l.textH};
+    EXPECT_EQ(countPixels(c, middle, th.text), img.w * img.h);
+}
+
+TEST(CpuRaster, AMarkBeforeTheLinesStartIsWholeAndTheLineStaysInPlace) {
+    // ปิด: two columns before the line's start, ink in the first of them and in the line's own first.
+    BitmapText bt;
+    Buffer b(640, 480);
+    Canvas c = b.canvas(0);
+    const Layout l = layoutMenu(640, 480, 1, 4);
+    AlphaImage img;
+    img.left = 2;
+    img.w = img.left + 40;
+    img.h = l.textH;
+    img.a.assign((size_t)img.w * img.h, 0);
+    for (int y = 0; y < img.h; y++) img.a[(size_t)y * img.w] = img.a[(size_t)y * img.w + 2] = 255;
+    MenuTexts t = texts(bt, l, 1, 4);
+    t.rows[1] = img;
+    paintMenu(c, l, t, 0, -1);
+    const Theme th;
+    const Rect& row = l.rows[1];
+    const int start = row.x + l.margin / 2;
+    EXPECT_EQ(countPixels(c, row, th.text), 2 * img.h);
+    EXPECT_EQ(countPixels(c, Rect{start - 2, row.y, 1, row.h}, th.text), img.h);
+    EXPECT_EQ(countPixels(c, Rect{start, row.y, 1, row.h}, th.text), img.h);
+    // A centred answer: its own 40 columns are in the button's middle.
+    const DialogLayout d = layoutDialog(l, 1);
+    DialogTexts dt;
+    dt.no = img;
+    paintDialog(c, d, dt, 0);
+    const int middle = d.no.x + (d.no.w - 40) / 2;
+    EXPECT_EQ(countPixels(c, d.no, th.text), 2 * img.h);
+    EXPECT_EQ(countPixels(c, Rect{middle - 2, d.no.y, 1, d.no.h}, th.text), img.h);
+    EXPECT_EQ(countPixels(c, Rect{middle, d.no.y, 1, d.no.h}, th.text), img.h);
+}
+
 TEST(CpuRaster, CanvasRotationAddsTheMountAndTheUserRotation) {
     EXPECT_EQ(canvasRotation(0, 0), 0);
     EXPECT_EQ(canvasRotation(90, 0), 90);
@@ -516,4 +578,13 @@ TEST(CpuRaster, ABufferWithPaddedRowsHoldsTheSamePicture) {
                 if (padded.px[(size_t)y * S + x] != (x < W ? tight.px[(size_t)y * W + x] : untouched)) wrong++;
         EXPECT_EQ(wrong, 0);
     }
+}
+
+TEST(CpuRaster, TheFallbackFontCoversLatin1Only) {
+    BitmapText bt;
+    EXPECT_TRUE(bt.covers("Super Mario World (USA)?"));
+    EXPECT_TRUE(bt.covers("Pok\xC3\xA9mon"));
+    EXPECT_TRUE(bt.covers(""));
+    EXPECT_FALSE(bt.covers("\xE3\x82\xBC\xE3\x83\xAB\xE3\x83\x80"));   // ゼルダ
+    EXPECT_FALSE(bt.covers("Zelda \xE3\x82\xBC"));
 }

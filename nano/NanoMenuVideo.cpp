@@ -4644,7 +4644,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
                 mDisplayDirty = true;                    // keep the marquee animating
             }
             glEnable(GL_SCISSOR_TEST);
-            scissorLogicalRect(x0, ry + g.rowH * 0.08f, innerW, g.rowH * 0.84f);
+            scissorLogicalRect(x0, ry, innerW, g.rowH * 0.92f);   // from the row's top: Thai tone marks reach it
             drawText(opts[i].c_str(), x0 - off, texty, g.rowFs, c, c, c, (s ? 1.0f : 0.85f) * A);
             glDisable(GL_SCISSOR_TEST);
         }

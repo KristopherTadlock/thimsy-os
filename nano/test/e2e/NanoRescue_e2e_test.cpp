@@ -1277,6 +1277,33 @@ TEST(RescueE2E, ALongNameNeverPushesOutThatProgressIsLost) {
     }
 }
 
+TEST(RescueE2E, ANameTheFontCannotDrawIsNotARowOfBoxes) {
+    // A Japanese ROM name, an app's Japanese label and a mixed one in an English menu: 34 characters a line.
+    const auto dialogStarts = [](Rig& rig, const std::string& line) {
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        if (!rig.core.shown()) return false;
+        rig.core.key(Key::A);
+        const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+        return !d.body.empty() && showsText(rig.surface.canvas(), d.body[0], rig.core.layout().s * 4, line,
+                                            rig.core.layout().textH, nanoraster::Theme().dialog,
+                                            nanoraster::Theme().dimText);
+    };
+    for (const char* rom : {"ゼルダの伝説", "Zelda ゼルダの伝説"}) {
+        SCOPED_TRACE(rom);
+        Rig rig(640, 480, 0);
+        rig.env.in.romPath = std::string("/sdcard/ROMs/snes/") + rom + ".sfc";
+        EXPECT_TRUE(dialogStarts(rig, "Game will be closed. Anything you"));
+    }
+    Rig app(640, 480, 0);
+    app.env.in.focus = nanofocus::FocusInputs();
+    app.env.in.focus.fgPkg = "jp.co.memoapp";
+    app.env.in.romPath.clear();
+    app.env.in.appLabel = "メモ帳";
+    EXPECT_TRUE(dialogStarts(app, "jp.co.memoapp will be closed."));
+}
+
 TEST(RescueE2E, ASentenceOfFourLinesKeepsItsWarning) {
     // 720x720 (RG Cube): 24 characters a line. Cut at three lines, Power Off lost the word "lost".
     Rig rig(720, 720, 0);
