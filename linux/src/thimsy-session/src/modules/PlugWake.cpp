@@ -174,11 +174,13 @@ class PlugWakeModule : public Module {
         return nodes;
     }
 
+    // Not wakeup_count: the kernel raises that one only for a suspend asked for through
+    // /sys/power/wakeup_count, and the session writes /sys/power/state alone.
     static std::string countNode(const std::string& wakeupNode) {
-        return wakeupNode.substr(0, wakeupNode.rfind('/')) + "/wakeup_count";
+        return wakeupNode.substr(0, wakeupNode.rfind('/')) + "/wakeup_active_count";
     }
 
-    // Before the suspend: the chargers become wakeup sources; their wakeup counts are noted.
+    // Before the suspend: the chargers become wakeup sources; their counts are noted.
     void armWakeup(Context& ctx) {
         saved_.clear();
         counts_.clear();
@@ -215,14 +217,25 @@ class PlugWakeModule : public Module {
         saved_.clear();
         counts_.clear();
 
+        // After the counts: a press that came with the charger's interrupt is there by now.
+        const bool powerKey = chargerWoke && ctx.powerPressed();
         const SupplyState s = readSupplies(ctx.sysfs());
-        if (s.externalPower == rule_.online()) return;   // no plug change while asleep
-        if (!countKnown || !chargerWoke) {
-            // Something else woke the device (the power key, the lid), or no wakeup_count tells: the
-            // screen comes on as usual. Only a charger's count that rose keeps a wake dark.
+        if (s.externalPower == rule_.online()) {
+            if (!s.externalPower || !chargerWoke || powerKey) return;   // no plug change while asleep
+            // Out and back before the device was up: both changes, and a blip never wakes (fix-plugwake-2).
+            rule_.change(false, bootNow(ctx), true, s.percent);
+            act(ctx, rule_.change(true, bootNow(ctx), true, s.percent), true, /*inWake=*/true);
+            return;
+        }
+        if (!chargerWoke || powerKey) {
+            // Something else woke the device (the power key, the lid), or no count tells: the screen
+            // comes on as usual. Only a charger's count that rose, with Power not pressed, keeps a
+            // wake dark.
             rule_.change(s.externalPower, bootNow(ctx), false, s.percent);
-            ctx.log(std::string(s.externalPower ? "plugged in" : "unplugged") + " while asleep; the device woke for " +
-                    (countKnown ? "something else" : "a reason no wakeup_count tells"));
+            ctx.log(std::string(s.externalPower ? "plugged in" : "unplugged") + " while asleep; " +
+                    (powerKey     ? "Power was pressed too"
+                     : countKnown ? "the device woke for something else"
+                                  : "the device woke for a reason no wakeup_active_count tells"));
             return;
         }
         const PlugVerdict v = rule_.change(s.externalPower, bootNow(ctx), true, s.percent);

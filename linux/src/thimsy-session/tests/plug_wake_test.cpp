@@ -6,7 +6,8 @@
 // unplug with the screen off, a blip, fix-review2-3's full source back within 5 minutes), and the
 // module over a sleep: the charger made a wakeup source and put back, a plug change while asleep
 // lighting the screen or keeping the wake dark, the unplug check holding a doze, a wake for
-// something else or with no wakeup_count to tell, and plug changes while dozing.
+// something else or with no wakeup_active_count to tell, Power pressed with a plug change, a blip that is
+// over before the wake, and plug changes while dozing.
 #include <memory>
 #include <string>
 
@@ -134,7 +135,9 @@ void setup(Rig* r, bool online, int percent, const std::string& count = "3") {
     r->services.supply("battery", "Battery", {{"capacity", std::to_string(percent)}, {"status", online ? "Charging" : "Discharging"}});
     r->services.supply("ac", "Mains", {{"online", online ? "1" : "0"}});
     r->services.write("/sys/class/power_supply/ac/device/power/wakeup", "disabled\n");
-    r->services.write("/sys/class/power_supply/ac/device/power/wakeup_count", count + "\n");
+    r->services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", count + "\n");
+    // The kernel's other count, which stands still for a suspend the session asks for.
+    r->services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "0\n");
 }
 
 void power(Rig* r, bool online) {
@@ -171,7 +174,7 @@ TEST(PlugWakeModule, APlugInWhileAsleepLightsTheScreen) {
     r.services.clock += 60000;
     r.sleepSteps(SleepPhase::PreSuspend);
     power(&r, true);
-    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "4\n");   // the charger woke it
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");   // the charger woke it
     r.sleepSteps(SleepPhase::PostWake);
     EXPECT_TRUE(r.services.keptOff.empty());   // the wake lights it as usual
     EXPECT_TRUE(r.services.logged("plug-in: the screen comes on"));
@@ -188,7 +191,7 @@ TEST(PlugWakeModule, AnUnplugInsideTheWindowKeepsTheWakeDark) {
     r.services.clock += 5000;
     r.sleepSteps(SleepPhase::PreSuspend);
     power(&r, false);       // pulled 5 s after: inside the window
-    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "4\n");
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
     r.sleepSteps(SleepPhase::PostWake);
     ASSERT_EQ(r.services.keptOff.size(), 1u);
     EXPECT_EQ(r.host->dozeReason(), "");
@@ -201,7 +204,7 @@ TEST(PlugWakeModule, AFullBatteryUnplugKeepsTheWakeDark) {
     r.services.clock += 600000;
     r.sleepSteps(SleepPhase::PreSuspend);
     power(&r, false);
-    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "4\n");
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
     r.sleepSteps(SleepPhase::PostWake);
     EXPECT_EQ(r.services.keptOff.size(), 1u);
     EXPECT_TRUE(r.services.wakes.empty());
@@ -214,7 +217,7 @@ TEST(PlugWakeModule, AnUnplugIsCheckedInADozeAndWakesIfThePowerStaysOut) {
     r.services.clock += 600000;
     r.sleepSteps(SleepPhase::PreSuspend);
     power(&r, false);
-    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "4\n");
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
     r.sleepSteps(SleepPhase::PostWake);
     ASSERT_EQ(r.services.keptOff.size(), 1u);
     EXPECT_EQ(r.host->dozeReason(), "PlugWake: an unplug is being checked");
@@ -233,7 +236,7 @@ TEST(PlugWakeModule, AnUnplugBlipEndsTheDozeWithoutWaking) {
     r.services.clock += 600000;
     r.sleepSteps(SleepPhase::PreSuspend);
     power(&r, false);
-    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_count", "4\n");
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
     r.sleepSteps(SleepPhase::PostWake);
     r.setKey("sys.thimsy.power.state", "sleeping");
     const int changes = r.services.dozeChanges;
@@ -258,8 +261,78 @@ TEST(PlugWakeModule, AWakeForSomethingElseIsLitAsUsual) {
     EXPECT_TRUE(r.services.logged("woke for something else"));
 }
 
-// No wakeup_count to read (device.json names a node without one): the charger cannot be told from the
-// power key, so the wake lights as usual. A plug change while asleep never keeps it dark then.
+// The cable pulled and Power pressed before the device was up: both counts rose, and the player who
+// pressed gets the screen, at a full battery too.
+TEST(PlugWakeModule, PowerPressedWithTheUnplugLightsTheScreen) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 98);
+    r.start();
+    r.services.clock += 600000;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    power(&r, false);
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
+    r.services.pressed = true;
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_TRUE(r.services.keptOff.empty());
+    EXPECT_TRUE(r.services.logged("Power was pressed too"));
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+// A power bank that switches off and on again, faster than the device wakes: the power reads as before,
+// and only the count tells what woke it.
+TEST(PlugWakeModule, ABlipOverBeforeTheWakeKeepsItDark) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 60);
+    r.start();
+    r.services.clock += 600000;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_EQ(r.services.keptOff.size(), 1u);
+    EXPECT_EQ(r.host->dozeReason(), "");   // it sleeps again at once
+    r.advance(20000);
+    EXPECT_TRUE(r.services.wakes.empty());
+}
+
+TEST(PlugWakeModule, ABlipWithPowerPressedLightsTheScreen) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 60);
+    r.start();
+    r.services.clock += 600000;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
+    r.services.pressed = true;
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_TRUE(r.services.keptOff.empty());
+}
+
+// On battery before and after: a cable put in and pulled out again. No rule keeps that dark.
+TEST(PlugWakeModule, ACablePutInAndPulledBeforeTheWakeLightsTheScreen) {
+    Rig r(makePlugWakeModule());
+    setup(&r, false, 60);
+    r.start();
+    r.services.clock += 600000;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    r.services.write("/sys/class/power_supply/ac/device/power/wakeup_active_count", "4\n");
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_TRUE(r.services.keptOff.empty());
+}
+
+// RK817's driver tells of the pulled cable before it reads the battery's new status: "Charging" stands
+// beside online 0, and no second event follows.
+TEST(PlugWakeModule, AnUnplugWhileDozingIsSeenBesideAStaleStatus) {
+    Rig r(makePlugWakeModule());
+    setup(&r, true, 60);
+    r.start();
+    r.setKey("sys.thimsy.power.state", "sleeping");
+    r.services.clock += 600000;
+    r.services.supply("ac", "Mains", {{"online", "0"}});
+    r.uevent();
+    EXPECT_EQ(r.host->dozeReason(), "PlugWake: an unplug is being checked");
+}
+
+// No wakeup_active_count to read (device.json names a node without one): the charger cannot be told from
+// the power key, so the wake lights as usual. A plug change while asleep never keeps it dark then.
 TEST(PlugWakeModule, NoWakeupCountLightsTheWake) {
     Rig r(makePlugWakeModule(), "{\"power\": {\"charger_wakeup\": [\"/sys/devices/platform/charger/power/wakeup\"]}}");
     setup(&r, true, 98);
@@ -270,7 +343,7 @@ TEST(PlugWakeModule, NoWakeupCountLightsTheWake) {
     power(&r, false);   // unplugged while asleep at 98 %; later the power key wakes it
     r.sleepSteps(SleepPhase::PostWake);
     EXPECT_TRUE(r.services.keptOff.empty());
-    EXPECT_TRUE(r.services.logged("no wakeup_count tells"));
+    EXPECT_TRUE(r.services.logged("no wakeup_active_count tells"));
     EXPECT_EQ(r.host->dozeReason(), "");
 }
 

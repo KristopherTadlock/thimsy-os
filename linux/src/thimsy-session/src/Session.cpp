@@ -289,6 +289,7 @@ class Session : public Services {
     void wakeScreen(const std::string& why) override;
     void keepScreenOff(const std::string& why) override;
     bool screenKeptOff() const override { return screenDark_ || keepDark_; }
+    bool powerPressed() override;
 
  private:
     enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
@@ -331,6 +332,7 @@ class Session : public Services {
     void runVol(const std::vector<VolAction>& acts);
     bool deviceHeld(const std::string& dev);
     void publishVolumes();
+    void onKeyEvents(const std::vector<KeyEvent>& events);
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
@@ -480,6 +482,8 @@ class Session : public Services {
     bool keepDark_ = false;
     bool screenDark_ = false;
     bool sleepAgain_ = false;
+    Ms sleepAt_ = 0;                    // when the sleep that turned the screen off began
+    std::vector<KeyEvent> heldKeys_;    // read by powerPressed, for the loop to handle
     bool quit_ = false;
     bool sleeping_ = false;
     // A sleep asked for while the scraper runs (W37-screen, SleepPlan.h's doze): the screen is off
@@ -708,6 +712,27 @@ void Session::keepScreenOff(const std::string& why) {
     }
     if (!keepDark_) log("wake: the screen stays off (" + why + ")");
     keepDark_ = true;
+}
+
+// The press itself, from the key's own device: the kernel hands it over before it counts a charger's
+// interrupt that came with it (rk808's regmap-irq takes the RK817's PWRON_FALL before PLUG_IN and
+// PLUG_OUT), and a press that comes later is found by the next look. What is read here is handled by
+// the loop as usual. True when no device can tell.
+bool Session::powerPressed() {
+    if (!sleeping_ && !screenDark_) return true;   // not in a suspend's wake
+    bool known = false;
+    for (int fd : evdev_.fds()) {
+        if (!evdev_.hasPower(fd)) continue;
+        if (!evdev_.read(fd, monoNow(), &heldKeys_)) return true;   // it went away: the loop closes it
+        known = true;
+    }
+    if (!known) return true;
+    for (const KeyEvent& ev : heldKeys_) {
+        if (ev.type != EV_KEY || ev.code != KEY_POWER || ev.value != 1 || ev.time < sleepAt_) continue;
+        keys_.noteResumed(monoNow());   // it wakes the screen: its release is no new sleep
+        return true;
+    }
+    return false;
 }
 
 // Before Nano starts, so their environment contributions reach the first Nano. A module's start must
@@ -1808,6 +1833,27 @@ int Session::gamePgid() const {
     return pg;
 }
 
+void Session::onKeyEvents(const std::vector<KeyEvent>& events) {
+    for (const KeyEvent& ev : events) {
+        KeyContext ctx;
+        ctx.nanoRunning = sup_.nanoRunning();
+        ctx.gameRunning = gamePgid() > 0;
+        if (ev.type == EV_KEY) {
+            // The long hold's watch sees every press and release (not the repeats).
+            if (ev.code == KEY_POWER && (ev.value == 0 || ev.value == 1)) {
+                powerWatch_.onKey(ev.value == 1, ev.time);
+            }
+            // Function + Volume (C-9b): read only for a volume key.
+            if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
+                ctx.fnHeld = store_->get(kKeyPaddFn) == "1";
+                ctx.nanoHandlesFn =
+                    ctx.nanoRunning && (!ctx.gameRunning || store_->get(kKeyShowOverlay) == "1");
+            }
+        }
+        onKeyActions(keys_.onEvent(ev, ctx));
+    }
+}
+
 void Session::onKeyActions(const std::vector<KeyAction>& acts) {
     for (KeyAction a : acts) {
         log(std::string("key: ") + toString(a));
@@ -1829,7 +1875,8 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                 break;
             case KeyAction::PowerLongPress: {
                 // A device that seems not to wake gets a long press sooner or later: it wakes too.
-                if (holding_) {
+                // So does one while a charger's wake is kept dark, which nobody asked to be.
+                if (holding_ || (dozing_ && screenDark_)) {
                     if (!keys_.lidClosed()) wakeFromDoze();
                     break;
                 }
@@ -2357,6 +2404,7 @@ void Session::finishDozeIfFree() {
 
 void Session::runSleep(const SleepPlan& plan) {
     sleeping_ = true;
+    if (!screenDark_) sleepAt_ = monoNow();   // sleeping again after a dark wake is the same sleep
     bool suspends = false;
     kmsg("sleep");
     for (const Step& s : plan.sleep) {
@@ -2364,6 +2412,12 @@ void Session::runSleep(const SleepPlan& plan) {
         // press: suspended all the same, the device would go dark under the player.
         if (s.kind == StepKind::Suspend && wakeWaits(store_->get(kKeyRequest), lastRequest_)) {
             log("sleep: Nano woke meanwhile; no suspend");
+            suspends = true;
+            break;
+        }
+        // Sleeping again after a wake kept dark: a press since then found a dark screen, and lights it.
+        if (s.kind == StepKind::Suspend && screenDark_ && powerPressed()) {
+            log("sleep: Power was pressed while the screen was kept dark; no suspend");
             suspends = true;
             break;
         }
@@ -2721,6 +2775,17 @@ void Session::tick() {
         sleepAgain_ = false;
         log("sleeping again after a wake kept dark");
         doSleep();
+        if (dozing_ && screenDark_) {
+            // No press began this doze, so none is ignored: one from the dark wake lights the screen
+            // here, and any later one through the loop.
+            const Ms looked = monoNow();
+            if (powerPressed()) {
+                wakeScreen("Power, pressed while the screen was kept dark,");
+            } else {
+                dozeAt_ = looked - keyConfig_.resumeIgnoreMs;
+                keys_.noteResumed(looked - keyConfig_.resumeIgnoreMs - 1);
+            }
+        }
     }
     flushPersist(now, /*all=*/false);
     if (gamePollPid_ > 0 && now >= gamePollAt_) {
@@ -2738,6 +2803,11 @@ void Session::tick() {
 int Session::loop() {
     while (!quit_) {
         tick();
+        if (!heldKeys_.empty()) {
+            std::vector<KeyEvent> held;
+            held.swap(heldKeys_);
+            onKeyEvents(held);
+        }
         Ms now = monoNow();
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
@@ -2746,7 +2816,7 @@ int Session::loop() {
         deadline = earliest(deadline, inputNodes_.nextDeadline());
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
-        if (sleepAgain_ || dozeCheck_) deadline = now;
+        if (sleepAgain_ || dozeCheck_ || !heldKeys_.empty()) deadline = now;
         int timeout = deadline == kNever ? 60000 : static_cast<int>(std::max<Ms>(0, std::min<Ms>(deadline - now, 60000)));
         struct epoll_event evs[16];
         int n = epoll_wait(epfd_, evs, 16, timeout);
@@ -2775,24 +2845,7 @@ int Session::loop() {
                         // was still open here.
                         registerEvdev();
                     }
-                    for (const KeyEvent& ev : list) {
-                        KeyContext ctx;
-                        ctx.nanoRunning = sup_.nanoRunning();
-                        ctx.gameRunning = gamePgid() > 0;
-                        if (ev.type == EV_KEY) {
-                            // The long hold's watch sees every press and release (not the repeats).
-                            if (ev.code == KEY_POWER && (ev.value == 0 || ev.value == 1)) {
-                                powerWatch_.onKey(ev.value == 1, ev.time);
-                            }
-                            // Function + Volume (C-9b): read only for a volume key.
-                            if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
-                                ctx.fnHeld = store_->get(kKeyPaddFn) == "1";
-                                ctx.nanoHandlesFn =
-                                    ctx.nanoRunning && (!ctx.gameRunning || store_->get(kKeyShowOverlay) == "1");
-                            }
-                        }
-                        onKeyActions(keys_.onEvent(ev, ctx));
-                    }
+                    onKeyEvents(list);
                     break;
                 }
                 case kTagPaddPidfd:
