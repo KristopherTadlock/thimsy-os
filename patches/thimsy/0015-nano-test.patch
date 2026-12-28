@@ -3471,6 +3471,123 @@ index 00000000000..7091cd23f13
 +    EXPECT_TRUE(job.done.load());
 +    EXPECT_FALSE(job.ok);
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFirstPad_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFirstPad_test.cpp
+new file mode 100644
+index 00000000000..ef94d053ee0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFirstPad_test.cpp
+@@ -0,0 +1,111 @@
++// NanoFirstPad.h: who has the hotkeys Nano takes itself while Controller Enable is off. The same states are
++// PhoneWindowManager's in tests/fixtures/device_keys/player_one.json.
++
++#include <gtest/gtest.h>
++
++#include "NanoFirstPad.h"
++
++using namespace android::nanofirstpad;
++
++namespace {
++Node node(int fd, int order, int player, bool external, unsigned model, const char* name, const char* unit) {
++    Node n;
++    n.fd = fd;
++    n.order = order;
++    n.player = player;
++    n.external = external;
++    n.model = model;
++    n.name = name;
++    n.unit = unit;
++    return n;
++}
++const Node kKeys = node(3, 0, 0, false, 0x00010001, "gpio-keys", "gpio-keys");
++const Node kBuiltIn = node(4, 1, -1, false, 0x484b1101, "retrogame_joypad", "");
++const Node kXbox = node(5, 5, -1, true, 0x045e0b13, "Xbox Wireless Controller", "aa:aa");
++const Node kXbox2 = node(6, 6, -1, true, 0x045e0b13, "Xbox Wireless Controller", "bb:bb");
++const Node k8BitDo = node(7, 7, -1, true, 0x2dc83106, "8BitDo Ultimate Wireless", "usb-1.2");
++const Node k8BitDoKeys = node(8, 8, 0, true, 0x2dc83106, "8BitDo Ultimate Wireless Keyboard", "usb-1.2");
++const Node kKeyboard = node(9, 9, 0, true, 0x046dc33f, "Keyboard", "usb-1.3");
++}  // namespace
++
++TEST(FirstPad, TheHandheldAndTheFirstControllerArePlayer1s) {
++    FirstPad p;
++    p.update({kXbox2, kKeyboard, kKeys, kXbox, kBuiltIn}, true);   // in any order
++    for (int own : {kKeys.fd, kBuiltIn.fd, kXbox.fd, kKeyboard.fd}) EXPECT_FALSE(p.guest(own)) << own;
++    EXPECT_TRUE(p.guest(kXbox2.fd));
++}
++
++TEST(FirstPad, MergeControllersOffLeavesTheHandheldAlone) {
++    FirstPad p;
++    p.update({kKeys, kBuiltIn, kXbox}, false);
++    EXPECT_TRUE(p.guest(kXbox.fd));
++    EXPECT_FALSE(p.guest(kBuiltIn.fd));
++    p.update({kKeys, kBuiltIn, kXbox}, true);   // switched on
++    EXPECT_FALSE(p.guest(kXbox.fd));
++}
++
++TEST(FirstPad, TheFirstOneLeavesAndComesBack) {
++    FirstPad p;
++    p.update({kBuiltIn, kXbox, kXbox2}, true);
++    p.update({kBuiltIn, kXbox2}, true);
++    EXPECT_TRUE(p.guest(kXbox2.fd));   // nobody moves up
++    Node back = kXbox;
++    back.fd = 11;
++    back.order = 12;
++    p.update({kBuiltIn, kXbox2, back}, true);
++    EXPECT_FALSE(p.guest(back.fd));
++    EXPECT_TRUE(p.guest(kXbox2.fd));
++}
++
++TEST(FirstPad, AControllerConnectedBeforeTheHandheldsOwnCounts) {
++    FirstPad p;
++    Node late = kBuiltIn;
++    late.order = 20;
++    p.update({kXbox, kXbox2, late}, true);
++    EXPECT_FALSE(p.guest(kXbox.fd));
++    EXPECT_TRUE(p.guest(kXbox2.fd));
++}
++
++TEST(FirstPad, AControllersOtherNodesAreItsOwn) {
++    FirstPad p;
++    p.update({kBuiltIn, kXbox, k8BitDo, k8BitDoKeys}, true);
++    EXPECT_TRUE(p.guest(k8BitDo.fd));
++    EXPECT_TRUE(p.guest(k8BitDoKeys.fd));   // its Home button may be on this one
++    FirstPad q;
++    q.update({kBuiltIn, k8BitDo, k8BitDoKeys}, true);
++    EXPECT_FALSE(q.guest(k8BitDo.fd));
++    EXPECT_FALSE(q.guest(k8BitDoKeys.fd));
++    // A second pad node, named after the first.
++    const Node wii = node(20, 5, -1, true, 0x057e0306, "Nintendo Wii Remote", "cc:cc");
++    const Node classic = node(21, 6, -1, true, 0x057e0306, "Nintendo Wii Remote Classic Controller", "cc:cc");
++    FirstPad r;
++    r.update({kBuiltIn, wii, classic}, true);
++    EXPECT_FALSE(r.guest(wii.fd));
++    EXPECT_FALSE(r.guest(classic.fd));
++}
++
++TEST(FirstPad, TwoOnOneReceiverAreTwo) {
++    const Node one = node(20, 5, -1, true, 0x045e0719, "Xbox 360 Wireless Receiver", "usb-1.1");
++    const Node two = node(21, 6, -1, true, 0x045e0719, "Xbox 360 Wireless Receiver", "usb-1.1");
++    FirstPad p;
++    p.update({kBuiltIn, one, two}, true);
++    EXPECT_FALSE(p.guest(one.fd));
++    EXPECT_TRUE(p.guest(two.fd));
++}
++
++TEST(FirstPad, NobodyIsLockedOutWhereNoBuiltInPadIsKnown) {
++    FirstPad p;
++    p.update({kKeys, kXbox, kXbox2}, false);
++    EXPECT_FALSE(p.guest(kXbox.fd));
++    EXPECT_FALSE(p.guest(kXbox2.fd));
++}
++
++TEST(FirstPad, WhichNodesAreExternal) {
++    EXPECT_TRUE(externalNode(BUS_USB, 0x045e, 0x028e));
++    EXPECT_TRUE(externalNode(BUS_BLUETOOTH, 0x045e, 0x0b13));
++    EXPECT_FALSE(externalNode(BUS_HOST, 1, 1));
++    EXPECT_FALSE(externalNode(BUS_USB, 0x484b, 0x1101));   // the built-in pad
++    EXPECT_EQ(unitOf("aa:aa", "usb-1.2/input0"), "aa:aa");
++    EXPECT_EQ(unitOf("", "usb-1.2/input0"), "usb-1.2");
++    EXPECT_EQ(unitOf("", ""), "");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFocus_test.cpp
 new file mode 100644
 index 00000000000..843d4cec14f
@@ -26306,10 +26423,10 @@ index 00000000000..38a2a9f604f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..fb9bc27a3a6
+index 00000000000..e479c560d5c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,276 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -26351,6 +26468,34 @@ index 00000000000..fb9bc27a3a6
 +    Decoder d = decoder();
 +    for (int code : {kBtnA, kBtnB, kBtnDpadUp, kKeyEnter, kKeyBack})
 +        EXPECT_FALSE(d.feed(3, kEvKey, code, 0, 0).has_value()) << code;
++}
++
++TEST(RescueInput, AnotherPlayersFunctionButtonAndBackHoldNothing) {
++    // Controller Enable off: a second player's controller moves in the menu, and never opens it.
++    Decoder d = decoder();
++    d.setGuest(7, true);
++    EXPECT_FALSE(d.feed(7, kEvKey, kFn, 1, 100).has_value());
++    EXPECT_FALSE(d.functionHeld());
++    EXPECT_FALSE(d.feed(7, kEvKey, kFn, 0, 200).has_value());
++    EXPECT_TRUE(is(d.feed(7, kEvKey, kBtnDpadUp, 1, 300), Key::Up));
++    EXPECT_TRUE(is(d.feed(7, kEvKey, kBtnA, 1, 300), Key::A));
++    // Nor does it end player 1's hold.
++    d.feed(3, kEvKey, kFn, 1, 1000);
++    d.feed(7, kEvKey, kFn, 1, 1500);
++    d.feed(7, kEvKey, kFn, 0, 1600);
++    EXPECT_EQ(d.functionHeldMs(3000), 2000);
++    EXPECT_TRUE(is(d.feed(3, kEvKey, kFn, 0, 3000), Key::Function));
++    // Where Back is the function button too, its Back is B alone.
++    Decoder s([](int) { return false; }, [](int c) { return c == kKeyBack; }, true);
++    s.setGuest(7, true);
++    EXPECT_TRUE(is(s.feed(7, kEvKey, kKeyBack, 1, 0), Key::B));
++    EXPECT_FALSE(s.functionHeld());
++    s.forget(7);   // its number goes to another device
++    s.feed(7, kEvKey, kKeyBack, 1, 0);
++    EXPECT_TRUE(s.functionHeld());
++    s.setGuest(7, true);   // switched during the hold: the release still ends it
++    s.feed(7, kEvKey, kKeyBack, 0, 500);
++    EXPECT_FALSE(s.functionHeld());
 +}
 +
 +TEST(RescueInput, AutoRepeatMovesButNeverChooses) {

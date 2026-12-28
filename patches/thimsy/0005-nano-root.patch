@@ -32879,10 +32879,10 @@ index 00000000000..eed0ad96cfd
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
 new file mode 100644
-index 00000000000..3ae452c1ae2
+index 00000000000..46b81e58797
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,247 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32920,6 +32920,7 @@ index 00000000000..3ae452c1ae2
 +#include <functional>
 +#include <map>
 +#include <optional>
++#include <set>
 +
 +#include "NanoConfirm.h"
 +
@@ -32959,10 +32960,17 @@ index 00000000000..3ae452c1ae2
 +            if (it->first.first == fd) it = mRanges.erase(it);
 +            else ++it;
 +        }
++        mGuests.erase(fd);
 +        if (mFunctionFd == fd) {
 +            mFunctionFd = -1;
 +            mFunctionDownMs = -1;
 +        }
++    }
++    // fd is another player's controller (NanoFirstPad.h): it moves in the menu, but its function button is
++    // nothing and its Back is B alone. A hold it began as player 1's still ends with its release.
++    void setGuest(int fd, bool guest) {
++        if (guest) mGuests.insert(fd);
++        else mGuests.erase(fd);
 +    }
 +
 +    // One event from fd at nowMs: the menu key it is, if any.
@@ -32980,7 +32988,9 @@ index 00000000000..3ae452c1ae2
 +            return std::nullopt;
 +        }
 +        if (type == kEvKey) {
++            const bool guest = mGuests.count(fd) != 0 && mFunctionFd != fd;
 +            if (mIsFunction && mIsFunction(code)) {
++                if (guest) return std::nullopt;
 +                if (value == 1) {
 +                    if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
 +                    mFunctionFd = fd;
@@ -32995,7 +33005,7 @@ index 00000000000..3ae452c1ae2
 +                }
 +                return std::nullopt;
 +            }
-+            if (mBackHolds && mIsBack && mIsBack(code)) {
++            if (mBackHolds && !guest && mIsBack && mIsBack(code)) {
 +                if (value == 1) {
 +                    if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
 +                    mFunctionFd = fd;
@@ -33068,6 +33078,7 @@ index 00000000000..3ae452c1ae2
 +    int64_t mFunctionDownMs = -1;
 +    int64_t mReleasedPressMs = -1;
 +    int mFunctionFd = -1;
++    std::set<int> mGuests;
 +};
 +
 +// Whether key, read from an event stamped evMs, is for a menu opened at openedMs. Nothing from before
@@ -48719,10 +48730,10 @@ index f5ca32a9296..3ec588aec46 100644
      const float textX = barX + barW + barGap;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSlots.h b/frameworks/base/cmds/gammaos-nano/NanoSlots.h
 new file mode 100644
-index 00000000000..746459d4eef
+index 00000000000..3103c1dee40
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSlots.h
-@@ -0,0 +1,907 @@
+@@ -0,0 +1,908 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48982,7 +48993,8 @@ index 00000000000..746459d4eef
 +}
 +
 +// Back, the Back hold and Nano's chords in the runner: player 1's only
-+// (slot 1 and non-gamepad nodes; a raw pad only while no slot exists).
++// (slot 1 and non-gamepad nodes; a raw pad only while no slot exists, and
++// then only player 1's: NanoFirstPad.h).
 +inline bool runnerBackAllowed(int player, bool anySlot) {
 +    if (player >= 2) return false;
 +    if (player == -1) return !anySlot;
