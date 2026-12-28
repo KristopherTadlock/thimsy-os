@@ -12622,15 +12622,17 @@ index 00000000000..1b2a5124dd1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMediaKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMediaKeys_test.cpp
 new file mode 100644
-index 00000000000..ac35aa51a48
+index 00000000000..c87b40a360a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMediaKeys_test.cpp
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,379 @@
 +// The Bluetooth remote's side of Nano's player (NanoMediaKeys.h): a button's command is taken once and
-+// none is lost, a song without tags has a title, and the metadata file is valid JSON whatever a tag holds.
++// none is lost, a pause with the screen off can be taken back, Play opens a stopped station again, a song
++// without tags has a title, and the metadata file is valid JSON whatever a tag holds.
 +
 +#include <gtest/gtest.h>
 +
++#include <deque>
 +#include <functional>
 +#include <string>
 +#include <vector>
@@ -12687,6 +12689,183 @@ index 00000000000..ac35aa51a48
 +    EXPECT_EQ(k.take(seen), "");
 +    k.set("next");
 +    EXPECT_EQ(k.take(seen), "next");
++}
++
++// The sleep loop with music (enterDrmSleep): a pass every 250 ms takes the remote's button and asks
++// whether the device may sleep. `asleepAt` is when it did; from there nobody reads the key.
++namespace {
++struct ScreenOff {
++    Key key;
++    uint32_t seen = 0;
++    bool playing = true;
++    int64_t now = 0, asleepAt = -1;
++    mediakeys::SleepHold hold;
++    std::vector<std::string> ran;
++    void run(int64_t ms) {
++        for (const int64_t end = now + ms; now < end && asleepAt < 0; now += 250) {
++            const std::string cmd = key.take(seen);
++            if (!cmd.empty()) {
++                hold.button(now);
++                ran.push_back(cmd);
++                if (cmd == "play") playing = true;
++                if (cmd == "pause" || cmd == "stop") playing = false;
++            }
++            if (hold.over(now, playing)) asleepAt = now;
++        }
++    }
++};
++}  // namespace
++
++TEST(MediaKeys, WithTheScreenOffAPausedSongGoesOnAMinuteLater) {
++    ScreenOff s;
++    s.run(60 * 1000);
++    s.key.set("pause");
++    s.run(60 * 1000);
++    EXPECT_FALSE(s.playing);
++    s.key.set("play");
++    s.run(3600 * 1000);
++    EXPECT_TRUE(s.playing);
++    EXPECT_EQ(s.asleepAt, -1);
++    EXPECT_EQ(s.ran, (std::vector<std::string>{"pause", "play"}));
++}
++
++// Stop too: the player is then stopped, not paused, and the device stayed up for good.
++TEST(MediaKeys, WithTheScreenOffAPauseOrAStopLetsTheDeviceSleepInTheEnd) {
++    for (const char* button : {"pause", "stop"}) {
++        ScreenOff s;
++        s.run(10 * 1000);
++        s.key.set(button);
++        s.run(3600 * 1000);
++        EXPECT_EQ(s.asleepAt, 10 * 1000 + mediakeys::SleepHold::kRemoteMs) << button;
++    }
++}
++
++TEST(MediaKeys, WithTheScreenOffTheEndOfTheQueueLetsTheDeviceSleepSoon) {
++    ScreenOff s;
++    s.run(10 * 1000);
++    s.playing = false;
++    s.run(3600 * 1000);
++    EXPECT_EQ(s.asleepAt, 10 * 1000 + mediakeys::SleepHold::kQuietMs);
++}
++
++// A button long ago does not count, and neither does the moment between two tracks.
++TEST(MediaKeys, WithTheScreenOffAGapBetweenTracksIsNoEnd) {
++    ScreenOff s;
++    s.key.set("next");
++    s.run(600 * 1000);
++    for (int i = 0; i < 5; i++) {
++        s.playing = false;
++        s.run(1500);
++        s.playing = true;
++        s.run(250);
++    }
++    EXPECT_EQ(s.asleepAt, -1);
++    const int64_t ended = s.now;
++    s.playing = false;
++    s.run(60 * 1000);
++    EXPECT_EQ(s.asleepAt, ended + mediakeys::SleepHold::kQuietMs);
++}
++
++// Next, Stop, Play on a station: Play started an output with nothing to play.
++TEST(MediaKeys, PlayOpensAStationAgainOnceItWasStoppedOrPaused) {
++    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, true, false, false));
++    // Stopped while it connects: the output still runs for the station before it.
++    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, false, true, false));
++    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, false, false, false));
++}
++
++// The stream ended behind an app, or the station gave no sound: the output runs on, in silence.
++TEST(MediaKeys, PlayOpensAStationAgainThatEndedOrDidNotOpen) {
++    EXPECT_TRUE(mediakeys::playOpensAgain(true, false, true, true, true));
++    EXPECT_TRUE(mediakeys::playOpensAgain(true, true, true, true, true));   // no tick since it failed
++}
++
++TEST(MediaKeys, PlayLeavesAStationAloneThatPlaysOrConnects) {
++    EXPECT_FALSE(mediakeys::playOpensAgain(true, false, true, true, false));
++    EXPECT_FALSE(mediakeys::playOpensAgain(true, true, false, false, false));
++    EXPECT_FALSE(mediakeys::playOpensAgain(true, true, true, false, false));   // connects on its own thread
++}
++
++TEST(MediaKeys, PlayOpensASongAgainOnlyOnceItIsOver) {
++    EXPECT_TRUE(mediakeys::playOpensAgain(false, false, true, false, true));
++    EXPECT_FALSE(mediakeys::playOpensAgain(false, false, true, false, false));   // paused: it goes on
++    EXPECT_FALSE(mediakeys::playOpensAgain(false, true, false, false, false));   // it still opens
++}
++
++// The music worker (mpAudioWorker): it takes a command, and more come while it runs one.
++namespace {
++enum class Cmd { Play, Pause, Seek, Open };
++struct Req {
++    Cmd cmd = Cmd::Play;
++    double arg = 0.0;
++    std::string path;
++    bool radio = false;
++    int id = 0;
++};
++struct Worker {
++    std::deque<Req> queue;
++    int lastId = 0;
++    void ask(Cmd cmd, const std::string& path = "", double arg = 0.0) {
++        if (cmd == Cmd::Open) lastId++;
++        mediakeys::queueCommand(queue, Req{cmd, arg, path, !path.empty(), lastId}, cmd == Cmd::Open, cmd == Cmd::Seek);
++    }
++    Req take() {
++        Req r = queue.front();
++        queue.pop_front();
++        return r;
++    }
++};
++}  // namespace
++
++TEST(MediaKeys, PauseAndPlayWhileAStationConnectsDoNotAskItASecondTime) {
++    Worker w;
++    w.ask(Cmd::Open, "http://a");
++    Req running = w.take();
++    for (int i = 0; i < 3; i++) {
++        w.ask(Cmd::Pause);
++        w.ask(Cmd::Open, "http://a");
++    }
++    EXPECT_EQ(w.queue.size(), 1u);
++    EXPECT_TRUE(mediakeys::takeSameOpen(w.queue, running));
++    EXPECT_EQ(running.id, w.lastId);   // or the player would wait for it for good
++    EXPECT_TRUE(w.queue.empty());
++}
++
++TEST(MediaKeys, TheNextStationDoesNotWaitForTheOnesSkipped) {
++    Worker w;
++    w.ask(Cmd::Open, "http://a");
++    Req running = w.take();
++    w.ask(Cmd::Pause);
++    w.ask(Cmd::Open, "http://a");
++    w.ask(Cmd::Pause);
++    w.ask(Cmd::Open, "http://b");
++    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
++    EXPECT_EQ(running.id, 1);
++    ASSERT_EQ(w.queue.size(), 1u);
++    EXPECT_EQ(w.queue.front().path, "http://b");
++    EXPECT_EQ(w.queue.front().id, w.lastId);
++}
++
++TEST(MediaKeys, APauseWhileAStationConnectsStaysInTheQueue) {
++    Worker w;
++    w.ask(Cmd::Open, "http://a");
++    Req running = w.take();
++    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
++    w.ask(Cmd::Pause);
++    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
++    ASSERT_EQ(w.queue.size(), 1u);
++    EXPECT_EQ(w.queue.front().cmd, Cmd::Pause);
++}
++
++TEST(MediaKeys, OfSeeksInARowTheLastCounts) {
++    Worker w;
++    w.ask(Cmd::Seek, "", 10.0);
++    w.ask(Cmd::Seek, "", 20.0);
++    w.ask(Cmd::Pause);
++    w.ask(Cmd::Seek, "", 30.0);
++    ASSERT_EQ(w.queue.size(), 3u);
++    EXPECT_EQ(w.queue[0].arg, 20.0);
++    EXPECT_EQ(w.queue[2].arg, 30.0);
 +}
 +
 +TEST(MediaKeys, ASongWithoutTagsHasATitle) {
@@ -12765,6 +12944,54 @@ index 00000000000..ac35aa51a48
 +    EXPECT_EQ(t.artist, "Jazz");
 +    EXPECT_EQ(t.album, "");
 +    EXPECT_EQ(t.dur, 0.0);
++}
++
++// The storage the metadata file is on, with `space` for that many files: a new one is written beside
++// the old one, which goes only when the new one is whole (NanoAtomicFile.h).
++namespace {
++struct Storage {
++    int space = 2;
++    std::string file;
++    int writes = 0;
++    bool put(const std::string& text) {
++        return mediakeys::replaceMeta(
++            [&] {
++                writes++;
++                if (space < (file.empty() ? 1 : 2)) return false;
++                file = text;
++                return true;
++            },
++            [&] { file.clear(); });
++    }
++};
++}  // namespace
++
++TEST(MediaKeys, ASongsFileIsWrittenOnceWhereThereIsRoom) {
++    Storage s;
++    EXPECT_TRUE(s.put("one"));
++    EXPECT_TRUE(s.put("two"));
++    EXPECT_EQ(s.file, "two");
++    EXPECT_EQ(s.writes, 2);
++}
++
++TEST(MediaKeys, OnAFullStorageTheNewSongTakesTheLastOnesPlace) {
++    Storage s;
++    EXPECT_TRUE(s.put("one"));
++    s.space = 1;
++    EXPECT_TRUE(s.put("two"));
++    EXPECT_EQ(s.file, "two");
++}
++
++// The last song's file stayed, and the remote showed its title for every song after it.
++TEST(MediaKeys, ASongWhoseFileCannotBeWrittenLeavesNoneOfTheLastOne) {
++    Storage s;
++    EXPECT_TRUE(s.put("one"));
++    s.space = 0;
++    EXPECT_FALSE(s.put("two"));
++    EXPECT_EQ(s.file, "");
++    s.space = 2;
++    EXPECT_TRUE(s.put("three"));
++    EXPECT_EQ(s.file, "three");
 +}
 +
 +TEST(MediaKeys, TheMetadataFileIsValidWhateverATagHolds) {
@@ -26638,10 +26865,10 @@ index 00000000000..eb535a6b3f0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
 new file mode 100644
-index 00000000000..7c66d8fab80
+index 00000000000..7ef1fcf29e5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,225 @@
 +// The CPU Quick Menu's shared text (NanoRescueText.h): the locale rule and font choice both
 +// rescues load by, the bitmap fallback in English, and FreeType drawing a translation when a
 +// font is there to draw it with.
@@ -26675,6 +26902,28 @@ index 00000000000..7c66d8fab80
 +        if (text.loadFonts({{path, 0}})) return path;
 +    }
 +    return "";
++}
++
++// The Thai font of the images, where the tests are given their fonts (nano/CMakeLists.txt).
++std::string thaiFont() {
++    const char* dir = getenv("NANO_TEST_FONTS");
++    const std::string path = std::string(dir ? dir : "") + "/NotoSansThai-Regular.ttf";
++    Text text;
++    return dir && *dir && text.loadFonts({{path, 0}}) ? path : "";
++}
++
++// The heights of the bands of rows with ink in them, from the top.
++std::vector<int> bands(const android::nanoraster::AlphaImage& img) {
++    std::vector<int> out;
++    bool in = false;
++    for (int y = 0; y < img.h; y++) {
++        bool any = false;
++        for (int x = 0; x < img.w; x++) any = any || img.at(x, y) >= 64;
++        if (any && !in) out.push_back(0);
++        if (any) out.back()++;
++        in = any;
++    }
++    return out;
 +}
 +
 +int ink(const android::nanoraster::AlphaImage& img) {
@@ -26786,6 +27035,64 @@ index 00000000000..7c66d8fab80
 +    unlink(face.c_str());
 +    rmdir(dir);
 +    android::i18nLoad("en");
++}
++
++TEST(RescueText, AThaiToneMarkIsWholeAndClearOfTheVowelUnderIt) {
++    const std::string font = thaiFont();
++    if (font.empty()) GTEST_SKIP() << "no Thai font (NANO_TEST_FONTS)";
++    Text text;
++    ASSERT_TRUE(text.loadFonts({{font, 0}}));
++    const struct { const char *with, *without, *alone; } cases[] = {
++        {"ที่", "ที", "  ่"}, {"ขึ้", "ขึ", "  ้"}, {"น้ำ", "นำ", "  ้"}};
++    for (int px : {32, 48, 64})
++        for (const auto& k : cases) {
++            SCOPED_TRACE(std::string(k.with) + " at " + std::to_string(px));
++            const auto img = text.render(k.with, px);
++            const std::vector<int> with = bands(img), without = bands(text.render(k.without, px)),
++                                   alone = bands(text.render(k.alone, px));
++            ASSERT_EQ(alone.size(), 1u);
++            ASSERT_EQ(with.size(), without.size() + 1);   // an empty row between the mark and what is under it
++            EXPECT_EQ(with[0], alone[0]);                 // no row of the mark is cut
++            EXPECT_EQ(img.w, text.measure(k.with, px));
++            EXPECT_EQ(img.h - img.above, px);
++            EXPECT_LE(img.above, px / 4);
++        }
++    // Every Thai line stands on the same height; another line has no rows above its own.
++    EXPECT_EQ(text.render("ปิด", 32).above, text.render("เครื่อง", 32).above);
++    EXPECT_EQ(text.render("Power Off", 32).above, 0);
++    EXPECT_EQ(text.render("Power Off", 32).h, 32);
++}
++
++TEST(RescueText, AThaiVowelMovedOffAStemIsWholeAtTheLinesStart) {
++    const std::string font = thaiFont();
++    if (font.empty()) GTEST_SKIP() << "no Thai font (NANO_TEST_FONTS)";
++    Text text;
++    ASSERT_TRUE(text.loadFonts({{font, 0}}));
++    for (int px : {16, 32, 48, 64})   // the text scales 1 to 4
++        for (const char* word : {"ปิด", "ปี่", "ปืน", "ฝึก"}) {
++            SCOPED_TRACE(std::string(word) + " at " + std::to_string(px));
++            const auto img = text.render(word, px);
++            EXPECT_EQ(ink(img), ink(text.render(std::string(" ") + word, px)));   // there it has room
++            EXPECT_EQ(img.w - img.left, text.measure(word, px));
++            EXPECT_LE(img.left, px / 4);   // the row's inset
++        }
++    EXPECT_GT(text.render("ปิด", 64).left, 0);
++    EXPECT_EQ(text.render("ที่", 64).left, 0);
++    EXPECT_EQ(text.render("Power Off", 64).left, 0);
++}
++
++TEST(RescueText, KnowsWhatItsFontsCanDraw) {
++    Text bitmap;   // no font: Latin-1
++    EXPECT_TRUE(bitmap.covers("Super Mario World (USA)"));
++    EXPECT_FALSE(bitmap.covers("ゼルダの伝説"));
++    const std::string font = hostFont();
++    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
++    Text text;
++    ASSERT_TRUE(text.loadFonts({{font, 0}}));
++    EXPECT_TRUE(text.covers("Super Mario World (USA)"));
++    EXPECT_TRUE(text.covers("Pokémon"));
++    EXPECT_FALSE(text.covers("ゼルダの伝説"));
++    EXPECT_FALSE(text.covers("Zelda ゼルダ"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp
 new file mode 100644
@@ -37319,6 +37626,166 @@ index 00000000000..76f50d9b871
 +    // Lower on the screen: fewer, never under 4.
 +    EXPECT_EQ(textwrap::descLineCap(640, 400, 18.1f, 3.2f), 7);
 +    EXPECT_EQ(textwrap::descLineCap(480, 450, 14.7f, 2.6f), 4);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoThaiMarks_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoThaiMarks_test.cpp
+new file mode 100644
+index 00000000000..e67606aeb5c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoThaiMarks_test.cpp
+@@ -0,0 +1,154 @@
++// Where Thai's marks go in a line drawn glyph by glyph (NanoThaiMarks.h), on the glyph boxes of the font
++// both builds draw Thai with: a tone mark clear of the vowel or ring under it, a mark clear of a tall
++// consonant's stem, and nothing moved that need not be.
++
++#include "NanoThaiMarks.h"
++
++#include <cmath>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++using namespace android::nanothai;
++
++namespace {
++
++// Noto Sans Thai 2.002's boxes, in 1/1000 em from the pen: left, bottom, right, top, advance.
++struct Glyph { char32_t cp; int l, b, r, t, adv; };
++const Glyph kFont[] = {
++    {U'ก', 66, 0, 519, 558, 600},      {U'ข', 54, -10, 466, 554, 547},   {U'ท', 84, 0, 528, 558, 609},
++    {U'น', 81, -10, 525, 548, 613},    {U'ป', 81, -10, 523, 745, 605},   {U'ฝ', 86, 0, 561, 745, 652},
++    {U'ฟ', 41, 0, 661, 745, 682},      {U'า', 10, 0, 325, 558, 406},
++    {0x0E31, -331, 635, 42, 779, 0},   {0x0E33, -268, 0, 325, 791, 406}, {0x0E34, -514, 635, -89, 706, 0},
++    {0x0E35, -514, 635, -88, 787, 0},  {0x0E36, -514, 635, -76, 800, 0}, {0x0E37, -514, 635, -89, 787, 0},
++    {0x0E38, -219, -261, -90, -64, 0}, {0x0E47, -447, 620, -99, 846, 0}, {0x0E48, -178, 635, -90, 846, 0},
++    {0x0E49, -368, 635, -58, 840, 0},  {0x0E4C, -269, 606, -27, 751, 0}, {0x0E4D, -268, 611, -50, 791, 0},
++    {U'a', 50, -10, 480, 545, 560},    {U' ', 0, 0, 0, 0, 260},
++};
++
++Box box(char32_t cp, int em) {
++    for (const Glyph& g : kFont) {
++        if (g.cp != cp) continue;
++        const auto down = [em](int v) { return (int)std::floor(v * em / 1000.0); };
++        const auto up = [em](int v) { return (int)std::ceil(v * em / 1000.0); };
++        const int adv = (int)std::lround(g.adv * em / 1000.0);
++        if (g.l == g.r) return {0, 0, 0, 0, adv};
++        return {down(g.l), up(g.t), up(g.r) - down(g.l), up(g.t) - down(g.b), adv};
++    }
++    ADD_FAILURE() << "no box for " << (uint32_t)cp;
++    return {0, 0, 0, 0, 0};
++}
++
++// A line's glyphs as a drawing place lays them: left and right edges on the line, foot and top over the
++// baseline, and how each was moved.
++struct Placed { int left, right, foot, top; Move move; };
++
++std::vector<Placed> lay(const std::u32string& text, int em) {
++    std::vector<Placed> out;
++    Marks marks;
++    int pen = 0;
++    for (char32_t cp : text) {
++        const Box b = box(cp, em);
++        const Move m = marks.next(cp, b, em);
++        if (marks.before() > 0 && !out.empty()) {
++            out.back().move.up += marks.before();
++            out.back().foot += marks.before();
++            out.back().top += marks.before();
++        }
++        const int left = pen + b.left + m.dx, top = b.top + m.up;
++        out.push_back({left, left + b.w, top - b.h, top, m});
++        pen += b.advance;
++    }
++    return out;
++}
++
++const int kSizes[] = {13, 20, 24, 26, 32, 39, 52, 64, 128};
++
++}  // namespace
++
++TEST(ThaiMarks, AToneMarkStandsClearOfTheVowelUnderIt) {
++    for (int em : kSizes)
++        for (const char32_t* word : {U"ที่", U"กิ่", U"ขึ้", U"กื้", U"กั้", U"กิ์", U"กํ้"}) {
++            SCOPED_TRACE(em);
++            const std::vector<Placed> g = lay(word, em);
++            ASSERT_EQ(g.size(), 3u);
++            EXPECT_EQ(g[1].move.up, 0);
++            EXPECT_GE(g[2].foot - g[1].top, 1);                       // a gap,
++            EXPECT_LE(g[2].foot - g[1].top, std::max(1, em / 12));    // and a small one
++            EXPECT_EQ(g[2].move.dx, 0);
++            EXPECT_LE(g[2].top, 0.8f * em + aboveLine((float)em));   // the room a clip gives it
++        }
++}
++
++TEST(ThaiMarks, AToneMarkBeforeSaraAmStandsOverItsRing) {
++    for (int em : kSizes) {
++        SCOPED_TRACE(em);
++        const std::vector<Placed> g = lay(U"น้ำ", em);
++        EXPECT_GE(g[1].foot - g[2].top, 1);
++        EXPECT_EQ(g[2].move.up, 0);
++        // Sara aa has no ring: the mark stays down.
++        EXPECT_EQ(lay(U"น้า", em)[1].move.up, 0);
++    }
++}
++
++TEST(ThaiMarks, AMarkAfterATallConsonantStandsBesideItsStem) {
++    for (int em : kSizes)
++        for (const char32_t* word : {U"ปิ", U"ปี", U"ปั", U"ป่", U"ป้", U"ป์", U"ฝั", U"ฝ่", U"ฟื", U"ฟ้", U"ฟ์"}) {
++            SCOPED_TRACE(em);
++            const std::vector<Placed> g = lay(word, em);
++            EXPECT_LE(g[1].right, g[0].right - (int)std::lround(em * 0.09));   // the stem's width
++            EXPECT_EQ(g[1].move.up, 0);
++        }
++}
++
++TEST(ThaiMarks, BothAtOnceAndAVowelUnderTheConsonantBetween) {
++    for (int em : kSizes) {
++        SCOPED_TRACE(em);
++        const std::vector<Placed> pi = lay(U"ปี่", em);
++        EXPECT_GE(pi[2].foot - pi[1].top, 1);
++        EXPECT_EQ(pi[2].right, pi[1].right);
++        const std::vector<Placed> pu = lay(U"ปุ่", em);   // ปุ่ม
++        EXPECT_EQ(pu[1].move.dx, 0);
++        EXPECT_LT(pu[2].move.dx, 0);
++        EXPECT_EQ(pu[2].move.up, 0);
++    }
++}
++
++TEST(ThaiMarks, WhatDoesNotCollideStaysWhereTheFontPutsIt) {
++    for (const char32_t* text : {U"ก่า", U"กิน", U"ก็", U"กุ่น", U"นา ปา", U"aท่a", U"กิ ก่", U"ปน่", U"ป น่"}) {
++        for (const Placed& g : lay(text, 26)) {
++            EXPECT_EQ(g.move.dx, 0);
++            EXPECT_EQ(g.move.up, 0);
++        }
++    }
++}
++
++TEST(ThaiMarks, AFontWhoseToneMarksAreHighAlreadyKeepsThem) {
++    Marks m;
++    m.next(0x0E17, {2, 15, 12, 15, 16}, 26);
++    m.next(0x0E35, {-13, 20, 11, 4, 0}, 26);
++    EXPECT_EQ(m.next(0x0E48, {-5, 30, 3, 6, 0}, 26).up, 0);
++}
++
++TEST(ThaiMarks, TheBoxesOfAFontWithoutThaiStayInTheirRow) {
++    // A missing glyph's box has an advance, whichever character it stands for.
++    const Box missing = {2, 19, 12, 19, 16};
++    Marks m;
++    for (char32_t cp : {0x0E1B, 0x0E35, 0x0E48, 0x0E33}) {
++        const Move v = m.next(cp, missing, 26);
++        EXPECT_EQ(v.dx, 0);
++        EXPECT_EQ(v.up, 0);
++        EXPECT_EQ(m.before(), 0);
++    }
++}
++
++TEST(ThaiMarks, FindsTheToneMarksOfAText) {
++    EXPECT_TRUE(hasToneMark("ปิดเครื่อง"));
++    EXPECT_TRUE(hasToneMark("Game สิทธิ์"));
++    EXPECT_FALSE(hasToneMark("ปิด"));
++    EXPECT_FALSE(hasToneMark("Power Off"));
++    EXPECT_FALSE(hasToneMark("ゲーム"));
++    EXPECT_FALSE(hasToneMark("\xE0\xB9"));   // cut inside a character
++    EXPECT_FALSE(hasToneMark(""));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
 new file mode 100644

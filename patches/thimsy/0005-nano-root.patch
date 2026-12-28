@@ -3828,7 +3828,7 @@ index 971fea80a7a..5d7d84d6093 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..5e616cadb25 100644
+index 0fa4e98c671..4239cc2741b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,20 +4,33 @@
@@ -6483,6 +6483,15 @@ index 0fa4e98c671..5e616cadb25 100644
          if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
                                 g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
          float ow = measureText(opts[i].c_str(), g.rowFs);
+@@ -4181,7 +4644,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+                 mDisplayDirty = true;                    // keep the marquee animating
+             }
+             glEnable(GL_SCISSOR_TEST);
+-            scissorLogicalRect(x0, ry + g.rowH * 0.08f, innerW, g.rowH * 0.84f);
++            scissorLogicalRect(x0, ry, innerW, g.rowH * 0.92f);   // from the row's top: Thai tone marks reach it
+             drawText(opts[i].c_str(), x0 - off, texty, g.rowFs, c, c, c, (s ? 1.0f : 0.85f) * A);
+             glDisable(GL_SCISSOR_TEST);
+         }
 @@ -4198,19 +4661,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      }
  }
@@ -31818,10 +31827,10 @@ index 00000000000..b1d74a3b30a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..4159f7db7af
+index 00000000000..aef4a94d29d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,492 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32136,8 +32145,13 @@ index 00000000000..4159f7db7af
 +
 +void Core::paintDialog() {
 +    const std::string title = mMenu.confirmTitle();
-+    const std::string name =
-+            nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
++    std::string name = nanoclose::translatedName(mMenu.context().targetName, [this](const char* k) { return t(k); });
++    // A name in a script the menu's fonts lack (a Japanese ROM name in an English menu) would be a row of
++    // boxes, and no other font may be loaded now: the generic name, or an app's package.
++    if (!mText.covers(name)) {
++        const nanofocus::Focus& f = mMenu.context().focus;
++        name = f.game() || f.pkg.empty() ? t(nanoclose::kNativeGame) : f.pkg;
++    }
 +    const int bodyMaxW = std::max(mLayout.panel.w - 2 * mLayout.margin, 16 * 8 * mLayout.s) - 2 * mLayout.margin;
 +    const std::vector<std::string> lines =
 +            dialogBody(mText, t(mMenu.confirmBodyFormat()), name, bodyMaxW, mLayout.textH);
@@ -33399,10 +33413,10 @@ index 00000000000..44ad7e6878d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
 new file mode 100644
-index 00000000000..0947efe3124
+index 00000000000..929321b3d1c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.cpp
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,265 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33433,6 +33447,7 @@ index 00000000000..0947efe3124
 +#include "NanoBidi.h"
 +#include "NanoI18n.h"
 +#include "NanoLocaleCode.h"
++#include "NanoThaiMarks.h"
 +
 +namespace android {
 +namespace nanorescuetext {
@@ -33478,11 +33493,24 @@ index 00000000000..0947efe3124
 +        nanoraster::AlphaImage img;
 +        const std::u32string cps = nanoraster::decodeUtf8(visual(utf8));
 +        img.w = std::max(1, advance(cps, pxHeight));
-+        img.h = pxHeight;
++        const int own = pxHeight * 12 / 16;   // the rows over the baseline in the line's own height
++        std::vector<nanothai::Move> moves;    // empty: a line without Thai
++        if (std::any_of(cps.begin(), cps.end(), [](char32_t cp) { return cp >= 0x0E01 && cp <= 0x0E4E; })) {
++            // Room for the marks raised over a vowel. Every Thai line has at least mai ek's over sara ue, the
++            // highest pair, so that they all stand on the same height in their rows.
++            int top = 0;
++            thaiMoves(U"\u0E17\u0E36\u0E48", pxHeight, &top, &img.left);
++            moves = thaiMoves(cps, pxHeight, &top, &img.left);
++            img.above = std::max(0, top - own);
++            img.w += img.left;
++        }
++        img.h = pxHeight + img.above;
 +        img.a.assign((size_t)img.w * img.h, 0);
-+        const int baseline = pxHeight * 12 / 16;
-+        int pen = 0;
-+        for (char32_t cp : cps) {
++        const int baseline = own + img.above;
++        int pen = img.left;
++        for (size_t i = 0; i < cps.size(); i++) {
++            const char32_t cp = cps[i];
++            const nanothai::Move move = moves.empty() ? nanothai::Move() : moves[i];
 +            FT_Face f = faceFor(cp);
 +            setSize(f, pxHeight);
 +            if (FT_Load_Char(f, cp, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) continue;
@@ -33490,10 +33518,10 @@ index 00000000000..0947efe3124
 +            const FT_Bitmap& b = g->bitmap;
 +            if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {
 +                for (unsigned y = 0; y < b.rows; y++) {
-+                    const int py = baseline - g->bitmap_top + (int)y;
++                    const int py = baseline - g->bitmap_top - move.up + (int)y;
 +                    if (py < 0 || py >= img.h) continue;
 +                    for (unsigned x = 0; x < b.width; x++) {
-+                        const int px = pen + g->bitmap_left + (int)x;
++                        const int px = pen + g->bitmap_left + move.dx + (int)x;
 +                        if (px < 0 || px >= img.w) continue;
 +                        uint8_t& d = img.a[(size_t)py * img.w + px];
 +                        const uint8_t s = b.buffer[(int)y * b.pitch + (int)x];
@@ -33509,6 +33537,42 @@ index 00000000000..0947efe3124
 +    int measure(const std::string& utf8, int pxHeight) {
 +        return advance(nanoraster::decodeUtf8(visual(utf8)), pxHeight);
 +    }
++
++    // Where the glyphs of a line with Thai in it go (NanoThaiMarks.h), one for each code point; *top: the
++    // highest pixel row over the baseline, if it is above what *top holds; *left: how far a mark moved off a
++    // tall letter's stem reaches before the line's start (ปิด), if it is more than *left holds.
++    std::vector<nanothai::Move> thaiMoves(const std::u32string& cps, int pxHeight, int* top, int* left) {
++        std::vector<nanothai::Move> moves(cps.size());
++        std::vector<int> tops(cps.size(), 0);
++        nanothai::Marks marks;
++        int pen = 0;
++        for (size_t i = 0; i < cps.size(); i++) {
++            FT_Face f = faceFor(cps[i]);
++            setSize(f, pxHeight);
++            if (FT_Load_Char(f, cps[i], FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) continue;
++            const FT_GlyphSlot g = f->glyph;
++            moves[i] = marks.next(cps[i], {g->bitmap_left, g->bitmap_top, (int)g->bitmap.width, (int)g->bitmap.rows,
++                                           (int)(g->advance.x >> 6)}, emPx(pxHeight));
++            tops[i] = g->bitmap_top;
++            if (moves[i].dx < 0) *left = std::max(*left, -(pen + g->bitmap_left + moves[i].dx));
++            pen += (int)(g->advance.x >> 6);
++            if (i > 0) moves[i - 1].up += marks.before();
++        }
++        for (size_t i = 0; i < cps.size(); i++) *top = std::max(*top, tops[i] + moves[i].up);
++        return moves;
++    }
++
++    // Whether a face has each character of the text: one that none has is drawn as a box.
++    bool covers(const std::string& utf8) {
++        for (char32_t cp : nanoraster::decodeUtf8(visual(utf8)))
++            if (std::none_of(faces.begin(), faces.end(),
++                             [cp](const std::unique_ptr<Face>& f) { return FT_Get_Char_Index(f->face, cp) != 0; }))
++                return false;
++        return true;
++    }
++
++    // The font's size in a line of pxHeight.
++    static int emPx(int pxHeight) { return std::max(1, pxHeight * 13 / 16); }
 +
 +    void addFace(const Font& font) {
 +        if (font.index < 0) return;
@@ -33547,7 +33611,7 @@ index 00000000000..0947efe3124
 +        for (auto& f : faces) {
 +            if (f->face != face) continue;
 +            if (f->size != pxHeight &&
-+                FT_Set_Pixel_Sizes(face, 0, std::max(1, pxHeight * 13 / 16)) == 0)
++                FT_Set_Pixel_Sizes(face, 0, emPx(pxHeight)) == 0)
 +                f->size = pxHeight;   // a failed set is retried, not remembered
 +            return;
 +        }
@@ -33605,6 +33669,10 @@ index 00000000000..0947efe3124
 +    return mImpl->measure(utf8, pxHeight);
 +}
 +
++bool Text::covers(const std::string& utf8) {
++    return mFt ? mImpl->covers(utf8) : mBitmap.covers(utf8);
++}
++
 +std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
 +    const std::string lang = nanolocale::i18nCodeForLocale(persistSysLocale);
 +    i18nLoad(lang.c_str());
@@ -33616,10 +33684,10 @@ index 00000000000..0947efe3124
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueText.h b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
 new file mode 100644
-index 00000000000..a542c9f2fd3
+index 00000000000..5fa083d127e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueText.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33692,6 +33760,7 @@ index 00000000000..a542c9f2fd3
 +
 +    nanoraster::AlphaImage render(const std::string& utf8, int pxHeight) override;
 +    int measure(const std::string& utf8, int pxHeight) override;
++    bool covers(const std::string& utf8) override;
 +
 +private:
 +    struct Impl;
@@ -52901,11 +52970,126 @@ index 00000000000..384a4a04fe0
 +
 +}  // namespace textwrap
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h b/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h
+new file mode 100644
+index 00000000000..5874cba3282
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h
+@@ -0,0 +1,109 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Where Thai's marks go. Nano draws a line glyph by glyph, with no shaping engine, and a Thai font's
++// default marks all sit in one place over the consonant: a tone mark after an upper vowel (ที่), or
++// before sara am's ring (น้ำ), is printed on top of it, and a mark after a tall consonant (ปี, ป่า) on
++// its stem. The fonts mend that in their layout tables (GSUB, GPOS); this is the same rule on the
++// glyphs' own boxes, so it holds for any font and size: the upper of two marks goes up until it clears
++// the lower one, and a mark that meets a tall consonant's stem goes left of it. No advance changes, so
++// widths, wrapping and the caret stay as they are, and every other script is left alone.
++// Pure: no FreeType, no GL (host-tested). Every place that draws a line of text calls it.
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace android {
++namespace nanothai {
++
++// How far above a line's y a raised mark reaches, for a clip that starts there. Its top is up to 1.15 em over
++// the baseline, which drawText puts 0.8 em under y; in small text the whole pixels of the size, the boxes and
++// the baseline add up to two more.
++constexpr float aboveLine(float em) { return 0.35f * em + 2.0f; }
++
++// How far a glyph moves from where its font puts it, in pixels: to the right, and up.
++struct Move {
++    int dx = 0, up = 0;
++};
++
++// A glyph's bitmap as FreeType gives it (bitmap_left, bitmap_top, width, rows) and its advance, in pixels.
++struct Box {
++    int left, top, w, h, advance;
++};
++
++// One line's glyphs in drawing order. A new line starts with a new Marks.
++class Marks {
++public:
++    // The move of the glyph for cp, drawn at em pixels.
++    Move next(uint32_t cp, const Box& b, int em) {
++        mBefore = 0;
++        if (cp - 0x0E01u <= 0x0E4Eu - 0x0E01u) return thai(cp, b, em);
++        mStacked = mTone = mTall = false;
++        return Move();
++    }
++    // How much further up the glyph before it goes: a tone mark is written before sara am, whose ring it
++    // belongs over. 0 but for that.
++    int before() const { return mBefore; }
++
++private:
++    Move thai(uint32_t cp, const Box& b, int em) {
++        const int gap = std::max(1, (em + 8) / 16);
++        const bool under = cp >= 0x0E38 && cp <= 0x0E3A;
++        const bool over = cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E37) || cp >= 0x0E47;
++        // A mark has no advance; one that has is no mark of the font's (the box of a missing glyph).
++        if (under && b.advance == 0) return Move();
++        if (over && b.advance == 0) {
++            Move m;
++            if (b.h <= 0) return m;
++            const int foot = b.top - b.h;
++            if (mTall && foot < mTallTop) m.dx = std::min(0, mStem - (b.left + b.w));
++            if (mStacked && cp >= 0x0E47) m.up = std::max(0, mTop + gap - foot);   // not a vowel
++            mTop = mStacked ? std::max(mTop, b.top + m.up) : b.top + m.up;
++            mStacked = true;
++            mTone = cp >= 0x0E48 && cp <= 0x0E4C;
++            mFoot = foot + m.up;
++            return m;
++        }
++        if (cp == 0x0E33 && mTone) mBefore = std::max(0, b.top + gap - mFoot);   // its box ends at the ring
++        mStacked = mTone = false;
++        // Po pla, fo fa, fo fan and lo chula: a stem 0.09 em wide at the right, above the marks' foot. A
++        // mark ends 0.04 em left of it.
++        mTall = cp == 0x0E1B || cp == 0x0E1D || cp == 0x0E1F || cp == 0x0E2C;
++        mTallTop = b.top;
++        mStem = b.left + b.w - b.advance - (em * 13 + 50) / 100;
++        return Move();
++    }
++
++    int mBefore = 0;
++    bool mStacked = false, mTone = false, mTall = false;
++    int mTop = 0;       // the top of the marks so far
++    int mFoot = 0;      // the last mark's foot
++    int mTallTop = 0;   // the tall consonant's top
++    int mStem = 0;      // where a mark ends beside its stem, from the pen after it
++};
++
++// Whether s has a tone mark or thanthakhat (U+0E48..0E4C), the marks that can stand above a line's box.
++inline bool hasToneMark(const char* s) {
++    for (; *s; s++)
++        if ((unsigned char)s[0] == 0xE0 && (unsigned char)s[1] == 0xB9 && (unsigned char)s[2] >= 0x88 &&
++            (unsigned char)s[2] <= 0x8C)
++            return true;
++    return false;
++}
++
++}  // namespace nanothai
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
-index 857edadb1e6..6728b19fc16 100644
+index 857edadb1e6..6d9170815f4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
-@@ -13,13 +13,27 @@
+@@ -13,13 +13,28 @@
  
  #include "NanoMenu.h"
  #include "NanoEsdeTheme.h"
@@ -52915,6 +53099,7 @@ index 857edadb1e6..6728b19fc16 100644
 +#include "NanoI18n.h"
 +#include "NanoImageCap.h"      // the size limit of every decoded picture
 +#include "NanoLocaleCode.h"    // themeLocale
++#include "NanoThaiMarks.h"     // the room a tone mark needs above its line
 +#include "NanoUtf8Case.h"
  #include "NanoMenuShaders.h"   // FONT_CHAR_H
 +#include "NanoScraper.h"       // cacheKey (the ES-DE return position)
@@ -52933,7 +53118,7 @@ index 857edadb1e6..6728b19fc16 100644
  #include <android/bitmap.h>         // ANDROID_BITMAP_FORMAT_RGBA_8888
  #include <fcntl.h>                  // open() for AImageDecoder_createFromFd
  
-@@ -30,31 +44,46 @@
+@@ -30,31 +45,46 @@
  #include <log/log.h>
  #include <cutils/properties.h>
  #include <utils/SystemClock.h>   // uptimeMillis (carousel slide animation clock)
@@ -52986,7 +53171,7 @@ index 857edadb1e6..6728b19fc16 100644
          if (access((d + "/capabilities.xml").c_str(), F_OK) == 0) return d;
      }
      return "";
-@@ -74,111 +103,58 @@ static std::string esdeAssetPath(const char* sub, const std::string& file) {
+@@ -74,111 +104,58 @@ static std::string esdeAssetPath(const char* sub, const std::string& file) {
      return dataP;
  }
  
@@ -53057,11 +53242,8 @@ index 857edadb1e6..6728b19fc16 100644
 +        }
      }
 -    ALOGI("esde: seeded bundled Slate theme -> %s", dest.c_str());
-+    const std::string canon = esdeCanonSystemName(base, std::string());
-+    if (!canon.empty() && esdeKnownSystem(canon)) return canon;
-+    return esdeSystemFolder(sysIdx);
- }
- 
+-}
+-
 -#include "NanoEsdeSystemNames.inc"
 -
 -// The ES-DE system name for a nano system: what ES-DE themes name their per-system folders and
@@ -53093,8 +53275,11 @@ index 857edadb1e6..6728b19fc16 100644
 -    for (const auto& a : kAlias)
 -        if (low == a.first && esdeKnownSystem(a.second)) return a.second;
 -    return raw;
--}
--
++    const std::string canon = esdeCanonSystemName(base, std::string());
++    if (!canon.empty() && esdeKnownSystem(canon)) return canon;
++    return esdeSystemFolder(sysIdx);
+ }
+ 
 -// ES-DE full display name for a system's short name (its ES-DE theme folder / rom dir), e.g.
 -// "nes" -> "Nintendo Entertainment System". Empty if unknown, so the caller keeps nano's own
 -// name. Mirrors SystemData::getFullName (fed from es_systems.xml), which ES-DE uses for the
@@ -53140,7 +53325,7 @@ index 857edadb1e6..6728b19fc16 100644
      v["system.theme"] = sysTheme;
      // ES-DE ${system.name} is the es_systems.xml SHORT <name> (e.g. "n64"), not the display
      // fullname - SystemData exposes name (short) and fullName separately, and themes that want the
-@@ -187,10 +163,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
+@@ -187,10 +164,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
      // the full display name; use the short theme id (romDir/shortname) to match, consistent with the
      // per-path resolver which already substitutes ${system.name} with the short id.
      v["system.name"] = sysTheme;
@@ -53152,7 +53337,7 @@ index 857edadb1e6..6728b19fc16 100644
      return v;
  }
  
-@@ -198,18 +171,9 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
+@@ -198,18 +172,9 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
  // (Title Case - lowercase then upper-case the first letter of each whitespace-delimited word,
  // matching Utils::String::toCapitalized). Any other value (incl. "none") leaves the text as-is.
  static void esdeLetterCase(std::string& s, const std::string& lc) {
@@ -53174,7 +53359,7 @@ index 857edadb1e6..6728b19fc16 100644
  }
  
  // A 1x1 white texture, created once. Lets a solid ES-DE colour band be drawn through the cover FX
-@@ -230,6 +194,14 @@ static GLuint esdeWhiteTex() {
+@@ -230,6 +195,14 @@ static GLuint esdeWhiteTex() {
      return t;
  }
  
@@ -53189,7 +53374,7 @@ index 857edadb1e6..6728b19fc16 100644
  // ES-DE magnification filter for an image/video element: nearest by default (crisp pixels), so a
  // low-res source (a retro screenshot, a small logo) drawn larger than its native size stays sharp
  // like real ES-DE instead of the blurry linear upscale. interpolation="linear" (or an arbitrarily
-@@ -245,7 +217,7 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
+@@ -245,7 +218,7 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
                                      : e->getS("interpolation", std::string());
      if (interp == "linear")  return GL_LINEAR;
      if (interp == "nearest") return GL_NEAREST;
@@ -53198,7 +53383,7 @@ index 857edadb1e6..6728b19fc16 100644
      long r = (long)rot;
      bool arbitraryRot = rot != 0.0f && ((float)r != rot || (r % 90) != 0);
      return arbitraryRot ? GL_LINEAR : GL_NEAREST;
-@@ -253,6 +225,9 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
+@@ -253,6 +226,9 @@ static GLint esdeImageMagFilter(const nanoesde::Element* e) {
  
  namespace android {
  
@@ -53208,7 +53393,7 @@ index 857edadb1e6..6728b19fc16 100644
  // True if any game in the system has scraped art matching one of `mediaTypes`. nano keeps a
  // single per-game image (the scraped box, also drawn for the video element) plus an optional
  // fanart, so every ES-DE image/video mediaType maps onto "has a box" and "fanart" onto "has a
-@@ -268,85 +243,506 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
+@@ -268,85 +244,506 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
      }
      scraperEnsureLoaded();
      const XmbSystem& s = mXmbSystems[sysIdx];
@@ -53755,7 +53940,7 @@ index 857edadb1e6..6728b19fc16 100644
          repIdx = i;
          break;
      }
-@@ -357,22 +753,53 @@ void NanoMenu::ensureEsdeTheme() {
+@@ -357,22 +754,53 @@ void NanoMenu::ensureEsdeTheme() {
      property_get("persist.gammaos.nano.esde.colorscheme", cs, "");
      property_get("persist.gammaos.nano.esde.variant", va, "");
      property_get("persist.gammaos.nano.esde.aspectratio", ar, "automatic");
@@ -53817,7 +54002,7 @@ index 857edadb1e6..6728b19fc16 100644
      }
      if (!ok)
          ALOGW("esde: load '%s' failed: %s", want.c_str(), mEsdeDoc.error().c_str());
-@@ -381,13 +808,51 @@ void NanoMenu::ensureEsdeTheme() {
+@@ -381,13 +809,51 @@ void NanoMenu::ensureEsdeTheme() {
              return a == nanoesde::XsAnim::SLIDE ? "slide" : a == nanoesde::XsAnim::FADE ? "fade" : "instant";
          };
          ALOGI("esde: loaded '%s' set (variant='%s' colorScheme='%s' font='%s' aspect='%s' xsSysToGl=%s xsGlToSys=%s)",
@@ -53870,7 +54055,7 @@ index 857edadb1e6..6728b19fc16 100644
  // Watch the user theme folder (/sdcard/ES-DE/themes) so a set dropped in there - or an edit to the
  // ACTIVE set - is picked up live without a restart. Polls a cheap mtime/size signature a few times a
  // second (inotify is unreliable on the sdcard FUSE mount). On a change it re-scans the installed list
-@@ -398,6 +863,7 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -398,6 +864,7 @@ void NanoMenu::esdeSdcardThemesTick() {
      int64_t now = (int64_t)uptimeMillis();
      if (now - mEsdeSdcardPollMs < 1500) return;   // a few polls/sec is plenty for a manual file drop
      mEsdeSdcardPollMs = now;
@@ -53878,7 +54063,7 @@ index 857edadb1e6..6728b19fc16 100644
      struct stat st;
  
      // Two independent signatures so a sibling theme dropped in does NOT needlessly reparse the
-@@ -406,11 +872,12 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -406,11 +873,12 @@ void NanoMenu::esdeSdcardThemesTick() {
      // theme.xml/capabilities.xml when it lives on the sdcard, which changes on an in-place edit
      // -> reparse just that set.
      uint64_t dirSig = 1;
@@ -53894,7 +54079,7 @@ index 857edadb1e6..6728b19fc16 100644
      uint64_t activeSig = 0;
      if (activeOnSdcard) {
          activeSig = 1;
-@@ -426,10 +893,15 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -426,10 +894,15 @@ void NanoMenu::esdeSdcardThemesTick() {
      const bool dirChanged = (dirSig != mEsdeSdcardSig);
      const bool activeChanged = (activeSig != mEsdeSdcardActiveSig);
      if (!dirChanged && !activeChanged) return;
@@ -53911,7 +54096,7 @@ index 857edadb1e6..6728b19fc16 100644
      mDisplayDirty = true;
      ALOGI("esde: user theme folder changed (dir=%d active=%d)", (int)dirChanged, (int)activeChanged);
  }
-@@ -438,13 +910,20 @@ void NanoMenu::esdeSdcardThemesTick() {
+@@ -438,13 +911,20 @@ void NanoMenu::esdeSdcardThemesTick() {
  // info lines, per-system band colours) tracks the carousel. Only the XML model is rebuilt; the GL
  // texture caches and the carousel animation state are untouched, so it is cheap and flicker-free.
  void NanoMenu::esdeReloadForSystem(int sysIdx) {
@@ -53935,7 +54120,7 @@ index 857edadb1e6..6728b19fc16 100644
      char fs[PROPERTY_VALUE_MAX] = {0}, cs[PROPERTY_VALUE_MAX] = {0}, va[PROPERTY_VALUE_MAX] = {0};
      char ar[PROPERTY_VALUE_MAX] = {0};
      property_get("persist.gammaos.nano.esde.fontsize", fs, "");
-@@ -455,11 +934,26 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
+@@ -455,11 +935,26 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
      // Resolve this system's noMedia/noVideos variant trigger up front (capabilities are already
      // parsed from the prior load), so a media-less system reparses straight into its fallback
      // variant instead of the selected one - matching ES-DE's per-system ViewController scan.
@@ -53965,7 +54150,7 @@ index 857edadb1e6..6728b19fc16 100644
          mEsdeRepSysTheme = sysTheme;
          mEsdeLoadedSysIdx = sysIdx;
      }
-@@ -480,7 +974,7 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -480,7 +975,7 @@ void NanoMenu::esdeRebuildSysList() {
      for (int i = 0; i < (int)mXmbSystems.size(); i++) {
          if (!mXmbSystems[i].enabled || mXmbSystems[i].roms.empty()) continue;
          const auto& s = mXmbSystems[i];
@@ -53974,7 +54159,7 @@ index 857edadb1e6..6728b19fc16 100644
          if (full.empty()) full = s.name;
          for (auto& ch : full) ch = (char)toupper((unsigned char)ch);
          keyed.emplace_back(std::move(full), i);
-@@ -512,10 +1006,11 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -512,10 +1007,11 @@ void NanoMenu::esdeRebuildSysList() {
              std::string want = go;
              for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
                  const auto& s = mXmbSystems[mEsdeSysList[i]];
@@ -53987,7 +54172,7 @@ index 857edadb1e6..6728b19fc16 100644
                      mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
                      break;
                  }
-@@ -523,6 +1018,56 @@ void NanoMenu::esdeRebuildSysList() {
+@@ -523,6 +1019,56 @@ void NanoMenu::esdeRebuildSysList() {
          }
          mEsdeGotoDone = true;
      }
@@ -54044,7 +54229,7 @@ index 857edadb1e6..6728b19fc16 100644
  }
  
  // Decode a standard base64 string (RFC 4648) into raw bytes, skipping any whitespace/newlines.
-@@ -535,50 +1080,233 @@ static std::vector<unsigned char> esdeBase64Decode(const char* s, size_t n) {
+@@ -535,50 +1081,233 @@ static std::vector<unsigned char> esdeBase64Decode(const char* s, size_t n) {
      for (int i = 0; i < 64; i++) T[(unsigned char)A[i]] = (int8_t)i;
      std::vector<unsigned char> out;
      out.reserve(n * 3 / 4 + 3);
@@ -54302,7 +54487,7 @@ index 857edadb1e6..6728b19fc16 100644
              fclose(f);
              size_t dp = txt.find("data:image/");
              size_t bp = dp == std::string::npos ? std::string::npos : txt.find("base64,", dp);
-@@ -587,62 +1315,382 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
+@@ -587,62 +1316,382 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
                  size_t ep = txt.find_first_of("\"'", bp);
                  if (ep == std::string::npos) ep = txt.size();
                  std::vector<unsigned char> raw = esdeBase64Decode(txt.c_str() + bp, ep - bp);
@@ -54723,7 +54908,7 @@ index 857edadb1e6..6728b19fc16 100644
  }
  
  // Substitute the ${system.*} placeholders (left raw by the parser) with a system's values.
-@@ -650,11 +1698,12 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
+@@ -650,11 +1699,12 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
      if (raw.find("${system.") == std::string::npos) return raw;
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return raw;
      const auto& s = mXmbSystems[sysIdx];
@@ -54739,7 +54924,7 @@ index 857edadb1e6..6728b19fc16 100644
      };
      rep("${system.theme}", theme);
      rep("${system.fullName}", s.name);
-@@ -662,46 +1711,6 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
+@@ -662,46 +1712,6 @@ std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx)
      return out;
  }
  
@@ -54786,7 +54971,7 @@ index 857edadb1e6..6728b19fc16 100644
  // Universal raster decode via Android's AImageDecoder (libjnigraphics). stb_image and libpng
  // cannot decode WebP/GIF/HEIF/AVIF, yet many modern ES-DE themes (Linear, Canvas, Aura, ...)
  // ship their system art and backgrounds as .webp, so those elements would silently draw nothing
-@@ -774,7 +1783,11 @@ static bool esdeImageDecoderDims(const char* path, int* w, int* h) {
+@@ -774,7 +1784,11 @@ static bool esdeImageDecoderDims(const char* path, int* w, int* h) {
  // freed with the other art caches on theme reload.
  const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
      auto it = mEsdeAnimCache.find(path);
@@ -54799,7 +54984,7 @@ index 857edadb1e6..6728b19fc16 100644
      EsdeAnim anim;
      int fd = open(path.c_str(), O_RDONLY);
      if (fd < 0) { mEsdeAnimCache[path] = anim; return nullptr; }
-@@ -804,10 +1817,15 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
+@@ -804,10 +1818,15 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
          }
      }
      size_t stride = AImageDecoder_getMinimumStride(dec);
@@ -54816,7 +55001,7 @@ index 857edadb1e6..6728b19fc16 100644
          if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) != ANDROID_IMAGE_DECODER_SUCCESS)
              break;
          const unsigned char* up = buf.data();
-@@ -836,47 +1854,58 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
+@@ -836,47 +1855,58 @@ const NanoMenu::EsdeAnim* NanoMenu::esdeAnimGet(const std::string& path) {
      AImageDecoder_delete(dec); close(fd);
      mEsdeAnimCache[path] = std::move(anim);
      auto& a = mEsdeAnimCache[path];
@@ -54907,7 +55092,7 @@ index 857edadb1e6..6728b19fc16 100644
      int iw, ih;
      auto dit = mEsdePngDims.find(path);
      if (dit != mEsdePngDims.end()) { iw = dit->second.first; ih = dit->second.second; }
-@@ -895,6 +1924,19 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
+@@ -895,6 +1925,19 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
      return out;
  }
  
@@ -54927,7 +55112,7 @@ index 857edadb1e6..6728b19fc16 100644
  // Resolve a game's media for an ES-DE imageType from the shared ES-DE downloaded_media tree
  // (downloaded_media/<system>/<subdir>/<rom-basename>.<ext>), the same files real ES-DE draws, so a
  // gamelist element that asks for a screenshot/marquee/titlescreen shows that instead of nano's single
-@@ -904,50 +1946,244 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
+@@ -904,50 +1947,244 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
  // Resolve the on-disk media file for a rom + ES-DE imageType (or "" if none exists), caching the
  // result per rom+type so the extension probe runs once. Shared by esdeGameMediaTex (to load the
  // texture) and the <gameselector> pick (to prefer a game that actually has the requested media).
@@ -55207,7 +55392,7 @@ index 857edadb1e6..6728b19fc16 100644
      auto tokens = imageType;
      size_t start = 0;
      while (start <= tokens.size() && found.empty()) {
-@@ -956,16 +2192,33 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
+@@ -956,16 +2193,33 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
          // trim
          while (!tok.empty() && (tok.front() == ' ')) tok.erase(tok.begin());
          while (!tok.empty() && (tok.back() == ' ')) tok.pop_back();
@@ -55248,7 +55433,7 @@ index 857edadb1e6..6728b19fc16 100644
          }
          if (comma == std::string::npos) break;
          start = comma + 1;
-@@ -974,21 +2227,18 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
+@@ -974,21 +2228,18 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
      return found;
  }
  
@@ -55282,7 +55467,7 @@ index 857edadb1e6..6728b19fc16 100644
  }
  
  GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string& imageType, float* outAR) {
-@@ -1002,7 +2252,25 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1002,7 +2253,25 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
          size_t a = imageType.find_first_not_of(" \t\r\n"), b = imageType.find_last_not_of(" \t\r\n");
          if (a != std::string::npos && imageType.compare(a, b - a + 1, "none") == 0) return 0;
      }
@@ -55308,7 +55493,7 @@ index 857edadb1e6..6728b19fc16 100644
      if (found.empty()) {
          // No ES-DE media of any listed type. nano's own scraper keeps two images per game, the 2D
          // box and a fanart, so they stand in where ES-DE would show the same kind of image: the box
-@@ -1024,9 +2292,7 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1024,9 +2293,7 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
              p = q + 1;
              if (tok.empty()) continue;
              any = true;
@@ -55319,7 +55504,7 @@ index 857edadb1e6..6728b19fc16 100644
              if (tok == "fanart" && se && !se->fan.empty()) {
                  EsdeSvg fa = esdeArtTex(se->fan, mWidth, mHeight);
                  if (fa.tex) {
-@@ -1041,6 +2307,13 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1041,6 +2308,13 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
          return 0;                                                   // let the caller draw text
      }
      EsdeSvg a = esdeArtTex(found, mWidth, mHeight);           // load + cache (decode-budgeted)
@@ -55333,7 +55518,7 @@ index 857edadb1e6..6728b19fc16 100644
      if (!a.tex) return 0;
      auto dit = mEsdePngDims.find(found);
      if (dit != mEsdePngDims.end() && dit->second.second > 0 && outAR)
-@@ -1048,74 +2321,386 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
+@@ -1048,74 +2322,386 @@ GLuint NanoMenu::esdeGameMediaTex(const std::string& romPath, const std::string&
      return a.tex;
  }
  
@@ -55771,7 +55956,7 @@ index 857edadb1e6..6728b19fc16 100644
  // ES-DE lastplayed: a <datetime metadata="lastplayed"> auto-enables displayRelative, so a set time
  // reads the relative age "N days/hours/minutes/seconds ago" (DateTimeComponent::getDisplayString).
  // The gamelist value is ISO basic YYYYMMDDThhmmss; parse it as UTC (timegm) and compare to now so the
-@@ -1137,12 +2722,14 @@ static std::string esdeLastPlayedString(const std::string& iso) {
+@@ -1137,12 +2723,14 @@ static std::string esdeLastPlayedString(const std::string& iso) {
      long dur = (long)(time(nullptr) - t);
      if (dur < 0) dur = 0;
      auto ago = [](long n, const char* one, const char* many) {
@@ -55791,7 +55976,7 @@ index 857edadb1e6..6728b19fc16 100644
  }
  
  // ES-DE playtime (FileData::getPlayTimeString): 1..119s -> "1 minute"; 2..119 min -> "N minutes";
-@@ -1151,16 +2738,20 @@ static std::string esdeLastPlayedString(const std::string& iso) {
+@@ -1151,16 +2739,20 @@ static std::string esdeLastPlayedString(const std::string& iso) {
  // element's <defaultValue> first (ES-DE substitutes it for the "unknown" default; TextComponent.cpp:388).
  static std::string esdePlayTimeString(const std::string& secsStr) {
      long secs = 0;
@@ -55818,7 +56003,7 @@ index 857edadb1e6..6728b19fc16 100644
      return out;
  }
  
-@@ -1168,7 +2759,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
+@@ -1168,7 +2760,7 @@ static std::string esdePlayTimeString(const std::string& secsStr) {
  // 0..5 star count rounded to a tenth (round(r / 0.1) / 10 * 5), so 0.8 -> "4", 0.7 -> "3.5". %g emits
  // the value with the shortest form (no trailing zeros), matching ES-DE's default stringstream output.
  static std::string esdeRatingValue(const std::string& rating) {
@@ -55827,7 +56012,7 @@ index 857edadb1e6..6728b19fc16 100644
      float stars = (std::round(r / 0.1f) / 10.0f) * 5.0f;
      char buf[16]; snprintf(buf, sizeof(buf), "%g", (double)stars);
      return buf;
-@@ -1203,6 +2794,7 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
+@@ -1203,6 +2795,7 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
      static const char* kDir = "/data/system/nano_esde_themes/.defaults";
      std::string path = std::string(kDir) + (filled ? "/star_filled.svg" : "/star_unfilled.svg");
      if (access(path.c_str(), R_OK) != 0) {
@@ -55835,7 +56020,7 @@ index 857edadb1e6..6728b19fc16 100644
          mkdir(kDir, 0755);
          if (FILE* f = fopen(path.c_str(), "wb")) {
              const char* svg = filled ? kStarFilledSvg : kStarUnfilledSvg;
-@@ -1215,19 +2807,103 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
+@@ -1215,19 +2808,103 @@ std::string NanoMenu::esdeDefaultStarPath(bool filled) {
  
  // ---------------------------------------------------------------- render
  
@@ -55943,7 +56128,7 @@ index 857edadb1e6..6728b19fc16 100644
  
      // ES-DE draws text flat - no drop shadow or outline (its Font has none). nano's drawText
      // otherwise adds an outline/shadow (mTextOutlineMode), so force flat here and restore on exit,
-@@ -1235,15 +2911,22 @@ void NanoMenu::renderEsde() {
+@@ -1235,15 +2912,22 @@ void NanoMenu::renderEsde() {
      const int esdePrevOutline = mTextOutlineMode;
      mTextOutlineMode = 2;
  
@@ -55971,7 +56156,7 @@ index 857edadb1e6..6728b19fc16 100644
  
      // mEsdeForceView lets a slide transition render either view (from the stored selection) so both
      // can be composited; 0 = follow the live mEsdeInGamelist.
-@@ -1251,6 +2934,10 @@ void NanoMenu::renderEsde() {
+@@ -1251,6 +2935,10 @@ void NanoMenu::renderEsde() {
      const bool gamelist = inGamelist && !mEsdeSysList.empty();
      const nanoesde::View* view =
          mEsdeDoc.valid() ? mEsdeDoc.view(gamelist ? "gamelist" : "system") : nullptr;
@@ -55982,7 +56167,7 @@ index 857edadb1e6..6728b19fc16 100644
  
      // In-game overlay scrim: when nano is the overlay layer composited over a still-running app
      // (mOverlayMode && !mOverlayWallpaper), the dispatcher clears the frame to a translucent black
-@@ -1260,40 +2947,34 @@ void NanoMenu::renderEsde() {
+@@ -1260,40 +2948,34 @@ void NanoMenu::renderEsde() {
      // full-screen so it still draws over the scrim; only a screen-covering opaque background element
      // is skipped (esdeCoversScreen below). When the app is exited (mOverlayWallpaper true) this is
      // false and the full opaque home draws as normal.
@@ -56034,7 +56219,7 @@ index 857edadb1e6..6728b19fc16 100644
      };
      auto colorOf = [&](const nanoesde::Element* e, const char* key,
                         float dr, float dg, float db, float da, float out[4]) {
-@@ -1307,7 +2988,8 @@ void NanoMenu::renderEsde() {
+@@ -1307,7 +2989,8 @@ void NanoMenu::renderEsde() {
      // (H/W)x too large.
      const float fontDim = (float)std::min(mWidth, mHeight);
      auto fontPx = [&](const nanoesde::Element* e, float defNorm) -> float {
@@ -56044,7 +56229,19 @@ index 857edadb1e6..6728b19fc16 100644
      };
      // True when an element is a screen-covering, effectively-opaque background (a theme wallpaper:
      // full-screen <image>/<video>/<animation> or a full-screen solid colour band). ES-DE has no
-@@ -1531,6 +3213,8 @@ void NanoMenu::renderEsde() {
+@@ -1443,7 +3126,10 @@ void NanoMenu::renderEsde() {
+         }
+ 
+         if (scrollMode) {
+-            scissorLogicalRect(x, y, boxW, boxH);
++            // A Thai tone mark of the first line stands above the inset of a theme with a tight line spacing.
++            const float over = !lines.empty() && nanothai::hasToneMark(lines[0].c_str())
++                                   ? fmaxf(0.0f, nanothai::aboveLine(emPx * mUserFontScale) - topInset) : 0.0f;
++            scissorLogicalRect(x, y - over, boxW, boxH + over);
+             for (int li = 0; li < (int)lines.size(); li++) {
+                 float ly = y + topInset - scrollY + li * lineH;
+                 if (ly > y + boxH || ly + lineH < y) continue;   // cull off-box lines
+@@ -1531,6 +3217,8 @@ void NanoMenu::renderEsde() {
                                 ? (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size() : 0)
                          : (int)mEsdeSysList.size();
          int sel = gamelist ? mEsdeGameSel : mEsdeSysSel;
@@ -56053,7 +56250,7 @@ index 857edadb1e6..6728b19fc16 100644
          auto label = [&](int i) -> std::string {
              if (gamelist) {
                  const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-@@ -1548,7 +3232,7 @@ void NanoMenu::renderEsde() {
+@@ -1548,7 +3236,7 @@ void NanoMenu::renderEsde() {
                  // shows it (GamelistBase), never the carousel/grid, and never in a favourites
                  // collection (nano has none). The star renders through nano's FA fallback face.
                  if (haveRom && !isCarousel && !isGrid &&
@@ -56062,7 +56259,7 @@ index 857edadb1e6..6728b19fc16 100644
                      std::string ind = primary->getS("indicators", std::string("symbols"));
                      if (ind == "ascii")     nm = "* " + nm;
                      else if (ind != "none") nm = "\xEF\x80\x85  " + nm;   // U+F005 + two spaces
-@@ -1560,7 +3244,7 @@ void NanoMenu::renderEsde() {
+@@ -1560,7 +3248,7 @@ void NanoMenu::renderEsde() {
              // fall back to nano's own name for a non-standard system.
              if (i < 0 || i >= (int)mEsdeSysList.size()) return std::string();
              const auto& s = mXmbSystems[mEsdeSysList[i]];
@@ -56071,7 +56268,7 @@ index 857edadb1e6..6728b19fc16 100644
              return full.empty() ? s.name : full;
          };
          // Per-cell rom path for the grid's cover art (reuses the sys.roms indexing).
-@@ -1571,8 +3255,19 @@ void NanoMenu::renderEsde() {
+@@ -1571,8 +3259,19 @@ void NanoMenu::renderEsde() {
          };
  
          if (count <= 0) {
@@ -56093,7 +56290,7 @@ index 857edadb1e6..6728b19fc16 100644
          } else if (isCarousel) {
              // ES-DE horizontal carousel (CarouselComponent): items sit at fixed positions
              // spaced by itemSpacing = ((size - itemSize*maxItemCount)/maxItemCount) + itemSize;
-@@ -1627,6 +3322,7 @@ void NanoMenu::renderEsde() {
+@@ -1627,6 +3326,7 @@ void NanoMenu::renderEsde() {
                  ? ((h - itemH * maxItemCount) / maxItemCount) + itemH
                  : ((w - itemW * maxItemCount) / maxItemCount) + itemW;
              if (spacing < 1.0f) spacing = isVertical ? itemH : itemW;
@@ -56101,7 +56298,7 @@ index 857edadb1e6..6728b19fc16 100644
              // ES-DE WHEEL carousels (verticalWheel / horizontalWheel): items are NOT laid out along a
              // straight axis. They sit co-located at the wheel centre (itemSpacing stays {0,0}) and each
              // one is rotated by itemRotation*distance about a pivot itemRotationOrigin*itemSize away, so
-@@ -1860,6 +3556,9 @@ void NanoMenu::renderEsde() {
+@@ -1860,6 +3560,9 @@ void NanoMenu::renderEsde() {
                  if (!isWheel && !isVertical && ss != 1.0f && itemVA == "top")
                      slotCy += itemH * (ss - 1.0f) * 0.5f;
                  int bw = (int)(itemW * ss), bh = (int)(itemH * ss);
@@ -56111,7 +56308,7 @@ index 857edadb1e6..6728b19fc16 100644
                  float ad = fabsf(distance);
                  float opacity = (distance == 0.0f || unfOpacity == 1.0f) ? 1.0f
                                : (ad >= 1.0f ? unfOpacity
-@@ -1891,9 +3590,10 @@ void NanoMenu::renderEsde() {
+@@ -1891,9 +3594,10 @@ void NanoMenu::renderEsde() {
                  };
                  if (!gamelist && !artTmpl.empty()) {
                      int sysIdx = mEsdeSysList[idx];
@@ -56125,7 +56322,7 @@ index 857edadb1e6..6728b19fc16 100644
                      if (art.tex) {
                          // ES-DE tints the focused item with imageSelectedColor when the theme sets
                          // it, and every other item with imageColor.
-@@ -1941,8 +3641,10 @@ void NanoMenu::renderEsde() {
+@@ -1941,8 +3645,10 @@ void NanoMenu::renderEsde() {
                  // skip the art entirely and let the label draw.
                  if (gamelist && primary->getS("imageType", std::string()) != "none") {
                      std::string rom = gameRom(idx);
@@ -56136,7 +56333,7 @@ index 857edadb1e6..6728b19fc16 100644
                      if (tex && ar > 0.0f && bw > 1 && bh > 1) {
                          float ic[4] = {imgC[0], imgC[1], imgC[2], imgC[3]};
                          if (idx == sel) primary->getColor("imageSelectedColor", ic);
-@@ -1985,7 +3687,7 @@ void NanoMenu::renderEsde() {
+@@ -1985,7 +3691,7 @@ void NanoMenu::renderEsde() {
                      if (bw > 1 && bh > 1) {
                          std::string di = primary->getPath("defaultImage");
                          if (!di.empty()) {
@@ -56145,7 +56342,7 @@ index 857edadb1e6..6728b19fc16 100644
                              if (da.tex) {
                                  float ic[4] = {imgC[0], imgC[1], imgC[2], imgC[3]};
                                  if (idx == sel) primary->getColor("imageSelectedColor", ic);
-@@ -2068,7 +3770,7 @@ void NanoMenu::renderEsde() {
+@@ -2068,7 +3774,7 @@ void NanoMenu::renderEsde() {
              // (romBoxartTex self-caps at 96). Saturation is applied via the FX shader per cell
              // (below); brightness/gradients are still no-ops; dimming folds into the RGB tint,
              // opacity into alpha.
@@ -56154,7 +56351,7 @@ index 857edadb1e6..6728b19fc16 100644
              auto mixf = [](float a, float b, float t) { return a + (b - a) * t; };
              // ES-DE grid imageSaturation / unfocusedItemSaturation (GridComponent): every cover is
              // desaturated toward these, per-cell by focus. Constant for the element; the per-cell
-@@ -2107,6 +3809,7 @@ void NanoMenu::renderEsde() {
+@@ -2107,6 +3813,7 @@ void NanoMenu::renderEsde() {
              float spY = primary->has("itemSpacing")
                          ? clampf(primary->getPair("itemSpacing", 1, 0.0f), 0.0f, 0.1f) * mHeight
                          : (itemScale < 1.0f ? 0.0f : ((itemScale - 1.0f) * itemH) * 0.5f);
@@ -56162,7 +56359,7 @@ index 857edadb1e6..6728b19fc16 100644
              float hMargin = 0.0f, vMargin = 0.0f;
              if (itemScale >= 1.0f) {
                  hMargin = (itemW * (scaleInwards ? 1.0f : itemScale) - itemW) * 0.5f;
-@@ -2114,7 +3817,8 @@ void NanoMenu::renderEsde() {
+@@ -2114,7 +3821,8 @@ void NanoMenu::renderEsde() {
              }
              int columns = 0;
              { float acc = hMargin * 2.0f;
@@ -56172,7 +56369,7 @@ index 857edadb1e6..6728b19fc16 100644
              if (columns < 1) columns = 1;
              mEsdeGridColumns = columns;
              int rowsTotal = (count + columns - 1) / columns;
-@@ -2123,7 +3827,8 @@ void NanoMenu::renderEsde() {
+@@ -2123,7 +3831,8 @@ void NanoMenu::renderEsde() {
              visRows -= (vMargin / h) * visRows * 2.0f;
              visRows += (spY / h) * visRows;
              if (!fractionalRows) visRows = floorf(visRows);
@@ -56182,7 +56379,7 @@ index 857edadb1e6..6728b19fc16 100644
  
              // Scroll toward the cursor's row (clamped, no wrap = LIST_PAUSE_AT_END).
              int cursorRow = sel / columns;
-@@ -2216,7 +3921,10 @@ void NanoMenu::renderEsde() {
+@@ -2216,7 +3925,10 @@ void NanoMenu::renderEsde() {
                      else if (col == columns - 1) ccx -= (itemW * 0.5f) * (scale - 1.0f);
                  }
                  float cellW = itemW * scale, cellH = itemH * scale;
@@ -56193,7 +56390,7 @@ index 857edadb1e6..6728b19fc16 100644
                  // ES-DE grid selector (GridComponent): a selectorImage tinted by selectorColor if the
                  // theme sets one, else a selectorColor rounded rect. selectorLayer chooses the draw
                  // order relative to the cell background box and the cell art (GridComponent.h
-@@ -2235,7 +3943,7 @@ void NanoMenu::renderEsde() {
+@@ -2235,7 +3947,7 @@ void NanoMenu::renderEsde() {
                      float selc[4]; bool hasCol = primary->getColor("selectorColor", selc);
                      std::string selImg = primary->getPath("selectorImage");
                      if (!selImg.empty()) {
@@ -56202,7 +56399,7 @@ index 857edadb1e6..6728b19fc16 100644
                          if (si.tex) {
                              float r = hasCol ? selc[0] : 1.0f, g = hasCol ? selc[1] : 1.0f,
                                    b = hasCol ? selc[2] : 1.0f, aa = hasCol ? selc[3] : 1.0f;
-@@ -2267,7 +3975,8 @@ void NanoMenu::renderEsde() {
+@@ -2267,7 +3979,8 @@ void NanoMenu::renderEsde() {
                      if (!bgImg.empty()) {
                          float bgScale = clampf(primary->getF("backgroundRelativeScale", 1.0f), 0.2f, 1.0f);
                          float bw2 = cellW * bgScale, bh2 = cellH * bgScale;
@@ -56212,7 +56409,7 @@ index 857edadb1e6..6728b19fc16 100644
                          if (bi.tex) {
                              bgTex = bi.tex;
                              float t[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-@@ -2299,12 +4008,15 @@ void NanoMenu::renderEsde() {
+@@ -2299,12 +4012,15 @@ void NanoMenu::renderEsde() {
                      int cellSys = (i >= 0 && i < (int)mEsdeSysList.size()) ? mEsdeSysList[i] : -1;
                      float relS = clampf(primary->getF("imageRelativeScale", 1.0f), 0.2f, 1.0f);
                      int bW = (int)(cellW * relS), bH = (int)(cellH * relS);
@@ -56231,7 +56428,7 @@ index 857edadb1e6..6728b19fc16 100644
                          // The focused cell uses imageSelectedColor (adroit tints it dark so the
                          // logo reads against the light selector); others use imageColor.
                          float ic[4] = {1, 1, 1, 1};
-@@ -2335,7 +4047,7 @@ void NanoMenu::renderEsde() {
+@@ -2335,7 +4051,7 @@ void NanoMenu::renderEsde() {
                          std::string s;
                          if (cellSys >= 0 && cellSys < (int)mXmbSystems.size()) {
                              const auto& gsys = mXmbSystems[cellSys];
@@ -56240,7 +56437,7 @@ index 857edadb1e6..6728b19fc16 100644
                              if (s.empty()) s = gsys.name;
                          }
                          esdeLetterCase(s, glc);
-@@ -2410,7 +4122,8 @@ void NanoMenu::renderEsde() {
+@@ -2410,7 +4126,8 @@ void NanoMenu::renderEsde() {
                          if (se && !se->box.empty()) anyPending = true;
                      }
                      EsdeSvg d{};
@@ -56250,7 +56447,7 @@ index 857edadb1e6..6728b19fc16 100644
                      if (d.tex) drawCell(d.tex, ccx - d.w * 0.5f, ccy - d.h * 0.5f, (float)d.w, (float)d.h, dim, dim, dim, opacity);
                      else {
                          float tbg[4];
-@@ -2479,14 +4192,16 @@ void NanoMenu::renderEsde() {
+@@ -2479,14 +4196,16 @@ void NanoMenu::renderEsde() {
              // Art Book Next's 4:3 gamelist sets 1.944, so honor the theme value (clamped) rather
              // than a hardcoded 1.5, which was packing the rows too tightly.
              float lineSp = primary->getF("lineSpacing", 1.5f);
@@ -56268,7 +56465,11 @@ index 857edadb1e6..6728b19fc16 100644
              int first = sel - rows / 2; if (first < 0) first = 0;
              if (first > count - rows) first = count - rows > 0 ? count - rows : 0;
              float primC[4]; colorOf(primary, "primaryColor", 0.85f, 0.85f, 0.85f, 1, primC);
-@@ -2537,6 +4252,7 @@ void NanoMenu::renderEsde() {
+@@ -2534,9 +4253,11 @@ void NanoMenu::renderEsde() {
+             // ES-DE clips textlist rows to the element bounds so a long game name can't bleed past
+             // the list; keep every row inside (x,y,w,h).
+             if (w > 1 && h > 1) scissorLogicalRect(x, y, w, h);
++            float clipY = y;   // higher for a first row with a Thai tone mark, which stands above the row
              for (int r = 0; r < rows && first + r < count; r++) {
                  int i = first + r;
                  float ry = y + r * rowH;
@@ -56276,7 +56477,33 @@ index 857edadb1e6..6728b19fc16 100644
                  bool cur = (i == sel);
                  std::string lbl = label(i);
                  esdeLetterCase(lbl, tlCase);
-@@ -2666,10 +4382,9 @@ void NanoMenu::renderEsde() {
+@@ -2625,6 +4346,10 @@ void NanoMenu::renderEsde() {
+                 // default lineSpacing 1.5 while removing the row sink for larger lineSpacing.
+                 float availW = w - padX * 2;
+                 float ty = ry + (entryBoxH - glyphH) * 0.5f;
++                if (r == 0 && w > 1 && h > 1 && nanothai::hasToneMark(lbl.c_str())) {
++                    clipY = std::min(y, ty - nanothai::aboveLine(glyphH * mUserFontScale));
++                    scissorLogicalRect(x, clipY, w, y + h - clipY);
++                }
+                 float tw = cur ? measureText(lbl.c_str(), sc, faceOf(primary)) : 0.0f;
+                 // ES-DE TextListComponent marquees the SELECTED entry when its text overflows the
+                 // element width (mHorizontalScrolling defaults on): after a delay it scrolls left at a
+@@ -2651,12 +4376,12 @@ void NanoMenu::renderEsde() {
+                     float st2 = scT + retT, off = 0.0f;
+                     if (t >= delay && st2 > 0.0f && t < delay + st2)
+                         off = (tw + retLen) * (t - delay) / st2;
+-                    scissorLogicalRect(x + padX, y, availW, h);   // clip to the entry text box
++                    scissorLogicalRect(x + padX, clipY, availW, y + h - clipY);   // clip to the entry text box
+                     drawText(lbl.c_str(), x + padX - off, ty, sc,
+                              col[0], col[1], col[2], col[3], faceOf(primary));
+                     drawText(lbl.c_str(), x + padX - off + tw + retLen, ty, sc,
+                              col[0], col[1], col[2], col[3], faceOf(primary));
+-                    scissorLogicalRect(x, y, w, h);   // restore the row scissor for later entries
++                    scissorLogicalRect(x, clipY, w, y + h - clipY);   // restore the row scissor for later entries
+                     mEsdeWantsFastFrame = true; mDisplayDirty = true;
+                 } else {
+                     drawAligned(lbl, x + padX, ty, availW, sc, align, col, faceOf(primary));
+@@ -2666,10 +4391,9 @@ void NanoMenu::renderEsde() {
          }
      };
  
@@ -56290,7 +56517,7 @@ index 857edadb1e6..6728b19fc16 100644
  
      // ES-DE's SystemView/GamelistView keep exactly ONE primary navigation element per view (the
      // first textlist/carousel/grid by name, skipping the rest), so a variant that layers a
-@@ -2691,7 +4406,11 @@ void NanoMenu::renderEsde() {
+@@ -2691,7 +4415,11 @@ void NanoMenu::renderEsde() {
                             ? mEsdeSysList[mEsdeSysSel] : -1;
      // Pull the focused system's ES-DE gamelist.xml metadata (once) so the metadata elements below
      // read the same description/rating/date/etc as real ES-DE rather than nano's own scrape store.
@@ -56303,7 +56530,7 @@ index 857edadb1e6..6728b19fc16 100644
      auto esdeGsRom = [&](const std::string& selName, const std::string& imageType) -> std::string {
          if (esdeGsSel.empty() || esdeFocSys < 0 || esdeFocSys >= (int)mXmbSystems.size()) return std::string();
          const auto& roms = mXmbSystems[esdeFocSys].roms;
-@@ -2699,19 +4418,36 @@ void NanoMenu::renderEsde() {
+@@ -2699,19 +4427,36 @@ void NanoMenu::renderEsde() {
          // Stable starting pick (hashed so it does not flicker per frame). Prefer a game that actually
          // has the requested media so a background screenshot renders even on a sparsely-scraped
          // library: scan from the pick, returning the first rom whose media exists; else the raw pick.
@@ -56345,7 +56572,7 @@ index 857edadb1e6..6728b19fc16 100644
          // scope=none hides an element in this view (ABN hides the clock in gamelist);
          // scope=menu elements only show over a menu, which this view path never draws.
          const std::string& scope = e->getS("scope", std::string());
-@@ -2815,6 +4551,7 @@ void NanoMenu::renderEsde() {
+@@ -2815,6 +4560,7 @@ void NanoMenu::renderEsde() {
                                      ? esdeResolveSystemPath(rawPath, focSys) : rawPath;
                  if (boxW >= 1.0f && boxH >= 1.0f && !p.empty()) {
                      EsdeSvg a = esdeArtTex(p, (int)boxW, (int)boxH);   // loads tex + caches native dims
@@ -56353,7 +56580,7 @@ index 857edadb1e6..6728b19fc16 100644
                      if (a.tex) {
                          int iw = a.w, ih = a.h;                        // fall back to fitted aspect
                          auto dit = mEsdePngDims.find(p);
-@@ -2880,6 +4617,7 @@ void NanoMenu::renderEsde() {
+@@ -2880,6 +4626,7 @@ void NanoMenu::renderEsde() {
                  if (szx == 0.0f && szy > 0.0f) rw = (int)(h * 8.0f);
                  else if (szy == 0.0f && szx > 0.0f) rh = (int)(w * 8.0f);
                  EsdeSvg a = esdeArtTex(p, rw, rh);
@@ -56361,7 +56588,7 @@ index 857edadb1e6..6728b19fc16 100644
                  if (!a.tex) return false;
                  if (stretch) {
                      drawImg(a.tex, x + xoff, y, w, h, c[0], c[1], c[2], c[3], rotRad);
-@@ -2910,6 +4648,7 @@ void NanoMenu::renderEsde() {
+@@ -2910,6 +4657,7 @@ void NanoMenu::renderEsde() {
              if (!rawPath.empty() && drawSysImage(focSys, 0.0f)) continue;
              // No static art: bind the scraped cover (gamelist imageType), else the default.
              GLuint tex = 0; float coverAr = 1.0f;
@@ -56369,7 +56596,7 @@ index 857edadb1e6..6728b19fc16 100644
              if (e->has("imageType")) {
                  // The navigated game, or a gameselector-picked game (system-view background art).
                  std::string iRom = curRom;
-@@ -2927,6 +4666,7 @@ void NanoMenu::renderEsde() {
+@@ -2927,6 +4675,7 @@ void NanoMenu::renderEsde() {
                  if (!iRom.empty())
                      tex = esdeGameMediaTex(iRom, imgType, &coverAr);
              }
@@ -56377,7 +56604,7 @@ index 857edadb1e6..6728b19fc16 100644
              if (!tex) {
                  // ES-DE loads <default> through the SAME setImage/resize path as the resolved media
                  // (ImageComponent::setDefaultImage), so the fallback honors the element's size/maxSize/
-@@ -3110,13 +4850,9 @@ void NanoMenu::renderEsde() {
+@@ -3110,13 +4859,9 @@ void NanoMenu::renderEsde() {
              // entry or search filters here, so the folder/filter string variants are not emitted.
              if (t == "gamelistinfo" && !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()) {
                  const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
@@ -56392,7 +56619,7 @@ index 857edadb1e6..6728b19fc16 100644
                  s = "\xEF\x84\x9B " + std::to_string(total) +      // U+F11B controller
                      "  \xEF\x80\x85 " + std::to_string(favs);      // U+F005 star
              }
-@@ -3171,7 +4907,7 @@ void NanoMenu::renderEsde() {
+@@ -3171,7 +4916,7 @@ void NanoMenu::renderEsde() {
                      if (md == "sourceSystemName" || md == "systemName") s = sys.name;
                      else {
                          std::string full =
@@ -56401,7 +56628,7 @@ index 857edadb1e6..6728b19fc16 100644
                          s = full.empty() ? sys.name : full;
                      }
                  }
-@@ -3187,7 +4923,7 @@ void NanoMenu::renderEsde() {
+@@ -3187,7 +4932,7 @@ void NanoMenu::renderEsde() {
                  // <systemdata>fullname</systemdata> title (artflix/ps5-menu/xmb-menu/codywheel
                  // system-name) resolved empty and vanished. Map "name" to the internal key and
                  // "fullname" through nano's ES-DE full-name table (the same lookup the carousel uses).
@@ -56410,7 +56637,7 @@ index 857edadb1e6..6728b19fc16 100644
                  if (sd == "name") s = !sysKey.empty() ? sysKey : sys.name;
                  else if (sd == "fullname") { s = esdeSystemFullName(sysKey); if (s.empty()) s = sys.name; }
                  else if (sd.rfind("gamecount", 0) == 0) {
-@@ -3197,20 +4933,18 @@ void NanoMenu::renderEsde() {
+@@ -3197,20 +4942,18 @@ void NanoMenu::renderEsde() {
                      // emit the raw number. A game counts as a favorite from nano's own store or the
                      // ES-DE <favorite> metadata (the focused system's gamelist is already loaded).
                      int total = (int)sys.roms.size();
@@ -56439,7 +56666,7 @@ index 857edadb1e6..6728b19fc16 100644
                  }
              }
              // ES-DE: a metadata/systemdata-bound text with no value falls back to <defaultValue>
-@@ -3229,7 +4963,7 @@ void NanoMenu::renderEsde() {
+@@ -3229,7 +4972,7 @@ void NanoMenu::renderEsde() {
                      const std::string& md = e->getS("metadata", std::string());
                      if (md == "genre" || md == "developer" || md == "publisher" ||
                          md == "players" || md == "playtime")
@@ -56448,7 +56675,7 @@ index 857edadb1e6..6728b19fc16 100644
                  }
              }
              if (!s.empty()) {
-@@ -3418,16 +5152,19 @@ void NanoMenu::renderEsde() {
+@@ -3418,16 +5161,19 @@ void NanoMenu::renderEsde() {
              if (noImageType) {
                  float vsx = e->getPair("size", 0, 0.0f), vsy = e->getPair("size", 1, 0.0f);
                  if (vsx * vsy >= 0.2f) {
@@ -56475,7 +56702,7 @@ index 857edadb1e6..6728b19fc16 100644
                      }
                  }
              }
-@@ -3476,11 +5213,6 @@ void NanoMenu::renderEsde() {
+@@ -3476,11 +5222,6 @@ void NanoMenu::renderEsde() {
              // than standing in with the scraped cover, matching what the control shows when a game
              // has no video (aura/xmb-menu/ps5-menu game-video regions). A mixed list keeps its
              // cover-family fallback below; only the whole-string "none" is suppressed.
@@ -56487,7 +56714,7 @@ index 857edadb1e6..6728b19fc16 100644
              std::string vRom = curRom;
              if (vRom.empty()) {
                  std::string gs = e->getS("gameselector", std::string());
-@@ -3491,7 +5223,70 @@ void NanoMenu::renderEsde() {
+@@ -3491,7 +5232,70 @@ void NanoMenu::renderEsde() {
              const bool fullBg = (boxW <= 1.0f || boxH <= 1.0f);
              if (fullBg) { boxW = (float)mWidth; boxH = (float)mHeight; }
              bool drewVideo = false;
@@ -56559,7 +56786,7 @@ index 857edadb1e6..6728b19fc16 100644
                  float ar = 1.0f;
                  GLuint tex = esdeGameMediaTex(vRom, vImgType, &ar);
                  if (tex && ar > 0.0f) {
-@@ -3582,7 +5377,7 @@ void NanoMenu::renderEsde() {
+@@ -3582,7 +5386,7 @@ void NanoMenu::renderEsde() {
              if (!curRom.empty()) {
                  const ScrapeEntry* se = esdeMetaFor(curRom);
                  if (se && !se->rating.empty()) {
@@ -56568,7 +56795,7 @@ index 857edadb1e6..6728b19fc16 100644
                      if (frac > 20.0f) frac /= 100.0f;       // 0..100
                      else if (frac > 5.0f) frac /= 20.0f;    // 0..20 (ScreenScraper raw)
                      else if (frac > 1.0f) frac /= 5.0f;     // 0..5
-@@ -3644,21 +5439,15 @@ void NanoMenu::renderEsde() {
+@@ -3644,21 +5448,15 @@ void NanoMenu::renderEsde() {
                  }
              }
  
@@ -56595,7 +56822,7 @@ index 857edadb1e6..6728b19fc16 100644
                  // datetime: a per-game metadata date, NOT the current time. nano shows the scraped
                  // release date and the ES-DE gamelist lastplayed (playtime is a text element below).
                  const std::string& md = e->getS("metadata", std::string());
-@@ -3713,13 +5502,13 @@ void NanoMenu::renderEsde() {
+@@ -3713,13 +5511,13 @@ void NanoMenu::renderEsde() {
                      // With no <defaultValue>, a relative lastplayed on a never-played game reads
                      // "never" (DateTimeComponent.cpp:96).
                      if (s.empty() && md == "lastplayed" && e->getB("displayRelative", true))
@@ -56611,7 +56838,7 @@ index 857edadb1e6..6728b19fc16 100644
                  }
              }
              // ES-DE datetime/clock inherit TextComponent's letterCase (uppercase/lowercase/
-@@ -3742,9 +5531,8 @@ void NanoMenu::renderEsde() {
+@@ -3742,9 +5540,8 @@ void NanoMenu::renderEsde() {
                  // the box to one line. A datetime value that sits just below a label (showcase's
                  // RELEASED: over its release year) must therefore centre in its size box, or it rides
                  // up and overlaps the label. Reuse the text branch's centre seating for the sized box;
@@ -56623,7 +56850,7 @@ index 857edadb1e6..6728b19fc16 100644
                  if (sizedDate) {
                      float emPx = sc * (float)FONT_CHAR_H;
                      int capRpx = (int)lroundf(emPx); if (capRpx < 6) capRpx = 6;
-@@ -3765,7 +5553,7 @@ void NanoMenu::renderEsde() {
+@@ -3765,7 +5562,7 @@ void NanoMenu::renderEsde() {
              }
  
          } else if (t == "helpsystem") {
@@ -56632,7 +56859,7 @@ index 857edadb1e6..6728b19fc16 100644
  
          } else if (t == "systemstatus") {
              esdeDrawSystemStatus(e);
-@@ -3811,12 +5599,12 @@ void NanoMenu::renderEsde() {
+@@ -3811,12 +5608,12 @@ void NanoMenu::renderEsde() {
              std::vector<ActiveBadge> active;
              for (auto& slot : slots) {
                  bool on = false; std::string ctrl;
@@ -56647,7 +56874,7 @@ index 857edadb1e6..6728b19fc16 100644
                  else if (slot == "controller") { if (meta && !meta->controller.empty()) { on = true; ctrl = meta->controller; } }
                  // folder / collection: nano's ES-DE gamelist has no folder entries or collection
                  // editing, so those slots never activate (matches an empty-metadata game).
-@@ -3892,8 +5680,10 @@ void NanoMenu::renderEsde() {
+@@ -3892,8 +5689,10 @@ void NanoMenu::renderEsde() {
                                         (float)a.w, (float)a.h, bc[0], bc[1], bc[2], bc[3]);
                  // Controller overlay: the specific controller icon, scaled by controllerSize, centred.
                  if (active[i].slot == "controller" && !active[i].controller.empty()) {
@@ -56659,7 +56886,7 @@ index 857edadb1e6..6728b19fc16 100644
                          cp = esdeAssetPath("controllers", "unknown.svg");
                      int os = (int)roundf(bs * ctrlSize); if (os < 1) os = 1;
                      EsdeSvg ov = esdeArtTex(cp, os, os);
-@@ -3910,7 +5700,7 @@ void NanoMenu::renderEsde() {
+@@ -3910,7 +5709,7 @@ void NanoMenu::renderEsde() {
      // cluster (top-right Bluetooth / Wi-Fi / battery icon + battery %) is gated only by hardware
      // presence and the SystemStatus* settings, all of which default ON, so a theme like SimpleMenu
      // that omits <systemstatus> still shows the status bar on real ES-DE. The default clock is gated
@@ -56668,7 +56895,7 @@ index 857edadb1e6..6728b19fc16 100644
      // default element and route it through the same draw path so every theme matches the control.
      bool viewHasStatus = false, viewHasClock = false;
      for (const nanoesde::Element* e : view->drawOrder) {
-@@ -3936,10 +5726,10 @@ void NanoMenu::renderEsde() {
+@@ -3936,10 +5735,10 @@ void NanoMenu::renderEsde() {
      if (!viewHasClock && esdeShowClock) {
          // DateTimeComponent clock defaults (DateTimeComponent.cpp:191-204): pos {0.018,0.016},
          // origin {0,0}, FONT_SIZE_SMALL (0.035*min(W,H)), white, format "%H:%M".
@@ -56683,7 +56910,7 @@ index 857edadb1e6..6728b19fc16 100644
      }
      mTextOutlineMode = esdePrevOutline;
  }
-@@ -3967,10 +5757,23 @@ void NanoMenu::esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, flo
+@@ -3967,10 +5766,23 @@ void NanoMenu::esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, flo
                      rv * mWidth, bg[0], bg[1], bg[2], bg[3]);
  }
  
@@ -56709,7 +56936,7 @@ index 857edadb1e6..6728b19fc16 100644
      static const std::map<std::string, std::string> m = {
          {"a", "button_a_XBOX"}, {"b", "button_b_XBOX"}, {"x", "button_x_XBOX"},
          {"y", "button_y_XBOX"}, {"start", "button_start_XBOX"}, {"back", "button_back_XBOX"},
-@@ -3984,13 +5787,16 @@ static std::string esdeHelpCustomKey(const std::string& id) {
+@@ -3984,13 +5796,16 @@ static std::string esdeHelpCustomKey(const std::string& id) {
  }
  
  // Absolute path to the ES-DE built-in help button graphic for a prompt id (XBOX/generic set,
@@ -56728,7 +56955,7 @@ index 857edadb1e6..6728b19fc16 100644
          {"up/down/left/right", "dpad_all.svg"}, {"lr", "button_lr.svg"},
          {"ltrt", "button_ltrt.svg"}, {"l", "button_l.svg"}, {"r", "button_r.svg"},
          {"lt", "button_lt.svg"}, {"rt", "button_rt.svg"}, {"thumbstickclick", "thumbstick.svg"},
-@@ -4000,43 +5806,23 @@ std::string NanoMenu::esdeHelpIconPath(const std::string& id) {
+@@ -4000,43 +5815,23 @@ std::string NanoMenu::esdeHelpIconPath(const std::string& id) {
      return esdeAssetPath("help", it->second);
  }
  
@@ -56788,7 +57015,7 @@ index 857edadb1e6..6728b19fc16 100644
          // QuickSystemSelect (leftrightshoulders): the left/right dpad drives quick system-select
          // only when the gamelist primary does not itself consume left/right - a vertical carousel
          // or textlist - in which case the "left/right" dpad icon shows; a horizontal carousel or a
-@@ -4054,10 +5840,10 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4054,10 +5849,10 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          prompts.push_back({"a", "select"});
          prompts.push_back({"b", "back"});
          prompts.push_back({"x", "view media"});
@@ -56801,7 +57028,7 @@ index 857edadb1e6..6728b19fc16 100644
      } else {
          // The "choose" icon tracks the system view's primary: a vertical carousel or a textlist
          // navigates up/down, a horizontal carousel left/right, a grid all four directions.
-@@ -4072,151 +5858,313 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
+@@ -4072,151 +5867,313 @@ void NanoMenu::esdeDrawHelp(const nanoesde::Element* e, bool gamelist,
          }
          prompts.push_back({chooseIcon, "choose"});
          prompts.push_back({"a", "select"});
@@ -57242,7 +57469,7 @@ index 857edadb1e6..6728b19fc16 100644
      // ES-DE's SystemStatusComponent default textRelativeScale is 0.9 (applyTheme), not 1.0.
      float rel = e->getF("textRelativeScale", 0.9f);
      float statusDim = (float)std::min(mWidth, mHeight);   // text + icons scale by the shorter dim
-@@ -4251,9 +6199,16 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4251,9 +6208,16 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
      };
  
      // Assemble items left-to-right in ES-DE's order: bluetooth, wifi, battery icon, battery percent.
@@ -57260,7 +57487,7 @@ index 857edadb1e6..6728b19fc16 100644
      auto addIcon = [&](const std::string& path) {
          if (path.empty()) return;
          EsdeSvg a = esdeArtTex(path, (int)iconBox, (int)iconBox);
-@@ -4301,6 +6256,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4301,6 +6265,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
      float ox = e->getPair("origin", 0, 1.0f), oy = e->getPair("origin", 1, 0.0f);
      float x0 = e->getPair("pos", 0, 0.982f) * mWidth - ox * total;
      float yTop = e->getPair("pos", 1, 0.016f) * mHeight - oy * rowH;
@@ -57268,7 +57495,7 @@ index 857edadb1e6..6728b19fc16 100644
  
      esdeDrawPlate(e, x0, yTop, total, rowH);
  
-@@ -4313,7 +6269,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4313,7 +6278,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
          } else {
              drawText(it.text.c_str(), cx, yTop + (rowH - glyphH) * 0.5f, sc,
                       col[0], col[1], col[2], col[3], statusFace);
@@ -57277,7 +57504,7 @@ index 857edadb1e6..6728b19fc16 100644
          }
      }
  }
-@@ -4322,11 +6278,18 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
+@@ -4322,11 +6287,18 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
  // XMB wave. A themed secondary view is a follow-up.
  void NanoMenu::renderEsdeSecondary() {
      // This pass starts with whatever GL state the ES-DE primary pass ended in, which can leave
@@ -57301,7 +57528,7 @@ index 857edadb1e6..6728b19fc16 100644
      // Over a live app (in-game scrim) leave the dispatcher's app-dim scrim clear untouched instead of
      // repainting an opaque backdrop, so the running app shows through the bottom panel too (mirrors
      // renderMinimaSecondary). The opaque fill returns once back at the launcher (mOverlayWallpaper).
-@@ -4372,6 +6335,7 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
+@@ -4372,6 +6344,7 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
  // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
  // self-contained; launching reuses the shared launchXmbGame() path.
  void NanoMenu::esdeNav(int dx, int dy) {
@@ -57309,7 +57536,7 @@ index 857edadb1e6..6728b19fc16 100644
      if (mEsdeXsActive) return;                 // ignore navigation while a view transition plays
      esdeRebuildSysList();
      if (mEsdeSysList.empty()) return;
-@@ -4448,18 +6412,210 @@ bool NanoMenu::esdeSelect() {
+@@ -4448,18 +6421,210 @@ bool NanoMenu::esdeSelect() {
      if (mEsdeGameSel >= 0 && mEsdeGameSel < (int)sys.roms.size()) {
          mXmbSystemIndex = mEsdeSysList[mEsdeSysSel];
          mXmbGameIndex = mEsdeGameSel;
@@ -57520,7 +57747,7 @@ index 857edadb1e6..6728b19fc16 100644
  // Apply the actual system<->gamelist state change. On entering a gamelist the grid cursor/scroll
  // are snapped so it does not ease in from the previous system's state.
  void NanoMenu::esdeApplyViewSwap(bool toGamelist) {
-@@ -4541,7 +6697,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4541,7 +6706,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
      GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
      GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp);
      GLboolean sciss = glIsEnabled(GL_SCISSOR_TEST);
@@ -57532,7 +57759,7 @@ index 857edadb1e6..6728b19fc16 100644
      mEsdeTextRotW = fw; mEsdeTextRotH = fh;
      glBindFramebuffer(GL_FRAMEBUFFER, mEsdeTextRotFbo);
      glViewport(0, 0, fw, fh);
-@@ -4566,6 +6725,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4566,6 +6734,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
  
  // renderEsde() wrapped with the active view transition. No transition -> straight passthrough.
  void NanoMenu::renderEsdeHome() {
@@ -60009,1052 +60236,3 @@ index 00000000000..17ee7aae77f
 +
 +}  // namespace trigpins
 +}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
-index b7a0e41b738..b6d18a9c4b4 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTsDemux.cpp
-@@ -18,19 +18,23 @@
- namespace android {
- 
- namespace {
--constexpr int kPkt = 188;
-+constexpr int kPkt = nanots::kPacket;
-+constexpr size_t kPcrScan = (size_t)kPkt * 300;   // ~56 KB; the clock comes at least every 0.1 s: 48 KB at most in a recording measured
- 
- // cc_data display-order reorder depth. Well above the MPEG-2 decode/display gap (a couple of
- // B-frames) so the oldest buffered picture is final before it is decoded; ~0.5s of latency at
- // 30fps, imperceptible for captions.
- constexpr size_t kCcReorderWindow = 16;
- 
--// 33-bit PCR base (90kHz) from the 6 PCR bytes; returns seconds (ignores the 27MHz ext).
--double pcrSeconds(const uint8_t* b) {
--    uint64_t base = ((uint64_t)b[0] << 25) | ((uint64_t)b[1] << 17) |
--                    ((uint64_t)b[2] << 9)  | ((uint64_t)b[3] << 1)  | (b[4] >> 7);
--    return (double)base / 90000.0;
--}
-+// What is held in memory, whatever the stream says. A 1 GB handheld plays these.
-+constexpr size_t kMaxVideoPes = 8u << 20;        // one coded picture: MPEG-2 has at most 1.2 MB
-+constexpr size_t kMaxAudioPes = 128u << 10;      // the format allows 64 KB
-+constexpr size_t kMaxAudioRest = 1u << 20;       // sound the decoder has not taken: seconds of it
-+constexpr size_t kMaxVideoQueue = 32u << 20;     // the pictures that wait for the feeder thread
-+constexpr size_t kMaxAudioQueue = 4u << 20;      // the sound that waits for its thread (live)
-+
-+int64_t ticksOf(double sec) { return (int64_t)(sec * (double)nanots::kSecond); }
-+double secondsOf(int64_t ticks) { return (double)ticks / (double)nanots::kSecond; }
- }  // namespace
- 
- NanoTsDemux::~NanoTsDemux() { close(); }
-@@ -47,17 +51,7 @@ static int findAlign(const uint8_t* buf, size_t n) {
- bool NanoTsDemux::open(const std::string& path) {
-     close();
-     mPath = path;
--    // Per-title state reset. This single NanoTsDemux instance is reused (close()+open())
--    // for every .ts title, but close()/stop()/workerFunc do NOT clear the PTS origin, the
--    // AC-3 stream rate, or the CEA-608 presence probe. Without this, the 2nd and later .ts
--    // titles inherit the 1st title's mPtsBaseUs (so position()/the seek bar/Resume are pinned
--    // near 0 or wildly offset, and the audio-master slew fights a bogus video clock) and its
--    // exhausted caption probe (mCcProbe==300 -> the new title's captions are never detected,
--    // or it falsely reports the previous title as having captions). Safe to reset here: close()
--    // has already joined any prior worker, so nothing else touches these members.
--    mPtsBaseUs = -1;
--    mAudioFirstPtsUs = -1;
--    mStreamRate = 48000;
-+    // This one object plays every title: nothing of the last one may stay. close() has joined its threads.
-     mCcSeen.store(false);
-     mCcProbe = 0;
-     int fd = ::open(path.c_str(), O_RDONLY);
-@@ -65,126 +59,105 @@ bool NanoTsDemux::open(const std::string& path) {
-     struct stat st;
-     if (fstat(fd, &st) != 0 || st.st_size <= 0) { ::close(fd); return false; }
-     mFileSize = st.st_size;
--
--    // Bounded head read for PSI + alignment + first PCR.
--    const size_t kHead = (size_t)kPkt * 4000;   // ~752 KB
--    std::vector<uint8_t> head(kHead);
--    ssize_t n = pread64(fd, head.data(), kHead, 0);
--    if (n < kPkt * 8) { ::close(fd); return false; }
--    mAlign = findAlign(head.data(), (size_t)n);
--    if (mAlign < 0) { ::close(fd); return false; }
--
--    if (!parsePsi(head.data(), (size_t)n)) { ::close(fd); return false; }
-+    mFd = fd;   // close() closes it on every way out below
-+
-+    // The head: the program's tables, the first picture's time, the first clock. A full ATSC channel sends
-+    // 750 KB in a third of a second, and its PMT may come only every 0.4 s: a second look reads more.
-+    std::vector<uint8_t> head;
-+    ssize_t n = 0;
-+    bool found = false;
-+    for (size_t packets : {4000, 16000}) {
-+        head.resize((size_t)kPkt * packets);
-+        n = pread64(fd, head.data(), head.size(), 0);
-+        if (n < kPkt * 8) break;
-+        mAlign = findAlign(head.data(), (size_t)n);
-+        if (mAlign < 0) break;
-+        found = parsePsi(head.data(), (size_t)n);
-+        if (found || n < (ssize_t)head.size()) break;
-+    }
-+    if (!found) { close(); return false; }
-     extractVideoCsd(head.data(), (size_t)n);   // H.264 SPS/PPS + dims (no-op for MPEG-2)
- 
--    // Bitrate from a LOCAL pair of PCRs in the head (first and last PCR within the head
--    // window). End-to-end (head-PCR vs tail-PCR) is unreliable here: HDHomeRun/ATSC
--    // captures have PCR discontinuities, so the span would be garbage (e.g. 70 min for a
--    // 47 min show). A local span of a second or two is essentially the instantaneous CBR.
--    mFirstPcr = -1.0;
--    off64_t firstPcrByte = mAlign, lastPcrByte = mAlign;
--    double lastHeadPcr = -1.0;
-+    // The first two points of the map; measure() reads the others.
-+    mMap.clear();
-+    int64_t lastPcr = -1;
-+    off64_t lastAt = 0;
-     for (ssize_t i = mAlign; i + kPkt <= n; i += kPkt) {
--        const uint8_t* p = &head[i];
--        if (p[0] != 0x47) continue;
--        if ((((p[1] & 0x1f) << 8) | p[2]) != mPcrPid) continue;
--        int afc = (p[3] >> 4) & 3;
--        if ((afc & 2) == 0 || p[4] == 0) continue;
--        if (!(p[5] & 0x10)) continue;
--        double pcr = pcrSeconds(&p[6]);
--        if (mFirstPcr < 0) { mFirstPcr = pcr; firstPcrByte = i; }
--        lastHeadPcr = pcr; lastPcrByte = i;
--    }
--    if (mFirstPcr >= 0 && lastHeadPcr > mFirstPcr && lastPcrByte > firstPcrByte) {
--        mBytesPerSec = (double)(lastPcrByte - firstPcrByte) / (lastHeadPcr - mFirstPcr);
--        mDurationSec = mBytesPerSec > 0 ? (double)mFileSize / mBytesPerSec : 0.0;
--    } else {
--        mBytesPerSec = 0.0;
--        mDurationSec = 0.0;
-+        const int64_t pcr = nanots::packetPcr(&head[(size_t)i], mPcrPid);
-+        if (pcr < 0) continue;
-+        if (lastPcr < 0) mMap.add(i, pcr);
-+        lastPcr = pcr; lastAt = i;
-     }
-+    if (lastPcr >= 0) {
-+        mMap.add(lastAt, lastPcr);
-+        mMap.finish(mFileSize);
-+    }
-+    mDurationSec = secondsOf(mMap.length());
- 
--    mFd = fd;
-     TLOGI("NanoTsDemux: open %s pmt=%d pcr=%d video=%d audio=%zu dur=%.1fs",
--          path.c_str(), mPmtPid, mPcrPid, mVideoPid, mAudio.size(), mDurationSec);
-+          path.c_str(), mTables.pmtPid(), mPcrPid, mVideoPid, mAudio.size(), mDurationSec);
-     for (size_t k = 0; k < mAudio.size(); k++)
-         TLOGI("NanoTsDemux:   audio[%zu] pid=%d lang=%s", k, mAudio[k].pid,
-               mAudio[k].lang.empty() ? "?" : mAudio[k].lang.c_str());
-     return true;
- }
- 
--// Shared PAT -> PMT parse over a head buffer (used by both the file open and the live HLS
--// open). Sets mPmtPid, mPcrPid, mVideoPid/mVideoStreamType and the audio track list. The
--// head must already be aligned (mAlign found). Returns false if no program is parseable.
--bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
--    // PAT -> first program's PMT pid.
--    mPmtPid = -1;
--    for (size_t i = mAlign; i + kPkt <= n && mPmtPid < 0; i += kPkt) {
--        const uint8_t* p = &head[i];
--        if (p[0] != 0x47) continue;
--        if ((((p[1] & 0x1f) << 8) | p[2]) != 0) continue;     // PAT pid 0
--        if (((p[1] >> 6) & 1) == 0) continue;                  // PUSI
--        int afc = (p[3] >> 4) & 3, off = 4;
--        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
--        off += 1 + p[off];                                     // pointer_field
--        if (off + 8 > kPkt) continue;
--        if (p[off] != 0x00) continue;                          // table_id PAT
--        int sl = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
--        int end = off + 3 + sl - 4;
--        if (end > kPkt) end = kPkt;
--        for (int j = off + 8; j + 4 <= end; j += 4) {
--            int pn = (p[j] << 8) | p[j + 1];
--            int ppid = ((p[j + 2] & 0x1f) << 8) | p[j + 3];
--            if (pn != 0) { mPmtPid = ppid; break; }
--        }
-+// Neither the head alone (the amount of data in a second changes all the time) nor first against last clock
-+// gives the length (HDHomeRun/ATSC captures have clock jumps: 70 min for a 47 min show), so the clock is
-+// read at 16 more places of the file.
-+void NanoTsDemux::measure() {
-+    if (mFd < 0 || mMap.empty()) return;
-+    constexpr int kPlaces = 16;
-+    std::vector<uint8_t> buf;
-+    for (int i = 1; i <= kPlaces; i++) {
-+        const off64_t from = (mFileSize - (off64_t)kPcrScan) / kPlaces * i;
-+        if (from <= mMap.lastByte()) continue;
-+        off64_t at = 0;
-+        const int64_t pcr = pcrFrom(from, buf, at);
-+        if (pcr >= 0) mMap.add(at, pcr);
-     }
--    if (mPmtPid < 0) return false;
--
--    // PMT -> PCR pid, video pid, audio tracks (with language).
--    mAudio.clear(); mVideoPid = -1; mPcrPid = -1; mVideoStreamType = 0;
--    for (size_t i = mAlign; i + kPkt <= n; i += kPkt) {
--        const uint8_t* p = &head[i];
--        if (p[0] != 0x47) continue;
--        if ((((p[1] & 0x1f) << 8) | p[2]) != mPmtPid) continue;
--        if (((p[1] >> 6) & 1) == 0) continue;
--        int afc = (p[3] >> 4) & 3, off = 4;
--        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
--        off += 1 + p[off];
--        if (off + 12 > kPkt) continue;
--        if (p[off] != 0x02) continue;                          // table_id PMT
--        int secLen = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
--        int secEnd = off + 3 + secLen;
--        if (secEnd > kPkt) continue;                           // single-packet PMT
--        mPcrPid = ((p[off + 8] & 0x1f) << 8) | p[off + 9];
--        int pil = ((p[off + 10] & 0x0f) << 8) | p[off + 11];
--        int es = off + 12 + pil, crcStart = secEnd - 4;
--        while (es + 5 <= crcStart) {
--            int stype = p[es];
--            int epid = ((p[es + 1] & 0x1f) << 8) | p[es + 2];
--            int esil = ((p[es + 3] & 0x0f) << 8) | p[es + 4];
--            int d = es + 5, dEnd = d + esil;
--            if (dEnd > crcStart) break;
--            std::string lang;
--            bool descAc3 = false;                              // AC-3 via registration/descriptor (DVB)
--            while (d + 2 <= dEnd) {                            // ES descriptors
--                int dt = p[d], dl = p[d + 1];
--                if (dt == 0x0a && dl >= 3)                     // ISO_639_language
--                    lang.assign((const char*)&p[d + 2], 3);
--                if (dt == 0x6a || dt == 0x7a) descAc3 = true;  // DVB AC-3 / E-AC-3 descriptor
--                d += 2 + dl;
--            }
--            bool isVideo = (stype == 0x01 || stype == 0x02 || stype == 0x1b || stype == 0x24);
--            bool isAc3   = (stype == 0x81) || descAc3;         // ATSC AC-3, or DVB-flagged
--            bool isAac   = (stype == 0x0f);                    // ISO/IEC 13818-7 AAC (ADTS)
--            if (isVideo && mVideoPid < 0) { mVideoPid = epid; mVideoStreamType = stype; }
--            if (isAc3 || isAac) {
--                AudioTrack t; t.pid = epid; t.streamType = isAc3 ? 0x81 : 0x0f; t.lang = lang;
--                mAudio.push_back(t);
-+    mMap.finish(mFileSize);
-+    mDurationSec = secondsOf(mMap.length());
-+    TLOGI("NanoTsDemux: measured %.1fs", mDurationSec);
-+}
-+
-+// Which streams there are, from the head (file and live HLS; mAlign is known), and the first picture's
-+// time, which is the player's zero. False when no program is named.
-+bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
-+    // The PAT's first program. A recording may hold one program while its PAT still lists the channel's
-+    // others: the next one is tried then. Twice through the head, as the PMT may come before the PAT.
-+    for (size_t which = 0;; which++) {
-+        mTables.start(which);
-+        for (int pass = 0; pass < 2 && !mTables.known(); pass++) {
-+            for (size_t i = (size_t)mAlign; i + kPkt <= n && !mTables.known(); i += kPkt) {
-+                nanots::TsPacket p;
-+                if (nanots::readPacket(&head[i], p)) mTables.feed(p, /*checked=*/false);
-             }
--            es = dEnd;
-         }
--        break;
-+        if (mTables.known()) break;
-+        if (which + 1 >= mTables.programs() || which >= 63) return false;
-+    }
-+    const nanots::TsProgram& prog = mTables.program();
-+    mPcrPid = prog.pcrPid;
-+    mVideoPid = prog.video.pid;
-+    mVideoStreamType = prog.video.pid >= 0 ? prog.video.type : 0;
-+    mAudio.clear();
-+    for (const nanots::TsStream& a : prog.audio) {
-+        AudioTrack t; t.pid = a.pid; t.streamType = a.type; t.lang = a.lang;
-+        mAudio.push_back(t);
-     }
--    return (mVideoPid >= 0 || !mAudio.empty());
-+    mTracks = prog.audio;
-+
-+    int64_t zero = -1;
-+    for (size_t i = (size_t)mAlign; i + kPkt <= n && zero < 0; i += kPkt) {
-+        nanots::TsPacket p;
-+        int64_t pts = 0;
-+        if (nanots::readPacket(&head[i], p) && p.start && p.pid == mVideoPid &&
-+            nanots::pesPts(p.payload, (size_t)p.len, pts))
-+            zero = pts;
-+    }
-+    mClock.start(zero);
-+    return true;
- }
- 
- // Extract the H.264 SPS/PPS (and frame dimensions) from the head so the fed HW decoder can
-@@ -192,92 +165,15 @@ bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
- // HLS segments are independently decodable, so SPS+PPS+IDR sit at the segment start, in the
- // head. Reassemble the video PID's bytes (TS payloads concatenated; the PES headers stay
- // inline but have forbidden_zero=1 so the NAL scan skips them) and pull the first SPS/PPS.
--namespace {
--// Minimal Annex-B + exp-golomb SPS parser for coded width/height (best-effort; 0 on failure).
--struct BitRdr {
--    const uint8_t* d; size_t n; size_t bit = 0;
--    BitRdr(const uint8_t* p, size_t len) : d(p), n(len) {}
--    int u1() { if (bit >= n * 8) return 0; int b = (d[bit >> 3] >> (7 - (bit & 7))) & 1; bit++; return b; }
--    uint32_t u(int k) { uint32_t v = 0; while (k--) v = (v << 1) | u1(); return v; }
--    uint32_t ue() { int z = 0; while (bit < n * 8 && u1() == 0 && z < 32) z++; return (z ? ((1u << z) - 1 + u(z)) : 0); }
--    int32_t se() { uint32_t k = ue(); return (k & 1) ? (int32_t)((k + 1) >> 1) : -(int32_t)(k >> 1); }
--};
--// Strip emulation-prevention 0x03 bytes from a NAL RBSP.
--static std::vector<uint8_t> unescapeRbsp(const uint8_t* p, size_t n) {
--    std::vector<uint8_t> o; o.reserve(n);
--    for (size_t i = 0; i < n; i++) {
--        if (i + 2 < n && p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 3) { o.push_back(0); o.push_back(0); i += 2; }
--        else o.push_back(p[i]);
--    }
--    return o;
--}
--static void parseSpsWh(const uint8_t* sps, size_t len, int& w, int& h) {
--    if (len < 4) return;
--    std::vector<uint8_t> rb = unescapeRbsp(sps + 1, len - 1);   // skip the 1-byte NAL header
--    BitRdr r(rb.data(), rb.size());
--    int profile = r.u(8); r.u(8); r.u(8);                       // profile, constraints, level
--    r.ue();                                                     // seq_parameter_set_id
--    if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 ||
--        profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138 ||
--        profile == 139 || profile == 134 || profile == 135) {
--        int chroma = r.ue();
--        if (chroma == 3) r.u1();                                // separate_colour_plane_flag
--        r.ue(); r.ue();                                         // bit_depth_luma/chroma minus8
--        r.u1();                                                 // qpprime_y_zero_transform_bypass
--        if (r.u1()) {                                           // seq_scaling_matrix_present
--            int lists = (chroma != 3) ? 8 : 12;
--            for (int i = 0; i < lists; i++) {
--                if (r.u1()) {                                   // scaling_list_present
--                    int sz = (i < 6) ? 16 : 64, last = 8, next = 8;
--                    for (int j = 0; j < sz; j++) {
--                        if (next != 0) { int delta = r.se(); next = (last + delta + 256) % 256; }
--                        last = (next == 0) ? last : next;
--                    }
--                }
--            }
--        }
--    }
--    r.ue();                                                     // log2_max_frame_num_minus4
--    int poc = r.ue();
--    if (poc == 0) r.ue();                                       // log2_max_pic_order_cnt_lsb_minus4
--    else if (poc == 1) {
--        r.u1(); r.se(); r.se();
--        int num = r.ue();
--        for (int i = 0; i < num; i++) r.se();
--    }
--    r.ue();                                                     // max_num_ref_frames
--    r.u1();                                                     // gaps_in_frame_num_value_allowed
--    int wMbs = r.ue() + 1;                                      // pic_width_in_mbs_minus1
--    int hMap = r.ue() + 1;                                      // pic_height_in_map_units_minus1
--    int frameMbsOnly = r.u1();
--    if (!frameMbsOnly) r.u1();                                  // mb_adaptive_frame_field
--    r.u1();                                                     // direct_8x8_inference
--    int cl = 0, cr = 0, ct = 0, cb = 0;
--    if (r.u1()) { cl = r.ue(); cr = r.ue(); ct = r.ue(); cb = r.ue(); }   // frame_cropping
--    int width = wMbs * 16;
--    int height = (2 - frameMbsOnly) * hMap * 16;
--    // crop units: 4:2:0 -> 2 horiz, 2*(2-frameMbsOnly) vert (approximate, the common case)
--    width  -= (cl + cr) * 2;
--    height -= (ct + cb) * 2 * (2 - frameMbsOnly);
--    if (width > 0 && width <= 8192 && height > 0 && height <= 8192) { w = width; h = height; }
--}
--}  // namespace
--
- void NanoTsDemux::extractVideoCsd(const uint8_t* head, size_t n) {
-     mVidSps.clear(); mVidPps.clear(); mVideoW = mVideoH = 0;
-     if (mVideoStreamType != 0x1b) return;   // H.264 only (HEVC csd extraction deferred)
-     // Concatenate the video PID's TS payloads from the head.
-     std::vector<uint8_t> es; es.reserve(96 * 1024);
-     for (size_t i = mAlign; i + kPkt <= n && es.size() < 96 * 1024; i += kPkt) {
--        const uint8_t* p = &head[i];
--        if (p[0] != 0x47) continue;
--        if ((((p[1] & 0x1f) << 8) | p[2]) != mVideoPid) continue;
--        int afc = (p[3] >> 4) & 3;
--        if (afc == 0 || afc == 2) continue;
--        int off = 4;
--        if (afc == 3) off += 1 + p[4];
--        if (off >= kPkt) continue;
--        es.insert(es.end(), p + off, p + kPkt);
-+        nanots::TsPacket p;
-+        if (!nanots::readPacket(&head[i], p) || p.pid != mVideoPid) continue;
-+        es.insert(es.end(), p.payload, p.payload + p.len);
-     }
-     // Walk Annex-B NAL units; capture the first SPS (type 7) and PPS (type 8).
-     static const uint8_t kStart[4] = {0, 0, 0, 1};
-@@ -300,7 +196,7 @@ void NanoTsDemux::extractVideoCsd(const uint8_t* head, size_t n) {
-                 if (type == 7 && mVidSps.empty()) {
-                     mVidSps.assign(kStart, kStart + 4);
-                     mVidSps.insert(mVidSps.end(), es.begin() + nalStart, es.begin() + next);
--                    parseSpsWh(&es[nalStart], nalLen, mVideoW, mVideoH);
-+                    nanots::spsSize(&es[nalStart], nalLen, mVideoW, mVideoH);
-                 } else if (type == 8 && mVidPps.empty()) {
-                     mVidPps.assign(kStart, kStart + 4);
-                     mVidPps.insert(mVidPps.end(), es.begin() + nalStart, es.begin() + next);
-@@ -329,10 +225,18 @@ bool NanoTsDemux::openFromHls(NanoHls* hls) {
-     if (!hls) return false;
-     auto fail = [&]() -> bool { hls->requestStop(); delete hls; mHls = nullptr; mLive = false; return false; };
-     mLive = true; mPath = "(live)";
--    mPtsBaseUs = -1; mAudioFirstPtsUs = -1; mStreamRate = 48000; mCcSeen.store(false); mCcProbe = 0;
-+    mCcSeen.store(false); mCcProbe = 0;
-     mHls = hls;
--    // Pre-buffer so the head holds a full PAT/PMT (+ H.264 SPS/PPS at the segment start).
--    for (int i = 0; i < 800 && hls->produced() < 256 * 1024; i++) usleep(10000);   // up to ~8s
-+    // Pre-buffer so the head holds a full PAT/PMT (+ H.264 SPS/PPS at the segment start): up to ~8 s, and
-+    // up to 25 s for the first byte. All waiting is here, where cancelOpen() and a dead channel end it;
-+    // readAt() would hold on for as long.
-+    mCancelOpen.store(false);
-+    for (int i = 0; i < 2500 && hls->produced() < 256 * 1024 && !hls->finished(); i++) {
-+        if (mCancelOpen.load()) return fail();
-+        if (i >= 800 && hls->produced() > 0) break;
-+        usleep(10000);
-+    }
-+    if (hls->produced() == 0) return fail();
-     const size_t kHead = (size_t)kPkt * 4000;   // ~752 KB
-     std::vector<uint8_t> head(kHead);
-     ssize_t n = readSrc(head.data(), kHead, 0);
-@@ -341,7 +245,7 @@ bool NanoTsDemux::openFromHls(NanoHls* hls) {
-     if (mAlign < 0) return fail();
-     if (!parsePsi(head.data(), (size_t)n)) return fail();
-     extractVideoCsd(head.data(), (size_t)n);
--    mFileSize = 0; mBytesPerSec = 0.0; mDurationSec = 0.0;   // live: no duration, no seek
-+    mFileSize = 0; mDurationSec = 0.0; mMap.clear();   // live: no duration, no seek
-     TLOGI("NanoTsDemux: openFromHls video=%d(%s %dx%d) audio=%zu sps=%zu pps=%zu",
-           mVideoPid, videoMime(), mVideoW, mVideoH, mAudio.size(), mVidSps.size(), mVidPps.size());
-     for (size_t k = 0; k < mAudio.size(); k++)
-@@ -356,8 +260,10 @@ void NanoTsDemux::close() {
-     if (mHls) { mHls->requestStop(); delete mHls; mHls = nullptr; }
-     mLive = false;
-     mVidSps.clear(); mVidPps.clear(); mVideoW = mVideoH = 0;
--    mAudio.clear();
--    mVideoPid = mPcrPid = mPmtPid = -1;
-+    mAudio.clear(); mTracks.clear();
-+    mTables = nanots::TsTables();
-+    mMap.clear();
-+    mVideoPid = mPcrPid = -1;
-     mDurationSec = 0.0;
-     { std::lock_guard<std::mutex> lk(mCueMx); mCues.clear(); }
- }
-@@ -371,65 +277,46 @@ const char* NanoTsDemux::videoMime() const {
-     }
- }
- 
--off64_t NanoTsDemux::estimateByteForTime(double sec) const {
--    if (mBytesPerSec <= 0 || sec <= 0) return mAlign;
--    off64_t b = (off64_t)(sec * mBytesPerSec);
--    if (b >= mFileSize) b = mFileSize - kPkt;
--    // align to a packet boundary relative to mAlign.
--    b -= (b - mAlign) % kPkt;
--    if (b < mAlign) b = mAlign;
--    return b;
--}
--
--// Accurate seek by PCR bisection (recorded .ts). The flat byte = sec*mBytesPerSec estimate uses a
--// single head-local bitrate, so on a VBR capture it undershoots badly for far seeks (the.americans:
--// a 1800s seek lands at content ~1441s). The PCR is strictly monotonic on these captures, so bisect
--// the byte range comparing the real PCR at each split against an absolute target. Reads only through
--// readSrc into a local buffer (no member-state change). Bounded to 18 iterations x a 300-packet scan
--// (~1MB I/O worst case). Falls back to the flat estimate when there is no usable PCR (no PCR PID /
--// no head PCR / target<=0), or the bisection fails to converge (non-monotonic or sparse-PCR capture)
--// so behavior is never worse than today for any other file. Live never reaches here (caller is !mLive).
--off64_t NanoTsDemux::pcrSeekByte(double targetSec) {
--    if (mPcrPid < 0 || mFirstPcr < 0 || targetSec <= 0 || mFileSize <= kPkt)
--        return estimateByteForTime(targetSec);
--    // Runtime seeks normalize video PTS to mPtsBaseUs (first video PTS); anchor the PCR target to the
--    // same origin. Before the first frame (Resume-on-open) mPtsBaseUs is -1, so use mFirstPcr.
--    double anchor = (mPtsBaseUs >= 0) ? (double)mPtsBaseUs / 1e6 : mFirstPcr;
--    double targetAbs = anchor + targetSec;
--    off64_t lo = mAlign, hi = mFileSize - kPkt;
--    off64_t best = estimateByteForTime(targetSec);
--    double bestErr = 1e18;
--    const size_t kScan = (size_t)kPkt * 300;     // ~56KB; the measured max PCR gap on the.americans is ~48KB
--    std::vector<uint8_t> buf(kScan);
--    for (int it = 0; it < 18 && hi - lo > 2 * kPkt; it++) {
--        off64_t mid = lo + (hi - lo) / 2;
--        mid -= (mid - mAlign) % kPkt;
--        if (mid < mAlign) mid = mAlign;
--        ssize_t n = readSrc(buf.data(), kScan, mid);
--        if (n < kPkt) { hi = mid; continue; }
--        // forward-scan for the next PCR on the PCR PID (same predicate as the head bitrate calc).
--        double pcr = -1.0; off64_t pcrByte = -1;
--        for (ssize_t i = 0; i + kPkt <= n; i += kPkt) {
--            const uint8_t* p = &buf[i];
--            if (p[0] != 0x47) continue;
--            if ((((p[1] & 0x1f) << 8) | p[2]) != mPcrPid) continue;
--            int afc = (p[3] >> 4) & 3;
--            if ((afc & 2) == 0 || p[4] == 0) continue;
--            if (!(p[5] & 0x10)) continue;
--            pcr = pcrSeconds(&p[6]); pcrByte = mid + i; break;
-+// The first program clock from byte `from` on, and the byte `at` it stands; -1 when there is none near.
-+int64_t NanoTsDemux::pcrFrom(off64_t from, std::vector<uint8_t>& buf, off64_t& at) {
-+    buf.resize(kPcrScan);
-+    const ssize_t n = readSrc(buf.data(), kPcrScan, from);
-+    if (n < 4 * kPkt) return -1;
-+    const int a = findAlign(buf.data(), (size_t)n);
-+    if (a < 0) return -1;
-+    for (ssize_t i = a; i + kPkt <= n; i += kPkt) {
-+        const int64_t pcr = nanots::packetPcr(&buf[(size_t)i], mPcrPid);
-+        if (pcr >= 0) { at = from + i; return pcr; }
-+    }
-+    return -1;
-+}
-+
-+// Where to read on for a seek (recorded .ts). The map says between which two of its points the time is and
-+// what the clock says there; halving that stretch finds it to half a second, across a clock that starts
-+// again. Where the clock jumps in the stretch, the map's own guess has to do. At most 18 reads of 56 KB.
-+off64_t NanoTsDemux::seekByte(double targetSec) {
-+    if (mMap.empty() || targetSec <= 0) return mAlign;
-+    const nanots::TsMap::Place place = mMap.find(ticksOf(targetSec));
-+    off64_t best = place.guess;
-+    if (place.pcr >= 0) {
-+        off64_t lo = place.lo, hi = place.hi, near = -1;
-+        int64_t nearest = 5 * nanots::kSecond;     // farther away than this is no find
-+        std::vector<uint8_t> buf;
-+        for (int it = 0; it < 18 && hi - lo > 2 * kPkt; it++) {
-+            const off64_t mid = lo + (hi - lo) / 2;
-+            off64_t at = 0;
-+            const int64_t pcr = pcrFrom(mid, buf, at);
-+            if (pcr < 0 || at >= hi) { hi = mid; continue; }      // none in between: search earlier
-+            const int64_t off = nanots::ptsDiff(pcr, place.pcr), size = off < 0 ? -off : off;
-+            if (size < nearest) { nearest = size; near = at; }
-+            if (size < nanots::kSecond / 2) break;                // close enough
-+            if (off < 0) lo = at + kPkt; else hi = mid;
-         }
--        if (pcr < 0) { hi = mid; continue; }      // no PCR in window (rare): search earlier
--        double err = pcr - targetAbs;
--        double ae = err < 0 ? -err : err;
--        if (ae < bestErr) { bestErr = ae; best = pcrByte; }
--        if (ae < 0.5) break;                       // close enough
--        if (err < 0) lo = pcrByte + kPkt;          // PCR before target: seek later
--        else hi = mid;                             // PCR after target: seek earlier
--    }
--    if (bestErr > 5.0) return estimateByteForTime(targetSec);   // did not converge: keep today's behavior
-+        if (near >= 0) best = near;
-+    }
-+    if (best > mFileSize - kPkt) best = mFileSize - kPkt;
-     best -= (best - mAlign) % kPkt;
--    if (best < mAlign) best = mAlign;
--    return best;
-+    return best < mAlign ? mAlign : best;
- }
- 
- bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex, double startSec,
-@@ -442,8 +329,14 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
-     // Arm gate: the caller already opened+prerolled the ring (file path) so the host may arm as
-     // soon as the first frame lands; live defers until ensureAudioFed() finishes the lazy open.
-     mLiveAudioReady.store(audio == nullptr || audioPreOpened);
--    mSelPid.store((audioIndex >= 0 && audioIndex < (int)mAudio.size()) ? mAudio[audioIndex].pid : -1);
--    mPendSelPid.store(-1);
-+    mTrack = (audio && audioIndex >= 0 && audioIndex < (int)mTracks.size()) ? audioIndex : -1;
-+    mAudPid = mTrack >= 0 ? mTracks[(size_t)mTrack].pid : -1;
-+    mAudType = mTrack >= 0 ? mTracks[(size_t)mTrack].type : 0;
-+    mVidPid = mVideoPid;
-+    mFreshTrack = mAudioCut = false;
-+    mAudioOrigin.store(-1);
-+    mSound.forget();
-+    mPendTrack.store(-1);
-     mPendSeek.store(-1.0);
-     mStop.store(false);
-     // Audio-master pacing: the picture follows the audio playback clock so the two stay in
-@@ -468,7 +361,12 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
- }
- 
- void NanoTsDemux::stop() {
--    mStop.store(true);
-+    // Under the queues' locks: a thread that has just looked and is about to wait would miss the call below.
-+    {
-+        std::lock_guard<std::mutex> vid(mLiveVidMx);
-+        std::lock_guard<std::mutex> aud(mLiveAudMx);
-+        mStop.store(true);
-+    }
-     if (mVideoSink) mVideoSink->setClockFn(nullptr);   // drop the audio-clock fn before audio is freed
-     if (mVideoSink) mVideoSink->flushFed(0.0);   // unblock a feedVideo waiting on a full queue (worker or feeder)
-     mLiveVidCv.notify_all();   // wake the live feeder + any worker push blocked on a full video queue
-@@ -480,10 +378,10 @@ void NanoTsDemux::stop() {
-     if (mVidFeeder.joinable()) mVidFeeder.join();   // joins before mVideoSink is cleared below
-     if (mAudDecoder.joinable()) mAudDecoder.join(); // joins before mSink/mAac/mAc3 are freed below
-     if (mWorker.joinable()) mWorker.join();
--    { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); }
--    { std::lock_guard<std::mutex> lk(mLiveAudMx); mLiveAudQ.clear(); }
--    mAudioPes.buf.clear(); mAudioPes.started = false;
--    mVideoPes.buf.clear(); mVideoPes.started = false;
-+    { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); mLiveVidBytes = 0; }
-+    { std::lock_guard<std::mutex> lk(mLiveAudMx); mLiveAudQ.clear(); mLiveAudBytes = 0; }
-+    mAudioPes.free();
-+    mVideoPes.free();
-     mAc3Buf.clear(); mAacBuf.clear();
-     mAc3.free();                  // release the liba52 state (no idle audio-decoder footprint when closed)
-     mAac.free();                  // release the AAC AMediaCodec (nothing resident when closed)
-@@ -498,28 +396,25 @@ void NanoTsDemux::stop() {
- 
- void NanoTsDemux::selectAudio(int audioIndex) {
-     if (audioIndex < 0 || audioIndex >= (int)mAudio.size()) return;
--    mPendSelPid.store(mAudio[audioIndex].pid);
-+    mPendTrack.store(audioIndex);
- }
- 
- void NanoTsDemux::seek(double targetSec) {
-     if (targetSec < 0) targetSec = 0;
-+    mVidFeedGen.fetch_add(1);   // what the feeder still holds is from before the seek
-     if (mVideoSink) mVideoSink->flushFed(targetSec);  // unblock a (possibly paused) feedVideo
-     mPendSeek.store(targetSec);
- }
- 
--// The audio-clock origin (seconds), normalized to the video PTS base: (first audio PES PTS -
--// mPtsBaseUs)/1e6. Valid only once BOTH have been seen. The host arms the audio clock to this so
--// position() reports the audio CONTENT PTS - on a broadcast capture (the.americans) the first audio
--// PES and first video frame carry PTS that differ by seconds, so arming to the video origin would
--// leave the audio offset by that gap. Re-derived after each seek (mAudioFirstPtsUs reset in the
--// worker). Both fields are set-once on the worker before mLiveAudioReady, so the host's read after
--// liveAudioReady() sees them; 64-bit reads are atomic on the shipped arm64 build.
-+// The time of the first sound played since the open or the last seek, on the pictures' scale. The host sets
-+// the audio clock to it: in a broadcast the first sound and the first picture can be seconds apart. After a
-+// seek there is none until the worker has moved and sound has come from the new place. The host asks again
-+// in every frame, and the last place's time would set the clock wrong by as much as was played before.
- bool NanoTsDemux::audioOriginSec(double& outSec) const {
--    int64_t a = mAudioFirstPtsUs, b = mPtsBaseUs;
--    if (a < 0 || b < 0) return false;
--    double o = (double)(a - b);
--    if (o < 0) o = 0;   // audio PES before the video base: clamp
--    outSec = o / 1e6;
-+    if (mPendSeek.load() >= 0 || mSeeking.load()) return false;   // in this order: see workerFunc
-+    const int64_t t = mAudioOrigin.load();
-+    if (t < 0) return false;
-+    outSec = secondsOf(t);
-     return true;
- }
- 
-@@ -536,40 +431,16 @@ void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
-     out = mCues;
- }
- 
--// ---- PES helpers ----
--
--// Strip the PES header, returning a pointer/len into the ES payload + the PTS (us, -1
--// if absent). Returns false if `pes` is not a valid PES start.
--static bool pesPayload(const uint8_t* pes, size_t len, const uint8_t** es, size_t* esLen, int64_t* ptsUs) {
--    if (len < 9 || pes[0] != 0 || pes[1] != 0 || pes[2] != 1) return false;
--    int hdrLen = pes[8];
--    int64_t pts = -1;
--    if ((pes[7] & 0x80) && len >= (size_t)(9 + 5)) {           // PTS present
--        const uint8_t* q = pes + 9;
--        int64_t v = ((int64_t)(q[0] & 0x0e) << 29) |
--                    ((int64_t)q[1] << 22) | ((int64_t)(q[2] & 0xfe) << 14) |
--                    ((int64_t)q[3] << 7)  | ((int64_t)(q[4] >> 1));
--        pts = v * 100 / 9;                                      // 90kHz -> us
--    }
--    size_t off = 9 + (size_t)hdrLen;
--    if (off > len) return false;
--    *es = pes + off; *esLen = len - off; *ptsUs = pts;
--    return true;
--}
--
- // Open the audio fed ring lazily (live) once the decoder reports a real rate. No-op when the
- // caller already opened it (recorded-.ts path: audioPreOpened=true). See NanoTsDemux.h.
- void NanoTsDemux::ensureAudioFed(int rate, int channels) {
-     if (mAudioFedOpen || !mSink || rate <= 0) return;
-     if (mSink->openFed(rate, channels > 0 ? channels : 2)) {
--        // Start-together: hold the audio muted until the picture's first frame arms the shared origin.
--        // DRAIN only for LIVE (discard the muted audio to stay at the live edge). For a RECORDED .ts,
--        // HOLD (drain=false): leave the buffered audio intact so playback begins at content time 0 in
--        // lock-step with the picture, NOT skipped ahead by the slow HW MPEG-2 cold start. Draining a
--        // recorded file discarded ~2s of audio during that cold start, so the audio resumed seconds
--        // ahead of the video (the .ts lip-sync bug); the ~3s ring + the bounded video fed-queue mean
--        // HOLD never overflows here (feedPcm just drops if it ever did - it never blocks the worker).
--        mSink->setPrerollMute(true, /*drain=*/mLive);
-+        // Start-together: the audio is held, muted, until the picture's first frame arms the shared
-+        // origin, so both begin at the same place. Discarding it meanwhile (~2s in a slow HW MPEG-2 cold
-+        // start) began the audio that far ahead of the picture (the .ts lip-sync bug); a channel is not
-+        // later for it, as the pictures of that time are all still to be shown.
-+        mSink->setPrerollMute(true);
-         mSink->play();
-         mAudioFedOpen = true;
-         mLiveAudioReady.store(true);   // AFTER preroll+play so the host's arm/un-mute always follows
-@@ -577,13 +448,21 @@ void NanoTsDemux::ensureAudioFed(int rate, int channels) {
-     }
- }
- 
--void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/) {
--    const uint8_t* es = nullptr; size_t esLen = 0; int64_t pts = -1;
--    if (!pesPayload(pes, len, &es, &esLen, &pts)) return;
--    // First audio PES PTS since open/seek = the audio-clock origin. On a broadcast capture this can
--    // differ from the first video PTS by seconds; the host arms the audio clock to this (audioOriginSec)
--    // so the clock follows the audio content, not the video origin (fixes the ~2s .ts lip-sync offset).
--    if (mAudioFirstPtsUs < 0 && pts >= 0) mAudioFirstPtsUs = pts;
-+// One PES of the track that plays. `cut`: packets are missing at its end.
-+void NanoTsDemux::emitAudioPes(bool cut) {
-+    const std::vector<uint8_t>& pes = mAudioPes.bytes();
-+    AudInfo info;
-+    info.type = mAudType;
-+    info.fresh = mFreshTrack;
-+    info.broken = mAudioCut;
-+    mAudioCut = mAudioCut || cut;
-+    const uint8_t* es = nullptr; size_t esLen = 0;
-+    if (!nanots::pesPayload(pes.data(), pes.size(), &es, &esLen) || esLen == 0) return;
-+    int64_t pts = 0;
-+    info.timed = nanots::pesPts(pes.data(), pes.size(), pts);
-+    if (info.timed) info.t = mClock.at(nanots::TsClock::kAudio, pts);
-+    mFreshTrack = false;
-+    mAudioCut = cut;
-     if (mLive) {
-         // Hand the audio ES to the audio decoder thread (audDecoderFunc) so the demux worker never
-         // decodes inline. Decoding the AAC AMediaCodec on the worker (between video pushes) starved
-@@ -591,46 +470,109 @@ void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/
-         // Block only if the queue is huge (a genuinely stuck decoder), so the worker keeps reading.
-         constexpr size_t kLiveAudQMax = 400;
-         std::unique_lock<std::mutex> lk(mLiveAudMx);
--        mLiveAudCv.wait(lk, [&]{ return mLiveAudQ.size() < kLiveAudQMax || mStop.load(); });
-+        mLiveAudCv.wait(lk, [&]{ return mStop.load() || mLiveAudQ.empty() ||
-+                                        (mLiveAudQ.size() < kLiveAudQMax && mLiveAudBytes + esLen <= kMaxAudioQueue); });
-         if (mStop.load()) return;
--        mLiveAudQ.push_back(std::vector<uint8_t>(es, es + esLen));
-+        LiveSound s;
-+        s.es.assign(es, es + esLen);
-+        s.info = info;
-+        mLiveAudQ.push_back(std::move(s));
-+        mLiveAudBytes += esLen;
-         mLiveAudCv.notify_one();
-     } else {
--        decodeAudioES(es, esLen);
-+        decodeAudioES(es, esLen, info);
-+    }
-+}
-+
-+// Whether the first picture can only come from further on in the stream: none is there yet, and the
-+// decoder has all there were (none before the first key picture).
-+bool NanoTsDemux::pictureNeedsMore() {
-+    if (!mVideoSink || mVideoSink->firstFrameReady()) return false;
-+    std::lock_guard<std::mutex> lk(mLiveVidMx);
-+    return mLiveVidQ.empty();
-+}
-+
-+// Writes sound into the fed ring, waiting while it is full. Returns how much of it went in; a seek, a new
-+// track and the end cut it short. The ring holds its sound until the first picture, so where that one lies
-+// behind more sound than it has room for, the oldest goes.
-+size_t NanoTsDemux::feedSound(const int16_t* pcm, size_t n) {
-+    if (!mSink || !mAudioFedOpen) return n;
-+    size_t off = 0;
-+    while (off < n && !mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) {
-+        const size_t w = mSink->feedPcm(pcm + off, n - off);
-+        off += w;
-+        if (w != 0) continue;
-+        if (pictureNeedsMore()) mSink->drainPreroll();
-+        usleep(2000);
-+    }
-+    return off;
-+}
-+
-+// Puts the sound that starts at `t` where the clock will be then. False when it was heard already.
-+bool NanoTsDemux::placeSound(int64_t t) {
-+    using Do = nanots::TsSoundLine::Do;
-+    switch (mSound.next(t, !mAc3Buf.empty())) {
-+        case Do::Play:
-+            return true;
-+        case Do::Skip:
-+            mAc3Buf.clear();   // its frame would go on in what is left out
-+            return false;
-+        case Do::Fill: {
-+            const int rate = mSound.rate();
-+            const std::vector<int16_t> quiet(2048, 0);
-+            for (int64_t left = mSound.silence() * 2; left > 0;) {
-+                const size_t n = (size_t)std::min<int64_t>(left, (int64_t)quiet.size());
-+                const size_t fed = feedSound(quiet.data(), n);
-+                mSound.played((int64_t)(fed / 2), rate);
-+                if (fed < n) break;
-+                left -= (int64_t)n;
-+            }
-+            return true;
-+        }
-+        case Do::Move:
-+            if (mSink) mSink->armOrigin(secondsOf(t));   // the ring ran empty long ago
-+            mSound.startAt(t);
-+            return true;
-     }
-+    return true;
- }
- 
- // Decode one audio ES chunk (AC-3 via liba52, AAC via AMediaCodec) and feed the PCM to the audio
- // fed ring. Runs inline on the demux worker for a recorded .ts, or on the dedicated audio decoder
- // thread for live - so a slow/contended AAC decode never blocks the worker from reading the stream.
--void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
--    int sel = mSelPid.load();
--    int stype = 0x81;
--    for (const auto& t : mAudio) if (t.pid == sel) { stype = t.streamType; break; }
-+// The decoders and their buffers are that one thread's: a new track comes to it with the sound.
-+void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info) {
-+    if (info.fresh) {
-+        mAc3.reset();
-+        mAac.free();   // made for the last track's format
-+    }
-+    if (info.fresh || info.broken) { mAc3Buf.clear(); mAacBuf.clear(); }
-+    // The picture starts the title. Sound from before it (a recording starts anywhere, and the sound is
-+    // sent after its picture) would hold all that follows back by as much.
-+    const bool first = mAudioOrigin.load() < 0;
-+    if (first && (!info.timed || info.t < 0)) return;
- 
-     std::vector<int16_t> pcm;
--    int rate = 0, chans = 2;
--    if (stype == 0x0f) {                                   // AAC (ADTS) -> AMediaCodec
-+    int rate = 0, chans = 2;                               // the rate is known when a frame was decoded
-+    if (info.type == 0x0f) {                               // AAC (ADTS) -> AMediaCodec
-+        mSound.forget();                                   // its samples come late: not to be counted here
-+        if (first) mAudioOrigin.store(info.t);
-         mAacBuf.insert(mAacBuf.end(), es, es + esLen);
-         int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), pcm, rate, chans);
-         if (consumed > 0) mAacBuf.erase(mAacBuf.begin(), mAacBuf.begin() + consumed);
--        if (rate > 0) mStreamRate = rate;
-+        if (mAacBuf.size() > kMaxAudioRest) mAacBuf.clear();   // the decoder is stuck
-+        if (rate > 0) ensureAudioFed(rate, chans);
-+        feedSound(pcm.data(), pcm.size());
-     } else {                                               // AC-3 -> liba52
-+        if (first) mSound.startAt(info.t);
-+        else if (info.timed && !placeSound(info.t)) return;
-         mAc3Buf.insert(mAc3Buf.end(), es, es + esLen);
--        rate = mStreamRate;
-         int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
-         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
--        if (rate > 0) mStreamRate = rate;
--        chans = 2;
--    }
--    if (rate > 0) ensureAudioFed(rate, chans);
--    if (!pcm.empty() && mSink && mAudioFedOpen) {
--        size_t off = 0;
--        while (off < pcm.size() && !mStop.load() && mPendSeek.load() < 0 && mPendSelPid.load() < 0) {
--            size_t w = mSink->feedPcm(pcm.data() + off, pcm.size() - off);
--            off += w;
--            if (w == 0) usleep(2000);
--        }
-+        if (mAc3Buf.size() > kMaxAudioRest) mAc3Buf.clear();   // there is no decoder
-+        if (first && rate > 0) mAudioOrigin.store(info.t);     // before the host can hear of an open ring
-+        if (rate > 0) ensureAudioFed(rate, chans);
-+        mSound.played((int64_t)(feedSound(pcm.data(), pcm.size()) / 2), rate);
-     }
- }
- 
-@@ -638,40 +580,37 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
- // so the worker keeps reading + routing while the AAC/AC-3 decode runs at its own pace.
- void NanoTsDemux::audDecoderFunc() {
-     while (!mStop.load()) {
--        std::vector<uint8_t> es;
-+        LiveSound s;
-         {
-             std::unique_lock<std::mutex> lk(mLiveAudMx);
-             mLiveAudCv.wait(lk, [&]{ return !mLiveAudQ.empty() || mStop.load(); });
-             if (mStop.load()) break;
--            es = std::move(mLiveAudQ.front());
-+            s = std::move(mLiveAudQ.front());
-             mLiveAudQ.pop_front();
-+            mLiveAudBytes -= s.es.size();
-             mLiveAudCv.notify_one();   // wake the demux worker if it was waiting on a full queue
-         }
--        decodeAudioES(es.data(), es.size());
-+        decodeAudioES(s.es.data(), s.es.size(), s.info);
-     }
- }
- 
- void NanoTsDemux::flushAudioPes() {
--    if (mAudioPes.started && !mAudioPes.buf.empty())
--        emitAudioPes(mAudioPes.buf.data(), mAudioPes.buf.size(), -1);
--    mAudioPes.buf.clear(); mAudioPes.started = false;
-+    mAudioPes.end(false, [this](bool cut) { emitAudioPes(cut); });
- }
- 
- // Feed one reassembled video PES to the picture sink (the access unit is one coded
- // MPEG-2 picture for broadcast TS) and, when captions are on, scan its user_data.
--void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
--    const uint8_t* es = nullptr; size_t esLen = 0; int64_t pts = -1;
--    if (!pesPayload(pes, len, &es, &esLen, &pts)) return;
--    // Normalize to the stream's PTS origin (broadcast captures start the PTS at an arbitrary
--    // 90kHz value, e.g. ~19300s) so position() maps onto [0, duration] and the seek bar +
--    // relative seeks + caption timestamps line up with the byte<->time model. The base is
--    // captured once at first play and kept across seeks (later bytes carry later PTS).
--    double ptsSec = -1.0;
--    if (pts >= 0) {
--        if (mPtsBaseUs < 0) mPtsBaseUs = pts;
--        int64_t o = pts - mPtsBaseUs; if (o < 0) o = 0;   // PTS discontinuity before the base: clamp
--        ptsSec = (double)o / 1e6;
--    }
-+void NanoTsDemux::emitVideoPes() {
-+    const std::vector<uint8_t>& pes = mVideoPes.bytes();
-+    const uint8_t* es = nullptr; size_t esLen = 0;
-+    if (!nanots::pesPayload(pes.data(), pes.size(), &es, &esLen)) return;
-+    // Counted from the first picture (a broadcast's clock starts anywhere, e.g. ~19300s), so position()
-+    // maps onto [0, duration] and the seek bar, the seeks and the captions' times agree.
-+    int64_t pts = 0;
-+    int64_t t = nanots::pesPts(pes.data(), pes.size(), pts) ? mClock.at(nanots::TsClock::kVideo, pts)
-+                                                            : mClock.next(nanots::TsClock::kVideo);
-+    if (t < 0) t = 0;   // the first pictures come out of order
-+    const double ptsSec = secondsOf(t);
-     // Captions: decode when a CC track is selected; otherwise a BOUNDED presence probe
-     // (first ~300 pictures) so a non-captioned stream costs nothing after a couple seconds.
-     if (mCcEnable.load()) {
-@@ -718,7 +657,7 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
-             }
-             mVideoStartedFeed = true;
-         }
--        int64_t outPts = (ptsSec >= 0.0) ? (int64_t)(ptsSec * 1e6) : pts;
-+        const int64_t outPts = t * 100 / 9;   // us
-         // Hand the coded AU to the feeder thread (see vidFeederFunc) for BOTH live and recorded.
-         // Block only if the queue is genuinely huge (a stuck decoder), so the demux worker keeps
-         // feeding audio through the picture's cold-start decode-ahead instead of stalling on
-@@ -726,9 +665,11 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
-         // (feedPcm) well before this 10s cap, so memory stays small; the cap only matters for live.
-         constexpr size_t kLiveVidQMax = 300;   // ~10s of compressed video; drains to ~0 in steady state
-         std::unique_lock<std::mutex> lk(mLiveVidMx);
--        mLiveVidCv.wait(lk, [&]{ return mLiveVidQ.size() < kLiveVidQMax || mStop.load(); });
-+        mLiveVidCv.wait(lk, [&]{ return mStop.load() || mLiveVidQ.empty() ||
-+                                        (mLiveVidQ.size() < kLiveVidQMax && mLiveVidBytes + esLen <= kMaxVideoQueue); });
-         if (mStop.load()) return;
-         mLiveVidQ.push_back({ std::vector<uint8_t>(es, es + esLen), outPts, mVidFeedGen.load(), false });
-+        mLiveVidBytes += esLen;
-         mLiveVidCv.notify_one();
-     }
- }
-@@ -744,6 +685,7 @@ void NanoTsDemux::vidFeederFunc() {
-             if (mStop.load()) break;
-             au = std::move(mLiveVidQ.front());
-             mLiveVidQ.pop_front();
-+            mLiveVidBytes -= au.es.size();
-             mLiveVidCv.notify_one();   // wake the demux worker if it was waiting on a full queue
-         }
-         // Drop a pre-seek AU still in flight: the worker bumps mVidFeedGen + clears the queue on a
-@@ -755,38 +697,58 @@ void NanoTsDemux::vidFeederFunc() {
- }
- 
- void NanoTsDemux::flushVideoPes() {
--    if (mVideoPes.started && !mVideoPes.buf.empty())
--        emitVideoPes(mVideoPes.buf.data(), mVideoPes.buf.size());
--    mVideoPes.buf.clear(); mVideoPes.started = false;
-+    mVideoPes.end(false, [this](bool) { emitVideoPes(); });
-+}
-+
-+void NanoTsDemux::handlePacket(const uint8_t* raw) {
-+    nanots::TsPacket p;
-+    if (!nanots::readPacket(raw, p)) return;
-+    if (p.pid == mAudPid) {
-+        // Frames put together across a gap decode to noise, so a missing packet ends the piece there.
-+        mAudioPes.feed(p, kMaxAudioPes, /*cutAtGap=*/true, [this](bool cut) { emitAudioPes(cut); });
-+    } else if (p.pid == mVidPid) {
-+        // The picture's decoder conceals what is missing.
-+        if (mVideoSink || mCcEnable.load() || (!mCcSeen.load() && mCcProbe < 300))
-+            mVideoPes.feed(p, kMaxVideoPes, /*cutAtGap=*/false, [this](bool) { emitVideoPes(); });
-+    } else if (mTables.feed(p, /*checked=*/true)) {
-+        programChanged();
-+    }
- }
- 
--void NanoTsDemux::handlePacket(const uint8_t* p) {
--    if (p[0] != 0x47) return;
--    int pid = ((p[1] & 0x1f) << 8) | p[2];
--    int afc = (p[3] >> 4) & 3;
--    if (afc == 0 || afc == 2) return;        // no payload
--    int off = 4;
--    if (afc == 3) off += 1 + p[4];
--    if (off >= kPkt) return;
--    bool pusi = (p[1] >> 6) & 1;
--    const uint8_t* payload = p + off;
--    int plen = kPkt - off;
--
--    int selPid = mSelPid.load();
--    if (pid == selPid) {
--        if (pusi) { flushAudioPes(); mAudioPes.started = true; }
--        if (mAudioPes.started) mAudioPes.buf.insert(mAudioPes.buf.end(), payload, payload + plen);
--    } else if (pid == mVideoPid && (mVideoSink || mCcEnable.load() || (!mCcSeen.load() && mCcProbe < 300))) {
--        if (pusi) { flushVideoPes(); mVideoPes.started = true; }   // emit the completed picture
--        if (mVideoPes.started) mVideoPes.buf.insert(mVideoPes.buf.end(), payload, payload + plen);
-+// Plays track `track` from here on, at the PID it has now.
-+void NanoTsDemux::routeAudio(int track) {
-+    if (track < 0 || track >= (int)mTracks.size()) return;
-+    mTrack = track;
-+    const nanots::TsStream& to = mTracks[(size_t)track];
-+    if (to.pid == mAudPid && to.type == mAudType) return;
-+    flushAudioPes();
-+    mAudioPes.reset();
-+    mAudPid = to.pid;
-+    mAudType = to.type;
-+    mFreshTrack = true;
-+}
-+
-+// The stream names other PIDs than before (the next programme, an advertisement put in): the picture and
-+// the track that play go on there. A picture of another format would need another decoder: it stays away.
-+void NanoTsDemux::programChanged() {
-+    const nanots::TsProgram& now = mTables.program();
-+    nanots::followTracks(mTracks, now);
-+    if (mTrack >= 0) routeAudio(mTrack);
-+    if (now.video.pid >= 0 && now.video.pid != mVidPid && now.video.type == mVideoStreamType) {
-+        flushVideoPes();
-+        mVideoPes.reset();
-+        mVidPid = now.video.pid;
-+        mVideoStartedFeed = false;
-     }
-+    TLOGI("NanoTsDemux: the program changed: video=%d audio=%d of %zu", mVidPid, mAudPid, now.audio.size());
- }
- 
- void NanoTsDemux::workerFunc(double startSec) {
-     if (mSink) mSink->seekFed(startSec);
--    off64_t pos = pcrSeekByte(startSec);   // accurate (PCR-bisect); falls back to the flat estimate / mAlign
--    mAudioPes.buf.clear(); mAudioPes.started = false;
--    mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
-+    off64_t pos = seekByte(startSec);
-+    mClock.seek(mMap.empty() ? 0 : ticksOf(startSec));
-+    mAudioPes.reset();
-+    mVideoPes.reset(); mVideoStartedFeed = false;
-     mAc3Buf.clear();
-     mAc3.init();        // allocate the liba52 state (without this decode() no-ops -> silent audio)
-     mAc3.reset();
-@@ -798,42 +760,44 @@ void NanoTsDemux::workerFunc(double startSec) {
- 
-     while (!mStop.load()) {
-         // pending audio-track switch (O(1): flush + re-route, keep streaming).
--        int ps = mPendSelPid.exchange(-1);
--        if (ps >= 0) {
--            flushAudioPes();
--            mAc3Buf.clear(); mAc3.reset();
--            mAacBuf.clear(); mAac.reset();
--            mSelPid.store(ps);
--        }
-+        const int track = mPendTrack.exchange(-1);
-+        if (track >= 0 && mTrack >= 0) routeAudio(track);
- 
-         // pending seek (reposition the single read pointer + flush BOTH sinks so A/V resume
-         // together at the new position). Live has no byte<->time model and no past window, so
-         // seeking is a no-op there (the UI disables it; this guard is belt-and-suspenders).
--        double sk = mPendSeek.exchange(-1.0);
-+        // mSeeking is set before the request is taken, so audioOriginSec() sees one of the two.
-+        const bool asked = mPendSeek.load() >= 0;
-+        if (asked) mSeeking.store(true);
-+        const double sk = asked ? mPendSeek.exchange(-1.0) : -1.0;
-         if (sk >= 0 && !mLive) {
--            pos = pcrSeekByte(sk);   // PCR-accurate seek; flat estimate is the fallback inside
-+            pos = seekByte(sk);
-+            mClock.seek(mMap.empty() ? 0 : ticksOf(sk));
-             partial = 0;
-             // Invalidate any video AUs the feeder still holds from before this seek, and drop the
-             // ones already queued, so the feeder never feeds a stale pre-seek picture after flushFed.
-             mVidFeedGen.fetch_add(1);
--            { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); }
-+            { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); mLiveVidBytes = 0; }
-             mLiveVidCv.notify_all();
--            mAudioFirstPtsUs = -1;   // re-derive the audio-clock origin from the first POST-seek audio PES
--            mAudioPes.buf.clear(); mAudioPes.started = false;
--            mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
-+            mAudioOrigin.store(-1);   // from the first sound of the new place
-+            mSound.forget();
-+            mAudioCut = false;
-+            mAudioPes.reset();
-+            mVideoPes.reset(); mVideoStartedFeed = false;
-             mAc3Buf.clear(); mAc3.reset();
-             mAacBuf.clear(); mAac.reset();
-             mCea608.reset(); mCcReorder.clear(); { std::lock_guard<std::mutex> lk(mCueMx); mCues.clear(); }   // captions re-decode from here
-             if (mSink) mSink->seekFed(sk);
-             if (mVideoSink) mVideoSink->flushFed(sk);
--            TLOGI("NanoTsDemux: seek %.2f -> byte %lld (flat %lld, bps=%.0f)", sk,
--                  (long long)pos, (long long)estimateByteForTime(sk), mBytesPerSec);
-+            TLOGI("NanoTsDemux: seek %.2f -> byte %lld", sk, (long long)pos);
-         }
-+        if (asked) mSeeking.store(false);
- 
-         ssize_t got = readSrc(buf.data() + partial, kChunk - partial, pos);
-         if (got <= 0) {                          // EOF: park (the picture may repeat or seek back)
-             flushAudioPes();
-             flushVideoPes();
-+            if (mCcEnable.load()) ccReorderFlush(0);   // the last pictures' captions
-             // Signal EOS THROUGH the feeder queue (not directly) so every queued video AU is fed
-             // before end-of-stream - feeding EOS directly would race the feeder still draining the
-             // queue and drop the file's last seconds. The inner park (until seek/stop) means this
-@@ -843,7 +807,7 @@ void NanoTsDemux::workerFunc(double startSec) {
-                 mLiveVidQ.push_back({ std::vector<uint8_t>(), 0, mVidFeedGen.load(), true });
-                 mLiveVidCv.notify_one();
-             }
--            while (!mStop.load() && mPendSeek.load() < 0 && mPendSelPid.load() < 0) usleep(10000);
-+            while (!mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) usleep(10000);
-             continue;
-         }
-         pos += got;

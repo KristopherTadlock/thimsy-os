@@ -21594,7 +21594,7 @@ index 4dd56c762e6..8f8fb4651fb 100644
      // Singleton for static callbacks
      static LibretroRunner* sInstance;
 diff --git a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
-index a3436ab84fa..330b507c3c2 100644
+index a3436ab84fa..6de2d6811de 100644
 --- a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 +++ b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 @@ -7,7 +7,7 @@ reference for the music subsystem; keep it current as the code changes.
@@ -21638,7 +21638,43 @@ index a3436ab84fa..330b507c3c2 100644
  
  ## Lazy-load
  - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
-@@ -189,7 +211,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -84,8 +106,9 @@ normal phone music player:
+   service injects KEYCODE_SLEEP -> PowerManager.goToSleep). The held wakelock blocks
+   suspend-to-RAM, so the framework dozes (display off, low power the proper way - the
+   lights HAL stops re-asserting the backlight) while the SoC stays up and the decode /
+-  AAudio threads keep running. It polls every 1s and auto-advances the queue (audio-only,
+-  no GL). On wake it injects KEYCODE_WAKEUP, recommits the panels, then releases the
++  AAudio threads keep running. It polls every 250 ms, takes a Bluetooth remote's button
++  (`mediaKeysTick`; it neither wakes the screen nor counts as input) and auto-advances the
++  queue (audio-only, no GL). On wake it injects KEYCODE_WAKEUP, recommits the panels, then releases the
+   wakelock LAST (so the SoC cannot suspend in the gap before the wake lands).
+ - Holding the wakelock needs CAP_BLOCK_SUSPEND, granted in `gammaos-nano.rc` (both the
+   home and overlay services). Without it the write returns EPERM and, with USB
+@@ -97,11 +120,19 @@ normal phone music player:
+ - CPU clocks: on screen-off nano switches to the powersave governor
+   (`/vendor/bin/setclock_powersave.sh`, ~408MHz) and re-applies the user's persisted
+   performance mode on wake (`nanoApplyPerfClock`/`nanoRestorePerfClock`, NanoMenu.cpp;
+-  mode validated to stock/max/powersave). Audio decode + the 1Hz poll run fine at
++  mode validated to stock/max/powersave). Audio decode + the poll run fine at
+   408MHz, so playback continues in a genuinely low-power state with no processes killed.
+-- When the queue ends (repeat off -> `mpStep` Pauses -> `isPaused()`), nano releases the
+-  wakelock and lets the device take a real sleep, so it is not left awake screen-off
+-  with nothing playing.
++- When the queue ends (repeat off -> `mpStep` Pauses), nano releases the wakelock after 2 s
++  and lets the device take a real sleep, so it is not left awake screen-off with nothing
++  playing. After a remote's button it waits until 2 minutes have passed since the last one, so
++  that Play still works after a Pause or Stop (`NanoMediaKeys.h` `SleepHold`). A button pressed
++  after that is dropped at the wake, not carried out.
++- Where the framework puts the screen off (the raised overlay, Android's home once an app has run; a
++  home that is not DRM-direct or does not grab input), `musicKeepsAwake` (NanoMenuMedia.cpp) holds the
++  same wakelock by the same rule, and the loop reads the buttons every 250 ms. Not behind a running app:
++  music minimised there holds no wakelock of Nano's, so after a Pause with the screen off the device may
++  sleep at once.
++- An Internet Radio station is kept on as a song is.
+ 
+ ## Watchdog liveness (do not let sleep/park abort the process)
+ The render watchdog (`startRenderWatchdog`, NanoMenuRender.cpp) aborts the process if
+@@ -189,7 +220,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
  
  ## Verification
  - Build with `buildtv.sh`, EROFS, flash the Brick.
@@ -21647,7 +21683,7 @@ index a3436ab84fa..330b507c3c2 100644
  - Play each format; check the Now-Playing layout, control panel, repeat/shuffle/auto-advance, playlists.
  - Waves enter/leave morph (in and out); Canyon dissolve + flythrough + bass-reactive speed.
  - Confirm lazy-load (no audio/decoder/scan/canyon at boot or on the home XMB).
-@@ -201,8 +223,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -201,8 +232,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    extractor outputs PCM -> c2.android.raw.decoder), OGG/Vorbis (c2.android.vorbis.decoder),
    WAV/PCM (c2.android.raw.decoder), M4A/AAC (the AAC decoder). The Now-Playing UI renders
    for every format.
@@ -21658,7 +21694,7 @@ index a3436ab84fa..330b507c3c2 100644
    nano_music.json persisted (with metadata) -> the album appears in the Music column
    -> album -> track list -> select a track -> audio plays. Folder picker is the Game
    Systems one, routed via mFolderPickTarget. Scan results drain + the column rebuilds
-@@ -273,6 +295,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -273,6 +304,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
    on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
    (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
@@ -21669,7 +21705,24 @@ index a3436ab84fa..330b507c3c2 100644
  - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
    the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
    The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene
-@@ -398,7 +424,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -309,12 +344,13 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+   playback continues. Auto-advance + the resume-item trigger were moved ahead of the
+   !mMpActive early-out in musicTick so they run while minimized (note: while the overlay
+   is fully dismissed the render thread parks, so the current track finishes and
+-  auto-advance resumes on the next overlay open). closeMusicPlayer (full release + clear
++  auto-advance resumes on the next overlay open; a Bluetooth remote's buttons work there,
++  mediaKeysTick). closeMusicPlayer (full release + clear
+   queue) is now only for an explicit teardown.
+ - Screen-off keeps the music playing (power button): pressing power during playback blanks
+   the panel but does NOT drive the full system suspend (which would freeze the decoder /
+-  AAudio threads). enterDrmSleep takes a keepAudio path (mMpQueue non-empty && isPlaying)
+-  that holds /sys/power/wake_lock, polls at 1s, and runs the auto-advance, so the album
++  AAudio threads). enterDrmSleep takes a keepAudio path (mpLoaded && isPlaying: a song or a station)
++  that holds /sys/power/wake_lock, polls at 250 ms, and runs the auto-advance, so the album
+   keeps playing with the screen off and relights on the next press. The render watchdog is
+   suppressed (mInDrmSleep) while the render thread is parked in the sleep loop, so it does
+   not abort the oneshot home process mid-sleep - that abort previously killed the panel and
+@@ -398,7 +434,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    (index) + persist.gammaos.nano.volmax (range); the nano launcher syncs its slider from
    those so the nano HUD and PWM HUD always show the same value. nano injects the volume
    keyevent (devices are EVIOCGRAB'd) so PWM does the real change.
@@ -46483,10 +46536,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..9d8c2869265
+index 00000000000..2d562511e37
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,1725 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46518,6 +46571,7 @@ index 00000000000..9d8c2869265
 +#include "NanoBidi.h"
 +#include "NanoJson.h"
 +#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
++#include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
 +
 +extern "C" {
 +#include "nanosvg.h"
@@ -46790,7 +46844,7 @@ index 00000000000..9d8c2869265
 +    return cp;
 +}
 +
-+struct Glyph { int x, y, w, h; std::vector<uint8_t> a; };
++struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool moved = false; };   // moved: a Thai mark
 +struct Shaped { std::vector<Glyph> g; int advance = 0; };
 +
 +// One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
@@ -46802,6 +46856,7 @@ index 00000000000..9d8c2869265
 +    long pen = 0;
 +    FT_UInt prev = 0;
 +    FT_Face prevFace = nullptr;
++    nanothai::Marks thai;
 +    for (size_t i = 0; i < text.size();) {
 +        const uint32_t cp = nextCp(text, &i);
 +        FT_Face face = f.faces[0];
@@ -46825,10 +46880,17 @@ index 00000000000..9d8c2869265
 +        const FT_GlyphSlot s = face->glyph;
 +        if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
 +            Glyph g;
-+            g.x = (int)(pen >> 6) + s->bitmap_left;
-+            g.y = -s->bitmap_top;
 +            g.w = (int)s->bitmap.width;
 +            g.h = (int)s->bitmap.rows;
++            const nanothai::Move move =
++                thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, px);
++            if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
++                out.g.back().y -= thai.before();
++                out.g.back().moved = true;
++            }
++            g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
++            g.y = -s->bitmap_top - move.up;
++            g.moved = move.up > 0 || move.dx < 0;
 +            g.a.resize((size_t)g.w * g.h);
 +            for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
 +            out.g.push_back(std::move(g));
@@ -48026,12 +48088,24 @@ index 00000000000..9d8c2869265
 +        if (t.align == 1) x = t.r.x + (t.r.w - s.advance) / 2;
 +        else if (t.align == 2) x = t.r.r() - s.advance;
 +        const int base = t.r.y + dy + t.baseline;
-+        for (const auto& g : s.g)
++        const Rect edge = clip;
++        for (const auto& g : s.g) {
++            // A line at the body's top or left edge keeps its moved marks, which stand outside the line's box.
++            if (g.moved && t.r.y + dy >= edge.y && base + g.y < edge.y) {
++                clip.y = base + g.y;
++                clip.h = edge.b() - clip.y;
++            }
++            if (g.moved && t.r.x >= edge.x && x + g.x < edge.x) {
++                clip.x = x + g.x;
++                clip.w = edge.r() - clip.x;
++            }
 +            for (int r = 0; r < g.h; r++)
 +                for (int k = 0; k < g.w; k++) {
 +                    const int a = g.a[(size_t)r * g.w + k];
 +                    if (a) blend(x + g.x + k, base + g.y + r, c, a / 255.0f);
 +                }
++            clip = edge;
++        }
 +    }
 +};
 +
@@ -56028,10 +56102,10 @@ index 00000000000..32aba31805b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp
 new file mode 100644
-index 00000000000..f7737237cee
+index 00000000000..c346f90ddc7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,311 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -56205,6 +56279,12 @@ index 00000000000..f7737237cee
 +    return (int)std::min<size_t>(decodeUtf8(utf8).size(), 1u << 20) * nanofont::kGlyphW * scaleFor(pxHeight);
 +}
 +
++bool BitmapText::covers(const std::string& utf8) {
++    for (char32_t cp : decodeUtf8(utf8))
++        if (cp != U'?' && nanofont::glyph(cp) == nanofont::glyph('?')) return false;
++    return true;
++}
++
 +std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
 +    // A message is a few lines; the rest of a text of megabytes would be measured word by word.
 +    size_t end = std::min<size_t>(text.size(), 8192);
@@ -56279,12 +56359,17 @@ index 00000000000..f7737237cee
 +    return d;
 +}
 +
-+// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped.
++// Text in a rectangle: left-aligned (inset by margin/2) or centred, vertically centred, clipped. A line
++// with raised Thai marks stands as low as they need: their tips are inside the rectangle. A mark left of
++// the line's start is drawn in the inset; the line starts where every other does.
 +static void drawText(Canvas& c, const AlphaImage& img, const Rect& r, int inset, bool centre, Pixel color) {
 +    if (img.empty()) return;
-+    const int x = centre ? r.x + std::max(0, (r.w - img.w) / 2) : r.x + inset;
-+    const int y = r.y + (r.h - img.h) / 2;
-+    blit(c, img, x, y, color, Rect{r.x + (centre ? 0 : inset), r.y, r.w - (centre ? 0 : 2 * inset), r.h});
++    const int side = centre ? 0 : inset;
++    const int start = centre ? r.x + std::max(0, (r.w - (img.w - img.left)) / 2) : r.x + inset;
++    int y = r.y + (r.h - img.h) / 2;
++    if (img.above > 0) y = std::max(r.y, r.y + (r.h - (img.h - img.above)) / 2 - img.above);
++    const int from = std::max(r.x, r.x + side - img.left);
++    blit(c, img, start - img.left, y, color, Rect{from, r.y, r.x + r.w - side - from, r.h});
 +}
 +
 +static void paintRow(Canvas& c, const Layout& l, const MenuTexts& t, int i, bool selected, const Theme& th) {
@@ -56334,10 +56419,10 @@ index 00000000000..f7737237cee
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
 new file mode 100644
-index 00000000000..562a77045f6
+index 00000000000..ffc49894e61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,197 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -56428,6 +56513,8 @@ index 00000000000..562a77045f6
 +struct AlphaImage {
 +    int w = 0, h = 0;
 +    std::vector<uint8_t> a;   // w * h, row-major
++    int above = 0;            // of h: rows over the line's own height, for raised Thai marks (0: none)
++    int left = 0;             // of w: columns before the line's start, for a Thai mark moved there (0: none)
 +    bool empty() const { return w <= 0 || h <= 0; }
 +    uint8_t at(int x, int y) const { return a[(size_t)y * w + x]; }
 +};
@@ -56446,6 +56533,8 @@ index 00000000000..562a77045f6
 +    virtual ~TextRasterizer() = default;
 +    virtual AlphaImage render(const std::string& utf8, int pxHeight) = 0;
 +    virtual int measure(const std::string& utf8, int pxHeight) = 0;
++    // Whether every character of the text can be drawn: with false, some are boxes or '?'.
++    virtual bool covers(const std::string& utf8) = 0;
 +};
 +
 +// The 8x16 Latin-1 font (NanoBitmapFont.h) scaled by an integer: pxHeight / 16, at least 1. Other
@@ -56454,6 +56543,7 @@ index 00000000000..562a77045f6
 +public:
 +    AlphaImage render(const std::string& utf8, int pxHeight) override;
 +    int measure(const std::string& utf8, int pxHeight) override;
++    bool covers(const std::string& utf8) override;
 +    // Up to 512 pixels tall, as the FreeType text.
 +    static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 +};
