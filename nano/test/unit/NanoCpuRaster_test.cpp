@@ -547,3 +547,12 @@ TEST(CpuRaster, ABufferWithPaddedRowsHoldsTheSamePicture) {
         EXPECT_EQ(wrong, 0);
     }
 }
+
+TEST(CpuRaster, TheFallbackFontCoversLatin1Only) {
+    BitmapText bt;
+    EXPECT_TRUE(bt.covers("Super Mario World (USA)?"));
+    EXPECT_TRUE(bt.covers("Pok\xC3\xA9mon"));
+    EXPECT_TRUE(bt.covers(""));
+    EXPECT_FALSE(bt.covers("\xE3\x82\xBC\xE3\x83\xAB\xE3\x83\x80"));   // ゼルダ
+    EXPECT_FALSE(bt.covers("Zelda \xE3\x82\xBC"));
+}

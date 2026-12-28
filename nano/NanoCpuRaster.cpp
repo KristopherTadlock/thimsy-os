@@ -171,6 +171,12 @@ int BitmapText::measure(const std::string& utf8, int pxHeight) {
     return (int)std::min<size_t>(decodeUtf8(utf8).size(), 1u << 20) * nanofont::kGlyphW * scaleFor(pxHeight);
 }
 
+bool BitmapText::covers(const std::string& utf8) {
+    for (char32_t cp : decodeUtf8(utf8))
+        if (cp != U'?' && nanofont::glyph(cp) == nanofont::glyph('?')) return false;
+    return true;
+}
+
 std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
     // A message is a few lines; the rest of a text of megabytes would be measured word by word.
     size_t end = std::min<size_t>(text.size(), 8192);

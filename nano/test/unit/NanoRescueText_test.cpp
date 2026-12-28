@@ -191,3 +191,17 @@ TEST(RescueText, AThaiToneMarkIsWholeAndClearOfTheVowelUnderIt) {
     EXPECT_EQ(text.render("Power Off", 32).above, 0);
     EXPECT_EQ(text.render("Power Off", 32).h, 32);
 }
+
+TEST(RescueText, KnowsWhatItsFontsCanDraw) {
+    Text bitmap;   // no font: Latin-1
+    EXPECT_TRUE(bitmap.covers("Super Mario World (USA)"));
+    EXPECT_FALSE(bitmap.covers("ゼルダの伝説"));
+    const std::string font = hostFont();
+    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
+    Text text;
+    ASSERT_TRUE(text.loadFonts({{font, 0}}));
+    EXPECT_TRUE(text.covers("Super Mario World (USA)"));
+    EXPECT_TRUE(text.covers("Pokémon"));
+    EXPECT_FALSE(text.covers("ゼルダの伝説"));
+    EXPECT_FALSE(text.covers("Zelda ゼルダ"));
+}

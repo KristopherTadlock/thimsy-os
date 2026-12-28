@@ -107,6 +107,8 @@ public:
     virtual ~TextRasterizer() = default;
     virtual AlphaImage render(const std::string& utf8, int pxHeight) = 0;
     virtual int measure(const std::string& utf8, int pxHeight) = 0;
+    // Whether every character of the text can be drawn: with false, some are boxes or '?'.
+    virtual bool covers(const std::string& utf8) = 0;
 };
 
 // The 8x16 Latin-1 font (NanoBitmapFont.h) scaled by an integer: pxHeight / 16, at least 1. Other
@@ -115,6 +117,7 @@ class BitmapText : public TextRasterizer {
 public:
     AlphaImage render(const std::string& utf8, int pxHeight) override;
     int measure(const std::string& utf8, int pxHeight) override;
+    bool covers(const std::string& utf8) override;
     // Up to 512 pixels tall, as the FreeType text.
     static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 };

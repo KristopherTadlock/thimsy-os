@@ -218,7 +218,8 @@ class Programs(util.TestCase):
         """The CPU drawing fits 640x480 to 1080p in every rotation, and a full 1080p frame is fast."""
         self.expect_passed(self.run_program("cpuraster"), "CpuRaster.TheMenuFitsEveryPanelInEveryRotation",
                            "CpuRaster.TheDialogFitsEveryPanel", "CpuRaster.RotatedOutputIsTheUnrotatedOutputRotated",
-                           "CpuRaster.AFull1080pFrameIsFast", "CpuRaster.ALineWithRaisedMarksIsWholeInItsRow")
+                           "CpuRaster.AFull1080pFrameIsFast", "CpuRaster.ALineWithRaisedMarksIsWholeInItsRow",
+                           "CpuRaster.TheFallbackFontCoversLatin1Only")
 
     def test_gpu_lock_end_to_end(self):
         """The GPU lock: a game holds the GPU, the overlay's frame never comes, the CPU Quick Menu opens,
@@ -229,6 +230,7 @@ class Programs(util.TestCase):
                            "RescueE2E.AnOverlayThatStaysStuckAfterTheCloseIsRestarted",
                            "RescueE2E.BlindModeStillClosesWithARightA", "RescueE2E.AHealthyOverlayIsNeverReplaced",
                            "RescueE2E.TheSmallestPanelFitsTheMenuAndDialog",
+                           "RescueE2E.ANameTheFontCannotDrawIsNotARowOfBoxes",
                            "RescueE2E.RestartAndPowerOffAskAndThenGoThroughInit",
                            "RescueE2E.AnOverlayThatNeverComesBackLeavesTheMenu",
                            "RescueE2E.ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome",

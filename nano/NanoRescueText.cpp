@@ -138,6 +138,15 @@ struct Text::Impl {
         return moves;
     }
 
+    // Whether a face has each character of the text: one that none has is drawn as a box.
+    bool covers(const std::string& utf8) {
+        for (char32_t cp : nanoraster::decodeUtf8(visual(utf8)))
+            if (std::none_of(faces.begin(), faces.end(),
+                             [cp](const std::unique_ptr<Face>& f) { return FT_Get_Char_Index(f->face, cp) != 0; }))
+                return false;
+        return true;
+    }
+
     // The font's size in a line of pxHeight.
     static int emPx(int pxHeight) { return std::max(1, pxHeight * 13 / 16); }
 
@@ -234,6 +243,10 @@ int Text::measure(const std::string& utf8, int pxHeight) {
     pxHeight = clampedPx(pxHeight);
     if (!mFt || pxHeight <= 0) return mBitmap.measure(utf8, pxHeight);
     return mImpl->measure(utf8, pxHeight);
+}
+
+bool Text::covers(const std::string& utf8) {
+    return mFt ? mImpl->covers(utf8) : mBitmap.covers(utf8);
 }
 
 std::string loadLocale(Text& text, const std::string& persistSysLocale, const FontDirs& dirs) {
