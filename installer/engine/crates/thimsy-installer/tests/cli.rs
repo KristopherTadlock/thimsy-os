@@ -360,6 +360,103 @@ fn a_device_watch_ends_when_nobody_reads_it() {
     assert!(ended, "the watch is still running");
 }
 
+/// Started by hand, a run lives on when its shell ends: under `nohup`,
+/// `--json` or not, and in the background without it. The device watch
+/// stands in for a build, as it goes on until something ends it.
+#[cfg(unix)]
+#[test]
+fn a_run_started_by_hand_outlives_its_shell() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+    for (hup, args) in [
+        // What `nohup` does before it starts a command.
+        ("trap '' HUP;", "--json detect --watch"),
+        ("trap '' HUP;", "detect --watch"),
+        ("", "detect --watch"),
+    ] {
+        let mut shell = Command::new("sh")
+            .args(["-c", &format!("{hup} \"$0\" {args} & sleep 1")])
+            .arg(env!("CARGO_BIN_EXE_thimsy-installer"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = BufReader::new(shell.stdout.take().unwrap());
+        shell.wait().unwrap();
+        // It writes about once a second. A new parent is noticed within half
+        // a second, and the watch then ends at its next look.
+        let ended = Instant::now();
+        let mut alive = true;
+        while alive && ended.elapsed() < Duration::from_secs(4) {
+            alive = pipe.read_line(&mut String::new()).unwrap() > 0;
+        }
+        // The closed pipe still ends it.
+        drop(pipe);
+        assert!(alive, "{hup} {args}: ended with its shell");
+    }
+}
+
+/// Nor does an app read a file.
+#[cfg(unix)]
+#[test]
+fn a_run_that_writes_to_a_file_outlives_its_shell() {
+    use std::time::Duration;
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("out.jsonl");
+    let shell = Command::new("sh")
+        .args([
+            "-c",
+            "\"$0\" --json detect --watch > \"$1\" 2>&1 & echo $!; sleep 1",
+        ])
+        .arg(env!("CARGO_BIN_EXE_thimsy-installer"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    let pid = String::from_utf8(shell.stdout).unwrap();
+    let written = || std::fs::metadata(&file).unwrap().len();
+    std::thread::sleep(Duration::from_secs(3));
+    let before = written();
+    std::thread::sleep(Duration::from_secs(3));
+    let after = written();
+    let _ = Command::new("kill").arg(pid.trim()).status();
+    assert!(before > 0 && after > before, "{before}, then {after}");
+}
+
+/// Without --json, nobody reading the messages any more (a terminal that was
+/// closed) is no app that went away: every game still lands on the card.
+#[test]
+fn storage_by_hand_goes_on_when_nobody_reads_its_messages() {
+    let d = tempfile::Builder::new()
+        .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+        .unwrap();
+    let (card, roms) = (d.path().join("card"), d.path().join("roms/nes"));
+    let home = d.path().join("home");
+    for folder in [&card, &roms, &home] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    for name in ["a.nes", "b.nes", "c.nes"] {
+        std::fs::write(roms.join(name), name).unwrap();
+    }
+    let mut run = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
+        .arg("storage")
+        .arg("--root")
+        .arg(&card)
+        .arg("--roms")
+        .arg(d.path().join("roms"))
+        // Its log goes there.
+        .env("HOME", &home)
+        .env("XDG_STATE_HOME", &home)
+        .env("LOCALAPPDATA", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(run.stderr.take());
+    assert!(run.wait().unwrap().success());
+    for name in ["a.nes", "b.nes", "c.nes"] {
+        assert!(card.join("ROMs/nes").join(name).exists(), "{name}");
+    }
+}
+
 /// `flash` erases and writes, `prepare` touches no device: the help must not
 /// give one the other's description.
 #[test]
