@@ -112,6 +112,14 @@ TEST_F(FakeInputTest, NoGrabWithoutGrabInput) {
     EXPECT_EQ(inputRecord().grabs, 0);
 }
 
+// A touchscreen unless the scenario says there is none (overlay_dual_no_touchscreen.jsonl).
+TEST_F(FakeInputTest, ATouchscreenUnlessTheScenarioSaysNone) {
+    std::unique_ptr<nanoplat::InputPolicy> in = createFakeInput();
+    EXPECT_TRUE(in->hasTouchscreen());
+    ASSERT_EQ(property_set("sys.thimsy.host.touchscreen", "0"), 0);
+    EXPECT_FALSE(in->hasTouchscreen());
+}
+
 TEST_F(FakeInputTest, SilenceIsRecordedAndReported) {
     const std::string events = dir / "events.jsonl";
     ASSERT_TRUE(openEvents(events));

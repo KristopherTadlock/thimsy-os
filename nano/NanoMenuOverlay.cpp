@@ -74,6 +74,7 @@
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
+#include "platform/seams/MenuFeed.h"       // a touch-only menu's chords, where there is a feed
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
@@ -878,7 +879,14 @@ bool NanoMenu::dualGameOnMain() const {
     if (secondIsMonitor()) return monitorMenuPlace() == nanoroles::MenuPlace::SecondTouchOnly;
     // With Touch Input Off Nano drops the touchscreen, so a touch-only menu could not be operated at all:
     // not touch-only then (owner rule R1). Read fresh: the raise is rare, and the setting may not be read yet.
-    return android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true);
+    // The same on a handheld without a touchscreen (the RG ARC-S).
+    return touchscreenPresent() && android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true);
+}
+
+// Whether the handheld has a touchscreen (the platform's answer, which cannot change: asked once).
+bool NanoMenu::touchscreenPresent() const {
+    if (mTouchscreenPresent < 0) mTouchscreenPresent = nanoplat::get().input->hasTouchscreen() ? 1 : 0;
+    return mTouchscreenPresent == 1;
 }
 
 // A game (or app) is on the main screen under the overlay, and the second screen can show Nano's UI
@@ -951,12 +959,13 @@ int NanoMenu::secondDisplayId() const {
 // 2026-12-08). Every pop-up does but one the app on the main screen asked for itself (its package is
 // the main screen's foreground app, sys.gammaos.gamepad.fg_pkg, which system_server keeps for the main
 // screen in Dual Screen: GammaosInputMode.foregroundDisplay); the system's (adb, Battery Saver) and
-// any other app's do. With Touch Input Off nothing could answer it there: the main screen then.
+// any other app's do. With Touch Input Off, or no touchscreen, nothing could answer it there: the main
+// screen then.
 bool NanoMenu::promptToSecond(const nanoprompt::Request& req) const {
     if (!mOverlayMode || !mDualPanel) return false;
     // A monitor takes no pop-up: it stays on the main screen, with the controller and the touchscreen.
     if (!nanoroles::promptOnSecond(secondIsMonitor(), true)) return false;
-    if (!android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true)) return false;
+    if (!touchscreenPresent() || !android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true)) return false;
     if (req.appPkg.empty()) return true;
     return req.appPkg != android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
 }
@@ -1047,9 +1056,10 @@ void NanoMenu::overlayTouchOnlyReconcile() {
         return;
     }
     // Touch Input turned Off while the menu is up: touch no longer reaches it, so the pad comes back.
-    // The monitor takes touch-only only with a mouse, which can be unplugged meanwhile (swaproles49).
+    // The monitor takes touch-only only with a mouse, which can be unplugged meanwhile (swaproles49); after a
+    // swap the second screen can be the panel of a handheld without a touchscreen.
     const bool surfaceGone = !mDualPanel || mSecondaryEglSurfaces.empty() || mSecondaryCreatedSize.empty();
-    const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1);
+    const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1 || !touchscreenPresent());
     const bool panelGone = surfaceGone || inputGone;
     const bool noUiOnPanel = !mUiOnPanel && uptimeMillis() - mTouchOnlySinceMs > 1500;
     if (!mOverlayWallpaper && !panelGone && !noUiOnPanel) {
@@ -4032,6 +4042,15 @@ void NanoMenu::overlayPoll() {
     bool want = (v[0] == '1' && v[1] == '\0');
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
+    } else if (want && mDualTouchOnly && nanoseam::menuFeedPresent()
+               && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+        // Touch-only over a game in Dual Screen, where the platform keeps the function button from Nano (Linux:
+        // thimsy-padd): the game has the pad, so the feed is closed and drops the summon's record, and this
+        // key is the only word of the chord. Read as the feed's record is (menuSummon): the overlay's own chord
+        // closes it, another's opens nothing, a pop-up yields. Android has no feed: Nano reads the button itself.
+        const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
+        property_set("sys.gammaos.nano.qs_summon", "0");
+        menuSummon(summon);
     } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.

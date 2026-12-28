@@ -422,6 +422,12 @@ class OverThePhotoPicker(util.TestCase):
         for body in (show, raised):
             self.assertIn("mOverlayWallpaper, kind, mRaiseFocus.kind))", body)
 
+    def test_no_touchscreen_is_touch_input_off(self):
+        """A handheld without a touchscreen (the RG ARC-S): all three places that ask for Touch Input."""
+        for signature in ("bool NanoMenu::dualGameOnMain() const {", "void NanoMenu::overlayTouchOnlyReconcile() {",
+                          "bool NanoMenu::promptToSecond(const nanoprompt::Request& req) const {"):
+            self.assertIn("touchscreenPresent()", self.body("NanoMenuOverlay.cpp", signature))
+
     def test_home_held_over_it_goes_home(self):
         behind = self.body("NanoMenuPS3Menu.cpp", "bool NanoMenu::quickAppBehind() const {")
         self.assertIn("const nanofocus::FocusKind shown = mRaiseFocus.shownKind();", behind)
