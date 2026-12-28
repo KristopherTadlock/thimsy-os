@@ -135,6 +135,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/MenuFeed.h"      // whether thimsy-padd carries out the button actions (the "press a button" screen)
 #include "platform/seams/OverlayLayer.h"  // appBehind: the return place is the home's where the overlay ends with the game
 #include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
@@ -5952,6 +5953,23 @@ bool NanoMenu::gpCaptureHandleKey(int code, int value) {
     if (code == BTN_SELECT) { mGpCaptureActive = false; mDisplayDirty = true; return true; }  // cancel
     int captured = code;
     int purpose = mGpCapturePurpose;
+    // Where thimsy-padd carries out the rules (it has the menu feed), a press that could never work is
+    // not stored. gammapad's own rule reader is not in this tree: the firmware takes any, as before.
+    if (nanoseam::menuFeedPresent()) {
+        using android::padactions::Capture;
+        const bool function = devkeys::isFunctionCode(code);
+        const Capture what = purpose == 0 ? android::padactions::captureSource(code, function)
+                                          : android::padactions::captureTarget(code);
+        if (what != Capture::Take) {
+            if (what == Capture::Leave) mGpCaptureActive = false;
+            if (what == Capture::Refuse || function)
+                showXmbMessage(trDyn(purpose == 0 ? "Add Button Mapping" : "Choose Target Button"),
+                               (function ? devkeys::functionPrompt() : actButtonName(code)) + "   -   "
+                                   + trDyn("Unavailable"), 120);
+            mDisplayDirty = true;
+            return true;
+        }
+    }
     mGpCaptureActive = false;
     if (purpose == 0) {
         mActionEditCode = captured;

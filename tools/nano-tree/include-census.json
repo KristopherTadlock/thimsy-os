@@ -1521,6 +1521,7 @@
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadAxes.h",
     "nano:platform/seams/PadOpen.h",
