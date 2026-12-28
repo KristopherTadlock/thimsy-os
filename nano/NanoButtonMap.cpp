@@ -1842,6 +1842,21 @@ int paddPlayerOf(const DeviceId& dev) {
     return dev.name == "Thimsy Gamepad" ? 1 : slotFromDeviceName(dev.name);
 }
 
+DeviceId paddPlayerOne() {
+    DeviceId dev;
+    dev.vendor = 0x5448;
+    dev.product = 0x0001;
+    dev.name = "Thimsy Gamepad";
+    return dev;
+}
+
+int takePaddTag(DeviceId* dev) {
+    if (paddPlayerOf(*dev) == 0) return 0;
+    const int tag = dev->descriptor == "ext" ? 2 : dev->descriptor == "builtin" ? 1 : 0;
+    if (tag != 0) dev->descriptor.clear();
+    return tag;
+}
+
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
                          int lastMemberId, const std::function<std::string(int)>& printed) {
@@ -1859,6 +1874,7 @@ PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
             const std::string name = printed(b.evdev);
             if (!name.empty()) m.label[(int)b.phys] = name;
         }
+        m.readByPrint = m.label[(int)Phys::South] == "B" && m.label[(int)Phys::East] == "A";
         return m;
     }
     const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);

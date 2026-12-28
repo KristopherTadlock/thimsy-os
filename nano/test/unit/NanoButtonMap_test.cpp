@@ -571,6 +571,36 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ("Bottom", noId.labelOf(Phys::South));
 }
 
+// The Quick Menu's row on Linux: its key names no input device, and the map is for player 1's. An unknown
+// device is the first of pads.json, whose bottom button is 305: a game's B, bound to the bottom button (304),
+// was drawn on the right one.
+TEST(ButtonMapPad, PaddsPlayerOneIsNotTheFirstHandheld) {
+    const GamepadState gp;
+    const std::vector<PadSpec> specs = {cubeSpec()};
+    EXPECT_EQ(Phys::East, firstPhys(padModelFor(DeviceId(), specs, gp), Input::evKey(304)));
+    const DeviceId dev = paddPlayerOne();
+    EXPECT_EQ(1, paddPlayerOf(dev));
+    const PadModel m = padModelForPadd(dev, nanoslots::Slots(), specs, gp);
+    EXPECT_EQ(Phys::South, firstPhys(m, Input::evKey(304)));
+    EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
+}
+
+// bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
+// descriptor with the saved one.
+TEST(ButtonMapPad, PaddNamesThePadThatPressed) {
+    DeviceId dev;
+    ASSERT_TRUE(parseDeviceId("5448:0001:ext:Thimsy Gamepad", &dev));
+    EXPECT_EQ(2, takePaddTag(&dev));
+    EXPECT_EQ("", dev.descriptor);
+    EXPECT_EQ("Thimsy Gamepad", dev.name);
+    EXPECT_EQ(0, takePaddTag(&dev));
+    ASSERT_TRUE(parseDeviceId("5448:0001:builtin:Thimsy Gamepad", &dev));
+    EXPECT_EQ(1, takePaddTag(&dev));
+    ASSERT_TRUE(parseDeviceId("045e:0b13:ext:Thimsy Player 1", &dev));   // no padd device: its own descriptor
+    EXPECT_EQ(0, takePaddTag(&dev));
+    EXPECT_EQ("ext", dev.descriptor);
+}
+
 TEST(ButtonMapPad, SouthResolution) {
     EXPECT_EQ(96, southKeycode(cube(false)));
     EXPECT_EQ(305, southEvdev(cube(false)));

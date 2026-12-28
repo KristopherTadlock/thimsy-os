@@ -843,7 +843,7 @@ Not over a game in v1:
   - the definition id;
   - `launch_core`, `launch_rom`, `launch_system` and `launch_game`;
   - `sys.thimsy.game.pid`.
-- **The device** comes from `bmap_dev`, written by padd.
+- **The device** comes from `bmap_dev`, written by padd (`5448:0001:<ext or builtin>:Thimsy Gamepad`); from the Quick Menu's row it is the same device, with the pad last seen on the tap.
 - **What it shows**, as on Android: the emulator's reader, then Thimsy's chord rows from the hotkey profiles (`bmap::chordRows`), then the pad model with ABXY Swap and the remap.
 - **It pauses the game, as the Quick Menu does** (OA-71, which replaces OA-69 Q4's "the button map does not pause"). Summon 3 sends `pause` on `stage.sock` and `pause on` to the hook (4.4, 2A.5), and closing the map lifts both. So under the map, as under the Quick Menu, the hook commits the menu alone over the game's last frame (2A.4 a), updates win2 (b), or puts Nano's frame on the primary (d). Opened from the Quick Menu's Button Map row, the game is already paused and stays paused.
 - **On Android it pauses too** (OA-71, OA-72): written 2026-11-30, uncompiled. The raise's one hold (2A.8) covers the map alone and the map opened from the Quick Menu; `bmap::kPausesGame` is true. The device checks are in `TODO.md`.
