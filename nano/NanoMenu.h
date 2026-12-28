@@ -4272,7 +4272,9 @@ private:
     void touchVizResync(int fd);             // pollInput: the drop on fd read to its end
     void touchVizGone(int fd);               // a removed device: its contacts are let go
     void touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b);   // the panel's ranges and slots
-    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b
+    bool touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b);   // the device's state into b (the parked fd only)
+    bool touchVizReadSlots(int fd, nanotouchviz::EvdevBatch& b, int slot, bool btn);   // the menu's fd: its own slot and BTN_TOUCH
+    bool touchVizMap(int rawX, int rawY, float& x, float& y);       // touchMapRaw, never the mouse's cursor
     void touchVizFrame();                    // draw over the current frame
     void drawTouchViz();                     // the discs / crosshairs / trails / bar
     void touchVizParkedTick();               // over a game, next to bannerParkedTick

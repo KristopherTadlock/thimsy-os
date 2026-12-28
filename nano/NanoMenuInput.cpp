@@ -1218,10 +1218,12 @@ void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
         it = mTouchVizBatches.emplace(fd, nanotouchviz::EvdevBatch{}).first;
         touchVizSetupBatch(fd, it->second);
         // A finger already down (held as the menu opened) sends no tracking id again: read from the device.
-        if (touchVizReadDevice(fd, it->second)) requestFrame();
+        // The slot and BTN_TOUCH are the menu's own, as of the events before this one.
+        const TouchPanel& p = touchPanel(fd);
+        if (touchVizReadSlots(fd, it->second, p.slot, p.btn)) requestFrame();
     }
     it->second.feed(mTouchViz, type, code, value, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this](int rx, int ry, float& x, float& y) { return touchVizMap(rx, ry, x, y); });
 }
 
 // The report's contacts into the model, at its SYN_REPORT, in panel pixels after the existing
@@ -1235,7 +1237,7 @@ void NanoMenu::touchVizFeed(int fd) {
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end()) return;
     if (it->second.feed(mTouchViz, EV_SYN, SYN_REPORT, 0, android::uptimeMillis(),
-                        [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); }))
+                        [this](int rx, int ry, float& x, float& y) { return touchVizMap(rx, ry, x, y); }))
         requestFrame();
 }
 
@@ -1252,7 +1254,8 @@ void NanoMenu::touchVizResync(int fd) {
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end()) return;
     // Also when touchResync read it since the drop: the rest of the packet, skipped, may have come after.
-    if (touchVizReadDevice(fd, it->second)) requestFrame();
+    const TouchPanel& p = touchPanel(fd);
+    if (touchVizReadSlots(fd, it->second, p.slot, p.btn)) requestFrame();
 }
 
 void NanoMenu::touchVizGone(int fd) {
@@ -1275,9 +1278,33 @@ void NanoMenu::touchVizSetupBatch(int fd, nanotouchviz::EvdevBatch& b) {
                  ((abs[ABS_MT_SLOT / kBits] >> (ABS_MT_SLOT % kBits)) & 1UL) != 0);
 }
 
-// The device's contacts as it holds them now (after a drop, or as the parked reader starts), as
-// touchResync reads them: a device that can't be read has nothing down. True when the model changed.
+// A dot is a finger's: after a mouse click touchMapRaw hands back the cursor until a finger's event
+// is routed, and the dots are read before that. The menu's own routing stays as it is.
+bool NanoMenu::touchVizMap(int rawX, int rawY, float& x, float& y) {
+    const bool fromPointer = mTouchFromPointer;
+    mTouchFromPointer = false;
+    const bool placed = touchMapRaw(rawX, rawY, x, y);
+    mTouchFromPointer = fromPointer;
+    return placed;
+}
+
+// The parked reader's device as it is now (after a drop, or as the reader starts). Only for its own fd,
+// read empty: EVIOCGKEY makes the kernel throw away the key events still queued on the fd it is asked on
+// (evdev_handle_get_val), which on the menu's would be a BTN_TOUCH pollInput has yet to read.
 bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
+    struct input_absinfo a{};
+    const int slot = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) == 0 ? a.value : 0;
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    unsigned long keys[(KEY_CNT + kBits - 1) / kBits] = {};
+    const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
+                     ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
+    return touchVizReadSlots(fd, b, slot, btn);
+}
+
+// The device's contacts as it holds them now, as touchResync reads them, with the slot and BTN_TOUCH
+// given: a device that can't be read has nothing down. Takes no event from the fd's queue. True when
+// the model changed.
+bool NanoMenu::touchVizReadSlots(int fd, nanotouchviz::EvdevBatch& b, int slot, bool btn) {
     constexpr int kSlots = nanotouchviz::kMaxSlots;
     struct { uint32_t code; int32_t v[kSlots]; } mt{};
     int ids[kSlots], xs[kSlots] = {}, ys[kSlots] = {};
@@ -1293,14 +1320,8 @@ bool NanoMenu::touchVizReadDevice(int fd, nanotouchviz::EvdevBatch& b) {
         mt.code = ABS_MT_POSITION_Y;
         if (ioctl(fd, EVIOCGMTSLOTS(sizeof(mt)), &mt) >= 0) std::copy(mt.v, mt.v + kSlots, ys);
     }
-    struct input_absinfo a{};
-    const int slot = ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &a) == 0 ? a.value : 0;
-    constexpr size_t kBits = 8 * sizeof(unsigned long);
-    unsigned long keys[(KEY_CNT + kBits - 1) / kBits] = {};
-    const bool btn = ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
-                     ((keys[BTN_TOUCH / kBits] >> (BTN_TOUCH % kBits)) & 1UL) != 0;
     return b.resync(mTouchViz, slot, btn, ids, xs, ys, n, android::uptimeMillis(),
-                    [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
+                    [this](int rx, int ry, float& x, float& y) { return touchVizMap(rx, ry, x, y); });
 }
 
 void NanoMenu::idleUndim() {
@@ -2263,7 +2284,7 @@ void NanoMenu::touchResync(int onlyFd, bool discarded) {
         auto viz = mTouchVizBatches.find(fd);
         if (viz != mTouchVizBatches.end() &&
             (mTouchInputOff == 1 ? viz->second.reset(mTouchViz, android::uptimeMillis())
-                                 : touchVizReadDevice(fd, viz->second)))
+                                 : touchVizReadSlots(fd, viz->second, p.slot, p.btn)))
             requestFrame();
     }
     touchAfterChange(changed);

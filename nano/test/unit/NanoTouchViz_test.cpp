@@ -342,6 +342,43 @@ TEST(TouchVizEvdev, ATouchAfterResyncAtTheSameXIsPlaced) {
     EXPECT_TRUE(nearly(m.contact(0).y, 70));
 }
 
+TEST(TouchVizEvdev, TwoFingersLandingAsTheReaderStartsKeepTheirSlots) {
+    Model m;
+    EvdevBatch b;
+    // The read is made at the report's first event, slot 0's: the device already has both fingers, and
+    // the slot given is the one the queued events are at (0), not the device's last (1).
+    const int ids[2] = {5, 6}, xs[2] = {10, 50}, ys[2] = {20, 60};
+    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 2, 100, IdentityMap{}));
+    feedAbs(b, m, kAbsMtTrackingId, 5, 105);
+    feedAbs(b, m, kAbsMtPositionX, 10, 105);
+    feedAbs(b, m, kAbsMtPositionY, 20, 105);
+    feedAbs(b, m, kAbsMtSlot, 1, 105);
+    feedAbs(b, m, kAbsMtTrackingId, 6, 105);
+    feedAbs(b, m, kAbsMtPositionX, 50, 105);
+    feedAbs(b, m, kAbsMtPositionY, 60, 105);
+    EXPECT_FALSE(syn(b, m, 105));
+    EXPECT_EQ(m.downCount(), 2);
+    EXPECT_EQ(m.contact(0).downMs, 100);
+    EXPECT_EQ(m.contact(1).downMs, 100);
+    EXPECT_TRUE(nearly(m.contact(0).x, 10));
+    EXPECT_TRUE(nearly(m.contact(1).x, 50));
+}
+
+TEST(TouchVizEvdev, SlotlessFingerHeldAsTheReaderStartsIsLetGoByItsQueuedLift) {
+    Model m;
+    EvdevBatch b;
+    b.setSlotted(false);
+    // No slots to read; BTN_TOUCH is given as the events before this one left it.
+    EXPECT_FALSE(b.resync(m, 0, true, nullptr, nullptr, nullptr, 0, 0, IdentityMap{}));
+    feedAbs(b, m, kAbsMtPositionX, 7, 10);
+    feedAbs(b, m, kAbsMtPositionY, 9, 10);
+    EXPECT_TRUE(syn(b, m, 10));
+    ASSERT_TRUE(m.contact(0).down);
+    b.feed(m, kEvKey, kBtnTouch, 0, 20, IdentityMap{});
+    EXPECT_TRUE(syn(b, m, 20));
+    EXPECT_FALSE(m.contact(0).down);
+}
+
 TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
     Model m;
     EvdevBatch b;
