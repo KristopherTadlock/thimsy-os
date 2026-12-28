@@ -556,8 +556,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           ErrorNotice(
             key: const ValueKey('preseed-error'),
             error: s.preseedError!,
+            // Its log, for the button and "Copy details" too.
+            run: RunState()
+              ..apply(s.preseedError!)
+              ..logPath = s.preseedLogPath,
           ),
-          if (s.preseedLogPath != null) LogFileLine(s.preseedLogPath!),
         ],
         if (s.preseedResult?.ok == true) ...[
           const SizedBox(height: 12),
