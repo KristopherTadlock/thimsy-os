@@ -58,6 +58,51 @@ ENV ANDROID_HOME=/usr/lib/android-sdk
 ENV ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar
 ENV PATH=$ANDROID_HOME/build-tools/34.0.0:$PATH
 
+# What the images' tests need besides (tests/before_build.sh, which every build runs first): the list of
+# scripts/ci_host_libraries.sh, which says what each is for. No server of theirs starts in an image build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      apache2-bin \
+      busybox-static \
+      cmake \
+      fdisk \
+      glslang-tools \
+      libarchive-dev \
+      libasound2-dev \
+      libavcodec-dev \
+      libavformat-dev \
+      libavif-dev \
+      libavutil-dev \
+      libcurl4-openssl-dev \
+      libdbus-1-dev \
+      libdrm-dev \
+      libegl-dev \
+      libegl-mesa0 \
+      libfreetype-dev \
+      libfuse3-dev \
+      libgbm-dev \
+      libgif-dev \
+      libgl1-mesa-dri \
+      libgles-dev \
+      libglib2.0-dev \
+      libgtest-dev \
+      libjpeg-turbo8-dev \
+      libpng-dev \
+      libpoppler-cpp-dev \
+      libsdl2-dev \
+      libssl-dev \
+      libswresample-dev \
+      libswscale-dev \
+      libtinyxml2-dev \
+      libwebp-dev \
+      locales \
+      pkg-config \
+      proftpd-core \
+      u-boot-tools \
+      util-linux \
+      zlib1g-dev \
+    && locale-gen de_DE.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+
 # AOSP's avbtool and AVB test key (Ubuntu has no package for them), from a
 # release tag of platform/external/avb.
 ARG AVB_TAG=android-14.0.0_r1

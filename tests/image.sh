@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Every test one image needs, or both: tests/run.sh image-android, image-linux and image-both (its header says
 # what they are). GitHub runs the same commands, in jobs side by side (.github/workflows/host-tests.yml;
-# tests/unit/test_images.py holds the two together).
+# tests/unit/test_images.py holds the two together), and an image build runs them first (tests/before_build.sh).
+# A library or tool that is missing fails the run, up front or where a test would be skipped for it.
 #
 # Usage: tests/image.sh android|linux|both [--list]     --list only prints the commands
 set -euo pipefail
@@ -30,15 +31,43 @@ run() {   # run [NAME=VALUE ...] COMMAND...
   $*"; return 1; }
 }
 
-if [ ! -d work/nano-composed ]; then
-  run python3 tools/nano-tree/nano_tree.py fetch && run python3 tools/nano-tree/nano_tree.py compose work/nano-composed || true
+# What GitHub's jobs set, each in the steps that read it: a test that cannot run fails.
+export THIMSY_NEED_ALL=1 THIMSY_NEED_FFMPEG=1 THIMSY_NEED_FONTS=1 THIMSY_NEED_HISTORY=1 THIMSY_NEED_JAVA=1 \
+  THIMSY_NEED_NANO_BASE=1 THIMSY_NEED_SHARE_SERVERS=1 THIMSY_NEED_USERNS=1
+if [ -z "$list" ] && ! bash scripts/ci_host_libraries.sh --check; then
+  how="On Ubuntu, scripts/ci_host_libraries.sh installs all of it; or run them in the build's container (tests/before_build.sh says how)"
+  [ ! -f /.dockerenv ] || how="The container's image is older than this checkout's .devcontainer/Dockerfile: docker compose build"
+  echo "tests/run.sh image-$image: FAILED: no test ran. $how" >&2
+  exit 1
 fi
-[ -d work/test-fonts ] || run bash scripts/ci_fonts.sh work/test-fonts || true
+# The build's container runs them as root. A test then gives its files to a user without rights and goes on as that
+# user, who cannot reach root's own home, where the suites build.
+if [ -z "$list" ] && [ "$(id -u)" = 0 ]; then
+  export HOME=/var/tmp/thimsy-tests-home
+  mkdir -p "$HOME"
+fi
+# Every time: work/ outlives a build, and may hold another commit's. Only what is missing is downloaded.
+run python3 tools/nano-tree/nano_tree.py fetch && run python3 tools/nano-tree/nano_tree.py compose work/nano-composed || true
+fonts="$(cksum <linux/package/thimsy-fonts/thimsy-fonts.hash) $(cksum <scripts/ci_fonts.sh)"
+if [ -n "$list" ] || [ "$(cat work/test-fonts/.from 2>/dev/null)" != "$fonts" ]; then
+  if run bash scripts/ci_fonts.sh work/test-fonts && [ -z "$list" ]; then printf '%s\n' "$fonts" >work/test-fonts/.from; fi
+fi
 
 # cxx first: the Python tests read what Nano's unit programs printed there, and check-unit-0 is part of its
 # check-unit. When cxx fails they build the programs themselves.
 logs=(THIMSY_NANO_UNIT_LOGS=cxx)
-run tests/run.sh cxx || logs=()
+said="$(mktemp)"
+trap 'rm -f "$said"' EXIT
+if ! run tests/run.sh cxx 2>&1 | tee "$said"; then   # in a pipe, run can't add to failed
+  logs=()
+  failed="$failed
+  tests/run.sh cxx"
+fi
+# What a Makefile or tests/run.sh leaves out where a header is missing: all are here, so it is a fault.
+if [ -z "$list" ] && grep -E '^SKIP |: skipped: no |test is skipped$|the program is not built$|\(decoding tests skip\)' "$said" >&2; then
+  failed="$failed
+  tests/run.sh cxx (skipped what the lines above say)"
+fi
 run "${logs[@]}" tests/run.sh quick || true
 run "${logs[@]}" tests/run.sh slow -k padmerge56 || true
 if [ ${#logs[@]} -gt 0 ]; then run THIMSY_NANO_HOST=0 tests/run.sh nano || true; else run tests/run.sh nano || true; fi

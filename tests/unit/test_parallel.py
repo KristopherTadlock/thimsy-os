@@ -29,9 +29,9 @@ class Parallel(util.TestCase):
         self.write("top/sub/test_a.py", PASS)
         self.write("top/test_b.py", PASS)
 
-    def run_it(self, *options, jobs="3"):
+    def run_it(self, *options, jobs="3", need_all=""):
         return util.run([sys.executable, "-I", os.path.join(util.TESTS, "parallel.py"), jobs, self.path("top"),
-                         self.tmp, *options], env={"THIMSY_IMAGE": "", "THIMSY_TEST_PART": ""})
+                         self.tmp, *options], env={"THIMSY_IMAGE": "", "THIMSY_TEST_PART": "", "THIMSY_NEED_ALL": need_all})
 
     def test_it_runs_every_test_of_every_file(self):
         proc = self.run_it("-v")
@@ -55,6 +55,20 @@ class Parallel(util.TestCase):
                 self.assertEqual(proc.returncode, 1, proc.stdout)
                 self.assertIn("FAILED: ", proc.stdout)
                 self.assertIn("test_c.py", proc.stdout.splitlines()[-1])
+
+    def test_a_test_skipped_for_want_of_something_fails_it_where_all_are_to_run(self):
+        """THIMSY_NEED_ALL=1: only the reasons of tests/skips.txt pass, each with what it names."""
+        proc = self.run_it("-k", "test_a.A", need_all="1")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("\n  top.sub.test_a.A.test_two: not here\n", proc.stdout)
+        self.assertIn("(1 skipped for want of something)", proc.stdout.splitlines()[-1])
+        for why, ok in (("no AOSP tree at /x", True), ("slow test (tests/run.sh slow)", True), ("no zstd", False),
+                        ("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts", False)):
+            self.write("top/sub/test_a.py", PASS.replace("not here", why))
+            with self.subTest(why):
+                proc = self.run_it("-k", "test_a.A", need_all="1")
+                self.assertEqual(proc.returncode, 0 if ok else 1, proc.stdout)
+                self.assertIn("ran 2 tests", proc.stdout)
 
     def test_a_lost_test_fails_it(self):
         # Fewer tests in the file's own process than discover finds.

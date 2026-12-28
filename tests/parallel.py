@@ -10,6 +10,8 @@ another number of tests: none can be lost here unseen.
 
 THIMSY_IMAGE=android or linux leaves out the files that tests/images.txt gives to the other image alone.
 THIMSY_TEST_PART=nano-units runs only the files of NANO_UNITS, and rest all others (GitHub's two jobs).
+THIMSY_NEED_ALL=1 (an image's whole tests: tests/image.sh, GitHub) fails where a test was skipped for a reason
+that tests/skips.txt does not have: a tool or library that is missing must not pass for a test that ran.
 """
 from __future__ import annotations
 
@@ -48,6 +50,7 @@ NANO_UNITS = {"test_nano_units.py", "test_nano_rescue.py", "test_dolphin_wii.py"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMAGES = ("android", "linux")
+SKIP = re.compile(r"^skipped: (\S+): (.*)$", re.M)   # Result's lines
 
 
 def images() -> dict[str, str]:
@@ -84,6 +87,12 @@ def wanted(found: list[str]) -> list[str]:
     if part != "all":
         found = [p for p in found if (os.path.basename(p) in NANO_UNITS) == (part == "nano-units")]
     return found
+
+
+def allowed_skips() -> list[re.Pattern[str]]:
+    """tests/skips.txt: the reasons for which a test may be skipped, each a regular expression for its start."""
+    with open(os.path.join(HERE, "skips.txt"), encoding="utf-8") as f:
+        return [re.compile(line) for line in f.read().splitlines() if line.strip() and not line.startswith("#")]
 
 
 def files(start: str) -> list[str]:
@@ -132,6 +141,20 @@ class PartLoader(unittest.TestLoader):
         return self.suiteClass(list(tests(super().discover(*args, **kwargs)))[self.part::self.of])
 
 
+class Result(unittest.TextTestResult):
+    """Names every skipped test and its reason, a line each, after the dots."""
+
+    def stopTestRun(self) -> None:
+        super().stopTestRun()
+        for test, reason in self.skipped:
+            self.stream.write("\nskipped: %s: %s" % (test.id().replace(" ", ""), " ".join(reason.split())))
+        self.stream.write("\n")
+
+
+class Runner(unittest.TextTestRunner):
+    resultclass = Result
+
+
 def count(start: str, top: str, options: list[str], leave_out: list[str]) -> int:
     """How many tests one discover finds, less those of the files to LEAVE_OUT."""
     def found(folder: str, pattern: str) -> int:
@@ -144,18 +167,20 @@ def count(start: str, top: str, options: list[str], leave_out: list[str]) -> int
 def main(argv: list[str]) -> int:
     if argv[0] == "--part":   # one process of a SPLIT file's: --part PART OF [unittest discover's options]
         unittest.main(module=None, argv=["python3 -m unittest", "discover", *argv[3:]],
-                      testLoader=PartLoader(int(argv[1]), int(argv[2])))
+                      testLoader=PartLoader(int(argv[1]), int(argv[2])), testRunner=Runner)
     jobs, start, top, options = int(argv[0]), argv[1], argv[2], argv[3:]
     python, lock, began = interpreter(), threading.Lock(), time.monotonic()
     ran = skipped = 0
     bad: list[str] = []
+    allowed = allowed_skips() if os.environ.get("THIMSY_NEED_ALL") == "1" else None
+    missing: list[str] = []
     every = files(start)
     chosen = wanted(every)
 
     def run(path: str, part: int, of: int) -> None:
         nonlocal ran, skipped
         t0 = time.monotonic()
-        how = ["-m", "unittest", "discover"] if of == 1 else [os.path.abspath(__file__), "--part", str(part), str(of)]
+        how = ["-m", "unittest", "discover"] if of == 1 and allowed is None else [os.path.abspath(__file__), "--part", str(part), str(of)]
         proc = subprocess.run([*python, *how, "-s", os.path.dirname(path), "-t", top,
                                "-p", os.path.basename(path), *options],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -170,6 +195,8 @@ def main(argv: list[str]) -> int:
             print(out.rstrip("\n"), flush=True)
             ran += int(n[-1]) if n else 0
             skipped += int(s[-1]) if s else 0
+            if allowed is not None:
+                missing.extend("%s: %s" % why for why in SKIP.findall(out) if not any(a.match(why[1]) for a in allowed))
             if not ok:
                 bad.append(os.path.basename(path))
 
@@ -189,6 +216,11 @@ def main(argv: list[str]) -> int:
         print("%s: left out %d of %d files (THIMSY_IMAGE=%s THIMSY_TEST_PART=%s): %s" % (
             start, len(leave_out), len(every), os.environ.get("THIMSY_IMAGE", ""), os.environ.get("THIMSY_TEST_PART", ""),
             " ".join(sorted(os.path.basename(p) for p in leave_out))))
+    if missing:
+        bad.append("(%d skipped for want of something)" % len(missing))
+        print("%s: skipped, though every test is to run here (tests/skips.txt has the reasons that are allowed):" % start)
+        for line in sorted(missing):
+            print("  " + line)
     want = count(start, top, options, leave_out)
     if ran != want:
         bad.append("(ran %d tests, but the folder has %d)" % (ran, want))

@@ -44,7 +44,11 @@
 # Order: the target's own checks (it exists, its defconfig is current, the
 # files it names exist, --publish only for a publish target); then
 # tools/build_guard.sh, which refuses while the Android build may be running
-# and holds /mnt/wsl/thimsy-build.lock for the rest of the run; then git archive
+# and holds /mnt/wsl/thimsy-build.lock for the rest of the run; then every test
+# of the image (tests/before_build.sh, not again where they passed on exactly
+# these files), and a failure stops the build before it makes or empties
+# anything (--fetch, and make targets that make no image, run none;
+# THIMSY_TEST_IMAGE=both runs Android's too, for scripts/build_both.sh); then git archive
 # tarballs of libthimsy/ and nano/ at HEAD and the exported Nano assets (with
 # the Colorful theme prepared as Android prepares it, OA-1), with hash files,
 # into the download directory (E.1: the recipes build from them, so legal-info
@@ -122,9 +126,14 @@ SDK_NAME="aarch64-buildroot-linux-gnu_sdk-buildroot"
 SS_DIR="thimsy-secrets"
 SS_HEADER="NanoScraperDevCreds.gen.h"
 SS_CREDS_H=""
+# What the archives below take from HEAD, not from the files.
+FROM_HEAD="libthimsy nano mods scripts tools/yabasanshiro2"
+TEST_IMAGE="${THIMSY_TEST_IMAGE:-linux}"
 
 say() { printf 'build.sh: %s\n' "$*" >&2; }
 die() { code="$1"; shift; say "$*"; exit "$code"; }
+
+case "$TEST_IMAGE" in linux | both) ;; *) die 2 "THIMSY_TEST_IMAGE=$TEST_IMAGE: linux or both" ;; esac
 
 publish=0 dry=0 clean=0 force="" guarded=0 fetch=0
 while [ $# -gt 0 ]; do
@@ -365,11 +374,40 @@ if [ "$guarded" = 0 ]; then
     [ "$clean" = 0 ] || set -- --clean "$@"
     [ "$publish" = 0 ] || set -- --publish "$@"
     [ "$fetch" = 0 ] || set -- --fetch "$@"
+    # Forced past the memory check, the tests are too (they ask the guard again).
+    [ -z "$force" ] || export THIMSY_GUARD_MEM_FLOOR_KB=0 THIMSY_GUARD_LIGHT_MEM_FLOOR_KB=0
     exec sh "$HERE/tools/build_guard.sh" ${force:+"$force"} -- sh "$HERE/build.sh" --guarded "$@"
   fi
 fi
 # What the build will call itself: printed in a dry run, logged by the guarded run.
 version_step
+
+# -- The image's tests, before anything is made or emptied. -------------------
+tests=0
+if [ "$fetch" = 0 ]; then
+  set -f
+  for w in $MAKE_TARGETS; do
+    case "$w" in
+      -* | *=* | legal-info | source | *-source | *-extract | *-patch | *-configure | *-dirclean | *-reconfigure | \
+        *-rebuild | *-legal-info | *-show-* | show-* | graph-* | *config | printvars) ;;   # no image
+      *) tests=1 ;;
+    esac
+  done
+  set +f
+fi
+if [ "$tests" = 1 ]; then
+  # The image is made from HEAD (the archives below) and the tests read the files: with an edit there they
+  # would say nothing of the image.
+  [ -z "$(git -C "$REPO" status --porcelain -- $FROM_HEAD 2>/dev/null)" ] ||
+    check "uncommitted changes in $FROM_HEAD: the image is built from the last commit, but its tests would read the changed files; commit or stash them (git status)"
+  step tests "tests/before_build.sh $TEST_IMAGE (a test that fails stops the build here)"
+  if [ "$dry" = 0 ]; then
+    mkdir -p "$WORK"
+    # This run holds the build lock, which the tests' own guard would take for another build's.
+    THIMSY_GUARD_LOCK="$WORK/tests-guard.lock" bash "$REPO/tests/before_build.sh" "$TEST_IMAGE" ||
+      die 1 "the tests failed: no image is made"
+  fi
+fi
 
 # run CMD...: run it, or print it in a dry run.
 run() {

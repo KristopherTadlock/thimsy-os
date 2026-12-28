@@ -108,7 +108,7 @@ class Images(util.TestCase):
 
         def run(image):
             return util.run([sys.executable, "-I", self.path("tests", "parallel.py"), "1", self.path("tests"), self.tmp],
-                            env={"THIMSY_IMAGE": image, "THIMSY_TEST_PART": ""})
+                            env={"THIMSY_IMAGE": image, "THIMSY_TEST_PART": "", "THIMSY_NEED_ALL": ""})
         for image, out in (("android", "test_l.py"), ("linux", "test_a.py")):
             proc = run(image)
             self.assertOk(proc)

@@ -30,7 +30,8 @@
 #           A suite the guard refuses is reported as refused, and the mode fails. check-unit held
 #           back is the one exception (CU-W40-A3-3): check-unit-0 runs in its place and the last
 #           line says that the reduced unit set ran; under GitHub Actions (GITHUB_ACTIONS=true),
-#           where no Android build shares the machine, that too is a refusal and fails the mode.
+#           where no Android build shares the machine, and with THIMSY_NEED_ALL=1, that too is a refusal and
+#           fails the mode.
 #   scenarios  the host scenarios (nano/test/host/scenarios/*.jsonl): builds nano-headless
 #           (nano/test/host's headless target, under the guard's headless class) and
 #           libthimsy-shade's thimsy-shade-settings (the expect_shader steps read through it), then
@@ -74,6 +75,8 @@
 # (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
 # THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
 # test_android_surface.py reads (a shallow clone); without it that test is skipped.
+# THIMSY_NEED_ALL=1 (as on GitHub, and in image-*) fails the Python tests where one is skipped for a reason that
+# tests/skips.txt does not have, and cxx where the guard holds check-unit back.
 # THIMSY_TEST_JOBS=<n> (as on GitHub) runs n test files at once in quick, slow, all, nano and linux
 # (tests/parallel.py), and fails where they ran another number of tests than one after another would.
 # THIMSY_CXX_JOBS=<n> (as on GitHub) compiles n files at once in cxx, scenarios and nano's check-unit-0; the
@@ -101,8 +104,8 @@ case "$image" in
   android | linux | both) ;;
   *) echo "tests/run.sh: THIMSY_IMAGE=$image: android, linux or both" >&2; exit 2 ;;
 esac
-# tests/parallel.py also picks one image's files, and one part's.
-if [ "$image" != both ] || [ -n "${THIMSY_TEST_PART:-}" ]; then by_file=1; else by_file=""; fi
+# tests/parallel.py also picks one image's files, and one part's, and looks at what was skipped.
+if [ "$image" != both ] || [ -n "${THIMSY_TEST_PART:-}" ] || [ "${THIMSY_NEED_ALL:-}" = 1 ]; then by_file=1; else by_file=""; fi
 # left_out WHAT: tests/images.txt gives WHAT to the other image alone.
 left_out() {
   [ "$image" != both ] || return 1
@@ -295,7 +298,7 @@ case "$mode" in
     fi
     if ! in_part; then
       :
-    elif [ "${GITHUB_ACTIONS:-}" = true ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
+    elif [ "${GITHUB_ACTIONS:-}" = true ] || [ "${THIMSY_NEED_ALL:-}" = 1 ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
       suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"} \
         "${programs[@]}"
     else
