@@ -1428,10 +1428,18 @@ TEST_F(DefinitionsTest, OnlyAUsersStandaloneThatRunsHereIsListed) {
     EXPECT_TRUE(make({"rk3326", 1024})->ownEmulators().empty());   // its devices block leaves this one out
 
     for (const char* kind : {"app", "port"})
-        define(nanolinux::kUserDefinitionsDir, kind, std::string(R"({"schema": 1, "id": "my)") + kind +
-               R"(", "name": "Mine", "kind": ")" + kind + R"(", "systems": ["ports"],
+        define(nanolinux::kUserDefinitionsDir, std::string("my") + kind,
+               std::string(R"({"schema": 1, "id": "my)") + kind + R"(", "name": "Mine", "kind": ")" + kind +
+                   R"(", "systems": ["ports"],
                "launch": {"linux": [{"id": "run", "argv": ["/usr/bin/ppsspp"]}]}})");
-    EXPECT_EQ(make({"rk3566", 1024})->ownEmulators().size(), 1u);
+    const std::unique_ptr<nanoplat::Emulators> emus = make({"rk3566", 1024});
+    const std::optional<std::vector<nanoplat::ListedApp>> apps = emus->applications();   // both are loaded
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].package, "emu:myapp");
+    ASSERT_EQ(emus->platformSystems().size(), 1u);
+    EXPECT_EQ(emus->platformSystems()[0].package, "emu:myport");
+    EXPECT_EQ(emus->ownEmulators().size(), 1u);
 }
 
 // PR 160: thimsy-session refuses these three, so Nano must not list an emulator from them.
