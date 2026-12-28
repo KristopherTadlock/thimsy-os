@@ -1217,6 +1217,8 @@ void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
     if (it == mTouchVizBatches.end()) {
         it = mTouchVizBatches.emplace(fd, nanotouchviz::EvdevBatch{}).first;
         touchVizSetupBatch(fd, it->second);
+        // A finger already down (held as the menu opened) sends no tracking id again: read from the device.
+        if (touchVizReadDevice(fd, it->second)) requestFrame();
     }
     it->second.feed(mTouchViz, type, code, value, android::uptimeMillis(),
                     [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); });
@@ -1248,7 +1250,8 @@ void NanoMenu::touchVizDropped(int fd) {
 
 void NanoMenu::touchVizResync(int fd) {
     auto it = mTouchVizBatches.find(fd);
-    if (it == mTouchVizBatches.end() || !it->second.needsResync()) return;
+    if (it == mTouchVizBatches.end()) return;
+    // Also when touchResync read it since the drop: the rest of the packet, skipped, may have come after.
     if (touchVizReadDevice(fd, it->second)) requestFrame();
 }
 
@@ -2256,6 +2259,12 @@ void NanoMenu::touchResync(int onlyFd, bool discarded) {
         const bool hadAny = was.btn || was.contacts() > 0;
         if (p.btn != was.btn || !std::equal(p.id, p.id + kTouchSlots, was.id) || (discarded && hadAny && !p.mt))
             changed = true;
+        // The touch dots (parity-13) had the same events: a lift among the drained ones would leave its dot.
+        auto viz = mTouchVizBatches.find(fd);
+        if (viz != mTouchVizBatches.end() &&
+            (mTouchInputOff == 1 ? viz->second.reset(mTouchViz, android::uptimeMillis())
+                                 : touchVizReadDevice(fd, viz->second)))
+            requestFrame();
     }
     touchAfterChange(changed);
     mTouchLastEvMs = android::uptimeMillis();

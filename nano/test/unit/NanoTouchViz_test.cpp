@@ -277,6 +277,71 @@ TEST(TouchVizEvdev, SynDroppedSkipsToTheNextReportThenResyncs) {
     EXPECT_TRUE(nearly(m.contact(1).x, 55));
 }
 
+TEST(TouchVizEvdev, AFingerHeldAsTheMenuOpensHasADot) {
+    Model m;
+    EvdevBatch b;
+    // The batch is made at the held finger's next move, and read from the device before it.
+    const int ids[2] = {5, -1}, xs[2] = {100, 0}, ys[2] = {200, 0};
+    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 2, 0, IdentityMap{}));
+    ASSERT_TRUE(m.contact(0).down);
+    // The kernel sends only the axis that moved, and no tracking id.
+    feedAbs(b, m, kAbsMtPositionX, 110, 16);
+    EXPECT_TRUE(syn(b, m, 16));
+    EXPECT_TRUE(m.contact(0).down);
+    EXPECT_TRUE(nearly(m.contact(0).x, 110));
+    EXPECT_TRUE(nearly(m.contact(0).y, 200));
+    EXPECT_EQ(m.contact(0).trail.size(), 2u);
+}
+
+TEST(TouchVizEvdev, ALiftLostInADrainIsFoundByResync) {
+    Model m;
+    EvdevBatch b;
+    feedAbs(b, m, kAbsMtTrackingId, 1);
+    feedAbs(b, m, kAbsMtPositionX, 10);
+    feedAbs(b, m, kAbsMtPositionY, 20);
+    syn(b, m, 0);
+    const int ids[1] = {-1}, xs[1] = {10}, ys[1] = {20};
+    EXPECT_TRUE(b.resync(m, 0, false, ids, xs, ys, 1, 50, IdentityMap{}));
+    EXPECT_FALSE(m.contact(0).down);
+    EXPECT_EQ(m.contact(0).upMs, 50);
+    // Nothing changed since: no new frame.
+    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 60, IdentityMap{}));
+}
+
+TEST(TouchVizEvdev, TheIdResyncReadIsNoSecondTouchWhenItsEventComes) {
+    Model m;
+    EvdevBatch b;
+    // A new finger: its first event makes the batch, whose read of the device already has the finger.
+    const int ids[1] = {8}, xs[1] = {30}, ys[1] = {40};
+    EXPECT_TRUE(b.resync(m, 0, true, ids, xs, ys, 1, 100, IdentityMap{}));
+    feedAbs(b, m, kAbsMtTrackingId, 8, 105);
+    feedAbs(b, m, kAbsMtPositionX, 30, 105);
+    feedAbs(b, m, kAbsMtPositionY, 40, 105);
+    EXPECT_FALSE(syn(b, m, 105));
+    EXPECT_EQ(m.contact(0).downMs, 100);
+    EXPECT_EQ(m.contact(0).trail.size(), 1u);
+    // Lifted and touched again: a new id, a new contact.
+    feedAbs(b, m, kAbsMtTrackingId, -1, 110);
+    EXPECT_TRUE(syn(b, m, 110));
+    feedAbs(b, m, kAbsMtTrackingId, 9, 120);
+    EXPECT_TRUE(syn(b, m, 120));
+    EXPECT_EQ(m.contact(0).downMs, 120);
+}
+
+TEST(TouchVizEvdev, ATouchAfterResyncAtTheSameXIsPlaced) {
+    Model m;
+    EvdevBatch b;
+    // Nothing down as the device is read; the slot's last touch was at (300, 50).
+    const int ids[1] = {-1}, xs[1] = {300}, ys[1] = {50};
+    EXPECT_FALSE(b.resync(m, 0, false, ids, xs, ys, 1, 0, IdentityMap{}));
+    feedAbs(b, m, kAbsMtTrackingId, 3, 10);
+    feedAbs(b, m, kAbsMtPositionY, 70, 10);   // X is the same: the kernel leaves it out
+    EXPECT_TRUE(syn(b, m, 10));
+    ASSERT_TRUE(m.contact(0).down);
+    EXPECT_TRUE(nearly(m.contact(0).x, 300));
+    EXPECT_TRUE(nearly(m.contact(0).y, 70));
+}
+
 TEST(TouchVizEvdev, UnplacedContactsWaitForARange) {
     Model m;
     EvdevBatch b;
