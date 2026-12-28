@@ -2462,7 +2462,7 @@ stops when one fails.
    refuses an `out/aosp/` built from another version of the patch.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
    `COMPOSER_FIX`, `REFRESH_MODES`, `EDID_1440`, `PR_SWAP`, `SKIP_TESTS`,
-   `NEW_KEYSTORE`, `REFRESH_CORES`, `ALLOW_BUNDLED_CORES` and `ALLOW_STALE`
+   `THIMSY_TESTS_HERE`, `NEW_KEYSTORE`, `REFRESH_CORES`, `ALLOW_BUNDLED_CORES` and `ALLOW_STALE`
    pass through
    (`ESDE_APK` is for the 1.2 base only).
 
@@ -2808,6 +2808,10 @@ scripts/build_both.sh thimsy_v8_2 thimsy_rk3566_hw   # the Linux targets, then A
 
 On four processors Android's take about 20 minutes, and the Linux image's or both's 45 to 65 (measured on GitHub).
 `out/.tests-passed` says on which files they passed, so a second build of the same files runs none again.
+A build also accepts GitHub's pass: where the checkout has no uncommitted change and a push to `linux-next` with
+exactly its files passed there, it says which run that was and tests nothing here but Android's few that GitHub
+skips (they need root, `avbtool` or the vendor's files under `out/`). A branch's own run does not count, since it tests the merge: build after the merge, once `linux-next`'s
+run has passed. `THIMSY_TESTS_HERE=1` runs them here anyway, on this machine's kernel.
 Only `SKIP_TESTS=1` (Android's builds) leaves them out.
 
 The tests use only Python's standard library (`python3 -I -m unittest discover
