@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "%s har et navn, som en zip ikke kan gemme. Der blev ikke oprettet nogen zip.",
  "Could not read %s. No zip was created.": "%s kunne ikke læses. Der blev ikke oprettet nogen zip.",
  "Compression was cancelled. No zip was created.": "Komprimeringen blev annulleret. Der blev ikke oprettet nogen zip.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Gemte spil og indstillinger, som emulatorer har i denne mappe, slettes også.",
  "The destination ran out of space. No zip was created.": "Der er ikke mere plads på destinationen. Der blev ikke oprettet nogen zip.",
  "Could not write the zip: %s": "Zip-filen kunne ikke skrives: %s",
  "System default": "Systemstandard",

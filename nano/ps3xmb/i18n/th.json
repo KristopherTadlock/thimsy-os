@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "%s มีชื่อที่ zip เก็บไม่ได้ ไม่ได้สร้าง zip",
  "Could not read %s. No zip was created.": "อ่าน %s ไม่ได้ ไม่ได้สร้าง zip",
  "Compression was cancelled. No zip was created.": "ยกเลิกการบีบอัดแล้ว ไม่ได้สร้าง zip",
+ "Saves and settings that emulators keep in this folder are deleted too.": "เซฟเกมและการตั้งค่าที่อีมูเลเตอร์เก็บไว้ในโฟลเดอร์นี้จะถูกลบด้วย",
  "The destination ran out of space. No zip was created.": "พื้นที่ปลายทางเต็ม ไม่ได้สร้าง zip",
  "Could not write the zip: %s": "เขียน zip ไม่ได้: %s",
  "System default": "ค่าเริ่มต้นของระบบ",

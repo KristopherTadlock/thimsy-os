@@ -24,8 +24,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -80,6 +82,41 @@ inline bool isDriveTop(const std::string& path) {
 // copy goes to is in it, often by another mount (/storage/<share> for /mnt/shares/<share>), and the copy
 // would copy itself until that drive is full. Each drive can be copied by itself.
 inline bool holdsDrives(const std::string& dir) { return isDriveTop(join(dir, "x")); }
+
+// The Android folder of a drive, or data in it: emulators keep saves and settings there, so the question
+// before a delete says so. By its path alone, as isDriveTop.
+inline bool isAndroidFolder(const std::string& path) {
+    const std::string up = parentDir(path);
+    if (strcasecmp(baseName(path).c_str(), "Android") == 0) return isDriveTop(up);
+    return strcasecmp(baseName(path).c_str(), "data") == 0 && strcasecmp(baseName(up).c_str(), "Android") == 0
+           && isDriveTop(parentDir(up));
+}
+
+// Internal storage's. Nano takes it for that storage being mounted (isLaunchReady), and no game starts
+// without it. The player may delete, rename or move it like any other folder: it is made again after that.
+inline constexpr const char* kAndroidFolder = "/storage/emulated/0/Android";
+
+// A folder that is there now, and is to be there after an operation too.
+class KeptFolder {
+public:
+    explicit KeptFolder(const char* dir) : mDir(dir), mHad(lstat(dir, &mWas) == 0 && S_ISDIR(mWas.st_mode)) {}
+    // Gone since: made again, empty, for the same owner and with the same mode (where the drive has them).
+    // Never in the place of something else, nor where there was none before (the storage not mounted yet).
+    // false: it is not there.
+    bool keep() const {
+        struct stat st;
+        if (!mHad) return false;
+        if (lstat(mDir, &st) == 0) return S_ISDIR(st.st_mode);
+        if (errno != ENOENT || mkdir(mDir, 0775) != 0) return false;
+        chmod(mDir, mWas.st_mode & 07777);
+        if (lchown(mDir, mWas.st_uid, mWas.st_gid) != 0) errno = 0;   // as the drive has it then
+        return true;
+    }
+private:
+    const char* const mDir;
+    struct stat mWas = {};
+    const bool mHad;
+};
 
 // A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
 struct FolderId {

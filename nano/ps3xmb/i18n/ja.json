@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "%s の名前は Zip に保存できません。Zip は作成されませんでした。",
  "Could not read %s. No zip was created.": "%s を読み込めませんでした。Zip は作成されませんでした。",
  "Compression was cancelled. No zip was created.": "圧縮をキャンセルしました。Zip は作成されませんでした。",
+ "Saves and settings that emulators keep in this folder are deleted too.": "エミュレーターがこのフォルダーに保存しているセーブデータと設定も削除されます。",
  "The destination ran out of space. No zip was created.": "保存先の空き容量がなくなりました。Zip は作成されませんでした。",
  "Could not write the zip: %s": "Zip を書き込めませんでした: %s",
  "System default": "システムのデフォルト",

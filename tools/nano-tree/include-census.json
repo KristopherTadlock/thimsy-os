@@ -1835,6 +1835,7 @@
    "includes": [
     "nano:NanoBacklight.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoFileExplorerRules.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",

@@ -36,6 +36,7 @@
 
 #include "NanoBacklight.h"
 #include "NanoDisplayTarget.h"   // kArrangeWaitMs for the launch toast
+#include "NanoFileExplorerRules.h"   // kAndroidFolder
 #include "NanoI18n.h"
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
@@ -366,7 +367,7 @@ bool NanoMenu::isLaunchReady() const {
     // could otherwise block launches indefinitely. Returns true the instant FUSE is
     // up, so the launch fires as soon as it is genuinely safe.
     struct stat st;
-    if (stat("/storage/emulated/0/Android", &st) != 0 || !S_ISDIR(st.st_mode))
+    if (stat(fexp::kAndroidFolder, &st) != 0 || !S_ISDIR(st.st_mode))   // deleted in the File Explorer, it is made again
         return false;
     // Condition 3: no BIOS install running (a launch hand-off ends this process, and the worker with it).
     if (mBios->running.load()) return false;

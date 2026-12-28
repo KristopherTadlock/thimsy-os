@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "ל-%s יש שם ש-zip לא יכול לשמור. לא נוצר zip.",
  "Could not read %s. No zip was created.": "לא ניתן לקרוא את %s. לא נוצר zip.",
  "Compression was cancelled. No zip was created.": "הדחיסה בוטלה. לא נוצר zip.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "גם השמירות וההגדרות שהאמולטורים שומרים בתיקייה הזו נמחקות.",
  "The destination ran out of space. No zip was created.": "נגמר המקום ביעד. לא נוצר zip.",
  "Could not write the zip: %s": "לא ניתן לכתוב את קובץ ה-zip: %s",
  "System default": "ברירת המחדל של המערכת",

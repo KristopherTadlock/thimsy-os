@@ -44,6 +44,52 @@ TEST(FileExplorerRules, WhatIsOnADriveMayBeMovedAndDeleted) {
         EXPECT_FALSE(fexp::isDriveTop(p)) << p;
 }
 
+TEST(FileExplorerRules, TheDeleteQuestionNamesTheEmulatorsFolder) {
+    for (const char* p : {"/storage/emulated/0/Android", "/sdcard/Android", "/data/media/0/Android", "/storage/1234-ABCD/Android",
+                          "/mnt/shares/nas/ANDROID", "/storage/emulated/0/Android/data"})
+        EXPECT_TRUE(fexp::isAndroidFolder(p)) << p;
+    for (const char* p : {"/storage/emulated/0/Android/media", "/storage/emulated/0/ROMs/Android", "/storage/emulated/0/data",
+                          "/storage/emulated/0/Android Games", "/storage/emulated/0/Android/data/com.armsx2"})
+        EXPECT_FALSE(fexp::isAndroidFolder(p)) << p;
+}
+
+// Without internal storage's Android folder no game starts: deleted or moved away, it is there again.
+TEST(FileExplorerRules, TheAndroidFolderIsMadeAgain) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    makeDir(dir);
+    ASSERT_EQ(0, ::chmod(dir.c_str(), 0770));
+    makeFile(dir + "/save");
+    const fexp::KeptFolder kept(dir.c_str());
+    ASSERT_EQ(0, ::rename(dir.c_str(), (t / "Android old").c_str()));
+    EXPECT_TRUE(kept.keep());
+    struct stat st;
+    ASSERT_EQ(0, ::lstat(dir.c_str(), &st));
+    EXPECT_TRUE(S_ISDIR(st.st_mode));
+    EXPECT_EQ(0770, (int)(st.st_mode & 07777));
+    EXPECT_NE(0, ::access((dir + "/save").c_str(), F_OK));
+    EXPECT_EQ(0, ::access((t / "Android old/save").c_str(), F_OK));
+}
+
+// The storage is not mounted yet: a folder made in its place would let games start without their files.
+TEST(FileExplorerRules, AFolderThatWasNotThereIsNotMade) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    const fexp::KeptFolder kept(dir.c_str());
+    EXPECT_FALSE(kept.keep());
+    EXPECT_NE(0, ::access(dir.c_str(), F_OK));
+}
+
+TEST(FileExplorerRules, AFolderThatStayedKeepsItsFiles) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    makeDir(dir);
+    makeFile(dir + "/save");
+    const fexp::KeptFolder kept(dir.c_str());
+    EXPECT_TRUE(kept.keep());
+    EXPECT_EQ(0, ::access((dir + "/save").c_str(), F_OK));
+}
+
 // The explorer's first screen: a Move there would put the file in memory and delete the original.
 TEST(FileExplorerRules, NothingIsPastedBesideTheDrives) {
     TempDir t("fexp");

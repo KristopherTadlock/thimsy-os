@@ -565,6 +565,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
     std::string s = src, dt = dst;
     // Worker captures only the shared result block + value strings (no `this`).
     std::thread([op, s, dt, kind]() {
+        const fexp::KeptFolder kept(fexp::kAndroidFolder);
         bool ok = false;
         if (kind == 3) {
             ok = nanofilejob::treeRemove(s);
@@ -585,6 +586,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
                 case fexp::Paste::NoName:     op->result = "Could not find a free name in this folder."; break;
             }
         }
+        kept.keep();   // before done: a game may start then
         op->ok.store(ok, std::memory_order_release);
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();   // feTick reaps it on the next frame
@@ -772,6 +774,8 @@ void NanoMenu::feAction(const std::string& act) {
         mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
         mPs3DlgTitle = feFmt(trDyn("Delete %s"), name.c_str());
         mPs3DlgBody = path;   // the name alone does not say which "0" or "saves" it is
+        if (fexp::isAndroidFolder(path))
+            mPs3DlgBody += std::string("\n") + trDyn("Saves and settings that emulators keep in this folder are deleted too.");
         mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgOptions.push_back("Delete");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgSel = 0; mPs3DlgOrigSel = 0;

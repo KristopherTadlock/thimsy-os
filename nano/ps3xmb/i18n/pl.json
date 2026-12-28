@@ -3232,6 +3232,7 @@
  "%s has a name a zip can't store. No zip was created.": "Nazwy %s nie da się zapisać w pliku zip. Nie utworzono pliku zip.",
  "Could not read %s. No zip was created.": "Nie można odczytać %s. Nie utworzono pliku zip.",
  "Compression was cancelled. No zip was created.": "Kompresowanie anulowano. Nie utworzono pliku zip.",
+ "Saves and settings that emulators keep in this folder are deleted too.": "Usunięte zostaną też zapisy gier i ustawienia, które emulatory trzymają w tym folderze.",
  "The destination ran out of space. No zip was created.": "W lokalizacji docelowej zabrakło miejsca. Nie utworzono pliku zip.",
  "Could not write the zip: %s": "Nie można zapisać pliku zip: %s",
  "System default": "Domyślna systemowa",
