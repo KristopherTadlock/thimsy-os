@@ -553,8 +553,10 @@ void NanoMenu::startupPreloadStart() {
     auto pre = std::make_shared<StartupPreload>();
     pre->startMs = (int64_t)uptimeMillis();
     const bool fonts = nanoplat::get().boot->savedSettingsLoaded();
+    // The overlay's process stays resident and seldom needs the catalogue: it parses it when it does.
+    const std::function<void()> catalogAhead = mOverlayMode ? std::function<void()>() : emuCatalogAhead();
     StartupPreload* p = pre.get();
-    pre->worker = std::thread([p, fonts] {
+    pre->worker = std::thread([p, fonts, catalogAhead] {
         pthread_setname_np(pthread_self(), "nano-preload");
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // not the display priority it inherits
         if (fonts && FT_Init_FreeType(&p->ftLib) == 0) {
@@ -583,7 +585,7 @@ void NanoMenu::startupPreloadStart() {
               (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", p->numFaces);
         // initXmbSystems parses these on the render thread; reading them here brings them into the
         // page cache first. Its own thread, so the render thread's join does not wait for it.
-        std::thread([] {
+        std::thread([catalogAhead] {
             pthread_setname_np(pthread_self(), "nano-prefetch");
             setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
             std::vector<std::string> files = {"/data/system/nano_systems.json"};
@@ -596,13 +598,19 @@ void NanoMenu::startupPreloadStart() {
                 closedir(d);
             }
             // The players' catalogue (loadEmuCatalog): 112 ms from the RG ARC-D's card, 27 ms once read.
-            for (auto& f : emuCatalogFiles()) files.push_back(std::move(f));
+            // Parsed here, or only read where nobody asked for more.
+            if (!catalogAhead)
+                for (auto& f : emuCatalogFiles()) files.push_back(std::move(f));
             std::vector<char> buf(64 * 1024);
             for (const auto& f : files) {
                 int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
                 if (fd < 0) continue;
                 while (read(fd, buf.data(), buf.size()) > 0) {}
                 close(fd);
+            }
+            if (catalogAhead) {
+                setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // the render thread may wait for one file
+                catalogAhead();
             }
         }).detach();
         if (const int cap = p->iconCap.wait()) {
