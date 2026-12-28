@@ -75,7 +75,10 @@ run tests/run.sh linux || true
 run tests/run.sh scenarios || true
 run tests/archives.sh || true
 if [ "$image" != android ]; then
-  run make -C linux/src/libthimsy-shade -j"${THIMSY_CXX_JOBS:-1}" check-gl O="$HOME/.cache/thimsy/shade-gl" || true
+  # A build folder for each checkout, as in tests/run.sh cxx: make goes by time alone, and would take another
+  # checkout's newer objects for this one's.
+  key=$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)
+  run make -C linux/src/libthimsy-shade -j"${THIMSY_CXX_JOBS:-1}" check-gl O="$HOME/.cache/thimsy/shade-gl-$key" || true
   run tests/cmake.sh all || true
 fi
 if [ -n "$failed" ]; then

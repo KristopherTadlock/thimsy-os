@@ -34,7 +34,8 @@
 #   make bench-grid   the detector's cost per frame (pg_tracker_push) per content type, build 47's
 #                   (nano/shade/PixelGrid.c at GRID_BASE_REV, linux-next before GRID) against
 #                   today's, on Android's generated frames (tests/grid_bench.cpp; not part of check:
-#                   it prints both tables for the no-performance-regressions rule, CU-GRID-6)
+#                   it prints both tables for the no-performance-regressions rule, CU-GRID-6).
+#                   GRID_BASE_REV=<commit> compares with that commit's instead
 #   make bench-grid-gl  the grid's GPU passes per content type on llvmpipe, build 47's against today's:
 #                   Pass A's 4 rows against its 20 (the raw lines), Pass B's two taps against the tap
 #                   tables (grid_gl_test with THIMSY_GRID_BENCH=1, built -O2 without sanitizers;
@@ -45,6 +46,8 @@
 #
 # Same rules as thimsy-padd/Makefile: out of tree (O, default ~/.cache/thimsy/libthimsy-shade), a
 # MemAvailable floor, compilers at nice 19 under a 3 GiB address space limit, tests under a timeout.
+# The default O is one folder for every checkout on the PC, and make goes by the files' times alone: from a
+# second checkout or worktree pass an O of its own, or its tests may run the first one's programs.
 # GitHub runs check (tests/run.sh cxx) and check-gl (a step of host-tests.yml) with every pull request;
 # the rest is by hand. Run it as
 #   nice -n 19 make -C linux/src/libthimsy-shade -j1 check
@@ -137,10 +140,10 @@ $(O)/rel/libthimsy-shade.a: $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel
 		$(GL_NAMES:%=$(O)/rel/%.o)
 	$(AR) rcs $@.new $^ && mv -f $@.new $@
 
-$(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
+$(O)/test/core_test: $(SRC)/tests/core_test.c $(SRC)/tests/border_frame.h $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
 		$(IO_NAMES:%=$(O)/asan/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(CORE_WRAP) $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $(filter %.c %.o,$^) $(CORE_WRAP) $(LIBS) -o $@
 
 # Each part has its own target, in this order, so a part that fails to build does not stop the ones
 # before it. make -k check runs every part.
@@ -207,6 +210,7 @@ $(O)/android/pixelgrid/pixel_grid_body.cpp: $(O)/android/pixelgrid/ThimsyPixelGr
 GRID_FLAGS := -O2 -g -ffp-contract=off
 GRID_BOUNDS := -fsanitize=bounds -fno-sanitize-recover=bounds
 GTEST_DIR := $(abspath $(SRC)/../../../tests/fixtures/nano_gtest)
+GTEST_H := $(GTEST_DIR)/gtest/gtest.h
 
 $(O)/test/PixelGrid_c.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h | guard
 	@mkdir -p $(@D)
@@ -219,7 +223,7 @@ $(O)/test/PixelGrid_bounds.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.
 
 $(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(SRC)/tests/pixel_grid_convert.h $(O)/test/PixelGrid_bounds.o \
 		$(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
-		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+		$(O)/android/pixelgrid/pixel_grid_body.cpp $(GTEST_H) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) $(GRID_BOUNDS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid \
 		-I$(NANO_SHADE) $(SRC)/tests/pixel_grid_parity.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
@@ -234,7 +238,7 @@ $(O)/test/ThimsyGridBorder_cxx.o: $(NANO_SHADE)/ThimsyGridBorder.c $(NANO_SHADE)
 BORDER_ENV = env THIMSY_BORDER_FUZZ= THIMSY_BORDER_SEED= TMPDIR=$(O)/test
 
 $(O)/test/grid_border_test: $(O)/android/pixelgrid/ThimsyGridBorder_test.cpp $(O)/asan/nano/ThimsyGridBorder.o \
-		$(NANO_SHADE)/ThimsyGridBorder.h | guard
+		$(NANO_SHADE)/ThimsyGridBorder.h $(GTEST_H) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 -Wall -Wextra -Werror $(ASAN_FLAGS) -O1 -I$(GTEST_DIR) -I$(NANO_SHADE) \
 		$< $(O)/asan/nano/ThimsyGridBorder.o -o $@
@@ -262,7 +266,7 @@ $(O)/test/border_grid_test: $(O)/test/border/ThimsyBorderGrid_test.cpp $(SRC)/te
 		$(O)/rel/nano/ThimsyGridBorder.o $(SRC)/tests/border/ThimsyBorderGrid.h \
 		$(SRC)/tests/border/android_border_names.h $(SRC)/tests/pixel_grid_convert.h \
 		$(O)/android/pixelgrid/ThimsyBorderGrid.cpp $(O)/android/pixelgrid/ThimsyBorderGrid.h \
-		$(O)/android/pixelgrid/ThimsyGridRecord.h $(O)/android/pixelgrid/ThimsyPixelGrid.h | guard
+		$(O)/android/pixelgrid/ThimsyGridRecord.h $(O)/android/pixelgrid/ThimsyPixelGrid.h $(GTEST_H) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(GTEST_DIR) -I$(SRC)/tests -I$(O)/android \
 		-I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
@@ -270,7 +274,7 @@ $(O)/test/border_grid_test: $(O)/test/border/ThimsyBorderGrid_test.cpp $(SRC)/te
 # The two in step through random sequences too: the rules that no scripted test reaches.
 $(O)/test/border_steps_test: $(SRC)/tests/border/random_steps_test.cpp $(SRC)/tests/border/android_border_grid.cpp \
 		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o $(O)/test/BorderGrid_c.o \
-		$(O)/rel/nano/ThimsyGridBorder.o $(O)/test/border_grid_test
+		$(O)/rel/nano/ThimsyGridBorder.o $(O)/test/border_grid_test $(GTEST_H)
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(O)/test/border -I$(GTEST_DIR) -I$(SRC)/tests \
 		-I$(O)/android -I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
@@ -285,7 +289,8 @@ $(O)/android/renderengine/ThimsySurfaceFilter.h $(O)/android/renderengine/Thimsy
 	test -s $@.new && mv -f $@.new $@
 
 $(O)/test/android_crop_test: $(SRC)/tests/android_crop_test.cpp $(O)/android/renderengine/ThimsySurfaceFilter.h \
-		$(O)/android/renderengine/ThimsyShaderTarget.h $(NANO_NAMES:%=$(O)/asan/nano/%.o) | guard
+		$(O)/android/renderengine/ThimsyShaderTarget.h $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
+		$(SRC)/tests/android_stub/android-base/properties.h | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) $(ASAN_FLAGS) -I$(O)/android -I$(SRC)/tests/android_stub -I$(NANO_SHADE) \
 		$< $(NANO_NAMES:%=$(O)/asan/nano/%.o) $(LIBS) -o $@
@@ -296,17 +301,17 @@ $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) 
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
 
-$(O)/test/grid_gl_test: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
+$(O)/test/grid_gl_test: $(SRC)/tests/grid_gl_test.c $(SRC)/tests/border_frame.h $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
 		$(IO_NAMES:%=$(O)/asan/%.o) $(GL_NAMES:%=$(O)/asan/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $(filter %.c %.o,$^) $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
 
 # Android's reference for the grid's GPU passes (tests/fixtures/pixel_grid/dump_reference.cpp, as
 # tests/unit/test_thimsy_pixel_grid.py builds it): five cases' frames, profiles, raw lines, plans and
 # native images, written into $(O)/grid-dumps.
 DUMP_SRC := $(abspath $(SRC)/../../../tests/fixtures/pixel_grid/dump_reference.cpp)
 $(O)/test/dump_reference: $(DUMP_SRC) $(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
-		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+		$(O)/android/pixelgrid/pixel_grid_body.cpp $(GTEST_H) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 -O2 -I$(GTEST_DIR) -I$(O)/android/pixelgrid $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
 		$(DUMP_SRC) -o $@
@@ -321,8 +326,10 @@ check-gl: guard $(O)/test/runner_test $(O)/test/ShadeGlRunner_cxx.o $(O)/test/gr
 
 # The cost bench: one binary per detector, the same driver. Build 47's detector is read from git.
 REPO := $(abspath $(SRC)/../../..)
+# Read again each time: GRID_BASE_REV may name another commit than the last time, or a branch that moved.
 GRID_BASE_REV ?= 6848095b
-$(O)/bench/old/PixelGrid.h $(O)/bench/old/PixelGrid.c: | guard
+.PHONY: FORCE
+$(O)/bench/old/PixelGrid.h $(O)/bench/old/PixelGrid.c: FORCE | guard
 	@mkdir -p $(@D)
 	git -C $(REPO) show $(GRID_BASE_REV):nano/shade/$(notdir $@) > $@.new && mv -f $@.new $@
 
@@ -330,25 +337,26 @@ $(O)/bench/old/PixelGrid.o: $(O)/bench/old/PixelGrid.c $(O)/bench/old/PixelGrid.
 	$(CC_RUN) $(CC) $(STD) $(GRID_FLAGS) -I$(O)/bench/old -c $< -o $@
 
 $(O)/bench/grid_bench_old: $(SRC)/tests/grid_bench.cpp $(O)/bench/old/PixelGrid.o $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
-		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+		$(O)/android/pixelgrid/pixel_grid_body.cpp $(GTEST_H) | guard
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(O)/bench/old \
 		$(SRC)/tests/grid_bench.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/bench/old/PixelGrid.o -o $@
 
 $(O)/bench/grid_bench_new: $(SRC)/tests/grid_bench.cpp $(O)/test/PixelGrid_c.o $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
-		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+		$(O)/android/pixelgrid/pixel_grid_body.cpp $(GTEST_H) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(NANO_SHADE) \
 		$(SRC)/tests/grid_bench.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o -o $@
 
 bench-grid: guard $(O)/bench/grid_bench_old $(O)/bench/grid_bench_new
+	@git -C $(REPO) --no-pager log -1 --format='first the detector of %h (%s), then the one here' $(GRID_BASE_REV) --
 	$(TEST_RUN) $(O)/bench/grid_bench_old
 	$(TEST_RUN) $(O)/bench/grid_bench_new
 
 # The GPU passes' timing: grid_gl_test's bench mode, from the release objects (no sanitizer cost in
 # the times), on the same reference frames as check-gl.
-$(O)/bench/grid_gl_bench: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel/nano/%.o) 		$(IO_NAMES:%=$(O)/rel/%.o) $(GL_NAMES:%=$(O)/rel/%.o) | guard
+$(O)/bench/grid_gl_bench: $(SRC)/tests/grid_gl_test.c $(SRC)/tests/border_frame.h $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel/nano/%.o) 		$(IO_NAMES:%=$(O)/rel/%.o) $(GL_NAMES:%=$(O)/rel/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $(filter %.c %.o,$^) $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
 
 bench-grid-gl: guard $(O)/bench/grid_gl_bench $(O)/grid-dumps/case_vonly/plan.json
 	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps THIMSY_GRID_BENCH=1 $(RUN) timeout 600 $(O)/bench/grid_gl_bench

@@ -82,6 +82,7 @@ shared   linux/tests/test_build_guard.py                  # what keeps two build
 shared   linux/tests/test_card_contract.py                # LIBRARY-FORMAT.md, the card both images read
 shared   linux/tests/test_theme.py                        # scripts/colorful_theme.sh, both images' theme
 linux    tests/unit/test_ota_notices.py                   # Linux's update notices
+linux    tests/unit/test_shade_makefile.py                # libthimsy-shade's Makefile
 linux    tests/unit/test_yabasanshiro2_linux.py           # YabaSanshiro 2's Linux frontend
 linux    tools/nano-tree/tests/test_controls_linux.py     # thimsy-padd and Nano
 linux    tools/nano-tree/tests/test_exit_path_linux.py    # Nano on Linux after a launch
