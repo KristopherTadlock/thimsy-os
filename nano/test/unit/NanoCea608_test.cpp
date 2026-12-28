@@ -180,7 +180,7 @@ TEST(NanoCea608, AnAccentedCapitalEndsAFullRow) {
     Programme p;
     p.beginPopUp();
     p.text(kLetters31 + "E");       // the plain letter, for a receiver without the accented one
-    p.control(0x12, 0x31);
+    p.control(0x12, 0x21);
     p.showPopUp();
     EXPECT_EQ(kLetters31 + kEAcute, p.last().text);
 }

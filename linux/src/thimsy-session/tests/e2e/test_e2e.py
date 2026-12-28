@@ -1772,6 +1772,7 @@ class PowerAfterASecondDarkWake(ChargerWakes):
         self.sleep()
         self.r.write(self.AC + "/online", "0\n")
         self.count(4)   # the unplug at a full battery: dark
+        self.logs("PlugWake: unplug: the screen stays off")   # that read is over: the next count is another
         self.count(4)
         wait_for(lambda: self.suspends() == 2, what="the second suspend")
         self.r.write(self.AC + "/online", "1\n")
