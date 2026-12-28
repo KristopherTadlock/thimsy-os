@@ -14042,7 +14042,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          Slog.i(TAG, "GammaOS Nano: " + (keepAlive ? "leaving " + nanoAppPkg + " running"
                  : "killing " + nanoAppPkg) + " and returning to nano menu");
          // Set guard to prevent RootWindowContainer from launching anything
-@@ -2608,6 +2621,991 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2608,6 +2621,1051 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
@@ -14232,6 +14232,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    // The last press of Start, Select, L1 and R1 (ThimsyDeviceKeys.MENU_KEYS), for the app if it is to get
 +    // one after all, or to be let go of one it has (nanoGiveBack, nanoLetGo).
 +    private final KeyEvent[] mNanoMenuKeys = new KeyEvent[4];
++    // The device the hotkey combo going on was pressed on (nanoPassesCombo), -1 for none.
++    private int mNanoComboDevice = -1;
 +    private ThimsyHotkeyController mNanoHotkeys;
 +    // The launch each of the two holds to quit, below, began over. The game can end by itself during the
 +    // hold, and the button's release then stays with Nano's menu (drop_input), so the hold goes on: it
@@ -14859,6 +14861,62 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        if ((act & ThimsyDeviceKeys.COMBO_HOTKEY) != 0) nanoRunHotkey(s.run, event, nanoTrigger);
 +    }
 +
++    // Controller Enable off, where every controller may use the hotkeys (Q18): whether EVENT passes the hotkey
++    // combo by, as another controller's than the one the combo is held on. That player only plays on: the
++    // key runs no hotkey, leaves the hold to quit alone and reaches the app, its press and its release, also
++    // while a button of the ended combo is still kept from the app. The function button's chords take
++    // every controller's buttons.
++    private boolean nanoPassesCombo(KeyEvent event) {
++        if (mNanoComboDevice < 0) return false;
++        final boolean armed = mNanoCombo.armed || mNanoMenuCombo.armed;
++        if (!armed && mNanoChordKeys.size() == 0) {
++            mNanoComboDevice = -1;   // over
++            return false;
++        }
++        if (mNanoChordArmed || !mNanoFnWaits.isEmpty() || nanoPlayerOneSnapshot().gammapadRunning
++                || !nanoOtherController(event.getDeviceId())) {
++            return false;
++        }
++        if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
++        // None of its buttons held any more: its key-ups went missing (Nano had them, or the controller is
++        // gone). It must not keep the others from the hotkeys, and this press ends it (comboStep).
++        final int[] combo = mNanoCombo.armed ? nanoCombo() : ThimsyDeviceKeys.startSelect();
++        for (int i = 0; armed && combo != null && i < 2; i++) {
++            if (nanoHeldOnComboController(ThimsyDeviceKeys.comboKeycode(combo, i))) return true;
++        }
++        for (int i = 0; i < mNanoChordKeys.size(); i++) {
++            if (nanoHeldOnComboController(mNanoChordKeys.keyAt(i))) return true;
++        }
++        return false;
++    }
++
++    // Whether the device is another controller than the hotkey combo's (mNanoComboDevice).
++    private boolean nanoOtherController(int deviceId) {
++        final InputDevice dev = deviceId == mNanoComboDevice || mInputManager == null ? null
++                : mInputManager.getInputDevice(deviceId);
++        if (dev == null) return false;
++        final InputDevice chord = mInputManager.getInputDevice(mNanoComboDevice);
++        return ThimsyDeviceKeys.otherController(dev.getSources(), dev.isExternal(), dev.getVendorId(),
++                dev.getProductId(), dev.getName(), chord == null || chord.isExternal(),
++                chord == null ? 0 : chord.getVendorId(), chord == null ? 0 : chord.getProductId(),
++                chord == null ? null : chord.getName());
++    }
++
++    // The key is held on the hotkey combo's controller, on any of its nodes.
++    private boolean nanoHeldOnComboController(int keyCode) {
++        if (mInputManagerInternal == null || mInputManager == null
++                || mNanoKeyState.state(-1, keyCode) != ThimsyDeviceKeys.KEY_STATE_DOWN) {
++            return false;
++        }
++        for (int id : mInputManager.getInputDeviceIds()) {
++            if (id >= 0 && mNanoKeyState.state(id, keyCode) == ThimsyDeviceKeys.KEY_STATE_DOWN
++                    && !nanoOtherController(id)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
 +    // One key through one of the two chords; whether the app does not get it. mNanoMenuCombo has only the
 +    // menu: no hotkeys and no hold to quit.
 +    private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {
@@ -14896,9 +14954,11 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        final boolean menu = app != null && nanoHotkeys().hasMenu(app);
 +        final int menuSlot = menu ? ThimsyDeviceKeys.comboSlot(combo, nanoHotkeys().menuButton(app)) : -1;
 +        final boolean wasNoop = s.noop;
++        final boolean wasArmed = s.armed;
 +        final int act = ThimsyDeviceKeys.comboStep(s, combo, slot, down, freshDown, event.getEventTime(), dev,
 +                mayArm && nanoComboOverApp(policyFlags), mayArm && nanoOtherPadButtonHeld(combo),
 +                held0, held1, keyCode, hotkey, shoulder, heldL1, heldR1, menu, menuSlot);
++        if (s.armed && !wasArmed) mNanoComboDevice = event.getDeviceId();
 +        if (s.noop && !wasNoop) {
 +            // L1 and R1 are both down on Start + Select: whatever else was held for a hotkey runs
 +            // nothing, the Quit Game Button's 1 s hold included, whichever button that is.
@@ -15034,7 +15094,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2636,6 +3634,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3694,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -15485,7 +15545,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      /**
       * Creates an accessor to HDMI control service that performs the operation of
       * turning on TV (optional) and switching input to us. If HDMI control service
-@@ -2758,26 +4200,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,26 +4260,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -15525,7 +15585,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      private boolean gammaNanoForeground() {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
-@@ -2818,6 +4258,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +4318,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -15548,7 +15608,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -3322,8 +4778,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3322,8 +4838,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
          mSettingsObserver = new SettingsObserver(mHandler);
  
@@ -15559,7 +15619,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // ESCAPE). A shell-injected key carries FLAG_VIRTUAL_HARD_KEY and is routed
          // as an Android hard key, not the keyboard ESC RetroArch's exit hotkey wants,
          // so the overlay cannot inject it itself. PWM's triggerVirtualKeypress from
-@@ -4646,21 +6102,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +6162,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -15582,7 +15642,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              }
          }
  
-@@ -4702,10 +6144,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +6204,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -15596,7 +15656,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6845,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6905,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -15630,7 +15690,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +7002,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +7062,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -15658,7 +15718,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +7168,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +7228,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -15750,7 +15810,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6273,7 +7806,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6273,7 +7866,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          final int action = event.getAction();
          if (action == KeyEvent.ACTION_DOWN) {
              // Ignore ONLY genuine auto-repeat (repeatCount>0). Do NOT also gate on
@@ -15759,7 +15819,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // release and re-grab its input devices, and that re-grab can swallow the F12 key-UP
              // of the swivel-back, leaving mGammaRotateDown stuck true. The next genuine
              // swivel-to-open then arrives as a fresh ACTION_DOWN (repeatCount==0) but was rejected
-@@ -6413,15 +7946,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +8006,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -15775,7 +15835,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6727,6 +8251,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6727,6 +8311,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          int slash = target.indexOf('/');
          if (slash >= 0) pkg = target.substring(0, slash);
          if (pkg.isEmpty()) return;
@@ -15786,7 +15846,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          try {
              android.app.ActivityManager am = (android.app.ActivityManager)
                      mContext.getSystemService(Context.ACTIVITY_SERVICE);
-@@ -6740,6 +8268,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +8328,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -15822,7 +15882,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +8310,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +8370,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -15834,7 +15894,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +8322,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +8382,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -15845,7 +15905,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +8334,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +8394,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -15882,7 +15942,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +8355,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +8415,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -15890,7 +15950,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6843,21 +8374,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6843,21 +8434,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  // toggle, not an exit signal. Without this check, QR pause
                  // leaves pending_exit=1 and the handoff that follows takes the
                  // "immediate cleanup" branch instead of the normal launch path.
@@ -15913,7 +15973,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      android.os.SystemProperties.set(
                              "sys.gammaos.nano.pending_exit", "1");
                  }
-@@ -6868,9 +8390,365 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8450,371 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -16011,6 +16071,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mNanoChordUsed = false;
 +            ThimsyDeviceKeys.comboReset(mNanoCombo);
 +            ThimsyDeviceKeys.comboReset(mNanoMenuCombo);
++            mNanoComboDevice = -1;
 +            mNanoFnWaits.clear();
 +            mNanoChordKeys.clear();
 +            // A held Anbernic button's or Back's key-up, if it still comes, is dropped: the app
@@ -16022,6 +16083,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            }
 +            mHandler.removeCallbacks(mNanoBackLongPress);
 +        }
++        // Another player's key while the hotkey combo is held, with Controller Enable off, is no part of it.
++        final boolean nanoPassedBy = nanoChordKey && nanoPassesCombo(event);
 +        // Thimsy: over a running app Back acts when it is let go. A tap reaches the app as a Back
 +        // press and release then; a long press runs the long-press-Back exit; and a Back held while
 +        // another key goes down, or held into the 10 s recovery, sends nothing. Where Back doubles
@@ -16043,7 +16106,9 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                // Quick Menu and, with hotkeys on, Back sends nothing.
 +                boolean chord = false;
 +                if (overApp) {
-+                    if (mNanoChordArmed || mNanoCombo.armed) mHandler.removeCallbacks(mNanoHoldQuit);
++                    if (mNanoChordArmed || (mNanoCombo.armed && !nanoPassedBy)) {
++                        mHandler.removeCallbacks(mNanoHoldQuit);
++                    }
 +                    if (mNanoChordArmed && nanoAnbernicPhysicallyHeld()) {
 +                        mNanoChordUsed = true;
 +                        chord = SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true);
@@ -16085,14 +16150,14 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        // Thimsy: the rest of a button used in an Anbernic chord (its repeats and key-up),
 +        // even once the Anbernic button is up, so the app never sees half a press. A fresh press of
 +        // one (not a repeat, which keeps its press's down time) means its key-up went missing.
-+        if (nanoChordKey && mNanoChordKeys.get(keyCode) && down
++        if (nanoChordKey && !nanoPassedBy && mNanoChordKeys.get(keyCode) && down
 +                && event.getEventTime() == event.getDownTime()) {
 +            mNanoChordKeys.delete(keyCode);
 +            mNanoFnWaits.drop(event.getDeviceId(), keyCode);   // and the hotkey of that press with it
 +            mNanoCombo.waits.drop(nanoComboController(event), keyCode);
 +            mNanoMenuCombo.waits.drop(nanoComboController(event), keyCode);
 +        }
-+        if (nanoChordKey && mNanoChordKeys.get(keyCode)) {
++        if (nanoChordKey && !nanoPassedBy && mNanoChordKeys.get(keyCode)) {
 +            if (!down) {
 +                mNanoChordKeys.delete(keyCode);
 +                nanoChordKeyUp(event, policyFlags, nanoTrigger);   // every hotkey runs here
@@ -16256,7 +16321,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        // click chords only when its buttons go down together. Start + Select with L1 and R1, pressed in
 +        // any order, opens the emulator's own menu, whatever the combo is (mNanoMenuCombo); in an app that
 +        // has none it does nothing and the app gets all four (ThimsyDeviceKeys.comboStep).
-+        if (nanoChordKey && (mNanoCombo.armed || mNanoMenuCombo.armed || nanoMaybeComboKey(keyCode)
++        if (nanoChordKey && !nanoPassedBy
++                && (mNanoCombo.armed || mNanoMenuCombo.armed || nanoMaybeComboKey(keyCode)
 +                || (freshDown && !(mNanoCombo.waits.isEmpty() && mNanoMenuCombo.waits.isEmpty())))) {
 +            if (freshDown) {
 +                nanoWaitsBegin();
@@ -16281,7 +16347,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8934,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +9000,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -16296,7 +16362,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +8942,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +9008,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -16338,7 +16404,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +9167,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +9233,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -16346,7 +16412,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9408,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9474,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -16360,7 +16426,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9778,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9844,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -16375,7 +16441,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +10129,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +10195,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -16391,7 +16457,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +10186,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +10252,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -16401,7 +16467,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10664,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10730,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -16410,7 +16476,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10705,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10771,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -16421,7 +16487,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11782,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11848,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -16697,10 +16763,10 @@ index 00000000000..72ffaacb18f
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 new file mode 100644
-index 00000000000..e02d7126546
+index 00000000000..9a789d36a8d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
-@@ -0,0 +1,1088 @@
+@@ -0,0 +1,1109 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17207,6 +17273,27 @@ index 00000000000..e02d7126546
 +     */
 +    static boolean chordKeyCounts(boolean injected, boolean playerOne) {
 +        return !injected && playerOne;
++    }
++
++    /**
++     * With gammapad not running: whether a key's device is another controller than the one the hotkey
++     * combo was pressed on (chord*), so another player's. Only a pad can be: a keyboard and a node
++     * with keys alone (volume, power) go with every controller. The built-in nodes are one controller.
++     * So are two devices of one vendor:product where one's name starts with the other's: Linux names a
++     * pad's further nodes after it ("Nintendo Wii Remote Classic Controller"), while two pads of one
++     * model have the same name. chordName null: the combo's device is gone.
++     */
++    static boolean otherController(int sources, boolean external, int vendor, int product, String name,
++            boolean chordExternal, int chordVendor, int chordProduct, String chordName) {
++        if ((sources & SOURCE_GAMEPAD) != SOURCE_GAMEPAD
++                && (sources & SOURCE_JOYSTICK) != SOURCE_JOYSTICK) {
++            return false;
++        }
++        if (!external || !chordExternal) return external != chordExternal;
++        if (vendor != chordVendor || product != chordProduct || name == null || chordName == null) {
++            return true;
++        }
++        return !name.startsWith(chordName + " ") && !chordName.startsWith(name + " ");
 +    }
 +
 +    // Whether Android's fallback key (Generic.kcm) is one players 2..16 must not get:

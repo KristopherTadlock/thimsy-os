@@ -34,6 +34,52 @@ final class SystemProperties {
 
 final class SingleKeyGestureDetector { static final long sDefaultLongPressTimeout = 500; }
 
+/** The controllers of the test, by the properties pad1 and pad2 (PhoneWindowManager.PAD and PAD2). */
+final class InputDevice {
+    private final String mName;
+    private final int mVendor, mProduct, mSources;
+    private final boolean mExternal;
+    InputDevice(String name, int vendor, int product, int sources, boolean external) {
+        mName = name;
+        mVendor = vendor;
+        mProduct = product;
+        mSources = sources;
+        mExternal = external;
+    }
+    String getName() { return mName; }
+    int getVendorId() { return mVendor; }
+    int getProductId() { return mProduct; }
+    int getSources() { return mSources; }
+    boolean isExternal() { return mExternal; }
+}
+
+final class InputManager {
+    private static final int PAD_SOURCES = ThimsyDeviceKeys.SOURCE_KEYBOARD | ThimsyDeviceKeys.SOURCE_GAMEPAD;
+    int[] getInputDeviceIds() { return new int[] {-1, PhoneWindowManager.PAD, PhoneWindowManager.PAD2}; }
+    InputDevice getInputDevice(int id) {
+        if (id == PhoneWindowManager.PAD) {
+            switch (SystemProperties.get("pad1", "")) {
+                case "gone": return null;
+                case "built_in": return new InputDevice("Handheld Pad", 0x484b, 0x1101, PAD_SOURCES, false);
+                default: return new InputDevice("Xbox Wireless Controller", 0x045e, 0x0b13, PAD_SOURCES, true);
+            }
+        }
+        if (id == PhoneWindowManager.PAD2) {
+            switch (SystemProperties.get("pad2", "")) {
+                case "same_model": return new InputDevice("Xbox Wireless Controller", 0x045e, 0x0b13, PAD_SOURCES, true);
+                case "node_of_1":
+                    return new InputDevice("Xbox Wireless Controller Buttons", 0x045e, 0x0b13, PAD_SOURCES, true);
+                case "keyboard":
+                    return new InputDevice("Keyboard", 0x046d, 0xc33f, ThimsyDeviceKeys.SOURCE_KEYBOARD, true);
+                case "built_in": return new InputDevice("Handheld Keys", 0, 0, PAD_SOURCES, false);
+                default: return new InputDevice("DualSense Wireless Controller", 0x054c, 0x0ce6, PAD_SOURCES, true);
+            }
+        }
+        return id == 9 ? new InputDevice(ThimsyDeviceKeys.TRIGGER_KEYS_NAME, 0x045e, 0x0f02,
+                ThimsyDeviceKeys.SOURCE_KEYBOARD, true) : null;
+    }
+}
+
 /** Delayed work on the test's own clock. */
 final class Handler {
     private static final class Post {
@@ -70,17 +116,23 @@ public final class PhoneWindowManager {
     static final String TAG = "check";
     public static final List<String> log = new ArrayList<>();
     static final int PAD = 7;   // Thimsy Player 1's device
+    static final int PAD2 = 8;   // another one ("+l1@2"): a hotkey's only with Controller Enable off ("gammapad=0")
 
     // The keys the app has down. HAS: one that heeds the cancelled releases the dispatcher sends as a key of the
     // pad is kept from it; IGNORES: one that does not (YabaSanshiro 2).
     private static final Set<Integer> HAS = new HashSet<>();
     private static final Set<Integer> IGNORES = new HashSet<>();
+    private static final Set<Integer> HAS2 = new HashSet<>();   // of PAD2's
 
     /** A key the app gets. Over an emulator with a menu it never has the four of the menu together. */
     public static void toApp(KeyEvent e, String how) {
         final boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         final int code = e.getKeyCode();
-        log.add((down ? "+" : "-") + nameOf(code) + how);
+        log.add((down ? "+" : "-") + nameOf(code) + (e.getDeviceId() == PAD2 ? "@2" : "") + how);
+        if (e.getDeviceId() == PAD2) {
+            if (down) HAS2.add(code); else HAS2.remove(code);
+            return;
+        }
         for (Set<Integer> app : List.of(HAS, IGNORES)) {
             if (down) app.add(code); else app.remove(code);
             if (down && !SystemProperties.get("app", "").isEmpty() && SystemProperties.getBoolean(
@@ -143,28 +195,43 @@ public final class PhoneWindowManager {
 
     // What the class asks of the rest of system_server.
     private String getForegroundAppPackageName() { return SystemProperties.get("app", "").replace('_', ' '); }
-    private final Set<Integer> mHeld = new HashSet<>();
+    private final InputManager mInputManager = new InputManager();
+    private final Set<Integer> mHeld = new HashSet<>();   // on PAD, and on the trigger keys' device
+    private final Set<Integer> mHeld2 = new HashSet<>();   // on PAD2
+    private final ThimsyDeviceKeys.KeyStateQuery mNanoKeyState = (device, keyCode) -> heldOn(device, keyCode) ? 1 : 0;
+    private boolean heldOn(int device, int keyCode) {
+        return (device != PAD2 && mHeld.contains(keyCode)) || ((device == -1 || device == PAD2) && mHeld2.contains(keyCode));
+    }
+    private ThimsyDeviceKeys.PlayerOneSnapshot nanoPlayerOneSnapshot() {
+        return new ThimsyDeviceKeys.PlayerOneSnapshot(!"0".equals(SystemProperties.get("gammapad", "")), 0,
+                new int[0], new boolean[0]);
+    }
+    // nanoHeldOnPlayerOne: any controller's with Controller Enable off.
+    private boolean held(int keyCode) { return heldOn(nanoPlayerOneSnapshot().gammapadRunning ? PAD : -1, keyCode); }
     private boolean nanoOverApp(int policyFlags) { return !"1".equals(SystemProperties.get("show_overlay", "0")); }
     private boolean nanoFunctionOverApp(int policyFlags, boolean home) { return nanoOverApp(policyFlags); }
     private boolean nanoComboOverApp(int policyFlags) {
         return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", "")) && nanoOverApp(policyFlags);
     }
     private boolean nanoAnbernicOverApp(int policyFlags) { return nanoOverApp(policyFlags); }
-    private boolean nanoKeyPhysicallyHeld(int keyCode) { return mHeld.contains(keyCode); }
+    private boolean nanoKeyPhysicallyHeld(int keyCode) { return held(keyCode); }
     private boolean nanoAnyPhysicallyHeld(int[] keyCodes) {
-        for (int code : keyCodes) if (mHeld.contains(code)) return true;
+        for (int code : keyCodes) if (held(code)) return true;
         return false;
     }
     private boolean nanoAnbernicPhysicallyHeld() {
-        return mHeld.contains(nanoKeys().sharedBack ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_F10);
+        return held(nanoKeys().sharedBack ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_F10);
     }
     private boolean gammaAnbernicPhysicallyHeld() { return nanoAnbernicPhysicallyHeld(); }
-    private int nanoComboController(KeyEvent event) { return event.getDeviceId(); }
+    private int nanoComboController(KeyEvent event) {
+        final InputDevice device = mInputManager.getInputDevice(event.getDeviceId());
+        return device != null && device.isExternal() ? event.getDeviceId() : -1;
+    }
     private int nanoPadDeviceFor(int deviceId) { return PAD; }
     private boolean nanoDualScreenPanelOn() { return true; }
     private boolean nanoOtherPadButtonHeld(int[] combo) {
         for (int k : ThimsyDeviceKeys.comboOtherButtons(combo)) {
-            if (mHeld.contains(k)) return true;
+            if (held(k)) return true;
         }
         return false;
     }
@@ -188,7 +255,7 @@ public final class PhoneWindowManager {
         final int policyFlags = 0;
         final int keyCode = event.getKeyCode();
         final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        final boolean nanoChordKey = true;
+        final boolean nanoChordKey = event.getDeviceId() != PAD2 || !nanoPlayerOneSnapshot().gammapadRunning;
         final NanoKeys nanoKeys = nanoKeys();
 @HOLD@
         final boolean sharedBackKey = nanoKeys.sharedBack && nanoKeys.isBack(keyCode);
@@ -232,40 +299,47 @@ public final class PhoneWindowManager {
         return "?" + code;
     }
 
+    /** WORD: +key, -key or !-key, with "@2" after it from PAD2. */
     private void key(String word) {
+        final boolean second = word.endsWith("@2");
+        if (second) word = word.substring(0, word.length() - 2);
         final boolean cancelled = word.startsWith("!");
         final boolean down = word.charAt(cancelled ? 1 : 0) == '+';
         final int code = KEYS.get(word.substring(cancelled ? 2 : 1));
         final boolean trigger = code == KeyEvent.KEYCODE_BUTTON_L2 || code == KeyEvent.KEYCODE_BUTTON_R2;
+        final Set<Integer> held = second ? mHeld2 : mHeld;
+        final int press = second ? -1 - code : code;
         SystemClock.now += 20;
         if (down) {
-            mHeld.add(code);
-            mDownAt.put(code, SystemClock.now);
+            held.add(code);
+            mDownAt.put(press, SystemClock.now);
         } else {
-            mHeld.remove(code);
+            held.remove(code);
         }
-        final KeyEvent e = new KeyEvent(mDownAt.get(code), SystemClock.now, down ? 0 : 1, code,
-                trigger ? 9 : PAD, cancelled);
+        final KeyEvent e = new KeyEvent(mDownAt.get(press), SystemClock.now, down ? 0 : 1, code,
+                second ? PAD2 : trigger ? 9 : PAD, cancelled);
         // drop_input: the dispatcher drops the key before the policy sees it.
         if ("1".equals(SystemProperties.get("sys.gammaos.nano.drop_input", "0"))) {
-            HAS.remove(code);
-            IGNORES.remove(code);
+            (second ? HAS2 : HAS).remove(code);
+            if (!second) IGNORES.remove(code);
             return;
         }
-        if (intercept(e, trigger) != 0) {
+        if (intercept(e, trigger && !second) != 0) {
             toApp(e, "");
-        } else if (!trigger) {
+        } else if (!trigger && !second) {
             HAS.clear();
         }
         mHandler.runDue();
     }
 
     /** WORDS: +key, -key, !-key (a cancelled release), a number (ms go by), name=value (a property),
-     *  "reset" (the app stopped), "menu" (Nano's menu comes and goes, holding the keys meanwhile). */
+     *  "reset" (the app stopped), "menu" (Nano's menu comes and goes, holding the keys meanwhile), "gone" (PAD
+     *  disconnects as it is). */
     static List<String> play(String words) {
         log.clear();
         HAS.clear();
         IGNORES.clear();
+        HAS2.clear();
         SystemProperties.P.clear();
         final PhoneWindowManager p = new PhoneWindowManager();
         for (String w : words.trim().split("\\s+")) {
@@ -279,6 +353,9 @@ public final class PhoneWindowManager {
                 SystemProperties.P.put(w.substring(0, eq), w.substring(eq + 1));
             } else if (w.equals("reset")) {
                 p.mNanoChordResetPending = true;
+            } else if (w.equals("gone")) {
+                p.mHeld.clear();
+                SystemProperties.P.put("pad1", "gone");
             } else if (w.equals("menu")) {
                 SystemClock.now += 500;
                 SystemProperties.P.put("sys.gammaos.nano.drop_fence_ns", Long.toString(SystemClock.now * 1000000L));
@@ -289,6 +366,9 @@ public final class PhoneWindowManager {
         p.mHandler.runDue();
         for (int code : IGNORES) {
             if (!p.mHeld.contains(code)) log.add(nameOf(code) + " stuck");
+        }
+        for (int code : HAS2) {
+            if (!p.mHeld2.contains(code)) log.add(nameOf(code) + "@2 stuck");
         }
         return new ArrayList<>(log);
     }

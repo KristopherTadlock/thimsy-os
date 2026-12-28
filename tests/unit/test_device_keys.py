@@ -23,6 +23,7 @@ KL_02FD_REL = "frameworks/base/data/keyboards/Vendor_045e_Product_02fd.kl"
 CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
 TRIGGER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/trigger_keys.json")
+OTHER_CASES = os.path.join(util.TESTS, "fixtures/device_keys/other_controller.json")
 FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
 PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 # What an entry, one of its keys and its match may name (HOTKEYS.md, How a device's buttons are found): the
@@ -399,6 +400,16 @@ class JavaResolver(util.TestCase):
                                                  TRIGGER_CASES])).stdout)
         self.assertEqual(got["trigger_pad_button"], [c["want"] for c in cases], [c["name"] for c in cases])
         self.assertEqual(got["trigger_held_keycodes"], [313, 314])
+
+    def test_other_controller(self):
+        """Controller Enable off: a key passes the hotkey combo by only from another controller than the combo's
+        (ThimsyDeviceKeys.otherController). A keyboard, a node with keys alone and the further nodes of the same
+        controller count with it."""
+        with open(OTHER_CASES, encoding="utf-8") as f:
+            cases = json.load(f)["other_controller"]
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 OTHER_CASES])).stdout)["other_controller"]
+        self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
 
     def test_press_chords_once_per_hold(self):
         """anbernic-start (build 52): Anbernic + Start, + the Button Map Button and + the Switch Screen Button

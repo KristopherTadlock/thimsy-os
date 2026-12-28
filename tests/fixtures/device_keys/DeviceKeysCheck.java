@@ -242,8 +242,23 @@ public final class DeviceKeysCheck {
             waits.put(ThimsyDeviceKeys.waitMayRun(c.optBoolean("over_app", true), c.optBoolean("drop_input", false),
                     c.optLong("fence_at_press", 0), c.optLong("fence_now", 0)));
         }
+        // Whether the key's device is another controller than the hotkey combo's; combo null: that one is gone.
+        JSONArray controllers = new JSONArray();
+        JSONArray oc = doc.optJSONArray("other_controller");
+        for (int i = 0; oc != null && i < oc.length(); i++) {
+            JSONObject c = oc.getJSONObject(i);
+            JSONObject k = c.getJSONObject("key"), on = c.optJSONObject("combo");
+            controllers.put(ThimsyDeviceKeys.otherController(Integer.decode(c.getString("sources")),
+                    k.getBoolean("external"), Integer.parseInt(k.getString("vendor"), 16),
+                    Integer.parseInt(k.getString("product"), 16), k.getString("name"),
+                    on == null || on.getBoolean("external"),
+                    on == null ? 0 : Integer.parseInt(on.getString("vendor"), 16),
+                    on == null ? 0 : Integer.parseInt(on.getString("product"), 16),
+                    on == null ? null : on.getString("name")));
+        }
         JSONObject result = new JSONObject();
         result.put("wait_may_run", waits);
+        result.put("other_controller", controllers);
         result.put("fn_hold", holds);
         result.put("armed_press", armed);
         result.put("fn_hold_home", homes);
