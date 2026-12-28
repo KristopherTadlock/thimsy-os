@@ -179,8 +179,9 @@ void markCard(Base* b, const std::string& card);   // no serial known: nothing
 bool cardMarked(const Base& b, const std::string& card);   // the records of its id name a card
 // The records of card's id are another card's (their mark names another serial).
 bool recordsOfOther(const Base& b, const std::string& card);
-// The records of card's id dropped, and what they brought into the apps told as another card's from now
-// on: card is as one never synced, so nothing counts as deleted on either side.
+// The records of card's id count no more, and what they brought into the apps is told as another card's from
+// now on: card is as one never synced, so nothing counts as deleted on either side. The files' records are
+// blanked (recordCounts), so the player's files stay known and go to the new card too.
 void forgetCard(Base* b, const std::string& card);
 // Whom the records know: this card, only others, or none.
 enum class Seen { This, Others, None };

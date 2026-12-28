@@ -1173,13 +1173,30 @@ TEST(EmuSyncCard, AnAdoptedCardIsAsOneNeverSynced) {
     Device d = Device::withA();
     d.adopted.clear();   // emuSdAdoptBegin
     ASSERT_TRUE(d.sync(kCardB, true));
-    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
     EXPECT_EQ(0u, d.base.count(emusync::baseKey(kCube, "\x1e", "/data/data/org.ppsspp.ppsspp")));
     ASSERT_EQ(1u, d.base.count(fileKey("")));   // what the first card brought is told as another card's
     EXPECT_NE(emusync::hash(kCube), d.base[fileKey("")].hash);
     d.base[fileKey(kCube, "b.xml")] = {1, 2, 3};
     ASSERT_TRUE(d.sync(kCardB, true));   // run again (it stopped early): its own records stay
-    EXPECT_EQ(1u, d.base.count(fileKey(kCube, "b.xml")));
+    EXPECT_EQ((emusync::State{1, 2, 3}), d.base[fileKey(kCube, "b.xml")]);
+}
+
+// The player's RetroArch profiles came from the first card in one go, so by their times they look like the
+// ones RetroArch unpacked (unpackedTogether): only their records' keys say they are not. On a card formatted
+// anew, or another one adopted, they must still be known, and go there.
+TEST(EmuSyncCard, ThePlayersControllerProfilesGoToTheNewCardToo) {
+    const std::string profile = emusync::baseKey(kCube, "retroarch", "autoconfig/android/My Pad.cfg");
+    for (const std::string& card : {emusync::cardKey(kCube, "7777-0001"), kCardB}) {
+        Device d = Device::withA();
+        d.base[profile] = {100, 200, 7};
+        ASSERT_TRUE(d.sync(card, true));
+        ASSERT_EQ(1u, d.base.count(profile)) << card;
+        const emusync::State s = d.base[profile];
+        EXPECT_EQ(Act::ToCard, emusync::decide(emusync::recordCounts(s, -1), s.app, s.card, 100, -1));   // not deleted here
+        EXPECT_EQ(emusync::Seen::This, emusync::cardSeen(d.base, card));
+        EXPECT_TRUE(d.asks(kCardA));   // the blank records do not make the first card this one
+    }
 }
 
 TEST(EmuSyncCard, TheFirstCardBackAfterAnotherWasAdoptedIsAskedAbout) {
@@ -1218,7 +1235,7 @@ TEST(EmuSyncCard, AFormattedCardIsANewOne) {
     const std::string formatted = emusync::cardKey(kCube, "7777-0001");
     EXPECT_EQ(emusync::CardStep::New, d.in(formatted));
     ASSERT_TRUE(d.sync(formatted, true));
-    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
 }
 
 // A copy made whole on a PC has the same serial: as before.
@@ -1249,7 +1266,7 @@ TEST(EmuSyncCard, ACardAdoptedByAMoveFromTheMenu) {
     Device d = Device::withA();
     d.adopted = kCardB;
     ASSERT_TRUE(d.sync(kCardB));
-    EXPECT_EQ(0u, d.base.count(fileKey(kCube)));
+    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
     EXPECT_EQ(kCardB, d.adopted);
 }
 

@@ -3173,8 +3173,9 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 struct stat cs;
                 if (!missing(f.c) || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
             }
-            // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there.
-            if ((act == emusync::Act::ToCard || act == emusync::Act::DeleteCard) && !cardThere()) {
+            // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there. Nor does
+            // what was read above go into the app: another card put in has the same path, and is asked about first.
+            if (act != emusync::Act::None && !cardThere()) {
                 skipped = true;
                 held.insert(appRoot);
                 continue;

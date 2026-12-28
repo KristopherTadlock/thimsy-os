@@ -1966,7 +1966,9 @@ class EmuSyncLocalKeys(util.TestCase):
         and one with other contents goes back (NanoEmuSync_test), and either only when the card's is gone for
         sure. A side emptied whole, or a folder gone from the card, loses its records before the first file is
         filled again: a sync cut off there would else have the rest deleted by the next one. They are blanked, not
-        erased: for RetroArch's profiles the key alone says which are the player's."""
+        erased: for RetroArch's profiles the key alone says which are the player's. And whatever is done to a file,
+        the card is still the one the sync began with, asked after its copy was read: another card put in
+        meanwhile has the same path on the RG Cube, and its settings would go into the emulator unasked."""
         move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         loop = move[move.index("struct File {"):move.index("// An app folder made again counts as this card's")]
         look = loop.index("emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));")
@@ -1976,6 +1978,9 @@ class EmuSyncLocalKeys(util.TestCase):
         gate = loop.index("if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {")
         self.assertIn("if (!missing(f.c) || !cardThere()", loop[gate:gate + 300])
         self.assertLess(gate, loop.index("switch (act) {"))
+        there = loop.index("if (act != emusync::Act::None && !cardThere()) {")
+        self.assertLess(loop.index("emusync::settingsBroken(rel, cardText)) {"), there)
+        self.assertLess(there, loop.index("nanoseam::apps::forceStopWithin(it.pkg, 15000);"))
         self.assertIn("st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));", loop)
         forget = loop.index("if (!forget.empty() && cardThere()) {")
         blank = loop.index("base[k] = emusync::State{};", forget)

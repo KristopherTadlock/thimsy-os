@@ -444,13 +444,15 @@ bool recordsOfOther(const Base& b, const std::string& card) {
 }
 
 void forgetCard(Base* b, const std::string& card) {
-    const std::string id = cardKeyId(card), prefix = id + "\x1f";
+    const std::string id = cardKeyId(card), prefix = id + "\x1f", folders = baseKey(id, "\x1e", "");
     const uint64_t tag = hash(id), gone = hash(prefix);
     for (auto it = b->begin(); it != b->end();) {
-        if (it->first.compare(0, prefix.size(), prefix) == 0) {
+        if (it->first.compare(0, folders.size(), folders) == 0) {   // the app folders' records, and the mark
             it = b->erase(it);
             continue;
         }
+        // Blank, not erased: of the profiles RetroArch got in one go only the key says they are the player's.
+        if (it->first.compare(0, prefix.size(), prefix) == 0) it->second = State{};
         if (it->first[0] == '\x1f' && it->second.hash == tag) it->second.hash = gone;   // an app's file and the card it came from
         ++it;
     }
