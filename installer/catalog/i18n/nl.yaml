@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "Zet de {device} aan, met USB-foutopsporing nog steeds aan in Ontwikkelaarsopties, en sluit hem aan op deze computer. Hij start opnieuw op in fastboot-modus voor de installatie."
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "USB-toegang voor {ids} is nog niet ingesteld. Bij het instellen wordt één keer om je wachtwoord gevraagd."
 "USB access is set up for {ids}": "USB-toegang is ingesteld voor {ids}"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Het USB-stuurprogramma van Unisoc bestaat niet voor de ARM-processor van deze pc. Voer Thimsy Installer uit op een pc met een Intel- of AMD-processor om {device} te installeren."
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "Het USB-stuurprogramma van Unisoc zit niet bij deze build. Installeer het vanuit de UnisocTools uit de installatiehandleiding van GammaOS Next."
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "Het USB-stuurprogramma van Unisoc wordt geïnstalleerd voor {ids} wanneer je voor het eerst flasht"
 "Unlock before flashing": "Ontgrendelen vóór het flashen"

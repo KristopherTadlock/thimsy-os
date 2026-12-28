@@ -258,10 +258,17 @@ fn dispatch(
                 .devices
                 .iter()
                 .map(|d| {
+                    let here = resolve::install_here(d, host);
+                    let host_message =
+                        (here == InstallSupport::None).then(|| resolve::host_text(d, host));
+                    let mut support = d.support.clone();
+                    if let Some(install) = support.install.get_mut(&host) {
+                        *install = here;
+                    }
                     json!({
                         "id": d.id, "name": d.name, "maker": d.maker, "soc": d.soc, "display": d.display,
-                        "status": d.status, "support": d.support, "blocks": d.blocks.iter().map(|n| tr(n)).collect::<Vec<_>>(),
-                        "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
+                        "status": d.status, "support": support, "blocks": d.blocks.iter().map(|n| tr(n)).collect::<Vec<_>>(),
+                        "host_message": host_message,
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "buildable": d.buildable(), "linux": d.linux.is_some(),
                         "linux_profiles": d.linux.as_ref().map(|l| l.profiles.clone()).unwrap_or_default(),

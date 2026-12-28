@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "在「開發人員選項」中保持「USB 偵錯」開啟，開啟 {device} 並將它連接到這台電腦。它會重新啟動進入 fastboot 模式進行安裝。"
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "尚未為 {ids} 設定 USB 存取權。設定時需要輸入一次密碼。"
 "USB access is set up for {ids}": "已為 {ids} 設定 USB 存取權"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Unisoc 的 USB 驅動程式沒有適用於此電腦 ARM 處理器的版本。請在配備 Intel 或 AMD 處理器的電腦上執行 Thimsy Installer 來安裝 {device}。"
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "此版本未隨附 Unisoc 的 USB 驅動程式。請從 GammaOS Next 安裝指南中的 UnisocTools 安裝。"
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "首次刷機時將為 {ids} 安裝 Unisoc 的 USB 驅動程式"
 "Unlock before flashing": "刷機前先解鎖"

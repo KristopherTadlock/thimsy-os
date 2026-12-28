@@ -749,6 +749,14 @@ on-device confirmation). For `guided` devices it returns
   came, `tool_failed` when it was declined or Windows refused. The other
   package isn't removed. Windows may keep the choice for that USB port only,
   so the app says to use the same one. Other hosts have nothing to replace.
+- Windows on a PC with an ARM processor (asked of Windows itself: the engine
+  runs emulated there): Unisoc's driver has no ARM version. `ok` when a
+  published package with an ARM driver (`NTarm64`) covers each ID, or Windows
+  gave the device WinUSB when it was connected; `--install` then has nothing
+  to do. Otherwise `missing`, with a `detail` that says so, and `--install`,
+  `--replace` and `flash` fail with `unsupported_host` before anything is
+  asked or written. `catalog` and `resolve` give the device `none` for this
+  host and a `host_message`, so the app says it before the build.
 - Linux: `ok` when the engine runs as root, or a udev rule in
   `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same

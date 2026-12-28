@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "「開発者向けオプション」で「USB デバッグ」をオンにしたまま {device} の電源を入れ、このパソコンに接続します。インストールのために fastboot モードで再起動します。"
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "{ids} の USB アクセスはまだ設定されていません。設定時にパスワードを一度だけ求められます。"
 "USB access is set up for {ids}": "{ids} の USB アクセスは設定済みです"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Unisoc の USB ドライバーには、このパソコンの ARM プロセッサー用のバージョンがありません。{device} をインストールするには、Intel または AMD のプロセッサーを搭載したパソコンで Thimsy Installer を実行してください。"
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "このビルドには Unisoc の USB ドライバーが同梱されていません。GammaOS Next のインストールガイドにある UnisocTools からインストールしてください。"
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "初回の書き込み時に {ids} に Unisoc の USB ドライバーがインストールされます"
 "Unlock before flashing": "書き込み前にロック解除する"

@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "{device} cihazını, Geliştirici seçenekleri'nde USB hata ayıklama hâlâ açıkken açın ve bu bilgisayara bağlayın. Kurulum için fastboot moduna yeniden başlar."
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "{ids} için USB erişimi henüz ayarlanmadı. Ayarlarken parolanız bir kez sorulur."
 "USB access is set up for {ids}": "{ids} için USB erişimi ayarlandı"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Unisoc'un USB sürücüsünün bu bilgisayarın ARM işlemcisi için bir sürümü yok. {device} cihazını yüklemek için Thimsy Installer'ı Intel veya AMD işlemcili bir bilgisayarda çalıştırın."
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "Unisoc'un USB sürücüsü bu derlemeye dahil değil. GammaOS Next kurulum kılavuzundaki UnisocTools'tan yükleyin."
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "Unisoc'un USB sürücüsü, ilk yazma işleminde {ids} için yüklenecek"
 "Unlock before flashing": "Flaşlamadan önce kilidi açın"

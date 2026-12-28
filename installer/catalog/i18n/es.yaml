@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "Enciende el {device}, con Depuración por USB todavía activada en Opciones para desarrolladores, y conéctalo a este ordenador. Se reinicia en modo fastboot para la instalación."
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "El acceso USB para {ids} aún no está configurado. Al configurarlo se te pedirá la contraseña una vez."
 "USB access is set up for {ids}": "El acceso USB está configurado para {ids}"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "El controlador USB de Unisoc no existe para el procesador ARM de este PC. Ejecuta Thimsy Installer en un PC con procesador Intel o AMD para instalar {device}."
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "El controlador USB de Unisoc no está incluido en esta compilación. Instálalo desde las UnisocTools de la guía de instalación de GammaOS Next."
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "El controlador USB de Unisoc se instalará para {ids} la primera vez que flashees"
 "Unlock before flashing": "Desbloquea antes de flashear"

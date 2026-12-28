@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "개발자 옵션에서 USB 디버깅을 켠 상태로 {device}의 전원을 켜고 이 컴퓨터에 연결하세요. 설치를 위해 fastboot 모드로 다시 시작됩니다."
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "{ids}에 대한 USB 접근이 아직 설정되지 않았습니다. 설정할 때 비밀번호를 한 번 묻습니다."
 "USB access is set up for {ids}": "{ids}에 대한 USB 접근 설정됨"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Unisoc USB 드라이버에는 이 PC의 ARM 프로세서용 버전이 없습니다. {device}을(를) 설치하려면 Intel 또는 AMD 프로세서가 있는 PC에서 Thimsy Installer를 실행하세요."
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "이 빌드에는 Unisoc USB 드라이버가 포함되어 있지 않습니다. GammaOS Next 설치 가이드의 UnisocTools에서 설치하세요."
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "처음 플래시할 때 {ids}에 Unisoc USB 드라이버가 설치됩니다"
 "Unlock before flashing": "플래싱 전에 잠금 해제하기"

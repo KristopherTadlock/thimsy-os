@@ -209,6 +209,7 @@
 "Turn the {device} on, with USB debugging still on in Developer options, and connect it to this computer. It restarts into fastboot mode for the installation.": "Käynnistä {device}-laite USB-virheenkorjaus yhä päällä Kehittäjäasetuksissa ja kytke se tähän tietokoneeseen. Se käynnistyy uudelleen fastboot-tilaan asennusta varten."
 "USB access for {ids} isn't set up yet. Setting it up asks for your password once.": "USB-käyttöä ei ole vielä määritetty laitteelle {ids}. Määrittäminen kysyy salasanaasi kerran."
 "USB access is set up for {ids}": "USB-käyttö on määritetty laitteelle {ids}"
+"Unisoc's USB driver has no version for this PC's ARM processor. Run Thimsy Installer on a PC with an Intel or AMD processor to install {device}.": "Unisocin USB-ajurista ei ole versiota tämän tietokoneen ARM-suorittimelle. Asenna {device} suorittamalla Thimsy Installer tietokoneella, jossa on Intelin tai AMD:n suoritin."
 "Unisoc's USB driver isn't bundled with this build. Install it from the UnisocTools of GammaOS Next's installation guide.": "Unisocin USB-ajuri ei sisälly tähän koontiversioon. Asenna se GammaOS Nextin asennusoppaan UnisocToolsista."
 "Unisoc's USB driver will be installed for {ids} the first time you flash": "Unisocin USB-ajuri asennetaan laitteelle {ids}, kun flashaat ensimmäisen kerran"
 "Unlock before flashing": "Avaa lukitus ennen flashausta"
