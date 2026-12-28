@@ -54446,7 +54446,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..1917e9abee4 100644
+index 4e5b500403f..6e2ac88339d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -2,22 +2,38 @@
@@ -54783,7 +54783,7 @@ index 4e5b500403f..1917e9abee4 100644
  }
  
  void ccReadClock() {
-@@ -292,14 +279,57 @@ void ccReadClock() {
+@@ -292,15 +279,58 @@ void ccReadClock() {
      if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
  }
  
@@ -54800,8 +54800,8 @@ index 4e5b500403f..1917e9abee4 100644
 +    sCc.sWifiReadMs = nowMs();
 +    const std::string v = readSettingValue(SettingSource::kGlobal, "wifi_on", "");
 +    if (!v.empty()) sCc.sWifiOn = (atoi(v.c_str()) != 0);
-+}
-+
+ }
+ 
 +// The Wi-Fi tile's taps (CU-DEVINFO-7). Each tap stores the wanted state and starts a short thread;
 +// the threads take sWifiMu one at a time and each applies the LATEST wanted state, so two quick taps
 +// can never leave the radio in the first tap's state. While a tap is being applied (sWifiPending > 0)
@@ -54835,7 +54835,7 @@ index 4e5b500403f..1917e9abee4 100644
 +            next();
 +        }
 +    }).detach();
- }
++}
 +bool ccAppsWaiting() {
 +    std::lock_guard<std::mutex> lk(sAppsMu);
 +    return !sAppsJobs.empty();
@@ -54844,9 +54844,10 @@ index 4e5b500403f..1917e9abee4 100644
 +// The exit watcher's answer and the launch it belongs to change together (mCcBottomGen, the streak and
 +// the gone flag): an answer about the app before never counts for the next one.
 +std::mutex sBottomMu;
- 
++
  } // namespace
  
+ void NanoMenu::pollControlCenterStats() {
 @@ -311,12 +341,13 @@ void NanoMenu::pollControlCenterStats() {
      ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
      ccReadClock();        // trivial
@@ -55088,7 +55089,7 @@ index 4e5b500403f..1917e9abee4 100644
  void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      const float DW = 640.0f, DH = 480.0f;
      const float u  = fminf((float)mWidth / DW, (float)mHeight / DH);
-@@ -881,12 +966,10 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,12 +966,15 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -55096,6 +55097,11 @@ index 4e5b500403f..1917e9abee4 100644
 -      for (const char* p = h; *p; ++p) { char c[2] = { *p, 0 };
 -          drawText(c, cx, Y(8), sc, 0.46f, 0.52f, 0.64f, 1.0f); cx += measureText(c, sc) + S(2.2f); } }
 +    ccHeader("APPLICATIONS", X(10), Y(8), TS(11.0f), S(2.2f));
++    if (mCcNotice && nowMs() < mCcNoticeUntilMs) {   // the app tapped last has to wait
++        const char* why = trDyn(mCcNotice);
++        const float w = measureText(why, TS(12.0f));
++        textC(why, DW * 0.5f, 30.0f, w > S(DW - 20.0f) ? 12.0f * S(DW - 20.0f) / w : 12.0f, 1.0f, 0.78f, 0.4f, 1.0f);
++    }
  
      ccEnsureAppList();
 -    const int   cols = 5, visRows = 4;
@@ -55103,7 +55109,7 @@ index 4e5b500403f..1917e9abee4 100644
      const float cellW = 128.0f, rowH = 104.0f, iconSz = 56.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -898,28 +981,37 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -898,28 +986,37 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
          drawRoundedRect(X(cellX + 8), Y(cellY + 2), S(cellW - 16), S(rowH - 12), S(12.0f), 0.075f, 0.082f, 0.11f, 0.9f);
          // real APK icon (lazy-loaded + cached)
          const std::string& pkg = mAppEntries[i].packageName;
@@ -55148,7 +55154,7 @@ index 4e5b500403f..1917e9abee4 100644
      const float cellW = 128.0f, rowH = 104.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -938,9 +1030,8 @@ int NanoMenu::ccAppAt(float px, float py) {
+@@ -938,9 +1035,8 @@ int NanoMenu::ccAppAt(float px, float py) {
  //   persist.gammaos.nano.cc.doubletapwake (bool)   - require TWO taps to wake the
  //       bottom screen, so brushing it while using the top-screen app does not wake it.
  //   persist.gammaos.nano.cc.sleeptimeout  (int ms) - idle auto-sleep delay, 0 = Never.
@@ -55160,7 +55166,7 @@ index 4e5b500403f..1917e9abee4 100644
  static const int   kCcSettingsRows = 2;
  
  // Row rect in the 640x480 design space, shared by the render and the hit-test so
-@@ -963,9 +1054,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1059,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -55171,7 +55177,7 @@ index 4e5b500403f..1917e9abee4 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1065,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1070,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -55193,7 +55199,7 @@ index 4e5b500403f..1917e9abee4 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1090,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1095,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -55202,7 +55208,7 @@ index 4e5b500403f..1917e9abee4 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1016,21 +1105,27 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1016,51 +1110,95 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
              property_set("persist.gammaos.nano.cc.doubletapwake", dtw ? "0" : "1");
          } else {
              int tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
@@ -55225,55 +55231,104 @@ index 4e5b500403f..1917e9abee4 100644
 +            .core(""));
 +}
 +
++// PKG takes the place of the top app CUR. Until PKG is ready CUR stays what it is, in front with the pad, the
++// Quick Menu and Back: a lock can hold the preparation for seconds, and killing=1 keeps the menu away. So
++// everything that names the new app is written right before CUR is stopped.
++void NanoMenu::ccReplaceTopApp(const std::string& cur, const std::string& pkg, int display) {
++    mCcTopStart.store(true, std::memory_order_release);
++    const uint32_t goHome = mGoHomeCount.load(), launchGen = mLaunchGen.load();
++    NanoMenu* self = this;
++    ccAppsRun([self, cur, pkg, display, goHome, launchGen] {
++        bool began = false;
++        self->startAppOnScreen(cur, pkg, display, [&] {
++            // Not when Back was held or the menu launched something else meanwhile (as overlayLaunchCommand).
++            began = self->mGoHomeCount.load() == goHome && self->mLaunchGen.load() == launchGen;
++            if (began) {
++                // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
++                // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
++                // the home in the gap before the new app registers. Cleared once it is foreground.
++                property_set("sys.gammaos.nano.killing", "1");
++                if (cur != pkg) clearLaunchedGame();
++                // review X1: this app has the pad: gammapad's session for it first (a property write; the
++                // force-stop and start take far longer than its answer).
++                self->appSessionWrite(pkg);
++                LaunchTuple names;
++                names.app(pkg);
++                if (display >= 0) names.launchedPkg(pkg);
++                commitLaunch(names);
++                property_set("sys.gammaos.nano.app_launched", "1");
++            }
++            self->mCcTopStart.store(false, std::memory_order_release);
++            return began;
++        });
++        if (!began) return;
++        for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
++        property_set("sys.gammaos.nano.killing", "0");
++    });
++}
++
  // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
  // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
  // closes the current one first. All the shell work runs off the render thread.
  void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      if (pkg.empty()) return;
++    // As the overlay's launches: no emulator starts while its files move or a BIOS install writes them (the
++    // app already on this panel only comes back). A move that ended behind the game is finished first:
++    // nothing else does that while the overlay is parked.
++    if (mFileJobKind == 4) fileJobTick();
++    const char* held = mCcTopStart.load(std::memory_order_acquire) ? "Please wait..."   // the app tapped before
++                       : pkg == mCcBottomApp ? nullptr : appStartHeld(pkg);
++    if (held) {
++        ALOGI("Control Center: %s does not start now: %s", pkg.c_str(), held);
++        mCcNotice = held;
++        mCcNoticeUntilMs = nowMs() + 4000;
++        return;
++    }
++    mCcNoticeUntilMs = 0;
 +    ccRestoreBacklightIfSlept();   // chosen while the panel still woke up: the app gets it at full light
      if (dualstackHas(pkg)) {
          // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
          // package is in persist.gammaos.dualstack.pkgs and dual-stack is enabled). Unlike a single-panel
-@@ -1043,24 +1138,29 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+         // bottom app it REPLACES whatever is running, so exit any bottom app and the current top app, then
+-        // launch it full-screen on the default display via the normal launch path. Release the CC focus
+-        // pin - the dual-stack app owns both panels and controlCenterActive() excludes it, so the CC tears
+-        // down on the next park iteration.
++        // launch it full-screen on the default display via the normal launch path. The dual-stack app owns
++        // both panels and controlCenterActive() excludes it, so the CC tears down and lets go of its focus
++        // pin on the park iteration after launch_app names it (ccReplaceTopApp).
+         ccEndBottomApp(true);                                   // force-stop + tear down any bottom app
+         mCcForceVisible = false;                                // launching dismisses the KEY_ALL_APPLICATIONS overlay
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
 -        std::string cur(topApp);
 -        property_set("sys.gammaos.nano.launch_app", pkg.c_str());
+-        property_set("sys.gammaos.nano.app_launched", "1");
+-        ccSetFocusDisplay(-1);
 +        std::string cur = nanolaunch::isValidPackageName(topApp) ? topApp : "";
-+        if (cur != pkg) clearLaunchedGame();
-+        // review X1: this app replaces the one on both panels and has the pad: gammapad's session for it
-+        // first (a property write; the force-stop and start below take far longer than its answer).
-+        appSessionWrite(pkg);
-+        commitLaunch(LaunchTuple().app(pkg.c_str()));
-         property_set("sys.gammaos.nano.app_launched", "1");
-+        // It is on both panels and takes the pad and the touches: what kept them from the app under the
-+        // Control Center ends here, since the Control Center is not up over this one to end it.
++        // What kept the pad and the touches from the app under the Control Center ends here, since the
++        // Control Center is not up over the new one to end it.
 +        property_set("sys.gammaos.nano.cc.bottomapp", "");
 +        property_set("sys.gammaos.nano.drop_input", "0");
-         ccSetFocusDisplay(-1);
          mCcPage = 0;
-         NanoMenu* self = this;
+-        NanoMenu* self = this;
 -        std::thread([self, cur, pkg]() {
-+        ccAppsRun([self, cur, pkg]() {
-             // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
-             // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
-             // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
-             property_set("sys.gammaos.nano.killing", "1");
+-            // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
+-            // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
+-            // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
+-            property_set("sys.gammaos.nano.killing", "1");
 -            std::string c;
 -            if (!cur.empty() && cur != pkg) c += "am force-stop '" + cur + "' 2>/dev/null; ";
 -            c += "monkey -p '" + pkg + "' -c android.intent.category.LAUNCHER 1 2>/dev/null";
 -            (void)system(c.c_str());
 -            for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-+            nanoseam::apps::launchReplacing(cur, pkg);   // stop the old app, start this one (Apps.h)
-+            for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-             property_set("sys.gammaos.nano.killing", "0");
+-            property_set("sys.gammaos.nano.killing", "0");
 -        }).detach();
-+        });
++        ccReplaceTopApp(cur, pkg, -1);
          return;
      }
      // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
-@@ -1086,13 +1186,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,36 +1224,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -55285,25 +55340,20 @@ index 4e5b500403f..1917e9abee4 100644
              int td = property_get_int32("persist.gammaos.nano.cc.topdisplay", 2);   // top panel = display 2 (RG DS)
 -            property_set("sys.gammaos.nano.launch_app", pkg.c_str());
 -            property_set("sys.gammaos.nano.launched_pkg", pkg.c_str());
-+            clearLaunchedGame();
-+            appSessionWrite(pkg);   // review X1: it becomes the top app, which has the pad (the session first)
-+            commitLaunch(LaunchTuple()
-+                    .app(pkg.c_str())
-+                    .launchedPkg(pkg.c_str()));
-             property_set("sys.gammaos.nano.app_launched", "1");
+-            property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
-             property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1100,22 +1203,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+-            property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
+-            ccSetFocusDisplay(td);         // hand the controller to the app now on the top panel
++            property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the top app + the CC's bottom digitizer
              (void)ccPollTopTapDown();      // flush the top digitizer's backlog so a stale touch does not bounce focus
              mCcPage = 0;                   // when the CC settles it shows the dashboard, not the app grid
-             NanoMenu* self = this;
+-            NanoMenu* self = this;
 -            std::thread([self, cur, pkg, td]() {
-+            ccAppsRun([self, cur, pkg, td]() {
-                 // Guard the exit+launch transition like the dual-stack branch/overlayLaunchCommand:
-                 // RootWindowContainer skips its startHome handling while killing=1, so force-stopping the
-                 // dual-stack app cannot make the framework raise home in the gap before the new app
-                 // registers. Cleared once the new app is the resolved foreground.
-                 property_set("sys.gammaos.nano.killing", "1");
+-                // Guard the exit+launch transition like the dual-stack branch/overlayLaunchCommand:
+-                // RootWindowContainer skips its startHome handling while killing=1, so force-stopping the
+-                // dual-stack app cannot make the framework raise home in the gap before the new app
+-                // registers. Cleared once the new app is the resolved foreground.
+-                property_set("sys.gammaos.nano.killing", "1");
 -                std::string c = "am force-stop '" + cur + "' 2>/dev/null; ";
 -                c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
 -                     "-c android.intent.category.LAUNCHER '" + pkg + "' 2>/dev/null | tail -1); ";
@@ -55312,15 +55362,13 @@ index 4e5b500403f..1917e9abee4 100644
 -                c += amc;
 -                (void)system(c.c_str());
 -                for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-+                nanoseam::apps::launchOnDisplay(cur, pkg, td);   // stop the dual-stack app, start on top
-+                for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
-                 property_set("sys.gammaos.nano.killing", "0");
+-                property_set("sys.gammaos.nano.killing", "0");
 -            }).detach();
-+            });
++            ccReplaceTopApp(cur, pkg, td);   // the park loop then pins the controller to the top panel
              return;
          }
      }
-@@ -1123,9 +1220,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1123,9 +1241,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcForceVisible = false;   // launching an app dismisses the KEY_ALL_APPLICATIONS overlay (app owns bottom)
      std::string prev = mCcBottomApp;
      mCcBottomApp = pkg;
@@ -55336,7 +55384,7 @@ index 4e5b500403f..1917e9abee4 100644
      mCcBottomWatchMs = nowMs() + 2500;   // grace: first poll lands ~1s later (launch+3.5s), after the app is up
      property_set("sys.gammaos.nano.cc.bottomapp", pkg.c_str());
      // Let InputDispatcher deliver motion to the apps again: with the CC hidden, the bottom digitizer
-@@ -1136,14 +1236,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1136,14 +1257,13 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
@@ -55348,12 +55396,25 @@ index 4e5b500403f..1917e9abee4 100644
 -    snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", bd);
 -    c += amc;
 -    std::thread([c]{ system(c.c_str()); }).detach();
-+    // Close the old bottom app and start this one on the bottom display (Apps.h).
-+    ccAppsRun([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); });
++    // Make this one ready, then close the old bottom app and start it on the bottom display.
++    mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
++    NanoMenu* self = this;
++    ccAppsRun([self, prev, pkg, bd] {
++        self->startAppOnScreen(prev, pkg, bd);
++        self->mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
++    });
  }
  
  // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
-@@ -1173,21 +1267,18 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1161,6 +1281,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+ void NanoMenu::ccPollBottomAppExit() {
+     if (mCcBottomApp.empty()) return;
+     int64_t t = nowMs();
++    if (mScreenStarts.load(std::memory_order_acquire) > 0) { mCcBottomWatchMs = t + 2500; return; }   // not started yet
+     if (t - mCcBottomWatchMs < 1000) return;
+     // Serialize: never run two poll threads at once. dumpsys can take >1s under a foreground game, so
+     // without this the 1Hz throttle would still let polls overlap - concurrent fetch_add's break the
+@@ -1173,21 +1294,18 @@ void NanoMenu::ccPollBottomAppExit() {
      uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
      NanoMenu* self = this;
      std::thread([self, pkg, gen]{
@@ -55385,7 +55446,7 @@ index 4e5b500403f..1917e9abee4 100644
              }
          }
          self->mCcBottomPollBusy.store(false, std::memory_order_release);
-@@ -1201,24 +1292,31 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1201,24 +1319,31 @@ void NanoMenu::ccPollBottomAppExit() {
  // without this the app would run orphaned and drop_input would stay stuck at 0, killing CC touch for the
  // next session). Render-thread only.
  void NanoMenu::ccEndBottomApp(bool stopApp) {
@@ -55426,7 +55487,7 @@ index 4e5b500403f..1917e9abee4 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1226,30 +1324,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1226,30 +1351,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
  // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
  // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
  bool NanoMenu::ccDrainBottomTouch() {
@@ -55479,7 +55540,7 @@ index 4e5b500403f..1917e9abee4 100644
      if (tfd < 0) return false;
      bool down = false;
      struct input_event ev;
-@@ -1257,10 +1367,12 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,10 +1394,12 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -55493,7 +55554,7 @@ index 4e5b500403f..1917e9abee4 100644
  // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
  // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
  // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
-@@ -1268,14 +1380,25 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1268,14 +1407,25 @@ bool NanoMenu::ccPollTopTapDown() {
  // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
  bool NanoMenu::ccPollAllAppsKey() {
      char dev[PROPERTY_VALUE_MAX] = {};
@@ -55520,7 +55581,7 @@ index 4e5b500403f..1917e9abee4 100644
          if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
      }
      return pressed;
-@@ -1362,20 +1485,14 @@ void NanoMenu::drawFocusRing(float t01) {
+@@ -1362,20 +1512,14 @@ void NanoMenu::drawFocusRing(float t01) {
  // ---------------------------------------------------------------------------
  namespace {
  // writeSysfsInt is an existing NanoMenu member (NanoMenuSystem.cpp) - reused for backlight writes.
@@ -55545,7 +55606,7 @@ index 4e5b500403f..1917e9abee4 100644
      if (bfd < 0) return;
      // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
      // read it from the device once instead of assuming the RG DS range.
-@@ -1385,22 +1502,44 @@ void NanoMenu::ccPollTouch() {
+@@ -1385,22 +1529,44 @@ void NanoMenu::ccPollTouch() {
          bool oky = ioctl(bfd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum;
          if (!okx) okx = ioctl(bfd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum;
          if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
@@ -55598,7 +55659,7 @@ index 4e5b500403f..1917e9abee4 100644
          }
      }
  }
-@@ -1448,34 +1587,39 @@ void NanoMenu::ccTouchFrame() {
+@@ -1448,34 +1614,39 @@ void NanoMenu::ccTouchFrame() {
              if (wake) { mCcSleeping = false; mCcSleepDir = +1; }
          } else {
              sWokeThisTouch = false;
@@ -55647,7 +55708,7 @@ index 4e5b500403f..1917e9abee4 100644
          }
          // Flush the final volume the finger ended on (the drag debounced the intermediate writes).
          // Sliders: 2 = Master, 3 = Top screen, 4 = Bottom screen. When multi-volume is on, all volume
-@@ -1489,30 +1633,28 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1660,28 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -55689,7 +55750,7 @@ index 4e5b500403f..1917e9abee4 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1667,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1694,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -55697,7 +55758,7 @@ index 4e5b500403f..1917e9abee4 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1545,12 +1688,13 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1545,12 +1715,13 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SPLITBRI: {
@@ -55713,7 +55774,7 @@ index 4e5b500403f..1917e9abee4 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1724,35 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1751,35 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -55761,7 +55822,7 @@ index 4e5b500403f..1917e9abee4 100644
              }
              return;
          }
-@@ -1607,7 +1765,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1607,7 +1792,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
      // Brightness sliders (LEFT card): 0 = top screen, 1 = bottom screen.
      { const float sy = 66, sh = 120; const float sx[2] = { 50, 100 };
        for (int i = 0; i < 2; i++)
@@ -55770,7 +55831,7 @@ index 4e5b500403f..1917e9abee4 100644
      // Volume sliders (VOLUME card): 2 = master, 3 = top screen, 4 = bottom screen. Top/bottom are only
      // grabbable when multi-volume is enabled (otherwise there is one system volume, driven by master).
      { const float sy = 282, sh = 100; const float sx[3] = { 48, 113, 178 };
-@@ -1618,28 +1776,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1803,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -55807,7 +55868,7 @@ index 4e5b500403f..1917e9abee4 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1652,10 +1806,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1652,10 +1833,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
          const float sy = 66, sh = 120;
          float frac = 1.0f - (py - sy) / sh; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
          if (i == 0) {
@@ -55820,7 +55881,7 @@ index 4e5b500403f..1917e9abee4 100644
              if (v != sCc.briBot) { writeSysfsInt(ccBlBri(true), v); sCc.briBot = v; mCcSleepFromBri = v; }
          }
          return;
-@@ -1686,8 +1840,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1686,8 +1867,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
  // to restore on wake (never a value that is already effectively off).
  void NanoMenu::ccBeginSleep() {
      if (mCcSleeping || mCcSleepDir < 0) return;        // already sleeping / dimming
@@ -55832,7 +55893,7 @@ index 4e5b500403f..1917e9abee4 100644
      mCcSleeping = true; mCcSleepDir = -1;              // graceful fade to off
  }
  
-@@ -1700,7 +1855,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
+@@ -1700,7 +1882,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
      // "awake, nothing to restore" or teardown during the 0.6s wake would leave the panel dimmed.
      if (!mCcSleeping && mCcSleepDir == 0 && mCcSleepRamp >= 1.0f) return;
      int restore = mCcSleepFromBri;
@@ -55841,7 +55902,7 @@ index 4e5b500403f..1917e9abee4 100644
      writeSysfsInt(ccBlBri(true), restore);
      mCcSleeping = false; mCcSleepDir = 0; mCcSleepRamp = 1.0f;
  }
-@@ -1716,6 +1871,33 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1716,6 +1898,33 @@ void NanoMenu::ccUpdateSleep() {
      writeSysfsInt(ccBlBri(true), target);
  }
  
@@ -55875,7 +55936,7 @@ index 4e5b500403f..1917e9abee4 100644
  // The control center shows while: the feature prop is on, this is the resident overlay instance,
  // the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
  // dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
-@@ -1723,11 +1905,15 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1723,11 +1932,15 @@ void NanoMenu::ccUpdateSleep() {
  // the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {
@@ -57976,367 +58037,4 @@ index 00000000000..ba0e6322a52
 +}
 +
 +}  // namespace nanodiscs
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
-new file mode 100644
-index 00000000000..794fd059606
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
-@@ -0,0 +1,357 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The screen's colour as Android composes it (DISPLAY-2; FEATURE-GAPS D-3, S-2/nightlight,
-+// S-1/kms-colour, S-25h): Night Light, LiveDisplay's Colour Calibration, Saturation and Reading
-+// Mode, and DC Dimming Emulation's dim, as one colour matrix. Pure: no I/O, no Android or DRM
-+// header, so the Linux display (nano/platform/linux/display/Display.cpp) and the host unit test
-+// (test/unit/NanoDisplayColour_test.cpp) build it alike.
-+//
-+// Android's sources of each part (the numbers are the framework's, so the two builds tint alike):
-+// - Night Light: ColorDisplayService's NightDisplayTintController. A temperature T (kelvin) gives
-+//   each channel the gain a*T^2 + b*T + c, with the framework's
-+//   config_nightDisplayColorTemperatureCoefficients (core/res/res/values/config.xml), and the
-+//   slider's window is config_nightDisplayColorTemperatureMin/Max (2596 to 4082 K), 2850 K the
-+//   default. *(The Cube's framework-res is AOSP's here; TODO.md DISPLAY-2 lists the check.)*
-+// - Saturation: GlobalSaturationTintController (cmd color_display set-saturation): with s the
-+//   level / 100, every output channel is s * its input plus (1 - s) * (0.231 R + 0.715 G + 0.072 B).
-+// - Reading Mode: LiveDisplay's reading enhancement, without a hardware HAL the framework's
-+//   MATRIX_GRAYSCALE (Rec. 709 luma: 0.2126 R + 0.7152 G + 0.0722 B on every channel).
-+// - Colour Calibration: LiveDisplay's "R G B" adjustment, a gain per channel (Nano's rows keep
-+//   each as a percentage, 100 untouched).
-+// - DC Dimming Emulation: below the panel's PWM floor the backlight stays at the floor and the
-+//   rest of the dimming is done in the picture (dcDim below).
-+//
-+// The order is DisplayTransformManager's: its levels multiply in ascending order, so the matrix of
-+// the highest level meets the pixel first. Here: Reading Mode, then Saturation, then the per-channel
-+// gains (Colour Calibration, Night Light, the DC dim). The gains are diagonal, so their own order
-+// does not matter. A KMS CRTC applies its CTM before its GAMMA_LUT, the same order: the
-+// cross-channel part can go in the CTM and the gains in the gamma LUT (plan below).
-+#pragma once
-+
-+#include <math.h>
-+#include <stddef.h>
-+#include <stdint.h>
-+
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace nanocolour {
-+
-+// --- The settings ---------------------------------------------------------------------------------
-+
-+constexpr int kNightMinK = 2596;      // config_nightDisplayColorTemperatureMin
-+constexpr int kNightMaxK = 4082;      // config_nightDisplayColorTemperatureMax
-+constexpr int kNightDefaultK = 2850;  // config_nightDisplayColorTemperatureDefault (the row's default)
-+
-+// config_nightDisplayColorTemperatureCoefficients: a, b and c for red, then green, then blue.
-+constexpr double kNightCoefficients[9] = {
-+    0.0, 0.0, 1.0,                                       // red: untouched
-+    -0.00000000962353339, 0.000153045476, 0.390782778,   // green
-+    -0.0000000189359041, 0.000302412211, -0.198650895,   // blue
-+};
-+
-+// GlobalSaturationTintController's luminance weights, and MATRIX_GRAYSCALE's.
-+constexpr double kSaturationLuma[3] = {0.231, 0.715, 0.072};
-+constexpr double kGreyscaleLuma[3] = {0.2126, 0.7152, 0.0722};
-+
-+// What the rows hold, read and clamped (Settings), plus the DC dim the platform works out.
-+struct Settings {
-+    bool nightLight = false;          // secure night_display_activated
-+    int nightK = kNightDefaultK;      // secure night_display_color_temperature
-+    int calR = 100, calG = 100, calB = 100;  // persist.gammaos.nano.display.cal_r/g/b, percent
-+    int saturation = 100;             // persist.gammaos.nano.display.saturation, 0 to 100
-+    bool reading = false;             // persist.gammaos.nano.display.reading
-+    double dim = 1.0;                 // DC Dimming Emulation's factor on the picture (dcDim), 0 to 1
-+};
-+
-+// A whole number from a row's text, or `def` when it is not one (empty, letters, trailing text).
-+inline int parseInt(const std::string& text, int def) {
-+    size_t i = 0, n = text.size();
-+    while (i < n && (text[i] == ' ' || text[i] == '\t')) i++;
-+    while (n > i && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\n' || text[n - 1] == '\r')) n--;
-+    if (i == n) return def;
-+    bool neg = false;
-+    if (text[i] == '-' || text[i] == '+') {
-+        neg = text[i] == '-';
-+        i++;
-+    }
-+    if (i == n) return def;
-+    long long v = 0;
-+    for (; i < n; i++) {
-+        if (text[i] < '0' || text[i] > '9') return def;
-+        v = v * 10 + (text[i] - '0');
-+        if (v > 1000000000LL) return def;
-+    }
-+    return (int)(neg ? -v : v);
-+}
-+
-+// A switch row's text: "1" or "true" is on, anything else off.
-+inline bool parseOn(const std::string& text) {
-+    std::string t;
-+    for (char c : text)
-+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') t += c;
-+    return t == "1" || t == "true";
-+}
-+
-+inline int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-+
-+// The settings from the rows' stored text ("" when a key is unset: the row's default), clamped to
-+// what the rows offer: the temperature to the Night Light window, the calibration and saturation to
-+// 0-100 (the calibration rows start at 20; a lower stored value is taken as it is).
-+inline Settings settingsFrom(const std::string& night, const std::string& nightK, const std::string& calR,
-+                             const std::string& calG, const std::string& calB, const std::string& saturation,
-+                             const std::string& reading) {
-+    Settings s;
-+    s.nightLight = parseOn(night);
-+    s.nightK = clampInt(parseInt(nightK, kNightDefaultK), kNightMinK, kNightMaxK);
-+    s.calR = clampInt(parseInt(calR, 100), 0, 100);
-+    s.calG = clampInt(parseInt(calG, 100), 0, 100);
-+    s.calB = clampInt(parseInt(calB, 100), 0, 100);
-+    s.saturation = clampInt(parseInt(saturation, 100), 0, 100);
-+    s.reading = parseOn(reading);
-+    return s;
-+}
-+
-+// --- Matrices ----------------------------------------------------------------------------------
-+
-+// Row-major: out[r] = sum over c of m[r][c] * in[c], as KMS's CTM reads its matrix.
-+struct Matrix3 {
-+    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-+};
-+
-+struct Gains {
-+    double r = 1.0, g = 1.0, b = 1.0;
-+};
-+
-+inline Matrix3 identity() { return Matrix3(); }
-+
-+inline Matrix3 diagonal(const Gains& g) {
-+    Matrix3 m;
-+    m.m[0][0] = g.r;
-+    m.m[1][1] = g.g;
-+    m.m[2][2] = g.b;
-+    return m;
-+}
-+
-+// a * b: b meets the pixel first.
-+inline Matrix3 multiply(const Matrix3& a, const Matrix3& b) {
-+    Matrix3 out;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) {
-+            double v = 0;
-+            for (int k = 0; k < 3; k++) v += a.m[r][k] * b.m[k][c];
-+            out.m[r][c] = v;
-+        }
-+    return out;
-+}
-+
-+inline bool isIdentity(const Matrix3& m, double eps = 1e-9) {
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++)
-+            if (fabs(m.m[r][c] - (r == c ? 1.0 : 0.0)) > eps) return false;
-+    return true;
-+}
-+
-+inline bool isIdentity(const Gains& g, double eps = 1e-9) {
-+    return fabs(g.r - 1.0) <= eps && fabs(g.g - 1.0) <= eps && fabs(g.b - 1.0) <= eps;
-+}
-+
-+inline double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-+
-+// Night Light's gains at `kelvin` (clamped to the window), each clamped to 0-1.
-+inline Gains nightGains(int kelvin) {
-+    const double t = (double)clampInt(kelvin, kNightMinK, kNightMaxK);
-+    const double t2 = t * t;
-+    const double* k = kNightCoefficients;
-+    Gains g;
-+    g.r = clamp01(k[0] * t2 + k[1] * t + k[2]);
-+    g.g = clamp01(k[3] * t2 + k[4] * t + k[5]);
-+    g.b = clamp01(k[6] * t2 + k[7] * t + k[8]);
-+    return g;
-+}
-+
-+// GlobalSaturationTintController's matrix at `level` (0 to 100; 100 is the identity).
-+inline Matrix3 saturationMatrix(int level) {
-+    level = clampInt(level, 0, 100);
-+    Matrix3 m;
-+    if (level == 100) return m;
-+    const double s = level * 0.01;
-+    const double d = 1.0 - s;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) m.m[r][c] = kSaturationLuma[c] * d + (r == c ? s : 0.0);
-+    return m;
-+}
-+
-+// Reading Mode's greyscale: every channel the Rec. 709 luma.
-+inline Matrix3 readingMatrix() {
-+    Matrix3 m;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) m.m[r][c] = kGreyscaleLuma[c];
-+    return m;
-+}
-+
-+// The per-channel part: Colour Calibration, Night Light and the DC dim.
-+inline Gains channelGains(const Settings& s) {
-+    Gains g;
-+    g.r = s.calR * 0.01;
-+    g.g = s.calG * 0.01;
-+    g.b = s.calB * 0.01;
-+    if (s.nightLight) {
-+        const Gains n = nightGains(s.nightK);
-+        g.r *= n.r;
-+        g.g *= n.g;
-+        g.b *= n.b;
-+    }
-+    const double dim = clamp01(s.dim);
-+    g.r *= dim;
-+    g.g *= dim;
-+    g.b *= dim;
-+    return g;
-+}
-+
-+// The cross-channel part: Saturation, with Reading Mode first.
-+inline Matrix3 crossMatrix(const Settings& s) {
-+    Matrix3 m = saturationMatrix(s.saturation);
-+    if (s.reading) m = multiply(m, readingMatrix());
-+    return m;
-+}
-+
-+// The whole transform: the gains after the cross-channel part.
-+inline Matrix3 fullMatrix(const Settings& s) { return multiply(diagonal(channelGains(s)), crossMatrix(s)); }
-+
-+// --- DC Dimming Emulation (S-25h) ----------------------------------------------------------------
-+
-+// The gamma the picture's values are encoded with: the dim scales encoded values, so a light
-+// output of level / floor needs (level / floor)^(1 / kPictureGamma).
-+constexpr double kPictureGamma = 2.2;
-+
-+struct DcDim {
-+    double backlight = 0;  // the backlight's level, a fraction of its maximum
-+    double factor = 1.0;   // the picture's dim (Settings::dim)
-+};
-+
-+// `level`: the backlight level asked for, a fraction of its maximum (0 is off). `floor`: the
-+// lowest level at which the panel's PWM does not flicker (0 to 1). At or above the floor, or off,
-+// the backlight is the level and the picture untouched. Below it the backlight stays at the floor
-+// and the picture is dimmed so the light it gives is what the level would give.
-+inline DcDim dcDim(double level, double floor) {
-+    DcDim d;
-+    d.backlight = level;
-+    if (level <= 0 || floor <= 0 || level >= floor) return d;
-+    if (floor > 1) floor = 1;
-+    d.backlight = floor;
-+    d.factor = pow(level / floor, 1.0 / kPictureGamma);
-+    return d;
-+}
-+
-+// --- KMS -----------------------------------------------------------------------------------------
-+
-+// A value in DRM's S31.32 sign-magnitude form (drm_color_ctm: bit 63 the sign, then 31 integer and
-+// 32 fraction bits; not two's complement).
-+inline uint64_t toS3132(double v) {
-+    const bool neg = v < 0;
-+    double a = neg ? -v : v;
-+    const double maxMagnitude = 2147483647.0;  // 31 integer bits
-+    if (a > maxMagnitude) a = maxMagnitude;
-+    uint64_t mag = (uint64_t)llround(a * 4294967296.0);
-+    if (mag > 0x7fffffffffffffffULL) mag = 0x7fffffffffffffffULL;
-+    return neg && mag != 0 ? (mag | 0x8000000000000000ULL) : mag;
-+}
-+
-+inline double fromS3132(uint64_t v) {
-+    const double mag = (double)(v & 0x7fffffffffffffffULL) / 4294967296.0;
-+    return (v & 0x8000000000000000ULL) ? -mag : mag;
-+}
-+
-+// drm_color_ctm's nine values, row-major.
-+inline void toCtm(const Matrix3& m, uint64_t out[9]) {
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) out[r * 3 + c] = toS3132(m.m[r][c]);
-+}
-+
-+// One entry of a GAMMA_LUT, laid out as drm_color_lut (16 bits per channel, then a reserved word).
-+struct LutEntry {
-+    uint16_t red = 0, green = 0, blue = 0, reserved = 0;
-+};
-+
-+// A GAMMA_LUT of `size` entries that multiplies each channel by its gain: entry i of a channel is
-+// round(i / (size - 1) * gain * 0xffff). A size under 2 gives an empty table.
-+inline std::vector<LutEntry> gainLut(size_t size, const Gains& g) {
-+    std::vector<LutEntry> lut;
-+    if (size < 2) return lut;
-+    lut.resize(size);
-+    const double last = (double)(size - 1);
-+    auto at = [](double x) {
-+        const double v = clamp01(x) * 65535.0;
-+        return (uint16_t)lround(v);
-+    };
-+    for (size_t i = 0; i < size; i++) {
-+        const double x = (double)i / last;
-+        lut[i].red = at(x * g.r);
-+        lut[i].green = at(x * g.g);
-+        lut[i].blue = at(x * g.b);
-+    }
-+    return lut;
-+}
-+
-+// What a CRTC offers: a CTM property, and a GAMMA_LUT of how many entries (0 when it has none).
-+struct CrtcColour {
-+    bool hasCtm = false;
-+    uint32_t lutSize = 0;
-+};
-+
-+// What to set on one CRTC. A part that is the identity is cleared (the property's blob 0), so a
-+// game's or an earlier client's matrix never stays behind.
-+struct Plan {
-+    bool touchCtm = false;      // the CRTC has a CTM: set it (ctm) or clear it (ctmIdentity)
-+    Matrix3 ctm;
-+    bool ctmIdentity = true;
-+    bool touchLut = false;      // the CRTC has a GAMMA_LUT: set it (lutGains) or clear it
-+    Gains lutGains;
-+    bool lutIdentity = true;
-+    bool crossDropped = false;  // a cross-channel part (Saturation, Reading Mode) this CRTC cannot show
-+};
-+
-+// The CRTC's share of `s`. With a CTM and a gamma LUT: the cross-channel part in the CTM and the
-+// gains in the LUT, in the order the CRTC applies them; this keeps the CTM a plain mix of the
-+// channels and gives the gains, the DC dim's deep dims included, the LUT's full 16 bits. With a CTM
-+// alone: everything in the CTM. With a LUT alone: the gains (crossDropped tells what is lost; the
-+// Linux display offers Saturation and Reading Mode only where the CRTC has a CTM, CU-DISPLAY-2-2).
-+// With neither: nothing to set.
-+inline Plan planFor(const Settings& s, const CrtcColour& crtc) {
-+    Plan p;
-+    const Gains gains = channelGains(s);
-+    const Matrix3 cross = crossMatrix(s);
-+    const bool lut = crtc.lutSize >= 2;
-+    if (crtc.hasCtm) {
-+        p.touchCtm = true;
-+        p.ctm = lut ? cross : multiply(diagonal(gains), cross);
-+        p.ctmIdentity = isIdentity(p.ctm);
-+    } else {
-+        p.crossDropped = !isIdentity(cross);
-+    }
-+    if (lut) {
-+        p.touchLut = true;
-+        p.lutGains = gains;
-+        p.lutIdentity = isIdentity(gains);
-+    }
-+    return p;
-+}
-+
-+}  // namespace nanocolour
 +}  // namespace android

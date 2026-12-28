@@ -10515,10 +10515,10 @@ index 00000000000..31ab097c939
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp
 new file mode 100644
-index 00000000000..f3ca4fc2156
+index 00000000000..740641adb01
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,199 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10593,10 +10593,28 @@ index 00000000000..f3ca4fc2156
 +    return c != '0';
 +}
 +
++// The block device is mounted under /mnt/media_rw (a FUSE mount, ntfs-3g's, has a device number of its
++// own and is not seen here).
++static bool sdDeviceMounted(dev_t dev) {
++    DIR* d = opendir("/mnt/media_rw");
++    if (!d) return false;
++    bool found = false;
++    while (dirent* e = readdir(d)) {
++        const std::string n = e->d_name;
++        struct stat st;
++        if (n == "." || n == ".." || stat(("/mnt/media_rw/" + n).c_str(), &st) != 0) continue;
++        if (st.st_dev == dev) { found = true; break; }
++    }
++    closedir(d);
++    return found;
++}
++
 +// A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
 +// a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
 +// from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
-+// every launch waited the full 15 s). Only the names in /dev/block/vold are read; no node is opened.
++// every launch waited the full 15 s). Nor is a card that is mounted: with another card in than the one
++// adopted, each Nano's first launch waited the 15 s for a card that was not there. Only the names in
++// /dev/block/vold are read; no node is opened.
 +static bool sdSlotVolumeThere() {
 +    DIR* d = opendir("/dev/block/vold");
 +    if (!d) return false;
@@ -10606,7 +10624,8 @@ index 00000000000..f3ca4fc2156
 +        if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
 +        char sys[64], real[PATH_MAX];
 +        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
-+        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
++        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr
++            && !sdDeviceMounted(makedev(maj, min))) { any = true; break; }
 +    }
 +    closedir(d);
 +    return any;
@@ -10918,10 +10937,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..72a1c0d05c1
+index 00000000000..08148444ea6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,136 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10989,6 +11008,11 @@ index 00000000000..72a1c0d05c1
 +// nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
 +void allowAllFilesAccess(const std::string& package);
 +
++// This and launchOnDisplay are called by NanoMenu::startAppOnScreen, which first does what every launch does
++// (tests/unit/test_hotkeys_first_game.py): a caller of its own would start an app without its hotkeys, its
++// card settings and its screen layout. The one other is firePanelStart, for an app startAppOnScreen was
++// still making ready when the home left.
++//
 +// Starts `package`'s launcher activity on the default display, stopping `stopPackage` first when
 +// it is another package ("" stops nothing): the Control Center's dual-stack launch, which replaces
 +// whatever app was on top. Android: one shell command, `am force-stop '<stopPackage>' 2>/dev/null;
@@ -11033,7 +11057,8 @@ index 00000000000..72a1c0d05c1
 +// Before every launch of `package` (NanoMenu::emuSettingsSyncLaunch): waits while this process installs
 +// that package's image build (pm freezes it; a launch meanwhile would fail). Android:
 +// nanoapprefresh::waitWhileInstalling(package), at most 60 s, returning at once when nothing is being
-+// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". UI thread.
++// installed. Linux: returns at once. The host: records "waitWhileAppRefreshes <package>". The home's UI
++// thread, or a launch's worker.
 +void waitWhileAppRefreshes(const std::string& package);
 +
 +// The folder the Android Games helper (tools/android-games) keeps the app icons of the installed games

@@ -1,3 +1,1881 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTsRead.h b/frameworks/base/cmds/gammaos-nano/NanoTsRead.h
+new file mode 100644
+index 00000000000..26eb6273545
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTsRead.h
+@@ -0,0 +1,672 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoTsRead: how a broadcast recording or a live channel (MPEG-TS) is read. Plain C++ without a decoder
++// or a player, so the host tests build it (test/unit/NanoTsRead_test.cpp). NanoTsDemux plays with it;
++// NanoDvbSub shares the packets, the tables' sections and the clock's arithmetic.
++//
++// The bytes come from outside: no length in them is believed before it is checked against what is there.
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#include <algorithm>
++#include <string>
++#include <vector>
++
++namespace nanots {
++
++constexpr int kPacket = 188;
++constexpr int64_t kSecond = 90000;                  // the clock's ticks
++constexpr int64_t kPtsWrap = int64_t(1) << 33;      // a time has 33 bits: it starts again after 26.5 hours
++
++// ---- packets ----
++
++struct TsPacket {
++    int pid = 0;
++    bool start = false;               // a section or PES begins in it
++    int cc = 0;                       // continuity counter
++    const uint8_t* payload = nullptr;
++    int len = 0;                      // 1 to 184
++};
++
++// The packet at `p` (188 bytes). False when it is out of step, was received with errors, or carries nothing.
++inline bool readPacket(const uint8_t* p, TsPacket& out) {
++    if (p[0] != 0x47 || (p[1] & 0x80)) return false;
++    const int afc = (p[3] >> 4) & 0x03;
++    if (!(afc & 0x01)) return false;
++    const int off = afc == 0x03 ? 5 + p[4] : 4;     // p[4] may say up to 255
++    if (off >= kPacket) return false;
++    out.pid = ((p[1] & 0x1f) << 8) | p[2];
++    out.start = (p[1] & 0x40) != 0;
++    out.cc = p[3] & 0x0f;
++    out.payload = p + off;
++    out.len = kPacket - off;
++    return true;
++}
++
++// The program clock (PCR, 90 kHz) in the packet at `p` when it is on `pid`, or -1.
++inline int64_t packetPcr(const uint8_t* p, int pid) {
++    if (p[0] != 0x47 || (p[1] & 0x80) || (((p[1] & 0x1f) << 8) | p[2]) != pid) return -1;
++    if (!(p[3] & 0x20) || p[4] < 7 || !(p[5] & 0x10)) return -1;
++    return ((int64_t)p[6] << 25) | ((int64_t)p[7] << 17) | ((int64_t)p[8] << 9) | ((int64_t)p[9] << 1) | (p[10] >> 7);
++}
++
++// ---- times ----
++
++// a - b for two times less than 13 hours apart, whichever side of the counter's wrap each is on.
++inline int64_t ptsDiff(int64_t a, int64_t b) {
++    const int64_t d = (a - b) & (kPtsWrap - 1);
++    return d >= kPtsWrap / 2 ? d - kPtsWrap : d;
++}
++
++inline int64_t apart(int64_t a, int64_t b) {
++    const int64_t d = ptsDiff(a, b);
++    return d < 0 ? -d : d;
++}
++
++// The PTS (90 kHz) of the PES that begins at `pes`; false when it is not one or has none.
++inline bool pesPts(const uint8_t* pes, size_t len, int64_t& pts) {
++    if (len < 14 || pes[0] != 0x00 || pes[1] != 0x00 || pes[2] != 0x01) return false;
++    if ((pes[6] & 0xc0) != 0x80 || !(pes[7] & 0x80) || pes[8] < 5) return false;
++    const uint8_t* p = pes + 9;
++    pts = ((int64_t)(p[0] & 0x0e) << 29) | ((int64_t)p[1] << 22) | ((int64_t)(p[2] & 0xfe) << 14) |
++          ((int64_t)p[3] << 7) | (int64_t)(p[4] >> 1);
++    return true;
++}
++
++// What a PES carries, behind its header. False when it is not one.
++inline bool pesPayload(const uint8_t* pes, size_t len, const uint8_t** es, size_t* esLen) {
++    if (len < 9 || pes[0] != 0 || pes[1] != 0 || pes[2] != 1) return false;
++    const size_t off = 9 + (size_t)pes[8];
++    if (off > len) return false;
++    *es = pes + off;
++    *esLen = len - off;
++    return true;
++}
++
++// The player's time of each picture and of each piece of sound, in ticks from the first picture, whatever
++// the broadcast's clock does. The clock starts anywhere, starts again every 26.5 hours, and jumps where a
++// recording was cut, where the reception failed, and where a channel puts in an advertisement.
++//
++// A jump is not played as waiting: the time goes on. Picture and sound jump one after the other, as the
++// picture is sent ahead of its sound; the second one follows the first, so they stay together. A stream
++// that was only away for a while comes back at the other one's time.
++class TsClock {
++public:
++    enum Stream { kVideo = 0, kAudio = 1 };
++
++    // `zero`: the first picture's PTS, or -1 when it is not known (the first time asked for is 0 then).
++    void start(int64_t zero) {
++        *this = TsClock();
++        mZero = zero;
++    }
++
++    // Reading goes on somewhere else, at about `ticks`.
++    void seek(int64_t ticks) {
++        mSeen[0] = mSeen[1] = Seen();
++        mAim = ticks;
++    }
++
++    int64_t at(Stream which, int64_t pts) {
++        Seen& me = mSeen[which];
++        const Seen& other = mSeen[1 - which];
++        int64_t t;
++        if (me.on && apart(pts, me.pts) < kJump) {
++            t = me.t + ptsDiff(pts, me.pts);
++        } else if (other.on && apart(pts, other.pts) <= kTogether) {
++            t = other.t + ptsDiff(pts, other.pts);
++        } else if (me.on) {
++            t = me.t + kPicture;
++        } else if (other.on) {
++            t = other.t;
++        } else {
++            if (mZero < 0) mZero = pts;
++            t = ptsDiff(pts, mZero);
++            // Behind a jump the broadcast's time says nothing of the place in the file.
++            if (t - mAim > kFar || mAim - t > kFar) t = mAim;
++        }
++        me.on = true;
++        me.pts = pts;
++        me.t = t;
++        return t;
++    }
++
++    // The time of a picture that came without one.
++    int64_t next(Stream which) {
++        Seen& me = mSeen[which];
++        if (!me.on) return mAim;
++        me.t += kPicture;
++        me.pts = (me.pts + kPicture) & (kPtsWrap - 1);
++        return me.t;
++    }
++
++private:
++    static constexpr int64_t kPicture = 3003;              // 1/29.97 s
++    static constexpr int64_t kJump = kSecond * 3 / 2;      // pictures come out of order, but by less than this
++    static constexpr int64_t kTogether = 2 * kSecond;      // the picture is sent up to about a second ahead
++    static constexpr int64_t kFar = 30 * kSecond;
++
++    struct Seen {
++        bool on = false;
++        int64_t pts = 0, t = 0;
++    };
++    Seen mSeen[2];
++    int64_t mZero = -1;
++    int64_t mAim = 0;
++};
++
++// Whether the sound still is where the clock says. The player's clock is the sound it has played, so sound
++// that is missing in the recording puts everything behind it out of step with the picture, for good.
++class TsSoundLine {
++public:
++    enum class Do {
++        Play,
++        Skip,       // it was heard already
++        Fill,       // silence() is missing before it
++        Move,       // the sound was away for long: the player's clock is set to this piece's time
++    };
++
++    void forget() { *this = TsSoundLine(); }
++    void startAt(int64_t t) {
++        mOn = true;
++        mFrom = t;
++        mFrames = 0;
++    }
++
++    // For the piece that starts at `t`. `held`: the end of the last piece's last frame is in it.
++    Do next(int64_t t, bool held) {
++        if (!mOn || mRate == 0) startAt(t);                // nothing was decoded yet
++        mMissing = t - end() - (held ? kFrame : 0);
++        if (mMissing < -kSlack) return Do::Skip;
++        if (mMissing <= kSlack) return Do::Play;
++        return mMissing <= kAway ? Do::Fill : Do::Move;
++    }
++    // In sample frames.
++    int64_t silence() const { return mMissing * mRate / kSecond; }
++    int rate() const { return mRate; }
++
++    void played(int64_t frames, int rate) {
++        if (rate > 0 && rate != mRate) {
++            mFrom = end();
++            mFrames = 0;
++            mRate = rate;
++        }
++        mFrames += frames;
++    }
++
++private:
++    static constexpr int64_t kFrame = 2880;                // AC-3: 1536 samples at 48 kHz
++    static constexpr int64_t kSlack = kSecond / 10;
++    static constexpr int64_t kAway = 8 * kSecond;          // less than the pictures that wait meanwhile
++
++    // Counted from the start, as a frame at 44.1 kHz is no whole number of ticks.
++    int64_t end() const { return mRate > 0 ? mFrom + mFrames * kSecond / mRate : mFrom; }
++
++    bool mOn = false;
++    int64_t mFrom = 0, mFrames = 0, mMissing = 0;
++    int mRate = 0;
++};
++
++// ---- a stream's pieces ----
++
++// Puts the packets of one stream together to its PES: a picture, or some frames of sound.
++class TsPes {
++public:
++    // Calls whole(cut) for the PES that ends before this packet. With `cutAtGap` a missing packet ends it
++    // too, and cut is true then; what follows is left out up to the next PES. One of more than `cap` bytes
++    // is no PES: it is left out.
++    template <typename Fn>
++    void feed(const TsPacket& p, size_t cap, bool cutAtGap, Fn&& whole) {
++        if (mCc >= 0) {
++            if (p.cc == mCc && repeats(p)) return;         // a packet may be sent twice
++            if (cutAtGap && p.cc != ((mCc + 1) & 0x0f)) end(true, whole);
++        }
++        mCc = p.cc;
++        if (p.start) {
++            end(false, whole);
++            mStarted = true;
++        }
++        if (!mStarted) return;
++        if (mBuf.size() + (size_t)p.len > cap) {
++            clear();
++            return;
++        }
++        mBuf.insert(mBuf.end(), p.payload, p.payload + p.len);
++    }
++
++    template <typename Fn>
++    void end(bool cut, Fn&& whole) {
++        if (mStarted && !mBuf.empty()) whole(cut);
++        clear();
++    }
++
++    const std::vector<uint8_t>& bytes() const { return mBuf; }
++
++    // Reading goes on somewhere else.
++    void reset() {
++        clear();
++        mCc = -1;
++    }
++    void free() {
++        reset();
++        std::vector<uint8_t>().swap(mBuf);
++    }
++
++private:
++    void clear() {
++        mBuf.clear();
++        mStarted = false;
++    }
++    bool repeats(const TsPacket& p) const {
++        const size_t n = (size_t)p.len;
++        return mStarted && mBuf.size() >= n && memcmp(mBuf.data() + mBuf.size() - n, p.payload, n) == 0;
++    }
++
++    std::vector<uint8_t> mBuf;
++    bool mStarted = false;
++    int mCc = -1;
++};
++
++// ---- the tables: which streams there are ----
++
++// Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
++// using payload_unit_start_indicator and the pointer_field.
++struct SectionAssembler {
++    std::vector<uint8_t> buf;
++    int expectLen = -1;  // total section length (incl. header) or -1
++
++    // Feed a TS payload. Returns a complete section in 'section' if one is ready.
++    bool feed(const uint8_t* payload, int len, bool pusi, std::vector<uint8_t>& section) {
++        const uint8_t* p = payload;
++        int remaining = len;
++        if (pusi) {
++            if (remaining < 1) return false;
++            int ptr = p[0];
++            p += 1; remaining -= 1;
++            if (ptr > remaining) ptr = remaining;
++            // Bytes before the pointer belong to a previous section; ignore for
++            // simplicity (PAT/PMT here start fresh at the pointer).
++            p += ptr; remaining -= ptr;
++            buf.clear();
++            expectLen = -1;
++        }
++        if (buf.empty() && !pusi) return false;  // waiting for a start
++        buf.insert(buf.end(), p, p + remaining);
++        if (expectLen < 0 && buf.size() >= 3) {
++            int sectionLen = ((buf[1] & 0x0f) << 8) | buf[2];
++            expectLen = sectionLen + 3;  // 3-byte prefix before section_length field count
++        }
++        if (expectLen > 0 && (int)buf.size() >= expectLen) {
++            section.assign(buf.begin(), buf.begin() + expectLen);
++            buf.clear();
++            expectLen = -1;
++            return true;
++        }
++        return false;
++    }
++};
++
++// Whether a section arrived whole: the CRC over all of it, its own CRC included, is 0.
++inline bool sectionIntact(const std::vector<uint8_t>& s) {
++    uint32_t crc = 0xffffffffu;
++    for (uint8_t b : s) {
++        crc ^= (uint32_t)b << 24;
++        for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
++    }
++    return crc == 0;
++}
++
++// The PMT PIDs a PAT section lists, in its order.
++inline std::vector<int> patPrograms(const std::vector<uint8_t>& s) {
++    std::vector<int> pids;
++    if (s.size() < 8 || s[0] != 0x00 || !(s[5] & 0x01)) return pids;   // table_id, current_next
++    const int end = std::min(3 + (((s[1] & 0x0f) << 8) | s[2]) - 4, (int)s.size());   // without the CRC
++    for (int i = 8; i + 4 <= end; i += 4) {
++        const int number = (s[(size_t)i] << 8) | s[(size_t)i + 1];
++        if (number != 0) pids.push_back(((s[(size_t)i + 2] & 0x1f) << 8) | s[(size_t)i + 3]);   // 0: the network's
++    }
++    return pids;
++}
++
++struct TsStream {
++    int pid = -1;
++    int type = 0;          // as in the PMT; AC-3 is 0x81 however the PMT says it
++    std::string lang;      // "eng", or empty
++};
++
++struct TsProgram {
++    int number = -1;
++    int pcrPid = -1;
++    TsStream video;                  // the first one
++    std::vector<TsStream> audio;     // AC-3 and AAC: what NanoTsDemux decodes
++};
++
++// Parse a PMT section. False when it is none or names nothing to play.
++inline bool parseProgram(const std::vector<uint8_t>& s, TsProgram& out) {
++    if (s.size() < 12 || s[0] != 0x02 || !(s[5] & 0x01)) return false;   // table_id, current_next
++    const uint8_t* p = s.data();
++    const int end = std::min(3 + (((p[1] & 0x0f) << 8) | p[2]) - 4, (int)s.size());   // without the CRC
++    out = TsProgram();
++    out.number = (p[3] << 8) | p[4];
++    out.pcrPid = ((p[8] & 0x1f) << 8) | p[9];
++    int i = 12 + (((p[10] & 0x0f) << 8) | p[11]);
++    while (i + 5 <= end) {
++        TsStream st;
++        st.type = p[i];
++        st.pid = ((p[i + 1] & 0x1f) << 8) | p[i + 2];
++        const int descEnd = i + 5 + (((p[i + 3] & 0x0f) << 8) | p[i + 4]);
++        if (descEnd > end) break;
++        bool ac3 = st.type == 0x81;                                      // ATSC
++        for (int d = i + 5; d + 2 <= descEnd; d += 2 + p[d + 1]) {
++            const int tag = p[d], len = p[d + 1];
++            if (d + 2 + len > descEnd) break;
++            if (tag == 0x0a && len >= 3) {                               // ISO_639_language
++                bool letters = true;
++                for (int k = 0; k < 3; k++) {
++                    const int c = p[d + 2 + k] | 0x20;
++                    if (c < 'a' || c > 'z') letters = false;
++                }
++                if (letters) st.lang.assign((const char*)p + d + 2, 3);
++            }
++            if (tag == 0x6a || tag == 0x7a) ac3 = true;                  // DVB: AC-3, E-AC-3
++        }
++        i = descEnd;
++        if (st.type == 0x01 || st.type == 0x02 || st.type == 0x1b || st.type == 0x24) {
++            if (out.video.pid < 0) out.video = st;
++        } else if (ac3 || st.type == 0x0f) {
++            if (ac3) st.type = 0x81;
++            bool listed = false;
++            for (const TsStream& a : out.audio) listed = listed || a.pid == st.pid;
++            if (!listed) out.audio.push_back(st);
++        }
++    }
++    return out.video.pid >= 0 || !out.audio.empty();
++}
++
++// Follows the tables through a stream.
++class TsTables {
++public:
++    // `which`: the program to take, in the PAT's order.
++    void start(size_t which) {
++        *this = TsTables();
++        mWhich = which;
++    }
++
++    // True when the program names its streams for the first time, or other ones than before. `checked`: a
++    // table with a wrong CRC is left out. While a recording plays, a damaged one must not change anything;
++    // at its start there may be no better one.
++    bool feed(const TsPacket& p, bool checked) {
++        if (p.pid == 0) {
++            if (mPatParts.feed(p.payload, p.len, p.start, mSection)) readPat(checked);
++            return false;
++        }
++        if (p.pid != mPmtPid || !mPmtParts.feed(p.payload, p.len, p.start, mSection)) return false;
++        if (mSection == mPmt || (checked && !sectionIntact(mSection))) return false;
++        TsProgram now;
++        if (!parseProgram(mSection, now)) return false;
++        if (mNumber >= 0 && now.number != mNumber) return false;         // two programs' tables on one PID
++        mNumber = now.number;
++        mPmt = mSection;
++        mProgram = now;
++        mKnown = true;
++        return true;
++    }
++
++    bool known() const { return mKnown; }
++    const TsProgram& program() const { return mProgram; }
++    int pmtPid() const { return mPmtPid; }
++    size_t programs() const { return mPrograms; }
++
++private:
++    void readPat(bool checked) {
++        if (mSection == mPat || mSection.size() < 8 || mSection[6] != 0) return;   // a long PAT's first part
++        if (checked && !sectionIntact(mSection)) return;
++        const std::vector<int> pids = patPrograms(mSection);
++        if (pids.empty()) return;
++        mPat = mSection;
++        mPrograms = pids.size();
++        mNumber = -1;
++        if (std::find(pids.begin(), pids.end(), mPmtPid) != pids.end()) return;
++        mPmtPid = pids[std::min(mWhich, pids.size() - 1)];
++        mPmtParts = SectionAssembler();
++        mPmt.clear();
++    }
++
++    size_t mWhich = 0, mPrograms = 0;
++    int mPmtPid = -1, mNumber = -1;
++    bool mKnown = false;
++    SectionAssembler mPatParts, mPmtParts;
++    std::vector<uint8_t> mSection, mPat, mPmt;
++    TsProgram mProgram;
++};
++
++// The player's tracks keep their number and language while the program changes under them: each goes on with
++// its own PID and language, else with the stream of its language, else with its PID, else with one that is
++// left, else with the first.
++inline void followTracks(std::vector<TsStream>& tracks, const TsProgram& now) {
++    if (now.audio.empty()) return;
++    std::vector<const TsStream*> to(tracks.size(), nullptr);
++    std::vector<bool> taken(now.audio.size(), false);
++    for (int rule = 0; rule < 4; rule++) {
++        for (size_t t = 0; t < tracks.size(); t++) {
++            for (size_t a = 0; a < now.audio.size() && !to[t]; a++) {
++                const TsStream& s = now.audio[a];
++                const bool pid = s.pid == tracks[t].pid, lang = s.lang == tracks[t].lang;
++                const bool fits = rule == 0 ? pid && lang : rule == 1 ? lang && !s.lang.empty() : rule == 2 ? pid : true;
++                if (taken[a] || !fits) continue;
++                to[t] = &s;
++                taken[a] = true;
++            }
++        }
++    }
++    for (size_t t = 0; t < tracks.size(); t++) {
++        const TsStream& s = to[t] ? *to[t] : now.audio[0];
++        tracks[t].pid = s.pid;
++        tracks[t].type = s.type;
++    }
++}
++
++// ---- where a time is in the file ----
++
++// A recording's length and places, from the program clock at some points of it. The amount of data in a
++// second changes all the time, and where the clock jumps the time between two points is worked out from it.
++class TsMap {
++public:
++    struct Point {
++        int64_t byte = 0;
++        int64_t pcr = 0;
++        int64_t t = 0;          // ticks from the first point
++        bool runsOn = false;    // the clock runs without a jump to the next point
++    };
++
++    void clear() { *this = TsMap(); }
++
++    // Points in the file's order.
++    void add(int64_t byte, int64_t pcr) {
++        if (!mPoints.empty() && byte <= mPoints.back().byte) return;
++        Point p;
++        p.byte = byte;
++        p.pcr = pcr;
++        mPoints.push_back(p);
++    }
++
++    // After the last point. Without two points that belong together there is no map.
++    void finish(int64_t fileSize) {
++        std::vector<double> rates;                          // ticks a byte
++        for (size_t i = 0; i + 1 < mPoints.size(); i++) {
++            const int64_t dt = ptsDiff(mPoints[i + 1].pcr, mPoints[i].pcr);
++            if (dt > 0) rates.push_back((double)dt / (double)(mPoints[i + 1].byte - mPoints[i].byte));
++        }
++        if (rates.empty()) {
++            clear();
++            return;
++        }
++        std::nth_element(rates.begin(), rates.begin() + (long)(rates.size() / 2), rates.end());
++        mRate = rates[rates.size() / 2];
++        for (size_t i = 0; i + 1 < mPoints.size(); i++) {
++            Point& p = mPoints[i];
++            const int64_t dt = ptsDiff(mPoints[i + 1].pcr, p.pcr);
++            const double bytes = (double)(mPoints[i + 1].byte - p.byte);
++            const double rate = (double)dt / bytes;
++            p.runsOn = dt > 0 && rate < mRate * 3 && rate > mRate / 3;
++            mPoints[i + 1].t = p.t + (p.runsOn ? dt : (int64_t)(bytes * mRate));
++        }
++        mPoints.back().runsOn = true;                       // as far as is known
++        mSize = fileSize;
++        mLength = mPoints.back().t + (int64_t)((double)(fileSize - mPoints.back().byte) * mRate);
++    }
++
++    bool empty() const { return mPoints.size() < 2; }
++    int64_t length() const { return mLength; }              // ticks
++    int64_t lastByte() const { return mPoints.empty() ? -1 : mPoints.back().byte; }
++
++    // Where time t is: between lo and hi, probably at `guess`; there the clock says `pcr`, or -1 when it
++    // jumps somewhere in between.
++    struct Place { int64_t lo = 0, hi = 0, guess = 0, pcr = -1; };
++    Place find(int64_t t) const {
++        Place out;
++        if (empty()) return out;
++        t = std::max<int64_t>(0, std::min(t, mLength));
++        size_t i = mPoints.size() - 1;
++        while (i > 0 && mPoints[i].t > t) i--;
++        const Point& p = mPoints[i];
++        const bool last = i + 1 == mPoints.size();
++        out.lo = p.byte;
++        out.hi = last ? mSize : mPoints[i + 1].byte;
++        const int64_t span = (last ? mLength : mPoints[i + 1].t) - p.t;
++        out.guess = span > 0 ? p.byte + (int64_t)((double)(out.hi - out.lo) * (double)(t - p.t) / (double)span) : p.byte;
++        if (p.runsOn) out.pcr = (p.pcr + (t - p.t)) & (kPtsWrap - 1);
++        return out;
++    }
++
++private:
++    std::vector<Point> mPoints;
++    double mRate = 0;
++    int64_t mSize = 0, mLength = 0;
++};
++
++// ---- the size of an H.264 picture ----
++
++// The bits of a sequence parameter set, most significant first. Past the end, or at a number that cannot
++// be one, ok() is false and every bit is 0.
++class SpsBits {
++public:
++    SpsBits(const uint8_t* p, size_t n) : mP(p), mBits(n * 8) {}
++    bool ok() const { return mOk; }
++    uint32_t bit() {
++        if (mAt >= mBits) mOk = false;
++        if (!mOk) return 0;
++        const uint32_t b = (mP[mAt >> 3] >> (7 - (mAt & 7))) & 1u;
++        mAt++;
++        return b;
++    }
++    uint32_t bits(int n) {
++        uint32_t v = 0;
++        while (n-- > 0) v = (v << 1) | bit();
++        return v;
++    }
++    uint32_t ue() {                                         // exp-Golomb
++        int zeros = 0;
++        while (mOk && bit() == 0) {
++            if (++zeros > 31) mOk = false;
++        }
++        return mOk ? (1u << zeros) - 1 + bits(zeros) : 0;
++    }
++    int64_t se() {
++        const int64_t k = ue();
++        return (k & 1) ? (k + 1) / 2 : -(k / 2);
++    }
++
++private:
++    const uint8_t* mP;
++    size_t mBits, mAt = 0;
++    bool mOk = true;
++};
++
++// The picture's size from an SPS (from its NAL header on, without a start code). False when it says none.
++inline bool spsSize(const uint8_t* sps, size_t len, int& w, int& h) {
++    if (len < 4) return false;
++    std::vector<uint8_t> rb;                                // without the emulation prevention bytes
++    rb.reserve(len);
++    for (size_t i = 1; i < len; i++) {
++        if (i + 2 < len && sps[i] == 0 && sps[i + 1] == 0 && sps[i + 2] == 3) {
++            rb.push_back(0);
++            rb.push_back(0);
++            i += 2;
++        } else {
++            rb.push_back(sps[i]);
++        }
++    }
++    SpsBits r(rb.data(), rb.size());
++    const uint32_t profile = r.bits(8);
++    r.bits(16);                                             // constraints, level
++    r.ue();                                                 // seq_parameter_set_id
++    if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 ||
++        profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138 ||
++        profile == 139 || profile == 134 || profile == 135) {
++        const uint32_t chroma = r.ue();
++        if (chroma == 3) r.bit();                           // separate_colour_plane_flag
++        r.ue(); r.ue();                                     // bit_depth_luma/chroma minus8
++        r.bit();                                            // qpprime_y_zero_transform_bypass
++        if (r.bit()) {                                      // seq_scaling_matrix_present
++            const int lists = chroma != 3 ? 8 : 12;
++            for (int i = 0; i < lists; i++) {
++                if (!r.bit()) continue;                     // scaling_list_present
++                const int size = i < 6 ? 16 : 64;
++                int64_t last = 8, next = 8;
++                for (int j = 0; j < size; j++) {
++                    if (next != 0) next = (last + r.se()) & 0xff;
++                    if (next != 0) last = next;
++                }
++            }
++        }
++    }
++    r.ue();                                                 // log2_max_frame_num_minus4
++    const uint32_t poc = r.ue();
++    if (poc == 0) {
++        r.ue();                                             // log2_max_pic_order_cnt_lsb_minus4
++    } else if (poc == 1) {
++        r.bit(); r.se(); r.se();
++        const uint32_t n = r.ue();
++        if (n > 255) return false;
++        for (uint32_t i = 0; i < n; i++) r.se();
++    }
++    r.ue();                                                 // max_num_ref_frames
++    r.bit();                                                // gaps_in_frame_num_value_allowed
++    const int64_t mbsWide = (int64_t)r.ue() + 1;
++    const int64_t unitsHigh = (int64_t)r.ue() + 1;
++    const int64_t fields = r.bit() ? 1 : 2;                 // frame_mbs_only
++    if (fields == 2) r.bit();                               // mb_adaptive_frame_field
++    r.bit();                                                // direct_8x8_inference
++    int64_t cropX = 0, cropY = 0;
++    if (r.bit()) {                                          // left, right, top, bottom
++        cropX = (int64_t)r.ue() + r.ue();
++        cropY = (int64_t)r.ue() + r.ue();
++    }
++    if (!r.ok()) return false;
++    // 4:2:0, the common case: two pixels a unit across, and down two for a frame, four for fields.
++    const int64_t width = mbsWide * 16 - cropX * 2;
++    const int64_t height = unitsHigh * 16 * fields - cropY * 2 * fields;
++    if (width <= 0 || width > 8192 || height <= 0 || height > 8192) return false;
++    w = (int)width;
++    h = (int)height;
++    return true;
++}
++
++}  // namespace nanots
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTwoFingerTap.h b/frameworks/base/cmds/gammaos-nano/NanoTwoFingerTap.h
+new file mode 100644
+index 00000000000..21e914ae4db
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTwoFingerTap.h
+@@ -0,0 +1,142 @@
++// The two-finger tap over a game (nano-144's NanoTwoFingerTap in PhoneWindowManager; FEATURE-GAPS
++// Q-18, PARITY PA-33; docs/linux/DECISIONS.md CU-W40-D3-7). Header only and plain C++, so Linux's
++// thimsy-padd and Nano's host tests share one copy of Android's rule. Over Nano's own menus the taps
++// are Nano's (NanoMenu::multiTouchFrame, its own timings); this is the one over a running game.
++//
++// Android watches the touchscreen beside the app (a pointer listener: the game gets every touch too)
++// and raises the Quick Menu, as the function button does, when two fingers land together and lift
++// together without moving: the second finger within kSecondDownMs of the first and with no third,
++// no finger moving more than the slop from where it was when the second landed, and the last finger
++// up within kLiftMs of the second landing. It acts only while persist.gammaos.nano.two_finger_quickmenu
++// is true (off by default: a game's own two-thumb touch controls would raise it mid-game), a game is in
++// front and the menu is not shown. The tests in tests/unit/test_two_finger_tap.py hold these numbers to
++// the patch's Java.
++#pragma once
++
++#include <stdint.h>
++
++#include <string>
++
++namespace android {
++namespace twofinger {
++
++inline constexpr const char* kProp = "persist.gammaos.nano.two_finger_quickmenu";
++// The second finger lands this soon after the first, or the gesture is spoilt.
++constexpr int64_t kSecondDownMs = 250;
++// The last finger lifts this soon after the second landed.
++constexpr int64_t kLiftMs = 400;
++// Android's slop: ViewConfiguration's scaled touch slop (8 dp) twice over, 16 dp: a tenth of an inch,
++// 2.54 mm.
++constexpr int kTouchSlopDp = 8;
++constexpr int kSlopTouchSlops = 2;
++constexpr double kSlopMm = kTouchSlopDp * kSlopTouchSlops * 25.4 / 160.0;
++// Without the axis's resolution: Nano's own menus' rule, a 25th of the axis
++// (NanoMenu::multiTouchFrame), about the same on the handhelds' panels.
++constexpr int kSlopAxisFraction = 25;
++
++// The slop on one axis, in its own units: resolution (units per mm, EVIOCGABS) when the driver gives
++// one, else the axis's range over kSlopAxisFraction. At least 1.
++inline double slopUnits(int32_t min, int32_t max, int32_t resolution) {
++    double s = resolution > 0 ? kSlopMm * resolution : (double)(max - min) / kSlopAxisFraction;
++    return s < 1.0 ? 1.0 : s;
++}
++
++// SystemProperties.getBoolean's reading of the switch: "1", "y", "yes", "on" and "true" are on.
++inline bool enabled(const std::string& v) {
++    return v == "1" || v == "y" || v == "yes" || v == "on" || v == "true";
++}
++
++// Whether a finished tap opens the Quick Menu: the switch on, a game in front, the menu not shown, and
++// Nano's menu able to reach the game (Linux: sys.thimsy.overlay.path; Android's overlay always can).
++// Android's other conditions (the screen awake, the boot over, no rescue) have
++// no Linux counterpart or are the game-in-front test there.
++inline bool summons(bool switchOn, bool gameInFront, bool menuShown, bool menuReachesGame) {
++    return switchOn && gameInFront && !menuShown && menuReachesGame;
++}
++
++// The gesture, fed contact by contact (MotionEvent's ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_MOVE,
++// ACTION_POINTER_UP, ACTION_UP and ACTION_CANCEL), times in milliseconds.
++class Tap {
++ public:
++    Tap(double slopX, double slopY) : slopX_(slopX), slopY_(slopY) {}
++
++    // A contact landed; `contacts`: how many are down now, it included.
++    void down(int id, double x, double y, int64_t tMs, int contacts) {
++        place(id, x, y);
++        if (contacts <= 1) {   // ACTION_DOWN
++            downAt_ = tMs;
++            two_ = false;
++            spoilt_ = false;
++            return;
++        }
++        // ACTION_POINTER_DOWN: exactly the second, soon enough.
++        if (two_ || contacts != 2 || tMs - downAt_ > kSecondDownMs) {
++            spoilt_ = true;
++            return;
++        }
++        two_ = true;
++        twoAt_ = tMs;
++        int n = 0;
++        for (Contact& c : at_) {
++            if (c.id < 0 || n >= 2) continue;
++            start_[n] = c;
++            n++;
++        }
++    }
++
++    // A contact moved (ACTION_MOVE).
++    void move(int id, double x, double y) {
++        place(id, x, y);
++        if (!two_) return;
++        for (const Contact& s : start_) {
++            if (s.id != id) continue;
++            if (abs_(x - s.x) > slopX_ || abs_(y - s.y) > slopY_) spoilt_ = true;
++        }
++    }
++
++    // A contact lifted; `remaining`: how many are still down. True when the last lift ends a tap.
++    bool up(int id, int64_t tMs, int remaining) {
++        for (Contact& c : at_) {
++            if (c.id == id) c.id = -1;
++        }
++        if (remaining > 0) return false;   // ACTION_POINTER_UP
++        const bool tapped = two_ && !spoilt_ && tMs - twoAt_ < kLiftMs;   // ACTION_UP
++        two_ = false;
++        return tapped;
++    }
++
++    // ACTION_CANCEL (the touchscreen's events were lost).
++    void cancel() {
++        two_ = false;
++        spoilt_ = true;
++        for (Contact& c : at_) c.id = -1;
++    }
++
++ private:
++    struct Contact {
++        int id = -1;
++        double x = 0, y = 0;
++    };
++    static double abs_(double v) { return v < 0 ? -v : v; }
++    void place(int id, double x, double y) {
++        Contact* freeSlot = nullptr;
++        for (Contact& c : at_) {
++            if (c.id == id) {
++                c.x = x;
++                c.y = y;
++                return;
++            }
++            if (c.id < 0 && !freeSlot) freeSlot = &c;
++        }
++        if (freeSlot) *freeSlot = Contact{id, x, y};
++    }
++
++    double slopX_, slopY_;
++    int64_t downAt_ = 0, twoAt_ = 0;
++    bool two_ = false, spoilt_ = false;
++    Contact at_[10];     // the contacts down now, by id (as MotionEvent's pointer ids)
++    Contact start_[2];   // the two, where they were when the second landed
++};
++
++}  // namespace twofinger
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp b/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp
+new file mode 100644
+index 00000000000..8a2ebbdd2b6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp
+@@ -0,0 +1,337 @@
++// GammaOS Nano: the USB-C port's power role, put right for an external monitor.
++//
++// The RG Cube's port is dual role, and so is a monitor's. Which of the two supplies power decides
++// which is the USB host, and only the host can start DisplayPort over the cable. When the Cube
++// supplies power it is the host, negotiates (USB PD) and the monitor's picture comes up. When the
++// monitor supplies power the Cube waits for its offer, which the monitors seen never make: after
++// two hard resets the Cube stays a powered device with no picture, plug-in after plug-in, until a
++// reboot happens to change the order.
++//
++// So when the Cube takes power from something that did not negotiate, the PD port is made
++// source-only for a moment. A dual-role partner then takes power from the Cube instead. A monitor
++// (it shows a DisplayPort alternate mode, or the picture comes up) keeps it, and the port goes back
++// to dual role; anything else that took power (a phone, a cheap power bank) is given the source role
++// back (sink-only, then dual role). A charger or a computer port cannot take power: after
++// kFlipWaitMs the port goes back to dual role and charging resumes. Once per plug-in.
++//
++// A computer is never cut off: a source-only port drops its USB link for up to kFlipSinkMs, and a
++// file transfer with it. One that enumerated the Cube (MTP up included) is left alone all plug-in
++// long. A new partner gets kHostWaitMs to do that first (the charger type is detected before the
++// link comes up). And while Nano sets the USB mode up for a cable typed a computer's port (usbHold),
++// the try waits: before that the Cube has no gadget for a computer to enumerate, and Nano sets it up
++// only once the port has been a USB device for a few seconds (NanoUsbGuard's DeviceRole). Only the
++// link tells a computer: a USB-A port's default current and type are what a monitor's port can show
++// too, so those alone never stop a try.
++//
++// Nothing is tried while the screen is off: no picture is wanted then, and the try waits until the
++// screen is on. With the battery full, a charger the charger manager typed a wall charger is left
++// alone: cutting it gains nothing, and a charger or power bank that stops at a full battery's small
++// current drops out and comes back, each time a new plug-in.
++//
++// A dock is left alone: what powers the Cube and negotiated, or made the Cube the USB host, has
++// settled the roles its hub and DisplayPort need. A data role that cannot be read may be a dock's, so
++// nothing is tried until it reads: a try cuts what is on the dock, a drive being written too. Only the
++// port's port_type (and, for the swap below, its power_role) is ever written, never the USB controller's
++// own mode in debugfs: reading or writing that file while the controller is suspended panics the kernel.
++//
++// Android's USB HAL also writes dual role to a port with no partner, on every Type-C uevent; it runs
++// as system and port_type is root's, so today it cannot (its "Cannot open file to switch back to
++// drp" errors). Were it given the file, it would undo these writes at once.
++//
++// The power-role swap (build 43, swapStep). A dock that went on the Cube before its charger did
++// stays powered by the Cube: the Cube drains its battery and never charges (dongle_power_in.md). The
++// vendor's swap is off unless the device tree has use-pdhub-c2c on the PD controller (build.sh
++// PR_SWAP=1, off by default); swapStep is used only then. With it, once per plug-in, Nano asks a dock
++// the Cube powers to take the source role: one "sink" written to the PD port's power_role, which
++// sends one PR_Swap. A dock with its own charger accepts and powers the Cube, which stays its USB
++// host. One without a charger refuses, or does not answer, and the vendor's tcpm keeps the Cube the
++// source, with VBUS, the contract and the picture as they were. Asked only when:
++// - the partner is a USB hub or an alternate mode adapter (its id_header), that the Cube has powered
++//   under a PD contract for kSwapAfterMs (the dock's discovery and DisplayPort have settled), as
++//   the USB host, with the port dual role (not during the monitor fix's own try);
++// - no computer is on the USB link and no adb connection runs over the network (adbd restarts at a
++//   role change), the screen is on, and Nano saw the boot complete kBootQuietMs ago or more.
++// It is never asked again in that plug-in, nor within kSwapQuietMs of the last ask; out for less than
++// kSwapUnplugMs (a hard reset's re-attach) is no unplug. A dock that drops out after the ask (a failed
++// swap ends in a hard reset, which can leave the port blind until a replug) turns the swap off until
++// the next restart. Without a PD contract (a dock whose charger was replugged and
++// that answers no offer) power_role cannot be written, and nothing is asked.
++//
++// The dock notices (build 43, noticeStep). The multi-function dock's HDMI side needs more power than
++// the Cube's boost gives (900 mA offered, 1 A rated): powered by the Cube, it enters DisplayPort
++// alternate mode and is configured, but never raises hot-plug, so no picture comes (dp_dock_findings.md
++// DK2, DK3). With its charger in first it powers the Cube and the picture comes up about 7 s after it
++// is configured (DK1). No code can fix that, so Nano says what to do, once per plug-in each:
++// - "The dock needs its own charger": the Cube powers the partner, a USB hub is behind the port (a
++//   dock: a plain HDMI adapter has no charger port to name), DisplayPort is configured, and no
++//   DisplayPort connector is connected kNoticeHpdMs later. A dock without a monitor on its HDMI port
++//   shows it too: the words hold for it as well.
++// - "Plug the dock in again": a dock (a hub or alternate mode adapter) the Cube powered under a PD
++//   contract has had none for kNoticeContractMs while still on the Cube. That is the dock whose
++//   charger came later and that now answers no offer ("Dock charger replug"), which the power-role
++//   swap cannot reach (it needs a contract), or a dock whose PD link with the Cube failed. In both, a
++//   replug with the charger in the dock first is the way out.
++// Nothing while the monitor fix tries or keeps a monitor (flip:, sink:, kept:), nor during a swap's
++// ask. A notice due with the screen off waits until it is on. An unplug of kNoticeUnplugMs (longer than
++// a hard reset's re-attach) starts the next plug-in over. Only the typec class, the DRM connectors and
++// the USB devices are read; the tcpm logs are not (the vendor's ring reaches the kernel log late, in
++// batches), and nothing is written.
++// A notice shown stays on the Cube's own screen until it is closed, or until it is no longer true
++// (noticeHolds): the dock is out for kNoticeGoneMs, the dock powers the Cube, the picture came (the
++// charger notice) or the PD contract came back (the plug-in-again notice). Build 44: a message of 300
++// frames was gone in about 5 s, or was drawn on a monitor that showed nothing.
++
++#define LOG_TAG "GammaOSNano"
++
++#include "NanoTypec.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++namespace android {
++namespace typec {
++
++std::string pdPort(const std::vector<PortInfo>& ports) {
++    for (const auto& p : ports)
++        if (p.typeWritable && atof(p.pdRevision.c_str()) > 0.0) return p.name;
++    return std::string();
++}
++
++std::string current(const std::string& roleFile) {
++    const size_t a = roleFile.find('[');
++    const size_t b = a == std::string::npos ? std::string::npos : roleFile.find(']', a);
++    return b == std::string::npos ? std::string() : roleFile.substr(a + 1, b - a - 1);
++}
++
++// The time in a state ("flip:<ms>"), -1 when it is garbled.
++static int64_t since(const std::string& state, size_t prefix) {
++    const char* t = state.c_str() + prefix;
++    char* end = nullptr;
++    const long long v = strtoll(t, &end, 10);
++    return end == t || *end != 0 || v < 0 ? -1 : v;
++}
++
++Step step(const View& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs) {
++    Step s;
++    s.state = state;
++    const std::string tried = "tried:" + std::to_string(nowMs);
++    if (state.compare(0, 5, "flip:") == 0) {
++        const int64_t t = since(state, 5);
++        const bool taken = v.partner && v.powerRole == "source";
++        const bool late = t < 0 || nowMs < t || nowMs - t >= (v.plugged ? kFlipSinkMs : kFlipWaitMs);
++        if (v.partner && v.powerRole == "sink" && v.dataRole == "host") {
++            // Back as a powered USB host despite the source-only port: a dock that supplies power and
++            // takes the device role. It is left as it is, dual role, for the rest of the plug-in.
++            s.state = tried;
++            s.write = "dual";
++            s.log = "a dock powers the Cube; the port is dual role again";
++        } else if (taken && v.displayPort) {
++            s.state = "kept:" + std::to_string(nowMs);
++            s.write = "dual";
++            s.log = "a monitor takes power from the Cube; the port is dual role again";
++        } else if (taken && (v.pd == "no" || late)) {
++            s.state = "sink:" + std::to_string(nowMs);
++            s.write = "sink";
++            s.log = "what took power from the Cube is no monitor; giving it the source role back";
++        } else if (late) {
++            s.state = tried;
++            s.write = "dual";
++            s.log = "nothing took power from the Cube; the port is dual role again";
++        }
++        return s;
++    }
++    if (state.compare(0, 5, "sink:") == 0) {
++        const int64_t t = since(state, 5);
++        if ((v.partner && v.powerRole == "sink") || t < 0 || nowMs < t || nowMs - t >= kSinkWaitMs) {
++            s.state = tried;
++            s.write = "dual";
++            s.log = "the port is dual role again";
++        }
++        return s;
++    }
++    if (state.compare(0, 5, "kept:") == 0) {
++        // The monitor gone from the PD port once settled (unplugged, re-seated, switched off): the
++        // next plug-in is tried, however soon.
++        const int64_t t = since(state, 5);
++        if ((!v.partner && nowMs - t >= kSettleMs) || t < 0 || nowMs < t) s.state.clear();
++        return s;
++    }
++    if (state.compare(0, 6, "tried:") == 0) {
++        // Unplugged after the try has settled (not the try's own detach and re-attach): the next
++        // plug-in is tried.
++        const int64_t t = since(state, 6);
++        if (t < 0 || nowMs < t) {   // before any sum with it: a garbled time can be as large as int64_t goes
++            s.state.clear();
++            return s;
++        }
++        const int64_t settled = t + kSettleMs;
++        const int64_t from = unpluggedSinceMs > settled ? unpluggedSinceMs : settled;
++        if (!v.plugged && unpluggedSinceMs > 0 && nowMs - from >= kUnplugMs) s.state.clear();
++        return s;
++    }
++    if (!state.empty()) s.state.clear();   // garbled: start over
++    if (v.host) {   // a computer: left alone for the whole plug-in, even while its link is down later
++        s.state = tried;
++        return s;
++    }
++    if (v.partner && v.powerRole == "sink" && (v.pd == "yes" || v.dataRole == "host")) {
++        // What powers the Cube negotiated, or made it the USB host: a charger or a dock, whose USB and
++        // DisplayPort need the roles they settled on. Left alone for the whole plug-in.
++        s.state = tried;
++        return s;
++    }
++    if (v.partner && v.powerRole == "sink" && v.pd == "no" && v.batteryFull && v.acOnline) {
++        // The battery full and a wall charger (the charger manager typed one): not cut for the rest
++        // of the plug-in. Its current alone says nothing: a monitor's port may give only the default.
++        s.state = tried;
++        s.log = "the battery is full and a charger powers the Cube; it is left alone";
++        return s;
++    }
++    if (v.dpCapable && !v.hold && !v.batteryLow && !v.asleep && v.partner && v.partnerForMs >= kHostWaitMs &&
++        v.powerRole == "sink" && v.dataRole == "device" && v.pd == "no" && v.portType == "dual") {
++        s.state = "flip:" + std::to_string(nowMs);
++        s.write = "source";
++        s.log = "taking power from a partner that did not negotiate; offering power instead";
++    }
++    return s;
++}
++
++bool usbHold(bool applying, int64_t sinceAppliedMs, bool pending, int64_t partnerForMs) {
++    if (partnerForMs >= kHoldMaxMs) return false;
++    return applying || pending || (sinceAppliedMs >= 0 && sinceAppliedMs < kHoldAppliedMs);
++}
++
++int productType(const std::string& idHeader) {
++    const char* t = idHeader.c_str();
++    char* end = nullptr;
++    const unsigned long v = strtoul(t, &end, 16);
++    if (end == t || *end != 0) return -1;
++    return static_cast<int>((v >> 27) & 7);
++}
++
++bool adbConnected(const std::string& table, int port) {
++    size_t at = table.find('\n');   // past the header line
++    while (at != std::string::npos && at + 1 < table.size()) {
++        const size_t end = table.find('\n', at + 1);
++        const std::string line = table.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
++        at = end;
++        // "   0: 0100007F:15B3 0200A8C0:D2F4 01 ...": slot, local, remote, state (01 established).
++        char local[80] = {}, remote[80] = {}, st[8] = {};
++        if (sscanf(line.c_str(), " %*[^:]: %79s %79s %7s", local, remote, st) != 3) continue;
++        const char* colon = strrchr(local, ':');
++        if (colon && strtol(colon + 1, nullptr, 16) == port && strcmp(st, "01") == 0) return true;
++    }
++    return false;
++}
++
++SwapStep swapStep(const SwapView& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs) {
++    SwapStep s;
++    s.state = state;
++    const std::string now = std::to_string(nowMs);
++    if (state.compare(0, 4, "off:") == 0) return s;   // until a restart clears the property
++    if (state.compare(0, 4, "ask:") == 0) {
++        const int64_t t = since(state, 4);
++        if (t < 0 || nowMs < t) {   // garbled, or another clock: done, from now
++            s.state = "done:" + now;
++            return s;
++        }
++        if (!v.partner) {
++            // Gone, however briefly (a hard reset, a blind port): whatever comes next, never again.
++            s.state = "off:" + std::to_string(t);
++            s.log = "the dock dropped out after the swap was asked; no more swaps until a restart";
++        } else if (v.powerRole == "sink") {
++            s.state = "done:" + std::to_string(t);
++            s.log = "the dock took the source role; the Cube takes power from it";
++        } else if (nowMs - t >= kSwapWaitMs) {
++            s.state = "done:" + std::to_string(t);
++            s.log = "the dock kept the Cube as its power source (no charger, or it refused)";
++        }
++        return s;
++    }
++    if (state.compare(0, 5, "done:") == 0) {
++        // An unplug (out kSwapUnplugMs, longer than a hard reset's re-attach) once the ask has settled,
++        // and kSwapQuietMs since it: the next plug-in may ask.
++        const int64_t t = since(state, 5);
++        if (t < 0 || nowMs < t) {
++            s.state = "done:" + now;
++            return s;
++        }
++        const int64_t settled = t + kSwapWaitMs;
++        const int64_t from = unpluggedSinceMs > settled ? unpluggedSinceMs : settled;
++        if (!v.plugged && unpluggedSinceMs > 0 && nowMs - from >= kSwapUnplugMs && nowMs - t >= kSwapQuietMs)
++            s.state.clear();
++        return s;
++    }
++    if (!state.empty()) {   // garbled: as if asked now, so nothing is asked for a while
++        s.state = "done:" + now;
++        return s;
++    }
++    const std::string& m = v.typecState;
++    const bool monitorFix = m.compare(0, 5, "flip:") == 0 || m.compare(0, 5, "sink:") == 0 ||
++                            m.compare(0, 5, "kept:") == 0;
++    if (v.enabled && v.upForMs >= kBootQuietMs && !v.host && !v.adb && !v.asleep && !monitorFix && v.partner &&
++        v.powerRole == "source" && v.dataRole == "host" && v.portType == "dual" && v.pd == "yes" &&
++        v.opMode == "usb_power_delivery" && v.contractForMs >= kSwapAfterMs &&
++        (v.productType == kHubType || v.productType == kAmaType)) {
++        s.state = "ask:" + now;
++        s.ask = true;
++        s.log = "the Cube powers a dock; asking it to take the source role, once";
++    }
++    return s;
++}
++
++bool dpModeConfigured(const std::string& active, const std::string& configuration) {
++    if (active != "yes") return false;
++    if (configuration.empty()) return true;   // no displayport group: entered is all that shows
++    const std::string c = current(configuration);
++    return !c.empty() && c != "USB";
++}
++
++NoticeStep noticeStep(const NoticeView& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs) {
++    NoticeStep s;
++    // Garbled: as if both were shown, so nothing shows until an unplug.
++    const bool garbled = state.find_first_not_of("dcr") != std::string::npos;
++    bool dock = !garbled && state.find('d') != std::string::npos;
++    bool charger = garbled || state.find('c') != std::string::npos;
++    bool replug = garbled || state.find('r') != std::string::npos;
++    const auto keep = [&] { s.state = std::string(dock ? "d" : "") + (charger ? "c" : "") + (replug ? "r" : ""); };
++    if (!v.plugged && unpluggedSinceMs > 0 && nowMs - unpluggedSinceMs >= kNoticeUnplugMs) {
++        s.state.clear();   // unplugged: the next plug-in starts over
++        return s;
++    }
++    keep();
++    if (!v.partner || v.powerRole != "source") return s;   // gone for a moment, or the Cube takes power
++    const std::string& m = v.typecState;
++    if (m.compare(0, 5, "flip:") == 0 || m.compare(0, 5, "sink:") == 0 || m.compare(0, 5, "kept:") == 0)
++        return s;   // the monitor fix's try, or a monitor it keeps
++    if (v.swapState.compare(0, 4, "ask:") == 0) return s;   // the roles are changing
++    const bool contract = v.pd == "yes" && v.opMode == "usb_power_delivery";
++    if (contract && (v.productType == kHubType || v.productType == kAmaType)) dock = true;
++    // With the screen off a notice waits: it shows once the screen is on.
++    if (!v.asleep && !charger && v.dpConfigured && !v.hotPlug && v.usbHub && v.dpForMs >= kNoticeHpdMs) {
++        charger = true;
++        s.notice = kNoticeCharger;
++        s.log = "the Cube powers a dock that set up DisplayPort but gives no picture; it needs its own charger";
++    } else if (!v.asleep && !replug && dock && !contract && v.noContractForMs >= kNoticeContractMs) {
++        replug = true;
++        s.notice = kNoticeReplug;
++        s.log = "a dock the Cube powered lost its PD contract; it is to be plugged in again, its charger first";
++    }
++    keep();
++    return s;
++}
++
++bool noticeHolds(int notice, const NoticeView& v, int64_t nowMs, int64_t unpluggedSinceMs) {
++    if (notice != kNoticeCharger && notice != kNoticeReplug) return false;
++    if (!v.plugged) return unpluggedSinceMs <= 0 || nowMs - unpluggedSinceMs < kNoticeGoneMs;
++    if (v.partner && v.powerRole == "sink") return false;   // the dock has power: it powers the Cube
++    if (notice == kNoticeCharger && v.hotPlug) return false;   // the picture came
++    if (notice == kNoticeReplug && v.partner && v.powerRole == "source" && v.pd == "yes" &&
++        v.opMode == "usb_power_delivery")
++        return false;   // the contract it lost is back
++    return true;
++}
++
++}  // namespace typec
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTypec.h b/frameworks/base/cmds/gammaos-nano/NanoTypec.h
+new file mode 100644
+index 00000000000..0a3259bff70
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTypec.h
+@@ -0,0 +1,175 @@
++// The USB-C port's power role, put right for an external monitor (NanoTypec.cpp has why).
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace typec {
++
++constexpr const char* kClass = "/sys/class/typec";
++constexpr int64_t kFlipWaitMs = 5000;    // source-only with nothing attached this long: back to dual
++constexpr int64_t kFlipSinkMs = 12000;   // source-only with something attached (it may take ~7 s to settle and
++                                         // show DisplayPort): this long at most
++constexpr int64_t kSinkWaitMs = 10000;   // sink-only this long at most, giving the source role back
++constexpr int64_t kSettleMs = 2000;      // after a try, the plug re-attaching is not an unplug for this long
++constexpr int64_t kUnplugMs = 1500;      // then nothing on the plug this long is an unplug: the next plug-in is tried
++constexpr int64_t kHostWaitMs = 4000;    // a new partner is not tried before this: a computer enumerates the Cube first
++constexpr int kFullPercent = 95;          // the battery this full or more: a wall charger is not cut for a try
++constexpr int64_t kHoldMaxMs = 15000;     // the USB mode's set-up holds a try back this long at most from the plug-in
++constexpr int64_t kHoldAppliedMs = 3000;  // and this long after it was applied: a computer enumerates the Cube then
++
++// A port under kClass: its name (port0), whether its port_type can be written, and its
++// usb_power_delivery_revision ("0.0", or "0" on older kernels, for a port that cannot negotiate).
++struct PortInfo {
++    std::string name;
++    bool typeWritable = false;
++    std::string pdRevision;
++};
++// The port that negotiates and whose role can be set (the RG Cube has two: the PMIC's, which sees the
++// plug, and the PD one, which this is; with the dock device tree's c2c mode the PMIC registers no port,
++// so the PD one's number changes); "" when there is none. Found by what a port can do, never by its
++// number.
++std::string pdPort(const std::vector<PortInfo>& ports);
++
++// What the ports' sysfs files say. A role file lists the choices with the current one in brackets:
++// "source [sink]", "[dual] source sink".
++struct View {
++    bool plugged = false;          // any port has a partner (the PMIC's port sees the plug at once)
++    bool partner = false;          // the PD port has a partner: it has settled with what is plugged in
++    bool displayPort = false;      // the partner has a DisplayPort alternate mode, or a DP connector is up
++    bool dpCapable = false;        // the device can show a picture over USB-C at all (else nothing is tried)
++    bool host = false;             // a computer is connected over USB (MTP up counts): never interrupted, all
++                                   // plug-in long
++    bool usbOnline = false;        // the charger manager typed the source a computer's port (power_supply usb online)
++    bool hold = false;             // the USB mode is being set up (the gadget is down or not there yet): wait (usbHold)
++    bool batteryLow = false;       // a charger's power is not cut for a try
++    bool batteryFull = false;      // at kFullPercent or more: a wall charger's power is not cut either
++    bool acOnline = false;         // the charger manager typed the source a wall charger (power_supply ac online)
++    bool asleep = false;           // the screen is off (Nano's or Android's): nothing is tried until it is on
++    std::string powerRole;         // the PD port's: "source", "sink", "" when unreadable
++    std::string dataRole;          // the PD port's: "host", "device", "" when unreadable
++    std::string pd;                // its partner's supports_usb_power_delivery: "yes", "no", "" unknown
++    std::string portType;          // "dual", "source", "sink", ""
++    std::string opMode;            // the PD port's power_operation_mode: "default" (USB current only, as a
++                                   // USB-A port gives), "1.5A", "3.0A", "usb_power_delivery", "" unreadable
++    int64_t partnerForMs = 0;      // how long the PD port's partner has been there (0 none)
++};
++
++// The state kept between steps, in a system property so a Nano process taking over from another
++// carries on: "" nothing done for this plug-in; "flip:<ms>" source-only since then; "sink:<ms>"
++// sink-only since then (a partner that took power but is no monitor gives it back); "kept:<ms>"
++// a monitor took power then (it losing the PD port's partner is an unplug); "tried:<ms>" done for
++// this plug-in, since then.
++struct Step {
++    std::string state;
++    const char* write = nullptr;   // to write to the PD port's port_type: "source", "sink" or "dual"
++    const char* log = nullptr;     // what happened, for the log
++};
++
++std::string current(const std::string& roleFile);   // the bracketed choice, "" when none
++Step step(const View& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs);
++
++// View::hold: the USB mode being set up holds the try back. Until it is applied the gadget is down or
++// not there at all, so a computer has nothing to enumerate and looks absent. applying: an apply runs
++// now; sinceAppliedMs: since the last one started (-1 none for this plug-in); pending: the cable is
++// typed a computer's port and the USB mode is not applied yet; partnerForMs: as View's. Never past
++// kHoldMaxMs from the plug-in: the mode is set up with a charger or a monitor too.
++bool usbHold(bool applying, int64_t sinceAppliedMs, bool pending, int64_t partnerForMs);
++
++// The power-role swap for a dock that has its own charger (build 43, NanoTypec.cpp has why). Only
++// with the dock device tree's stage 1c (build.sh PR_SWAP=1): kSwapFlag on the PD controller's node.
++// Without it nothing is read or asked.
++constexpr const char* kSwapFlag = "use-pdhub-c2c";
++constexpr int64_t kSwapAfterMs = 10000;    // the Cube powers the dock with a PD contract this long first
++constexpr int64_t kSwapWaitMs = 20000;     // after the ask, this long for its end to show in the roles
++constexpr int64_t kSwapQuietMs = 300000;   // no second ask this soon after the last one
++constexpr int64_t kSwapUnplugMs = 5000;    // out this long is an unplug for the swap (a hard reset re-attaches sooner)
++constexpr int64_t kBootQuietMs = 30000;    // none this soon after Nano saw the boot complete
++constexpr int kHubType = 1, kAmaType = 5;  // the partner's id_header bits 29:27: a hub, an alternate mode adapter
++
++struct SwapView {
++    bool enabled = false;          // the device tree turns the vendor's power-role swap on
++    bool plugged = false;          // as View's
++    bool partner = false;
++    std::string powerRole, dataRole, portType, opMode, pd;   // as View's
++    int productType = -1;          // the partner's product type (productType()), -1 unknown
++    int64_t contractForMs = 0;     // how long the Cube has powered this partner under a PD contract (0 not)
++    int64_t upForMs = 0;           // how long since Nano saw the boot complete
++    bool host = false;             // a computer on the USB link (as View's)
++    bool adb = false;              // an adb connection over the network: adbd restarts at a role change
++    bool asleep = false;           // as View's
++    std::string typecState;        // the monitor fix's state (Step's)
++};
++
++// The state, in its own system property: "" nothing asked for this plug-in; "ask:<ms>" asked then;
++// "done:<ms>" asked then and it ended (swapped or not), nothing more until an unplug at least
++// kSwapQuietMs later; "off:<ms>" the dock dropped out after the ask, nothing more until a restart.
++struct SwapStep {
++    std::string state;
++    bool ask = false;              // write "sink" to the PD port's power_role, once
++    const char* log = nullptr;
++};
++
++int productType(const std::string& idHeader);   // bits 29:27 of an id_header ("0x2c..."), -1 when unreadable
++// A /proc/net/tcp or tcp6 table has an established connection on local port.
++bool adbConnected(const std::string& procNetTcp, int port);
++SwapStep swapStep(const SwapView& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs);
++
++// The dock notices (build 43, NanoTypec.cpp has why): Nano says in plain words why a dock gives no
++// picture or no charge. Read-only: nothing is written to the port.
++constexpr int64_t kNoticeHpdMs = 15000;      // DisplayPort set up this long with no hot-plug from the dock: no picture
++constexpr int64_t kNoticeContractMs = 5000;  // a dock seen under a PD contract, then this long without one
++constexpr int64_t kNoticeUnplugMs = 5000;    // out this long is an unplug: the next plug-in may show them again
++constexpr int kNoticeCharger = 1;            // "The dock needs its own charger"
++constexpr int kNoticeReplug = 2;             // "Plug the dock in again"
++
++struct NoticeView {
++    bool plugged = false;          // as View's
++    bool partner = false;
++    std::string powerRole, opMode, pd;   // as View's
++    int productType = -1;          // as SwapView's
++    bool dpConfigured = false;     // the partner's DisplayPort alternate mode is entered and configured
++    bool hotPlug = false;          // a DisplayPort connector is connected (the dock raised hot-plug)
++    bool usbHub = false;           // a USB hub is enumerated behind the port (a dock, not a plain HDMI adapter)
++    bool asleep = false;           // as View's: a notice waits until the screen is on
++    int64_t dpForMs = 0;           // how long the Cube has powered the partner with DisplayPort configured and no
++                                   // hot-plug (0 not)
++    int64_t noContractForMs = 0;   // how long the Cube has powered the partner without a PD contract (0 not)
++    std::string typecState;        // the monitor fix's state (Step's)
++    std::string swapState;         // the swap's state (SwapStep's)
++};
++
++// The state, in its own system property: the letters of what this plug-in has had. "d" a dock (a hub
++// or an alternate mode adapter) under a PD contract, the Cube its source; "c" the charger notice shown;
++// "r" the plug-in-again notice shown. "" nothing yet. Cleared by an unplug of kNoticeUnplugMs.
++struct NoticeStep {
++    std::string state;
++    int notice = 0;                // kNoticeCharger or kNoticeReplug to show now, 0 none
++    const char* log = nullptr;
++};
++
++// A DisplayPort alternate mode's active file ("yes") and its displayport/configuration ("USB [sink]",
++// "" when there is none): entered, and set up for DisplayPort (not left at USB).
++bool dpModeConfigured(const std::string& active, const std::string& configuration);
++NoticeStep noticeStep(const NoticeView& v, const std::string& state, int64_t nowMs, int64_t unpluggedSinceMs);
++
++// A notice stays on the screen until it is closed or is no longer true (build 44, item docknotice2). The
++// one on screen is in its own system property: "1" kNoticeCharger, "2" kNoticeReplug, "" none. The USB-C
++// thread sets it and clears it once it is no longer true; the home clears it when it is closed. So the
++// Nano process that draws the home shows it, and a close sticks.
++constexpr const char* kNoticeUpProp = "sys.gammaos.nano.docknotice_up";
++// The dock out this long: the notice on screen goes. The same as the unplug that ends the plug-in, so
++// a dock that drops out and comes back sooner (a hard reset, a role change) keeps its notice: the
++// plug-in's state would not let it show again.
++constexpr int64_t kNoticeGoneMs = kNoticeUnplugMs;
++
++// Whether the notice on screen (kNoticeCharger or kNoticeReplug, else false) is still true: the dock is
++// still on the Cube (out for less than kNoticeGoneMs counts as on), the Cube does not take power from it
++// (a dock that has power powers the Cube), for the charger notice no picture has come (no hot-plug),
++// and for the plug-in-again notice the Cube, still the source, has no PD contract again.
++bool noticeHolds(int notice, const NoticeView& v, int64_t nowMs, int64_t unpluggedSinceMs);
++
++}  // namespace typec
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
+new file mode 100644
+index 00000000000..91293c87e0b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
+@@ -0,0 +1,522 @@
++// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
++//
++// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
++// end one, and these helpers stop each:
++//
++// - The Cube went to sleep. Nobody touches the Cube during a long copy, so the screen timeout fired,
++//   the CPU dropped to the powersave governor and PowerManager suspended the SoC. Activity says when
++//   a computer is moving files, from MTP's own threads' byte counts (MtpCount: the same process
++//   runs other work, whose traffic must not count). While it is, the screen timeout
++//   waits, the clocks stay up and Nano holds a wakelock (NanoMenuMtp.cpp). It ends 20 s after the
++//   last transfer, so a cable left in can still sleep.
++// - Nano reset the gadget. A single sample of the charger's online flag at 0 read as an unplug, and
++//   the next sample at 1 set File Transfer up again ("none", then "mtp"), which drops the computer.
++//   Cable debounces the flag: an unplug must last 2 s with no computer on the link (or 10 s in any
++//   case), a plug-in 1 s. Watchdog wants two checks in a row before it sets MTP up again, and never
++//   does it for a missing link while files are moving.
++// - The USB-C monitor fix (NanoTypec.cpp) is guarded on its own side.
++//
++// Only a copy to the Cube is watched for a stall. Linux's session owns its gadget: there Nano uses
++// only MtpCount, Activity and Writing, on the session's responder (NanoMenu::mtpResponderLook).
++//
++// Build 43 found more on the Cube (new_bugs_2026-11-29.md, device evidence 2 and 4):
++//
++// - A copy to the card stopped halfway, with the link still up, and never went on. The MTP host's
++//   MtpServer thread waited for the computer, the file stayed open at the same size, and the Cube
++//   was gone from the computer until a replug. Setting the functions again ("none", then "mtp")
++//   brought it back. Stall finds that state from /proc only, and Nano then sets them again once.
++// - Nano's ROM scan read the card every 30 s during the copy. Writing says when a computer writes,
++//   and the scans wait.
++// - Docked, the Cube is the USB host and has no gadget. Nano set MTP up anyway, which failed and
++//   kept adbd and the USB helper busy. DeviceRole lets it set functions only on a steady device port.
++// - Asleep, the Cube stayed dark when a monitor or dock was plugged in. docked, DockWake and
++//   dockWakeInput wake it for a connection, and for a controller while docked; under an app,
++//   dockPadWake lets gammapad wake it on a controller's button.
++//
++// Test 43 found that adbd still opened its USB function every second while docked, and init set
++// the whole gadget up again each time (build 44, item usbhostloop). AdbUsbPause makes adbd's USB side
++// wait while the port has no gadget; adb over the network runs on.
++//
++// Test 43 found that all of this watched the wrong process (build 44, item mtpproc). It looked for
++// MTP in the MediaProvider module, but on the Cube MTP runs in android.process.media (the MTP app's
++// process), so a copy never kept the Cube awake. pickMtpHost finds the process that has the MTP
++// function's endpoints open, and storageLookPath keeps the stall's file checks below FUSE, which
++// that process's /storage is not.
++
++#include "NanoUsbGuard.h"
++
++#include <errno.h>
++
++#include <algorithm>
++#include <cstdlib>
++#include <cstring>
++
++namespace android {
++namespace usbguard {
++
++void Cable::reset(bool on, int64_t nowMs) {
++    on_ = on;
++    pending_ = false;
++    pendingMs_ = 0;
++    lastMs_ = nowMs;
++}
++
++bool Cable::update(bool raw, bool hostLink, int64_t nowMs) {
++    // Samples far apart (the tick was not run: a mode being applied, a parked loop) or a clock that
++    // went back: what was seen before says nothing about the time between.
++    const bool gap = lastMs_ != 0 && (nowMs - lastMs_ > kGapMs || nowMs < lastMs_);
++    lastMs_ = nowMs;
++    if (raw == on_) {
++        pending_ = false;
++        return on_;
++    }
++    if (!pending_ || gap) {
++        pending_ = true;
++        pendingMs_ = aloneMs_ = nowMs;
++    }
++    // The computer counts as gone once the link has been without it for kUnplugMs too: one look that
++    // finds the link down (the computer setting it up again) while the flag is down is no unplug.
++    if (hostLink) aloneMs_ = nowMs;
++    const int64_t held = nowMs - pendingMs_;
++    const bool edge = raw ? held >= kPlugMs : nowMs - aloneMs_ >= kUnplugMs || held >= kUnplugMaxMs;
++    if (edge) {
++        on_ = raw;
++        pending_ = false;
++    }
++    return on_;
++}
++
++Watch Watchdog::check(bool hostAlive, bool linked, bool active) {
++    if (!hostAlive) {
++        unlinked_ = 0;
++        if (++missing_ < kMissChecks) return Watch::Wait;
++        missing_ = 0;
++        return Watch::Apply;
++    }
++    missing_ = 0;
++    if (!linked && !active) {
++        if (++unlinked_ < kMissChecks) return Watch::Wait;
++        unlinked_ = 0;
++        return Watch::Apply;
++    }
++    unlinked_ = 0;
++    return Watch::Ok;
++}
++
++bool isMtpEndpoint(const char* link) {
++    if (!link) return false;
++    if (strcmp(link, "/dev/mtp_usb") == 0) return true;
++    static const char kFfs[] = "/dev/usb-ffs/mtp/ep";
++    const size_t n = sizeof(kFfs) - 1;
++    if (strncmp(link, kFfs, n) != 0) return false;
++    const char* num = link + n;
++    if (*num < '0' || *num > '9') return false;
++    char* end = nullptr;
++    const long ep = strtol(num, &end, 10);
++    return end && *end == 0 && ep >= 1;   // ep0 is the control endpoint, which system_server holds too
++}
++
++int pickMtpHost(const std::vector<HostCandidate>& candidates) {
++    int best = 0, bestRank = 0;
++    for (const HostCandidate& c : candidates) {
++        if (c.pid <= 0) continue;
++        const int named = c.name == kMtpAppProcess ? 2 : c.name == kMediaModuleProcess ? 1 : 0;
++        const int rank = (c.endpoints ? 4 : 0) + named;   // a process of no known name counts only with the endpoints
++        if (rank > bestRank) {
++            best = c.pid;
++            bestRank = rank;
++        }
++    }
++    return best;
++}
++
++bool watchSearchDue(bool same, bool byEndpoints, int64_t sinceSearchMs) {
++    return !same || sinceSearchMs < 0 || sinceSearchMs >= (byEndpoints ? kHostScanMs : kHostFindMs);
++}
++
++int64_t applyRetryMs(int fails) {
++    int64_t ms = 5000;
++    for (int i = 1; i < fails && ms < 300000; i++) ms *= 2;
++    return ms < 300000 ? ms : 300000;
++}
++
++bool HostSearch::due(bool known, bool byEndpoints, int64_t nowMs) const {
++    if (known && byEndpoints) return false;
++    return findMs_ == 0 || nowMs < findMs_ || nowMs - findMs_ >= kHostFindMs;
++}
++
++bool HostSearch::scanDue(int64_t nowMs) const {
++    return scanMs_ == 0 || nowMs < scanMs_ || nowMs - scanMs_ >= kHostScanMs;
++}
++
++void HostSearch::looked(bool scanned, int64_t nowMs) {
++    findMs_ = nowMs;
++    if (scanned) scanMs_ = nowMs;
++}
++
++bool isMtpThread(const char* comm) {
++    return comm && (strcmp(comm, "MtpServer") == 0 || strcmp(comm, "AsyncIO work") == 0 ||
++                    strcmp(comm, "MtpUsbRd") == 0);
++}
++
++bool isResponderThread(const char* comm) {
++    return comm && strcmp(comm, "io_thread") == 0;
++}
++
++bool countsRefused(int err) { return err == EACCES || err == EPERM; }
++
++void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
++    std::vector<Known> mtp;
++    for (const ThreadIo& t : threads)
++        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(Known{t, 0});
++    if (pid <= 0 || !read) {   // nothing to measure: unknown until a look reads the threads again
++        pid_ = 0;
++        last_.clear();
++        moved_ = written_ = -1;
++        return;
++    }
++    if (pid != pid_) {   // a new host (or the first look): measured from this look on
++        pid_ = pid;
++        last_ = mtp;
++        moved_ = written_ = 0;
++        return;
++    }
++    for (const Known& m : mtp) {
++        const ThreadIo& t = m.io;
++        const ThreadIo* before = nullptr;
++        for (const Known& l : last_)
++            if (l.io.tid == t.tid) before = &l.io;
++        // A thread new since the last look started after it, and so did an id used again (counts
++        // lower than before): all of their counts.
++        const bool same = before && t.rchar >= before->rchar && t.wchar >= before->wchar;
++        const int64_t r = same ? t.rchar - before->rchar : t.rchar;
++        const int64_t w = same ? t.wchar - before->wchar : t.wchar;
++        moved_ += r + w;
++        written_ += w;
++    }
++    const size_t seen = mtp.size();
++    for (const Known& l : last_) {
++        bool here = false;
++        for (size_t i = 0; i < seen; i++) here = here || mtp[i].io.tid == l.io.tid;
++        if (!here && l.missed < kThreadKeepLooks) mtp.push_back(Known{l.io, l.missed + 1});
++    }
++    last_.swap(mtp);
++}
++
++bool Activity::update(bool up, int pid, int64_t bytes, int64_t nowMs) {
++    if (pid <= 0 || bytes < 0 || pid != pid_) {
++        // No host to measure, or a new one (the old one died, and its transfer with it): measured
++        // from this look on.
++        pid_ = pid > 0 && bytes >= 0 ? pid : 0;
++        bytes_ = bytes;
++        lastMs_ = nowMs;
++        active_ = false;
++        return active_;
++    }
++    const int64_t dt = nowMs - lastMs_;
++    const int64_t moved = bytes - bytes_;
++    bytes_ = bytes;
++    lastMs_ = nowMs;
++    if (!up) {
++        // Unplugged, or the link is down: no transfer goes on. The count is kept, so a link back at
++        // the next look is measured over the whole time.
++        active_ = false;
++        return active_;
++    }
++    if (dt > 0 && dt <= kActiveMaxGapMs && moved * 1000 >= kActiveBytesPerSec * dt) {
++        movedMs_ = nowMs;
++        active_ = true;
++    } else if (active_ && (nowMs - movedMs_ >= kActiveHoldMs || nowMs < movedMs_)) {
++        active_ = false;
++    }
++    return active_;
++}
++
++bool lookFailed(int err) {
++    return err == EMFILE || err == ENFILE || err == ENOMEM;
++}
++
++bool Stall::needsDetail(int64_t bytes) const {
++    return armed_ && bytes_ >= 0 && bytes >= bytes_ && bytes - bytes_ < kStallQuietBytes;
++}
++
++std::vector<uint64_t> Stall::copyDevs(const std::vector<OpenFile>& files) const {
++    std::vector<uint64_t> out;
++    auto add = [&out](uint64_t dev) {
++        if (dev != 0 && std::find(out.begin(), out.end(), dev) == out.end()) out.push_back(dev);
++    };
++    if (!watch_.empty()) {
++        for (const OpenFile& w : watch_) add(w.dev);
++    } else {
++        for (const OpenFile& f : files)
++            if (f.ageMs <= kStallFreshMs) add(f.dev);
++    }
++    return out;
++}
++
++void Stall::unwatch() {
++    quietMs_ = grewMs_ = 0;
++    watch_.clear();
++    told_ = notice_ = busyTold_ = busyNotice_ = false;
++}
++
++void Stall::disarm() {
++    armed_ = false;
++    unwatch();
++}
++
++bool Stall::update(const StallLook& look, int64_t nowMs) {
++    const int64_t dt = nowMs - lastMs_;
++    const bool gap = lastMs_ == 0 || dt <= 0 || dt > kActiveMaxGapMs;
++    const int64_t moved = bytes_ >= 0 && look.bytes >= 0 ? look.bytes - bytes_ : -1;
++    bytes_ = look.bytes;
++    lastMs_ = nowMs;
++    if (!look.up || moved < 0 || gap) {
++        // No computer on the link, no host to measure, or a new host (the old one's transfer died
++        // with it): nothing to reset. Looks far apart (a stalled thread) say nothing about the time
++        // between: the transfer may have ended, and a file written now be another program's.
++        disarm();
++        return false;
++    }
++    if (moved * 1000 >= kActiveBytesPerSec * dt) {   // files are moving
++        armed_ = true;
++        unwatch();
++        return false;
++    }
++    if (!armed_) return false;
++    if (moved >= kStallQuietBytes || !look.detail) {   // slow, but still moving
++        unwatch();
++        return false;
++    }
++    if (quietMs_ == 0) {
++        // The flow just stopped. What was being received was written in the last few seconds.
++        for (const OpenFile& f : look.files)
++            if (f.ageMs <= kStallFreshMs) watch_.push_back(f);
++        if (watch_.empty()) {
++            // The card busy and no file open: a create in flight (exFAT with dirsync, MtpServer in D
++            // for seconds between two files), or the last file just closed with its data still to be
++            // written back. The file this transfer opens next is what a stall would hold, so stay
++            // armed and look again once the card has settled. Disarming here left the next file's
++            // jam unwatched (test 44: 52 of 1500 files to the card, then no reset).
++            // The same when the files could not be looked at.
++            if (look.pendingIo || look.filesUnread) return false;
++            // Nothing half received and the card idle: the transfer ended, or it was a read.
++            disarm();
++            return false;
++        }
++        quietMs_ = grewMs_ = nowMs;
++        quietBytes_ = look.bytes;
++        return false;
++    }
++    bool grew = look.bytes - quietBytes_ >= kStallQuietBytes;   // a slow computer still sends
++    bool unsure = false;
++    std::vector<OpenFile> still;   // open now
++    for (const OpenFile& w : watch_) {
++        const OpenFile* now = nullptr;
++        for (const OpenFile& f : look.files)
++            if (f.key == w.key) now = &f;
++        if (now) {
++            if (now->size != w.size) grew = true;   // any byte is progress
++            still.push_back(*now);
++        } else if (look.filesUnread) {
++            unsure = true;   // closed, or only not looked at
++            still.push_back(w);
++        } else {
++            grew = true;   // closed: received whole, cancelled, or another program's
++        }
++    }
++    for (const OpenFile& f : look.files) {
++        if (f.ageMs > kStallFreshMs) continue;
++        bool known = false;
++        for (const OpenFile& o : still) known = known || o.key == f.key;
++        if (known) continue;
++        still.push_back(f);   // opened since: the transfer's next file, or another program's
++        grew = true;
++    }
++    watch_.swap(still);
++    if (watch_.empty()) {
++        // The last one closed: the transfer ended (or the computer cancelled it), unless the card is
++        // busy, as above: the next file's create may be waiting for it.
++        if (look.pendingIo) unwatch();
++        else disarm();
++        return false;
++    }
++    if (grew) grewMs_ = nowMs;
++    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
++    if (look.pendingIo || unsure || grew) {
++        quietMs_ = nowMs;
++        quietBytes_ = look.bytes;
++        // Only the card busy, the file not a byte bigger for a minute: told once, as the stop is
++        // not (a hung card, or another writer keeping the writeback up, holds the watch for good).
++        if (look.pendingIo && !grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs)
++            busyTold_ = busyNotice_ = true;
++        return false;
++    }
++    // Told once per watch: a flicker of the card's writeback inside a real stop starts the count
++    // again, but is no new stop.
++    if (!told_ && nowMs - quietMs_ >= kStallNoticeMs) told_ = notice_ = true;
++    if (nowMs - quietMs_ < kStallMs) return false;
++    // Stuck. Reset not long ago, or the caller cannot do it at this look: the watch goes on and the reset
++    // waits, as nothing else ends this stop (files do not move again by themselves, so it would never be
++    // armed again). Any progress meanwhile starts the count again, and a copy that ends ends the watch.
++    const bool again = resetMs_ != 0 && nowMs >= resetMs_ && nowMs - resetMs_ < kStallRetryMs;
++    if (again || !look.canReset) return false;
++    disarm();
++    resetMs_ = nowMs;
++    return true;
++}
++
++bool Writing::update(bool up, int pid, int64_t writeBytes, bool receiving, int64_t nowMs) {
++    if (pid <= 0 || writeBytes < 0 || pid != pid_) {
++        pid_ = pid > 0 && writeBytes >= 0 ? pid : 0;
++        bytes_ = writeBytes;
++        lastMs_ = nowMs;
++        writing_ = false;
++        return writing_;
++    }
++    const int64_t dt = nowMs - lastMs_;
++    const int64_t moved = writeBytes - bytes_;
++    bytes_ = writeBytes;
++    lastMs_ = nowMs;
++    if (!up) {   // unplugged, or the link is down: the scans may run
++        writing_ = false;
++        return writing_;
++    }
++    if (dt > 0 && dt <= kActiveMaxGapMs && moved * 1000 >= kActiveBytesPerSec * dt) {
++        wroteMs_ = nowMs;
++        writing_ = true;
++    } else if (writing_ && receiving) {
++        wroteMs_ = nowMs;   // a file half received, waiting for the rest
++    } else if (writing_ && (nowMs - wroteMs_ >= kWriteHoldMs || nowMs < wroteMs_)) {
++        writing_ = false;
++    }
++    return writing_;
++}
++
++char statState(const char* stat) {
++    // "tid (comm) S ...": the name may hold spaces and brackets, so the state follows the last ')'.
++    const char* p = stat ? strrchr(stat, ')') : nullptr;
++    if (!p) return 0;
++    for (p++; *p == ' '; p++) {}
++    return *p >= 'A' && *p <= 'Z' ? *p : 0;
++}
++
++int64_t meminfoPendingKb(const char* meminfo) {
++    int64_t total = 0;
++    int found = 0;
++    for (const char* key : {"Dirty:", "Writeback:"}) {
++        const size_t n = strlen(key);
++        for (const char* at = meminfo; at && *at; at = strchr(at, '\n')) {
++            if (*at == '\n') at++;
++            if (strncmp(at, key, n) == 0) {
++                total += strtoll(at + n, nullptr, 10);
++                found++;
++                break;
++            }
++        }
++    }
++    return found ? total : -1;
++}
++
++bool isStoragePath(const char* path) {
++    for (const char* prefix : {"/storage/", "/mnt/media_rw/", "/data/media/", "/mnt/pass_through/"})
++        if (strncmp(path, prefix, strlen(prefix)) == 0) return true;
++    return false;
++}
++
++bool storageLookPath(const char* link, std::string& lower) {
++    lower.clear();
++    if (!link || !isStoragePath(link)) return false;
++    static const char kStorage[] = "/storage/";
++    const size_t n = sizeof(kStorage) - 1;
++    if (strncmp(link, kStorage, n) != 0) return true;   // below FUSE already: the fd link itself
++    const char* volume = link + n;
++    const char* slash = strchr(volume, '/');
++    if (!slash || slash == volume || !slash[1]) return false;
++    const std::string name(volume, slash - volume);
++    const char* rest = slash + 1;
++    if (name == "emulated") {   // /storage/emulated/<user>/<file>
++        const char* userEnd = strchr(rest, '/');
++        if (!userEnd || userEnd == rest || !userEnd[1]) return false;
++        for (const char* c = rest; c < userEnd; c++)
++            if (*c < '0' || *c > '9') return false;
++        lower = std::string("/data/media/") + rest;
++        return true;
++    }
++    if (name == "self" || name == "." || name == "..") return false;
++    lower = "/mnt/media_rw/" + name + "/" + rest;
++    return true;
++}
++
++std::string cgroupV2Path(const char* cgroupFile) {
++    for (const char* at = cgroupFile; at && *at;) {
++        const char* end = strchr(at, '\n');
++        const size_t len = end ? (size_t)(end - at) : strlen(at);
++        if (len > 3 && strncmp(at, "0::/", 4) == 0) return std::string(at + 3, len - 3);
++        if (!end) break;
++        at = end + 1;
++    }
++    return std::string();
++}
++
++bool DeviceRole::update(bool udc, bool host, int64_t nowMs) {
++    const bool gap = seen_ && (nowMs - lastMs_ > kGapMs || nowMs < lastMs_);
++    seen_ = true;
++    lastMs_ = nowMs;
++    if (host || !udc) {
++        wasHost_ = true;
++        ready_ = false;
++        counting_ = false;
++        return ready_;
++    }
++    if (!ready_) {
++        // Samples far apart (the tick was not run) say nothing about the time between.
++        if (!counting_ || gap) {
++            counting_ = true;
++            deviceMs_ = nowMs;
++        }
++        ready_ = nowMs - deviceMs_ >= kDeviceSteadyMs;
++    }
++    return ready_;
++}
++
++bool DeviceRole::takeBackFromHost() {
++    if (!ready_ || !wasHost_) return false;
++    wasHost_ = false;
++    return true;
++}
++
++void AdbUsbPause::reset(bool noGadget, int64_t nowMs) {
++    paused_ = noGadget;
++    counting_ = false;
++    sinceMs_ = nowMs;
++}
++
++bool AdbUsbPause::update(bool noGadget, int64_t nowMs) {
++    if (!noGadget) {
++        paused_ = counting_ = false;
++        return false;
++    }
++    if (paused_) return true;
++    // The first look without a gadget starts the count (and so does a clock that went back).
++    if (!counting_ || nowMs < sinceMs_) {
++        counting_ = true;
++        sinceMs_ = nowMs;
++        return false;
++    }
++    paused_ = nowMs - sinceMs_ >= kAdbPauseMs;
++    return paused_;
++}
++
++bool dockWakeInput(int type, int code, int value, bool isDocked) {
++    constexpr int kEvKey = 0x01, kEvAbs = 0x03;               // linux/input-event-codes.h
++    constexpr int kBtnDigi = 0x140, kBtnDigiLast = 0x14f;     // BTN_DIGI .. BTN_TOOL_QUADTAP: touch and pens
++    constexpr int kAbsHat0X = 0x10, kAbsHat3Y = 0x17;
++    if (!isDocked) return false;
++    if (type == kEvKey) return value == 1 && (code < kBtnDigi || code > kBtnDigiLast);   // a press, not a repeat
++    if (type == kEvAbs) return code >= kAbsHat0X && code <= kAbsHat3Y && value != 0;
++    return false;
++}
++
++}  // namespace usbguard
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
 index 00000000000..cbb2d14704e
@@ -2243,10 +4121,10 @@ index 49374e392a6..7151e3a5fa5 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
 new file mode 100644
-index 00000000000..2a5422c903c
+index 00000000000..0476e07ec7e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideoGuard.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,301 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2266,7 +4144,8 @@ index 00000000000..2a5422c903c
 +// NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 +// decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 +// followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-+// again, and how much of a decoded picture its memory really holds. Header only, host-tested
++// again, when the next video may take the decoder, and how much of a decoded picture its memory really
++// holds. Header only, host-tested
 +// (test/unit/NanoVideoGuard_test.cpp).
 +#pragma once
 +
@@ -2506,6 +4385,20 @@ index 00000000000..2a5422c903c
 +    constexpr double kApartSec = 3.0;
 +    if (sound <= 0.5 || picture - sound <= kApartSec) return false;
 +    return !ended || (brokeOff < kBrokenSoundTries && picture < length && sound + kApartSec < length);
++}
++
++// Whether the next video may make its decoder. Some devices have one at a time: a decoder made while the
++// last one still closes hangs or fails there. FREE: no other is open or closing. SINCE (0: not waiting) is
++// the caller's, and is set back when the video may start. A decoder that never finishes closing holds the
++// next one up for kDecoderWaitMs only.
++constexpr int64_t kDecoderWaitMs = 6000;
++inline bool decoderTurn(bool free, int64_t nowMs, int64_t* sinceMs) {
++    if (!free) {
++        if (*sinceMs == 0) *sinceMs = nowMs;
++        if (nowMs - *sinceMs < kDecoderWaitMs) return false;
++    }
++    *sinceMs = 0;
++    return true;
 +}
 +
 +// The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane
