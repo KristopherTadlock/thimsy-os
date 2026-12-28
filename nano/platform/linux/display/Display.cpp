@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -46,6 +47,7 @@
 
 #include <cutils/properties.h>
 #include <drm.h>
+#include <drm_fourcc.h>
 #include <drm_mode.h>
 #include <log/log.h>
 #include <nanocompat/nanocompat.h>  // addPropertyObserver: the colour's keys (DISPLAY-2)
@@ -263,16 +265,28 @@ class LinuxDisplay : public nanoplat::Display {
         if (d != nullptr) d->colourTick();
     }
 
-    // The frame hook until the menu is on the screen (kMenuShownKey): then frameHook, so the count
-    // costs nothing afterwards.
+    // The frame hook until the first frame is on the screen, at the start (kMenuShownKey) and where a
+    // launch's picture lies over Nano's (kLeftPictureKey): then frameHook, so the count costs nothing
+    // afterwards.
     static void firstFramesHook() {
         LinuxDisplay* d = sColourDisplay.load();
         if (d == nullptr) return;
-        if (++d->presents_ == 2) {
-            d->menuShown();
-            d->kms_->setFrameHook(&LinuxDisplay::frameHook);
-        }
+        if (d->firstMenu_ && ++d->presents_ == 2) d->menuShown();
+        if (d->covered_ >= 0) d->uncover(++d->covered_);
+        if (!d->firstMenu_ && d->covered_ < 0) d->kms_->setFrameHook(&LinuxDisplay::frameHook);
         d->colourTick();
+    }
+
+    // The present'th since the splash: at the second one the first has landed, so the launcher's picture over
+    // it goes. The home draws only when something changes: the frames this needs are asked for.
+    void uncover(int present) {
+        if (present >= 2 && kms_->pictureOff()) {
+            covered_ = -1;
+            ALOGI("the home is on the screen: the picture over it is off");
+            return;
+        }
+        if (present == 2) ALOGW("the picture over the home stays: a plane refuses to go off (%s)", strerror(errno));
+        if (present < kUncoverFrames) android::FrameFlag::wake();
     }
 
     bool drawsBootScreen() override { return true; }
@@ -283,7 +297,9 @@ class LinuxDisplay : public nanoplat::Display {
     // drmStop's start (Kms::setStopHook).
     static void stopHook() {
         LinuxDisplay* d = sColourDisplay.load();
-        if (d != nullptr) d->undimForTheNext();
+        if (d == nullptr) return;
+        if (d->covered_ >= 0 && d->kms_->pictureOff()) d->covered_ = -1;   // gone again after a single frame
+        d->undimForTheNext();
     }
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
@@ -319,6 +335,9 @@ class LinuxDisplay : public nanoplat::Display {
         output_ = namedOutput();
         if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
         kms_->useOutput(output_);
+        const bool left = prop(kLeftPictureKey) == "1";
+        if (left) setProp(kLeftPictureKey, "");
+        kms_->expectPicture(left);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
         if (!kms_->active()) waitForADisplay();
         publishPanelMain();
@@ -326,6 +345,7 @@ class LinuxDisplay : public nanoplat::Display {
             ALOGE("startScanout: drmEarlySplash found no display");
             return -1;
         }
+        kms_->expectPicture(false);   // a display lit later, or again, has none
         scannedOut_ = true;
         sProcessDisplay.store(this);
         followOutput();
@@ -667,8 +687,10 @@ class LinuxDisplay : public nanoplat::Display {
         LinuxDisplay* none = nullptr;
         if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
             // Not again after a game: the key stands for the whole boot.
-            kms_->setFrameHook(presents_ < 2 && prop(kMenuShownKey) != "1" ? &LinuxDisplay::firstFramesHook
-                                                                          : &LinuxDisplay::frameHook);
+            firstMenu_ = presents_ < 2 && prop(kMenuShownKey) != "1";
+            covered_ = kms_->pictureOver() ? 0 : -1;
+            kms_->setFrameHook(firstMenu_ || covered_ >= 0 ? &LinuxDisplay::firstFramesHook
+                                                           : &LinuxDisplay::frameHook);
             kms_->setStopHook(&LinuxDisplay::stopHook);
         }
         colourPending_.store(true);
@@ -677,6 +699,7 @@ class LinuxDisplay : public nanoplat::Display {
     // The end of the boot screen (kMenuShownKey, Display.h), once.
     void menuShown() {
         presents_ = 2;
+        firstMenu_ = false;
         property_set(kMenuShownKey, "1");
         kms_->bootPictureOver();
         ALOGI("the menu's first frame is on the screen");
@@ -1194,7 +1217,10 @@ class LinuxDisplay : public nanoplat::Display {
     std::condition_variable overlayCv_;
     bool overlayStop_ = false, overlayKick_ = false;
     bool released_ = false;
+    static constexpr int kUncoverFrames = 30;   // frames asked for while a plane refuses to go off
     std::atomic<int> presents_{0};  // until the second one (firstFramesHook)
+    std::atomic<bool> firstMenu_{false};   // presents_ is counted: no Nano of this boot has shown its menu
+    int covered_ = -1;         // the presents since the splash under a launch's picture; -1 with none
     bool overlay_ = false;     // startScanout ran in overlay mode: the game holds the card
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
@@ -1354,6 +1380,89 @@ bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
     // struct drm_mode_closefb and its ioctl, which libdrm has from 2.4.117.
     struct { uint32_t fb_id, pad; } close = {crtc.fb_id, 0};
     return ioctlFn(drmFd, DRM_IOWR(0xD0, close), &close) == 0;
+}
+
+std::vector<LeftPlane> planesOver(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
+    std::vector<LeftPlane> over;
+    if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return over;
+    struct drm_mode_crtc crtc;
+    memset(&crtc, 0, sizeof(crtc));
+    crtc.crtc_id = crtcId;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCRTC, &crtc) != 0) return over;
+    struct drm_mode_get_plane_res res;
+    memset(&res, 0, sizeof(res));
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPLANERESOURCES, &res) != 0 || res.count_planes == 0) return over;
+    std::vector<uint32_t> ids(res.count_planes);
+    res.plane_id_ptr = (uint64_t)(uintptr_t)ids.data();
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPLANERESOURCES, &res) != 0) return over;
+    ids.resize(std::min<size_t>(ids.size(), res.count_planes));
+    for (uint32_t id : ids) {
+        struct drm_mode_get_plane p;
+        memset(&p, 0, sizeof(p));
+        p.plane_id = id;
+        if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPLANE, &p) != 0) continue;
+        if (p.crtc_id != crtcId || p.fb_id == 0 || p.fb_id == crtc.fb_id) continue;
+        LeftPlane l;
+        l.planeId = id;
+        l.fbId = p.fb_id;
+        over.push_back(l);
+    }
+    return over;
+}
+
+bool planesOff(int drmFd, std::vector<LeftPlane>* planes, IoctlFn ioctlFn) {
+    int failed = 0;
+    planes->erase(std::remove_if(planes->begin(), planes->end(),
+                                 [&](const LeftPlane& l) {
+                                     struct drm_mode_get_plane p;
+                                     memset(&p, 0, sizeof(p));
+                                     p.plane_id = l.planeId;
+                                     if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPLANE, &p) != 0 || p.fb_id != l.fbId) return true;
+                                     struct drm_mode_set_plane off;
+                                     memset(&off, 0, sizeof(off));
+                                     off.plane_id = l.planeId;   // no framebuffer: off
+                                     if (ioctlFn(drmFd, DRM_IOCTL_MODE_SETPLANE, &off) == 0) return true;
+                                     failed = errno != 0 ? errno : EIO;
+                                     return false;
+                                 }),
+                  planes->end());
+    errno = failed;
+    return planes->empty();
+}
+
+bool copyPicture(int drmFd, uint32_t crtcId, void* to, uint32_t w, uint32_t h, uint32_t pitch, IoctlFn ioctlFn) {
+    if (drmFd < 0 || crtcId == 0 || to == nullptr || pitch < w * 4 || ioctlFn == nullptr) return false;
+    struct drm_mode_crtc crtc;
+    memset(&crtc, 0, sizeof(crtc));
+    crtc.crtc_id = crtcId;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCRTC, &crtc) != 0 || crtc.fb_id == 0) return false;
+    struct drm_mode_fb_cmd2 fb;
+    memset(&fb, 0, sizeof(fb));
+    fb.fb_id = crtc.fb_id;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETFB2, &fb) != 0 || fb.handles[0] == 0) return false;   // not the master
+    bool copied = false;
+    if (crtc.x == 0 && crtc.y == 0 && fb.width == w && fb.height == h && fb.pitches[0] >= w * 4 &&
+        (fb.pixel_format == DRM_FORMAT_XRGB8888 || fb.pixel_format == DRM_FORMAT_ARGB8888) &&
+        (!(fb.flags & DRM_MODE_FB_MODIFIERS) || fb.modifier[0] == DRM_FORMAT_MOD_LINEAR)) {
+        struct drm_mode_map_dumb map;
+        memset(&map, 0, sizeof(map));
+        map.handle = fb.handles[0];
+        const size_t size = fb.offsets[0] + (size_t)fb.pitches[0] * h;
+        void* from = ioctlFn(drmFd, DRM_IOCTL_MODE_MAP_DUMB, &map) == 0
+                             ? mmap(nullptr, size, PROT_READ, MAP_SHARED, drmFd, (off_t)map.offset)
+                             : MAP_FAILED;
+        if (from != MAP_FAILED) {
+            const uint8_t* s = (const uint8_t*)from + fb.offsets[0];
+            for (uint32_t y = 0; y < h; y++) memcpy((uint8_t*)to + (size_t)y * pitch, s + (size_t)y * fb.pitches[0], w * 4u);
+            munmap(from, size);
+            copied = true;
+        }
+    }
+    struct drm_gem_close gem;
+    memset(&gem, 0, sizeof(gem));
+    gem.handle = fb.handles[0];
+    ioctlFn(drmFd, DRM_IOCTL_GEM_CLOSE, &gem);
+    return copied;
 }
 
 std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,

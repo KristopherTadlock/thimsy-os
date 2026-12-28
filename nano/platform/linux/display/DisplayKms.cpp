@@ -142,8 +142,22 @@ nanoboot::Surface surfaceOf(const android::DrmBuffer& buffer, uint32_t w, uint32
     return s;
 }
 
+// The picture a launch left (Kms::expectPicture), and the planes it was found on over Nano's own.
+bool sPictureLeft = false;
+std::vector<LeftPlane> sPictureOver;
+
 // sDrmPlatformSplashPaint (NanoMenuDrm.h).
-void paintSplash(int fd, uint32_t connId, const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+void paintSplash(int fd, uint32_t crtcId, uint32_t connId, const android::DrmBuffer& buffer, uint32_t w, uint32_t h) {
+    std::vector<LeftPlane> over = planesOver(fd, crtcId, sysIoctl);
+    if (!sPictureLeft) {
+        if (!over.empty()) ALOGW("%zu planes of an earlier program's are on CRTC %u: turned off", over.size(), crtcId);
+        planesOff(fd, &over, sysIoctl);
+    } else {
+        // The one on the CRTC's own plane is replaced by the mode set: Nano's first buffer shows it on.
+        const bool copied = copyPicture(fd, crtcId, buffer.mapped, w, h, buffer.pitch, sysIoctl);
+        ALOGI("the launch left a picture: %s, %zu planes over it", copied ? "copied" : "none to copy", over.size());
+    }
+    sPictureOver.insert(sPictureOver.end(), over.begin(), over.end());   // those that refused with them
     bootPicture().paint(fd, connId, android::sDrmOutputConnector != 0 && connId == android::sDrmOutputConnector,
                         surfaceOf(buffer, w, h));
 }
@@ -187,6 +201,7 @@ class DrmKms : public Kms {
     }
 
     void earlySplash(int fd) override {
+        sPictureOver.clear();
         android::sDrmOutputConnector = 0;  // the panels, unless the named output is found below
         if (!output_.empty()) {
             // The connector's id is looked up on the card the splash uses, so the card is opened
@@ -299,6 +314,7 @@ class DrmKms : public Kms {
             android::sDrmOutputConnector = id;
             lookedUp_ = output_;
         }
+        sPictureOver.clear();
         const bool ok = android::drmReacquireForHome(dpy, timeoutMs);
         if (ok) {
             if (android::sDrmOutputConnector != 0)
@@ -345,6 +361,10 @@ class DrmKms : public Kms {
         bootPicture().status(key, lit);
     }
     void bootPictureOver() override { bootPicture().finish(); }
+
+    void expectPicture(bool left) override { sPictureLeft = left; }
+    bool pictureOver() const override { return !sPictureOver.empty(); }
+    bool pictureOff() override { return planesOff(android::sDrmFd, &sPictureOver, sysIoctl); }
 
     void setStopHook(void (*hook)()) override {
         sStopHook = hook;

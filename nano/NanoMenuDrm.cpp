@@ -272,7 +272,8 @@ void (*sDrmPlatformStopHook)() = nullptr;
 int (*sDrmPanelMainPortHook)() = nullptr;
 int (*sDrmPanelMountTurnHook)(int port) = nullptr;
 void (*sDrmDisplaysChangedHook)() = nullptr;
-void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer& buffer, uint32_t w, uint32_t h) = nullptr;
+void (*sDrmPlatformSplashPaint)(int fd, uint32_t crtcId, uint32_t connId, const DrmBuffer& buffer, uint32_t w,
+                                uint32_t h) = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -833,7 +834,7 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
         return false;
     }
 
-    if (sDrmPlatformSplashPaint) sDrmPlatformSplashPaint(fd, connId, buf0, w, h);
+    if (sDrmPlatformSplashPaint) sDrmPlatformSplashPaint(fd, crtcId, connId, buf0, w, h);
 
     crtc.fb_id = buf0.fbId;
     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;

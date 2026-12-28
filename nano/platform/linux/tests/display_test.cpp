@@ -23,11 +23,14 @@
 
 #include "display/Display.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <functional>
 #include <map>
@@ -38,6 +41,7 @@
 
 #include <android/log.h>
 #include <drm.h>
+#include <drm_fourcc.h>
 #include <drm_mode.h>
 
 #include <cutils/properties.h>
@@ -75,6 +79,11 @@ struct Recorder {
     std::vector<std::string> boot;  // the boot picture's calls: a status key, "over"
     void (*stopHook)() = nullptr;    // run by stop() while the card is still Nano's, as drmStop does
     std::function<void()> onSplash;  // what the session does meanwhile
+    bool expects = false;     // expectPicture, as the splash found it
+    bool expected = false;
+    int over = 0;             // planes the splash finds over Nano's picture
+    int refuses = 0;          // times pictureOff is refused
+    int offs = 0;             // times it was asked
 
     std::string joined() const {
         std::string s;
@@ -90,6 +99,7 @@ class FakeKms : public Kms {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
         r_->active = r_->splashFindsDisplay && r_->splashesWithout-- <= 0;
         r_->splashed = true;
+        r_->expected = r_->expects;
         r_->flips.clear();   // the splash reads the keys afresh
         if (r_->onSplash) r_->onSplash();
     }
@@ -142,6 +152,17 @@ class FakeKms : public Kms {
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
     void bootStatus(const char* key) override { r_->boot.push_back(key); }
     void bootPictureOver() override { r_->boot.push_back("over"); }
+    void expectPicture(bool left) override { r_->expects = left; }
+    bool pictureOver() const override { return r_->over > 0; }
+    bool pictureOff() override {
+        r_->offs++;
+        if (r_->refuses > 0) {
+            r_->refuses--;
+            return false;
+        }
+        r_->over = 0;
+        return true;
+    }
     void setStopHook(void (*hook)()) override { r_->stopHook = hook; }
 
  private:
@@ -1278,6 +1299,165 @@ TEST(LeavePicture, OnlyWhatTheScreenShowsStays) {
     EXPECT_EQ(gClosed, 0u);
 }
 
+// Home from a game (CU-ARCD-19): the launcher's last picture is on the CRTC's own plane, or on one over it.
+namespace leftpicture {
+constexpr uint32_t kW = 8, kH = 4;
+struct Plane {
+    uint32_t id, crtc, fb;
+};
+std::vector<Plane> gPlanes;
+std::vector<uint32_t> gOff;      // the planes turned off, in order
+drm_mode_fb_cmd2 gFb;            // the framebuffer on the CRTC
+int gFb2Errno = 0;
+int gRefusePlane = 0;
+int gClosedHandles = 0;
+int gCard = -1;                  // a memory file: what the dumb map reads
+
+int card(int fd, unsigned long request, void* arg) {
+    if (fd != gCard) return -1;
+    if (request == DRM_IOCTL_MODE_GETCRTC) {
+        auto* c = static_cast<drm_mode_crtc*>(arg);
+        if (c->crtc_id != 85) return -1;
+        c->fb_id = 101;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_GETPLANERESOURCES) {
+        auto* r = static_cast<drm_mode_get_plane_res*>(arg);
+        auto* ids = reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(r->plane_id_ptr));
+        for (size_t i = 0; ids != nullptr && i < gPlanes.size() && i < r->count_planes; i++) ids[i] = gPlanes[i].id;
+        r->count_planes = gPlanes.size();
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_GETPLANE) {
+        auto* p = static_cast<drm_mode_get_plane*>(arg);
+        for (const Plane& it : gPlanes) {
+            if (it.id != p->plane_id) continue;
+            p->crtc_id = it.crtc;
+            p->fb_id = it.fb;
+            return 0;
+        }
+        return -1;
+    }
+    if (request == DRM_IOCTL_MODE_SETPLANE) {
+        auto* p = static_cast<drm_mode_set_plane*>(arg);
+        if (p->fb_id != 0) return -1;
+        if (gRefusePlane == static_cast<int>(p->plane_id)) {
+            errno = EBUSY;
+            return -1;
+        }
+        gOff.push_back(p->plane_id);
+        for (Plane& it : gPlanes)
+            if (it.id == p->plane_id) it.crtc = it.fb = 0;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_GETFB2) {
+        auto* f = static_cast<drm_mode_fb_cmd2*>(arg);
+        if (gFb2Errno != 0 || f->fb_id != 101) return -1;
+        *f = gFb;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_MAP_DUMB) {
+        static_cast<drm_mode_map_dumb*>(arg)->offset = 0;
+        return 0;
+    }
+    if (request == DRM_IOCTL_GEM_CLOSE) {
+        gClosedHandles++;
+        return 0;
+    }
+    return -1;
+}
+
+class LeftPictureTest : public ::testing::Test {
+ protected:
+    static constexpr uint32_t kPitch = kW * 4 + 32;   // not the buffer's own
+    void SetUp() override {
+        gPlanes = {{54, 85, 101}, {60, 85, 202}, {61, 0, 0}, {62, 99, 203}};
+        gOff.clear();
+        gFb2Errno = gRefusePlane = gClosedHandles = 0;
+        gFb = {};
+        gFb.fb_id = 101;
+        gFb.width = kW;
+        gFb.height = kH;
+        gFb.pixel_format = DRM_FORMAT_XRGB8888;
+        gFb.handles[0] = 7;
+        gFb.pitches[0] = kPitch;
+        gCard = memfd_create("card", 0);
+        ASSERT_TRUE(gCard >= 0);
+        for (uint32_t y = 0; y < kH; y++)
+            for (uint32_t x = 0; x < kPitch / 4; x++) {
+                const uint32_t px = 0xff000000u | (y << 8) | x;
+                ASSERT_EQ(write(gCard, &px, sizeof(px)), (ssize_t)sizeof(px));
+            }
+    }
+    void TearDown() override {
+        close(gCard);
+        gCard = -1;
+    }
+    bool copy() { return copyPicture(gCard, 85, to, kW, kH, kW * 4, card); }
+    bool untouched() const {
+        for (uint32_t px : to)
+            if (px != 0) return false;
+        return true;
+    }
+    uint32_t to[kW * kH] = {};
+};
+
+TEST_F(LeftPictureTest, TheCrtcsPictureIsCopiedRowByRow) {
+    ASSERT_TRUE(copy());
+    for (uint32_t y = 0; y < kH; y++)
+        for (uint32_t x = 0; x < kW; x++) EXPECT_EQ(to[y * kW + x], 0xff000000u | (y << 8) | x);
+    EXPECT_EQ(gClosedHandles, 1);
+    gFb.pixel_format = DRM_FORMAT_ARGB8888;
+    gFb.flags = DRM_MODE_FB_MODIFIERS;
+    gFb.modifier[0] = DRM_FORMAT_MOD_LINEAR;
+    EXPECT_TRUE(copy());
+}
+
+TEST_F(LeftPictureTest, NoOtherPictureIs) {
+    gFb.flags = DRM_MODE_FB_MODIFIERS;
+    gFb.modifier[0] = DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16);
+    EXPECT_FALSE(copy());
+    gFb.flags = 0;
+    gFb.pixel_format = DRM_FORMAT_NV12;
+    EXPECT_FALSE(copy());
+    gFb.pixel_format = DRM_FORMAT_XRGB8888;
+    gFb.width = kW - 1;                       // a program's own mode
+    EXPECT_FALSE(copy());
+    EXPECT_EQ(gClosedHandles, 3);             // none is kept
+    gFb.width = kW;
+    gFb.handles[0] = 0;                       // not the master: the kernel gives no handle
+    EXPECT_FALSE(copy());
+    gFb2Errno = EINVAL;
+    EXPECT_FALSE(copy());
+    EXPECT_TRUE(untouched());
+}
+
+TEST_F(LeftPictureTest, OnlyPlanesOverTheCrtcsOwnGoOff) {
+    std::vector<LeftPlane> over = planesOver(gCard, 85, card);
+    ASSERT_EQ(over.size(), 1u);
+    EXPECT_EQ(over[0].planeId, 60u);
+    EXPECT_TRUE(planesOff(gCard, &over, card));
+    EXPECT_EQ(gOff, std::vector<uint32_t>{60});
+    EXPECT_TRUE(over.empty());
+}
+
+TEST_F(LeftPictureTest, APlaneThatShowsSomethingElseByThenIsLeft) {
+    std::vector<LeftPlane> over = planesOver(gCard, 85, card);
+    gPlanes[1].fb = 204;
+    EXPECT_TRUE(planesOff(gCard, &over, card));
+    EXPECT_TRUE(gOff.empty());
+}
+
+TEST_F(LeftPictureTest, ARefusedPlaneStaysOnTheList) {
+    std::vector<LeftPlane> over = planesOver(gCard, 85, card);
+    gRefusePlane = 60;
+    EXPECT_FALSE(planesOff(gCard, &over, card));
+    EXPECT_EQ(over.size(), 1u);
+    gRefusePlane = 0;
+    EXPECT_TRUE(planesOff(gCard, &over, card));
+}
+}  // namespace leftpicture
+
 // DUAL-PANEL-b (CU-DUAL-PANEL-5): the main panel's connector, named for the session only when Nano
 // lit two panels and no output.
 TEST_F(FindConnectorTest, TheMainPanelOfTwo) {
@@ -1720,6 +1900,68 @@ TEST_F(ColourDisplayTest, ANanoBackFromAGameDoesNotCountAgain) {
     present();
     present();
     EXPECT_TRUE(rec.boot.empty());
+}
+
+// Home from a game (CU-ARCD-19): the launcher's last picture stays over Nano's until Nano's first frame
+// is on the screen, which the second present tells.
+TEST_F(ColourDisplayTest, TheLaunchsPictureGoesWithTheFirstLandedFlip) {
+    property_set(kMenuShownKey, "1");
+    property_set(kLeftPictureKey, "1");
+    rec.over = 1;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_TRUE(rec.expected);
+    EXPECT_FALSE(rec.expects);                // a panel lit later has none
+    EXPECT_EQ(propOr(kLeftPictureKey), "<unset>");   // for this Nano only
+    void (*first)() = rec.hook;
+    present();
+    EXPECT_EQ(rec.offs, 0);
+    present();
+    EXPECT_EQ(rec.offs, 1);
+    EXPECT_EQ(rec.over, 0);
+    EXPECT_TRUE(rec.hook != first);           // the colour's alone again: no cost afterwards
+    present();
+    EXPECT_EQ(rec.offs, 1);
+    EXPECT_TRUE(rec.boot.empty());            // not the boot's first menu
+}
+
+TEST_F(ColourDisplayTest, WithoutOneNothingIsCounted) {
+    property_set(kMenuShownKey, "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_FALSE(rec.expected);
+    void (*later)() = rec.hook;
+    present();
+    present();
+    EXPECT_TRUE(rec.hook == later);
+    EXPECT_EQ(rec.offs, 0);
+}
+
+TEST_F(ColourDisplayTest, ARefusedPlaneIsTriedAgain) {
+    property_set(kMenuShownKey, "1");
+    property_set(kLeftPictureKey, "1");
+    rec.over = 1;
+    rec.refuses = 2;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    for (int i = 0; i < 3; i++) present();
+    EXPECT_EQ(rec.over, 1);
+    present();
+    EXPECT_EQ(rec.over, 0);
+    EXPECT_EQ(rec.offs, 3);
+}
+
+// Quick Resume draws one frame and leaves: the plane would lie over the next game.
+TEST_F(ColourDisplayTest, ASingleFrameTakesTheLaunchsPictureOffToo) {
+    property_set(kMenuShownKey, "1");
+    property_set(kLeftPictureKey, "1");
+    rec.over = 1;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_TRUE(d->releaseForChild());
+    EXPECT_EQ(rec.over, 0);
+    EXPECT_EQ(rec.offs, 1);
 }
 
 TEST_F(ColourDisplayTest, TheBootPictureEndsBeforeItsBuffersGo) {

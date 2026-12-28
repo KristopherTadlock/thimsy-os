@@ -150,6 +150,11 @@ class Kms {
     // The boot screen's picture in the first buffers (BootPicture.h): its status line, and its end.
     virtual void bootStatus(const char*) {}
     virtual void bootPictureOver() {}
+    // The picture a launch left (kLeftPictureKey): whether the next splash is to go on from it. Otherwise
+    // the splash turns off whatever planes lie over Nano's.
+    virtual void expectPicture(bool) {}
+    virtual bool pictureOver() const { return false; }   // planes found at the splash still lie over Nano's
+    virtual bool pictureOff() { return true; }           // turns them off; false when one was refused
     // Called at drmStop's start with the card still Nano's (sDrmPlatformStopHook, beside the second
     // screen's own); nullptr: none.
     virtual void setStopHook(void (*hook)()) = 0;
@@ -324,6 +329,24 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
 // screen then goes dark at the close, as before. The kernel also puts its console there once no file of the card is
 // open, so the session holds one through a launch (thimsy-session's Launch module).
 bool leavePicture(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
+
+// Home from a game (CU-ARCD-19). The game's plane hook gave the launcher's last picture up (`keep on`), so
+// it is still on the screen when Nano comes: on a plane over Nano's own, or, where a plane turned the game,
+// on the CRTC's primary plane, which Nano's first mode set replaces. The session writes the key as a launch
+// ends; Nano takes it back as its scanout begins, so one that comes after a crash clears the screen instead.
+constexpr const char kLeftPictureKey[] = "sys.thimsy.launch.picture";
+struct LeftPlane {
+    uint32_t planeId = 0;
+    uint32_t fbId = 0;
+};
+// The planes that show something on crtcId besides its own framebuffer.
+std::vector<LeftPlane> planesOver(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
+// Turns off those that still show what they did; the ones done leave the list. False when one was refused.
+bool planesOff(int drmFd, std::vector<LeftPlane>* planes, IoctlFn ioctlFn);
+// Copies what crtcId shows into a w x h XRGB8888 buffer, before the mode set that puts the buffer there. Only
+// a linear 32-bit picture of that size; false for any other, with the buffer as it was. The caller is the
+// card's master.
+bool copyPicture(int drmFd, uint32_t crtcId, void* to, uint32_t w, uint32_t h, uint32_t pitch, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
 // connector Nano lit its menu on when it lit two or more panels and not the output, else "". The
