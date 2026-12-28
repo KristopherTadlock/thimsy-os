@@ -16,13 +16,16 @@
 
 // nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
 // picture waits for the sound, when a film is over, when its sound is fetched again, how a turned picture is
-// shown, and what of a picture its memory holds.
+// shown, what of a picture its memory holds, and which colours its samples are.
 #include <gtest/gtest.h>
+
+#include <algorithm>
 
 #include "NanoVideoGuard.h"
 
 using nanovideo::decoderTurn;
 using nanovideo::FilmEnd;
+using nanovideo::fullRange;
 using nanovideo::kBrokenSoundTries;
 using nanovideo::kSecNs;
 using nanovideo::PicturePace;
@@ -36,6 +39,8 @@ using nanovideo::SoundClock;
 using nanovideo::soundRejoins;
 using nanovideo::StallClock;
 using nanovideo::storedCorner;
+using nanovideo::YuvToRgb;
+using nanovideo::yuvToRgb;
 
 namespace {
 
@@ -44,6 +49,17 @@ constexpr int64_t kMs = 1000000;
 // Pictures every 40 ms from FROM to TO.
 void play(RebuildBudget& b, int64_t from, int64_t to) {
     for (int64_t t = from; t <= to; t += 40 * kMs) b.picture(t);
+}
+
+// What the shader makes of a sample with these three bytes, as bytes again.
+void expectRgb(const YuvToRgb& m, int y, int cb, int cr, int r, int g, int b) {
+    const float in[3] = {(float)y / 255.0f - m.off[0], (float)cb / 255.0f - m.off[1],
+                         (float)cr / 255.0f - m.off[2]};
+    const int want[3] = {r, g, b};
+    for (int i = 0; i < 3; i++) {
+        const float out = m.mat[i] * in[0] + m.mat[3 + i] * in[1] + m.mat[6 + i] * in[2];
+        EXPECT_NEAR(std::min(std::max(out, 0.0f), 1.0f) * 255.0f, (float)want[i], 1.5f) << "colour " << i;
+    }
 }
 
 }  // namespace
@@ -464,4 +480,50 @@ TEST(NanoVideoPlane, NonsenseHoldsNothing) {
     EXPECT_EQ(planeFit(640, 64, 1, 0, 10, 64, 10).rows, 0);   // below it
     EXPECT_EQ(planeFit(30, 64, 1, 0, 0, 64, 10).rows, 0);     // not one whole line
     EXPECT_EQ(planeFit(640, 64, 2, 2147483647, 2147483647, 2147483647, 2147483647).rows, 0);
+}
+
+// A phone's recording: MP4 often says nothing, and the decoder finds the range in the picture stream.
+TEST(NanoVideoRange, TheDecodersWordCountsBeforeTheTracks) {
+    EXPECT_TRUE(fullRange(1, false));
+    EXPECT_TRUE(fullRange(1, true));
+    EXPECT_FALSE(fullRange(2, true));
+    EXPECT_FALSE(fullRange(2, false));
+}
+
+TEST(NanoVideoRange, ADecoderThatSaysNothingLeavesItToTheTrack) {
+    for (int told : {0, 3, -1, 65535}) {
+        EXPECT_TRUE(fullRange(told, true)) << told;
+        EXPECT_FALSE(fullRange(told, false)) << told;
+    }
+}
+
+TEST(NanoVideoColours, LimitedRangeBt601) {
+    const YuvToRgb m = yuvToRgb(false, false);
+    expectRgb(m, 16, 128, 128, 0, 0, 0);
+    expectRgb(m, 235, 128, 128, 255, 255, 255);
+    expectRgb(m, 81, 90, 240, 255, 0, 0);
+    expectRgb(m, 41, 240, 110, 0, 0, 255);
+}
+
+TEST(NanoVideoColours, LimitedRangeBt709) {
+    const YuvToRgb m = yuvToRgb(false, true);
+    expectRgb(m, 16, 128, 128, 0, 0, 0);
+    expectRgb(m, 235, 128, 128, 255, 255, 255);
+    expectRgb(m, 63, 102, 240, 255, 0, 0);
+    expectRgb(m, 32, 240, 118, 0, 0, 255);
+}
+
+// Dark and bright greys stay what they are, and colours are not made stronger.
+TEST(NanoVideoColours, FullRangeBt601) {
+    const YuvToRgb m = yuvToRgb(true, false);
+    for (int grey : {0, 8, 16, 128, 235, 245, 255}) expectRgb(m, grey, 128, 128, grey, grey, grey);
+    expectRgb(m, 76, 85, 255, 255, 0, 0);
+    expectRgb(m, 113, 118, 163, 162, 91, 95);
+}
+
+TEST(NanoVideoColours, FullRangeBt709) {
+    const YuvToRgb m = yuvToRgb(true, true);
+    for (int grey : {0, 8, 16, 128, 235, 245, 255}) expectRgb(m, grey, 128, 128, grey, grey, grey);
+    expectRgb(m, 54, 99, 255, 255, 0, 0);
+    expectRgb(m, 106, 122, 164, 163, 90, 95);
 }

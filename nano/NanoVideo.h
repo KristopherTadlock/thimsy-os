@@ -209,6 +209,9 @@ private:
     int mVideoTrack = -1;
     int mWidth = 0, mHeight = 0;               // as stored
     int mTurns = 0;                            // quarter turns clockwise the file asks for; set by the open
+    bool mTrackFull = false;                   // the track says full range; set by the open, before the worker
+    std::atomic<bool> mFullRange{false};       // how the YUV path draws: as the decoder says, else as the track
+    void takeTrackRange(AMediaFormat* fmt);    // the open; null: nothing is said
     std::atomic<float> mDisplayAspect{0.0f};   // intended DAR; 0 = use the coded pixel ratio
     double mDurationSec = 0.0;
 
