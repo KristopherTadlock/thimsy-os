@@ -41,7 +41,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   whole pad and drives "Thimsy Virtual Mouse", made on demand, with Android's controls: the left stick
   and the d-pad point, the right stick scrolls (without one nothing does), the bottom face button
   clicks, the top one right-clicks, the right one is Back (`KEY_BACK` on Thimsy Keys, as in Browser
-  Mode) and the left one held is Boost. Nothing else reaches the game; the function button, the
+  Mode) and the left one held is Boost. Nothing else reaches the game but L1, R1, Start and Select
+  once all four are held (RetroArch's menu); the function button, the
   device's own Back button, the hotkeys, Custom Button Actions (a gamepad button one taps is the
   game's, not a click), volume, the menu and the keyboard work as ever. The speeds are Nano's Mouse
   Mode rows (`persist.gammaos.gamepad.mouse_*`), and Global Sensitivity, Analog to D-Pad, D-Pad to
