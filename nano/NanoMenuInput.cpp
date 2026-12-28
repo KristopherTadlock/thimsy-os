@@ -121,6 +121,7 @@ void NanoMenu::openInputDevices() {
         }
     }
     closedir(dir);
+    kbdLocksRead();
 
     // Set up inotify to detect hotplugged and replaced input devices.
     // IN_DELETE is needed because gammapad may destroy+recreate device nodes
@@ -215,6 +216,7 @@ void NanoMenu::checkInputHotplug() {
                         char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
                         if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
                         mTouchPanels.erase(fd);   // a new device: its panel is read on its first touch event
+                        kbdLocksRead(fd);
                         ALOGI("Hotplugged + grabbed input device: %s", path);
                     }
                 }
@@ -302,6 +304,7 @@ void NanoMenu::checkInputHotplug() {
             char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
             if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
             mTouchPanels.erase(fd);   // a new device: its panel is read on its first touch event
+            kbdLocksRead(fd);
             ALOGI("Sweep: opened previously-missed input device %s", path);
         }
     }
@@ -2111,9 +2114,10 @@ void NanoMenu::inputEventsLost(int fd) {
     if (mLastKeyDownFd == fd) mLastKeyDownFd = -1;   // gone, or soon another device's number
     if (mNavFd == fd) {
         navRelease(NavDir::None);
-        mStickXTriggered = mStickYTriggered = false;
         mNavFd = -1;
     }
+    auto stick = mFdStick.find(fd);
+    if (stick != mFdStick.end()) stick->second.pushedX = stick->second.pushedY = false;
     if (mAnbernicFd == fd) mAnbernicHeld = mAnbernicArmed = false;
     mChordWaits.dropDevice(fd);   // the release may be among those lost: nothing runs
     if (mTouchFromPointer && mTouchDown && mPointerFd == fd) {   // a held click whose release may be lost: let go unless still held
@@ -3154,44 +3158,38 @@ static bool slideActionHas(const char* list, const char* act) {
     return false;
 }
 
-// Map a Linux evdev keycode from a physical (USB/BT) keyboard to a printable ASCII
-// codepoint for on-screen-keyboard text entry, honouring Shift for a US layout. Returns
-// 0 for non-printable keys (arrows, Enter, function keys) so callers fall through to the
-// normal navigation handling.
-int NanoMenu::kbdCodeToCp(int code, bool shift) {
-    switch (code) {
-        case KEY_A: return shift ? 'A' : 'a';   case KEY_B: return shift ? 'B' : 'b';
-        case KEY_C: return shift ? 'C' : 'c';   case KEY_D: return shift ? 'D' : 'd';
-        case KEY_E: return shift ? 'E' : 'e';   case KEY_F: return shift ? 'F' : 'f';
-        case KEY_G: return shift ? 'G' : 'g';   case KEY_H: return shift ? 'H' : 'h';
-        case KEY_I: return shift ? 'I' : 'i';   case KEY_J: return shift ? 'J' : 'j';
-        case KEY_K: return shift ? 'K' : 'k';   case KEY_L: return shift ? 'L' : 'l';
-        case KEY_M: return shift ? 'M' : 'm';   case KEY_N: return shift ? 'N' : 'n';
-        case KEY_O: return shift ? 'O' : 'o';   case KEY_P: return shift ? 'P' : 'p';
-        case KEY_Q: return shift ? 'Q' : 'q';   case KEY_R: return shift ? 'R' : 'r';
-        case KEY_S: return shift ? 'S' : 's';   case KEY_T: return shift ? 'T' : 't';
-        case KEY_U: return shift ? 'U' : 'u';   case KEY_V: return shift ? 'V' : 'v';
-        case KEY_W: return shift ? 'W' : 'w';   case KEY_X: return shift ? 'X' : 'x';
-        case KEY_Y: return shift ? 'Y' : 'y';   case KEY_Z: return shift ? 'Z' : 'z';
-        case KEY_1: return shift ? '!' : '1';   case KEY_2: return shift ? '@' : '2';
-        case KEY_3: return shift ? '#' : '3';   case KEY_4: return shift ? '$' : '4';
-        case KEY_5: return shift ? '%' : '5';   case KEY_6: return shift ? '^' : '6';
-        case KEY_7: return shift ? '&' : '7';   case KEY_8: return shift ? '*' : '8';
-        case KEY_9: return shift ? '(' : '9';   case KEY_0: return shift ? ')' : '0';
-        case KEY_SPACE:      return ' ';
-        case KEY_MINUS:      return shift ? '_' : '-';
-        case KEY_EQUAL:      return shift ? '+' : '=';
-        case KEY_LEFTBRACE:  return shift ? '{' : '[';
-        case KEY_RIGHTBRACE: return shift ? '}' : ']';
-        case KEY_SEMICOLON:  return shift ? ':' : ';';
-        case KEY_APOSTROPHE: return shift ? '"' : '\'';
-        case KEY_GRAVE:      return shift ? '~' : '`';
-        case KEY_BACKSLASH:  return shift ? '|' : '\\';
-        case KEY_COMMA:      return shift ? '<' : ',';
-        case KEY_DOT:        return shift ? '>' : '.';
-        case KEY_SLASH:      return shift ? '?' : '/';
-        default:             return 0;
+// See NanoMenu.h. Read after a device is opened and as the overlay is raised (its keys went to the game until
+// then); in between the locks follow the events. EVIOCGLED also drops the lamps' own queued events, which
+// its answer includes.
+void NanoMenu::kbdLocksRead(int openedFd) {
+    constexpr size_t kBits = 8 * sizeof(unsigned long);
+    struct Lamps { bool caps = false, num = false, capsLit = false, numLit = false; };
+    auto lampsOf = [this](int fd) {
+        Lamps l;
+        if (fd < 0 || fdPlayer(fd) != 0) return l;
+        unsigned long has[(LED_CNT + kBits - 1) / kBits] = {}, lit[(LED_CNT + kBits - 1) / kBits] = {};
+        auto bit = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        if (ioctl(fd, EVIOCGBIT(EV_LED, sizeof(has)), has) < 0) return l;
+        if (!bit(has, LED_CAPSL) && !bit(has, LED_NUML)) return l;
+        if (ioctl(fd, EVIOCGLED(sizeof(lit)), lit) < 0) return l;
+        l.caps = bit(has, LED_CAPSL);
+        l.num = bit(has, LED_NUML);
+        l.capsLit = bit(lit, LED_CAPSL);
+        l.numLit = bit(lit, LED_NUML);
+        return l;
+    };
+    if (openedFd >= 0) {
+        const Lamps l = lampsOf(openedFd);
+        if (!l.caps && !l.num) return;
     }
+    Lamps all;
+    for (int fd : mInputFds) {
+        const Lamps l = lampsOf(fd);
+        all.num = all.num || l.num;
+        all.capsLit = all.capsLit || l.capsLit;
+        all.numLit = all.numLit || l.numLit;
+    }
+    mKbdLocks.fromLamps(all.capsLit, all.num, all.numLit);
 }
 
 void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
@@ -3314,10 +3312,15 @@ int NanoMenu::fdPlayer(int fd) {
 // NR-5 (and NM-9): a device's stick axis ranges, read once per fd (EVIOCGABS), so the runner scales a
 // stick from what the axis really reports: the built-in pad's 0..255 and a slot device's -32768..32767
 // alike (nanoslots::stickEvent). Dropped with mFdPlayer when the fd closes or is reopened.
-const nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
+nanoslots::StickRanges& NanoMenu::stickRangesOf(int fd) {
     nanoslots::StickRanges& r = mFdStick[fd];
     if (r.read) return r;
     r.read = true;
+    if (fd == mMenuFeedFd) {   // padd's tap, no device to ask: Thimsy Gamepad's own scale (Calibrate.h)
+        r.x = r.y = {-32768, 32767};
+        return r;
+    }
+    r.stick = nanoabxy::isStickFd(fd);
     auto range = [fd](int code, nanoslots::AbsRange* out) {
         struct input_absinfo info = {};
         if (ioctl(fd, EVIOCGABS(code), &info) == 0 && info.maximum > info.minimum) {
@@ -3837,6 +3840,10 @@ void NanoMenu::pollInput() {
         fdsWithFeed.push_back(mMenuFeedFd);
     }
     const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
+    // stickRangesOf(stickFd), looked up at a device's first stick event of the pass, as menuFd below. It stays
+    // good for the walk: only a sleep closes devices, and that ends the walk.
+    nanoslots::StickRanges* stick = nullptr;
+    int stickFd = -1;
     for (int fd : inputFds) {
         // fdMenuAllowed(fd) for this fd, looked up when its first event of the pass arrives: a device's
         // player does not change inside a pass, and the lookup (a std::map find) must not run per event
@@ -3881,6 +3888,9 @@ void NanoMenu::pollInput() {
                     continue;
                 }
             }
+            // A physical keyboard's Caps Lock and Num Lock, whatever takes the key below.
+            if (!mKeyReplaying && (ev.type == EV_LED || (ev.type == EV_KEY && nanokbd::isLockKey(ev.code))) && fdPlayer(fd) == 0)
+                mKbdLocks.event(ev.type, ev.code, ev.value);
             // Any button edge counts as user activity for the idle frame-rate
             // timer. EV_KEY only fires on real state changes, so this cannot
             // be kept alive by analog-stick noise (sticks go through navPress
@@ -4268,7 +4278,7 @@ void NanoMenu::pollInput() {
             // wheel to list scrolling, and turn clicks into taps through the existing touch
             // hit-test. nano already opens+grabs any plugged-in mouse, so these events already
             // arrive here; without this they fall through unhandled. Standard relative mice use
-            // EV_REL (absolute pointers report ABS_X/Y and go through the stick path).
+            // EV_REL (an absolute pointer's ABS_X/Y do nothing: it is no stick, nanoabxy::isStickFd).
             // A touch-only pop-up, toast or clock that came by itself over a game (Dual Screen): the mouse
             // stays the game's (sys.gammaos.nano.mouse_hold 0, panelTouchSync), so Nano does not read it
             // too; a click would otherwise answer the pop-up and click the game (review51).
@@ -4681,10 +4691,11 @@ void NanoMenu::pollInput() {
             // other keys don't participate in the repeat scheduler.
             if (ev.type == EV_KEY && ev.value == 0) {
                 switch (ev.code) {
-                case KEY_UP:    navRelease(NavDir::Up);    break;
-                case KEY_DOWN:  navRelease(NavDir::Down);  break;
-                case KEY_LEFT:  navRelease(NavDir::Left);  break;
-                case KEY_RIGHT: navRelease(NavDir::Right); break;
+                // The number pad's arrows too, whatever Num Lock is by now (keypadArrow made the press).
+                case KEY_UP:    case KEY_KP8: navRelease(NavDir::Up);    break;
+                case KEY_DOWN:  case KEY_KP2: navRelease(NavDir::Down);  break;
+                case KEY_LEFT:  case KEY_KP4: navRelease(NavDir::Left);  break;
+                case KEY_RIGHT: case KEY_KP6: navRelease(NavDir::Right); break;
                 case BTN_SOUTH: if (mOskActive) oskARelease(); break;
                 case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT:   // the other one may still be down
                     mKbdShiftHeld = keyHeld(KEY_LEFTSHIFT) || keyHeld(KEY_RIGHTSHIFT); break;
@@ -4731,8 +4742,12 @@ void NanoMenu::pollInput() {
                 if (mOskActive) {
                     if (ev.code == KEY_BACKSPACE) { oskBackspace(); continue; }
                     if (ev.code == KEY_TAB) continue;   // Tab = options elsewhere; no-op in the OSK
-                    int cp = kbdCodeToCp(ev.code, mKbdShiftHeld);
+                    const int cp = nanokbd::codepoint(ev.code, mKbdShiftHeld, mKbdLocks);
                     if (cp) { oskInsertCp((uint32_t)cp); continue; }
+                    // The number pad's arrows with Num Lock off. Under a touch-only menu the arrows are the
+                    // game's (the pad gate above), so these are nobody's there.
+                    const int arrow = mDualTouchOnly ? 0 : nanokbd::keypadArrow(ev.code, mKbdLocks);
+                    if (arrow) ev.code = (uint16_t)arrow;
                 }
                 if (ev.value == 1) {
                     // Setup wizard intercepts all input when active.
@@ -5152,32 +5167,21 @@ void NanoMenu::pollInput() {
                     if (ev.value < 0)      navPress(NavDir::Up);
                     else if (ev.value > 0) navPress(NavDir::Down);
                     else                   navRelease(NavDir::None);
-                } else if (ev.code == ABS_X) {
-                    // Left stick X: horizontal navigation
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickXTriggered) {
-                        navPress(NavDir::Left);
-                        mStickXTriggered = true;
-                    } else if (ev.value > threshold && !mStickXTriggered) {
-                        navPress(NavDir::Right);
-                        mStickXTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickXTriggered) navRelease(NavDir::None);
-                        mStickXTriggered = false;
+                } else if (ev.code == ABS_X || ev.code == ABS_Y) {
+                    // The left stick, on its own axis's range and only from a device that has one.
+                    if (!stick || stickFd != fd) {
+                        stick = &stickRangesOf(fd);
+                        stickFd = fd;
                     }
-                } else if (ev.code == ABS_Y) {
-                    // Left stick Y: signed range -32768..32767, 90% deadzone
-                    // Threshold naturally filters touchscreen ABS_Y (max ~960)
-                    int threshold = 29490; // 90% of 32767
-                    if (ev.value < -threshold && !mStickYTriggered) {
-                        navPress(NavDir::Up);
-                        mStickYTriggered = true;
-                    } else if (ev.value > threshold && !mStickYTriggered) {
-                        navPress(NavDir::Down);
-                        mStickYTriggered = true;
-                    } else if (ev.value > -threshold && ev.value < threshold) {
-                        if (mStickYTriggered) navRelease(NavDir::None);
-                        mStickYTriggered = false;
+                    nanoslots::StickTarget at;
+                    if (nanoslots::stickEvent(*stick, ev.code, ev.value, &at)) {
+                        const bool x = ev.code == ABS_X;
+                        switch (nanoslots::menuStickStep(at.value, x ? &stick->pushedX : &stick->pushedY)) {
+                        case nanoslots::StickStep::Minus: navPress(x ? NavDir::Left : NavDir::Up); break;
+                        case nanoslots::StickStep::Plus:  navPress(x ? NavDir::Right : NavDir::Down); break;
+                        case nanoslots::StickStep::LetGo: navRelease(NavDir::None); break;
+                        case nanoslots::StickStep::None:  break;
+                        }
                     }
                 }
             }

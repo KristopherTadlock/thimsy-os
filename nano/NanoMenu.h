@@ -55,6 +55,7 @@
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
+#include "NanoKeyboardText.h"   // what a physical keyboard's keys type
 #include "NanoTouch.h"
 #include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
@@ -1745,8 +1746,10 @@ private:
     std::map<int, int> mFdPlayer;
     int mAnySlotCache = -1;        // anySlotFd() cached: -1 unknown, else 0/1 (one lookup per event)
     int fdPlayer(int fd);          // mFdPlayer[fd], classifying on first sight
-    std::map<int, nanoslots::StickRanges> mFdStick;   // NR-5: each fd's stick axis ranges, read once (dropped with mFdPlayer)
-    const nanoslots::StickRanges& stickRangesOf(int fd);
+    // NR-5: each fd's stick axis ranges, read once, and whether its left stick is pushed in the menus (dropped
+    // with mFdPlayer).
+    std::map<int, nanoslots::StickRanges> mFdStick;
+    nanoslots::StickRanges& stickRangesOf(int fd);
     bool anySlotFd();              // a slot device (player 1..16) is open now
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
@@ -1824,10 +1827,6 @@ private:
 
     // Vertical menu scroll for submenus with more items than fit on screen
     int mMenuScrollTop;     // first visible item index
-
-    // Analog stick state
-    bool mStickYTriggered; // prevents repeat until stick returns to center
-    bool mStickXTriggered; // prevents repeat for horizontal axis
 
     // Gamepad Test / Calibration screens (Settings > Gamepad > Calibrate & Test).
     // While active, pollInput mirrors every raw button/axis into these maps so the
@@ -7544,7 +7543,10 @@ private:
     int     mTouchInputOff = -1;                // Touch Input set to Off (Nano ignores the touchscreen); -1 = not read yet
     bool    mKbdShiftHeld = false;              // physical-keyboard shift state (for OSK typing)
     void    drawPointerCursor();                // draw the mouse cursor overlay (NanoMenuRender.cpp)
-    int     kbdCodeToCp(int code, bool shift);  // USB-keyboard keycode -> printable codepoint (0 = none)
+    nanokbd::Locks mKbdLocks;                   // physical-keyboard Caps Lock and Num Lock (NanoKeyboardText.h)
+    // The connected keyboards' lamps, read into mKbdLocks. openedFd: a device just plugged in, and nothing is
+    // read when it has no such lamp (a pad); -1: read.
+    void    kbdLocksRead(int openedFd = -1);
     // Multi-touch slot tracking (Type-B), per touchscreen: the pinch-zoom and the two- and three-finger
     // taps. mTouchId/SX/SY are the contacts of the panel the gesture is on (mTouchPanelFd).
     static constexpr int kTouchSlots = 5;
