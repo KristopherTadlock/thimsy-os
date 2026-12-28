@@ -1581,10 +1581,12 @@ class DockedDozeWake(SessionCase):
 
 class DockedDozeKeys(SessionCase):
     """The keys while the device dozes, as it also does for a running scrape: a volume key pressed in a
-    bag changes nothing, and Power held long enough for a menu wakes it like a tap."""
+    bag changes nothing, and Power held long enough for a menu wakes it like a tap. A monitor is plugged in:
+    the DisplayRoute module reads its connector again as a game starts."""
 
     @classmethod
     def prepare(cls, r: Root) -> None:
+        DockedOutput.prepare.__func__(cls, r)
         r.write("/sys/class/power_supply/ac/type", "Mains\n")
         r.write("/sys/class/power_supply/ac/online", "1\n")
 
@@ -1592,8 +1594,12 @@ class DockedDozeKeys(SessionCase):
         return self.r.read("/sys/class/backlight/backlight/brightness").strip()
 
     def doze(self) -> None:
-        self.set_prop("sys.thimsy.display.hdmi", "1")
-        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        if self.prop("sys.thimsy.display.docked") != "1":
+            wait_for(lambda: self.prop("sys.thimsy.display.external") == "1", what="the display keys at start")
+            self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+            DockedOutput.hotplug(self)
+            wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+            wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked")
         if self.prop("sys.thimsy.dock.idle") != "1":
             self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
             wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
