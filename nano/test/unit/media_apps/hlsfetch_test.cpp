@@ -368,9 +368,9 @@ TEST_F(HlsFetchTest, AFilmWaitsForTheNetwork) {
 // It stays away: the film ends where it is and does not go on with what comes later.
 TEST_F(HlsFetchTest, AFilmEndsWhenTheNetworkStaysAway) {
     NanoHls::setRetryTimes(std::chrono::milliseconds(500), std::chrono::milliseconds(20));
-    RouteServer s([](const std::string& path, const std::string&) {
+    RouteServer s([&](const std::string& path, const std::string&) {
         Reply r;
-        r.drop = path == "/b.ts";
+        r.drop = path == "/b.ts" || (path == "/v.m3u8" && s.hits("/b.ts") > 0);
         r.body = path == "/v.m3u8"
                 ? "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n" : path;
         return r;
@@ -382,6 +382,25 @@ TEST_F(HlsFetchTest, AFilmEndsWhenTheNetworkStaysAway) {
     EXPECT_TRUE(h.finished());
     EXPECT_GT(s.hits("/b.ts"), 2);
     EXPECT_EQ(s.hits("/c.ts"), 0);
+}
+
+// The network is there (the list comes) and two segments never do: only they are missing, and the second one
+// is not waited for again.
+TEST_F(HlsFetchTest, AFilmPassesSegmentsThatNeverCome) {
+    NanoHls::setRetryTimes(std::chrono::milliseconds(500), std::chrono::milliseconds(20));
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        r.drop = path == "/b.ts" || path == "/c.ts";
+        r.body = path == "/v.m3u8"
+                ? "#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXTINF:6,\nd.ts\n#EXT-X-ENDLIST\n" : path;
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    NanoHls h(s.url("/v.m3u8"));
+    ASSERT_TRUE(h.start());
+    EXPECT_EQ(readAll(h), "/a.ts/d.ts");
+    EXPECT_GT(s.hits("/b.ts"), 2);
+    EXPECT_EQ(s.hits("/c.ts"), 1);
 }
 
 // Part of a segment may be with the reader already: the rest is lost, and it is not fetched again behind it.

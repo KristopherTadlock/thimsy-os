@@ -400,7 +400,7 @@ void NanoHls::fetchThread() {
         if (lastSeq < 0) lastSeq = pl.mediaSeq + (int64_t)mediafetch::firstSegment(pl) - 1;
 
         bool fetchedAny = false;
-        bool lookingOn = false;   // behind lost segments of a live list, for one that comes
+        bool lookingOn = false;   // behind lost segments, for one that comes
         double upTo = 0.0;   // the list's seconds up to this segment's end: about as long as a server keeps it
         for (size_t i = 0; i < pl.segments.size(); i++) {
             const mediafetch::Segment& seg = pl.segments[i];
@@ -416,21 +416,26 @@ void NanoHls::fetchThread() {
             if (got == Fetched::kLost && !lookingOn) {
                 if (seq != lostSeq) { lostSeq = seq; lostAt = Clock::now(); }
                 // A film's segments stay on the server: the same one again until it comes. When the network
-                // stays away the film ends here; it does not go on somewhere later in the story. Known limit: it
-                // ends too when only this segment never comes.
+                // stays away the film ends here; it does not go on somewhere later in the story.
                 for (int tries = 1; pl.endList && got == Fetched::kLost &&
                                     Clock::now() - lostAt < retryTimes().limit; tries++) {
                     pauseBeforeTry(tries);
                     if (mStop.load()) break;
                     got = fetchOne(seg);
                 }
-                // A live channel's list is asked again first: it says whether the segment is still there.
-                if (got == Fetched::kLost && (pl.endList || Clock::now() - lostAt < retryTimes().limit / 2)) {
-                    if (pl.endList && !mStop.load()) HLOGW("NanoHls: the network stays away, the film ends here");
-                    break;
+                if (got == Fetched::kLost && pl.endList) {
+                    if (mStop.load()) break;
+                    // The list says which it is: when it does not come either, the network is away.
+                    if (!mediafetch::looksLikePlaylist(fetchText(playlistUrl, /*playlistOnly=*/true).body)) {
+                        if (!mStop.load()) HLOGW("NanoHls: the network stays away, the film ends here");
+                        break;
+                    }
+                    got = fetchOne(seg);   // the network may have come back just now
+                } else if (got == Fetched::kLost && Clock::now() - lostAt < retryTimes().limit / 2) {
+                    break;   // a live channel's list is asked again first: it says whether the segment is still there
                 }
-                // For a minute the list came and this segment did not. Its neighbours may be as dead (an ad's
-                // pieces on a blocked server), so they get no minute each.
+                // All that time the list came and this segment did not. Its neighbours may be as dead (an ad's
+                // pieces on a blocked server), so they get no wait each.
                 lookingOn = got == Fetched::kLost;
             }
             if (got == Fetched::kCame) { fetchedAny = true; lookingOn = false; }
