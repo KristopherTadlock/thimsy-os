@@ -1215,7 +1215,7 @@ TEST(RouterMouseMode, WithAnalogToDpadTheStickIsStillThePointer) {
 TEST(RouterMouseMode, AxisToButtonDoesNotClick) {
     Arc a;
     plug(&a);
-    a.set(android::padxform::kAxisButtonsKey, "0:304:50:40", 1);
+    a.set(android::padxform::kAxisButtonsKey, "0:304:50:40:h", 1);
     a.mouseOn();
     send(&a, EV_ABS, ABS_X, kStickMax, 10);
     a.router->tick(10 * kMs);
