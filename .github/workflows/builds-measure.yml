@@ -1,0 +1,70 @@
+name: Builds, faster (measuring, not to be merged)
+on: push
+permissions: {contents: read}
+env:
+  THIMSY_TEST_JOBS: 4
+  THIMSY_CXX_JOBS: 4
+  THIMSY_IMAGE: linux
+  THIMSY_NEED_ALL: 1
+  THIMSY_NEED_FFMPEG: 1
+  THIMSY_NEED_FONTS: 1
+  THIMSY_NEED_HISTORY: 1
+  THIMSY_NEED_JAVA: 1
+  THIMSY_NEED_NANO_BASE: 1
+  THIMSY_NEED_SHARE_SERVERS: 1
+  THIMSY_NEED_USERNS: 1
+  THIMSY_GUARD_LOAD_MAX: 100000
+jobs:
+  again:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["tests/run.sh cxx && THIMSY_NANO_UNIT_LOGS=cxx tests/run.sh quick", "tests/run.sh scenarios", "tests/cmake.sh all"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; bash scripts/ci_host_libraries.sh >/dev/null
+          python3 tools/nano-tree/nano_tree.py fetch; python3 tools/nano-tree/nano_tree.py compose work/nano-composed; bash scripts/ci_fonts.sh work/test-fonts
+      - name: The first time
+        run: bash -c '${{ matrix.what }}' >/tmp/first.log 2>&1 || { tail -80 /tmp/first.log; exit 1; }
+      - name: Again after a change to two files
+        run: |
+          echo "// a change" >>nano/NanoMenuPS3Menu.cpp; echo "// a change" >>nano/NanoFileJob.cpp
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+          bash -c '${{ matrix.what }}' >/tmp/second.log 2>&1 || { grep -aE "^FAIL|FAILED" /tmp/second.log; tail -30 /tmp/second.log; }
+  lanes:
+    strategy:
+      fail-fast: false
+      matrix: {try: [1, 2]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; bash scripts/ci_host_libraries.sh >/dev/null
+          python3 tools/nano-tree/nano_tree.py fetch; python3 tools/nano-tree/nano_tree.py compose work/nano-composed; bash scripts/ci_fonts.sh work/test-fonts
+      - name: Three lanes on one machine
+        run: |
+          mkdir -p ~/lanes; chmod 755 ~
+          cat >~/lanes/run <<'S'
+          #!/bin/bash
+          # run NAME COMMAND...: with a /tmp and a home of its own
+          name=$1; shift; d=$L/$name; mkdir -p $d/tmp $d/home; chmod 1777 $d/tmp; chown -R "$U" $d
+          mount --bind $d/tmp /tmp; cd "$W"
+          s=$(date +%s)
+          for c; do t=$(date +%s); HOME=$d/home setpriv --reuid=$U --regid=$G --init-groups bash -c "$c" >>$d/log 2>&1; r=$?; echo "$name exit $r $(( ($(date +%s)-t)/6 ))/10 min: $c" | tee -a $L/results; done
+          S
+          chmod +x ~/lanes/run
+          export L=$HOME/lanes W=$PWD U=$(id -u) G=$(id -g); t=$(date +%s)
+          lane() { sudo --preserve-env unshare -m --propagation private bash ~/lanes/run "$@"; }
+          lane a "THIMSY_CXX_PART=nano tests/run.sh cxx" "THIMSY_NANO_UNIT_LOGS=cxx tests/run.sh quick" "THIMSY_NANO_UNIT_LOGS=cxx tests/run.sh slow -k padmerge56" "THIMSY_NANO_HOST=0 tests/run.sh nano" "THIMSY_CXX_PART=screen tests/run.sh cxx" &
+          lane b "tests/run.sh scenarios" "tests/run.sh linux" "tests/archives.sh" 'make -C linux/src/libthimsy-shade -j4 check-gl O=$HOME/shade-gl' &
+          lane c "THIMSY_CXX_PART=services tests/run.sh cxx" "tests/cmake.sh all" &
+          wait
+          echo "all: $(( ($(date +%s)-t)/6 ))/10 min"; cat ~/lanes/results
+          grep -aE "^(FAIL|ERROR): |\[  FAILED|FAILED:|\*\*\*Failed" ~/lanes/*/log | sort | uniq -c
+          ! grep -v "exit 0 " ~/lanes/results
