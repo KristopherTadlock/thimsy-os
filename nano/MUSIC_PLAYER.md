@@ -127,6 +127,12 @@ normal phone music player:
   playing. After a remote's button it waits until 2 minutes have passed since the last one, so
   that Play still works after a Pause or Stop (`NanoMediaKeys.h` `SleepHold`). A button pressed
   after that is dropped at the wake, not carried out.
+- Where the framework puts the screen off (the raised overlay, Android's home once an app has run; a
+  home that is not DRM-direct or does not grab input), `musicKeepsAwake` (NanoMenuMedia.cpp) holds the
+  same wakelock by the same rule, and the loop reads the buttons every 250 ms. Not behind a running app:
+  music minimised there holds no wakelock of Nano's, so after a Pause with the screen off the device may
+  sleep at once.
+- An Internet Radio station is kept on as a song is.
 
 ## Watchdog liveness (do not let sleep/park abort the process)
 The render watchdog (`startRenderWatchdog`, NanoMenuRender.cpp) aborts the process if
@@ -343,7 +349,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   queue) is now only for an explicit teardown.
 - Screen-off keeps the music playing (power button): pressing power during playback blanks
   the panel but does NOT drive the full system suspend (which would freeze the decoder /
-  AAudio threads). enterDrmSleep takes a keepAudio path (mMpQueue non-empty && isPlaying)
+  AAudio threads). enterDrmSleep takes a keepAudio path (mpLoaded && isPlaying: a song or a station)
   that holds /sys/power/wake_lock, polls at 250 ms, and runs the auto-advance, so the album
   keeps playing with the screen off and relights on the next press. The render watchdog is
   suppressed (mInDrmSleep) while the render thread is parked in the sleep loop, so it does

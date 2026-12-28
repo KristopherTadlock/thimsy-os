@@ -6398,6 +6398,8 @@ private:
     // Bluetooth AVRCP media control (NanoMediaBridge in system_server owns an
     // AVRCP-eligible MediaSession and bridges to these via system properties).
     bool mediaKeysTick(bool run = true);       // the remote's button and the player's state; true: a button came
+    int64_t mMediaKeyMs = 0;                   // uptimeMillis() of the remote's last button pollInput took
+    bool musicKeepsAwake(bool screenOff);      // screen off by the framework: the music holds the device up
     bool mpLoaded() const { return mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty(); }   // music or radio
     void nanoMediaDispatch(const char* cmd);   // one-shot transport command -> active player
     void nanoPublishMediaState();              // publish now-playing state + metadata for the bridge

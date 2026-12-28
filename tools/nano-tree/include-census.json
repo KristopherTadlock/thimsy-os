@@ -1125,7 +1125,8 @@
     "nano:NanoVideo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
-    "shim:compat/include/sys/system_properties.h"
+    "shim:compat/include/sys/system_properties.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuMinima.cpp": {

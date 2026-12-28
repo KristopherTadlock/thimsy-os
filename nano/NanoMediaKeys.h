@@ -30,8 +30,9 @@ std::string takeCommand(uint32_t& seen, Serial serial, Read read, Clear clear) {
 }
 
 // How long the device stays up with the screen off once its music no longer plays (NanoMenuInput.cpp
-// enterDrmSleep). The end of the queue lets it sleep soon. A button on the remote gives it longer: asleep,
-// the device hears no Play. The time counts from the last button, so it ends whatever was pressed.
+// enterDrmSleep, NanoMenuMedia.cpp musicKeepsAwake). The end of the queue lets it sleep soon. A button
+// on the remote gives it longer: asleep, the device hears no Play. The time counts from the last button,
+// so it ends whatever was pressed.
 class SleepHold {
 public:
     static constexpr int64_t kQuietMs = 2000;        // more than the gap between two tracks

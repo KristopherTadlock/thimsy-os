@@ -1385,8 +1385,9 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     // If music is actively playing, keep it playing with the screen off: blank the
     // panel but do NOT drive a full system suspend (which would freeze the decoder
     // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The
-    // user pressed power expecting the track to keep going, like any music player.
-    bool keepAudio = !mMpQueue.empty() && mMusicPlayer.isPlaying();
+    // user pressed power expecting the track to keep going, like any music player. A
+    // station too: on Android its open stream keeps the device up anyway.
+    bool keepAudio = mpLoaded() && mMusicPlayer.isPlaying();
     // Set when we have disabled BT LPM for this suspend so we can restore it on wake.
     bool btLpmDisabled = false;
     const bool btLpmFix = property_get_bool("persist.gammaos.nano.btlpmsleep", true);
@@ -1420,7 +1421,7 @@ bool NanoMenu::enterDrmSleep(bool alreadyAsleep) {
     setBrightnessViaHal(0);
     libraryWriterFlush();   // the Resume position from above: the battery may run out in the sleep
     // Drop to the powersave governor (lowest clocks) while the screen is off - audio
-    // decode + the 1Hz poll run comfortably there. Restored on wake. Publish the
+    // decode + the poll run comfortably there. Restored on wake. Publish the
     // screen-off state so the BT stability monitor reverts to powersave (not the
     // user's perf mode) if A2DP audio stops while the screen is off. Not while a
     // computer copies files over MTP (nanoScreenOffClock).
@@ -3803,7 +3804,7 @@ void NanoMenu::pollInput() {
         }
     }
     // A Bluetooth headphone's or car's button, and what it is told of the player (NanoMenuMedia.cpp).
-    if (mediaKeysTick()) mLastInputMs = android::uptimeMillis();   // AVRCP press counts as activity
+    if (mediaKeysTick()) mLastInputMs = mMediaKeyMs = android::uptimeMillis();   // AVRCP press counts as activity
 
     // Live controller Test / Calibration screens: keep redrawing so the analog
     // sticks/triggers animate, and exit on a ~1s Select hold (checked each frame

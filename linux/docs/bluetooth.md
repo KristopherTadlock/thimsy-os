@@ -255,8 +255,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
   Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
   nothing loaded (`kind` `none`), nothing is sent. The buttons work with music minimised behind a game
-  and in Nano's own sleep loop while a song plays there (`NanoMenu::mediaKeysTick`); after a Pause in
-  it, Play works for two minutes. A button nobody took in the sleep is dropped at the wake.
+  and in Nano's own sleep loop while a song or a station plays there (`NanoMenu::mediaKeysTick`); after
+  a Pause in it, Play works for two minutes. A button nobody took in the sleep is dropped at the wake.
 - Nano's `sys.gammaos.nano.media.*` keys and `/data/system/nano_media_meta.json` become the
   player's `PlaybackStatus`, `Metadata` (title, artist, album, length) and `Position`, sent to BlueZ
   as `PropertiesChanged`: the status and track on every change, the position with them and on a

@@ -35,6 +35,16 @@ class TheRemotesButtons(unittest.TestCase):
         self.assertNotIn("mLastInputMs", kept)
         self.assertNotIn("asleep = false", kept)
 
+    def test_a_station_is_kept_on_as_a_song_is(self):
+        """A station has no song queue: it played on in a dock's sleep, and no button reached it."""
+        self.assertIn("bool keepAudio = mpLoaded() && mMusicPlayer.isPlaying();", self.sleep)
+
+    def test_where_the_framework_puts_the_screen_off_they_work_on_after_a_pause(self):
+        loop = code("NanoMenu.cpp")
+        self.assertEqual(2, loop.count("if (musicKeepsAwake(screenOff)) {"))   # the overlay, the home
+        self.assertLess(loop.index("        pollInput();"), loop.index("if (musicKeepsAwake(screenOff)) {"))
+        self.assertIn("mMediaKeyMs = android::uptimeMillis();", code("NanoMenuInput.cpp"))
+
     def test_one_pressed_in_the_real_sleep_is_dropped_at_the_wake(self):
         after = self.sleep[self.sleep.index(self.loop) + len(self.loop):]
         self.assertIn("if (!keepAudio) mediaKeysTick(false);", after)

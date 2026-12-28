@@ -38,6 +38,7 @@
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
 
 // Exported by libc but declared only in the internal <sys/_system_properties.h>.
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
@@ -87,6 +88,25 @@ bool NanoMenu::mediaKeysTick(bool run) {
     if (run && !cmd.empty()) nanoMediaDispatch(cmd.c_str());
     nanoPublishMediaState();
     return !cmd.empty();
+}
+
+// Whether the music keeps the device up where the framework put the screen off (threadLoop: the resident
+// overlay, and a home without a sleep loop of its own), as enterDrmSleep does: while something plays,
+// and after it as long as SleepHold says, so that the remote's Play still works after its Pause. Takes
+// and releases the nano_music kernel wakelock (CAP_BLOCK_SUSPEND); asked on every pass, screen on too.
+bool NanoMenu::musicKeepsAwake(bool screenOff) {
+    static bool sHeld = false;
+    static mediakeys::SleepHold sHold;
+    // Between two tracks (mMpAdvancing) nothing plays for a moment; paused at the queue's end is no such gap.
+    const bool playing = mMusicPlayer.isPlaying() || (mMpAdvancing && !mMusicPlayer.isPaused());
+    if (mMediaKeyMs > 0) sHold.button(mMediaKeyMs);
+    const bool keep = screenOff && (sHeld ? !sHold.over(android::uptimeMillis(), playing) : playing);
+    if (keep == sHeld) return keep;
+    sHeld = keep;
+    sHold = mediakeys::SleepHold();   // its quiet time starts anew
+    int wl = open(keep ? "/sys/power/wake_lock" : "/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
+    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
+    return keep;
 }
 
 // Run one AVRCP transport command on whichever player is the foreground transport.
