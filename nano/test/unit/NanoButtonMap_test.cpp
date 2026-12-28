@@ -538,6 +538,29 @@ TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
     EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
     // No member line (padd is starting): the device's own.
     EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+    // The handheld's printed names (Linux: device.json's), for its own controls only: the RG ARC's C and Z
+    // are its stick clicks. A button they leave out keeps its name by position, and the codes stay.
+    const auto printed = [](int evdev) -> std::string {
+        switch (evdev) {
+            case 304: return "B";
+            case 305: return "A";
+            case 317: return "Z";
+            case 318: return "C";
+            default: return std::string();
+        }
+    };
+    const PadModel arc = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1), printed);
+    EXPECT_EQ("B", arc.labelOf(Phys::South));
+    EXPECT_EQ("A", arc.labelOf(Phys::East));
+    EXPECT_EQ("Z", arc.labelOf(Phys::L3));
+    EXPECT_EQ("C", arc.labelOf(Phys::R3));
+    EXPECT_EQ("Top", arc.labelOf(Phys::North));
+    EXPECT_EQ(buttonMapEvdev("FACE_SOUTH", plain), buttonMapEvdev("FACE_SOUTH", arc));
+    EXPECT_EQ("B", padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1, printed).labelOf(Phys::South));
+    EXPECT_EQ("A", padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2), printed).labelOf(Phys::South));   // the Xbox pad's own
+    DeviceId other = dev;
+    other.name = "Thimsy Player 2";   // no member yet: no handheld's buttons
+    EXPECT_EQ("Bottom", padModelForPadd(other, slots, {}, gp, -1, printed).labelOf(Phys::South));
     // A Bluetooth pad that tells no id (0000:0000): its own name and the names by position, not the RG
     // Cube's letters, the first of the handhelds' own pads.
     slots.members[1].vid = slots.members[1].pid = 0;

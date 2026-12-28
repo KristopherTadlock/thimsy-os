@@ -1283,7 +1283,7 @@ int gammapadRuleAxis(int code) {
 // D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 // Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
 // sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
-// of its buttons as it is, and an inverted or scaled stick is still that stick.
+// of its buttons as it is (chordRows has a row for each combo), and an inverted or scaled stick is still that stick.
 PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
     padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
     c.invertLeft = c.invertRight = false;
@@ -1813,7 +1813,7 @@ int paddPlayerOf(const DeviceId& dev) {
 
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
-                         int lastMemberId) {
+                         int lastMemberId, const std::function<std::string(int)>& printed) {
     PadModel m = padModelFor(dev, specs, gp);
     const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
     const nanoslots::Member* pick = nullptr;
@@ -1822,7 +1822,14 @@ PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
     if (!pick)
         for (const auto& it : members)
             if (!it.builtin) { pick = &it; break; }
-    if (!pick || pick->builtin) return m;
+    if (!pick || pick->builtin) {
+        if (!printed || (!pick && paddPlayerOf(dev) != 1)) return m;   // another player's device is no handheld's
+        for (const StandardButton& b : kStandardButtons) {
+            const std::string name = printed(b.evdev);
+            if (!name.empty()) m.label[(int)b.phys] = name;
+        }
+        return m;
+    }
     const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
     m.id = own.id;
     m.name = own.name;

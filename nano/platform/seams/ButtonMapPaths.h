@@ -21,6 +21,8 @@
 // this seam for it each time the map opens.
 #pragma once
 
+#include <string>
+
 namespace android {
 namespace bmap {
 struct ReaderPaths;   // NanoButtonMap.h
@@ -53,5 +55,14 @@ void buttonMapPaths(android::bmap::ReaderPaths* out);
 //   - Host: the firmware's.
 // A constant: no read, no file.
 bool axisTriggerHotkeys();
+
+// The name printed on the handheld's own button that sends evdev (a gamepad.rst code: BTN_SOUTH the
+// bottom one), for the pad service's device while its built-in controls are in hand
+// (bmap::padModelForPadd); "" when it is not known, and the button keeps its name by position.
+//   - Firmware: "": the built-in pad's names come from the button map's pads.json.
+//   - Linux: device.json's pad.labels (ro.thimsy.device.button_label.<button>, thimsy-prop boot).
+//   - Host: the firmware's.
+// One key read, on the menu thread when a pad's model is made; never per frame.
+std::string builtInButtonLabel(int evdev);
 
 }  // namespace nanoseam

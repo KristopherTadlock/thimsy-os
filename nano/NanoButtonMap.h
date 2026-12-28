@@ -638,10 +638,12 @@ int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag);
 int paddPlayerOf(const DeviceId& dev);
 // Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
 // names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
-// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or player 1's device with no external
+// pad: padModelFor's, with the names printed gives (the handheld's button that sends a gamepad.rst code ->
+// what is printed on it, "" for one it does not know; nanoseam::builtInButtonLabel).
 PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
                          const std::vector<PadSpec>& specs, const GamepadState& gp,
-                         int lastMemberId = -1);
+                         int lastMemberId = -1, const std::function<std::string(int)>& printed = nullptr);
 
 // Players with a member connected (standby/idle slots and waiting pads do
 // not count), from the slots file.

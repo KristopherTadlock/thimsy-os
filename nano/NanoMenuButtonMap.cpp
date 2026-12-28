@@ -170,7 +170,8 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
         m = bmap::padModelForSlot(player, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
     } else if (const int player = bmap::paddPlayerOf(dev)) {
         const nanoslots::Slots slots = readSlots();
-        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag),
+                                  nanoseam::builtInButtonLabel);
     } else {
         m = bmap::padModelFor(dev, padSpecs(), gp);
     }
