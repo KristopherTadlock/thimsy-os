@@ -64,7 +64,7 @@ class FlycastAppLaunch(util.TestCase):
         game = game[:game.index("\n}\n")]
         self.assertIn("cmd = toks.empty() ? nanolaunch::plainAppStartCommand(pkg)", game)
         cc = shipped(f"{NANO}/NanoControlCenter.cpp")
-        self.assertEqual(cc.count("self->startAppOnScreen("), 3)
+        self.assertEqual(cc.count("self->startAppOnScreen("), 2)   # beside the top app, and in its place
         self.assertIn("nanoseam::apps::launchOnDisplay(stopPkg, pkg, display);", shipped(f"{NANO}/NanoSdMove.cpp"))
         apps = shipped(f"{NANO}/platform/firmware/Apps.cpp")
         on_display = apps[apps.index("void launchOnDisplay("):]

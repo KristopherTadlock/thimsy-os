@@ -194,7 +194,8 @@ class Wiring(util.TestCase):
         (review: a process list can miss a process named otherwise). The DS/3DS screen profile comes
         after it (dslayout53 merge): these rules make the files the profile needs on a first game."""
         sync = function(shipped("NanoSdMove.cpp"), "void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {")
-        self.assertIn("    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));\n"
+        self.assertIn("    const bool kept = backgroundHas(pkg);", sync)
+        self.assertIn("    nanohotkeys::provisionBeforeLaunch(pkg, kept);\n"
                       "    nanodsl::beforeLaunch(pkg, !beside);\n}\n", sync)
         self.assertLess(sync.index("emuSettingsSync(card, pkg, true, false)"), sync.index("provisionBeforeLaunch"))
         self.assertNotIn("!emuSdMode()) return", sync)
@@ -213,8 +214,10 @@ class Wiring(util.TestCase):
     def test_an_app_opened_on_its_own_screen_is_made_ready_first(self):
         """The Control Center's three starts (RG DS) and the second screen's in Dual Screen went straight to
         `am start`: after a Clear Data the emulator had no hotkeys, and a new DS or 3DS screen layout was not
-        applied. All go through startAppOnScreen, the one caller of the two seam starts."""
+        applied. All go through startAppOnScreen, the one caller of the two seam starts but for the home's
+        way out (test_worker_exit.py)."""
         start = function(shipped("NanoSdMove.cpp"), "void NanoMenu::startAppOnScreen(")
+        leaving = function(shipped("NanoSdMove.cpp"), "void NanoMenu::firePanelStart() {")
         ready = start.index("emuSettingsSyncLaunch(pkg, true);")
         for call in ("wanted()", "nanoseam::apps::launchReplacing(", "nanoseam::apps::launchOnDisplay("):
             self.assertLess(ready, start.index(call), call)
@@ -224,14 +227,37 @@ class Wiring(util.TestCase):
                 continue
             text = util.slurp(os.path.join(nano, name), text=True)
             if name == "NanoSdMove.cpp":
-                text = text.replace(start, "")
+                text = text.replace(start, "").replace(leaving, "")
             for call in ("apps::launchReplacing(", "apps::launchOnDisplay(", "am start --display %d -n"):
                 self.assertNotIn(call, text, name)
-        cc = function(shipped("NanoControlCenter.cpp"), "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {")
-        for call in ("startAppOnScreen(cur, pkg, -1);", "startAppOnScreen(cur, pkg, td);", "startAppOnScreen(prev, pkg, bd);"):
-            self.assertRegex(cc, r"(?s)ccAppsRun\(\[[^\]]*\](?:\(\))? \{(?:(?!ccAppsRun).)*" + re.escape(call))   # never the render thread
+        cc = shipped("NanoControlCenter.cpp")
+        tap = function(cc, "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {")
+        for call in ("ccReplaceTopApp(cur, pkg, -1);", "ccReplaceTopApp(cur, pkg, td);"):
+            self.assertIn(call, tap)
+        for body, call in ((tap, "startAppOnScreen(prev, pkg, bd);"),
+                           (function(cc, "void NanoMenu::ccReplaceTopApp("), "startAppOnScreen(cur, pkg, display, ")):
+            self.assertRegex(body, r"(?s)ccAppsRun\(\[[^\]]*\] \{(?:(?!ccAppsRun).)*" + re.escape(call))   # never the render thread
         panel = function(shipped("NanoMenuOverlay.cpp"), "bool NanoMenu::panelLaunch(")
         self.assertLess(panel.index("std::thread(["), panel.index("startAppOnScreen("))
+
+    def test_the_app_being_replaced_keeps_the_pad_and_the_menu_until_the_new_one_is_ready(self):
+        """killing=1 keeps the Quick Menu away, and the preparation can wait seconds for a lock, with the old
+        game still in front: killing and everything that names the new app are written only right before the
+        old one is stopped, and not at all after a Back hold or another launch from the menu."""
+        cc = shipped("NanoControlCenter.cpp")
+        replace = function(cc, "void NanoMenu::ccReplaceTopApp(")
+        ready = replace.index("startAppOnScreen(cur, pkg, display, [&] {")
+        for write in ('property_set("sys.gammaos.nano.killing", "1");', "clearLaunchedGame();", "appSessionWrite(pkg);",
+                      "commitLaunch(names);", 'property_set("sys.gammaos.nano.app_launched", "1");'):
+            self.assertLess(ready, replace.index(write), write)
+            self.assertLess(replace.index("if (began) {"), replace.index(write), write)
+        self.assertIn("mGoHomeCount.load() == goHome && self->mLaunchGen.load() == launchGen;", replace)
+        self.assertLess(replace.index("if (!began) return;"), replace.index('property_set("sys.gammaos.nano.killing", "0");'))
+        tap = function(cc, "void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {")
+        for write in ("nano.killing", "appSessionWrite(", "commitLaunch(", "nano.app_launched"):
+            self.assertNotIn(write, tap)
+        # Which start a tap needs is read from launch_app, still the old app's: no other tap is taken till then.
+        self.assertLess(tap.index("mCcTopStart.load("), tap.index("dualstackHas(pkg)"))
 
     def test_an_app_that_runs_is_not_stopped_when_it_is_brought_to_a_screen(self):
         """emuSettingsSync stops the app it is asked to launch when the card's settings differ: right for a

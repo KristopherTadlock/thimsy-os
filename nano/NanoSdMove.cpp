@@ -3675,6 +3675,7 @@ std::string NanoMenu::emuSdSlotCard() {
 // runs already is only brought there, so it is not stopped for what the card has.
 void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
     if (pkg.empty()) return;
+    const bool kept = backgroundHas(pkg);   // before the waits: the home may be gone after them (panelLaunch)
     // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
     nanoseam::apps::waitWhileAppRefreshes(pkg);
     const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
@@ -3683,7 +3684,7 @@ void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
         property_get(kEmuSdCardProp, v, "");
         if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
     }
-    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));
+    nanohotkeys::provisionBeforeLaunch(pkg, kept);
     nanodsl::beforeLaunch(pkg, !beside);
 }
 
@@ -3691,8 +3692,8 @@ void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
 // Control Center's three (ccLaunchBottomApp) and the second screen's (panelLaunch). What every launch does
 // first (emuSettingsSyncLaunch), then the start; stopPkg, the app it replaces, stops only then, so its
 // screen is empty no longer than before. display < 0: the default display (a dual-stack app). wanted, when
-// given, is asked right before the start: false starts nothing. On a worker thread only: this can take
-// seconds.
+// given, is asked once, right before the start: false starts nothing. On a worker thread only: this can take
+// seconds. Nothing of the menu's is used after the preparation but what wanted uses.
 void NanoMenu::startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
                                 const std::function<bool()>& wanted) {
     nanoThreadNormalPriority();   // not the render thread's real-time priority, nor its children's
@@ -3700,11 +3701,30 @@ void NanoMenu::startAppOnScreen(const std::string& stopPkg, const std::string& p
     // Thimsy's Wii Remote layouts too, as the overlay's launch of Dolphin by itself has them.
     if (pkg == kDolphinPkg && !sdPkgRunning(pkg)) nanohotkeys::dolphinWiiBeforeLaunch();
     if (wanted && !wanted()) {
-        ALOGI("NanoMenu: %s is not started: closed or replaced while it was made ready", pkg.c_str());
+        ALOGI("NanoMenu: %s is not started from here: closed, replaced or started meanwhile", pkg.c_str());
         return;
     }
     if (display < 0) nanoseam::apps::launchReplacing(stopPkg, pkg);
     else nanoseam::apps::launchOnDisplay(stopPkg, pkg, display);
+}
+
+bool NanoMenu::panelStartWanted(uint32_t gen) const {
+    return mPanelAppGen.load(std::memory_order_acquire) == gen &&
+           mPanelAppGoneGen.load(std::memory_order_acquire) != gen;
+}
+
+// The home leaves for a game while the second screen's app is still being made ready (a lock can hold that
+// for seconds): the app starts now, as it is, or it would end with this process, never started. Its worker
+// starts nothing then. The token: ~NanoMenu waits a moment, so the start is on its way before the process ends.
+void NanoMenu::firePanelStart() {
+    const std::shared_ptr<PanelStart> start = std::move(mPanelStart);
+    mPanelStart.reset();
+    if (!start || !start->held.exchange(false) || !panelStartWanted(start->gen)) return;
+    ALOGI("NanoMenu: %s starts on the second screen now, the home is leaving", start->pkg.c_str());
+    std::thread([start, running = mWorkerExit.enter()] {
+        nanoThreadNormalPriority();
+        nanoseam::apps::launchOnDisplay("", start->pkg, start->display);
+    }).detach();
 }
 
 // A card new to this device (never synced here) that has emulator files while this device kept its

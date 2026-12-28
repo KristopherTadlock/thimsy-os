@@ -54,6 +54,29 @@ class WorkersHoldTheToken(unittest.TestCase):
             at = text.index(write)
             self.assertIn("if (quit()) return;", text[at - 300:at], write)
 
+    def test_an_app_for_the_second_screen_as_the_home_leaves_for_a_game(self):
+        """panelLaunch's thread makes the app ready first, which can wait seconds for a lock, while the boot
+        home leaves for a game: it wrote into the freed menu, or the process ended and the app never started."""
+        overlay = _read("NanoMenuOverlay.cpp")
+        launch = overlay[overlay.index("bool NanoMenu::panelLaunch("):]
+        launch = launch[:launch.index("\n}\n")]
+        self.assertIn("std::thread([this", launch)
+        self.assertEqual(without_token(launch), [])
+        self.assertIn("if (!quit()) mScreenStarts.fetch_sub(", launch)
+        # One of the two starts it, whichever takes `held`; the menu is only used while it is not taken.
+        self.assertIn("return start->held.exchange(false) && panelStartWanted(start->gen);", launch)
+        self.assertLess(launch.index("start->held.load()"), launch.index("startAppOnScreen("))
+        move = _read("NanoSdMove.cpp")
+        fire = move[move.index("void NanoMenu::firePanelStart() {"):]
+        fire = fire[:fire.index("\n}\n")]
+        self.assertLess(fire.index("held.exchange(false)"), fire.index("launchOnDisplay("))
+        ready = move[move.index("void NanoMenu::emuSettingsSyncLaunch("):]
+        ready = ready[:ready.index("\n}\n")]
+        self.assertEqual(ready.count("backgroundHas("), 1)   # reads the menu: before anything that waits
+        self.assertLess(ready.index("backgroundHas("), ready.index("waitWhileAppRefreshes("))
+        menu = _read("NanoMenu.cpp")
+        self.assertLess(menu.index("    firePanelStart();"), menu.index("IPCThreadState::self()->stopProcess();"))
+
 
 if __name__ == "__main__":
     unittest.main()

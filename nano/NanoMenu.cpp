@@ -4820,6 +4820,7 @@ bool NanoMenu::threadLoop() {
     }
 
     fireHeldLaunchTrigger();   // review X1: an app start still waiting for gammapad's answer goes before the process does
+    firePanelStart();          // and an app for the second screen that is still being made ready
 
     // The gamelist edits handed over above, written before the process goes. A card a computer is copying
     // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the

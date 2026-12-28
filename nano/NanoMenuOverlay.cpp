@@ -4926,9 +4926,16 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
     const std::string settingsCmd = settings ? amc : "";
     ALOGI("NanoMenu: %s on the panel (display %d)", pkg.c_str(), disp);
     panelAppAdopt(pkg);
-    const uint32_t gen = mPanelAppGen.load(std::memory_order_acquire);   // this launch
+    const auto start = std::make_shared<PanelStart>();
+    start->pkg = pkg;
+    start->display = disp;
+    start->gen = mPanelAppGen.load(std::memory_order_acquire);   // this launch
+    if (settings) mPanelStart.reset(); else mPanelStart = start;
     mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
-    std::thread([this, settingsCmd, oldPanel, pkg, disp, gen]() {
+    // The boot home can leave for a game meanwhile: ~NanoMenu waits for the token, and past that wait nothing
+    // here uses the menu (`held` is taken by then: firePanelStart).
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), settingsCmd, oldPanel, pkg,
+                 disp, start]() {
         if (!oldPanel.empty()) {
             nanolaunchguard::Input in;
             in.target = pkg;
@@ -4940,14 +4947,13 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
         }
         if (!settingsCmd.empty()) {
             (void)system(settingsCmd.c_str());
-        } else {
+        } else if (start->held.load()) {
             // Not when it was closed, or another app chosen, while it was made ready: it would cover that one.
-            startAppOnScreen("", pkg, disp, [this, gen] {
-                return mPanelAppGen.load(std::memory_order_acquire) == gen &&
-                       mPanelAppGoneGen.load(std::memory_order_acquire) != gen;
+            startAppOnScreen("", pkg, disp, [this, start] {
+                return start->held.exchange(false) && panelStartWanted(start->gen);
             });
         }
-        mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
+        if (!quit()) mScreenStarts.fetch_sub(1, std::memory_order_acq_rel);
     }).detach();
     if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
         overlayHide();   // back to the game, which keeps running beside the app

@@ -1395,6 +1395,17 @@ private:
     bool moveAppRequest(bool toMain, bool swap);
     void moveAppTick();                  // the answer, taken from panelAppTick
     void panelAppAdopt(const std::string& pkg);
+    // The app panelLaunch is making ready. Who takes `held` starts it: its worker, or the home as it leaves
+    // for a game (firePanelStart). Shared, since the worker can outlive the menu.
+    struct PanelStart {
+        std::atomic<bool> held{true};
+        std::string pkg;
+        int display = -1;
+        uint32_t gen = 0;                // its launch (mPanelAppGen)
+    };
+    std::shared_ptr<PanelStart> mPanelStart;   // the last one; the render thread's
+    bool panelStartWanted(uint32_t gen) const;   // not closed nor replaced since
+    void firePanelStart();
     bool mainScreenGame();
     bool panelAppToMonitorRestart();
     bool monitorAppToPanelRestart();
@@ -7056,6 +7067,9 @@ private:
     GLuint appIconTex(const std::string& pkg, bool everyFrame = false);
     int    ccAppAt(float px, float py);    // app-grid hit-test (design space) -> app index or -1
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
+    // The app replacing the top one (a dual-stack app, or one after a dual-stack app); display < 0: the default.
+    void   ccReplaceTopApp(const std::string& cur, const std::string& pkg, int display);
+    std::atomic<bool> mCcTopStart{false};  // such an app is being made ready: no other is taken meanwhile
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
     void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
     void   ccCloseBottomApp();             // the CC has ended: close the app opened from it, unless it is the main app now

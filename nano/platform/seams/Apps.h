@@ -65,9 +65,10 @@ int forceStopWithin(const std::string& package, int timeoutMs);
 // nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
 void allowAllFilesAccess(const std::string& package);
 
-// This and launchOnDisplay are called by NanoMenu::startAppOnScreen alone, which first does what every
-// launch does (tests/unit/test_hotkeys_first_game.py): a caller of its own would start an app without its
-// hotkeys, its card settings and its screen layout.
+// This and launchOnDisplay are called by NanoMenu::startAppOnScreen, which first does what every launch does
+// (tests/unit/test_hotkeys_first_game.py): a caller of its own would start an app without its hotkeys, its
+// card settings and its screen layout. The one other is firePanelStart, for an app startAppOnScreen was
+// still making ready when the home left.
 //
 // Starts `package`'s launcher activity on the default display, stopping `stopPackage` first when
 // it is another package ("" stops nothing): the Control Center's dual-stack launch, which replaces
