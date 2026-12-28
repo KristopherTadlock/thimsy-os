@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -823,6 +824,11 @@ void noLinksNoQuestions(Share& s) {
 
 constexpr char kMulti[] = "207 Multi-Status";
 
+struct Silence {
+    std::chrono::seconds time{0};
+    bool reads = true;
+};
+
 // A WebDAV server on 127.0.0.1 that knows the requests a case gave it, each with its answer, and says 404
 // to every other. A request is its method and path, and a PROPFIND's depth: "PROPFIND /dav/roms/ 1".
 class ScriptedDav {
@@ -868,6 +874,11 @@ class ScriptedDav {
     void redirect(const std::string& request, const std::string& path) {
         redirectTo(request, "http://127.0.0.1:" + std::to_string(port_) + path);
     }
+    // Nothing is said to a request for this long, or until the client goes. reads: its body is taken first.
+    void silent(const std::string& request, std::chrono::seconds time, bool reads = true) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        silences_[request] = Silence{time, reads};
+    }
 
     int asked(const std::string& request) {
         const std::lock_guard<std::mutex> hold(lock_);
@@ -903,6 +914,23 @@ class ScriptedDav {
         return in.substr(0, in.find(' ', path + 1)) + (depth.empty() ? "" : " " + depth);
     }
 
+    Silence silenceAt(const std::string& request) {
+        const std::lock_guard<std::mutex> hold(lock_);
+        const auto it = silences_.find(request);
+        return it != silences_.end() ? it->second : Silence();
+    }
+
+    void keepSilent(int c, std::chrono::seconds time) const {
+        const auto until = std::chrono::steady_clock::now() + time;
+        while (!stop_ && std::chrono::steady_clock::now() < until) {
+            struct pollfd p;
+            p.fd = c;
+            p.events = POLLRDHUP;
+            p.revents = 0;
+            if (poll(&p, 1, 50) > 0) return;
+        }
+    }
+
     // Reads one request to its end, body and all: a connection closed on unread bytes is reset.
     std::string requestOn(int c) {
         std::string in;
@@ -916,6 +944,7 @@ class ScriptedDav {
             if (need == std::string::npos && end != std::string::npos) {
                 need = end + 4 + strtoul(header(in, "Content-Length").c_str(), nullptr, 10);
                 if (!header(in, "Authorization").empty()) signIns_++;
+                if (!silenceAt(nameOf(in)).reads) break;
             }
         }
         return nameOf(in);
@@ -941,7 +970,9 @@ class ScriptedDav {
             patience.tv_sec = 5;
             patience.tv_usec = 0;
             setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
-            const std::string out = answerTo(requestOn(c));
+            const std::string request = requestOn(c);
+            keepSilent(c, silenceAt(request).time);
+            const std::string out = answerTo(request);
             size_t at = 0;
             while (at < out.size()) {
                 const ssize_t n = send(c, out.data() + at, out.size() - at, MSG_NOSIGNAL);
@@ -958,6 +989,7 @@ class ScriptedDav {
     std::atomic<int> signIns_{0};
     std::mutex lock_;
     std::map<std::string, std::string> answers_;
+    std::map<std::string, Silence> silences_;
     std::vector<std::string> asked_;
     std::thread thread_;
 };
@@ -1020,6 +1052,21 @@ void signInBehindARedirect(Share& s) {
     EXPECT_EQ(probed(o), "");
     EXPECT_EQ(plain.asked("PROPFIND /dav/ 0"), 2);
     EXPECT_EQ(plain.signIns(), 0);
+}
+
+// ---- How long an upload may be quiet -------------------------------------------------------------
+
+// What an upload of that many bytes came to, and in how many seconds. A server is given up after 3 s, and
+// has a second more for each quietStep bytes once it has them all.
+int timedUpload(ScriptedDav& s, const std::string& path, size_t size, uint64_t quietStep, double* seconds) {
+    Options o = s.options();
+    o.quietS = 3;
+    o.quietStep = quietStep;
+    Client c(o);
+    const auto start = std::chrono::steady_clock::now();
+    const int r = c.upload(path, std::string(size, 'x'));
+    *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return r;
 }
 
 }  // namespace
@@ -1124,6 +1171,37 @@ TEST(ShareServersScripted, ARedirectToTheSameSchemeIsFollowed) {
     EXPECT_EQ(probed(o), "");
     s.say("PROPFIND /moved/ 0", "401 Unauthorized");
     EXPECT_EQ(probed(o), "signin");
+}
+
+// curl measures the speed over some seconds, so it ends a quiet transfer up to 6 s after its time.
+TEST(ShareServersScripted, ABigUploadsAnswerMayTakeLonger) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    s.say("PUT /dav/game.iso", "201 Created");
+    s.silent("PUT /dav/game.iso", std::chrono::seconds(12));
+    double seconds = 0;
+    EXPECT_EQ(timedUpload(s, "/game.iso", 8u << 20, 256u << 10, &seconds), 0);
+    EXPECT_GE(seconds, 12.0);
+}
+
+TEST(ShareServersScripted, ASmallUploadsAnswerMayNot) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    s.say("PUT /dav/x.sav", "201 Created");
+    s.silent("PUT /dav/x.sav", std::chrono::seconds(30));
+    double seconds = 0;
+    EXPECT_EQ(timedUpload(s, "/x.sav", 1000, 256u << 10, &seconds), -ETIMEDOUT);
+    EXPECT_LT(seconds, 20.0);
+}
+
+// The longer time is for the answer: in the middle of the file the server is given up as ever.
+TEST(ShareServersScripted, AServerThatStopsInABigUploadIsGone) {
+    ScriptedDav s;
+    ASSERT_TRUE(s.ok());
+    s.silent("PUT /dav/game.iso", std::chrono::seconds(60), false);
+    double seconds = 0;
+    EXPECT_EQ(timedUpload(s, "/game.iso", 32u << 20, 256u << 10, &seconds), -ETIMEDOUT);
+    EXPECT_LT(seconds, 20.0);
 }
 
 TEST(ShareServersOldFtp, ListsWithList) {

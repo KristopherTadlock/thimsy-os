@@ -18,8 +18,9 @@
 // answer are reused (curl_easy_reset keeps them), and the options every request shares: the
 // sign-in (CURLOPT_USERNAME and CURLOPT_PASSWORD, never in a URL or a log), TLS and its check,
 // the protocols allowed (only the share's own), the time limits (10 s to connect; a transfer that
-// moves less than a byte a second for 30 s is ended), and no signals (curl's resolver would
-// otherwise use SIGALRM). Not thread safe: the file system runs one thread.
+// moves less than a byte a second for 30 s is ended, but the answer to a big WebDAV upload may take
+// longer: Options.h), and no signals (curl's resolver would otherwise use SIGALRM). Not thread safe:
+// the file system runs one thread.
 #pragma once
 
 #include <curl/curl.h>
