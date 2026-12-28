@@ -100,7 +100,17 @@ before each session; DECISIONS.md BUILD-1). `build.sh` first runs `tools/build_g
 which refuses while the Android build may be running (the build lock
 `/mnt/wsl/thimsy-build.lock`, `MemAvailable` under 9 GB, a `thimsy-*build*`
 container, the `thimsy-aosp` distro running, or a load above 8) and holds the
-lock for the rest of the run. Then it writes `git archive` tarballs of
+lock for the rest of the run. Then every test of the image runs
+(`tests/before_build.sh linux`, about TIME_LINUX minutes on four processors), and the
+build stops there when one fails or when a library they need is missing
+(`scripts/ci_host_libraries.sh` installs them on Ubuntu; or, without them, `docker
+compose run --rm build tests/before_build.sh linux` runs them in the Android
+build's container and `build.sh` finds that they passed). They do not run again
+while no file changes, nor for `--fetch` and make targets that make no image. The
+image is made from `HEAD`, so an uncommitted change in what it takes from there
+(`nano/`, `libthimsy/`, `mods/`, `scripts/`) is refused: its tests would read
+the change. `scripts/build_both.sh` builds Android too and runs both's tests once.
+Then it writes `git archive` tarballs of
 `libthimsy/` and `nano/` at `HEAD` (and the exported Nano assets), which the
 recipes build from so that `make legal-info` saves them, and runs Buildroot
 2026.08.2 in a `debian:trixie-slim` container. Output: `work/linux/images/<target>/`.

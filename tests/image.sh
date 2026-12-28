@@ -35,7 +35,9 @@ run() {   # run [NAME=VALUE ...] COMMAND...
 export THIMSY_NEED_ALL=1 THIMSY_NEED_FFMPEG=1 THIMSY_NEED_FONTS=1 THIMSY_NEED_HISTORY=1 THIMSY_NEED_JAVA=1 \
   THIMSY_NEED_NANO_BASE=1 THIMSY_NEED_SHARE_SERVERS=1 THIMSY_NEED_USERNS=1
 if [ -z "$list" ] && ! bash scripts/ci_host_libraries.sh --check; then
-  echo "tests/run.sh image-$image: FAILED: no test ran. On Ubuntu, scripts/ci_host_libraries.sh installs all of it; or run them in the build's container (tests/before_build.sh says how)" >&2
+  how="On Ubuntu, scripts/ci_host_libraries.sh installs all of it; or run them in the build's container (tests/before_build.sh says how)"
+  [ ! -f /.dockerenv ] || how="The container's image is older than this checkout's .devcontainer/Dockerfile: docker compose build"
+  echo "tests/run.sh image-$image: FAILED: no test ran. $how" >&2
   exit 1
 fi
 # Every time: work/ outlives a build, and may hold another commit's. Only what is missing is downloaded.

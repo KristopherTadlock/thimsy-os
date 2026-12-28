@@ -3,12 +3,15 @@
 # so a tool or library that is not installed never passes for a test that ran. What scripts/ci_host_libraries.sh
 # can install does not belong here.
 
-# Another mode's, or another system's, test.
+# Another mode's, or another system's, test (THIMSY_NANO_HOST=0: tests/run.sh cxx ran them just before).
 slow (padmerge56 )?test \(tests/run\.sh slow\)
 quick test
 only Windows keeps
+Windows paths
+THIMSY_NANO_HOST=0
 folder permissions stop neither Windows nor root
 root writes in a folder without w
+needs root \(as in the container\)
 THIMSY_QEMU=1 is not set
 
 # GammaOS's source tree, which is not in git and takes hours to fetch: THIMSY_TEST_AOSP=1 and AOSP_GIT (tests/run.sh).
