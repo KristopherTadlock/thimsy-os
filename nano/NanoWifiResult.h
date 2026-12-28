@@ -58,6 +58,12 @@ enum class Fail : int {
 // The Android security numbers Nano uses (NanoMenu's WifiNetEntry::security).
 constexpr int kSecOpen = 0, kSecWep = 1, kSecWpa2 = 2, kSecWpa3 = 3, kSecOwe = 4;
 
+// The kinds a saved profile is kept by: Android has one for each name and kind, WPA2 and WPA3 in one, open
+// and Enhanced Open in one. A network that changed its kind of security can so have two of one name.
+inline int securityKind(int security) {
+    return security == kSecWpa3 ? kSecWpa2 : security == kSecOwe ? kSecOpen : security;
+}
+
 // The security of a network from what a scan or the saved list calls it: Android's and wpa_supplicant's
 // flags ("[WPA2-PSK-CCMP][ESS]"), `cmd wifi list-networks`' type ("wpa3-sae"). The strongest one named;
 // a company network (EAP) counts as one with a password, never as open.

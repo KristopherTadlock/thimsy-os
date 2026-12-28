@@ -75,6 +75,7 @@ constexpr size_t kScanReplyNearFull = 4096 - 512;
 constexpr const char* kBssMask = "0x21883";   // wpa_ctrl.h's WPA_BSS_MASK_: ID, BSSID, LEVEL, FLAGS, SSID, DELIM
 constexpr int kBssPartsMax = 64;        // wpa_supplicant keeps 200 access points, at least 10 in a reply
 constexpr int kWatchMs = 90000;         // how long a join's events are read (the watch's 70 s page limit, and more)
+constexpr int kBssNameMs = 500;         // an access point's name for the watch: a new join waits for the watch to end
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
 constexpr int kBtConnectMs = 20000;
@@ -1190,7 +1191,9 @@ class LinuxNetwork : public nanoplat::Network {
     // --- the join's events (nano-144 wifipw-7) ---------------------------------------------------
 
     // Listens to wpa_supplicant's events for a join to `ssid`, on its own thread, for kWatchMs or
-    // until the next join: the attempt's cause (WpaJoinTally) is what wifiNetState reports.
+    // until the next join: the attempt's cause (WpaJoinTally) is what wifiNetState reports. An event that
+    // gives only an access point's address gets its name from wpa_supplicant, asked on a connection of the
+    // thread's own, before watch_.mu is taken and once for each address (a refusal comes again and again).
     void startWatch(const std::string& ssid) {
         stopWatch();
         std::lock_guard<std::mutex> l(watch_.mu);
@@ -1208,6 +1211,8 @@ class LinuxNetwork : public nanoplat::Network {
         watch_.stop = false;
         watch_.worker = std::thread([this, ctrl] {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kWatchMs);
+            wpa::Ctrl ask;
+            std::map<std::string, std::string> names;   // by address; "" is not known
             while (!watch_.stop.load() && std::chrono::steady_clock::now() < until) {
                 std::string msg, err;
                 if (!ctrl->receive(&msg, 200, &err)) {
@@ -1226,12 +1231,31 @@ class LinuxNetwork : public nanoplat::Network {
                     while (e < line.size() && line[e] != '"') e += line[e] == '\\' ? 2 : 1;
                     if (e < line.size()) evSsid = decodeWpaText(line.substr(q + 7, e - q - 7));
                 }
+                const std::string bssid = evSsid.empty() ? bssidOfWpaEvent(line) : std::string();
+                if (!bssid.empty()) {
+                    auto known = names.find(bssid);
+                    if (known == names.end()) known = names.emplace(bssid, nameOfBss(ask, bssid)).first;
+                    evSsid = known->second;
+                }
                 std::lock_guard<std::mutex> g(watch_.mu);
                 watch_.tally.add(line, evSsid);
             }
             std::string reply, err;
             (void)ctrl->request("DETACH", &reply, 500, &err);
         });
+    }
+
+    // The network name of the access point `bssid`; "" when wpa_supplicant does not list it, does not answer
+    // in time, or knows it only without a name (hidden).
+    std::string nameOfBss(wpa::Ctrl& ask, const std::string& bssid) {
+        std::string reply, err;
+        if (!ask.isOpen()) {
+            const std::vector<std::string> socks = wpa::sockets(o_.root + o_.wpaDir);
+            if (socks.empty() || !ask.open(socks.front(), o_.root + o_.wpaLocalDir, &err)) return "";
+        }
+        if (!ask.request("BSS " + bssid, &reply, std::min(o_.wpaReplyMs, kBssNameMs), &err) || isFail(reply)) return "";
+        const std::string name = decodeWpaText(get(keyValues(reply), "ssid"));
+        return name.find_first_not_of('\0') == std::string::npos ? std::string() : name;   // NULs: hidden
     }
 
     void stopWatch() {

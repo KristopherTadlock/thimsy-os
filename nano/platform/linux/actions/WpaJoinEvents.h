@@ -15,7 +15,9 @@
 //     disables a network only after repeated ones: one scan that missed a network just turned on must
 //     not end the wait. Fewer before the time runs out is a timeout.
 // A wrong password stays the cause: wpa_supplicant keeps trying, and after some more refusals disables the
-// network with CONN_FAILED. A connection to the network clears it. Pure: the Linux network test runs it as it is.
+// network with CONN_FAILED. A connection to the network clears it. An event about another network counts for
+// nothing: after the join's own wait the other saved networks are tried too. Pure: the Linux network test
+// runs it as it is.
 #pragma once
 
 #include <string>
@@ -26,6 +28,22 @@
 namespace nanolinux {
 namespace net {
 
+// The access point an AUTH-REJECT ("... aa:bb:cc:dd:ee:ff auth_type=0 ..."), ASSOC-REJECT
+// ("... bssid=aa:bb:cc:dd:ee:ff status_code=17") or CONNECTED ("... - Connection to aa:bb:cc:dd:ee:ff
+// completed ...") event names. These lines carry no network name. "" for any other line.
+inline std::string bssidOfWpaEvent(const std::string& line) {
+    size_t p = std::string::npos;
+    for (const char* event : {"CTRL-EVENT-AUTH-REJECT ", "CTRL-EVENT-ASSOC-REJECT ", "CTRL-EVENT-CONNECTED "})
+        if (p == std::string::npos) p = line.find(event);
+    if (p == std::string::npos) return "";
+    for (; p + 17 <= line.size(); p++) {
+        size_t i = 0;
+        while (i < 17 && (i % 3 == 2 ? line[p + i] == ':' : nanowifi::isHexDigit(line[p + i]))) i++;
+        if (i == 17) return line.substr(p, 17);
+    }
+    return "";
+}
+
 class WpaJoinTally {
  public:
     static constexpr int kRepeats = 3;
@@ -33,10 +51,12 @@ class WpaJoinTally {
     // ssid: the network being joined (as wpa_supplicant's TEMP-DISABLED event spells it, decoded).
     explicit WpaJoinTally(std::string ssid = std::string()) : ssid_(std::move(ssid)) {}
 
-    // One event line ("<3>CTRL-EVENT-..." or without its level). eventSsid: the decoded ssid="..."
-    // of a TEMP-DISABLED event ("" when the line has none).
+    // One event line ("<3>CTRL-EVENT-..." or without its level). eventSsid: the network it is about, from
+    // the decoded ssid="..." of a TEMP-DISABLED event or the name of the access point bssidOfWpaEvent gives;
+    // "" when not known, and the event then counts as this network's.
     void add(const std::string& line, const std::string& eventSsid) {
         auto has = [&](const char* s) { return line.find(s) != std::string::npos; };
+        if (!eventSsid.empty() && eventSsid != ssid_) return;   // another network's
         if (has("CTRL-EVENT-CONNECTED")) {
             *this = WpaJoinTally(ssid_);
             return;
@@ -44,7 +64,6 @@ class WpaJoinTally {
         const nanowifi::Fail f = nanowifi::failFromWpaEvent(line);
         if (f == nanowifi::Fail::None || fail_ == nanowifi::Fail::WrongPassword) return;
         if (has("CTRL-EVENT-SSID-TEMP-DISABLED")) {
-            if (!eventSsid.empty() && eventSsid != ssid_) return;   // another network's
             if (f == nanowifi::Fail::Unknown && last_ != nanowifi::Fail::None) fail_ = last_;
             else fail_ = f;
             return;
