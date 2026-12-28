@@ -224,11 +224,7 @@ class BatteryModule : public Module {
                     evaluate(ctx);
                     break;
                 }
-                if (!batteryEmpty(s, rules_.shutdownMv)) {
-                    state_ = State::None;
-                    ctx.log("the battery is not empty after all (" + describe(s) + ")");
-                    break;
-                }
+                if (stopForLevel(ctx, s)) break;
                 state_ = State::ShuttingDown;
                 ctx.kmsg("battery empty (" + describe(s) + "): powering off in " +
                          std::to_string(rules_.shutdownDelayMs / 1000) + " s");
@@ -243,6 +239,8 @@ class BatteryModule : public Module {
                     evaluate(ctx);
                     break;
                 }
+                // Power tapped during the notice: the gauge may have been put right in that sleep.
+                if (stopForLevel(ctx, s)) break;
                 state_ = State::Done;
                 ctx.request("poweroff");   // the orderly one: the game is closed first (Session.cpp)
                 break;
@@ -281,6 +279,15 @@ class BatteryModule : public Module {
         ctx.cancelTimer(kTimerShutdown);
         state_ = State::None;
         ctx.log("outside power came: no power-off");
+        return true;
+    }
+
+    // A battery that no longer reads empty stops it too; true when it did. Read as empty again later,
+    // it gets the whole confirmation again.
+    bool stopForLevel(Context& ctx, const SupplyState& s) {
+        if (batteryEmpty(s, rules_.shutdownMv)) return false;
+        state_ = State::None;
+        ctx.log("the battery is not empty after all (" + describe(s) + ")");
         return true;
     }
 
