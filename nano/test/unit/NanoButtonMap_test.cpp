@@ -2030,8 +2030,15 @@ TEST(ButtonMapPadRules, AxisToButton) {
     m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:b"}});
     EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
     EXPECT_EQ("L2", m.hotkeys["Pause menu"]);
-    m = pspWith(false, specBehind(false), {{"axis_btn", "2:311:50:40:h"}});
+    for (const char* rule : {"2:311:50:40:h", "3:311:50:40:h"}) {   // Z (R-Stick X / LT), Right Stick X
+        SCOPED_TRACE(rule);
+        m = pspWith(false, specBehind(false), {{"axis_btn", rule}});
+        EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    }
+    // Both on one axis: gammapad takes the one with the axis's own code.
+    m = pspWith(false, specBehind(false), {{"axis_btn", "3:310:50:40:h,2:311:50:40:h"}});
     EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    EXPECT_TRUE(m.phys["btn-l"] == std::vector<Phys>{Phys::L1});
     // Behind padd the triggers are keys; a rule names one by either name of its axis.
     for (const char* rule : {"2:311:50:40:h", "10:311:50:40:h"}) {
         SCOPED_TRACE(rule);
@@ -2055,13 +2062,22 @@ TEST(ButtonMapPadRules, ButtonToAxis) {
         EXPECT_TRUE(m.phys["stick-l:right"] == right);
         EXPECT_TRUE(m.phys["btn-l"] == l1);
     }
+    // Right Stick X, which a PSP has not: L1 pushes it, and the push presses R1.
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:3"}, {"axis_btn", "3:311:50:40:h"}});
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        EXPECT_TRUE(m.phys["btn-r"] == (std::vector<Phys>{Phys::L1, Phys::R1, Phys::RRight}));
+    }
 }
 
 TEST(ButtonMapPadRules, AxisRemapSwapsTheSticks) {
     EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1"}}).phys["stick-l"] == kRightPhys);
     EXPECT_TRUE(pspWith(true, specBehind(true), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
-    // gammapad's virtual pad has no ABS_RX: it ignores the rule.
-    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3"}}).phys["stick-l"] == kLeftPhys);
+    // The menu's Right Stick X and Y are gammapad's ABS_Z and ABS_RZ.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
+    // Of two rules on one axis the one with the axis's own code counts.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1,3:9,4:10"}}).phys["stick-l"] == kRightPhys);
 }
 
 TEST(ButtonMapPadRules, BlacklistedButtonsDoNothing) {
