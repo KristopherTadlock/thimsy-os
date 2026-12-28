@@ -128,6 +128,27 @@ int onProgress(void* ud, curl_off_t, curl_off_t, curl_off_t, curl_off_t sent) {
     return 1;   // curl ends the transfer (CURLE_ABORTED_BY_CALLBACK, read as a time-out)
 }
 
+// "https://nas:443", with the port also where the URL leaves it out; "" for what is no URL.
+std::string originOf(const char* url) {
+    std::string out;
+    CURLU* u = curl_url();
+    if (u == nullptr) return out;
+    char* scheme = nullptr;
+    char* host = nullptr;
+    char* port = nullptr;
+    if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
+        curl_url_get(u, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT) == CURLUE_OK) {
+        out = std::string(scheme) + "://" + host + ":" + port;
+    }
+    curl_free(scheme);
+    curl_free(host);
+    curl_free(port);
+    curl_url_cleanup(u);
+    return out;
+}
+
 }  // namespace
 
 Curl::Curl(const Options& o) : o_(o) {
@@ -261,8 +282,10 @@ Curl::Response Curl::perform(const Request& r) {
     if (res.code == CURLE_ABORTED_BY_CALLBACK && src.stalled) res.code = CURLE_OPERATION_TIMEDOUT;
     curl_easy_getinfo(h_, CURLINFO_RESPONSE_CODE, &res.status);
     char* last = nullptr;
-    if (!ftp && curl_easy_getinfo(h_, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last != nullptr) {
-        res.otherScheme = o_.tls ? strncasecmp(last, "https:", 6) != 0 : strncasecmp(last, "http:", 5) != 0;
+    if (!ftp && curl_easy_getinfo(h_, CURLINFO_EFFECTIVE_URL, &last) == CURLE_OK && last != nullptr &&
+        r.url != last) {
+        const std::string end = originOf(last);
+        if (strcasecmp(end.c_str(), originOf(r.url.c_str()).c_str()) != 0) res.movedTo = end;
     }
     if (r.attributes && res.code == CURLE_OK) {
         curl_off_t size = -1;

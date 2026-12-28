@@ -62,7 +62,9 @@ class Curl {
         std::string replies;                // with keepReplies
         int64_t size = -1;                  // with attributes; -1: the server did not say
         int64_t mtime = -1;
-        bool otherScheme = false;           // WebDAV: redirects led from http to https, or back
+        // WebDAV: the scheme, host and port that redirects led to, "https://nas:443", when it is not the
+        // URL's own: curl leaves the sign-in out there.
+        std::string movedTo;
         std::string error;                  // curl's message, for the log
     };
 

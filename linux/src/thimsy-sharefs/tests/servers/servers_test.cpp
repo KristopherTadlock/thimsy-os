@@ -1159,7 +1159,7 @@ TEST(ShareServersScripted, NothingIsMissingWhileTheShareIs) {
 TEST(ShareServersDavTls, ACertificateBehindARedirectIsNotToBeAllowed) { on(Kind::DavTls, certificateBehindARedirect); }
 TEST(ShareServersDavTls, ASignInBehindARedirectIsNotCalledWrong) { on(Kind::DavTls, signInBehindARedirect); }
 
-// From http to http the answer is taken as it is.
+// On the same scheme, host and port the sign-in goes along: the answer is taken as it is.
 TEST(ShareServersScripted, ARedirectToTheSameSchemeIsFollowed) {
     ScriptedDav s;
     ASSERT_TRUE(s.ok());
@@ -1171,6 +1171,27 @@ TEST(ShareServersScripted, ARedirectToTheSameSchemeIsFollowed) {
     EXPECT_EQ(probed(o), "");
     s.say("PROPFIND /moved/ 0", "401 Unauthorized");
     EXPECT_EQ(probed(o), "signin");
+}
+
+// curl leaves the sign-in behind at another port and at another host too.
+TEST(ShareServersScripted, ASignInLeftAtAnotherPortOrHostIsNotCalledWrong) {
+    constexpr char kRefused[] = "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"";
+    ScriptedDav s;
+    ScriptedDav other;
+    ASSERT_TRUE(s.ok() && other.ok());
+    Options o = s.options();
+    o.user = kUser;
+    o.password = kPassword;
+    s.redirectTo("PROPFIND /dav/ 0", "http://127.0.0.1:" + std::to_string(other.options().port) + "/moved/");
+    other.say("PROPFIND /moved/ 0", kRefused);
+    EXPECT_EQ(probed(o), "protocol");
+    other.say("PROPFIND /moved/ 0", kMulti, folderAt("/moved/"));
+    EXPECT_EQ(probed(o), "");
+    EXPECT_EQ(other.signIns(), 0);
+    s.redirectTo("PROPFIND /dav/ 0", "http://localhost:" + std::to_string(o.port) + "/moved/");
+    s.say("PROPFIND /moved/ 0", kRefused);
+    EXPECT_EQ(probed(o), "protocol");
+    EXPECT_EQ(s.signIns(), 0);
 }
 
 // curl measures the speed over some seconds, so it ends a quiet transfer up to 6 s after its time.

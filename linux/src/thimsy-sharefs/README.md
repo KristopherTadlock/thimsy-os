@@ -66,7 +66,7 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 | 24 | `denied` | HTTP 403 |
 | 25 | `certificate` | The certificate is self-signed or for another name (and Allow Self-Signed is off) |
 | 26 | `tls` | The TLS connection cannot be set up (no HTTPS on that port, AUTH TLS refused) |
-| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 or an untrusted certificate behind a redirect from http to https, or back: curl leaves the sign-in out there, and Nano's text for this error names the encryption setting |
+| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 behind a redirect to another scheme, host or port: curl leaves the sign-in out there, and Nano's text for this error names the port and the encryption setting. And an untrusted certificate behind one from http to https |
 | 28 | `failed` | Anything else |
 
 ## What the mount does
