@@ -229,7 +229,10 @@ public final class PhoneWindowManager {
     private final Set<Integer> mHeld2 = new HashSet<>();   // on PAD2
     private final ThimsyDeviceKeys.KeyStateQuery mNanoKeyState = (device, keyCode) -> heldOn(device, keyCode) ? 1 : 0;
     private boolean heldOn(int device, int keyCode) {
-        return (device != PAD2 && device != 1 && mHeld.contains(keyCode)) || ((device == -1 || device == PAD2) && mHeld2.contains(keyCode));
+        // The trigger keys' device (9) has L2 and R2 alone: another button of PAD's is not down on it.
+        final boolean one = device == -1 || device == PAD || (device == 9
+                && (keyCode == KeyEvent.KEYCODE_BUTTON_L2 || keyCode == KeyEvent.KEYCODE_BUTTON_R2));
+        return (one && mHeld.contains(keyCode)) || ((device == -1 || device == PAD2) && mHeld2.contains(keyCode));
     }
     private static final long NANO_PLAYER_ONE_MAX_AGE_MS = 1000;
     private volatile ThimsyDeviceKeys.PlayerOneSnapshot mNanoPlayerOne;

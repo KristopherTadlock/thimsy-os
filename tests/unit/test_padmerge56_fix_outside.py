@@ -483,6 +483,8 @@ class MergeKeyAgreement(util.TestCase):
             "frameworks/native/services/gammapad/GamepadManager.cpp",      # the watch list, the one-time copy
             "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h",            # kMergeOldKey
             "frameworks/base/cmds/gammaos-nano/NanoSlots.h",
+            # who player 1 is with Controller Enable off (mergeControllers, as NanoPadMerge.h's mergeOn)
+            "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java",
             "packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadSettings.java",
             "packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadSettingsFragment.java",
             TB_SETTINGS, TB_TV,
