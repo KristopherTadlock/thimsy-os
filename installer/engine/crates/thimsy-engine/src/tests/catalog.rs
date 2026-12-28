@@ -417,7 +417,10 @@ fn bundled_unlock_component_pins_match_sha256sums() {
     // Payloads only: SHA256SUMS lists exactly the catalog pins (the
     // package's spd_dump.exe/Channel9.dll are not committed here;
     // the native tool loads none of them).
-    assert_eq!(listed, pins, "SHA256SUMS must list exactly the catalog pins");
+    assert_eq!(
+        listed, pins,
+        "SHA256SUMS must list exactly the catalog pins"
+    );
     // All six T820 devices pin the same payload set.
     for id in crate::catalog::T820_UNLOCK_DEVICE_IDS {
         let comp = c
