@@ -3675,10 +3675,10 @@ index 00000000000..c5da789595c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp
 new file mode 100644
-index 00000000000..790aa8d6a96
+index 00000000000..4c0cd1c4d46
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.cpp
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,311 @@
 +// GammaOS Nano: the kernel's write buffer (its dirty page cache) sized for the storage being written.
 +//
 +// Test 48: a computer copying GBs to the nearly full SD card froze Nano. Android leaves the kernel's
@@ -3708,6 +3708,7 @@ index 00000000000..790aa8d6a96
 +// - The rule, every 100 ms per device written: busy under 80 % with the buffer over half full means
 +//   the device waited for data, so 4 MB more; else busy 90 % or more, down at once to half a second
 +//   of what it writes (over-eager on purpose: a slow card gets a small buffer fast); always 4..64 MB.
++//   A card in an internal stall looks idle too (5.4) but waits for nothing: no growth (kStallLooks).
 +// - Kernel 5.4 has one limit for the whole system. With several devices written at once it follows
 +//   the slowest (Controller::look).
 +// What "being written" and "the slowest" mean, the light looks and the thread: wbuf-3 to wbuf-5.
@@ -3795,6 +3796,7 @@ index 00000000000..790aa8d6a96
 +    // measured from this look on.
 +    const bool fresh = gap || fromParent != fromParent_ || s.sectorsWritten < last_.sectorsWritten;
 +    if (gap) rate_ = util_ = utilAvg_ = 0;
++    if (fresh) emptyLooks_ = 0;
 +    const bool was = written(nowMs);
 +    int64_t bytes = 0;
 +    if (!fresh) {
@@ -3805,6 +3807,7 @@ index 00000000000..790aa8d6a96
 +        util_ = (int)std::min<int64_t>(100, ticks * 100 / dt);
 +        utilAvg_ = (7 * utilAvg_ + 3 * util_) / 10;
 +        rate_ = (7 * rate_ + 3 * (bytes * 1000 / dt)) / 10;
++        emptyLooks_ = bytes == 0 && s.writesInFlight > 0 ? emptyLooks_ + 1 : 0;
 +        // A partition whose own io_ticks stay still while it writes (a kernel that counts them on the
 +        // whole disk only): its disk's are read from now on (the caller reads its parent's stat).
 +        if (!fromParent) {
@@ -3842,7 +3845,9 @@ index 00000000000..790aa8d6a96
 +        busyMs_ = nowMs;
 +    if (!fresh && steer && written(nowMs)) {
 +        if (util_ < kGrowUtilPct && dirtyBytes >= 0 && dirtyBytes * 2 > cap_) {
-+            cap_ += kStep;   // the device waited for data while the buffer was over half full
++            // The device waited for data while the buffer was over half full. Not so with writes at it
++            // and none completed for kStallLooks: a stall, which would take the cap to 64 MB in 1.5 s.
++            if (emptyLooks_ < kStallLooks) cap_ += kStep;
 +        } else if (util_ >= kShrinkUtilPct) {
 +            cap_ = std::min(cap_, roundUpStep(rate_ * kShrinkMs / 1000));   // half a second of it, never up
 +        }
@@ -3987,10 +3992,10 @@ index 00000000000..790aa8d6a96
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
 new file mode 100644
-index 00000000000..d886f7f3833
+index 00000000000..48936e31c5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,159 @@
 +// The kernel's write buffer sized for the storage being written (NanoWriteBuffer.cpp has why).
 +#pragma once
 +
@@ -4011,6 +4016,9 @@ index 00000000000..d886f7f3833
 +constexpr int kGrowUtilPct = 80;      // busy less than this with the buffer over half full: it waited for data
 +constexpr int kShrinkUtilPct = 90;    // busy at least this: down to kShrinkMs of what it writes
 +constexpr int64_t kShrinkMs = 500;
++// Looks in a row with writes at the device and none completed that make a stall: no growth. One such look
++// is not enough: a slow card writing large requests has one now and then, and grows as at any other.
++constexpr int kStallLooks = 2;
 +
 +constexpr int64_t kLookMs = 100;          // looks while something is written
 +constexpr int64_t kLightLookMs = 1000;    // looks otherwise
@@ -4050,7 +4058,8 @@ index 00000000000..d886f7f3833
 +// One storage device's controller. Each look measures how busy the device is (io_ticks over the
 +// time between looks), what it writes (sectors written, averaged 0.7 old and 0.3 new) and, when
 +// steered, moves the cap it wants:
-+//   busy under kGrowUtilPct with Dirty+Writeback over half the cap: kStep more (it waited for data);
++//   busy under kGrowUtilPct with Dirty+Writeback over half the cap: kStep more (it waited for data),
++//   unless it is in a stall (kStallLooks);
 +//   else busy kShrinkUtilPct or more: down to kShrinkMs of its rate at once (never up), rounded up
 +//   to kStep; always kMinCap..kMaxCap.
 +class Device {
@@ -4083,6 +4092,7 @@ index 00000000000..d886f7f3833
 +    DiskStat last_;
 +    bool have_ = false, fromParent_ = false, parentTicks_ = false, started_ = false;
 +    int silent_ = 0;   // looks in a row that wrote with the io_ticks still
++    int emptyLooks_ = 0;   // looks in a row with writes at the device and none completed
 +    int util_ = 0, utilAvg_ = 0;
 +    int64_t lastMs_ = 0, rate_ = 0, wroteMs_ = 0, busyMs_ = 0, inFlightMs_ = 0;
 +};

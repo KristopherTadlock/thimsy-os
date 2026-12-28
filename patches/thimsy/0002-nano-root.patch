@@ -21137,7 +21137,7 @@ index 00000000000..e10e7010953
 +
 +#endif // GAMMA_RGB_PROCESS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/LibretroRunner.cpp b/frameworks/base/cmds/gammaos-nano/LibretroRunner.cpp
-index d991daff7b3..eb81b1dd0aa 100644
+index d991daff7b3..1d8f6abfa95 100644
 --- a/frameworks/base/cmds/gammaos-nano/LibretroRunner.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/LibretroRunner.cpp
 @@ -9,9 +9,13 @@
@@ -21433,13 +21433,24 @@ index d991daff7b3..eb81b1dd0aa 100644
      if (!retro_get_memory_data || !retro_get_memory_size) return false;
      void* data = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
      size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-@@ -655,17 +696,17 @@ void LibretroRunner::onInputPoll() {
+@@ -655,17 +696,28 @@ void LibretroRunner::onInputPoll() {
      // Input is set externally via setButton/setAnalog before runFrame
  }
  
 +// NanoSlots.h cannot include libretro.h (the host tests build it alone): its copies are pinned here.
 +static_assert(android::nanoslots::kRetroPad == RETRO_DEVICE_JOYPAD, "NanoSlots.h kRetroPad");
 +static_assert(android::nanoslots::kRetroAnalog == RETRO_DEVICE_ANALOG, "NanoSlots.h kRetroAnalog");
++static_assert([] {
++    using android::nanoslots::retroPadButton;
++    return retroPadButton(BTN_A) == RETRO_DEVICE_ID_JOYPAD_A && retroPadButton(BTN_B) == RETRO_DEVICE_ID_JOYPAD_B &&
++           retroPadButton(BTN_X) == RETRO_DEVICE_ID_JOYPAD_X && retroPadButton(BTN_Y) == RETRO_DEVICE_ID_JOYPAD_Y &&
++           retroPadButton(BTN_TL) == RETRO_DEVICE_ID_JOYPAD_L && retroPadButton(BTN_TR) == RETRO_DEVICE_ID_JOYPAD_R &&
++           retroPadButton(BTN_TL2) == RETRO_DEVICE_ID_JOYPAD_L2 && retroPadButton(BTN_TR2) == RETRO_DEVICE_ID_JOYPAD_R2 &&
++           retroPadButton(BTN_START) == RETRO_DEVICE_ID_JOYPAD_START && retroPadButton(BTN_SELECT) == RETRO_DEVICE_ID_JOYPAD_SELECT &&
++           retroPadButton(BTN_THUMBL) == RETRO_DEVICE_ID_JOYPAD_L3 && retroPadButton(BTN_THUMBR) == RETRO_DEVICE_ID_JOYPAD_R3 &&
++           retroPadButton(KEY_UP) == RETRO_DEVICE_ID_JOYPAD_UP && retroPadButton(KEY_DOWN) == RETRO_DEVICE_ID_JOYPAD_DOWN &&
++           retroPadButton(KEY_LEFT) == RETRO_DEVICE_ID_JOYPAD_LEFT && retroPadButton(KEY_RIGHT) == RETRO_DEVICE_ID_JOYPAD_RIGHT;
++}(), "NanoSlots.h retroPadButton");
 +
  int16_t LibretroRunner::onInputState(unsigned port, unsigned device,
                                        unsigned index, unsigned id) {
@@ -21460,7 +21471,7 @@ index d991daff7b3..eb81b1dd0aa 100644
  }
  
  bool LibretroRunner::onEnvironment(unsigned cmd, void* data) {
-@@ -721,6 +762,16 @@ bool LibretroRunner::onEnvironment(unsigned cmd, void* data) {
+@@ -721,6 +773,16 @@ bool LibretroRunner::onEnvironment(unsigned cmd, void* data) {
          if (strncmp(var->key, "snes9x_", 7) == 0) {
              return false;
          }
@@ -21478,7 +21489,7 @@ index d991daff7b3..eb81b1dd0aa 100644
      }
      case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 diff --git a/frameworks/base/cmds/gammaos-nano/LibretroRunner.h b/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
-index 4dd56c762e6..3e28d30fd07 100644
+index 4dd56c762e6..8f8fb4651fb 100644
 --- a/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
 +++ b/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
 @@ -9,13 +9,18 @@
@@ -21510,7 +21521,7 @@ index 4dd56c762e6..3e28d30fd07 100644
      bool saveState(const std::string& path);
  
      // Save SRAM to file
-@@ -59,8 +65,28 @@ public:
+@@ -59,8 +65,30 @@ public:
      // Set input state (called before runFrame)
      void setButton(unsigned port, unsigned button, bool pressed);
      void setAnalog(unsigned port, unsigned index, unsigned id, int16_t value);
@@ -21527,6 +21538,8 @@ index 4dd56c762e6..3e28d30fd07 100644
 +    // never redirected, so a port left set cannot make the core read
 +    // another player's pad. One runner runs at a time.
 +    void setCurrentPort(int port) { mInput.setWritePort(port); }
++    // Every port's controls let go, before they are read from the devices (NanoMenu::quickResumeReadInput).
++    void releaseInput() { mInput.releaseAll(); }
 +
 +    // retro_set_controller_port_device for the ports whose type is not the RetroPad default
 +    // (section 15.2). Call before init(): init() then reads RetroArch's remap chain (config file
@@ -21541,7 +21554,7 @@ index 4dd56c762e6..3e28d30fd07 100644
  
      // Try running the first frame with crash guard (catches SIGSEGV from
      // cores that need BIOS/dynarec permissions not available in bootanim domain)
-@@ -93,6 +119,9 @@ private:
+@@ -93,6 +121,9 @@ private:
      // Core handle
      void* mCoreHandle = nullptr;
      bool mInitialized = false;
@@ -21551,7 +21564,7 @@ index 4dd56c762e6..3e28d30fd07 100644
  
      // libretro function pointers
      void (*retro_init)() = nullptr;
-@@ -113,6 +142,7 @@ private:
+@@ -113,6 +144,7 @@ private:
      bool (*retro_unserialize)(const void*, size_t) = nullptr;
      size_t (*retro_get_memory_size)(unsigned) = nullptr;
      void* (*retro_get_memory_data)(unsigned) = nullptr;
@@ -21559,7 +21572,7 @@ index 4dd56c762e6..3e28d30fd07 100644
  
      // Video state
      GLuint mFrameTex = 0;
-@@ -130,13 +160,17 @@ private:
+@@ -130,13 +162,17 @@ private:
      unsigned mFrameHeight = 0;
      bool mFrameDirty = false;
      int mPixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
