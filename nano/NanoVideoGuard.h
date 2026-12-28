@@ -202,6 +202,28 @@ private:
     double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
 };
 
+// A video file can ask for its picture to be turned when it is shown: a phone held upright films on its side
+// and says so in the track ("rotation-degrees", clockwise). A size and a corner below are the stored
+// picture's; corners count clockwise from the top left.
+
+// The quarter turns clockwise for that number, 0 to 3. Other angles are not shown, as on Android.
+inline int quarterTurns(int degrees) {
+    return degrees % 90 == 0 ? ((degrees / 90) % 4 + 4) % 4 : 0;
+}
+
+struct ShownSize {
+    float w, h;
+};
+// What a stored picture of W x H takes up on the screen before it is scaled. DAR: its shape when its pixels
+// are not square, else 0.
+inline ShownSize shownSize(float w, float h, float dar, int turns) {
+    if (dar > 0.0f) w = h * dar;
+    return turns % 2 != 0 ? ShownSize{h, w} : ShownSize{w, h};
+}
+
+// The stored picture's corner that is shown at CORNER.
+inline int storedCorner(int corner, int turns) { return (corner + 4 - turns) % 4; }
+
 // A film (.avi) after its last picture: that one stays for its own time, a slide for as long as the others,
 // and sound that is longer than the picture plays to its end.
 class FilmEnd {

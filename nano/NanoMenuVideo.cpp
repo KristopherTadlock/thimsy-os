@@ -3318,8 +3318,7 @@ bool NanoMenu::esdeBgVideoDraw(float x, float y, float w, float h, int fit, floa
 }
 
 float NanoMenu::esdeBgVideoAspect() const {
-    if (!mEsdeBgVideo || mEsdeBgVideo->width() <= 0 || mEsdeBgVideo->height() <= 0) return 0.0f;
-    return (float)mEsdeBgVideo->width() / (float)mEsdeBgVideo->height();
+    return mEsdeBgVideo ? mEsdeBgVideo->shownAspect() : 0.0f;
 }
 
 void NanoMenu::esdeVideoWant(const std::string& path, int prio, bool audio) {

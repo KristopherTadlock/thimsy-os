@@ -18,11 +18,14 @@
 // Android's MIME types (what Nano's AMediaExtractor and AMediaCodec calls use), FFmpeg's codec names
 // (avcodec_get_name()), Android's software codec names (what Nano passes to
 // AMediaCodec_createCodecByName for a forced software decoder), the pcm-encoding values of
-// "audio/raw", and the container MIME types of AMediaExtractor_getFileFormat.
+// "audio/raw", the container MIME types of AMediaExtractor_getFileFormat, and how a track's picture is
+// turned.
 //
 // No FFmpeg header here: the host tests build this file alone (tests/mediamime_test.cpp), and the
 // back end turns a name into an AVCodecID with avcodec_descriptor_get_by_name().
 #pragma once
+
+#include <stdint.h>
 
 #include <string>
 
@@ -68,6 +71,11 @@ int pcmEncodingOf(const char* ffName);
 // The MIME type of AMediaExtractor_getFileFormat for an AVInputFormat name ("mov,mp4,m4a,3gp,3g2,mj2"
 // is "video/mp4"); "" when unknown.
 const char* containerMime(const char* inputFormatName);
+
+// Android's "rotation-degrees" (clockwise: 0, 90, 180 or 270) for a track's 3x3 display matrix, as FFmpeg
+// gives it (AV_PKT_DATA_DISPLAYMATRIX, the MP4 track header's). A mirrored picture is not turned: Android has
+// no number for one. An angle in between goes to the nearest of the four.
+int rotationOfMatrix(const int32_t matrix[9]);
 
 // True for "video/..." and "audio/..." MIME types; false for anything else.
 bool isVideoMime(const char* mime);

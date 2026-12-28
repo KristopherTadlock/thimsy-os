@@ -124,9 +124,17 @@ struct Muxer {
         return true;
     }
 
-    bool start() {
+    bool start(bool turned = false) {
         if (avcodec_open2(enc, enc->codec, nullptr) < 0) return false;
         if (avcodec_parameters_from_context(st->codecpar, enc) < 0) return false;
+        if (turned) {
+            const int32_t matrix[9] = {0, 1 << 16, 0, -(1 << 16), 0, 0, 0, 0, 1 << 30};
+            AVPacketSideData* sd = av_packet_side_data_new(&st->codecpar->coded_side_data,
+                                                           &st->codecpar->nb_coded_side_data,
+                                                           AV_PKT_DATA_DISPLAYMATRIX, sizeof(matrix), 0);
+            if (!sd) return false;
+            memcpy(sd->data, matrix, sizeof(matrix));
+        }
         st->time_base = enc->time_base;
         if (avio_open(&oc->pb, oc->url, AVIO_FLAG_WRITE) < 0) return false;
         return avformat_write_header(oc, nullptr) >= 0;
@@ -209,7 +217,8 @@ bool writeTone(const std::string& path, const std::vector<const char*>& encoders
     return made(m, ok, path);
 }
 
-bool encodeVideo(Muxer& m, const std::string& path, int frames) {
+// turned: with the track header a phone held upright writes, a quarter turn clockwise.
+bool encodeVideo(Muxer& m, const std::string& path, int frames, bool turned) {
     if (!m.open(path, {"libx264", "libopenh264"}, nullptr)) return false;
     m.enc->width = 64;
     m.enc->height = 48;
@@ -220,7 +229,7 @@ bool encodeVideo(Muxer& m, const std::string& path, int frames) {
     m.enc->max_b_frames = 0;
     // libx264: key frames at every fifth only, none at a scene change (libopenh264 has no such option).
     av_opt_set(m.enc->priv_data, "x264-params", "scenecut=0", 0);
-    if (!m.start()) return false;
+    if (!m.start(turned)) return false;
     AVFrame* f = av_frame_alloc();
     f->format = AV_PIX_FMT_YUV420P;
     f->width = 64;
@@ -245,9 +254,9 @@ bool encodeVideo(Muxer& m, const std::string& path, int frames) {
 
 // frames frames of a moving 64x48 gradient in H.264 (MP4), a key frame at every fifth; false when
 // there is no encoder.
-bool writeVideo(const std::string& path, int frames) {
+bool writeVideo(const std::string& path, int frames, bool turned = false) {
     Muxer m;
-    const bool ok = encodeVideo(m, path, frames);
+    const bool ok = encodeVideo(m, path, frames, turned);
     return made(m, ok, path);
 }
 
@@ -616,6 +625,31 @@ TEST_F(MediaTest, H264SamplesAreAnnexB) {
     EXPECT_EQ(AMediaExtractor_seekTo(ex, 300000, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
     EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 200000, 1000);
     AMediaExtractor_delete(ex);
+}
+
+// A phone's upright video is stored on its side and says so: NanoVideo learns it as on Android, and the size
+// stays the stored picture's.
+TEST_F(MediaTest, AnUprightPhoneVideoSaysHowItIsTurned) {
+    const std::string turned = dir_ / "turned.mp4", level = dir_ / "level.mp4";
+    if (!writeVideo(turned, 5, true) || !writeVideo(level, 5)) GTEST_SKIP();
+    const auto rotationOf = [](const std::string& path, int32_t* width) {
+        AMediaExtractor* ex = openExtractor(path);
+        if (!ex) return -1;
+        int32_t degrees = 0;
+        const int t = findTrack(ex, "video/", nullptr);
+        if (t >= 0) {
+            AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+            AMediaFormat_getInt32(f, "rotation-degrees", &degrees);
+            AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, width);
+            AMediaFormat_delete(f);
+        }
+        AMediaExtractor_delete(ex);
+        return (int)degrees;
+    };
+    int32_t width = 0;
+    EXPECT_EQ(rotationOf(turned, &width), 90);
+    EXPECT_EQ(width, 64);
+    EXPECT_EQ(rotationOf(level, &width), 0);
 }
 
 TEST_F(MediaTest, H264IntoAnImageReader) {
