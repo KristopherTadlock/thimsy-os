@@ -226,6 +226,9 @@ TEST(ButtonMapRead, IniAndCfg) {
     EXPECT_FALSE(iniHasSection(ini, "C"));
     EXPECT_EQ("a b", cfgValue("k = \"a b\"\n# k = no\n", "k"));
     EXPECT_EQ("bare", cfgValue("k=bare", "k"));
+    // A line added by hand under RetroArch's own: the game uses the first, so the map names its button.
+    EXPECT_EQ("96", cfgValue("input_player1_a_btn = \"96\"\ninput_player1_a_btn = \"100\"\n", "input_player1_a_btn"));
+    EXPECT_EQ("", cfgValue("k = \"\"\nk = \"2\"\n", "k"));
 }
 
 // A file past the 4096th line is still read, up to the per-file line bound.

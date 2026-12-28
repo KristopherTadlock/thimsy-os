@@ -258,6 +258,8 @@ Prefs parsePrefs(const std::string& xml) {
 
 // ---- RetroArch-style key = "value" ----
 
+// Of two lines with one key RetroArch keeps the first, as NanoRaConfig.cpp and NanoArcadeRemap.cpp read it.
+
 std::map<std::string, std::string> parseCfg(const std::string& text) {
     std::map<std::string, std::string> out;
     size_t n = 0;
@@ -273,7 +275,7 @@ std::map<std::string, std::string> parseCfg(const std::string& text) {
             const size_t q = v.find('"', 1);
             v = q == std::string::npos ? v.substr(1) : v.substr(1, q - 1);
         }
-        if (!k.empty()) out[k] = v;
+        if (!k.empty()) out.emplace(k, v);
     }
     return out;
 }
