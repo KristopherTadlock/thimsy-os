@@ -362,6 +362,28 @@ extern "C" fn on_stop_signal(sig: libc::c_int) {
     }
 }
 
+/// Whether the engine ignores `sig`: it was started that way (`nohup`).
+#[cfg(unix)]
+fn ignored(sig: libc::c_int) -> bool {
+    // SAFETY: sigaction only fills in the zeroed struct.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(sig, std::ptr::null(), &mut now) != 0 || now.sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// Whether the engine's events can be read by an app: it reads them through
+/// a pipe, never a file or a terminal.
+#[cfg(unix)]
+fn stdout_is_a_pipe() -> bool {
+    // SAFETY: fstat only fills in the zeroed struct.
+    unsafe {
+        let mut out: libc::stat = std::mem::zeroed();
+        libc::fstat(libc::STDOUT_FILENO, &mut out) == 0
+            && matches!(out.st_mode & libc::S_IFMT, libc::S_IFIFO | libc::S_IFSOCK)
+    }
+}
+
 /// Installs the handler for SIGTERM, SIGINT and SIGHUP (once; signals the
 /// engine was started ignoring stay ignored).
 #[cfg(unix)]
@@ -369,15 +391,12 @@ pub(crate) fn install_signal_handlers() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            if ignored(sig) {
+                continue;
+            }
             // SAFETY: sigaction with a zeroed struct and an async-signal-safe
             // handler.
             unsafe {
-                let mut old: libc::sigaction = std::mem::zeroed();
-                if libc::sigaction(sig, std::ptr::null(), &mut old) != 0
-                    || old.sa_sigaction == libc::SIG_IGN
-                {
-                    continue;
-                }
                 let mut sa: libc::sigaction = std::mem::zeroed();
                 sa.sa_sigaction = on_stop_signal as extern "C" fn(libc::c_int) as usize;
                 libc::sigemptyset(&mut sa.sa_mask);
@@ -392,9 +411,16 @@ pub(crate) fn install_signal_handlers() {}
 
 /// Unix: notices when the app that started the engine dies (the engine is
 /// handed to another parent) and records it like a failed write to the app
-/// (see [`crate::events::parent_gone`]). Call once at startup.
+/// (see [`crate::events::parent_gone`]). Call once at startup, and only for
+/// a run with `--json`, as the app starts them. One that was started by hand
+/// lives on when its shell ends: under `nohup`, or with its output in a file.
+/// (When it is the app that was started under `nohup`, only the closed pipe
+/// tells that it is gone, as on Windows.)
 #[cfg(unix)]
 pub fn watch_parent() {
+    if ignored(libc::SIGHUP) || !stdout_is_a_pipe() {
+        return;
+    }
     // SAFETY: getppid can't fail.
     let first = unsafe { libc::getppid() };
     if first <= 1 {
@@ -419,6 +445,21 @@ fn app_gone() -> anyhow::Error {
         "the installer app went away before anything was written; stopped",
     )
     .into()
+}
+
+/// Fails once the app that started this run is gone; `stopped` says where the
+/// run ends. A run nobody sees any more would keep the workspace or the card
+/// from the next one. Only for a place where ending does no harm: never once
+/// a device or a card is being erased or written.
+pub(crate) fn app_still_there(stopped: &str) -> Result<()> {
+    if parent_is_gone() {
+        return Err(EngineError::new(
+            Code::Cancelled,
+            format!("the installer app went away; {stopped}"),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub(crate) fn parent_is_gone() -> bool {

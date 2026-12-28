@@ -1741,6 +1741,7 @@ fn ready_files(
     let total: u64 = files.iter().map(|(_, e)| e.size).sum();
     let mut done = 0;
     let unpack = |name: &str, e: &pac::Entry, done: u64| -> Result<()> {
+        tools::app_still_there("stopped before unpacking the next partition")?;
         // Complete-looking only once fully written.
         let part = flash_dir.join(format!("{name}.part"));
         p.extract(e, &part, &mut |n| {
