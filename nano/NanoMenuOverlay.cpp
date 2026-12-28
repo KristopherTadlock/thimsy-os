@@ -4040,26 +4040,26 @@ void NanoMenu::overlayPoll() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.show_overlay", v, "0");
     bool want = (v[0] == '1' && v[1] == '\0');
+    // Read once: a chord written between two reads would be taken by a later branch than its own, which
+    // drops the press that should close a touch-only menu.
+    const int summon = want && mOverlayShown ? property_get_int32("sys.gammaos.nano.qs_summon", 0) : 0;
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
-    } else if (want && mDualTouchOnly && nanoseam::menuFeedPresent()
-               && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+    } else if (summon != 0 && mDualTouchOnly && nanoseam::menuFeedPresent()) {
         // Touch-only over a game in Dual Screen, where the platform keeps the function button from Nano (Linux:
         // thimsy-padd): the game has the pad, so the feed is closed and drops the summon's record, and this
         // key is the only word of the chord. Read as the feed's record is (menuSummon): the overlay's own chord
         // closes it, another's opens nothing, a pop-up yields. Android has no feed: Nano reads the button itself.
-        const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
         property_set("sys.gammaos.nano.qs_summon", "0");
         menuSummon(summon);
-    } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+    } else if (summon != 0 && mMenuFeedFd >= 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.
         property_set("sys.gammaos.nano.qs_summon", "0");
-    } else if (want && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+    } else if (summon != 0) {
         // The Anbernic button pressed while the layer was still up (a retract holding it): open
         // the Quick Menu (or, for Anbernic + Start, the Applications view) on it rather than leave
         // the request for the next raise.
-        const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
         property_set("sys.gammaos.nano.qs_summon", "0");
         // Drop the press itself, still queued on the input fds, so pollInput does not toggle
         // the Quick Menu shut again (overlayShow drains the same way).
