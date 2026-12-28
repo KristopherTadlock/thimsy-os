@@ -276,7 +276,8 @@ class Volumes {
     // Volume `id` is mounted on rawRoot(id): not just its folder, made ready before the check.
     virtual bool rawMounted(const std::string& id) = 0;
     // A microSD card is in the slot and its volume is on the way, so a launch that needs a card
-    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there.
+    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there, and
+    // that device is not mounted.
     // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
     virtual bool slotVolumePresent() = 0;
     // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped

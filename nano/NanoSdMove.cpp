@@ -3520,10 +3520,20 @@ bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game) {
     return dockArrangeWaiting();
 }
 
-// A microSD card's removable volume is there, before it mounts; a USB drive on the dock, with the card
-// out, is no reason to wait (review44 round 1: every launch waited the full 15 s). The firmware reads
-// vold's public:<major>,<minor> nodes, Linux the session's volumes.json (nanoplat::Volumes::
-// slotVolumePresent; W37-storage).
+// Why an app opened on a screen of its own (startAppOnScreen) must not start now, as overlayLaunchCommand
+// holds a launch: the English text to show, nullptr when it may start. Only said, never queued.
+const char* NanoMenu::appStartHeld(const std::string& pkg) {
+    if (biosWorkerBusy()) return "A BIOS install is running. Try again when it finishes.";
+    if (!overlayLaunchWaits(pkg, false)) return nullptr;
+    if (mFileJobKind == 4 || emuSdAdopting() || emuMoveRunning())
+        return "Emulator files are moving to the microSD card. Try again when it finishes.";
+    return "Please wait...";   // the card mounting, or the screens being arranged: seconds
+}
+
+// A microSD card's removable volume is there and not mounted yet; a USB drive on the dock, with the card
+// out, is no reason to wait (review44 round 1: every launch waited the full 15 s), nor is another card
+// that is mounted already. The firmware reads vold's public:<major>,<minor> nodes, Linux the session's
+// volumes.json (nanoplat::Volumes::slotVolumePresent; W37-storage).
 static bool sdSlotVolumeThere() {
     return nanoplat::get().volumes->slotVolumePresent();
 }
@@ -3554,7 +3564,9 @@ bool NanoMenu::emuCardWaiting() const {
         ready = raw && (isDir("/storage/" + card + "/emulator_config")
                         || (isDir("/storage/" + card)
                             && !isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")));
-        if (!ready) expected = sdSlotVolumeThere();   // no microSD card in: nothing to wait for
+        // Its own mount is there and /storage follows, or a card is on its way that may be this one;
+        // else (no microSD card in, or only another one) there is nothing to wait for.
+        if (!ready) expected = raw || sdSlotVolumeThere();
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
     if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
@@ -3660,19 +3672,61 @@ std::string NanoMenu::emuSdSlotCard() {
 // files they share (WatermelonDS's preferences, SeedlessDS's seedless_config.xml), one after the
 // other, each under the provisioning lock. A kept app may still be running (a process list can miss
 // one named otherwise): its hotkey files are left to the background run. Every launch path of both
-// homes calls this.
-void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
+// homes calls this; an app opened on a screen of its own comes here through startAppOnScreen (beside):
+// it starts no game, so the profile takes none (the launched game is the other screen's), and one that
+// runs already is only brought there, so it is not stopped for what the card has.
+void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
     if (pkg.empty()) return;
+    const bool kept = backgroundHas(pkg);   // before the waits: the home may be gone after them (panelLaunch)
     // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
     nanoseam::apps::waitWhileAppRefreshes(pkg);
     const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
-    if (!card.empty()) {
+    if (!card.empty() && !(beside && sdPkgRunning(pkg))) {
         char v[PROPERTY_VALUE_MAX] = {};
         property_get(kEmuSdCardProp, v, "");
         if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
     }
-    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));
-    nanodsl::beforeLaunch(pkg);
+    nanohotkeys::provisionBeforeLaunch(pkg, kept);
+    nanodsl::beforeLaunch(pkg, !beside);
+}
+
+// The one start of an app on a screen of its own, past overlayLaunchCommand and the home's hand-off: the
+// Control Center's three (ccLaunchBottomApp) and the second screen's (panelLaunch). What every launch does
+// first (emuSettingsSyncLaunch), then the start; stopPkg, the app it replaces, stops only then, so its
+// screen is empty no longer than before. display < 0: the default display (a dual-stack app). wanted, when
+// given, is asked once, right before the start: false starts nothing. On a worker thread only: this can take
+// seconds. Nothing of the menu's is used after the preparation but what wanted uses.
+void NanoMenu::startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
+                                const std::function<bool()>& wanted) {
+    nanoThreadNormalPriority();   // not the render thread's real-time priority, nor its children's
+    emuSettingsSyncLaunch(pkg, true);
+    // Thimsy's Wii Remote layouts too, as the overlay's launch of Dolphin by itself has them.
+    if (pkg == kDolphinPkg && !sdPkgRunning(pkg)) nanohotkeys::dolphinWiiBeforeLaunch();
+    if (wanted && !wanted()) {
+        ALOGI("NanoMenu: %s is not started from here: closed, replaced or started meanwhile", pkg.c_str());
+        return;
+    }
+    if (display < 0) nanoseam::apps::launchReplacing(stopPkg, pkg);
+    else nanoseam::apps::launchOnDisplay(stopPkg, pkg, display);
+}
+
+bool NanoMenu::panelStartWanted(uint32_t gen) const {
+    return mPanelAppGen.load(std::memory_order_acquire) == gen &&
+           mPanelAppGoneGen.load(std::memory_order_acquire) != gen;
+}
+
+// The home leaves for a game while the second screen's app is still being made ready (a lock can hold that
+// for seconds): the app starts now, as it is, or it would end with this process, never started. Its worker
+// starts nothing then. The token: ~NanoMenu waits a moment, so the start is on its way before the process ends.
+void NanoMenu::firePanelStart() {
+    const std::shared_ptr<PanelStart> start = std::move(mPanelStart);
+    mPanelStart.reset();
+    if (!start || !start->held.exchange(false) || !panelStartWanted(start->gen)) return;
+    ALOGI("NanoMenu: %s starts on the second screen now, the home is leaving", start->pkg.c_str());
+    std::thread([start, running = mWorkerExit.enter()] {
+        nanoThreadNormalPriority();
+        nanoseam::apps::launchOnDisplay("", start->pkg, start->display);
+    }).detach();
 }
 
 // A card new to this device (never synced here) that has emulator files while this device kept its
@@ -3764,6 +3818,13 @@ void NanoMenu::emuSdAdoptBegin(const std::string& card, bool appWins) {
     mEmuSdAdoptSynced = false;
     property_set(kEmuSdAppWinsProp, appWins ? cardId.c_str() : "");
     emuSettingsSyncAsync(card, appWins, true);
+}
+
+bool NanoMenu::emuSdAdopting() const {
+    if (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty())) return true;
+    if (!mEmuSdAdoptPending) return false;
+    if (mEmuSyncRunning.load() > 0) return true;
+    return !mEmuSdAdoptStalled && !property_get_bool("sys.gammaos.nano.app_launched", false);   // as emuSdTick
 }
 
 // At the home screen: a card new to this device is adopted, its settings first; the card adopted

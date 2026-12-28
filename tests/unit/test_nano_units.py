@@ -2695,6 +2695,18 @@ class MoveGateWiring(util.TestCase):
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
 
+    def test_an_adoption_that_waits_for_the_home_holds_no_launch(self):
+        """A new card's adoption goes on only at the home (emuSdTick), so under a browser opened meanwhile
+        every emulator was refused, "Emulator files are moving...", until the browser was left. Its settings
+        sync, once it runs, still holds them."""
+        move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        launched = 'property_get_bool("sys.gammaos.nano.app_launched", false)'
+        tick = SdAdoptWiring.body(move, "void NanoMenu::emuSdTick()")
+        self.assertLess(tick.index("    if (" + launched + ") {"), tick.index("emuMoveStart();"))
+        adopting = SdAdoptWiring.body(move, "bool NanoMenu::emuSdAdopting() const")
+        self.assertLess(adopting.index("if (mEmuSyncRunning.load() > 0) return true;"),
+                        adopting.index("return !mEmuSdAdoptStalled && !" + launched))
+
     def test_every_emulator_whose_files_move_is_known(self):
         """nanomovegate::emulatorPkgs names every package NanoSdMove.cpp's moves (kGroupPkg) and
         NanoEmuSync.cpp's syncs touch."""
@@ -2777,7 +2789,7 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('        mBusyLine1 = trDyn("Waiting for the microSD card...");\n', system)
         card = SdAdoptWiring.body(move, "bool NanoMenu::emuCardWaiting() const")
         self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
-        self.assertIn("        if (!ready) expected = sdSlotVolumeThere();", card)
+        self.assertIn("        if (!ready) expected = raw || sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
         self.assertTrue(card.endswith("\n    return waits;"), card[-200:])
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
@@ -2798,6 +2810,9 @@ class MoveGateWiring(util.TestCase):
         slot = SdAdoptWiring.body(volumes, "static bool sdSlotVolumeThere()")
         self.assertIn('sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2', slot)
         self.assertIn('strstr(real, "/mmc") != nullptr', slot)
+        # A card already mounted is not on its way: with another card in than the one adopted, an emulator
+        # opened from the RG DS's Control Center was refused for 15 s.
+        self.assertIn("&& !sdDeviceMounted(makedev(maj, min))", slot)
         self.assertNotIn("sdPublicVolumeThere", move)
         # And a launch waits for the screens to be arranged again after a dock notice (condition 8).
         self.assertIn("    if (dockArrangeWaiting()) return false;\n", system)
@@ -3084,7 +3099,8 @@ class LaunchHangWiring(util.TestCase):
 
     def test_the_panels_old_app_follows_the_keep_rule(self):
         o = self.overlay
-        panel = o[o.index("    const std::string oldPanel = "):o.index("    panelAppAdopt(pkg);", o.index("    const std::string oldPanel = "))]
+        panel = o[o.index("    const std::string oldPanel = "):]
+        panel = panel[:panel.index("\n}\n")]
         self.assertIn("in.old.onPanel = true;", panel)
         self.assertIn("backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel)", panel)
         self.assertIn("== nanolaunchguard::Step::ForceStopNow", panel)

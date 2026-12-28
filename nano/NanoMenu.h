@@ -1395,6 +1395,17 @@ private:
     bool moveAppRequest(bool toMain, bool swap);
     void moveAppTick();                  // the answer, taken from panelAppTick
     void panelAppAdopt(const std::string& pkg);
+    // The app panelLaunch is making ready. Who takes `held` starts it: its worker, or the home as it leaves
+    // for a game (firePanelStart). Shared, since the worker can outlive the menu.
+    struct PanelStart {
+        std::atomic<bool> held{true};
+        std::string pkg;
+        int display = -1;
+        uint32_t gen = 0;                // its launch (mPanelAppGen)
+    };
+    std::shared_ptr<PanelStart> mPanelStart;   // the last one; the render thread's
+    bool panelStartWanted(uint32_t gen) const;   // not closed nor replaced since
+    void firePanelStart();
     bool mainScreenGame();
     bool panelAppToMonitorRestart();
     bool monitorAppToPanelRestart();
@@ -7053,6 +7064,8 @@ private:
     float mCcPageOffset = 0.0f;
     float mCcPassXoff = 0.0f;
     int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
+    const char* mCcNotice = nullptr;       // why the app tapped there did not start (English), shown until
+    int64_t mCcNoticeUntilMs = 0;          // this time
     void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
     static bool ccHasAppsPage();          // page 1 is the app grid; without it the screen options
     void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
@@ -7067,6 +7080,9 @@ private:
     GLuint appIconTex(const std::string& pkg, bool everyFrame = false);
     int    ccAppAt(float px, float py);    // app-grid hit-test (design space) -> app index or -1
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
+    // The app replacing the top one (a dual-stack app, or one after a dual-stack app); display < 0: the default.
+    void   ccReplaceTopApp(const std::string& cur, const std::string& pkg, int display);
+    std::atomic<bool> mCcTopStart{false};  // such an app is being made ready: no other is taken meanwhile
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
     void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
     void   ccCloseBottomApp();             // the CC has ended: close the app opened from it, unless it is the main app now
@@ -8030,18 +8046,23 @@ private:
                         bool adopt = false);
     std::string emuSdSlotCard();
     void emuSettingsSyncAsync(const std::string& card, bool appWins = false, bool adopt = false);
-    void emuSettingsSyncLaunch(const std::string& pkg);
+    void emuSettingsSyncLaunch(const std::string& pkg, bool beside = false);
+    // An app opened on a screen of its own: prepared as every launch is, then started. Worker threads only.
+    void startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
+                          const std::function<bool()>& wanted = nullptr);
+    const char* appStartHeld(const std::string& pkg);   // why it must not start now; nullptr: it may
+    // Such starts still being made ready: the watch for an app that has gone (panelAppTick,
+    // ccPollBottomAppExit) begins once they have run.
+    std::atomic<int> mScreenStarts{0};
     void emuSdTick();
     void emuSdAdoptBegin(const std::string& card, bool appWins);
     void emuSdForeignDialog();
     void emuSdForeignChoice(int sel);
     void emuSdAdoptDone(bool ok);
     // A card being adopted: launches wait while its settings sync or its move runs (files moving
-    // under the emulators), or while it waits to move (not when other work holds it up).
-    bool emuSdAdopting() const {
-        return (mEmuSdAdoptPending && (mEmuSyncRunning.load() > 0 || !mEmuSdAdoptStalled))
-               || (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty()));
-    }
+    // under the emulators), or while it waits to move (not when other work holds it up, nor under an app
+    // or game: the move then waits for the home, which can be hours).
+    bool emuSdAdopting() const;
     std::atomic<int> mEmuSyncRunning{0};
     std::atomic<bool> mEmuSyncDone{false};   // a sync ended: the home looks without waiting
     std::atomic<bool> mEmuSdAdoptSynced{false};   // the adoption's sync ran (repointed what names an old card)
