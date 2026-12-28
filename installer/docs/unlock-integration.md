@@ -265,20 +265,20 @@ Built, following the three-round design review of this document:
   upstream carries no redistribution licence): its files are committed
   under `installer/tools/unlock-t820/` with provenance recorded there,
   shipped in the Windows artifact's `engine/tools/unlock-t820/`, and
-  pinned per file by sha256 in the catalog (exe, `Channel9.dll`, every
-  payload including the `exec_addr` one; a partial pin list refuses the
-  catalog). The engine verifies every pin before any device step and
-  reports the sha256s; no folder is asked for. A command-line
-  `--component-dir` override must match the pins unless
-  `--allow-unpinned-component` is explicit. The contract is the
-  published UnlockBootloader package as inspected on the owner's
-  machine on 2026-12-26: `spd_dump.exe` with `Channel9.dll` and the
-  payload files beside it, run with the exact sequence its
-  `UnlockBootloader.bat` runs (`--wait N exec_addr ... fdl ... exec`;
-  the catalog's 300 s wait instead of the bat's 60 s, because the
-  installer prompts first). It asks no confirmation and prints no
-  lock-flag signal; a WinUSB connection line, if one appears, is
-  stopped and reported after the fact.
+  pinned per file by sha256 in the catalog (every payload including
+  the `exec_addr` one; a partial pin list refuses the catalog). The
+  engine verifies every pin before any device step and reports the
+  sha256s; no folder is asked for. A command-line `--component-dir`
+  override must match the pins unless `--allow-unpinned-component`
+  is explicit. The sequence is the published UnlockBootloader
+  package's as inspected on the owner's machine on 2026-12-26
+  (`exec_addr ... fdl ... exec`; the catalog's 300 s wait instead of
+  the bat's 60 s, because the installer prompts first), run by
+  Thimsy's native tool — the package's `spd_dump.exe`/`Channel9.dll`
+  are not committed in `tools/unlock-t820/` and nothing loads them
+  (payloads only; the flashing copies are separate). It asks no
+  confirmation and prints no lock-flag signal; a WinUSB connection
+  line, if one appears, is stopped and reported after the fact.
 - **App**: the unlock screen prompts through consent (erase + permanent
   boot warning, naming the device; a separate named-model checkbox —
   the device being plugged in is the selected T820 model, since

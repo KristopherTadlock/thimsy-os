@@ -8,10 +8,13 @@ component-contract wiring), and just for the single T820 chipset, supporting all
 devices in the catalog (owner direction same evening).
 
 This supersedes shipping Gamma's `spd_dump.exe` as the Windows unlock
-component and building the Unix tool in CI from TomKing062's fork. It does
-not supersede: payload binaries committed to public git (extraction still
-awaiting the owner's separate go-ahead — this tool consumes the payload
-files, it does not bundle them), the consented WinUSB-removal/sprdvcom
+component and building the Unix tool in CI from TomKing062's fork; the
+package's `spd_dump.exe`/`Channel9.dll` have been removed from
+`installer/tools/unlock-t820/` (payloads only there now; git history
+retains the removed files, and the flashing copies are separate). It
+does not supersede: payload binaries committed to public git (the six
+payload files in `installer/tools/unlock-t820/`, pinned in the catalog
+and `SHA256SUMS`), the consented WinUSB-removal/sprdvcom
 driver fix, the prompted walkthrough, or the engine's identity/consent/
 lock-state gates. No host is claimed in the catalog until that host has a
 locked-Cube validation run; today that is no host, so `hosts: [windows]`
@@ -31,7 +34,8 @@ payload set, one exec address, one load-address table for all six;
 per-device differences are the download-mode button wording (catalog
 guides, already per device) and the firmware installed afterwards
 (not this tool). Payload provenance is therefore single-source (the
-published package) for all six, still pending extraction/pinning.
+published package) for all six, extracted and pinned (catalog +
+`SHA256SUMS`).
 
 Identity and mistaken selection (owner requirement 2026-12-26: the
 tool is used only when one of the six is selected, and an incompatible
@@ -270,9 +274,9 @@ signing as today.
 ## 7. Engine/catalog wiring (minimal)
 
 - Catalog component `file: thimsy-unlock-t820`; `requires` drops
-  `Channel9.dll` (our serial code replaces it); payload requires and
-  pin schema unchanged (hashes still pending extraction — none
-  fabricated here).
+  `Channel9.dll` (our serial code replaces it; neither file is
+  committed in `tools/unlock-t820/` any more); payload requires and
+  pins unchanged.
 - Engine: libusb connection line is a conflict only on Windows;
   connected is not "started" for failure wording until the stub stage,
   so an identity abort reports nothing erased. Six-device allowlist

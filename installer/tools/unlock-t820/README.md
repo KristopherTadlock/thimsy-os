@@ -1,10 +1,14 @@
 # T820 unlock component (bundled, third-party)
 
-The eight binary files in this folder are the published
-`UnlockBootloader` package's unlock tool for Unisoc T820 devices
-(`spd_dump.exe`, Unisoc's `Channel9.dll` serial transport, and the
-payload files its command line loads), bundled with the Windows
-installer so the RG Cube unlock runs with no folder asked for. The
+The six binary files in this folder are the payload files the
+published `UnlockBootloader` package's unlock sequence loads for
+Unisoc T820 devices, bundled with the Windows installer so the
+unlock runs with no folder asked for. The tool that loads them is
+Thimsy's own native `thimsy-unlock-t820` (built from
+`installer/tools/unlock-t820-native/` in CI, copied beside these
+payloads when packaging); the package's own `spd_dump.exe` and
+Unisoc's `Channel9.dll` are not included and nothing loads them
+(the flashing `spd_dump`/`Channel9.dll` are separate). The
 engine hash-checks every file against the per-file pins in the catalog
 (`installer/catalog/devices/anbernic-rg-cube.yaml`,
 `guides.unlock.component.files`) before any unlock step; `SHA256SUMS`
@@ -22,7 +26,9 @@ GammaOS distributes it:
   (the same pin as `UNISOC_TOOLS_SHA256` in
   `.github/workflows/installer.yml`, verified before extraction on
   2026-12-26)
-- Only the eight files below were extracted; the rest of the package
+- Only the six payload files below are kept here (the package's
+  `spd_dump.exe`/`Channel9.dll` were removed once the native tool
+  replaced them; git history retains them); the rest of the package
   (`.bat` files, `nr_fixnv*.img`, `pgpt.bin`, `spd_dump.pdb`,
   `chsize.exe`, `libusb-1.0.dll`, the `-dl`/`-sign` FDL variants) is
   not included, because the unlock sequence the catalog runs loads
@@ -30,8 +36,6 @@ GammaOS distributes it:
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `spd_dump.exe` | 44544 | `0124a60d2a9590cf82d9cd320cb891a3a51c48209581a3c09076bdeadb08700d` |
-| `Channel9.dll` | 252928 | `2ea32417ee9d81751d936d318b1147c1ba5066bfdba84bfad1136254a4f33c20` |
 | `custom_exec_no_verify_65012f48.bin` | 96 | `a22242fd44ee4c9139168b92e3d3cb963a1ab21730ae599b5468c29d40b5228e` |
 | `fdl1-boot.bin` | 55816 | `e756cd06a373a029f45862c4f0f9a3b9d5bdfedfa0958e3f0aa131aeac8fdae8` |
 | `fdl2-cboot.bin` | 1078984 | `eee2924d01d9e20256b4482958355c645079c6725095033d536772bdb3c12c0e` |

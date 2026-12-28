@@ -414,17 +414,10 @@ fn bundled_unlock_component_pins_match_sha256sums() {
             (name, hash)
         })
         .collect();
-    // Catalog pins are the payloads the native tool loads; SHA256SUMS
-    // also covers the committed Gamma executable/Channel9.dll, which
-    // the native packaging does not ship. Every catalog pin must
-    // agree with SHA256SUMS.
-    for (name, pin) in &pins {
-        assert_eq!(
-            listed.get(name),
-            Some(pin),
-            "catalog pin for {name} disagrees with SHA256SUMS"
-        );
-    }
+    // Payloads only: SHA256SUMS lists exactly the catalog pins (the
+    // package's spd_dump.exe/Channel9.dll are not committed here;
+    // the native tool loads none of them).
+    assert_eq!(listed, pins, "SHA256SUMS must list exactly the catalog pins");
     // All six T820 devices pin the same payload set.
     for id in crate::catalog::T820_UNLOCK_DEVICE_IDS {
         let comp = c

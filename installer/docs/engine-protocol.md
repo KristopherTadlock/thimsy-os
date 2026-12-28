@@ -555,7 +555,7 @@ automated devices on a host where their unlock doesn't run — it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` steps instead. Success ends with
 ```json
-{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
+{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["thimsy-unlock-t820 --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
 ```
 `outcome` is `not_needed`, `already_unlocked`, `unlocked`,
 `unlocked_unverified`, `dry_run` or `probe_ok` (`--probe`, spd-t820
@@ -570,14 +570,14 @@ finished but no lock-flag signal was seen: the app asks the user to confirm
 the on-screen flag before installing; exit code alone is never success.
 
 - `method: fastboot`: `flashing unlock`, confirmed on the device.
-- `method: spd-t820` (RG Cube, Windows): the installer prompts through the
-  unlock over the same Unisoc USB driver (sprdvcom) as flashing, running
-  the published UnlockBootloader package's `spd_dump.exe` bundled with
-  the installer (`engine/tools/unlock-t820/`, `component_pinned:true`),
-  with the exact sequence its `UnlockBootloader.bat` runs and a longer
-  `--wait` for the prompted flow. Every file the tool loads (exe,
-  `Channel9.dll`, the `fdl` payloads and the `exec_addr` payload) is
-  pinned per file by sha256 in the catalog and verified before any
+- `method: spd-t820` (six T820 devices, Windows-claimed): the installer
+  prompts through the unlock over the same Unisoc USB driver (sprdvcom)
+  as flashing, running Thimsy's native `thimsy-unlock-t820`
+  (`engine/tools/unlock-t820/`, `component_pinned:true`) with the
+  published sequence and a longer `--wait` for the prompted flow.
+  Every payload file the tool loads (the `fdl` payloads and the
+  `exec_addr` payload) is pinned per file by sha256 in the catalog
+  and verified before any
   device step; a missing or mismatched file is refused by name
   (`unlock_component_missing` / `hash_mismatch`), and all sha256s are
   reported in the log. `--component-dir` (command line only; the app
