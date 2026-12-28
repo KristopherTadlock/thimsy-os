@@ -61,7 +61,7 @@ private:
     void write(uint8_t c);
     void backspace();
     void rollUp();
-    void parseChannel(const uint8_t d[2]);
+    bool parseChannel(const uint8_t d[2]);  // false = damaged pair (parity): skip it
     bool parsePac(uint8_t d1, uint8_t d2);
     void parseTextAttribute(uint8_t d2);
     void parseSingle(uint8_t dx);
@@ -83,11 +83,11 @@ private:
     // state
     Screen mScreen[2];
     int mDisplayed = 0;      // displayed screen index
-    int mCursorRow = 0, mCursorCol = 0;
+    int mCursorRow = 0, mCursorCol = 0;     // column 0..kCols; kCols = the row is full
     Mode mMode = MODE_POPUP;
     int mRowRollup = 0;
-    int mChannel = 0;        // current decoded channel (from control codes); -1 = reject
-    uint8_t mLastD1 = 0, mLastD2 = 0;  // last command pair (dedupe)
+    int mChannel = 0;        // current decoded channel (from control codes); 3 = XDS
+    uint8_t mLastD1 = 0, mLastD2 = 0;  // last pair, to drop a control code's second copy; 0 = none
 
     bool mSawData = false;
     bool mHasCaptions = false;

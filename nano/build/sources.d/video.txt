@@ -4,11 +4,13 @@
 # again, counts as stalled, and what a picture's memory holds (NanoVideoGuard.h).
 # NanoDvbSub.cpp ([core]) is plain C++: its test reads small recordings it makes. NanoTsRead.h, header-only,
 # is how it and NanoTsDemux read a broadcast. NanoAviFile.cpp ([core]) is plain C++ too: its test makes small
-# .avi files.
+# .avi files. NanoCea608.cpp ([core]), the same: its test feeds caption bytes.
 [test-unit]
 NanoAviFile.cpp
+NanoCea608.cpp
 NanoDvbSub.cpp
 test/unit/NanoAviFile_test.cpp
+test/unit/NanoCea608_test.cpp
 test/unit/NanoDvbSub_test.cpp
 test/unit/NanoFedQueue_test.cpp
 test/unit/NanoLogUrl_test.cpp
