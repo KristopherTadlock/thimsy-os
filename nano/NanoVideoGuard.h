@@ -17,8 +17,8 @@
 // NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 // followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
-// again, when the next video may take the decoder, and how much of a decoded picture its memory really
-// holds. Header only, host-tested
+// again, when the next video may take the decoder, how much of a decoded picture its memory really
+// holds, and how its samples become colours. Header only, host-tested
 // (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
@@ -296,6 +296,28 @@ inline PlaneFit planeFit(int64_t len, int64_t rowStride, int64_t pixelStride, in
     fit.cols = (int)cols;
     fit.rows = (int)rows;
     return fit;
+}
+
+// Whether a video's samples use all of 0 to 255, as some phones and cameras record, and not 16 to 235 (240
+// for colour). TOLD: "color-range" in a track's or a decoder's format, 1 full or 2 limited; any other number
+// says nothing, and OTHERWISE holds.
+inline bool fullRange(int32_t told, bool otherwise) { return told == 1 || (told != 2 && otherwise); }
+
+// RGB = mat * (YCbCr - off), all from 0 to 1. The matrix is stored by columns, as GL takes it.
+struct YuvToRgb {
+    float mat[9];
+    float off[3];
+};
+// HD: BT.709's colours, else BT.601's.
+inline YuvToRgb yuvToRgb(bool full, bool hd) {
+    const float y = full ? 1.0f : 255.0f / 219.0f;
+    const float c = full ? 1.0f : 255.0f / 224.0f;
+    const float ug = hd ? -0.1873f : -0.344136f;
+    const float ub = hd ? 1.8556f : 1.772f;
+    const float vr = hd ? 1.5748f : 1.402f;
+    const float vg = hd ? -0.4681f : -0.714136f;
+    return {{y, y, y, 0.0f, ug * c, ub * c, vr * c, vg * c, 0.0f},
+            {full ? 0.0f : 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f}};
 }
 
 }  // namespace nanovideo

@@ -140,6 +140,17 @@ static int turnsOf(AMediaFormat* fmt) {
     return AMediaFormat_getInt32(fmt, "rotation-degrees", &degrees) ? nanovideo::quarterTurns(degrees) : 0;
 }
 
+// AMEDIAFORMAT_KEY_COLOR_RANGE's value, by its text for the same reason. 0: nothing is said.
+static int32_t colorRangeOf(AMediaFormat* fmt) {
+    int32_t told = 0;
+    return AMediaFormat_getInt32(fmt, "color-range", &told) ? told : 0;
+}
+
+void NanoVideo::takeTrackRange(AMediaFormat* fmt) {
+    mTrackFull = fmt && nanovideo::fullRange(colorRangeOf(fmt), false);
+    mFullRange.store(mTrackFull);
+}
+
 // RENDER THREAD (EGL current): allocate the GL output pipeline only, sized by hint. The
 // blocking open work runs later on a worker via openAsyncRun*, reusing this GL state.
 bool NanoVideo::openBegin(int wHint, int hHint) {
@@ -154,6 +165,7 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
     mWidth = wHint > 0 ? wHint : 1;
     mHeight = hHint > 0 ? hHint : 1;
     mTurns = 0;
+    takeTrackRange(nullptr);
 
     mYuvMode = nanoVideoUseYuvPath();
     if (mYuvMode) {
@@ -260,6 +272,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
     mTurns = turnsOf(fmt);
+    takeTrackRange(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
 
@@ -360,6 +373,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
     mTurns = turnsOf(fmt);
+    takeTrackRange(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
 
@@ -411,6 +425,7 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
     }
     mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
     mTurns = srcFmt ? turnsOf(srcFmt) : 0;
+    takeTrackRange(srcFmt);
     mDurationSec = 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
     if (mCancel.load()) { mFed = false; return false; }
@@ -920,6 +935,12 @@ void NanoVideo::decodeLoop() {
             int32_t w = 0, h = 0;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &w) && w > 0) mWidth = w;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) mHeight = h;
+            // Many files give the range in the picture stream only, which the decoder reads.
+            const int32_t range = colorRangeOf(of);
+            const bool full = nanovideo::fullRange(range, mTrackFull);
+            mFullRange.store(full);
+            LOGV("decoder output %dx%d, color-range %d, track full %d, full %d, yuv path %d", mWidth, mHeight,
+                 range, (int)mTrackFull, (int)full, (int)mYuvMode);
             if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
             AMediaFormat_delete(of);
             hardErr = 0; inFail = 0;
@@ -1142,26 +1163,15 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
     static const float kId[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
     if (mYuvMode) {
-        // Limited-range YUV->RGB matrix (column-major mat3): BT.709 for HD (>=720 lines),
-        // BT.601 for SD, matching how the browser the web XMB mirrors decodes each.
-        const float a = 255.0f / 219.0f;    // luma gain (16..235)
-        const float c = 255.0f / 224.0f;    // chroma gain (16..240)
-        bool hd = (vh >= 720.0f);
-        float ur = hd ?  0.0f      :  0.0f;
-        float ug = hd ? -0.1873f   : -0.344136f;
-        float ub = hd ?  1.8556f   :  1.772f;
-        float vr = hd ?  1.5748f   :  1.402f;
-        float vg = hd ? -0.4681f   : -0.714136f;
-        float vb = hd ?  0.0f      :  0.0f;
-        const float mat[9] = { a, a, a,                 // col0: Yc -> (r,g,b)
-                               ur * c, ug * c, ub * c,  // col1: Uc -> (r,g,b)
-                               vr * c, vg * c, vb * c }; // col2: Vc -> (r,g,b)
-        const float off[3] = { 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f };
+        // BT.709 for HD (>=720 lines), BT.601 for SD, matching how the browser the web XMB mirrors
+        // decodes each. The range is the video's own.
+        const nanovideo::YuvToRgb rgb =
+            nanovideo::yuvToRgb(mFullRange.load(std::memory_order_relaxed), vh >= 720.0f);
         glUseProgram(mYuvProg);
         if (mYuvLocRot >= 0)   glUniformMatrix2fv(mYuvLocRot, 1, GL_FALSE, rotMat ? rotMat : kId);
         if (mYuvLocAlpha >= 0) glUniform1f(mYuvLocAlpha, alpha);
-        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, mat);
-        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, off);
+        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, rgb.mat);
+        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, rgb.off);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, mTexY);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, mTexU);
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, mTexV);
