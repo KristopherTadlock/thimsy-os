@@ -535,6 +535,10 @@ std::string catalogExts(const std::string& playerRegex, const std::string& platf
     return out.empty() ? all : out;
 }
 
+bool datFilesAreGames(const std::set<std::string>& exts) {
+    return exts.count(".dat") > 0 && (exts.count(".z1") > 0 || exts.count(".z3") > 0);
+}
+
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
     return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
 }

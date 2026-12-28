@@ -203,6 +203,26 @@ TEST(Catalog, DiscTracksAreNotGames) {
     EXPECT_EQ(kDiscs, seen);
 }
 
+// Of the platforms whose emulators open a .dat, the ROM scan lists them for the Z-machine alone.
+TEST(Catalog, OnlyInfocomsDatFilesAreGames) {
+    std::set<std::string> opens, games;
+    for (const auto& p : catalog()) {
+        const njson::Value* pf = p.root.find("platform");
+        ASSERT_NE(nullptr, pf);
+        for (const njson::Value* v : p.players) {
+            const std::string list = android::nanosys::catalogExts(v->getString("acceptedFilenameRegex"),
+                                                                   pf->getString("acceptedFilenameRegex"));
+            std::set<std::string> exts;
+            std::stringstream ss(list);
+            for (std::string e; std::getline(ss, e, ',');) exts.insert(e);
+            if (exts.count(".dat")) opens.insert(p.uid);
+            if (android::nanosys::datFilesAreGames(exts)) games.insert(p.uid);
+        }
+    }
+    EXPECT_EQ(games, (std::set<std::string>{"zmachine"}));
+    EXPECT_TRUE(opens.count("zmachine") && opens.count("naomi")) << opens.size();
+}
+
 // The button map draws every platform's controller (or none, for the book reader and the like).
 TEST(Catalog, EachPlatformHasAControllerDrawing) {
     njson::Value art;

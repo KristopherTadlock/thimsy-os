@@ -2489,7 +2489,8 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
         // other images in the folder (covers, screenshots) stay out of the list.
         const bool pngCart = ext == ".png" && exts.count(ext) && name.size() > 7
             && strcasecmp(name.c_str() + name.size() - 7, ".p8.png") == 0;
-        if (!pngCart && (ext == ".txt" || ext == ".jpg" || ext == ".png" || ext == ".xml"
+        const bool datGame = ext == ".dat" && nanosys::datFilesAreGames(exts);   // Zork's story file
+        if (!pngCart && !datGame && (ext == ".txt" || ext == ".jpg" || ext == ".png" || ext == ".xml"
             || ext == ".srm" || ext == ".sav" || ext == ".state" || ext == ".rtc"
             || ext == ".dat" || ext == ".bak" || ext == ".cfg" || ext == ".log")) {
             continue;

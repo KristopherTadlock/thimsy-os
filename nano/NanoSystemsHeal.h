@@ -237,6 +237,11 @@ std::string playerLabel(const std::string& name);
 // scripts/nano_systems.py does the same.
 std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex);
 
+// Whether the .dat files in a system's folders are games: those of a system that opens Infocom's story
+// files (.dat, .z1, .z3). Elsewhere a .dat is a list or saved data beside the games (Atomiswave's and
+// NAOMI's emulators open one too), and the ROM scan passes it over. exts: the system's types (".dat").
+bool datFilesAreGames(const std::set<std::string>& exts);
+
 // Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
 

@@ -450,6 +450,14 @@ TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
     EXPECT_EQ(catalogExts("", ""), "");
 }
 
+// Infocom's ZORK1.DAT is a game; a .dat beside arcade games is not, though their emulators open one.
+TEST(NanoSystemsHeal, DatFilesAreGamesForInfocomOnly) {
+    EXPECT_TRUE(datFilesAreGames({".dat", ".z1", ".z3"}));
+    EXPECT_FALSE(datFilesAreGames({".bin", ".chd", ".dat", ".lst", ".zip"}));   // Atomiswave, NAOMI
+    EXPECT_FALSE(datFilesAreGames({".z1", ".z3"}));                             // the player took .dat out
+    EXPECT_FALSE(datFilesAreGames({}));
+}
+
 namespace {
 
 SeededLaunch coreLaunch(const std::string& so) {
