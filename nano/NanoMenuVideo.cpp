@@ -22,7 +22,6 @@
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
 #include "NanoLogUrl.h"   // a stream in the log without its login
-#include "NanoAtomicFile.h"
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
 
 #include <algorithm>
@@ -134,21 +133,20 @@ static void vScanDirRecursive(const std::string& dir, std::vector<std::string>& 
 // ---------------------------------------------------------------------------
 // nano_video.json persistence (mirrors nano_music.json: atomic write, mtime reload).
 // ---------------------------------------------------------------------------
-int64_t NanoMenu::videoConfigStamp() const {
-    struct stat st;
-    if (stat("/data/system/nano_video.json", &st) != 0) return -1;
-    return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
-}
-
 bool NanoMenu::loadVideoConfig() {
-    const char* path = "/data/system/nano_video.json";
     mVideoCfgLoadErr = false;
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) { mVideoCfgStamp = -1; return false; }   // absent: clean start, safe to save
+    int fd = open(mVideoFile->path().c_str(), O_RDONLY);
+    if (fd < 0) {   // absent: clean start, safe to save; there but not readable: never written over
+        mVideoCfgLoadErr = errno != ENOENT;
+        mVideoFile->wasRead(-1);
+        return false;
+    }
     std::string content;
     struct stat st;
     bool present = false;
-    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+    const bool looked = fstat(fd, &st) == 0;
+    mVideoFile->wasRead(looked ? libraryfile::stampOf(st) : -1);
+    if (looked && st.st_size > 0) {
         present = true;
         if (st.st_size < 64 * 1024 * 1024) {   // 64MB, not 8MB: a large video library would exceed 8MB and the whole list would silently fail to load
             content.resize(st.st_size);
@@ -159,7 +157,6 @@ bool NanoMenu::loadVideoConfig() {
         }
     }
     close(fd);
-    mVideoCfgStamp = videoConfigStamp();
     if (mVideoCfgLoadErr) {
         ALOGW("NanoMenu: nano_video.json present but unreadable; refusing to overwrite (no data loss)");
         return false;
@@ -233,19 +230,14 @@ bool NanoMenu::loadVideoConfig() {
     return true;
 }
 
-void NanoMenu::saveVideoConfig() {
-    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
-    if (mVideoCfgLoadErr) {
-        ALOGW("NanoMenu: NOT saving nano_video.json - prior load failed (avoiding data loss)");
-        return;
-    }
+std::string NanoMenu::videoLibraryText(const VideoLibrary& lib) {
     njson::Value root = njson::Value::makeObject();
-    root.set("version") = njson::Value::makeNumber(mVideoCfgVersion);   // of the list, which can still be an older one's
+    root.set("version") = njson::Value::makeNumber(lib.version);
     njson::Value folders = njson::Value::makeArray();
-    for (const auto& f : mVideoFolders) folders.arr.push_back(njson::Value::makeString(f));
+    for (const auto& f : lib.folders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
     njson::Value vids = njson::Value::makeArray();
-    for (const auto& it : mVideos) {
+    for (const auto& it : lib.videos) {
         njson::Value v = njson::Value::makeObject();
         v.set("file") = njson::Value::makeString(it.file);
         v.set("n") = njson::Value::makeString(it.name);
@@ -262,7 +254,7 @@ void NanoMenu::saveVideoConfig() {
     }
     root.set("videos") = std::move(vids);
     njson::Value away = njson::Value::makeArray();   // Resume positions of files on a card that is out
-    for (const auto& it : mVideoResumeAway) {
+    for (const auto& it : lib.resumeAway) {
         njson::Value v = njson::Value::makeObject();
         v.set("file") = njson::Value::makeString(it.first);
         v.set("pos") = njson::Value::makeNumber((double)(int64_t)it.second);
@@ -270,7 +262,7 @@ void NanoMenu::saveVideoConfig() {
     }
     root.set("away") = std::move(away);
     njson::Value pls = njson::Value::makeArray();
-    for (const auto& pl : mVideoPlaylists) {
+    for (const auto& pl : lib.playlists) {
         njson::Value p = njson::Value::makeObject();
         p.set("name") = njson::Value::makeString(pl.name);
         njson::Value files = njson::Value::makeArray();
@@ -288,14 +280,37 @@ void NanoMenu::saveVideoConfig() {
         pls.arr.push_back(std::move(p));
     }
     root.set("playlists") = std::move(pls);
-    std::string text = njson::serialize(root, true);
+    return njson::serialize(root, true);
+}
 
-    const char* path = "/data/system/nano_video.json";
-    if (!atomicfile::writeFile(path, text)) { VLOGW("NanoMenu: cannot write %s (errno %d)", path, errno); return; }
-    (void)chown(path, 0, 0);
-    (void)chmod(path, 0644);
-    mVideoCfgStamp = videoConfigStamp();
-    VLOGI("NanoMenu: wrote nano_video.json (%zu videos)", mVideos.size());
+// The library is copied here and made into text and written on the writer's thread, as the music's: with
+// thousands of videos, or a slow drive under it, the menu and a playing video would stand still.
+void NanoMenu::saveVideoConfig() {
+    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
+    if (mVideoCfgLoadErr) {
+        ALOGW("NanoMenu: NOT saving nano_video.json - prior load failed (avoiding data loss)");
+        return;
+    }
+    // The version is the list's, which can still be an older one's.
+    mVideoFile->hand(std::make_unique<VideoLibrary>(
+        VideoLibrary{mVideoCfgVersion, mVideoFolders, mVideos, mVideoResumeAway, mVideoPlaylists}));
+    mediaWorkerPost(mLibraryWriter,
+        [file = mVideoFile](std::string&) {
+            switch (file->put(videoLibraryText)) {
+            case libraryfile::Put::Written:
+                VLOGI("NanoMenu: wrote %s", file->path().c_str());
+                return true;
+            case libraryfile::Put::Nothing:
+                return true;
+            case libraryfile::Put::Changed:
+                VLOGW("NanoMenu: %s has been written by the other Nano; it is read again", file->path().c_str());
+                return false;
+            case libraryfile::Put::Failed:
+                break;
+            }
+            VLOGW("NanoMenu: cannot write %s (errno %d)", file->path().c_str(), errno);
+            return false;
+        }, nullptr);
 }
 
 // ---------------------------------------------------------------------------

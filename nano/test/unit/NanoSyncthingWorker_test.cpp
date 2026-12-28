@@ -137,3 +137,37 @@ TEST(NanoSyncthingWorker, AReadStopsForAChange) {
     w.post(sets(d, 1), nullptr);
     EXPECT_TRUE(within5s([&] { return d->changes == 1; }));
 }
+
+// The media libraries' writer before a sleep or a game: what was asked for is on the drive, and the writer
+// goes on for the next change.
+TEST(NanoSyncthingWorker, WaitMadeWaitsForEveryChangeAndTheThreadGoesOn) {
+    auto d = std::make_shared<Daemon>();
+    Worker<int> w(readsOf(d), kNever);
+    EXPECT_TRUE(w.waitMade(5000));   // nothing asked for
+    auto slow = [d](std::string&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        d->changes++;
+        return true;
+    };
+    w.post(slow, nullptr);
+    w.post(slow, nullptr);
+    EXPECT_TRUE(w.waitMade(5000));
+    EXPECT_EQ(2, d->changes.load());
+    EXPECT_FALSE(w.idle());          // the outcomes are still to be told
+    w.post(slow, nullptr);
+    EXPECT_TRUE(w.waitMade(5000));
+    EXPECT_EQ(3, d->changes.load());
+}
+
+TEST(NanoSyncthingWorker, WaitMadeGivesUpOnAChangeThatHangs) {
+    auto d = std::make_shared<Daemon>();
+    Worker<int> w(readsOf(d), kNever);
+    d->hold = true;
+    w.post([d](std::string&) {
+        while (d->hold) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return true;
+    }, nullptr);
+    EXPECT_FALSE(w.waitMade(20));
+    d->hold = false;
+    EXPECT_TRUE(w.waitMade(5000));
+}

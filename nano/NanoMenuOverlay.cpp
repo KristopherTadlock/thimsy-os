@@ -358,6 +358,8 @@ static void overlayThawFromMarker() {
 static void overlayTermHandler(int) {
     if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) nanorescue::writerGone(hb);
     overlayThawFromMarker();
+    // A Resume position or a playlist changed just before is written first (Linux kills after a second).
+    libraryfile::waitWritten(800);
     _exit(0);
 }
 

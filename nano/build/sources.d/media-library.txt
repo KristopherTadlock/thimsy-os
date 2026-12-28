@@ -1,0 +1,3 @@
+# The media libraries' files (NanoLibraryFile.h).
+[test-unit]
+test/unit/NanoLibraryFile_test.cpp

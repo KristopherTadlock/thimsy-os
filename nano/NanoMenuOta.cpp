@@ -786,6 +786,7 @@ void NanoMenu::otaFlowTick() {
                 return;
             }
             ALOGI("NanoMenu: OTA staged - releasing DRM + exiting to hand the panel to the flasher");
+            libraryWriterFlush();
             drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
             // From here the flasher stops the framework, so nothing can suspend the device; drop the
             // named wakelock so it does not outlive this process.

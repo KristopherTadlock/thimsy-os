@@ -66,10 +66,12 @@ reload, mirror `nano_systems.json`):
   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
   "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
 ```
-The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
-files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
-`~NanoMenu` waits up to 3 s for the playlists, then up to 3 s for the library, which has the changes a
-playlist's file did not take.
+The library is written on a thread of its own (`mLibraryWriter`, the video library's too), the newest
+state last (`NanoLibraryFile.h`), and the `.m3u` files on another (`mMusicM3uWriter`): a share that has
+stopped answering never holds up the library. `~NanoMenu` waits up to 3 s for the playlists, then up to 3 s
+for the library, which has the changes a playlist's file did not take. A sleep, a power-off and the start
+of a game wait for the library too. A file the other Nano has written since is not written over: it is
+read again first.
 
 A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
 removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the

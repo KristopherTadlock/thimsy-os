@@ -798,6 +798,11 @@ void NanoMenu::prepareShutdown(const char* action) {
     // action: it is closed, and waited for, first.
     if (!platformCloses) nanoplat::get().power->closeBeforePowerAction();
 
+    // The place in a video still playing, and what was changed last in the media libraries.
+    vidCaptureResume();
+    if (mVidResumeDirty) { saveVideoConfig(); mVidResumeDirty = false; }
+    libraryWriterFlush();
+
     // Quick Resume is primed at game launch time (handleSelect) and by
     // ShutdownThread when the user reboots from within RetroArch via legacy
     // global actions.  Do NOT re-prime here — the nano menu only runs after
