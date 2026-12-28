@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..c256249bf1b 100644
+index 0f747c9a45c..a74e4a57691 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -536,7 +536,7 @@ index 0f747c9a45c..c256249bf1b 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +733,439 @@ prebuilt_etc {
+@@ -558,20 +733,441 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -827,6 +827,7 @@ index 0f747c9a45c..c256249bf1b 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoTextWrap.cpp",
 +        "NanoBidi.cpp",
 +        "NanoJson.cpp",
 +        "NanoAppFiles.cpp",
@@ -868,6 +869,7 @@ index 0f747c9a45c..c256249bf1b 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoTextWrap.cpp",
 +        "NanoI18n.cpp",   // --i18n: the panel in another language
 +        "NanoBidi.cpp",
 +        "NanoJson.cpp",
@@ -20731,7 +20733,7 @@ index 4dd56c762e6..3e28d30fd07 100644
      // Singleton for static callbacks
      static LibretroRunner* sInstance;
 diff --git a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
-index a3436ab84fa..7681e6a261f 100644
+index a3436ab84fa..330b507c3c2 100644
 --- a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 +++ b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 @@ -7,7 +7,7 @@ reference for the music subsystem; keep it current as the code changes.
@@ -20743,17 +20745,19 @@ index a3436ab84fa..7681e6a261f 100644
    item in the Music category), reusing the Settings > Game Systems native folder
    picker + scan + JSON-persist + cross-process reload pattern.
  - Audio playback of mp3/flac/m4a/aac/ogg/opus/wav.
-@@ -64,8 +64,28 @@ reload, mirror `nano_systems.json`):
+@@ -64,8 +64,30 @@ reload, mirror `nano_systems.json`):
  { "version":1,
    "folders":[ "<abs path>" ],
    "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
 -  "playlists":[ {"name","files":[ "<file>" ]} ] }
 +  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
  ```
-+The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
-+files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
-+`~NanoMenu` waits up to 3 s for the playlists, then up to 3 s for the library, which has the changes a
-+playlist's file did not take.
++The library is written on a thread of its own (`mLibraryWriter`, the video and photo libraries' too), the newest
++state last (`NanoLibraryFile.h`), and the `.m3u` files on another (`mMusicM3uWriter`): a share that has
++stopped answering never holds up the library. `~NanoMenu` waits up to 3 s for the playlists, then up to 3 s
++for the library, which has the changes a playlist's file did not take. A sleep, a power-off and the start
++of a game wait for the library too. A file the other Nano has written since is not written over: it is
++read again first.
 +
 +A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
 +removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the
@@ -20773,7 +20777,7 @@ index a3436ab84fa..7681e6a261f 100644
  
  ## Lazy-load
  - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
-@@ -189,7 +209,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -189,7 +211,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
  
  ## Verification
  - Build with `buildtv.sh`, EROFS, flash the Brick.
@@ -20782,7 +20786,7 @@ index a3436ab84fa..7681e6a261f 100644
  - Play each format; check the Now-Playing layout, control panel, repeat/shuffle/auto-advance, playlists.
  - Waves enter/leave morph (in and out); Canyon dissolve + flythrough + bass-reactive speed.
  - Confirm lazy-load (no audio/decoder/scan/canyon at boot or on the home XMB).
-@@ -201,8 +221,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -201,8 +223,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    extractor outputs PCM -> c2.android.raw.decoder), OGG/Vorbis (c2.android.vorbis.decoder),
    WAV/PCM (c2.android.raw.decoder), M4A/AAC (the AAC decoder). The Now-Playing UI renders
    for every format.
@@ -20793,7 +20797,7 @@ index a3436ab84fa..7681e6a261f 100644
    nano_music.json persisted (with metadata) -> the album appears in the Music column
    -> album -> track list -> select a track -> audio plays. Folder picker is the Game
    Systems one, routed via mFolderPickTarget. Scan results drain + the column rebuilds
-@@ -273,6 +293,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -273,6 +295,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
    on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
    (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
@@ -20804,7 +20808,7 @@ index a3436ab84fa..7681e6a261f 100644
  - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
    the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
    The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene
-@@ -398,7 +422,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -398,7 +424,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    (index) + persist.gammaos.nano.volmax (range); the nano launcher syncs its slider from
    those so the nano HUD and PWM HUD always show the same value. nano injects the volume
    keyevent (devices are EVIOCGRAB'd) so PWM does the real change.
@@ -20818,10 +20822,10 @@ index a3436ab84fa..7681e6a261f 100644
 +  changes brightness.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAbxy.h b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
 new file mode 100644
-index 00000000000..8a1f5f06abb
+index 00000000000..5586104fca6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,399 @@
 +// gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 +// built-in pad, which reports them by print) are swapped, and ABXY Swap
 +// (persist.gammaos.gamepad.abxy_swap) then swaps player 1's (padmerge56: players 2..16 always get
@@ -20990,6 +20994,28 @@ index 00000000000..8a1f5f06abb
 +            hasPadKey = has(keyBits, code);
 +    }
 +    return classifyPlayer(phys, hasAbs, hasPadKey);
++}
++
++// Whether a raw node's ABS_X and ABS_Y are a stick, from its class (classifyPlayer) and what else it is. A
++// touch panel, a tablet and a pad's motion sensors report the same two axes for a finger, a pen or gravity.
++inline bool isRawStick(int player, bool touchKey, bool directOrPointer, bool motionSensor) {
++    return player == -1 && !touchKey && !directOrPointer && !motionSensor;
++}
++
++// Whether fd's ABS_X and ABS_Y may move a menu: Thimsy's own pads', and a raw pad's (isRawStick). Reads
++// the device's bits: once per fd, cached by the caller.
++inline bool isStickFd(int fd) {
++    if (fd < 0) return false;
++    if (isGammapadPad(fd)) return true;
++    constexpr size_t kBits = 8 * sizeof(unsigned long);
++    unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
++    unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
++    auto has = [](const unsigned long* bits, int b) { return ((bits[b / kBits] >> (b % kBits)) & 1UL) != 0; };
++    const bool touchKey = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && has(keys, BTN_TOUCH);
++    const bool known = ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0;
++    return isRawStick(playerOfFd(fd), touchKey,
++                      known && (has(props, INPUT_PROP_DIRECT) || has(props, INPUT_PROP_POINTER)),
++                      known && has(props, INPUT_PROP_ACCELEROMETER));
 +}
 +
 +// held: per face button held (BTN_A..BTN_Y order), the code it was given, plus kFlip when it came from
@@ -25398,7 +25424,7 @@ index 00000000000..7b9b3b928d0
 +}  // namespace atomicfile
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
-index e989710f4fa..d6fc9fe1d4c 100644
+index e989710f4fa..4bd2ce9131e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
 @@ -20,9 +20,10 @@
@@ -25649,7 +25675,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  void NanoAudioPlayer::stopDecoder() {
-@@ -320,33 +366,70 @@ void NanoAudioPlayer::stopDecoder() {
+@@ -320,33 +366,71 @@ void NanoAudioPlayer::stopDecoder() {
      mDecodeStop = false;
  }
  
@@ -25687,6 +25713,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
 +    mEos = false;
 +    mRing.clear();
 +    mClock.reset(sec);
++    mPreroll.forget();
 +    mClockArmed = false;
 +}
 +
@@ -25729,7 +25756,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
              if (mIcy->start()) return true;   // worker calls openFed + play + feedPcm; sets openFailed on error
              delete mIcy; mIcy = nullptr;
              mOpenFailed.store(true);
-@@ -358,137 +441,100 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
+@@ -358,138 +442,103 @@ bool NanoAudioPlayer::open(const std::string& path, int audioTrackIndex, bool ra
      // Parse the container + select the track ONCE here (fills the meta) and cache the
      // demuxer; the decode thread and every later seek reuse it without re-parsing.
      Meta m;
@@ -25749,8 +25776,9 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -    mFramesConsumed = 0;
 -    mSeekBaseFrames = 0;
 -    mClockArmed = false;
+-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
 +    resetPlayback(0.0);
-     mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (music default; video re-mutes)
++    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (music default; video re-mutes)
      mPendingSeekUs = -1;
      mStopped = false;
      { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = m; }
@@ -25810,8 +25838,9 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -    mFramesConsumed = 0;
 -    mSeekBaseFrames = 0;
 -    mClockArmed = false;
+-    mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
 +    resetPlayback(0.0);
-     mOriginPts.store(0.0); mPrerollMute.store(false);   // Step 1: clean slate (video re-mutes after openFed)
++    mOriginPts.store(0.0); mPreroll.unmute();   // Step 1: clean slate (video re-mutes after openFed)
      mPendingSeekUs = -1;
      mStopped = false;
      { std::lock_guard<std::mutex> lk(mMetaMutex); mMeta = Meta{}; mMeta.sampleRate = rate; mMeta.channels = channels; }
@@ -25897,17 +25926,22 @@ index e989710f4fa..d6fc9fe1d4c 100644
  // path with a seek already applied (mp4/mov resume, .ts normalized) the raw position already
  // equals the media time, so the offset is ~0; for live (raw MPEG-TS PTS, no seek) it is the raw
 -// first PTS. Computed while still muted (mFramesConsumed frozen), so the read is stable. Idempotent.
-+// first PTS. Computed while still muted (mClock stands still), so the read is stable. Idempotent.
- void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
+-void NanoAudioPlayer::armOrigin(double videoFirstPtsSec) {
 -    double rawPos = 0.0;
 -    if (mStreamRate > 0)
 -        rawPos = (double)(mSeekBaseFrames.load() + mFramesConsumed.load()) / (double)mStreamRate;
 -    mOriginPts.store(videoFirstPtsSec - rawPos);
-+    mOriginPts.store(videoFirstPtsSec - mClock.seconds());
-     mPrerollMute.store(false);
+-    mPrerollMute.store(false);
++// first PTS. Sound that was let go during the mute (drainPreroll) had its time too: what is heard first
++// lies behind it, and so it does when the sound starts before `pictureSec`. No callback counts meanwhile,
++// so nothing goes between the two.
++void NanoAudioPlayer::armOrigin(double videoFirstPtsSec, double pictureSec) {
++    nanoaudio::CallbackGate::Hold hold(mGate);
++    mOriginPts.store(mPreroll.arm(videoFirstPtsSec, pictureSec, mClock.rate()) - mClock.seconds());
  }
  
-@@ -498,38 +544,46 @@ void NanoAudioPlayer::togglePause() {
+ void NanoAudioPlayer::togglePause() {
+@@ -498,38 +547,46 @@ void NanoAudioPlayer::togglePause() {
  
  void NanoAudioPlayer::stop() {
      pause();
@@ -25965,7 +25999,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      // joining the decode thread - that join can exceed the 8s render watchdog on a slow source (SIGABRT),
      // and made scrubbing wait for each seek. COALESCE: keep at most ONE worker alive; it drains to the
      // LATEST target, skipping intermediate scrub positions. Rapid scrubbing previously spawned a worker
-@@ -538,25 +592,40 @@ void NanoAudioPlayer::seek(double sec) {
+@@ -538,25 +595,40 @@ void NanoAudioPlayer::seek(double sec) {
      // the actual seekSync vs stop()/release(); mSeekReqMx is a small lock over the request state only.
      {
          std::lock_guard<std::mutex> rq(mSeekReqMx);
@@ -26019,7 +26053,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  bool NanoAudioPlayer::isPlaying() const { return mStarted.load() && !mStopped.load(); }
-@@ -564,13 +633,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
+@@ -564,13 +636,11 @@ bool NanoAudioPlayer::isPaused() const { return !mStarted.load() && !mStopped.lo
  bool NanoAudioPlayer::isStopped() const { return mStopped.load(); }
  
  bool NanoAudioPlayer::ended() {
@@ -26035,7 +26069,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  double NanoAudioPlayer::duration() const {
-@@ -590,39 +657,55 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
+@@ -590,66 +660,69 @@ NanoAudioPlayer::Meta NanoAudioPlayer::meta() const {
  
  void NanoAudioPlayer::release() {
      mShutdown.store(true);   // block any new route-change recovery / queued async seek
@@ -26111,15 +26145,27 @@ index e989710f4fa..d6fc9fe1d4c 100644
 +void NanoAudioPlayer::fillFromRing(int16_t* dst, int32_t numFrames, int ch) {
 +    if (ch <= 0) return;
 +    const int32_t want = numFrames * ch;
-+    int32_t toRead = (int32_t)std::min((size_t)want, mRing.readable());
++    // Not begun: all the sound there is lies before the first picture.
++    const bool begun = mPreroll.muted() || mPreroll.skipEarly(mRing, ch);
++    int32_t toRead = begun ? (int32_t)std::min((size_t)want, mRing.readable()) : 0;
 +    toRead -= toRead % ch;   // whole frames only: half a one would swap the sides from then on
  
      // Step 1 start-together preroll: emit SILENCE and FREEZE the clock until the host arms the
-     // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
-@@ -636,20 +719,11 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
-         // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
-         // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
-         if (mPrerollDrain.load(std::memory_order_relaxed))
+-    // origin, but keep DRAINING the ring so the shared .ts/.avi demux worker (video then audio off
+-    // one read pointer) never wedges on a full audio ring. mClockArmed stays false -> clockArmed()
+-    // keeps the video on wall-clock pacing until real audio actually starts.
+-    if (mPrerollMute.load(std::memory_order_relaxed)) {
++    // origin. The ring keeps its sound, unless drainPreroll() asked for it to go (setPrerollMute says
++    // when). mClockArmed stays false -> clockArmed() keeps the video on wall-clock pacing until real
++    // audio actually starts.
++    if (mPreroll.muted()) {
+         for (int32_t i = 0; i < want; i++) dst[i] = 0;
+-        // drain (fed/live): discard the muted audio so the shared .ts/.avi worker never wedges on a
+-        // full ring / the stream stays at the live edge. HOLD (mp4/mov separate decoder): leave the
+-        // ring intact (the decoder back-pressures) so playback begins at content time 0 in lock-step
+-        // with the picture's first frame, not skipped ahead by a long video cold start (the bbb
+-        // audio-leads-video desync). Either way do NOT count -> the clock is held at origin until arm.
+-        if (mPrerollDrain.load(std::memory_order_relaxed))
 -            mTail.store(tail + toRead, std::memory_order_release);
 -        return AAUDIO_CALLBACK_RESULT_CONTINUE;
 -    }
@@ -26131,7 +26177,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
 -        if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
 -        dst[i] = (int16_t)v;
 -        if (++idx >= mRingCap) idx = 0;
-+            mRing.skip((size_t)toRead);
++        mPreroll.pass(mRing, (size_t)toRead, ch);
 +        return;
      }
 +    mRing.read(dst, (size_t)toRead, mVol.load(std::memory_order_relaxed));
@@ -26140,7 +26186,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      // Presentation clock. Once real audio has flowed since the last seek/open, silence
      // emitted on a mid-stream underrun is still played time, so advance by the FULL request
      // (counting only real frames would freeze the clock on underrun). But BEFORE the first
-@@ -657,21 +731,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -657,21 +730,19 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
      // stream has not actually started: advancing on that startup silence races the clock
      // seconds ahead of the picture and makes the video A/V resync reseek forever. So hold the
      // clock until real audio appears, then arm it.
@@ -26172,7 +26218,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      for (int f = 0; f < frames; f++) {
          float s = 0.0f;
          for (int c = 0; c < ch; c++) s += (float)dst[f * ch + c];
-@@ -685,7 +757,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
+@@ -685,7 +756,6 @@ int32_t NanoAudioPlayer::fillAudio(void* audioData, int32_t numFrames) {
          for (int i = 0; i < kFftN; i++) { mFftPublish[w][i] = mFftRoll[p]; if (++p >= kFftN) p = 0; }
          mFftWhich.store(w, std::memory_order_release);
      }
@@ -26180,7 +26226,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  void NanoAudioPlayer::getBands(Bands& out) {
-@@ -732,30 +803,32 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
+@@ -732,30 +802,32 @@ bool NanoAudioPlayer::setupExtractor(const std::string& path, int wantTrack, Met
          // Native AMediaExtractor cannot fetch http(s) (UNSUPPORTED). Fetch in-process via
          // curl/HLS and feed the bytes through a custom data source (mirrors the video path).
          // Internet Radio (mRadioStream) hints continuous streaming + bounded disk in NanoHls.
@@ -26223,7 +26269,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          }
          AMediaExtractor_selectTrack(ex, track);
          const char* mime = nullptr;
-@@ -802,7 +875,7 @@ void NanoAudioPlayer::freeExtractor() {
+@@ -802,7 +874,7 @@ void NanoAudioPlayer::freeExtractor() {
      if (mExtractor) { AMediaExtractor_delete(static_cast<AMediaExtractor*>(mExtractor)); mExtractor = nullptr; }
      tsFreeDataSource(static_cast<AMediaDataSource*>(mExTsDs), mExTsUd);   // null-safe
      mExTsDs = nullptr; mExTsUd = nullptr;
@@ -26232,7 +26278,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      if (mExFd >= 0) { ::close(mExFd); mExFd = -1; }
      mExPath.clear(); mExTrack = -1; mExUseAc3 = false;
  }
-@@ -822,8 +895,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -822,8 +894,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
      bool rawPcm = false;
      if (!useAc3 && (!codec || AMediaCodec_configure(codec, tf, nullptr, nullptr, 0) != AMEDIA_OK ||
          AMediaCodec_start(codec) != AMEDIA_OK)) {
@@ -26244,7 +26290,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          rawPcm = true;
      }
  
-@@ -834,25 +909,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -834,25 +908,53 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          if (codec) AMediaCodec_flush(codec);
      }
  
@@ -26313,7 +26359,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
      };
  
      if (useAc3) {
-@@ -861,98 +964,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -861,98 +963,92 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
          const size_t kBuf = 8192;
          std::vector<uint8_t> buf(kBuf);
          std::vector<int16_t> pcm;
@@ -26449,7 +26495,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
          }
      }
  
-@@ -967,153 +1064,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
+@@ -967,153 +1063,217 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
  bool NanoSfxPlayer::load(const std::string& wavPath, float master) {
      FILE* f = fopen(wavPath.c_str(), "rb");
      if (!f) { ALOGW("NanoSfx: cannot open %s", wavPath.c_str()); return false; }
@@ -26780,7 +26826,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  }
  
  // Park: the game must find AudioFlinger's mixer in standby before its exclusive stream opens, so
-@@ -1122,19 +1283,12 @@ void NanoSfxPlayer::trigger() {
+@@ -1122,19 +1282,12 @@ void NanoSfxPlayer::trigger() {
  void NanoSfxPlayer::release() {
      // A trigger opens the stream on its own thread, so an open started just before this call (the
      // launch sound, most of the time) would otherwise land after the close and leave the mixer
@@ -26806,7 +26852,7 @@ index e989710f4fa..d6fc9fe1d4c 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.h b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
-index b07b02c0759..8f69223adf4 100644
+index b07b02c0759..50ad679e40c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudio.h
 @@ -43,6 +43,8 @@
@@ -26853,22 +26899,35 @@ index b07b02c0759..8f69223adf4 100644
      void setCodecLabel(const std::string& c) {               // NanoIcyDemux sets the codec badge (openFed clears meta)
          std::lock_guard<std::mutex> lk(mMetaMutex); mMeta.codec = c;
      }
-@@ -122,11 +128,11 @@ public:
-     // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
-     // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
-     // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
+@@ -119,16 +125,17 @@ public:
+ 
+     // Step 1 A/V start-together (video player only; music never calls these). After open the
+     // host sets the preroll mute so the stream plays SILENT and its clock stays frozen at the
+-    // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
+-    // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
+-    // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
 -    // drain=true (fed .ts/.avi shared worker, live edge): discard ring audio while muted so the
-+    // drain=true (fed .ts shared worker, live edge): discard ring audio while muted so the
-     // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
+-    // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
 -    // (mp4/.mov separate decoder): HOLD the audio (let the decoder back-pressure) so it begins at
-+    // (mp4/.mov separate decoder, .avi): HOLD the audio (let the decoder back-pressure) so it begins at
-     // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
+-    // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
 -    // a long cold start (the bbb desync).
-+    // a long cold start (the bbb desync). The .avi worker feeds pictures while the ring is full.
-     void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
-     void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
+-    void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
+-    void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
++    // origin, while the ring HOLDS the sound (the producer waits when it is full). When the picture has
++    // its first frame the host calls armOrigin(pts): it un-mutes and shifts position() into the video's
++    // PTS domain so both clocks agree. Discarding the sound instead started it ahead of the picture by
++    // the picture's whole cold start (the bbb desync).
++    // One worker that reads pictures and sound must not wait for good on a full ring: the .avi one feeds
++    // pictures meanwhile, and the .ts one calls drainPreroll(), again and again, while the first picture can
++    // only come after more sound. What goes then is counted in armOrigin(), so the clock tells what is heard.
++    // `pictureSec`: sound from before this time is not played (below zero: all of it is).
++    void   setPrerollMute(bool m) { if (m) mPreroll.mute(); else mPreroll.unmute(); }
++    void   drainPreroll() { mPreroll.drain(); }
++    void   armOrigin(double originPtsSec, double pictureSec = -1.0);   // un-mute + set the shared PTS origin
      bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
-@@ -146,21 +152,35 @@ public:
+ 
+     Meta meta() const;                          // thread-safe copy of the current track's tags
+@@ -146,21 +153,35 @@ public:
      int32_t fillAudio(void* audioData, int32_t numFrames);
  
  private:
@@ -26911,7 +26970,7 @@ index b07b02c0759..8f69223adf4 100644
      std::mutex mSeekMx;                          // serialises the async seek worker vs stop()/release()
      // Seek coalescing: rapid scrubbing (hold-right) used to spawn one detached seek() worker PER input,
      // each running a full slow cue-less-MKV seekSync serialized on mSeekMx - a pile-up that desynced A/V
-@@ -170,31 +190,35 @@ private:
+@@ -170,31 +191,35 @@ private:
      double mSeekTarget = 0.0;                     // latest requested seek position (s)
      bool mSeekPending = false;                    // a newer target is waiting for the worker
      bool mSeekWorkerActive = false;              // a coalescing worker is currently draining
@@ -26960,7 +27019,7 @@ index b07b02c0759..8f69223adf4 100644
      bool mRadioStream = false;                    // open() flagged this as a continuous Internet Radio URL (NanoHls directHint)
  
      // ---- cached demuxer (parsed once in open(), reused across seek() restarts) ----
-@@ -208,6 +232,9 @@ private:
+@@ -208,6 +233,9 @@ private:
      void* mExTsUd = nullptr;                     // descramble userdata
      int   mExFd = -1;                            // fd backing the extractor
      NanoHls* mExHls = nullptr;                    // in-process HTTP/HLS fetcher (http URL); freed after the extractor
@@ -26970,7 +27029,7 @@ index b07b02c0759..8f69223adf4 100644
      NanoIcyDemux* mIcy = nullptr;                 // radio Ogg/FLAC/AAC custom demuxer (fed mode); null otherwise
      void icyFree();                               // stop + join + delete the radio demuxer (idempotent)
      std::string mExPath;                         // path the cached extractor was built for
-@@ -218,8 +245,7 @@ private:
+@@ -218,11 +246,9 @@ private:
      std::string mCurrentPath;                   // path of the open track (for re-seek respawn)
  
      // ---- position / metadata ----
@@ -26978,8 +27037,12 @@ index b07b02c0759..8f69223adf4 100644
 -    std::atomic<int64_t> mSeekBaseFrames{0};    // frame offset applied on the last seek
 +    nanoaudio::PlayClock mClock;                // the last seek plus the frames the callback has emitted
      std::atomic<double> mOriginPts{0.0};        // Step 1: PTS origin added to position() (0 = music/default)
-     std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
-     std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
+-    std::atomic<bool> mPrerollMute{false};      // Step 1: emit silence + freeze the clock until armOrigin()
+-    std::atomic<bool> mPrerollDrain{true};      // while muted: true=discard ring (fed/live), false=hold (mp4/mov)
++    nanoaudio::Preroll mPreroll;                // Step 1: emit silence + freeze the clock until armOrigin()
+     std::atomic<bool> mClockArmed{false};       // real audio has flowed since the last seek/open;
+                                                 // before that, underrun silence must NOT advance the
+                                                 // clock (else it races ahead during a slow re-prime)
 @@ -243,30 +269,37 @@ private:
  // Fully decoupled from the render thread: trigger() only flips an atomic voice flag (microseconds);
  // a persistent AAudio data callback mixes the pre-decoded PCM voices on the audio thread. Handles
@@ -27031,10 +27094,10 @@ index b07b02c0759..8f69223adf4 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
 new file mode 100644
-index 00000000000..14b3cc82b07
+index 00000000000..2e9a61effd9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAudioCore.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,385 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -27052,8 +27115,8 @@ index 00000000000..14b3cc82b07
 + */
 +
 +// NanoAudioCore: the parts of NanoAudio that need neither a decoder nor an output: which formats are
-+// played, the sample ring, the position clock, the gate that keeps the audio callback out while they
-+// change, the menu sounds' voices, and WAV files. Header only, host-tested
++// played, the sample ring, the position clock, the wait for a video's first picture, the gate that keeps
++// the audio callback out while they change, the menu sounds' voices, and WAV files. Header only, host-tested
 +// (test/unit/NanoAudioCore_test.cpp).
 +#pragma once
 +
@@ -27237,6 +27300,70 @@ index 00000000000..14b3cc82b07
 +    std::atomic<double> mBaseSec{0.0};
 +    std::atomic<int64_t> mFrames{0};
 +    std::atomic<int> mRate{0};
++};
++
++// ---- the wait for a video's first picture ----
++
++// A video's sound is silent until its first picture. It waits in the ring, so both start at the same place;
++// where the pictures can only come after sound that has no room any more, drain() lets some of it go. What
++// went is counted: the sound that plays first lies that much later in the title, and its clock must say so.
++class Preroll {
++ public:
++    void mute() {
++        mDrain.store(false);
++        mMuted.store(true);
++    }
++    void unmute() { mMuted.store(false); }
++    // Once: what the callback would play next goes. Sound that goes after its picture is on the way would be
++    // missing behind it.
++    void drain() { mDrain.store(true); }
++    bool muted() const { return mMuted.load(std::memory_order_relaxed); }
++
++    // The callback's, while muted: `samples` would have been played (whole frames of `channels`, at most
++    // readable()).
++    void pass(PcmRing& ring, size_t samples, int channels) {
++        if (channels <= 0 || !mDrain.exchange(false)) return;
++        ring.skip(samples);
++        mGone.fetch_add((int64_t)(samples / (size_t)channels), std::memory_order_relaxed);
++    }
++
++    // Ends the wait. SOUND: the time of the first sound there was; PICTURE: of the first picture. Sound from
++    // before the picture is not played, whether it is in the ring already or still to come: a recording can
++    // start seconds before its first key picture. Returns the time of the first sound that is heard. For when
++    // no callback counts, as forget().
++    double arm(double sound, double picture, int rate) {
++        const int64_t gone = mGone.exchange(0);
++        int64_t early = 0;
++        if (rate > 0) {
++            sound += (double)gone / (double)rate;
++            if (picture > sound) early = (int64_t)((picture - sound) * (double)rate);
++            sound += (double)early / (double)rate;
++        }
++        mEarly.store(early);
++        mMuted.store(false);
++        return sound;
++    }
++    void forget() {
++        mGone.store(0);
++        mEarly.store(0);
++    }
++
++    // The callback's, once armed: takes the sound from before the picture out of the ring. False while there
++    // is more of it to come; nothing may be played then.
++    bool skipEarly(PcmRing& ring, int channels) {
++        const int64_t early = mEarly.load(std::memory_order_relaxed);
++        if (early <= 0 || channels <= 0) return true;
++        const int64_t frames = std::min(early, (int64_t)(ring.readable() / (size_t)channels));
++        ring.skip((size_t)frames * (size_t)channels);
++        mEarly.store(early - frames, std::memory_order_relaxed);
++        return frames == early;
++    }
++
++ private:
++    std::atomic<bool> mMuted{false};
++    std::atomic<bool> mDrain{false};
++    std::atomic<int64_t> mGone{0};    // frames that went during the wait
++    std::atomic<int64_t> mEarly{0};   // frames still to go before the first that is heard
 +};
 +
 +// ---- the menu sounds' voices ----
@@ -34233,10 +34360,10 @@ index 00000000000..b8c271e0088
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..4f3778daf67
+index 00000000000..520194d82bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1565 @@
+@@ -0,0 +1,1608 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34361,6 +34488,23 @@ index 00000000000..4f3778daf67
 +    }
 +    closedir(d);
 +    return total;
++}
++
++// Removes a folder and what is in it, links not followed.
++void removeTree(const std::string& path, int depth = 0) {
++    struct stat st;
++    if (depth > 16 || lstat(path.c_str(), &st) != 0) return;
++    if (!S_ISDIR(st.st_mode)) {
++        removeAt(path, 0);
++        return;
++    }
++    std::vector<std::string> names;
++    if (DIR* d = opendir(path.c_str())) {
++        while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
++        closedir(d);
++    }
++    for (const auto& n : names) removeTree(path + "/" + n, depth + 1);
++    removeAt(path, AT_REMOVEDIR);
 +}
 +
 +// Lines of the log since an epoch second that hold any of the needles: the index of the first found, or -1.
@@ -34797,13 +34941,16 @@ index 00000000000..4f3778daf67
 +            }
 +            if (m.file < 0) {
 +                // A file named and sized as one the catalogue knows by its hash, whose contents it does
-+                // not know (another dump of it, or a damaged one): said with its system, never only
++                // not know (another dump of it, or a damaged one), or an arcade BIOS zip by its name (one
++                // that is incomplete, from an old set or broken): said with its system, never only
 +                // counted among the others.
 +                int named = -1;
 +                for (size_t i = 0; i < cat.size() && named < 0; i++)
-+                    if ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size
++                    if ((cat[i].match == MATCH_ZIPSET
++                         || ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size))
 +                        && strcasecmp(baseName(cat[i].name).c_str(), name.c_str()) == 0)
 +                        named = (int)i;
++                const bool zipSet = named >= 0 && cat[named].match == MATCH_ZIPSET;   // of any size: never hashed
 +                // GameCube fonts: Dolphin reads them only from an IPL dump (or its own copies).
 +                const bool font = lname == "font_western.bin" || lname == "font_japanese.bin";
 +                if (font) {
@@ -34812,7 +34959,7 @@ index 00000000000..4f3778daf67
 +                    lines.push_back(tfmt("%s: %s was not recognised (not a known dump)", rowSystem(named).c_str(), name.c_str()));
 +                    ALOGW("bios: %s has the name and size of a known file, not its contents", f.path.c_str());
 +                }
-+                if (hashed && (font || named >= 0)) {
++                if (zipSet || (hashed && (font || named >= 0))) {
 +                    unknown++;
 +                    unknownSaid++;
 +                } else if (hashed) {
@@ -35499,11 +35646,24 @@ index 00000000000..4f3778daf67
 +        auto present = [&](bool font) {
 +            return pathExists(pref + (font ? "/sa0/data/font/pvf/ltn0.pvf" : "/vs0/vsh/shell/shell.self"));
 +        };
++        // Vita3K extracts into PUP_DEC and removes it as the last step: while it is there an install was cut
++        // off (the device went off, Vita3K was closed), whatever files it had written by then.
++        const std::string work = cpref + "/PUP_DEC";
++        // PUP_DEC does not say which package it was, and the next install of either one replaces it. So each has
++        // a mark of Nano's own, from before Vita3K is asked to install it until it is in.
++        auto markOf = [&](bool font) { return cpref + (font ? "/.nano-font-unfinished" : "/.nano-system-unfinished"); };
++        auto mark = [&](bool font) {
++            if (!pathExists(markOf(font)) && !appFileWrite(markOf(font), "1\n", env.run, R))
++                ALOGW("bios: %s could not be written", markOf(font).c_str());
++        };
++        // Left with no mark (by an install made in Vita3K itself, say): it may be either.
++        const bool eitherCut = prefOk && pathExists(work) && !pathExists(markOf(false)) && !pathExists(markOf(true));
++        auto whole = [&](bool font) { return present(font) && !eitherCut && !pathExists(markOf(font)); };
 +        std::vector<size_t> todo;
 +        std::set<bool> kinds;
 +        for (size_t mi : pups) {
 +            BiosMatch& m = matches[mi];
-+            if (present(m.font)) { m.already++; continue; }
++            if (whole(m.font)) { m.already++; continue; }
 +            // Vita3K does not notice a package cut short (its pup.cpp): it would install a broken firmware, whose
 +            // files then keep a whole one out.
 +            if (m.cutShort) {
@@ -35561,6 +35721,7 @@ index 00000000000..4f3778daf67
 +                removeAt(P(kVita3kStage), AT_REMOVEDIR);
 +            };
 +            size_t tried = 0;   // staged ones Vita3K was asked to install; the rest failed (skipped)
++            bool complete = false;   // the last one it was asked to install is done
 +            if (!staged.empty() && !cancelled()) {
 +                // Each log window starts in a second after everything before it (bounded: the
 +                // wall clock may jump).
@@ -35575,6 +35736,8 @@ index 00000000000..4f3778daf67
 +                    const size_t e = out.find_first_not_of("0123456789");
 +                    return out.substr(0, e);
 +                };
++                // The one not installed now stays unfinished when PUP_DEC is gone.
++                for (const bool font : {false, true}) if (eitherCut && present(font)) mark(font);
 +                const time_t t0 = nextSecond();
 +                run({"/system/bin/am", "start", "-W", "-n", "org.vita3k.emulator/.MainActivity"}, nullptr, 30000);
 +                std::string pid = vitaPid();
@@ -35598,25 +35761,28 @@ index 00000000000..4f3778daf67
 +                    const bool font = m.font;
 +                    progress([&](InstallProgress& p) { p.current = "Vita3K: " + std::string(cat[m.file].name); });
 +                    const time_t t1 = nextSecond();
++                    complete = false;
++                    mark(font);
 +                    run({"/system/bin/am", "start-foreground-service", "-n", "org.vita3k.emulator/.InstallForegroundService",
 +                             "--el", "operation_id", std::to_string(++opId), "--es", "operation_type", "FIRMWARE",
 +                             "--es", "path", shown(st.second)}, nullptr, 15000);
 +                    int result = -1;   // 0 done, 1 failed; a timeout stays -1 (a failure)
 +                    bool sawDec = false;   // PUP_DEC made by this install (a leftover is older than t1)
-+                    // 5 minutes; longer while the extraction still grows (checked every 5 s), up to 15
-+                    // minutes, and given up after 60 s without growth.
++                    // 5 minutes; longer while the extraction still goes on (checked every 5 s), up to 15 minutes,
++                    // and given up after 60 s without a change. Any change counts, not only growth: a try before
++                    // this one may have left more than this one has written yet.
 +                    const int64_t start = monoMs(), soft = start + 300000, hard = start + 900000;
-+                    int64_t lastGrowth = start;
++                    int64_t lastChange = start;
 +                    uint64_t measure = 0;
-+                    bool grew = false;   // since the first look (a partial vs0/sa0 may be there before)
++                    bool changed = false;   // since the first look (a partial vs0/sa0 may be there before)
 +                    for (int s = 0; s < 1200 && result < 0; s++) {
 +                        const int64_t now = monoMs();
-+                        if (now >= hard || (now >= soft && now - lastGrowth > 60000)) break;
++                        if (now >= hard || (now >= soft && now - lastChange > 60000)) break;
 +                        if (s % 5 == 0) {
 +                            const uint64_t m2 = treeMeasure(pref + "/PUP_DEC") + treeMeasure(pref + (font ? "/sa0" : "/vs0"));
-+                            if (m2 > measure) { grew = s > 0; measure = m2; lastGrowth = now; }
++                            if (m2 != measure) { changed = s > 0; measure = m2; lastChange = now; }
 +                        }
-+                        if (!sawDec && !grew && cancelled()) { aborted = true; break; }   // nothing extracted yet
++                        if (!sawDec && !changed && cancelled()) { aborted = true; break; }   // nothing extracted yet
 +                        sleep(1);
 +                        if (pid.empty()) pid = vitaPid();
 +                        const int f = logcatFind(run, t1, {"installed successfully", "installation failed"}, pid);
@@ -35628,7 +35794,9 @@ index 00000000000..4f3778daf67
 +                    }
 +                    if (aborted) break;
 +                    tried++;
-+                    if (result == 0) {
++                    complete = result == 0;
++                    if (complete) {
++                        removeAt(markOf(font), 0);
 +                        vitaInstalled = true;
 +                        m.installed++;
 +                        m.targets.push_back(pref + (font ? "/sa0" : "/vs0"));
@@ -35643,6 +35811,8 @@ index 00000000000..4f3778daf67
 +                }
 +                unstage();
 +                forceStop(kVita3kPkg);
++                // Stopped before it could, or it failed to: left there, a whole install would count as cut off.
++                if (complete) removeTree(work);
 +                // Nano's home kept the panel meanwhile (DRM) or is the overlay above the apps: nothing
 +                // to bring back.
 +            } else {
@@ -41378,10 +41548,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..1aed667224e
+index 00000000000..f44efecba26
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2260 @@
+@@ -0,0 +1,2299 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42667,7 +42837,7 @@ index 00000000000..1aed667224e
 +// D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 +// Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
 +// sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
-+// of its buttons as it is, and an inverted or scaled stick is still that stick.
++// of its buttons as it is (chordRows has a row for each combo), and an inverted or scaled stick is still that stick.
 +PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
 +    padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
 +    c.invertLeft = c.invertRight = false;
@@ -42963,6 +43133,37 @@ index 00000000000..1aed667224e
 +    return out;
 +}
 +
++namespace {
++
++// Button Combo Map (persist.gammaos.gamepad.combo_map): two buttons held together give the game a third.
++// A row for each combo the pad in hand can press, "L3 + R3" and the button the game gets, by the names on
++// the pad. Its codes are the pad rules' (XInput's), after ABXY Swap and Button Remap. Where a pad service
++// is at work, and for player 1, as both services carry it out.
++void comboRows(const ReaderEnv& env, const PadModel& pad, std::vector<HotkeyRow>* rows) {
++    if ((!pad.viaGammapad && !pad.axisHotkeys) || slotFromDeviceName(env.dev.name) >= 2) return;
++    const std::vector<padremap::Combo> combos = padremap::parseCombos(env.prop_(padxform::kComboMapKey));
++    if (combos.empty()) return;
++    const PadModel sent = pad.viaGammapad ? pad : asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"));
++    // The button that gives code: its own one before one that Button Remap turned into it.
++    auto buttonOf = [&](int code) {
++        const std::vector<Phys> ps = sent.physFor(Input::key(genericKl(code)));
++        const Phys own = standardPhysOf(toStandard(PadCodes::XInput, code));
++        if (ps.empty()) return Phys::kCount;
++        return std::find(ps.begin(), ps.end(), own) != ps.end() ? own : ps[0];
++    };
++    for (const padremap::Combo& c : combos) {
++        const Phys a = buttonOf(c.first), b = buttonOf(c.second);
++        if (a == Phys::kCount || b == Phys::kCount) continue;
++        // The game gets the third button whether or not the pad has it (a trigger that is an axis, Home).
++        Phys gives = buttonOf(c.emit);
++        if (gives == Phys::kCount) gives = standardPhysOf(toStandard(PadCodes::XInput, c.emit));
++        if (gives == Phys::kCount) continue;
++        rows->push_back({pad.labelOf(a) + " + " + pad.labelOf(b), pad.labelOf(gives)});
++    }
++}
++
++}  // namespace
++
 +bool menuDriverIsKey(const std::string& driver) {
 +    return driver.compare(0, 3, "key") == 0;   // key, key_toggle, key_hold, key_sequence
 +}
@@ -43048,6 +43249,7 @@ index 00000000000..1aed667224e
 +    rows.push_back({fn + " + Volume", "Brightness"});
 +    const Phys bm = settingButton(prop("persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH"), pad);
 +    if (bm != Phys::kCount) rows.push_back({fn + " + " + pad.labelOf(bm), "Button map"});
++    comboRows(env, pad, &rows);
 +    return rows;
 +}
 +
@@ -43185,7 +43387,7 @@ index 00000000000..1aed667224e
 +
 +PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
 +                         const std::vector<PadSpec>& specs, const GamepadState& gp,
-+                         int lastMemberId) {
++                         int lastMemberId, const std::function<std::string(int)>& printed) {
 +    PadModel m = padModelFor(dev, specs, gp);
 +    const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
 +    const nanoslots::Member* pick = nullptr;
@@ -43194,7 +43396,14 @@ index 00000000000..1aed667224e
 +    if (!pick)
 +        for (const auto& it : members)
 +            if (!it.builtin) { pick = &it; break; }
-+    if (!pick || pick->builtin) return m;
++    if (!pick || pick->builtin) {
++        if (!printed || (!pick && paddPlayerOf(dev) != 1)) return m;   // another player's device is no handheld's
++        for (const StandardButton& b : kStandardButtons) {
++            const std::string name = printed(b.evdev);
++            if (!name.empty()) m.label[(int)b.phys] = name;
++        }
++        return m;
++    }
 +    const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
 +    m.id = own.id;
 +    m.name = own.name;
@@ -43644,10 +43853,10 @@ index 00000000000..1aed667224e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..864a0e53209
+index 00000000000..5a0ce4fd682
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,735 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44236,7 +44445,8 @@ index 00000000000..864a0e53209
 +};
 +MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 +
-+// The universal and fixed chords for the hotkeys section. actions: the profile's action -> driver
++// The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
++// action is the button the game gets). actions: the profile's action -> driver
 +// ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 +// button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
 +// Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
@@ -44292,10 +44502,12 @@ index 00000000000..864a0e53209
 +int paddPlayerOf(const DeviceId& dev);
 +// Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
 +// names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
-+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
++// picks it (lastMemberId; slotMemberByTag). The built-in controls, or player 1's device with no external
++// pad: padModelFor's, with the names printed gives (the handheld's button that sends a gamepad.rst code ->
++// what is printed on it, "" for one it does not know; nanoseam::builtInButtonLabel).
 +PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
 +                         const std::vector<PadSpec>& specs, const GamepadState& gp,
-+                         int lastMemberId = -1);
++                         int lastMemberId = -1, const std::function<std::string(int)>& printed = nullptr);
 +
 +// Players with a member connected (standby/idle slots and waiting pads do
 +// not count), from the slots file.
@@ -45380,10 +45592,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..6358508d346
+index 00000000000..9d8c2869265
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1670 @@
+@@ -0,0 +1,1704 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45414,6 +45626,7 @@ index 00000000000..6358508d346
 +
 +#include "NanoBidi.h"
 +#include "NanoJson.h"
++#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 +
 +extern "C" {
 +#include "nanosvg.h"
@@ -45737,8 +45950,36 @@ index 00000000000..6358508d346
 +
 +int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 +
-+// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
-+// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
++// The end of the character at i with what stays with it: its marks, a Thai vowel.
++size_t clusterEnd(const std::string& s, size_t i) {
++    uint32_t prev = nextCp(s, &i);
++    while (i < s.size()) {
++        size_t next = i;
++        const uint32_t cp = nextCp(s, &next);
++        if (textwrap::clusterBreak(prev, cp)) break;
++        prev = cp;
++        i = next;
++    }
++    return i;
++}
++
++// The next place after i where a line may break inside a word without spaces (Chinese, Japanese), or its end.
++size_t breakEnd(const std::string& s, size_t i) {
++    uint32_t prev = nextCp(s, &i);
++    while (i < s.size()) {
++        size_t next = i;
++        const uint32_t cp = nextCp(s, &next);
++        if (textwrap::cjkBreak(prev, cp)) break;
++        prev = cp;
++        i = next;
++    }
++    return i;
++}
++
++// Greedy word wrap, by textwrap's rules for a script without spaces; a word wider than the line is split
++// between characters. Not textwrap::wrap itself: it makes one space of the footer's five. Splitting measures
++// every start of the word, so a text past any the panel is given (a page of it) is cut, not measured for
++// minutes.
 +std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
 +    const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
 +    std::vector<std::string> lines;
@@ -45748,24 +45989,29 @@ index 00000000000..6358508d346
 +    while (i < text.size()) {
 +        size_t sp = text.find(' ', i);
 +        if (sp == std::string::npos) sp = text.size();
-+        std::string word = text.substr(i, sp - i);
++        const std::string word = text.substr(i, sp - i);
 +        i = sp + 1;
-+        const std::string trial = cur.empty() ? word : cur + " " + word;
-+        if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
-+        if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
-+        while (measure(f, word, px) > maxW && word.size() > 1) {   // split a long word
-+            size_t cut = 0, j = 0;
-+            while (j < word.size()) {
-+                size_t k = j;
-+                nextCp(word, &k);
-+                if (measure(f, word.substr(0, k), px) > maxW) break;
-+                cut = j = k;
++        size_t a = 0;
++        do {   // each part of the word a line may break after: all of it, but for Chinese and Japanese
++            const size_t e = word.empty() ? 0 : breakEnd(word, a);
++            std::string part = word.substr(a, e - a);
++            const std::string trial = cur.empty() ? part : cur + (a == 0 ? " " : "") + part;
++            a = e;
++            if (measure(f, trial, px) <= maxW) { cur = trial; continue; }
++            if (!cur.empty()) { lines.push_back(cur); cur.clear(); }
++            while (measure(f, part, px) > maxW && part.size() > 1) {   // split a long word
++                size_t cut = 0, j = 0;
++                while (j < part.size()) {
++                    const size_t k = clusterEnd(part, j);
++                    if (measure(f, part.substr(0, k), px) > maxW) break;
++                    cut = j = k;
++                }
++                if (cut == 0) cut = clusterEnd(part, 0);
++                lines.push_back(part.substr(0, cut));
++                part = part.substr(cut);
 +            }
-+            if (cut == 0) { size_t k = 0; nextCp(word, &k); cut = k; }
-+            lines.push_back(word.substr(0, cut));
-+            word = word.substr(cut);
-+        }
-+        cur = word;
++            cur = part;
++        } while (a < word.size());
 +    }
 +    if (!cur.empty()) lines.push_back(cur);
 +    return lines;
@@ -47912,10 +48158,10 @@ index 00000000000..ad374c95611
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..2d1e9d1bafa
+index 00000000000..e5717cf7c78
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4545 @@
+@@ -0,0 +1,4594 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48176,6 +48422,8 @@ index 00000000000..2d1e9d1bafa
 +
 +// ---- RetroArch-style key = "value" ----
 +
++// Of two lines with one key RetroArch keeps the first, as NanoRaConfig.cpp and NanoArcadeRemap.cpp read it.
++
 +std::map<std::string, std::string> parseCfg(const std::string& text) {
 +    std::map<std::string, std::string> out;
 +    size_t n = 0;
@@ -48191,7 +48439,7 @@ index 00000000000..2d1e9d1bafa
 +            const size_t q = v.find('"', 1);
 +            v = q == std::string::npos ? v.substr(1) : v.substr(1, q - 1);
 +        }
-+        if (!k.empty()) out[k] = v;
++        if (!k.empty()) out.emplace(k, v);
 +    }
 +    return out;
 +}
@@ -49081,6 +49329,8 @@ index 00000000000..2d1e9d1bafa
 +    std::string remapDir = raRawOf(env, get(cfg, "input_remapping_directory"));
 +    if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
 +    std::string remapPath, remapText;   // the effective remap file, "" none
++    // RetroArch's Remap Binds off: a remap file moves no button; its device type and stick mode still hold.
++    const bool remapBinds = cfgOn(cfg, "input_remap_binds_enable", true);
 +    if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
 +        std::vector<std::pair<std::string, std::string>> tries;
 +        if (safeName(romBase)) tries.emplace_back(romBase, "Game remap: ");
@@ -49093,10 +49343,11 @@ index 00000000000..2d1e9d1bafa
 +            for (int s = 0; s < 24; s++) {
 +                const std::string key = std::string(s < 16 ? "input_player1_btn_" : "input_player1_stk_") + kRaRemapNames[s];
 +                int v;
-+                if (parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
++                if (remapBinds && parseInt(get(rmp, key), &v)) remap[s] = v < 0 || v >= 24 ? -1 : v;
 +            }
 +            parseInt(get(rmp, "input_libretro_device_p1"), &device);
 +            parseInt(get(rmp, "input_player1_analog_dpad_mode", std::to_string(dpadMode)), &dpadMode);
++            if (!remapBinds) break;   // the rows are not from the file
 +            res.notes.push_back(t.second + t.first + ".rmp");
 +            remapPath = remapDir + "/" + lib + "/" + t.first + ".rmp";
 +            remapText = text;
@@ -49221,12 +49472,14 @@ index 00000000000..2d1e9d1bafa
 +        if (!map.count(p + "y+")) map[p + "y+"] = a + ":down";
 +        if (!map.count(p + "y-")) map[p + "y-"] = a + ":up";
 +    }
-+    // Left stick as D-pad, for a core that never reads a stick (it turns off once one does).
++    // Left (1) or right (2) stick as D-pad, for a core that never reads a stick (it turns off once one
++    // does). The forced modes are not shown: their numbers are not checked against RetroArch's source.
 +    const bool coreUsesLeftStick = map.count("l_x+") && !map["l_x+"].empty();
-+    if (dpadMode == 1 && !coreUsesLeftStick) {
-+        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus
++    const bool coreUsesRightStick = map.count("r_x+") && !map["r_x+"].empty();
++    if ((dpadMode == 1 && !coreUsesLeftStick) || (dpadMode == 2 && !coreUsesLeftStick && !coreUsesRightStick)) {
++        static const int kFrom[4] = {19, 18, 17, 16};   // l_y_minus, l_y_plus, l_x_minus, l_x_plus; r_ 4 later
 +        for (int d = 0; d < 4; d++)
-+            for (const auto& in : phys[kFrom[d]]) addIn(&phys[4 + d], in);
++            for (const auto& in : phys[kFrom[d] + (dpadMode == 2 ? 4 : 0)]) addIn(&phys[4 + d], in);
 +    }
 +
 +    auto anchorLike = [](const std::string& v) {
@@ -51320,20 +51573,50 @@ index 00000000000..2d1e9d1bafa
 +    return nullptr;
 +}
 +
-+std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
++// The MD5 the app keeps a game's settings under, in capitals: of its bytes in big-endian (.z64) order,
++// whatever order the file has them in (NanoM64Library.h). "" for a file that can't be read and for an
++// archive (the app hashes the game inside). The last answer is kept by path, size and time: reading a 64 MB
++// game from a card holds the menu, and the map is built again each time it opens. The menu's thread only.
++std::string romMd5(const ReaderEnv& env, const std::string& devicePath) {
++    static std::string lastRom, lastMd5;
 +    const std::string full = fullPath(env, devicePath);
 +    if (!nanobios::safePath(full)) return std::string();
 +    const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 +    if (fd < 0) return std::string();
 +    struct stat st;
 +    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (128 << 20)) { close(fd); return std::string(); }
++    const std::string rom = full + "|" + std::to_string((long long)st.st_size) + "|" +
++                            std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long long)st.st_mtim.tv_nsec);
++    if (rom == lastRom) { close(fd); return lastMd5; }
 +    nanodigest::Digest c(EVP_md5());
-+    char buf[65536];
-+    ssize_t n;
-+    while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
++    char buf[65536];   // whole 4-byte words
++    char first = 0;
++    bool start = true;
++    ssize_t n = 0;
++    do {
++        size_t got = 0;   // filled whole: a short read must not split a word
++        while (got < sizeof(buf) && (n = read(fd, buf + got, sizeof(buf) - got)) > 0) got += (size_t)n;
++        if (n < 0 || got == 0) break;
++        if (start) {
++            start = false;
++            first = buf[0];
++            if (got >= 2 && ((buf[0] == 'P' && buf[1] == 'K') || (buf[0] == '7' && buf[1] == 'z'))) {
++                close(fd);
++                return std::string();
++            }
++        }
++        if (first == 0x37) {          // .v64: byte-swapped
++            for (size_t i = 0; i + 1 < got; i += 2) std::swap(buf[i], buf[i + 1]);
++        } else if (first == 0x40) {   // .n64: word-swapped
++            for (size_t i = 0; i + 3 < got; i += 4) { std::swap(buf[i], buf[i + 3]); std::swap(buf[i + 1], buf[i + 2]); }
++        }
++        c.update(buf, got);
++    } while (n > 0);
 +    close(fd);
 +    if (n < 0) return std::string();   // part of the game: another game's settings
-+    return nanodigest::toHex(c.finish());
++    lastMd5 = nanodigest::toHex(c.finish(), /*upper=*/true);
++    lastRom = rom;
++    return lastMd5;
 +}
 +
 +// ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
@@ -51568,6 +51851,18 @@ index 00000000000..2d1e9d1bafa
 +    return res;
 +}
 +
++// The file in M64Plus FZ's shared_prefs with the game's own settings, "<MD5>_preferences.xml", which may
++// not be there. "" when no game has settings of its own: then the game is not read for its MD5.
++std::string m64GamePrefs(const ReaderEnv& env, const std::string& prefsDir, const std::string& romPath) {
++    static const std::string kEnd = "_preferences.xml";
++    bool any = false;
++    for (const std::string& n : filesIn(env, prefsDir, kEnd))
++        any = any || (n.size() == 32 + kEnd.size() && n.find_first_not_of("0123456789ABCDEF") == 32);
++    if (!any) return std::string();
++    const std::string md5 = romMd5(env, romPath);
++    return md5.empty() ? md5 : md5 + kEnd;
++}
++
 +}  // namespace
 +
 +ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
@@ -51575,7 +51870,7 @@ index 00000000000..2d1e9d1bafa
 +    ReadResult res;
 +    res.emulatorName = "M64Plus FZ";
 +    res.console = "n64";
-+    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
++    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs";
 +    std::string profile = "Android Gamepad";
 +    std::string xml;
 +    if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
@@ -51585,9 +51880,9 @@ index 00000000000..2d1e9d1bafa
 +        return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
 +    }
 +    if (!ctx.romPath.empty()) {
-+        const std::string md5 = fileMd5(env, ctx.romPath);
++        const std::string own = m64GamePrefs(env, prefsDir, ctx.romPath);
 +        std::string gx;
-+        if (!md5.empty() && readAppFile(env, prefsDir + md5 + "_preferences.xml", &gx, 1u << 20)) {
++        if (!own.empty() && readAppFile(env, prefsDir + "/" + own, &gx, 1u << 20)) {
 +            const Prefs gp = parsePrefs(gx);
 +            if (gp.values.count("controllerProfile1Game")) {
 +                profile = gp.get("controllerProfile1Game");
@@ -52463,7 +52758,7 @@ index 00000000000..2d1e9d1bafa
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..dad9fb9f4ec
+index 00000000000..7677f99c957
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 @@ -0,0 +1,158 @@
@@ -52587,7 +52882,7 @@ index 00000000000..dad9fb9f4ec
 +// readAppFile at throughMoveLinks(devicePath).
 +bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
 +                      size_t maxBytes = appdef::kMaxSettingsFile);
-+// RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
++// RetroArch-style "key = \"value\"" text: the value of the first line naming key ("" absent).
 +std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 +// An INI section's key ("" absent); section "" is before the first header.
 +std::string iniValue(const std::string& text, const std::string& section, const std::string& key,
