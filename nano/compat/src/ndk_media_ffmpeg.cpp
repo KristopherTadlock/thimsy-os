@@ -1403,14 +1403,16 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
         if (us != AV_NOPTS_VALUE && us <= c->dropUntilUs) return;
         c->dropUntilUs = AV_NOPTS_VALUE;
     }
-    if (f->width != c->emittedW || f->height != c->emittedH) pushFormat(c, f->width, f->height, 0, 0);
+    // What the window shows: a hardware frame still has the stream's left and top crop.
+    const nm::ff::FrameSize size = nm::ff::visibleSizeOf(f);
+    if (size.width != c->emittedW || size.height != c->emittedH) pushFormat(c, size.width, size.height, 0, 0);
     const size_t slot = takeOutput(c);
     if (slot >= c->out.size()) return;
     AMediaCodec::OutBuf& o = c->out[slot];
     o.info.offset = 0;
     o.info.flags = 0;
     o.info.presentationTimeUs = us != AV_NOPTS_VALUE ? us : (c->lastQueuedUs != AV_NOPTS_VALUE ? c->lastQueuedUs : 0);
-    const int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
+    const int cw = (size.width + 1) / 2, ch = (size.height + 1) / 2;
     if (c->hasWindow) {
         o.frame = av_frame_alloc();
         if (!o.frame) {
@@ -1418,7 +1420,7 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
             return;
         }
         av_frame_move_ref(o.frame, f);
-        o.info.size = clampInt32((int64_t)o.frame->width * o.frame->height + 2LL * cw * ch);   // as a buffer's size
+        o.info.size = clampInt32((int64_t)size.width * size.height + 2LL * cw * ch);   // as a buffer's size
     } else {
         const enum AVPixelFormat i420 = AV_PIX_FMT_YUV420P;
         AVFrame* m = nm::memoryFrame(f, &i420, 1, AV_PIX_FMT_YUV420P, &c->sws);

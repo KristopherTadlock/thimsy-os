@@ -28,7 +28,9 @@
 // - updateTexImage takes the newest frame: a hardware frame's dma-bufs become the texture's image
 //   with no copy (PrimeImport.h); a frame in memory is drawn into an RGBA texture whose EGLImage
 //   becomes the texture's image (YuvCopy.h). When the GPU refuses a dma-buf import, the policy
-//   hears of it (Failure::kImport) and every later frame arrives copied.
+//   hears of it (Failure::kImport) and every later frame of every video arrives copied. A video
+//   cropped at the left or top cannot be offered to it: the queue copies that one's frames, on the
+//   decoder's thread, and the other videos are not copied.
 // The texture's image rows run from the top in both paths, so the transform is Android's usual
 // vertical flip, which NanoVideo's texture coordinates expect, and the turn a file asks for with it.
 //
@@ -81,6 +83,11 @@ class GlQueue : public VideoSink {
 
     void queueFrame(AVFrame* frame) override {
         const bool hardware = ff::isHardwareFrame(frame);
+        // The import has no offset for a left or top crop (primeFrameOf), so this video is copied from here on.
+        if (hardware && (frame->crop_left != 0 || frame->crop_top != 0) && !memory_.exchange(true)) {
+            ALOGI("video: frames with a left crop of %d and a top crop of %d are not imported: this video is copied",
+                  (int)frame->crop_left, (int)frame->crop_top);
+        }
         if ((hardware && memory_.load()) || (!hardware && layoutOf(frame->format) == YuvLayout::kNone)) {
             AVFrame* m;
             {
@@ -221,14 +228,20 @@ status_t GLConsumer::updateTexImage() {
     if (nl::ff::isHardwareFrame(f)) {
         if (!s->importer) s->importer.reset(new nl::PrimeImporter(eglGetCurrentDisplay()));
         nl::PrimeFrame pf;
-        if (s->target == GL_TEXTURE_EXTERNAL_OES && nl::ff::primeFrameOf(f, &pf) && s->importer->bind(pf, s->texture)) {
+        const bool offered = s->target == GL_TEXTURE_EXTERNAL_OES && nl::ff::primeFrameOf(f, &pf);
+        if (offered && s->importer->bind(pf, s->texture)) {
             av_frame_free(&s->onScreen);   // the texture now shows f; the decoder may reuse the old one
             s->onScreen = f;
             s->copySerial = 0;
             return OK;
         }
-        // Every later frame of every video is copied (HwDecode.h); this one is copied here, once.
-        nl::policy().report(nl::Codec::kOther, nl::Failure::kImport);
+        // The later frames of this video come copied; this one is copied here, once. The other videos
+        // are copied too (HwDecode.h) only when the GPU was asked and refused.
+        if (offered) {
+            nl::policy().report(nl::Codec::kOther, nl::Failure::kImport);
+        } else {
+            ALOGI("video: the decoder's frames cannot be offered to the GPU: this video is copied");
+        }
         s->queue->useMemoryFrames();
         nl::SwsCache once;
         AVFrame* m = nl::memoryFrame(f, nl::kCopyFormats, nl::kCopyFormatCount, AV_PIX_FMT_YUV420P, &once);

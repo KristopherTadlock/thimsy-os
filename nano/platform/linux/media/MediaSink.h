@@ -55,8 +55,8 @@ class VideoSink {
     virtual void queueFrame(AVFrame* frame) = 0;
 
     // Hardware frames are to be copied to memory from now on (the policy chose HwDecode.h's
-    // kHardwareCopy for this video). The sink copies them itself in queueFrame; a sink that always
-    // works in memory (the image reader) ignores this.
+    // kHardwareCopy for this video, or one of its frames could not be imported). The sink copies them
+    // itself in queueFrame; a sink that always works in memory (the image reader) ignores this.
     virtual void useMemoryFrames() = 0;
 
     // From configure on: the pictures are to be shown turned by this much clockwise (0, 90, 180 or 270),

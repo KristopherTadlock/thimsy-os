@@ -44,6 +44,8 @@
 // - worked() takes both counts of a codec back once a video has had HwTrial::kWorkedFrames frames
 //   from hardware, so failures spread over a session do not add up.
 // - kImport (the GPU refused a frame's dma-bufs): every later hardware video uses kHardwareCopy.
+//   Not reported for a frame the GPU was never offered, such as one cropped at the left or top:
+//   that video is copied, and the others are not.
 //
 // No FFmpeg, EGL or kernel header here: the host tests build this file alone
 // (platform/linux/tests/hwdecode_test.cpp).
