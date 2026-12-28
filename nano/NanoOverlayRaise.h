@@ -48,6 +48,10 @@ inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (w
 // long, at a low priority; the raise then finds it built, and a raise that comes early builds only what
 // is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
 // size: the set is about 60 to 100 MB), and given back when it runs short.
+//
+// Nano's home on an ES-DE theme builds the same menu the same way (kHomePace): it draws none of it, and
+// on Linux it is a new process after every game, so its first Quick Menu took over a second (RG ARC-D,
+// 2026-12-28). There the "app" is the home standing still, and only until the menu is built.
 class Ahead {
  public:
     static constexpr int kSettleMs = 2000;       // after the app's picture is up (its own loading is over)
@@ -60,13 +64,26 @@ class Ahead {
     static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
     static constexpr long kDropMb = 120;         // below this the set is given back
 
+    // What differs at the home. Its short settling time runs from the last movement.
+    struct Pace {
+        int settleMs;
+        int sliceMs;
+        int extraRest;
+        long buildMb;
+    };
+    static constexpr Pace kGamePace{kSettleMs, kSliceMs, kExtraRest, kBuildMb};
+    static constexpr Pace kHomePace{400, 4, 1, 220};
+
     enum class Do { Nothing, Part, Drop };
+
+    Ahead() = default;
+    explicit Ahead(const Pace& pace) : pace_(pace) {}
 
     // A park: whether the set stays (freeMb -1: not known, so no).
     static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 
     // The overlay parked (again): the app settles anew, and a set given back may be built again.
-    void parked() { *this = Ahead(); }
+    void parked() { *this = Ahead(pace_); }
 
     // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
     // built. freeMb() is asked only when a look is due.
@@ -77,7 +94,7 @@ class Ahead {
             readyMs_ = -1;
             return Do::Nothing;
         }
-        if (readyMs_ < 0) readyMs_ = nowMs + kSettleMs;
+        if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
         if (nowMs < readyMs_) return Do::Nothing;
         if (nowMs >= ramMs_) {
             const long mb = freeMb();
@@ -87,7 +104,7 @@ class Ahead {
                 return Do::Drop;
             }
             if (left && !begun_) {
-                if (mb < kBuildMb) return Do::Nothing;   // looked at again later
+                if (mb < pace_.buildMb) return Do::Nothing;   // looked at again later
                 begun_ = true;
                 ramMs_ = nowMs + kRamCheckMs;
             }
@@ -99,19 +116,24 @@ class Ahead {
     // extra: the slice was of the text pre-warm, which a raise does without and which is the GPU's biggest
     // share (a job for each glyph): the game keeps four fifths of the time.
     void ran(long long startMs, long long endMs, bool extra = false) {
-        const long long took = (endMs > startMs ? endMs - startMs : 0) * (extra ? kExtraRest : 1);
+        const long long took = (endMs > startMs ? endMs - startMs : 0) * (extra ? pace_.extraRest : 1);
         partMs_ = endMs + (took > kRestMs ? took : kRestMs);
     }
+
+    int sliceMs() const { return pace_.sliceMs; }
 
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
     long long waitMs(long long nowMs, bool left, long long idleMs) const {
         // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
-        if (gone_ || !left || !begun_ || readyMs_ < 0) return idleMs;
+        if (gone_ || !left || readyMs_ < 0) return idleMs;
+        // Not begun: up in time for the end of the settling, but not again and again while RAM is short.
+        if (!begun_ && nowMs >= readyMs_) return idleMs;
         const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
         return w < 1 ? 1 : w < idleMs ? w : idleMs;
     }
 
  private:
+    Pace pace_ = kGamePace;
     long long readyMs_ = -1;   // when the app has settled; -1: its picture is not up yet
     long long ramMs_ = 0;      // the next look at the free RAM
     long long partMs_ = 0;     // the next slice

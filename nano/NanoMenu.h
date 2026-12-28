@@ -83,7 +83,8 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
-#include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
+#include "NanoOverlayRaise.h" // the menu built ahead behind a running app or the home (overlayraise::Ahead)
+#include "NanoIconLater.h"   // icon textures whose pixels a worker makes
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
 #include "NanoHelpRow.h"     // which prompts a row of button hints shows, and how it fits (CU-HELP-ROW)
@@ -163,6 +164,14 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled);
 // NanoMenuSystem.cpp; friended so the volume/brightness HUD looks
 // the same in every theme.
 struct NanoMenuSliderBackend;
+
+// The render thread's page faults (NanoMenuOverlay.cpp): `major` had to bring the page back, from the
+// disk or from zram, `minor` found it in memory.
+struct OverlayFaults { long major = 0, minor = 0; };
+OverlayFaults overlayThreadFaults();
+
+// The home's page lock is through, or there is none (NanoMenuOverlay.cpp; set where it is made).
+extern std::atomic<bool> gHomePagesLocked;
 
 static const int MAX_PARTICLES = 150;
 static const int NUM_EFFECTS = 22; // total effect IDs (some disabled)
@@ -1213,6 +1222,7 @@ private:
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
     bool overlayAheadPart();          // the next part; false once all is built
+    bool aheadSlice();                // parts for one slice, timed; false once all is built
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
@@ -1220,8 +1230,26 @@ private:
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
     long mAheadFreeMb = 0;            // free RAM at its first part
+    // The same at an ES-DE home, which draws none of that menu until the Quick Menu is asked for.
+    void homeAheadTick();             // each pass of the home's loop; two compares once it is done
+    bool homeAheadMay(int64_t nowMs); // the home stands still and has nothing else to do
+    int64_t homeAheadWaitMs(int64_t idleMs) const;
+    void homeAheadEnd(const char* why);
+    bool mHomeAheadBegun = false, mHomeAheadDone = false;
+    bool mHomeMenuUnseen = false;     // built ahead, and not opened since
+    int64_t mHomeUpMs = 0;            // the home's first frame
+    // A press for the Quick Menu at the home, from its release to the first frame with it (homePressLog).
+    struct HomePress {
+        int64_t keyMs = 0;            // 0: none
+        int64_t setupMs = 0;          // the menu's set-up on the press
+        int icons = 0;                // mIconsNow then
+        const char* found = "";       // what the press found
+    } mHomePress;
+    void homePressNote();
+    void homePressLog();
     // This raise's parts, for its one log line (after its first frame).
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
+    OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
@@ -4030,6 +4058,7 @@ private:
     bool   mIconGlassReady = false;
     bool   mIconGlassTried = false;
 
+    void ps3MenuNow();                       // initPs3Menu for a press: on an ES-DE home only what it shows
     void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
     bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
     bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
@@ -7273,6 +7302,17 @@ private:
     GLuint uiIconTexForIcon(int iconIndex);// framework UI icon (idx>=kUiIconBase): mono silhouette as a plain tex (else 0)
     GLuint bevelForIconIdx(int iconIdx);   // bevel normal from a console icon's alpha
     GLuint bevelFromRGBA(const uint8_t* px, int w, int h);   // bevel normal from any silhouette buffer
+    static bool bevelPixels(const uint8_t* px, int w, int h, int panelW, int panelH, iconlater::Pixels* out);
+    GLuint iconTexColour(const char* file, int cap);         // xmb_icon_NNN.png as a white silhouette
+    // Icon textures filled later (NanoIconLater.h), while the menu is built ahead or for a press.
+    iconlater::Later mIconLater;
+    bool mIconsLater = false;               // the icons asked for now are for a worker
+    int mIconsNow = 0;                      // drawn before their pixels were there: made or waited for
+    bool iconTexMake(iconlater::Make make, GLuint* first, GLuint* second = nullptr);
+    void iconLaterFill(const iconlater::Made& made);
+    void iconLaterUpload(int ms);
+    void iconTexNow(GLuint tex);
+    void iconTexDelete(GLuint tex);         // glDeleteTextures, for an icon that may still be on its way
     // Favourites loveheart icon, rasterised procedurally from the implicit heart curve (no PNG
     // asset needed): a white-on-alpha silhouette uploaded as the flat colour tex (DSi/Minima tint
     // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.

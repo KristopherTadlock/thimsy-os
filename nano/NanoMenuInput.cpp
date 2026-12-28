@@ -2512,7 +2512,9 @@ void NanoMenu::quickMenuButtonReleased() {
         if (mPs3DlgActive) closePs3Dialog(false);
         if (mPs3DlgActive || mPs3OptActive) return;   // a dialog that must stay up
     }
-    if (!ndsInModal()) toggleQuickMenu();
+    if (ndsInModal()) return;
+    homePressNote();
+    toggleQuickMenu();
 }
 
 // The HOME function key held on its own for the hold (devkeys::functionHold): Home.

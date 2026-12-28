@@ -44,6 +44,13 @@ namespace ps3bg {
 // build behind a running game (NanoMenu::overlayAheadPart); three calls do the whole.
 bool init(bool onePart = false);
 
+// Read the 21 MB sequence on a thread of its own, for the init() to come: init() then only uploads it, and
+// waits where the thread is not through yet (preparingSeq). dropPreparedSeq gives one back that no
+// init() took. Render thread, as all here.
+void prepareSeq();
+bool preparingSeq();
+void dropPreparedSeq();
+
 // Free all GL objects and CPU keyframe buffers.
 void shutdown();
 

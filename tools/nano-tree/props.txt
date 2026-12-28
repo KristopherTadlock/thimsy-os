@@ -649,6 +649,8 @@ sys.gammaos.nano.go_home
 sys.gammaos.nano.handoff_fired
 sys.gammaos.nano.home_ack
 sys.gammaos.nano.home_launching
+sys.gammaos.nano.home_menu
+sys.gammaos.nano.home_menu_found
 sys.gammaos.nano.hotkeys_launch
 sys.gammaos.nano.ime_away
 sys.gammaos.nano.ime_need_switch

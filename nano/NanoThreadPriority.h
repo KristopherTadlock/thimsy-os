@@ -20,6 +20,7 @@
 
 #include <pthread.h>
 #include <sched.h>
+#include <stddef.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -38,5 +39,22 @@ static inline void nanoThreadNormalPriority() {
     sp.sched_priority = 0;
     pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 0);
+}
+
+// Starts fn(arg) on a joinable thread with a small stack: Nano's memory is locked, stacks too. glibc
+// refuses a size its thread_local variables do not fit in (NanoPageLock.h), so the system's own size
+// comes last. 0, or why there is no thread.
+static inline int nanoSmallThread(pthread_t* thread, void* (*fn)(void*), void* arg) {
+    int rc = 0;
+    const size_t stacks[] = {512 * 1024, 1024 * 1024, 0};
+    for (const size_t stack : stacks) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        if (stack != 0) pthread_attr_setstacksize(&attr, stack);
+        rc = pthread_create(thread, &attr, fn, arg);
+        pthread_attr_destroy(&attr);
+        if (rc == 0) return 0;
+    }
+    return rc;
 }
 } // namespace android

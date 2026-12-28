@@ -111,6 +111,50 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
 }
 
+// The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay).
+TEST(HomeAhead, BuildsSoonAfterTheLastMovement) {
+    Ahead a(Ahead::kHomePace);
+    auto ram = [] { return 900L; };
+    EXPECT_EQ(a.next(1000, false, true, ram), Ahead::Do::Nothing);   // still starting, or scrolling
+    EXPECT_EQ(a.waitMs(1000, true, 1000), 1000);                     // which wakes nothing
+    EXPECT_EQ(a.next(1100, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(1100, true, 1000), 400);                      // an idle home is up in time
+    EXPECT_EQ(a.next(1500, true, true, ram), Ahead::Do::Part);
+    EXPECT_EQ(a.sliceMs(), 4);
+    a.ran(1500, 1504);
+    EXPECT_EQ(a.next(1510, true, true, ram), Ahead::Do::Nothing);    // a frame's rest
+    EXPECT_EQ(a.next(1520, true, true, ram), Ahead::Do::Part);
+    EXPECT_EQ(a.next(1530, false, true, ram), Ahead::Do::Nothing);   // a press: at once out of the way
+    EXPECT_EQ(a.next(1600, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(2000, true, true, ram), Ahead::Do::Part);
+    a.ran(2000, 2030, true);                                         // no game to leave the GPU to
+    EXPECT_EQ(a.next(2060, true, true, ram), Ahead::Do::Part);
+}
+
+TEST(HomeAhead, AShortOfRamHomeIsNotKeptAwake) {
+    Ahead a(Ahead::kHomePace);
+    long mb = Ahead::kHomePace.buildMb - 1;
+    int looks = 0;
+    auto ram = [&] { looks++; return mb; };
+    a.next(0, true, true, ram);
+    EXPECT_EQ(a.next(400, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(400, true, 1000), 1000);
+    EXPECT_EQ(a.next(1400, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(looks, 1);
+    mb = 500;
+    EXPECT_EQ(a.next(5400, true, true, ram), Ahead::Do::Part);
+    mb = 100;
+    EXPECT_EQ(a.next(6400, true, true, ram), Ahead::Do::Drop);       // the home stops there for good
+    EXPECT_EQ(a.waitMs(6400, true, 1000), 1000);
+}
+
+TEST(HomeAhead, AParkKeepsThePace) {
+    Ahead a(Ahead::kHomePace);
+    a.parked();
+    EXPECT_EQ(a.sliceMs(), Ahead::kHomePace.sliceMs);
+    EXPECT_EQ(Ahead().sliceMs(), Ahead::kSliceMs);
+}
+
 TEST(OverlayRaise, TheMapAloneDrawsNoScrimWave) {
     EXPECT_TRUE(scrimWave(true, false, false));
     EXPECT_TRUE(scrimWave(false, true, false));

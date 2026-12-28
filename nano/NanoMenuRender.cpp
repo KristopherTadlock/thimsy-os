@@ -8296,11 +8296,13 @@ if (sRingPrimedCount >= 2) {
                   mGameHold.holds(overlaypause::kReasonMenu) ? 1 : 0);
             // Where that time went. What comes after it is the layer's: on Linux its "shown" line says how
             // long the frame's GPU work and the game's hook took.
+            const OverlayFaults faults = overlayThreadFaults();
             ALOGI("overlay: raise: menu %s; lists %lld ms, menu %lld ms, wave %lld ms, rows %lld ms, the rest and "
-                  "the first frame %lld ms",
+                  "the first frame %lld ms; page faults: %ld brought back, %ld others",
                   mRaiseFound, (long long)mRaiseReadMs, (long long)mRaiseMenuMs, (long long)mRaiseWaveMs,
                   (long long)mRaiseRowsMs,
-                  (long long)(uptimeMillis() - mRaiseStartMs - mRaiseReadMs - mRaiseMenuMs - mRaiseWaveMs - mRaiseRowsMs));
+                  (long long)(uptimeMillis() - mRaiseStartMs - mRaiseReadMs - mRaiseMenuMs - mRaiseWaveMs - mRaiseRowsMs),
+                  faults.major - mRaiseFaults.major, faults.minor - mRaiseFaults.minor);
         }
         // A2: deferred overlay show. overlayShow() does NOT t.show() the layer;
         // it sets mOverlayPendingShow so the FIRST composited frame is already the
