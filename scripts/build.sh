@@ -6,7 +6,8 @@
 # sudo asks for its password once, at the start; the build keeps it valid
 # until it ends.
 #
-# Runs tests/run.sh quick first; SKIP_TESTS=1 skips that.
+# Runs all of Android's tests first (tests/before_build.sh) and stops when one fails, or when what they need is
+# not installed; not again where they passed on exactly these files. SKIP_TESTS=1 skips them.
 #
 # The RetroArch cores are the buildbot nightlies pinned in
 # mods/retroarch-cores.lock (see scripts/refresh_cores.sh). REFRESH_CORES=1
@@ -134,7 +135,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/work"
 OUT="$ROOT/out"
 if [[ "${SKIP_TESTS:-}" != 1 ]]; then
-  "$ROOT/tests/run.sh" quick || { echo "the quick tests failed (SKIP_TESTS=1 skips them)" >&2; exit 1; }
+  bash "$ROOT/tests/before_build.sh" android || { echo "Android's tests failed: no firmware is built (SKIP_TESTS=1 builds without them)" >&2; exit 1; }
 fi
 mkdir -p "$WORK"
 # Two builds at once would share work/: its images, mount point and cache.
