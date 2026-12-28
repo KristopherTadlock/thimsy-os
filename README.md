@@ -2252,8 +2252,8 @@ The last line names the package, its version, release and commit.
   `REFRESH_CORES=1`) downloads the current ones into `work/cache` and rewrites
   the lock. The buildbot keeps only its latest nightly, so a build without
   those cached files fails once a core is rebuilt there, until the lock is
-  refreshed. `ALLOW_BUNDLED_CORES=1` lets a core that can't be downloaded as
-  pinned keep the base image's copy instead of failing.
+  refreshed. `ALLOW_BUNDLED_CORES=1` lets a core, or the info files, that can't
+  be downloaded as pinned keep the base image's copy instead of failing.
 - The Button Map's arcade tables (`mods/buttonmap-arcade`) are checked
   against the arcade cores the build ships (`scripts/check_arcade_tables.py`
   from `mods/10-update-emulators.sh`, on the 1.4.4 base, which installs

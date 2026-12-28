@@ -331,20 +331,22 @@ class CacheMods(ModCase):
         self.assertIn("|/system/etc/ppsspp_2.0.apk|", self.apps())
 
     def test_10_core_not_as_locked(self):
-        """A core the cache lacks and the buildbot can't give stops the build, unless ALLOW_BUNDLED_CORES=1."""
+        """A core and the info files the cache lacks and the buildbot can't give stop the build, unless
+        ALLOW_BUNDLED_CORES=1."""
         lock = f"{util.MODS}/retroarch-cores.lock"
-        row = next(r.split() for r in util.slurp(lock, text=True).splitlines() if r.startswith("mgba_"))
+        names = ("mgba_", "info.zip")
+        rows = [r.split() for r in util.slurp(lock, text=True).splitlines() if r.startswith(names)]
         self.seed("emulators")
         # Neither the nightly nor a Thimsy image's own copy of it (scripts/shipped_cores.sh).
         copies = [r.split()[2] for r in util.slurp(f"{util.MODS}/retroarch-cores-shipped.lock", text=True).splitlines()
-                  if r.startswith("mgba_")]
-        for path in (f"buildbot/{row[1]}", *(f"shipped/{sha}" for sha in copies)):
+                  if r.startswith(names)]
+        for path in (*(f"buildbot/{row[1]}" for row in rows), *(f"shipped/{sha}" for sha in copies)):
             if os.path.exists(f"{self.cache}/emulators/{path}"):
                 os.remove(f"{self.cache}/emulators/{path}")
         ra = "data/data/com.retroarch.aarch64"
         cfg = "".join(f'input_{k}_btn = "{v}"\n' for k, v in (("a", 96), ("b", 97), ("x", 99), ("y", 100)))
         files = {ra: None, f"{ra}/cores": None, f"{ra}/cores/mgba_libretro_android.so": b"bundled mgba",
-                 f"{ra}/cores/fake08_libretro_android.so": b"bundled fake08", f"{ra}/info": None,
+                 f"{ra}/cores/fake08_libretro_android.so": b"bundled fake08", f"{ra}/info/mgba_libretro.info": b"bundled info",
                  f"{ra}/autoconfig/android/retrogame_joypad.cfg": cfg.encode(), f"{ra}/shaders/shaders_slang": None,
                  "sdcard/RetroArch/system": None,
                  "sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg":
@@ -356,5 +358,7 @@ class CacheMods(ModCase):
         self.assertTrue(self.shim_calls("curl"))
         proc = self.assertOk(self.run_mod("10", env={"ALLOW_BUNDLED_CORES": "1"}))
         self.assertIn("WARNING: kept bundled mgba", proc.stderr)
+        self.assertIn("WARNING: kept the base's RetroArch core info", proc.stderr)
         out = systree.read_payload(f"{self.system}/etc/retroarch.tar.zst")
         self.assertEqual(out[f"{ra}/cores/mgba_libretro_android.so"], b"bundled mgba")
+        self.assertEqual(out[f"{ra}/info/mgba_libretro.info"], b"bundled info")
