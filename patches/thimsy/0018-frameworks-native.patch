@@ -9774,10 +9774,10 @@ index 00000000000..64e818ea020
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..0ba61a27efa
+index 00000000000..591d3a67115
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3309 @@
+@@ -0,0 +1,3315 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -12022,6 +12022,12 @@ index 00000000000..0ba61a27efa
 +        double on = fitsRms(fits, worstQuarter(fits.size()));
 +        if (on > 1.5 * mT.exactRmsMax && holdsOnAllLines(lines, model, g, mT, &fits)) {
 +            on = fitsRms(fits, worstQuarter(fits.size()));
++            // Kept past text on some lines, as one made past a flat part is (mFineTries).
++            if (!mLockPastFlat) {
++                mLockPastFlat = true;
++                mFineTries[1] = 0;
++                mFineWait[1] = 0;
++            }
 +        }
 +        *against = on > mT.exactRmsAgainst;
 +        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
@@ -13089,10 +13095,10 @@ index 00000000000..0ba61a27efa
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..030bbfe5063
+index 00000000000..7244d988efc
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,645 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -13505,8 +13511,10 @@ index 00000000000..030bbfe5063
 +    // counted goes on as [1]. A grid found past a flat part of the picture has the two change places,
 +    // and a lock made on one (mLockPastFlat) starts [1] over while [0] goes on counting the locked
 +    // frames: with every part of the picture asked there would be no such lock, only spaced tries, and
-+    // one of them may be the first frame after a menu. Any grid found has the next
-+    // kFineTriesBeforeSpacing frames try too (mFineAgain).
++    // one of them may be the first frame after a menu. A lock that only all lines together hold, past
++    // text on some of them, becomes one of those: without them it would be lost, and the other axis
++    // would get no lines from it. Any grid found has the next kFineTriesBeforeSpacing frames try too
++    // (mFineAgain).
 +    // mFineRecent: the last estimate had candidates (or there was none yet).
 +    int mFineTries[2] = {0, 0};
 +    int mFineWait[2] = {0, 0};
@@ -13738,10 +13746,10 @@ index 00000000000..030bbfe5063
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..8cc0e85b64f
+index 00000000000..0c423c31e45
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2821 @@
+@@ -0,0 +1,2851 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14780,6 +14788,36 @@ index 00000000000..8cc0e85b64f
 +        EXPECT_TRUE(t.horizontal().locked) << from;
 +        EXPECT_EQ(t.horizontal().grid.n, 512) << from;
 +    }
++}
++
++// A panel of text at the screen's resolution over the right side for eleven frames: the rows keep their
++// lock past it, on the lines it doesn't cross, and the columns lose theirs. Once it goes the columns
++// lock by the third frame, as they did while the rows were lost too: they took seven more while the
++// rows' lines, read on every frame, counted as tries of the columns. The lines two frames after they
++// were asked for.
++TEST(ThimsyPixelGrid, ALockHeldPastTextCostsTheOtherAxisNothing) {
++    PixelGridTracker t;
++    int asked = kAskedAll, askedBefore = kAskedAll;
++    for (int i = 0; i < 17; i++) {
++        const int seed = 70000 + i;
++        Frame f = blank(720, 720);
++        draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
++        if (i >= 3 && i < 14) drawMenu(f, seed + 7, 520, 108, 200, 504);
++        Profiles p = profilesOf(f);
++        p.x.asked = p.y.asked = askedBefore;
++        if (askedBefore == 0) {
++            p.x.lines.clear();
++            p.y.lines.clear();
++        }
++        t.push(p.x, p.y, (i + 1) * kFrameNs);
++        askedBefore = asked;
++        asked = t.wantsLines();
++        if (i >= 3) EXPECT_TRUE(t.vertical().locked) << "frame " << i;
++        if (i == 13) EXPECT_FALSE(t.horizontal().locked);
++    }
++    EXPECT_TRUE(t.horizontal().locked);
++    EXPECT_EQ(t.horizontal().grid.n, 512);
++    EXPECT_EQ(t.vertical().grid.n, 448);
 +}
 +
 +// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,

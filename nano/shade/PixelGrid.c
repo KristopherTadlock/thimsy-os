@@ -2698,8 +2698,15 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
         fits.count = 0;
         fit_lines_to(&lines, PG_HOLD_LINES, &model, g.s, g.origin, lines.lo, lines.hi, &fits, ws);
         on = fits_rms(&fits, worst_quarter(fits.count));
-        if (on > 1.5 * a->t.exact_rms_max && holds_on_all_lines(&lines, &model, &g, &a->t, &fits, ws))
+        if (on > 1.5 * a->t.exact_rms_max && holds_on_all_lines(&lines, &model, &g, &a->t, &fits, ws)) {
             on = fits_rms(&fits, worst_quarter(fits.count));
+            /* Kept past text on some lines, as one made past a flat part is (fine_tries). */
+            if (!a->lock_past_flat) {
+                a->lock_past_flat = 1;
+                a->fine_tries[1] = 0;
+                a->fine_wait[1] = 0;
+            }
+        }
         *against = on > a->t.exact_rms_against;
         a->frame.rho = 1.0 - pg_mind(1.0, on / a->t.exact_rms_against);
         measured = g;

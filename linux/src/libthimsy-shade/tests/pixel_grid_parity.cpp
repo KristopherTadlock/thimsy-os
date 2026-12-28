@@ -1234,6 +1234,28 @@ TEST(PixelGridParity, ALockPastAFlatPartCostsNoLaterOne) {
     }
 }
 
+// Text at the screen's resolution over the right side for eleven frames (Android's
+// ALockHeldPastTextCostsTheOtherAxisNothing): the rows keep their lock past it, the columns lose theirs
+// and lock again by the third frame after it. The raw lines two frames after they were asked for.
+TEST(PixelGridParity, ALockHeldPastTextCostsTheOtherAxisNothing) {
+    Pair pair;
+    int64_t now = 0;
+    pair.onlyAsked = true;
+    for (int i = 0; i < 17; i++) {
+        const int seed = 70000 + i;
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, seed), Scale::Bilinear, 0, 108, 720, 504);
+        if (i >= 3 && i < 14) drawMenu(f, seed + 7, 520, 108, 200, 504);
+        now += kFrameNs;
+        if (!pair.push(f, now, "text over one side, frame " + std::to_string(i))) break;
+        if (i >= 3) EXPECT_TRUE(pair.lockedY) << "frame " << i;
+        if (i == 13) EXPECT_FALSE(pair.lockedX);
+    }
+    if (pair.diverged) return;
+    expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, "text over one side x");
+    expectGrid(pair.c->y.lock, 448, 1.125, 108.0, "text over one side y");
+}
+
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
 // picture (the snap-back), from the first frame (verifyLock replaces the lock made on its text), over
 // a full-screen picture (a suspect lock checked when the other axis locks); and dark scenery at one

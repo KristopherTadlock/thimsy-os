@@ -429,8 +429,10 @@ typedef struct {
      * on as [1]. A grid found past a flat part of the picture has the two change places, and a lock made
      * on one (lock_past_flat) starts [1] over while [0] goes on counting the locked frames: with every
      * part of the picture asked there would be no such lock, only spaced tries, and one of them may be
-     * the first frame after a menu. Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try
-     * too (fine_again). fine_recent: the last estimate had candidates (or there was none yet). */
+     * the first frame after a menu. A lock that only all lines together hold, past text on some of them,
+     * becomes one of those: without them it would be lost, and the other axis would get no lines from it.
+     * Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try too (fine_again).
+     * fine_recent: the last estimate had candidates (or there was none yet). */
     int fine_tries[2];
     int fine_wait[2];
     int fine_again;
