@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..8ef76d5855b
+index 00000000000..94585b2460f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,1299 @@
+@@ -0,0 +1,1300 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -1196,6 +1196,7 @@ index 00000000000..8ef76d5855b
 +    for (const std::string& card : {emusync::cardKey(kCube, "7777-0001"), kCardB}) {
 +        Device d = Device::withA();
 +        d.base[profile] = {100, 200, 7};
++        d.adopted.clear();   // emuSdAdoptBegin
 +        ASSERT_TRUE(d.sync(card, true));
 +        ASSERT_EQ(1u, d.base.count(profile)) << card;
 +        const emusync::State s = d.base[profile];
