@@ -66,6 +66,9 @@ class WorkersHoldTheToken(unittest.TestCase):
         # One of the two starts it, whichever takes `held`; the menu is only used while it is not taken.
         self.assertIn("return start->held.exchange(false) && panelStartWanted(start->gen);", launch)
         self.assertLess(launch.index("start->held.load()"), launch.index("startAppOnScreen("))
+        # An app chosen after it (or Android Settings) takes the first one's: the way out knows only the last.
+        self.assertLess(launch.index("if (mPanelStart) mPanelStart->held.store(false);"),
+                        launch.index("mPanelStart = start;"))
         move = _read("NanoSdMove.cpp")
         fire = move[move.index("void NanoMenu::firePanelStart() {"):]
         fire = fire[:fire.index("\n}\n")]

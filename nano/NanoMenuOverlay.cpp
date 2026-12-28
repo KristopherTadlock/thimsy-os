@@ -4930,10 +4930,11 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
     start->pkg = pkg;
     start->display = disp;
     start->gen = mPanelAppGen.load(std::memory_order_acquire);   // this launch
+    if (mPanelStart) mPanelStart->held.store(false);   // replaced: its worker starts nothing, nor asks the menu
     if (settings) mPanelStart.reset(); else mPanelStart = start;
     mScreenStarts.fetch_add(1, std::memory_order_acq_rel);
     // The boot home can leave for a game meanwhile: ~NanoMenu waits for the token, and past that wait nothing
-    // here uses the menu (`held` is taken by then: firePanelStart).
+    // here uses the menu (`held` is taken by then: above, or by firePanelStart).
     std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), settingsCmd, oldPanel, pkg,
                  disp, start]() {
         if (!oldPanel.empty()) {

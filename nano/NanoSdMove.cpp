@@ -3530,10 +3530,10 @@ const char* NanoMenu::appStartHeld(const std::string& pkg) {
     return "Please wait...";   // the card mounting, or the screens being arranged: seconds
 }
 
-// A microSD card's removable volume is there, before it mounts; a USB drive on the dock, with the card
-// out, is no reason to wait (review44 round 1: every launch waited the full 15 s). The firmware reads
-// vold's public:<major>,<minor> nodes, Linux the session's volumes.json (nanoplat::Volumes::
-// slotVolumePresent; W37-storage).
+// A microSD card's removable volume is there and not mounted yet; a USB drive on the dock, with the card
+// out, is no reason to wait (review44 round 1: every launch waited the full 15 s), nor is another card
+// that is mounted already. The firmware reads vold's public:<major>,<minor> nodes, Linux the session's
+// volumes.json (nanoplat::Volumes::slotVolumePresent; W37-storage).
 static bool sdSlotVolumeThere() {
     return nanoplat::get().volumes->slotVolumePresent();
 }
@@ -3564,7 +3564,9 @@ bool NanoMenu::emuCardWaiting() const {
         ready = raw && (isDir("/storage/" + card + "/emulator_config")
                         || (isDir("/storage/" + card)
                             && !isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")));
-        if (!ready) expected = sdSlotVolumeThere();   // no microSD card in: nothing to wait for
+        // Its own mount is there and /storage follows, or a card is on its way that may be this one;
+        // else (no microSD card in, or only another one) there is nothing to wait for.
+        if (!ready) expected = raw || sdSlotVolumeThere();
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
     if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
@@ -3816,6 +3818,13 @@ void NanoMenu::emuSdAdoptBegin(const std::string& card, bool appWins) {
     mEmuSdAdoptSynced = false;
     property_set(kEmuSdAppWinsProp, appWins ? cardId.c_str() : "");
     emuSettingsSyncAsync(card, appWins, true);
+}
+
+bool NanoMenu::emuSdAdopting() const {
+    if (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty())) return true;
+    if (!mEmuSdAdoptPending) return false;
+    if (mEmuSyncRunning.load() > 0) return true;
+    return !mEmuSdAdoptStalled && !property_get_bool("sys.gammaos.nano.app_launched", false);   // as emuSdTick
 }
 
 // At the home screen: a card new to this device is adopted, its settings first; the card adopted

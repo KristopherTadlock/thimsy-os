@@ -8047,11 +8047,9 @@ private:
     void emuSdForeignChoice(int sel);
     void emuSdAdoptDone(bool ok);
     // A card being adopted: launches wait while its settings sync or its move runs (files moving
-    // under the emulators), or while it waits to move (not when other work holds it up).
-    bool emuSdAdopting() const {
-        return (mEmuSdAdoptPending && (mEmuSyncRunning.load() > 0 || !mEmuSdAdoptStalled))
-               || (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty()));
-    }
+    // under the emulators), or while it waits to move (not when other work holds it up, nor under an app
+    // or game: the move then waits for the home, which can be hours).
+    bool emuSdAdopting() const;
     std::atomic<int> mEmuSyncRunning{0};
     std::atomic<bool> mEmuSyncDone{false};   // a sync ended: the home looks without waiting
     std::atomic<bool> mEmuSdAdoptSynced{false};   // the adoption's sync ran (repointed what names an old card)
