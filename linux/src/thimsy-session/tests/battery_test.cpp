@@ -5,7 +5,8 @@
 // supplies read, the 20 % and 10 % warnings once each while discharging (re-armed by outside power
 // or the level back over 25 %), the notice in toast.json and sys.gammaos.prompt.toast, the empty
 // battery (0 %, or under device.json power.shutdown_mv) read again 10 s later, then the notice and the
-// orderly power-off 3 s after it, outside power stopping it, and a charger too weak to.
+// orderly power-off 3 s after it, outside power or a level put right in a sleep stopping it, and a
+// charger too weak to.
 #include <memory>
 #include <string>
 
@@ -166,6 +167,42 @@ TEST(BatteryModule, AReadingThatRecoversIsNotEmpty) {
     r.advance(20000);
     EXPECT_TRUE(r.services.requests.empty());
     EXPECT_TRUE(r.services.logged("not empty after all"));
+}
+
+// Power tapped while the notice shows. The timers stand still in the sleep; RK817's driver puts the
+// drifted level right at the wake, and the rest of the 3 s runs out after it.
+TEST(BatteryModule, ALevelPutRightInASleepDuringTheNoticeIsNotEmpty) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Discharging");
+    r.start();
+    r.advance(11000);   // confirmed at 10 s; power-off due at 13 s
+    EXPECT_TRUE(r.services.logged("powering off in 3 s"));
+    battery(&r, 12, "Discharging");
+    r.sleepSteps(SleepPhase::PostWake);
+    r.advance(5000);
+    EXPECT_TRUE(r.services.requests.empty());
+    EXPECT_TRUE(r.services.logged("not empty after all"));
+    // Empty later: the 10 s and the notice's 3 s from the start, then the power-off.
+    battery(&r, 0, "Discharging");
+    r.uevent();
+    r.advance(12999);
+    EXPECT_TRUE(r.services.requests.empty());
+    r.advance(1);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
+}
+
+TEST(BatteryModule, ABatteryStillEmptyAfterASleepDuringTheNoticePowersOff) {
+    Rig r(makeBatteryModule());
+    battery(&r, 0, "Discharging");
+    r.start();
+    r.advance(11000);
+    r.sleepSteps(SleepPhase::PostWake);
+    r.advance(1999);
+    EXPECT_TRUE(r.services.requests.empty());
+    r.advance(1);
+    ASSERT_EQ(r.services.requests.size(), 1u);
+    EXPECT_EQ(r.services.requests[0], "poweroff");
 }
 
 TEST(BatteryModule, OutsidePowerStopsTheEmptyShutdown) {
