@@ -17670,10 +17670,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..917e02a6e98
+index 00000000000..567bbeaf6ae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,314 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -17822,6 +17822,7 @@ index 00000000000..917e02a6e98
 +    {"name": "both from one controller", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "dev": 3, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "dev": 4, "want": [], "armed": false}, {"key": "start", "down": false, "t": 100, "dev": 3, "want": [], "armed": false}, {"key": "start", "down": true, "t": 150, "dev": 4, "want": ["stop_hold", "start_hold"], "armed": true}]},
 +    {"name": "Off: nothing", "combo": "NONE", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}]},
 +    {"name": "a hotkey button's release runs its hotkey, once", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "r1", "down": false, "t": 300, "want": ["hotkey"], "armed": true}, {"key": "select", "down": false, "t": 400, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 450, "want": ["stop_hold"], "armed": false}]},
++    {"name": "a hotkey button on another device of player 1's (gammapad's Trigger Keys): its hotkey runs", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "l2", "down": true, "t": 100, "dev": 9, "hotkey": true, "want": ["stop_hold", "wait"], "armed": true}, {"key": "l2", "down": false, "t": 300, "dev": 9, "want": ["hotkey"], "armed": true}, {"key": "select", "down": false, "t": 400, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 450, "want": ["stop_hold"], "armed": false}]},
 +    {"name": "a button that is no hotkey's ends the hold and goes on", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "a", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}]},
 +    {"name": "a combo button set as a hotkey's is never combo + itself", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r3", "down": false, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r3", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold"], "armed": true}]},
 +    {"name": "held past the hold: the quit runs, release cancels nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 3100, "want": [], "armed": true}, {"key": "start", "down": false, "t": 3200, "want": [], "armed": false}]},
