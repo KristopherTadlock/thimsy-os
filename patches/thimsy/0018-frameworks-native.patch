@@ -9774,10 +9774,10 @@ index 00000000000..64e818ea020
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..dc84d7f0f11
+index 00000000000..0ba61a27efa
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3273 @@
+@@ -0,0 +1,3309 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -10911,13 +10911,15 @@ index 00000000000..dc84d7f0f11
 +// texels say about the origin, for acquireFit's line through the windows: more the worse the worst
 +// step fits and the better the best one does. 0, without the second scan, for a flat or smooth part
 +// of the picture (plain sky, the empty side of a menu): every origin fits it to the frame's rounding.
++// rms: the residual at the origin found.
 +double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double floorRms,
-+                    double* origin, const Model& model) {
++                    double* origin, double* rms, const Model& model) {
 +    double best = 0.0, worst = 0.0;
 +    const double coarse =
 +            scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, &best, &worst, model);
 +    if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
 +    *origin = scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, &best, nullptr, model);
++    *rms = best;
 +    return worst * worst / (best * best + floorRms * floorRms);
 +}
 +
@@ -10977,6 +10979,44 @@ index 00000000000..dc84d7f0f11
 +    return r;
 +}
 +
++// The straight line through the best origins of acquireFit's windows.
++struct WindowLine {
++    double x = 0.0, d = 0.0;  // its middle
++    double slope = 0.0;       // the drift per texel
++};
++
++// Through the origins d at x, each counting by its weight.
++WindowLine windowLine(const std::vector<double>& x, const std::vector<double>& d,
++                      const std::vector<double>& weights) {
++    WindowLine r;
++    if (x.empty()) return r;
++    double sw = 0, sx = 0, sd = 0;
++    for (size_t i = 0; i < x.size(); i++) {
++        sw += weights[i];
++        sx += weights[i] * x[i];
++        sd += weights[i] * d[i];
++    }
++    r.x = sx / sw;
++    r.d = sd / sw;
++    double sxx = 0, sxd = 0;
++    for (size_t i = 0; i < x.size(); i++) {
++        sxx += weights[i] * (x[i] - r.x) * (x[i] - r.x);
++        sxd += weights[i] * (x[i] - r.x) * (d[i] - r.d);
++    }
++    if (sxx > 0.0) r.slope = sxd / sxx;
++    return r;
++}
++
++// How far two such lines are from each other at x.
++double linesApart(const WindowLine& p, const WindowLine& q, double x) {
++    return std::abs(p.d + p.slope * (x - p.x) - (q.d + q.slope * (x - q.x)));
++}
++
++// How far, in native pixels, weighing the windows by their residuals alone may move an end of that
++// line before the grid counts as found past a flat part. Pictures whose grid is found that way too
++// gave up to 0.016, the others 0.032 or more.
++constexpr double kFlatPull = 0.02;
++
 +// A grid on acquisition: the spacing and origin from the origins that fit best in windows across
 +// the span (the comb's spacing is only good to about 1e-3, a third of a texel over 512 pixels), then
 +// the residual over every line, how much worse half a pixel off fits, and how much worse a spacing
@@ -10999,16 +11039,16 @@ index 00000000000..dc84d7f0f11
 +    // says about the origin, not by its residual alone, which is smallest where the picture is flat.
 +    const int windows = std::clamp((hi - lo) / 48, 1, 4);
 +    if (windows >= 2) {
-+        std::vector<double> xs, ds, ws;
++        std::vector<double> xs, ds, ws, byRms;
 +        for (int w = 0; w < windows; w++) {
 +            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-+            double o = origin, weight;
++            double o = origin, e = 0.0, weight;
 +            if (flat) {
 +                o = edgeOrigin(p, a, b, s, origin);
-+                const double e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
++                e = rmsOver(lines, kSearchLines, kPlateau, s, o, a, b);
 +                weight = 1.0 / (e * e + floor * floor);
 +            } else {
-+                weight = searchOrigin(lines, s, origin, a, b, floor, &o, model);
++                weight = searchOrigin(lines, s, origin, a, b, floor, &o, &e, model);
 +                if (weight <= 0.0) {
 +                    r.pastFlat = true;
 +                    continue;
@@ -11017,27 +11057,23 @@ index 00000000000..dc84d7f0f11
 +            xs.push_back(0.5 * (a + b));
 +            ds.push_back(s * wrap((o - origin) / s));
 +            ws.push_back(weight);
++            byRms.push_back(1.0 / (e * e + floor * floor));
 +        }
 +        for (size_t i = 1; i < ds.size(); i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
-+        double sw = 0, sx = 0, sd = 0;
-+        for (size_t i = 0; i < xs.size(); i++) {
-+            sw += ws[i];
-+            sx += ws[i] * xs[i];
-+            sd += ws[i] * ds[i];
++        const WindowLine line = windowLine(xs, ds, ws);
++        // A flat part with an edge, a bar or a few letters in its window says next to nothing, but
++        // not nothing: it was left out all the same when the windows, each counting by its residual
++        // alone, give another line.
++        const WindowLine plain = windowLine(xs, ds, byRms);
++        if (std::max(linesApart(line, plain, lo), linesApart(line, plain, hi)) > kFlatPull * s) {
++            r.pastFlat = true;
 +        }
 +        const double pivot = 0.5 * (lo + hi);
-+        const double mx = xs.empty() ? pivot : sx / sw, md = xs.empty() ? 0.0 : sd / sw;
-+        double sxx = 0, sxd = 0;
-+        for (size_t i = 0; i < xs.size(); i++) {
-+            sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
-+            sxd += ws[i] * (xs[i] - mx) * (ds[i] - md);
-+        }
-+        const double slope = sxx > 0.0 ? sxd / sxx : 0.0;  // the drift per texel
 +        // A boundary of the true grid near the pivot, and the spacing that drifts as measured.
-+        const double atPivot = origin + md + slope * (pivot - mx);
++        const double atPivot = origin + line.d + line.slope * (pivot - line.x);
 +        const double k = std::floor((pivot - atPivot) / s);
-+        if (std::abs(slope) < 0.5) {
-+            const double sNew = s / (1.0 - slope);
++        if (std::abs(line.slope) < 0.5) {
++            const double sNew = s / (1.0 - line.slope);
 +            origin = atPivot + k * s - k * sNew;
 +            s = sNew;
 +        } else {
@@ -13053,10 +13089,10 @@ index 00000000000..dc84d7f0f11
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..01427f050e3
+index 00000000000..030bbfe5063
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,642 @@
+@@ -0,0 +1,643 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -13315,7 +13351,8 @@ index 00000000000..01427f050e3
 +    double s = 0.0;  // the spacing, measured on acquisition
 +    // How much worse a spacing a pixel off over the span fits (acquisition only).
 +    double spacingContrast = 0.0;
-+    // A flat part of the picture said nothing about the origin and was left out (acquisition only).
++    // A flat part of the picture said next to nothing about the origin and counted so (acquisition
++    // only).
 +    bool pastFlat = false;
 +};
 +ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
@@ -13701,10 +13738,10 @@ index 00000000000..01427f050e3
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..94524dce09c
+index 00000000000..8cc0e85b64f
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2818 @@
+@@ -0,0 +1,2821 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14715,31 +14752,34 @@ index 00000000000..94524dce09c
 +
 +// The columns of a game with a flat right side, locked past it. A menu for five frames, then a picture
 +// with detail everywhere: they lock by its third frame, as they would had the flat side kept them from
-+// locking (a spaced try comes then). They took six more while that lock had set the tries back. The
-+// lines two frames after they were asked for.
++// locking (a spaced try comes then). They took six more while that lock had set the tries back, also
++// with the flat side a whole quarter, whose window has the picture's edge in it. The lines two frames
++// after they were asked for.
 +TEST(ThimsyPixelGrid, ALockPastAFlatPartCostsNoLaterOne) {
-+    PixelGridTracker t;
-+    int asked = kAskedAll, askedBefore = kAskedAll;
-+    for (int i = 0; i < 22; i++) {
-+        const int seed = 60000 + i;
-+        const Native n = pixelArt(512, 448, seed);
-+        Frame f = blank(720, 720);
-+        draw(f, i < 14 ? flatColumns(n, 380, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
-+        if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
-+        Profiles p = profilesOf(f);
-+        p.x.asked = p.y.asked = askedBefore;
-+        if (askedBefore == 0) {
-+            p.x.lines.clear();
-+            p.y.lines.clear();
++    for (int from : {380, 384}) {
++        PixelGridTracker t;
++        int asked = kAskedAll, askedBefore = kAskedAll;
++        for (int i = 0; i < 22; i++) {
++            const int seed = 60000 + i;
++            const Native n = pixelArt(512, 448, seed);
++            Frame f = blank(720, 720);
++            draw(f, i < 14 ? flatColumns(n, from, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
++            if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
++            Profiles p = profilesOf(f);
++            p.x.asked = p.y.asked = askedBefore;
++            if (askedBefore == 0) {
++                p.x.lines.clear();
++                p.y.lines.clear();
++            }
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            askedBefore = asked;
++            asked = t.wantsLines();
++            if (i == 13) EXPECT_TRUE(t.horizontal().locked) << from;
++            if (i == 18) EXPECT_FALSE(t.horizontal().locked) << from;
 +        }
-+        t.push(p.x, p.y, (i + 1) * kFrameNs);
-+        askedBefore = asked;
-+        asked = t.wantsLines();
-+        if (i == 13) EXPECT_TRUE(t.horizontal().locked);
-+        if (i == 18) EXPECT_FALSE(t.horizontal().locked);
++        EXPECT_TRUE(t.horizontal().locked) << from;
++        EXPECT_EQ(t.horizontal().grid.n, 512) << from;
 +    }
-+    EXPECT_TRUE(t.horizontal().locked);
-+    EXPECT_EQ(t.horizontal().grid.n, 512);
 +}
 +
 +// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,

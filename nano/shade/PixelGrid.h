@@ -312,7 +312,7 @@ typedef struct {
     double origin;
     double s;      /* the spacing, measured on acquisition */
     double spacing_contrast; /* how much worse a spacing a pixel off over the span fits (acquisition) */
-    int past_flat; /* a flat part of the picture said nothing about the origin and was left out (acquisition) */
+    int past_flat; /* a flat part of the picture said next to nothing about the origin and counted so (acquisition) */
 } pg_exact;
 
 pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,

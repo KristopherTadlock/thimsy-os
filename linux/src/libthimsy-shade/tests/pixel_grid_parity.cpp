@@ -1210,24 +1210,28 @@ TEST(PixelGridParity, AFineGridAgainAfterAMenu) {
 }
 
 // A lock made past a flat part of the picture, then a menu, then detail everywhere (Android's
-// ALockPastAFlatPartCostsNoLaterOne): the columns lock by the third frame, as without that lock. The
-// raw lines two frames after they were asked for.
+// ALockPastAFlatPartCostsNoLaterOne): the columns lock by the third frame, as without that lock. From
+// 384 the flat part is a whole window with the picture's edge in it. The raw lines two frames after they
+// were asked for.
 TEST(PixelGridParity, ALockPastAFlatPartCostsNoLaterOne) {
-    Pair pair;
-    int64_t now = 0;
-    pair.onlyAsked = true;
-    for (int i = 0; i < 22; i++) {
-        const int seed = 60000 + i;
-        const Native n = pixelArt(512, 448, seed);
-        Frame f = blank(720, 720);
-        draw(f, i < 14 ? flatColumns(n, 380, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
-        if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
-        now += kFrameNs;
-        if (!pair.push(f, now, "past a flat part, frame " + std::to_string(i))) break;
-        if (i == 13) EXPECT_TRUE(pair.lockedX);
-        if (i == 18) EXPECT_FALSE(pair.lockedX);
+    for (int from : {380, 384}) {
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = "past a flat part from " + std::to_string(from);
+        pair.onlyAsked = true;
+        for (int i = 0; i < 22; i++) {
+            const int seed = 60000 + i;
+            const Native n = pixelArt(512, 448, seed);
+            Frame f = blank(720, 720);
+            draw(f, i < 14 ? flatColumns(n, from, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
+            if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
+            now += kFrameNs;
+            if (!pair.push(f, now, label + ", frame " + std::to_string(i))) break;
+            if (i == 13) EXPECT_TRUE(pair.lockedX) << label;
+            if (i == 18) EXPECT_FALSE(pair.lockedX) << label;
+        }
+        if (!pair.diverged) expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, label);
     }
-    if (!pair.diverged) expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, "past a flat part");
 }
 
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the

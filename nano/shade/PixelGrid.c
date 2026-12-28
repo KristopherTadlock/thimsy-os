@@ -1337,13 +1337,14 @@ static double scan_origin(const pg_fit_lines* lines, int count, double s, double
  * how much the texels say about the origin, for acquire_fit's line through the windows: more the worse
  * the worst step fits and the better the best one does. 0, without the second scan, for a flat or
  * smooth part of the picture (plain sky, the empty side of a menu): every origin fits it to the
- * frame's rounding. */
+ * frame's rounding. rms: the residual at the origin found. */
 static double search_origin(const pg_fit_lines* lines, double s, double from, int a, int b, double floor_rms,
-                            double* origin, const pg_model* model, pg_workspace* ws) {
+                            double* origin, double* rms, const pg_model* model, pg_workspace* ws) {
     double best = 0.0, worst = 0.0;
     const double coarse = scan_origin(lines, PG_SEARCH_LINES, s, from, 6, 0.08, a, b, &best, &worst, model, ws);
     if (worst <= kExplained || (best <= kStepDetail && worst <= 2.0 * best)) return 0.0;
     *origin = scan_origin(lines, PG_SEARCH_LINES, s, coarse, 2, 0.02, a, b, &best, NULL, model, ws);
+    *rms = best;
     return worst * worst / (best * best + floor_rms * floor_rms);
 }
 
@@ -1426,6 +1427,44 @@ static pg_exact screen_fit(const pg_profile* p, const pg_fit_lines* lines, const
     return r;
 }
 
+/* WindowLine: the straight line through the best origins of acquire_fit's windows. */
+typedef struct {
+    double x, d;  /* its middle */
+    double slope; /* the drift per texel */
+} pg_window_line;
+
+/* windowLine(): through the origins d at x, each counting by its weight. */
+static pg_window_line window_line(const double* x, const double* d, const double* weights, int count) {
+    pg_window_line r;
+    double sw = 0, sx = 0, sd = 0, sxx = 0, sxd = 0;
+    int i;
+    r.x = r.d = r.slope = 0.0;
+    if (count < 1) return r;
+    for (i = 0; i < count; i++) {
+        sw += weights[i];
+        sx += weights[i] * x[i];
+        sd += weights[i] * d[i];
+    }
+    r.x = sx / sw;
+    r.d = sd / sw;
+    for (i = 0; i < count; i++) {
+        sxx += weights[i] * (x[i] - r.x) * (x[i] - r.x);
+        sxd += weights[i] * (x[i] - r.x) * (d[i] - r.d);
+    }
+    if (sxx > 0.0) r.slope = sxd / sxx;
+    return r;
+}
+
+/* linesApart(): how far two such lines are from each other at x. */
+static double lines_apart(const pg_window_line* p, const pg_window_line* q, double x) {
+    return fabs(p->d + p->slope * (x - p->x) - (q->d + q->slope * (x - q->x)));
+}
+
+/* kFlatPull: how far, in native pixels, weighing the windows by their residuals alone may move an end of
+ * that line before the grid counts as found past a flat part. Pictures whose grid is found that way too
+ * gave up to 0.016, the others 0.032 or more. */
+static const double kFlatPull = 0.02;
+
 /* acquireFit(): a grid on acquisition: the spacing and origin from the origins that fit best in
  * windows across the span, then the residual over every line, how much worse half a pixel off fits,
  * and how much worse a spacing a pixel off over the span fits. Each test only when the ones before it
@@ -1454,19 +1493,19 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
      * is flat. */
     windows = pg_clampi((hi - lo) / 48, 1, 4);
     if (windows >= 2) {
-        double xs[4], ds[4], wts[4];
-        double sw = 0, sx = 0, sd = 0, mx, md, sxx = 0, sxd = 0, slope, at_pivot, kk;
+        double xs[4], ds[4], wts[4], by_rms[4];
+        double at_pivot, kk;
+        pg_window_line line, plain;
         int w, i, used = 0;
         for (w = 0; w < windows; w++) {
             const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
-            double o = origin, weight;
+            double o = origin, e = 0.0, weight;
             if (flat) {
-                double e;
                 o = edge_origin(p, a, b, s, origin, ws);
                 e = rms_over(lines, PG_SEARCH_LINES, &plateau_model, s, o, a, b, 0, ws);
                 weight = 1.0 / (e * e + floor_rms * floor_rms);
             } else {
-                weight = search_origin(lines, s, origin, a, b, floor_rms, &o, &model, ws);
+                weight = search_origin(lines, s, origin, a, b, floor_rms, &o, &e, &model, ws);
                 if (weight <= 0.0) {
                     r.past_flat = 1;
                     continue;
@@ -1475,27 +1514,22 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
             xs[used] = 0.5 * (a + b);
             ds[used] = s * wrap((o - origin) / s);
             wts[used] = weight;
+            by_rms[used] = 1.0 / (e * e + floor_rms * floor_rms);
             used++;
         }
         for (i = 1; i < used; i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
-        for (i = 0; i < used; i++) {
-            sw += wts[i];
-            sx += wts[i] * xs[i];
-            sd += wts[i] * ds[i];
-        }
+        line = window_line(xs, ds, wts, used);
+        /* A flat part with an edge, a bar or a few letters in its window says next to nothing, but not
+         * nothing: it was left out all the same when the windows, each counting by its residual alone,
+         * give another line. */
+        plain = window_line(xs, ds, by_rms, used);
+        if (pg_maxd(lines_apart(&line, &plain, lo), lines_apart(&line, &plain, hi)) > kFlatPull * s) r.past_flat = 1;
         pivot = 0.5 * (lo + hi);
-        mx = used > 0 ? sx / sw : pivot;
-        md = used > 0 ? sd / sw : 0.0;
-        for (i = 0; i < used; i++) {
-            sxx += wts[i] * (xs[i] - mx) * (xs[i] - mx);
-            sxd += wts[i] * (xs[i] - mx) * (ds[i] - md);
-        }
-        slope = sxx > 0.0 ? sxd / sxx : 0.0; /* the drift per texel */
         /* A boundary of the true grid near the pivot, and the spacing that drifts as measured. */
-        at_pivot = origin + md + slope * (pivot - mx);
+        at_pivot = origin + line.d + line.slope * (pivot - line.x);
         kk = floor((pivot - at_pivot) / s);
-        if (fabs(slope) < 0.5) {
-            const double s_new = s / (1.0 - slope);
+        if (fabs(line.slope) < 0.5) {
+            const double s_new = s / (1.0 - line.slope);
             origin = at_pivot + kk * s - kk * s_new;
             s = s_new;
         } else {
