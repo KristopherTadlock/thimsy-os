@@ -15717,7 +15717,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 -        if (mInputManagerInternal == null) return mSelectPressed;
 -        return mInputManagerInternal.getKeyCodeState(-1, android.view.InputDevice.SOURCE_ANY,
 -                KeyEvent.KEYCODE_BUTTON_SELECT) == 1 /* AKEY_STATE_DOWN */;
-+    // GammaOS Nano: whether the Anbernic button is physically held right now, on any device, for
++    // GammaOS Nano: whether player 1 physically holds the Anbernic button right now, for
 +    // Anbernic + Volume (brightness). Read from the devices (EVIOCGKEY through InputReader), so it
 +    // is right whatever happened to the key events: the button is consumed over an app, and an
 +    // emulator that grabs the pad and eats the key-up cannot leave it "held".
@@ -16514,7 +16514,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +9081,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +9081,28 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -16541,8 +16541,9 @@ index 0d7e69d0a6b..081294be8ae 100644
 -                        if (selectHeld && gammaNanoForeground()) {
 -                            // nano (home, overlay or drastic-nano) reads the same keys, adjusts
 +                        // Anbernic button held: brightness, never volume. The held state is read
-+                        // from the pad itself (the button is consumed over an app).
-+                        final boolean anbernicHeld = gammaAnbernicPhysicallyHeld();
++                        // from the pad itself (the button is consumed over an app). Another
++                        // player's volume key makes no chord with it.
++                        final boolean anbernicHeld = nanoPlayerOne && gammaAnbernicPhysicallyHeld();
 +                        if (anbernicHeld && gammaNanoForeground()) {
 +                            // nano (home or overlay) reads the same keys, adjusts
                              // the brightness and draws its own slider. Leave it to nano, or the
@@ -16556,7 +16557,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +9306,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +9307,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -16564,7 +16565,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9547,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9548,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -16578,7 +16579,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9917,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9918,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -16593,7 +16594,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +10268,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +10269,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -16609,7 +16610,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +10325,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +10326,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -16619,7 +16620,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10803,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10804,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -16628,7 +16629,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10844,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10845,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -16639,7 +16640,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11921,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11922,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -16915,10 +16916,10 @@ index 00000000000..72ffaacb18f
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 new file mode 100644
-index 00000000000..dbb8ccb14cf
+index 00000000000..2742a11674e
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
-@@ -0,0 +1,1302 @@
+@@ -0,0 +1,1306 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17375,6 +17376,10 @@ index 00000000000..dbb8ccb14cf
 +    }
 +
 +    // Whether the node's vendor:product is that of another player's controller, and of none of player 1's.
++    // Only a controller with neither an address nor a serial (some on USB) has a node of its own here:
++    // Android makes one InputDevice of the nodes of one unique id, so on Bluetooth the Home button comes from
++    // the pad itself. Two such controllers of one model can't be told apart: their key-only nodes stay
++    // player 1's, whose own Home and Back they may be.
 +    private static boolean nodeOfAnother(Device node, Device[] devices, boolean[] one) {
 +        boolean another = false;
 +        for (int i = 0; i < devices.length; i++) {
