@@ -1841,6 +1841,80 @@ TEST_F(GcXboxE2e, AReinstallWithTheCardOutStaysPending) {
   EXPECT_FALSE(exists(root + kReinstallMarker));
 }
 
+// ---- Vita3K's firmware: a whole install, and one that was cut off ----
+
+namespace {
+
+class VitaE2e : public BiosE2e {
+protected:
+  void SetUp() override {
+    BiosE2e::SetUp();
+    put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+        "org.vita3k.emulator 10112 0 /data/user/0/org.vita3k.emulator default 3003\n");
+    mkdirs(root + "/data/data/org.vita3k.emulator");
+    vita = media + "/Android/data/org.vita3k.emulator/files/vita";
+    mkdirs(vita);
+    font = vita + "/sa0/data/font/pvf/ltn0.pvf";   // the fixture's PSP2UPDAT.PUP is a font package
+  }
+  // Vita3K as the installer sees it: it writes the font and its work folder, and logs how it ended.
+  void playVita3k(const std::string& ending) {
+    env.run = [this, ending](const std::vector<std::string>& args, std::string* out, int) {
+      std::lock_guard<std::mutex> lk(rec.mu);
+      rec.calls.push_back(args);
+      if (args[0] == "/system/bin/pidof" && out) *out = "4321\n";
+      if (args[0] == "/system/bin/logcat" && out) *out = "Vita3K Android initialised\n" + ending + "\n";
+      if (args.size() > 1 && args[1] == "start-foreground-service") {
+        put(font, "font");
+        put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
+        put(vita + "/PUP_DEC/PUP_dec/sa0.img", "an image");
+      }
+      return 0;
+    };
+  }
+  // The report calls the package already installed.
+  static bool already(const InstallProgress& p) {
+    return std::any_of(p.lines.begin(), p.lines.end(), [](const std::string& l) {
+      return l.find("PSP2UPDAT.PUP") != std::string::npos && l.find("already installed") != std::string::npos;
+    });
+  }
+  std::string vita, font;
+};
+
+}  // namespace
+
+TEST_F(VitaE2e, AWholeInstallIsNotMadeAgain) {
+  put(font, "font");
+  const InstallProgress p = install();
+  EXPECT_TRUE(already(p)) << allLines(p);
+  EXPECT_EQ(0u, rec.forceStopped().count("org.vita3k.emulator"));
+}
+
+// The device went off in the middle: the font is there, and so is Vita3K's work folder.
+TEST_F(VitaE2e, AnInstallThatWasCutOffIsMadeAgain) {
+  put(font, "fo");
+  put(vita + "/PUP_DEC/PUP/a.pkg", "a part");
+  playVita3k("Firmware installed successfully");
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "PS Vita font package installed in Vita3K")) << allLines(p);
+  EXPECT_FALSE(already(p)) << allLines(p);
+  EXPECT_EQ("font", get(font));
+  // Complete now, though Vita3K was stopped before it removed the folder: never offered again.
+  EXPECT_FALSE(exists(vita + "/PUP_DEC"));
+  p = install();
+  EXPECT_TRUE(already(p)) << allLines(p);
+}
+
+// One that failed keeps the folder, so the next install tries again.
+TEST_F(VitaE2e, AFailedInstallIsNotCalledInstalledLater) {
+  playVita3k("Firmware installation failed");
+  InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSP2UPDAT.PUP")) << allLines(p);
+  EXPECT_TRUE(exists(vita + "/PUP_DEC")) << allLines(p);
+  p = install();
+  EXPECT_FALSE(already(p)) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Vita3K could not install PSP2UPDAT.PUP")) << allLines(p);
+}
+
 // The same PS Vita package downloaded twice: only one is given to Vita3K, and the other is not called
 // "already installed" (here Vita3K is open, so none is).
 TEST_F(BiosE2e, ASecondCopyOfAVitaPackageIsNotCalledInstalled) {

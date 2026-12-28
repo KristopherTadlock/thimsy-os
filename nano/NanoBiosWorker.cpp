@@ -124,6 +124,23 @@ uint64_t treeMeasure(const std::string& dir, int depth = 0) {
     return total;
 }
 
+// Removes a folder and what is in it, links not followed.
+void removeTree(const std::string& path, int depth = 0) {
+    struct stat st;
+    if (depth > 16 || lstat(path.c_str(), &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) {
+        removeAt(path, 0);
+        return;
+    }
+    std::vector<std::string> names;
+    if (DIR* d = opendir(path.c_str())) {
+        while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
+        closedir(d);
+    }
+    for (const auto& n : names) removeTree(path + "/" + n, depth + 1);
+    removeAt(path, AT_REMOVEDIR);
+}
+
 // Lines of the log since an epoch second that hold any of the needles: the index of the first found, or -1.
 // pid: only that process's lines ("" = all).
 int logcatFind(const RunFn& run, time_t since, const std::vector<const char*>& needles, const std::string& pid) {
@@ -1263,11 +1280,15 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         auto present = [&](bool font) {
             return pathExists(pref + (font ? "/sa0/data/font/pvf/ltn0.pvf" : "/vs0/vsh/shell/shell.self"));
         };
+        // Vita3K extracts into PUP_DEC and removes it as the last step: while it is there an install was cut
+        // off (the device went off, Vita3K was closed), whatever files it had written by then.
+        const std::string work = cpref + "/PUP_DEC";
+        const bool cutOff = prefOk && pathExists(work);
         std::vector<size_t> todo;
         std::set<bool> kinds;
         for (size_t mi : pups) {
             BiosMatch& m = matches[mi];
-            if (present(m.font)) { m.already++; continue; }
+            if (present(m.font) && !cutOff) { m.already++; continue; }
             // Vita3K does not notice a package cut short (its pup.cpp): it would install a broken firmware, whose
             // files then keep a whole one out.
             if (m.cutShort) {
@@ -1325,6 +1346,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 removeAt(P(kVita3kStage), AT_REMOVEDIR);
             };
             size_t tried = 0;   // staged ones Vita3K was asked to install; the rest failed (skipped)
+            bool complete = false;   // the last one it was asked to install is done
             if (!staged.empty() && !cancelled()) {
                 // Each log window starts in a second after everything before it (bounded: the
                 // wall clock may jump).
@@ -1362,6 +1384,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     const bool font = m.font;
                     progress([&](InstallProgress& p) { p.current = "Vita3K: " + std::string(cat[m.file].name); });
                     const time_t t1 = nextSecond();
+                    complete = false;
                     run({"/system/bin/am", "start-foreground-service", "-n", "org.vita3k.emulator/.InstallForegroundService",
                              "--el", "operation_id", std::to_string(++opId), "--es", "operation_type", "FIRMWARE",
                              "--es", "path", shown(st.second)}, nullptr, 15000);
@@ -1392,7 +1415,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     }
                     if (aborted) break;
                     tried++;
-                    if (result == 0) {
+                    complete = result == 0;
+                    if (complete) {
                         vitaInstalled = true;
                         m.installed++;
                         m.targets.push_back(pref + (font ? "/sa0" : "/vs0"));
@@ -1407,6 +1431,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 unstage();
                 forceStop(kVita3kPkg);
+                // Stopped before it could, or it failed to: left there, a whole install would count as cut off.
+                if (complete) removeTree(work);
                 // Nano's home kept the panel meanwhile (DRM) or is the overlay above the apps: nothing
                 // to bring back.
             } else {
