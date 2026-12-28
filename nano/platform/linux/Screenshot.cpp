@@ -105,7 +105,9 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
         ALOGW("screenshot: %ux%u with %u bytes a row is not all there", w, h, stride);
         return false;
     }
-    void* map = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    // Private: the hook seals the picture against writing, and a kernel before 6.7 refuses a shared
+    // map of such a file, a read-only one too.
+    void* map = mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map == MAP_FAILED) {
         ALOGW("screenshot: mmap: %s", strerror(errno));
         return false;

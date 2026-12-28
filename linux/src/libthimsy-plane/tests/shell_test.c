@@ -2732,7 +2732,8 @@ static void scenario_shot(void) {
         CHECK((fcntl(fd, F_GET_SEALS) & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE)) ==
                   (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE),
               "sealed");
-        map = mmap(NULL, 640 * 480 * 4, PROT_READ, MAP_SHARED, fd, 0);
+        /* Private, as Nano maps it: before Linux 6.7 a write-sealed file has no shared map. */
+        map = mmap(NULL, 640 * 480 * 4, PROT_READ, MAP_PRIVATE, fd, 0);
         CHECK(map != MAP_FAILED && ((const uint8_t*)map)[0] == 0x11 && ((const uint8_t*)map)[1] == 0x22 &&
                   ((const uint8_t*)map)[2] == 0x33 && ((const uint8_t*)map)[3] == 0x44,
               "the frame's pixels, R, G, B, A in memory");
