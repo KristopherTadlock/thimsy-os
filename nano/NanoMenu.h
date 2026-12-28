@@ -1482,6 +1482,8 @@ private:
     // Menu is never left out of reach (R1).
     bool dualGameOnMain() const;
     bool dualGameBehind() const;   // the part of it that does not depend on the second screen's input
+    bool touchscreenPresent() const;              // the handheld has a touchscreen (InputPolicy::hasTouchscreen)
+    mutable int mTouchscreenPresent = -1;         // its answer; -1 = not asked yet
     void overlayMenuRaised(overlaypause::RaiseKind kind);   // a menu the user summoned is up on a layer already up
     void overlayTouchOnlyReconcile();
     void imeAwayTick();   // gives the Nano keyboard back after the second screen's keyboard

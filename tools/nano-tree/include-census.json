@@ -1291,6 +1291,7 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/OverlayLaunch.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/SecondScreen.h",
@@ -3608,7 +3609,9 @@
   },
   "platform/host/SecondScreen.cpp": {
    "includes": [
-    "nano:platform/seams/SecondScreen.h"
+    "lib:egl:EGL/egl.h",
+    "nano:platform/seams/SecondScreen.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/SetupInstall.cpp": {

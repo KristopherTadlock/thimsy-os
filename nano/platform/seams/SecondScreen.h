@@ -38,7 +38,7 @@
 //     screen (sys.thimsy.display.second) while Dual Screen is arranged, and the main one as the output.
 //     On a two-panel device the overlay lights the bottom panel on its lease the same way, as the
 //     built-in panel (State::builtInPanel), for the Control Center (CU-DUAL-PANEL-7).
-//   - Host (platform/host/SecondScreen.cpp): none, as Android.
+//   - Host (platform/host/SecondScreen.cpp): none, as Android, unless a scenario arranges one.
 //
 // Every function is called on Nano's render thread with its EGL context current. No per-frame cost
 // where the platform has no second screen: poll() is one call that returns false.
@@ -63,7 +63,7 @@ struct State {
                                  // bottom display, and Dual Screen stays off (CU-DUAL-PANEL-7)
 };
 
-// Whether this platform gives Nano its second screen through this seam. Android and the host: false.
+// Whether this platform gives Nano its second screen through this seam. Android: false.
 bool available();
 
 // Once a frame (dualPanelTick): the platform's state into *out. true when it changed since the last

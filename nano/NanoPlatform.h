@@ -654,6 +654,11 @@ class InputPolicy {
     // (nanotouch::mountFromDevice). The host's is not known.
     virtual nanotouch::DigitizerMount digitizerMount() = 0;
 
+    // Render thread, once. Whether the handheld has a touchscreen. Without one Dual Screen's menus over a
+    // game are not touch-only (NanoMenu::dualGameOnMain), as with Touch Input Off. The firmware keeps
+    // true, as before; Linux's answer is device.json's touch block, the host's sys.thimsy.host.touchscreen.
+    virtual bool hasTouchscreen() { return true; }
+
     // Render thread. Whether the platform wants the next touch's press told, and the press: the
     // digitizer's own numbers and where in the picture they fall. Linux logs the first one, so that a
     // log says whether a touch arrived and landed right (CU-APPS-TURN-3); the firmware asks for none.
