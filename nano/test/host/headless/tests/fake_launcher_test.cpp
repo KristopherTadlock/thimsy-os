@@ -220,7 +220,7 @@ TEST_F(FakeLauncherTest, ALongRomPathAfterAShortOne) {
     retroarchLaunch(*l, longRom);
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.launch_rom", v, "");
-    EXPECT_STREQ(v, "/storage/1234-ABCD/ROMs/snes/a.sfc");  // the store refused the long path
+    EXPECT_STREQ(v, "");  // the store refused the long path, and the short one is gone
     const LaunchRecord r = launchRecord();
     ASSERT_EQ(r.requests.size(), 2u);
     EXPECT_EQ(r.requests[1].rom, longRom);
