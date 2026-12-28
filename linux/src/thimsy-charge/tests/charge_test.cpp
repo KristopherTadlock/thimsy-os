@@ -94,6 +94,35 @@ TEST(Charge, PowerHeldTwoSecondsBoots) {
     EXPECT_EQ(c.powerKey(7100, false).exit, Exit::None);
 }
 
+// Power went down while the system came up: main.cpp passes the press on right after the start.
+TEST(Charge, PowerAlreadyHeldAtTheStartBootsTwoSecondsLater) {
+    ChargeCore c;
+    c.start(3000, charging(80));
+    c.powerKey(3000, true);
+    EXPECT_EQ(runTo(c, 3000, 4999, charging(80)).exit, Exit::None);
+    EXPECT_EQ(runTo(c, 4999, 5000, charging(80)).exit, Exit::Boot);
+
+    // Let go in time: a tap, no boot.
+    ChargeCore tap;
+    tap.start(3000, charging(80));
+    tap.powerKey(3000, true);
+    tap.powerKey(4500, false);
+    EXPECT_EQ(runTo(tap, 4500, 60000, charging(80)).exit, Exit::None);
+}
+
+// The hold that shut the device down goes on into the charge screen. The kernel shows no press for it
+// (io/Keys.h), only its release: it never boots, and a new press needs its own two seconds.
+TEST(Charge, TheHoldThatShutTheDeviceDownDoesNotBootIt) {
+    ChargeCore c;
+    c.start(0, charging(80));
+    EXPECT_EQ(runTo(c, 0, 5000, charging(80)).exit, Exit::None);
+    c.powerKey(5000, false);
+    EXPECT_EQ(runTo(c, 5000, 6000, charging(80)).exit, Exit::None);
+    c.powerKey(6000, true);
+    EXPECT_EQ(runTo(c, 6000, 7999, charging(80)).exit, Exit::None);
+    EXPECT_EQ(runTo(c, 7999, 8000, charging(80)).exit, Exit::Boot);
+}
+
 TEST(Charge, AReleaseBeforeTwoSecondsDoesNotBoot) {
     ChargeCore c;
     c.start(0, charging(80));

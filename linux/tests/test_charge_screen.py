@@ -11,6 +11,7 @@ test_post_image.py's BootCmdTest."""
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -181,6 +182,20 @@ class ChargeProgram(unittest.TestCase):
             self.assertIn("src/" + rel + ".cpp", cm, rel)
         self.assertIn("$(wildcard $(SRC)/tests/*_test.cpp)", mk)
         self.assertIn('"${CMAKE_CURRENT_SOURCE_DIR}/tests/*_test.cpp"', cm)
+
+    def test_the_power_key_shows_no_hold_from_before_the_power_off(self) -> None:
+        # thimsy-charge counts a key that is down when it opens it (src/io/Keys.h). That is safe with
+        # the RK817's key, reported from interrupts only: the hold that shut the device down reads as
+        # up. A key that reports its level at the start (gpio-keys) would switch the device on again.
+        boards = [p.parents[1] for p in sorted(LINUX.glob("board/*/uboot/boot.cmd"))
+                  if "thimsy.boot_reason=charger" in "\n".join(code_lines(p))]
+        self.assertIn(LINUX / "board/rk3566", boards)
+        for board in boards:
+            devices = sorted(board.glob("devices/*.json"))
+            self.assertTrue(devices, board.name)
+            for d in devices:
+                key = json.loads(d.read_text(encoding="utf-8"))["power"]["key"]
+                self.assertEqual(key["match"]["name"], "rk805 pwrkey", d.name)
 
 
 class Package(unittest.TestCase):

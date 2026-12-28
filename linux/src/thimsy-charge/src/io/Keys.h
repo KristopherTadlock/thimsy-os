@@ -25,6 +25,12 @@ class PowerKeys {
 
     // Opens <root>/dev/input/event*; false (with *err) when no device matched.
     bool open(const std::string& root, const std::string& name, std::string* err);
+    // Power was already down at open(): its press came before this program and is never read as an
+    // event. Not a hold that began before the device went off (the one that shut it down, with a
+    // charger in): the RK817's driver reports the key from its interrupts only, and the kernel clears
+    // those from before it started, so such a hold reads as up. A key whose driver reports its level
+    // at the start (gpio-keys) would read as down: a board with one needs a rule of its own here.
+    bool downAtOpen() const { return downAtOpen_; }
     const std::vector<int>& fds() const { return fds_; }
     // Reads what fd has pending: onKey(true) for a press of KEY_POWER, onKey(false) for a release;
     // autorepeats are dropped. False when the device failed (read() gave an error other than EAGAIN
@@ -35,6 +41,7 @@ class PowerKeys {
 
  private:
     std::vector<int> fds_;
+    bool downAtOpen_ = false;
 };
 
 }  // namespace charge
