@@ -89,6 +89,7 @@ struct AlphaImage {
     int w = 0, h = 0;
     std::vector<uint8_t> a;   // w * h, row-major
     int above = 0;            // of h: rows over the line's own height, for raised Thai marks (0: none)
+    int left = 0;             // of w: columns before the line's start, for a Thai mark moved there (0: none)
     bool empty() const { return w <= 0 || h <= 0; }
     uint8_t at(int x, int y) const { return a[(size_t)y * w + x]; }
 };

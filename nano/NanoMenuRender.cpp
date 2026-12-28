@@ -2220,7 +2220,7 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
             }
             glEnable(GL_SCISSOR_TEST);
             // The first line starts at the band's top: room for a Thai tone mark above it.
-            const float over = nanothai::hasToneMark(lines[0].c_str()) ? nanothai::kAboveLine * FONT_CHAR_H * fs * ps3::gFontScale : 0.0f;
+            const float over = nanothai::hasToneMark(lines[0].c_str()) ? nanothai::aboveLine(FONT_CHAR_H * fs * ps3::gFontScale) : 0.0f;
             scissorLogicalRect(X(16.0f), bandTop - over, S(224.0f), bandH + over);
             for (int k = 0; k < total; k++) {
                 float ty = bandTop + (float)k * lineH - off;

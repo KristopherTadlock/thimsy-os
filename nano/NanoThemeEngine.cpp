@@ -3128,7 +3128,7 @@ void NanoMenu::renderEsde() {
         if (scrollMode) {
             // A Thai tone mark of the first line stands above the inset of a theme with a tight line spacing.
             const float over = !lines.empty() && nanothai::hasToneMark(lines[0].c_str())
-                                   ? fmaxf(0.0f, nanothai::kAboveLine * emPx * mUserFontScale - topInset) : 0.0f;
+                                   ? fmaxf(0.0f, nanothai::aboveLine(emPx * mUserFontScale) - topInset) : 0.0f;
             scissorLogicalRect(x, y - over, boxW, boxH + over);
             for (int li = 0; li < (int)lines.size(); li++) {
                 float ly = y + topInset - scrollY + li * lineH;
@@ -4347,7 +4347,7 @@ void NanoMenu::renderEsde() {
                 float availW = w - padX * 2;
                 float ty = ry + (entryBoxH - glyphH) * 0.5f;
                 if (r == 0 && w > 1 && h > 1 && nanothai::hasToneMark(lbl.c_str())) {
-                    clipY = std::min(y, ty - nanothai::kAboveLine * glyphH * mUserFontScale);
+                    clipY = std::min(y, ty - nanothai::aboveLine(glyphH * mUserFontScale));
                     scissorLogicalRect(x, clipY, w, y + h - clipY);
                 }
                 float tw = cur ? measureText(lbl.c_str(), sc, faceOf(primary)) : 0.0f;

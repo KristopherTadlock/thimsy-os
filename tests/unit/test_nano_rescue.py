@@ -219,6 +219,7 @@ class Programs(util.TestCase):
         self.expect_passed(self.run_program("cpuraster"), "CpuRaster.TheMenuFitsEveryPanelInEveryRotation",
                            "CpuRaster.TheDialogFitsEveryPanel", "CpuRaster.RotatedOutputIsTheUnrotatedOutputRotated",
                            "CpuRaster.AFull1080pFrameIsFast", "CpuRaster.ALineWithRaisedMarksIsWholeInItsRow",
+                           "CpuRaster.AMarkBeforeTheLinesStartIsWholeAndTheLineStaysInPlace",
                            "CpuRaster.TheFallbackFontCoversLatin1Only")
 
     def test_gpu_lock_end_to_end(self):

@@ -1686,7 +1686,7 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
                 }
                 mDisplayDirty = true; mMinimaWantsFrame = true;
                 const float tx = cx + (cellW - lblMaxW) * 0.5f;
-                const float over = fmaxf(2.0f * sc, nanothai::kAboveLine * lblPx * lfg);
+                const float over = fmaxf(2.0f * sc, nanothai::aboveLine(lblPx * lfg));
                 const float clipTop = fmaxf(ly - over, gridTop), clipBot = fminf(ly + lineH, gridTop + gridH);
                 if (clipBot > clipTop) {
                     scissorLogicalRect(tx, clipTop, lblMaxW, clipBot - clipTop);

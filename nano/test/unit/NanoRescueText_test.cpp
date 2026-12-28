@@ -192,6 +192,24 @@ TEST(RescueText, AThaiToneMarkIsWholeAndClearOfTheVowelUnderIt) {
     EXPECT_EQ(text.render("Power Off", 32).h, 32);
 }
 
+TEST(RescueText, AThaiVowelMovedOffAStemIsWholeAtTheLinesStart) {
+    const std::string font = thaiFont();
+    if (font.empty()) GTEST_SKIP() << "no Thai font (NANO_TEST_FONTS)";
+    Text text;
+    ASSERT_TRUE(text.loadFonts({{font, 0}}));
+    for (int px : {16, 32, 48, 64})   // the text scales 1 to 4
+        for (const char* word : {"ปิด", "ปี่", "ปืน", "ฝึก"}) {
+            SCOPED_TRACE(std::string(word) + " at " + std::to_string(px));
+            const auto img = text.render(word, px);
+            EXPECT_EQ(ink(img), ink(text.render(std::string(" ") + word, px)));   // there it has room
+            EXPECT_EQ(img.w - img.left, text.measure(word, px));
+            EXPECT_LE(img.left, px / 4);   // the row's inset
+        }
+    EXPECT_GT(text.render("ปิด", 64).left, 0);
+    EXPECT_EQ(text.render("ที่", 64).left, 0);
+    EXPECT_EQ(text.render("Power Off", 64).left, 0);
+}
+
 TEST(RescueText, KnowsWhatItsFontsCanDraw) {
     Text bitmap;   // no font: Latin-1
     EXPECT_TRUE(bitmap.covers("Super Mario World (USA)"));

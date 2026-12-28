@@ -80,14 +80,15 @@ struct Text::Impl {
             // Room for the marks raised over a vowel. Every Thai line has at least mai ek's over sara ue, the
             // highest pair, so that they all stand on the same height in their rows.
             int top = 0;
-            thaiMoves(U"\u0E17\u0E36\u0E48", pxHeight, &top);
-            moves = thaiMoves(cps, pxHeight, &top);
+            thaiMoves(U"\u0E17\u0E36\u0E48", pxHeight, &top, &img.left);
+            moves = thaiMoves(cps, pxHeight, &top, &img.left);
             img.above = std::max(0, top - own);
+            img.w += img.left;
         }
         img.h = pxHeight + img.above;
         img.a.assign((size_t)img.w * img.h, 0);
         const int baseline = own + img.above;
-        int pen = 0;
+        int pen = img.left;
         for (size_t i = 0; i < cps.size(); i++) {
             const char32_t cp = cps[i];
             const nanothai::Move move = moves.empty() ? nanothai::Move() : moves[i];
@@ -119,11 +120,13 @@ struct Text::Impl {
     }
 
     // Where the glyphs of a line with Thai in it go (NanoThaiMarks.h), one for each code point; *top: the
-    // highest pixel row over the baseline, if it is above what *top holds.
-    std::vector<nanothai::Move> thaiMoves(const std::u32string& cps, int pxHeight, int* top) {
+    // highest pixel row over the baseline, if it is above what *top holds; *left: how far a mark moved off a
+    // tall letter's stem reaches before the line's start (ปิด), if it is more than *left holds.
+    std::vector<nanothai::Move> thaiMoves(const std::u32string& cps, int pxHeight, int* top, int* left) {
         std::vector<nanothai::Move> moves(cps.size());
         std::vector<int> tops(cps.size(), 0);
         nanothai::Marks marks;
+        int pen = 0;
         for (size_t i = 0; i < cps.size(); i++) {
             FT_Face f = faceFor(cps[i]);
             setSize(f, pxHeight);
@@ -132,6 +135,8 @@ struct Text::Impl {
             moves[i] = marks.next(cps[i], {g->bitmap_left, g->bitmap_top, (int)g->bitmap.width, (int)g->bitmap.rows,
                                            (int)(g->advance.x >> 6)}, emPx(pxHeight));
             tops[i] = g->bitmap_top;
+            if (moves[i].dx < 0) *left = std::max(*left, -(pen + g->bitmap_left + moves[i].dx));
+            pen += (int)(g->advance.x >> 6);
             if (i > 0) moves[i - 1].up += marks.before();
         }
         for (size_t i = 0; i < cps.size(); i++) *top = std::max(*top, tops[i] + moves[i].up);

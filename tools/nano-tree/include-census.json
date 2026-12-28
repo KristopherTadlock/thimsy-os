@@ -1508,6 +1508,7 @@
     "nano:NanoSettingRows.h",
     "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
+    "nano:NanoThaiMarks.h",
     "nano:NanoVideo.h",
     "nano:NanoWifiRadio.h",
     "nano:NanoWizText.h",

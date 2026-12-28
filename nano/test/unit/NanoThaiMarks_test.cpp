@@ -77,7 +77,7 @@ TEST(ThaiMarks, AToneMarkStandsClearOfTheVowelUnderIt) {
             EXPECT_GE(g[2].foot - g[1].top, 1);                       // a gap,
             EXPECT_LE(g[2].foot - g[1].top, std::max(1, em / 12));    // and a small one
             EXPECT_EQ(g[2].move.dx, 0);
-            EXPECT_LE(g[2].top, (int)std::ceil(em * (0.8 + kAboveLine)));   // the room a clip gives it
+            EXPECT_LE(g[2].top, 0.8f * em + aboveLine((float)em));   // the room a clip gives it
         }
 }
 

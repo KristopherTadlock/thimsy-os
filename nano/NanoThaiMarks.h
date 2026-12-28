@@ -30,10 +30,10 @@
 namespace android {
 namespace nanothai {
 
-// A raised mark's top is 1.07 em over the baseline, up to 1.15 em in small text (whole pixels). drawText's
-// baseline is 0.8 em under its y, so a clip that starts at the line's y needs this much more room above it
-// (in em).
-constexpr float kAboveLine = 0.35f;
+// How far above a line's y a raised mark reaches, for a clip that starts there. Its top is up to 1.15 em over
+// the baseline, which drawText puts 0.8 em under y; in small text the whole pixels of the size, the boxes and
+// the baseline add up to two more.
+constexpr float aboveLine(float em) { return 0.35f * em + 2.0f; }
 
 // How far a glyph moves from where its font puts it, in pixels: to the right, and up.
 struct Move {

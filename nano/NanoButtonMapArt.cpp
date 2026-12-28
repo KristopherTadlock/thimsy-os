@@ -302,7 +302,7 @@ uint32_t nextCp(const std::string& t, size_t* i) {
     return cp;
 }
 
-struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool raised = false; };   // raised: a Thai mark over another
+struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool moved = false; };   // moved: a Thai mark
 struct Shaped { std::vector<Glyph> g; int advance = 0; };
 
 // One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
@@ -344,11 +344,11 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
                 thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, px);
             if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
                 out.g.back().y -= thai.before();
-                out.g.back().raised = true;
+                out.g.back().moved = true;
             }
             g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
             g.y = -s->bitmap_top - move.up;
-            g.raised = move.up > 0;
+            g.moved = move.up > 0 || move.dx < 0;
             g.a.resize((size_t)g.w * g.h);
             for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
             out.g.push_back(std::move(g));
@@ -1548,10 +1548,14 @@ struct Canvas {
         const int base = t.r.y + dy + t.baseline;
         const Rect edge = clip;
         for (const auto& g : s.g) {
-            // A line at the body's top keeps its raised marks, which stand above the line's own box.
-            if (g.raised && t.r.y + dy >= edge.y && base + g.y < edge.y) {
+            // A line at the body's top or left edge keeps its moved marks, which stand outside the line's box.
+            if (g.moved && t.r.y + dy >= edge.y && base + g.y < edge.y) {
                 clip.y = base + g.y;
                 clip.h = edge.b() - clip.y;
+            }
+            if (g.moved && t.r.x >= edge.x && x + g.x < edge.x) {
+                clip.x = x + g.x;
+                clip.w = edge.r() - clip.x;
             }
             for (int r = 0; r < g.h; r++)
                 for (int k = 0; k < g.w; k++) {
