@@ -18733,7 +18733,7 @@ index 00000000000..c749bac3978
 +
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/ForceFeedback.cpp b/frameworks/native/services/gammapad/ForceFeedback.cpp
-index ee13a10..c133175 100644
+index ee13a10..70d3364 100644
 --- a/frameworks/native/services/gammapad/ForceFeedback.cpp
 +++ b/frameworks/native/services/gammapad/ForceFeedback.cpp
 @@ -26,6 +26,8 @@ static constexpr int MAX_EFFECTS = 16;
@@ -18819,7 +18819,7 @@ index ee13a10..c133175 100644
  
      if (ioctl(uinputFd, UI_END_FF_UPLOAD, &upload) < 0) {
          LOG(ERROR) << "UI_END_FF_UPLOAD failed: " << strerror(errno);
-@@ -187,103 +193,295 @@ void ForceFeedback::handleErase(int uinputFd,
+@@ -187,103 +193,299 @@ void ForceFeedback::handleErase(int uinputFd,
  
      erase.retval = 0;
  
@@ -18858,7 +18858,11 @@ index ee13a10..c133175 100644
 +RumbleRoute ForceFeedback::route(const std::unordered_map<int, PhysicalDevice>& devices) const {
 +    std::vector<RumblePad> pads;
 +    pads.reserve(devices.size());
++    bool direct = !mDirectFFPath.empty();
 +    for (const auto& [fd, dev] : devices) {
++        // The Vibration Device is a pad gammapad holds, its node hidden: nothing is there to open. One of this
++        // slot's is found by its name; another player's is not this player's, so as with Auto.
++        if (dev.nodeHidden && !dev.motor && dev.path == mDirectFFPath) direct = false;
 +        if (mScoped && !mMemberFds.count(fd)) continue;
 +        RumblePad p;
 +        p.fd = fd;
@@ -18868,7 +18872,7 @@ index ee13a10..c133175 100644
 +        p.hasFF = dev.hasFF;
 +        pads.push_back(std::move(p));
 +    }
-+    return chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, !mDirectFFPath.empty());
++    return chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, direct);
 +}
 +
 +void ForceFeedback::setLastPad(int physicalFd, const PhysicalDevice& dev) {
@@ -19167,7 +19171,7 @@ index ee13a10..c133175 100644
          return;
      }
  
-@@ -307,16 +505,16 @@ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
+@@ -307,16 +509,16 @@ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
      msg.weak = weak;
      msg.duration = durationMs;
  
@@ -19188,7 +19192,7 @@ index ee13a10..c133175 100644
      }
  }
  
-@@ -462,7 +660,7 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -462,7 +664,7 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
          ev.code = static_cast<uint16_t>(mDirectFFEffectId);
          ev.value = 0;
          write(mDirectFFfd, &ev, sizeof(ev));
@@ -19197,7 +19201,7 @@ index ee13a10..c133175 100644
          return;
      }
  
-@@ -497,8 +695,8 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -497,8 +699,8 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
          ev.value = 1;
          write(mDirectFFfd, &ev, sizeof(ev));
  
@@ -19208,7 +19212,7 @@ index ee13a10..c133175 100644
          return;
      }
  
-@@ -535,9 +733,9 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+@@ -535,9 +737,9 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
                                     this, onUs, offUs,
                                     static_cast<int>(durationMs));
  
@@ -19221,7 +19225,7 @@ index ee13a10..c133175 100644
  }
  
  void ForceFeedback::sendToast(const std::string& text) {
-@@ -567,12 +765,4 @@ void ForceFeedback::sendToast(const std::string& text) {
+@@ -567,12 +769,4 @@ void ForceFeedback::sendToast(const std::string& text) {
      }
  }
  
@@ -25325,7 +25329,7 @@ index 00000000000..53e1c43438d
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f0569..25c583c5180 100644
+index fff4b1f0569..722d9dadd12 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -25690,7 +25694,7 @@ index fff4b1f0569..25c583c5180 100644
 +
 +Slot 1's effect plays in one place (`RumbleRoute.h`):
 +
-+1. **Vibration Device** (`ff_vibrate_device` set): a captured pad of that name that has `FF_RUMBLE`, else that device opened by name (the direct path). gammapad's own virtual pads ("Thimsy Player N") are never chosen. While that device is not there, as Auto.
++1. **Vibration Device** (`ff_vibrate_device` set): a captured pad of that name that has `FF_RUMBLE`, else that device opened by name (the direct path). gammapad's own virtual pads ("Thimsy Player N") are never chosen. While that device is not there, or is another player's captured pad, as Auto.
 +2. **Auto** (the default): among slot 1's members, the pad whose button (or d-pad) was pressed last.
 +   - The built-in pad (`484b:1101`): the handheld's own motor, through the PWM vibration bridge. Rumble events go over a Unix domain socket (`gammapad_vibrate`) to `GammapadVibrationBridge` (a SystemServer service), which drives the default vibrator.
 +   - An external pad with `FF_RUMBLE`: that pad. The effect is uploaded to it when it first plays there, and updated in the same slot after that.

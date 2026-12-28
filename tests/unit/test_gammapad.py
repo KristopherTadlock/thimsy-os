@@ -306,7 +306,7 @@ class Sections(dual.Sections):
         self.assertIn("mForceFeedback->cancelDevice(fd, it->second);", manager)
         self.assertIn("dev.motor = isVibratorMotor(nameStr);", manager)
         ff = self.left(f"{GP}/ForceFeedback.cpp")
-        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, !mDirectFFPath.empty())", ff)
+        self.assertIn("chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, direct)", ff)
         # The first captured pad with rumble no longer takes every effect.
         self.assertNotIn("findPhysicalWithFF", ff)
         self.assertNotIn("findPhysicalWithFF", self.left(f"{GP}/ForceFeedback.h"))

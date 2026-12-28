@@ -1,5 +1,6 @@
 """gammapad's rumble once its chosen Vibration Device is gone: as with Auto, not to a node that is no more, and to
-that device again when it is back. The real ForceFeedback.cpp runs over fake nodes."""
+that device again when it is back. The same while it is another player's pad. The real ForceFeedback.cpp runs over
+fake nodes."""
 from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r6_native as r6
@@ -95,6 +96,7 @@ struct Rumble {
         dev.hasFF = hasFF;
         dev.pad = true;
         dev.builtIn = std::string(name) == "retrogame_joypad";
+        dev.nodeHidden = true;
         devices[fd] = dev;
         gPads[fd] = name;
         gFiles.erase(path);
@@ -104,9 +106,9 @@ struct Rumble {
         devices.erase(fd);
     }
     void press(int fd) { ff.setLastPad(fd, devices[fd]); }
-    std::string play() {   // where a game's rumble on player 1 goes ("": to no input device)
+    std::string play(int otherPlayers = -1) {   // where a game's rumble on player 1 goes ("": to no input device)
         std::set<int> fds;
-        for (const auto& [fd, dev] : devices) fds.insert(fd);
+        for (const auto& [fd, dev] : devices) if (fd != otherPlayers) fds.insert(fd);
         ff.setCurrentSlot(1, /*playAll=*/false, fds);
         ff.handleUpload(1, devices, 0);
         gPlayed.clear();
@@ -137,6 +139,21 @@ static void theChosenControllerIsUnplugged() {
     EXPECT(r.play() == "Pad A");
     r.unplug(13);
     EXPECT(r.play() == "Pad B" && gMotor == 0);
+}
+
+static void theChosenControllerIsAnotherPlayers() {
+    for (const bool atBoot : {true, false}) {   // there at boot, or connected later
+        Rumble r("Pad A");
+        if (atBoot) gFiles["/dev/input/event7"] = "Pad A";
+        r.ff.loadConfig();
+        r.grab(12, "Pad B", "/dev/input/event8");
+        gFiles["/dev/input/event7"] = "Pad A";
+        r.ff.nodeAdded("/dev/input/event7");
+        r.grab(13, "Pad A", "/dev/input/event7");
+        r.press(12);
+        EXPECT(r.play(/*otherPlayers=*/13) == "Pad B" && gMotor == 0);   // its node is hidden: nothing to open
+        EXPECT(r.play() == "Pad A");                                    // player 1's too now
+    }
 }
 
 static void theHandheldsMotorIsNotLostWithAController() {
@@ -172,6 +189,7 @@ static void aDeviceGammapadDoesNotHold() {   // found by name or by path; its no
 
 int main() {
     theChosenControllerIsUnplugged();
+    theChosenControllerIsAnotherPlayers();
     theHandheldsMotorIsNotLostWithAController();
     aDeviceGammapadDoesNotHold();
     std::printf("done, %d failed\n", failed);
