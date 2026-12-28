@@ -476,8 +476,8 @@ jobs:
           [ "$RUNNER_OS" = Windows ] && need+=("$ENG/tools/Channel9.dll" "$ENG/tools/unisoc-driver/sprdvcom.inf" "$ENG/tools/unlock-t820/thimsy-unlock-t820.exe" "$ENG/tools/unlock-t820/custom_exec_no_verify_65012f48.bin" "$ENG/tools/unlock-t820/fdl1-boot.bin" "$ENG/tools/unlock-t820/fdl2-cboot.bin" "$ENG/tools/unlock-t820/trustos_a.bin" "$ENG/tools/unlock-t820/teecfg_a.bin" "$ENG/tools/unlock-t820/sml_a.bin")
           [ "$RUNNER_OS" = macOS ] && need+=("$ENG/tools/libusb-1.0.0.dylib")
           for f in "${need[@]}"; do
-            # (Libraries and driver files needn't be executable.)
-            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
+            # (Libraries, driver files and unlock payloads needn't be executable.)
+            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf|bin) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
           done
           if [ "$RUNNER_OS" = macOS ]; then
             # Everything that runs is universal, like the app itself.
