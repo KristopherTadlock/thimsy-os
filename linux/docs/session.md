@@ -31,9 +31,13 @@ only when the deferred services run, after Nano's first frame (`D10cards`, below
 games drive later still (`D60firstboot`). A reader that needs "these are the drives", not "the
 drives so far", also waits for `sys.thimsy.boot.deferred_done`: the session sets it `1` when it
 reaps rcD, after reading the uevents that were waiting then, so the list already holds what
-D60firstboot announced. rcD's own `/run/thimsy/boot/deferred-done` (`init.md`) is written after
+D60firstboot announced. A reader that needs only the drives, not the rest of rcD's work, may take
+`sys.thimsy.boot.drives_scanned` instead: rcD holds most of its scripts back until Nano's menu shows, and
+this key does not wait for them. It is `1` once D10cards has said that every drive is announced
+(`sys.thimsy.boot.cards_sent`), the session has read those uevents and the boot card's games drive is among
+them; on a first boot, which has none yet, it comes with `deferred_done`. rcD's own `/run/thimsy/boot/deferred-done` (`init.md`) is written after
 the last deferred script but before the session's loop has read that event, so it is not the
-signal. Nano's ROM seeding waits for the key (`Volumes.h`, `drivesSettled` and `firstScanDoneIn`;
+signal. Nano's ROM seeding waits for either key (`Volumes.h`, `drivesSettled` and `firstScanDoneIn`;
 with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `deferred-start`).
 
 ```json
@@ -161,6 +165,8 @@ listed under System modules.
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
 | `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
+| `sys.thimsy.boot.cards_sent` | D10cards | `1` once it has had the kernel announce every drive that was in at boot. |
+| `sys.thimsy.boot.drives_scanned` | session | `1` once the drives that were in are in `/run/thimsy/volumes.json`: after `cards_sent` when the boot card has its games drive, else with `deferred_done` (above). `0` from the session's start until then. |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
 | `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
 | `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
@@ -1703,6 +1709,14 @@ uncompiled (OA-36).
 
 Tests: `tests/update_test.cpp` (the module through a `ModuleHost` with a fake `Services`) and the
 E2E's `SystemUpdate` case (a fake `thimsy-update`).
+
+### The start's end (`BootEnd`, BOOT-1500)
+
+When `sys.thimsy.nano.menu_shown` becomes `1` the module logs how often Nano had to wait for the card
+(its major page faults; `linux/tools/boot_times.py` prints the number), and sets
+`/sys/kernel/rcu_expedited`, which `S00base` set to 1, back to 0. When no menu comes that happens 30 s after
+the session's start, and at once in a session started again after the menu. It has no other task: a
+Nano that starts again later, or a game, sees nothing of it.
 
 ### LEDs (RGB-LED)
 

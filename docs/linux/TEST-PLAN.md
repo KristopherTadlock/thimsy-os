@@ -918,3 +918,17 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] `echo c > /proc/sysrq-trigger`: the panic is on the serial port, the device restarts after 5 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
 - [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).
+
+### The start from /init to the menu (CU-BOOT-1500-1): host-tested, image and device checks owed
+
+- [x] `test_rcs`, `test_readahead`, `test_post_image`, `test_boot_times`, `test_fit`, `test_defconfig`, `thimsy_readahead_test`, `boot_end_test`, `volumes_test`, `NanoStartupWork_test`, `NanoSystemsHeal_test`, and the session's E2E (`DrivesScannedBeforeRcDEnds`, `FirstStartHasNoGamesDriveYet`).
+- [ ] Image: `/usr/share/thimsy/readahead.list` is there and the build's log has no "no read-ahead list"; the kernel's config has `CONFIG_DEFERRED_STRUCT_PAGE_INIT=y`.
+- [ ] Five cold starts of a test card, nothing on the USB port, against five of the image before: `linux/tools/boot_times.py`. The rows to compare: touchscreen ready, `readahead-done`, icons, menu, and "Nano waited for the card".
+- [ ] One card made without `/usr/share/thimsy/readahead.list`: it starts, and the difference is what the read-ahead gives.
+- [ ] `readahead.txt` in `/run/thimsy/boot`: nothing missing, and it was done before the menu.
+- [ ] `cat /sys/kernel/rcu_expedited` is 0 at the menu, and 30 s into the charge screen.
+- [ ] `ls -l /sys/class/drm`: card0 has the connectors; `cat /proc/asound/cards` and `/dev/mmcblk1` as before; the touchscreen works from the first moment.
+- [ ] At the menu Wi-Fi, Bluetooth pads and SSH come up by themselves a moment later, and the menu's first second is smooth while they do.
+- [ ] The first system's games are there as soon as before, also after a start with Wi-Fi off.
+- [ ] First start of a new card, a factory reset, an update and its trial, a start by the charger, and a start after the power was cut during a game: each as before.
+- [ ] The icons and the emulator picker look as before, in portrait and on a monitor too.

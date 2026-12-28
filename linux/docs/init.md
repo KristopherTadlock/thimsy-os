@@ -62,10 +62,11 @@ kernel (mounts devtmpfs) -> /init, a link to busybox init
                charge screen when a charger switched the device on)
                ... Nano sets sys.thimsy.nano.first_frame=1 (its splash is on the panel) ...
                session runs "rcD start" in the background:
-               D05family, D10cards, D20sound, D30net, D35bluetooth, D40time, D50ssh,
-               D60firstboot, D62fwcheck
+               D05family, D10cards, D20sound
                ... Nano sets sys.thimsy.nano.menu_shown=1 (its menu is on the panel) ...
-               the boot screen ends; the session ends the full CPU clock and commits an update
+               the boot screen ends; the session ends the full CPU clock and commits an update;
+               rcD goes on half a second later: D15swap, D30net, D35bluetooth, D40time, D50ssh,
+               D60firstboot, D62fwcheck
   ::shutdown:  rcK
 ```
 
@@ -125,7 +126,7 @@ nano removed in between gives `/dev/null` (`session.md`, step 3).
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
-`deferred-start`, `deferred-done`) holding `/proc/uptime` at that moment,
+`deferred-start`, `menu-wait-done`, `deferred-done`) holding `/proc/uptime` at that moment,
 read with shell builtins (no fork). `late-modules` and `late-modules-done` are
 there only when the device has Wi-Fi or Bluetooth modules ("Modules" below).
 The log is `/run/thimsy/log/boot.log`;
@@ -168,7 +169,8 @@ folder is missing, and it stops 300 s after `deferred-start` while
 GPU's, and any it does not know, are loaded before it returns. The Wi-Fi and
 Bluetooth drivers, known by name (`radio_module`), load in a background job in
 the list's order, because Nano's first frame needs neither and on the RG ARC-D
-they took 0.9 s of `rcS`. `rcD` runs `D05` to `D20` at once and waits before
+they took 0.9 s of `rcS`. `thimsy-readahead --run` starts their modprobe at the lowest CPU and
+card priorities. `rcD` waits before
 `D30net`, the first script that looks for a radio, until
 `/run/thimsy/boot/late-modules-done` is there, at most
 `THIMSY_MODULES_WAIT_S` (10) seconds: `D30net` waits only 5 s for a
@@ -176,6 +178,31 @@ they took 0.9 s of `rcS`. `rcD` runs `D05` to `D20` at once and waits before
 `/sys/class/bluetooth` for a device without Bluetooth. So the scripts from
 `D30net` on still find every module loaded, unless a driver hangs (a warning).
 modprobe's messages are in `/run/thimsy/log/modules.log`.
+
+### A faster start (BOOT-1500)
+
+What runs beside Nano's way to its menu, so that neither the cores nor the card stand idle or in its way
+(`DECISIONS.md` CU-BOOT-1500-1). At most four threads are busy at a time, one a core:
+
+| What | Where | Until |
+|---|---|---|
+| The way to the menu: rcS, the session, then Nano's render thread | | the menu |
+| The files it will need are read from the card before it asks (`thimsy-readahead`, idle CPU and card priority) | `S00base`, first of all; the list is `/usr/share/thimsy/readahead.list` | the list's end, or the menu |
+| The boot screen (`thimsy-splash`); then Nano's worker: fonts, icons, the players' catalogue | `S00base`; `nano/NanoMenuRender.cpp` | the menu's first frames |
+| One of: thimsy-padd's start, the radios' drivers (idle priority), Nano's theme worker | `S02padd`, `S03modules`, Nano | |
+
+- **The read-ahead's list** is made with the image, for each device (`board/common/post-image.d/lib/readahead_list.py`)
+  from `readahead.src`, which names Nano, the session, padd, the GPU's libraries, the fonts and the
+  menu's files. A file the image does not have is left out; the libraries a program needs are found from the program.
+  A new file the menu reads at its start goes into `readahead.src`. An image without a list starts as it did
+  before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when.
+- **What the menu does not need waits for it** (`rcD`, "Deferred services" below).
+- **Quick RCU:** `S00base` writes 1 to `/sys/kernel/rcu_expedited` and the session's BootEnd module 0
+  (`session.md`).
+- **The kernel** probes the touchscreen beside the other drivers (`driver_async_probe`, `tools/fit.py`) and
+  sets up most of the memory's page records on a thread (`linux.d/boot-parallel.fragment`). Both are done
+  before `/init`.
+- On a test card `S00devlog` copies its logs once the menu shows, or after 5 s.
 
 ### The kernel's text and the panel
 
@@ -682,14 +709,18 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 
 ## Deferred services
 
-`thimsy-session` runs `rcD start` in the background after the first frame;
+`thimsy-session` runs `rcD start` in the background after the first frame, the boot screen's. Until the
+menu shows, about a second later, `rcD` starts only `D05family`, `D10cards` and `D20sound`; the others follow
+half a second after it, in order, or `THIMSY_MENU_WAIT_S` (30) seconds later when no menu comes. When Nano has
+drawn no first frame (the session's fallback) or the menu is there already, all start in order at once.
+A new script that the menu needs goes into `rcD`'s `menu_needs`.
 `rcK` runs `rcD stop` (reverse order). Persistent switches are read from
 `/storage/.config/thimsy/persist.props` (libthimsy's file) with `thimsy_persist`:
 
 | Script | Does | Switch |
 |---|---|---|
 | `D05family` | family hook `deferred` | |
-| `D10cards` | writes `add` to every non-eMMC block device's `uevent`, so `thimsy-session`, already listening, sees the drives that were there at boot and applies its own policy (fsck, `/storage/<VOLID>`, `volumes.json`). One policy, in the session (F.1); not a second one in shell | |
+| `D10cards` | writes `add` to every non-eMMC block device's `uevent`, then sets `sys.thimsy.boot.cards_sent`, so `thimsy-session`, already listening, sees the drives that were there at boot and applies its own policy (fsck, `/storage/<VOLID>`, `volumes.json`). One policy, in the session (F.1); not a second one in shell | |
 | `D20sound` | waits up to 5 s (`THIMSY_SOUND_WAIT_S`) for `card<N>`, N = device.json's `audio.card_index` (`ro.thimsy.device.audio.card_index`, else 0, the session's `ALSA_CARD`); warns when that card's id is not `audio.card`'s (letters and digits kept) or that card has another index; `alsactl -f /storage/.config/thimsy/root/asound.state restore` while the file is root's own and not empty (in `root/`, 0700, since `alsactl store` writes `asound.state.new` beside it following links; a file an earlier image left in the config folder is not adopted (a hard link nano planted to root:nano `persist.lock` would pass `thimsy_own_file`); it is left unused and made again in `root/`; nothing is restored when `root/` is not root's own folder; CU-REVIEW-48), or the family's `sound-defaults`; stop: the name is made root's own file again if it is not, then `store` | |
 | `D30net` | `lo` up; host name; if Wi-Fi was on: `wpa_supplicant -B` on the `wlan*` interface: the built-in one while there is one, else the USB stick it runs on already, else the first stick (waited for up to 5 s; control socket `/run/wpa_supplicant`, config `/storage/.config/thimsy/wifi/wpa_supplicant.conf`, seeded 0600 in root's own folder `wifi/` (0700, made by S00base at every boot, CU-REVIEW-48): Nano's user may write the config folder, where wpa_supplicant writes its temporary file by name; a list at the old place, `/storage/.config/thimsy/wpa_supplicant.conf`, is not adopted (a hard link nano planted to root:nano `persist.lock` would pass the owner test, and wpa_supplicant would run as root on a list nano writes): it is left unused and a new list is seeded in `wifi/`; no start when `wifi/` or `/run/thimsy/net` is a link or not root's), then `wpa_cli -B -a /usr/share/thimsy/net/wpa-action` (NET-WIFI): at each connection the action script applies the network's own settings from Nano's Internet Connection wizard (`/storage/.config/thimsy/net/<hex SSID>.conf`, named by the network's `id_str`): the MTU, a static address, route and `resolv.conf`, or `udhcpc -f -T 1 -A 2 -O mtu -s /usr/share/thimsy/net/udhcpc.script` in a background job (manual DNS kept), and `persist.thimsy.net.proxy`; without wpa_cli, udhcpc starts at once. A second start while Wi-Fi runs on the right interface does nothing. With no `wlan*` after 5 s it says so in the log and exits 0; thimsy-session runs it again when one appears (Radios and Wlan, `session.md`). When `wpa_supplicant` fails, the last lines it printed go to the log, each cut at its first quote (it may hold a password). The interface's own MTU is kept in `/run/thimsy/net/mtu.<if>`. At boot (before `deferred-done`), with `persist.thimsy.airplane=1` and no `persist.thimsy.airplane.wifi`, airplane mode is applied as the Radios seam would for every radio: the Wi-Fi switch and, on a device with Bluetooth, the Bluetooth switch to 0, then both memories to what was on; Wi-Fi stays off, and `D35bluetooth`, which runs after it, finds its switch off (CU-NET-WIFI-7). `follow` (the session, when a `wlan*` interface came or went, and after a wake): nothing while Wi-Fi runs on the right interface (its name and ifindex are in `/run/thimsy/net/on`), else what runs is stopped and, with the switch on, started on the interface there is now, without waiting for one. One start, stop or follow at a time (`flock` on `/run/thimsy-wifi.lock`; so rcD's start and one Nano asks for do not meet; not held while start waits for an interface). Stop (rcK, and Nano's Wi-Fi off): TERM `wpa_cli`, then `udhcpc`, then `wpa_supplicant`, each waited for up to 2 s, then KILL, before its pidfile goes: each removes its own pidfile as it exits. `wpa-action` waits for the old udhcpc the same way before it applies a static address or starts a new one. Nano's Wi-Fi switch sets the key and runs this script (start or stop) on its actions worker, through the same runner as `D35bluetooth` (a session of its own, none of Nano's descriptors); its Wi-Fi screens then talk to `wpa_supplicant`'s control socket | `persist.thimsy.wifi.enabled=1`; `persist.thimsy.airplane` at boot (also writes `persist.thimsy.bluetooth.enabled`) |
 | `D35bluetooth` | only when device.json says `"bluetooth": true` (`ro.thimsy.device.bluetooth`) and Bluetooth was on: waits up to 5 s (`THIMSY_BT_WAIT_S`) for a controller (`/sys/class/bluetooth/hci*`); `/storage/.config/thimsy/bluetooth` (0700, made by S00base at every boot, CU-REVIEW-48, where `/var/lib/bluetooth` links: pairings survive; exit 1 when the name is a link or not root's own folder, as Nano's user may write the config folder); `dbus-uuidgen --ensure`, `dbus-daemon --system --nofork` in a background job (waits up to 3 s for `/run/dbus/system_bus_socket`), then `bluetoothd -n` in a background job, pids in `/run/dbus-daemon.pid` and `/run/bluetoothd.pid`, output in `/run/thimsy/log/dbus.log` and `bluetoothd.log`, then the pairing agent `thimsy-btagent` in a background job (pid in `/run/thimsy-btagent.pid`, output in `/run/thimsy/log/btagent.log`; it registers itself once bluetoothd is on the bus, `bluetooth.md`; an image without it starts the rest and logs it, and Register then pairs nothing). Then Bluetooth audio (AUDIO-BT, `bluetooth.md` "Bluetooth audio"): `modprobe snd-aloop index=7 id=ThimsyBt pcm_substreams=1` unless the card is there (`device.json`'s `audio.bt_card_index` moves it), `bluealsa -p a2dp-source` with the codecs of `THIMSY_BLUEALSA_CODECS` (aptX, aptX HD, LDAC) and `--initial-volume=$THIMSY_BLUEALSA_VOLUME` (40), started again with SBC only if it exits at once (pid in `/run/bluealsa.pid`, output in `/run/thimsy/log/bluealsa.log`), then `thimsy-btaudio` (pid in `/run/thimsy-btaudio.pid`, output in `/run/thimsy/log/btaudio.log`); an image without either starts the rest and logs it. A bluetoothd that ended meanwhile is a failed start: everything started is ended again and the exit status is 1. A start that finds bluetoothd already running starts the agent and the audio pieces that are not running. At boot (rcD's start: `/run/thimsy/boot/deferred-start` without `deferred-done`) it leaves Bluetooth off while `persist.thimsy.airplane` is 1 and the Radios seam's memory `persist.thimsy.airplane.bluetooth` is unset (airplane mode stored but never applied, CU-AUDIO-BT-8); Nano's start is never held. Without `/sys/class/bluetooth` (no Bluetooth in the kernel; S03modules has loaded every module by then) it does not wait. Exit 3 when it was on and the device has no Bluetooth (device.json, the kernel, or no controller): Nano then writes the key back to 0, so later boots neither wait nor warn; exit 1 when a daemon could not start. Stop (rcK, and Nano's Bluetooth off): TERM `thimsy-btaudio` (and remove `sys.thimsy.audio.a2dp`), `bluealsa`, the agent, then `bluetoothd`, then the bus, each waited for up to 2 s, then KILL. A pidfile is trusted only while its pid runs and is that daemon (`/proc/PID/comm` is `bluetoothd`, `dbus-daemon`, `thimsy-btagent`, `bluealsa` or `thimsy-btaudio`; start waits up to 1 s for `bluetoothd` to exec): one left by a daemon that died is removed, and the process that has its pid now is neither signalled nor taken for the daemon. One start or stop at a time: each holds `/run/thimsy-bluetooth.lock` (in `/run`, root's own, not `/run/thimsy`, which Nano's user may write; BusyBox `flock` on fd 9; the daemons start without fd 9), and start reads the key again once it holds it, so rcD's boot start and Nano's switch cannot interleave. Nano's Bluetooth switch (the legacy screen's `setBluetoothEnabled` on the actions worker, and the PS3 wizard's Turn On/Off through `Network::setBtRadio` on its own thread) sets the key and runs this script (start, then `bluetoothctl power on`, tried up to 5 times 500 ms apart while it fails at once, as bluetoothd may not have registered the controller yet; `power off`, then stop). Nano runs no `bluetoothctl` for its state unless the key is 1, the device has Bluetooth and the bus socket is there. Nano's runner starts it in a session of its own with none of Nano's descriptors above stderr, so the daemons are not in Nano's process group and hold none of its evdev fds | `persist.thimsy.bluetooth.enabled=1` (off by default) |
