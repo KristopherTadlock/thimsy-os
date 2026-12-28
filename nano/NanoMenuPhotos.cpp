@@ -1053,23 +1053,15 @@ void NanoMenu::drawPhotoBanner() {
     if (remain < outMs) vis = fminf(vis, clamp01(remain / outMs));
     const float alpha = vis;
 
-    // Compact RA-card sizing. CRUCIAL: ps3::fontScale() returns a drawText *scale
-    // multiplier* (~2-4), NOT a pixel height. Card geometry must be in PIXELS, so derive the on-screen
-    // pixel height (basePx, incl. the user Font Size uf) and size the card from that; fs is used only for
-    // measureText/drawText. (The old code used the scale as pixels, so the card collapsed to a ~7px sliver
-    // that looked like a stray underline under full-height text.)
-    const float uf     = ps3::gFontScale;                     // user Font Size (drawText/measureText apply it)
-    const float basePx = fmaxf(mn * 0.030f, 20.0f);           // pre-user-scale text height in device px
-    const float fs     = ps3::fontScale(basePx);              // scale for that pixel height
-    const float fpx    = basePx * uf;                         // actual rendered text pixel height
-    const float padX   = fpx * 0.80f;
-    const float padY   = fpx * 0.52f;
-    const float margin = fmaxf(mn * 0.03f, 16.0f);            // keep clear of any overscan edge
-
-    // Text column caps the card at ~44% of the width; anything longer marquees inside the card.
-    const float textColW = fmaxf(fpx * 3.0f, W * 0.44f - padX * 2.0f);
-    const float fullTw = measureText(txt, fs);
-    const float colW = fminf(fullTw, textColW);
+    // Compact RA-card sizing, in device pixels (nanophoto::bannerCard, host-tested). Not ps3::fontScale():
+    // that takes virtual 1080-line pixels, so on a small panel the text came out at half the card's size.
+    const nanophoto::BannerCard card = nanophoto::bannerCard(W, H, ps3::gFontScale);
+    const float fs     = card.scale;                          // for measureText/drawText only
+    const float fpx    = card.textPx;                         // the text's height on the panel
+    const float padX   = card.padX;
+    const float padY   = card.padY;
+    const float margin = card.margin;                         // keep clear of any overscan edge
+    const float colW = nanophoto::bannerColumn(card, W, measureText(txt, fs));   // longer text marquees in it
     const float cardW = padX + colW + padX;
     const float cardH = fpx + padY * 2.0f;
 

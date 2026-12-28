@@ -47,6 +47,30 @@ inline float untilS(float now, float at) {
     return d < -kClockWrapS * 0.5f ? d + kClockWrapS : d;
 }
 
+// The message card (sort order, "Setting changed") where it stands by itself, in device pixels. `scale` is
+// drawText's and measureText's: they draw 16 * scale pixels, times the user's Font Size (fontSize).
+struct BannerCard {
+    float scale;
+    float textPx;   // the letters' height on the screen: the card is measured in it
+    float padX, padY;
+    float margin;   // to the screen's edge
+};
+
+inline BannerCard bannerCard(float panelW, float panelH, float fontSize) {
+    const float shortSide = std::min(panelW, panelH);
+    const float px = std::max(shortSide * 0.030f, 20.0f);
+    const float textPx = px * fontSize;
+    return {px / 16.0f, textPx, textPx * 0.80f, textPx * 0.52f, std::max(shortSide * 0.03f, 16.0f)};
+}
+
+// The room for a text of this measured width: the card takes up to about 44 % of the screen's width, or,
+// for a longer text, up to the margins. What is longer still scrolls in it.
+inline float bannerColumn(const BannerCard& c, float panelW, float textW) {
+    const float usual = std::max(c.textPx * 3.0f, panelW * 0.44f - c.padX * 2.0f);
+    if (textW <= usual) return textW;
+    return std::min(textW, std::max(usual, panelW - (c.margin + c.padX) * 2.0f));
+}
+
 // The size at which a picture covers a side x side square: its short side becomes the square's.
 inline void coverSize(int w, int h, int side, int64_t* tw, int64_t* th) {
     *tw = w >= h ? ((int64_t)side * w + h / 2) / h : side;
