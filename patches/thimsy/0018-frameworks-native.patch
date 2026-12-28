@@ -9774,10 +9774,10 @@ index 00000000000..64e818ea020
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..a22d6f253f6
+index 00000000000..dc84d7f0f11
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3248 @@
+@@ -0,0 +1,3273 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -11009,7 +11009,10 @@ index 00000000000..a22d6f253f6
 +                weight = 1.0 / (e * e + floor * floor);
 +            } else {
 +                weight = searchOrigin(lines, s, origin, a, b, floor, &o, model);
-+                if (weight <= 0.0) continue;
++                if (weight <= 0.0) {
++                    r.pastFlat = true;
++                    continue;
++                }
 +            }
 +            xs.push_back(0.5 * (a + b));
 +            ds.push_back(s * wrap((o - origin) / s));
@@ -11536,6 +11539,7 @@ index 00000000000..a22d6f253f6
 +            g.n = 0;
 +            best.grid = g;
 +            exactRms = ef.rms;
++            out.pastFlat = ef.pastFlat;
 +            nearestOff = g.type == GridType::Plateau ? nearestFit(ef.s, ef.origin).off : 1.0;
 +            return true;
 +        };
@@ -11833,7 +11837,8 @@ index 00000000000..a22d6f253f6
 +    *this = AxisTracker(mVertical, mT);
 +}
 +
-+void AxisTracker::lockTo(const Grid& g) {
++// pastFlat: the grid was found past a flat part of the picture (mFineTries).
++void AxisTracker::lockTo(const Grid& g, bool pastFlat) {
 +    mLock.locked = true;
 +    mLock.grid = g;
 +    mLockSpan = mMeasured;
@@ -11850,17 +11855,21 @@ index 00000000000..a22d6f253f6
 +    mVerifyFrames = 0;
 +    mLockRho = -1.0;
 +    mPairChecks = 0;
++    mLockPastFlat = pastFlat;
 +    if (linesGrid(g, mT)) {
-+        mFineTries[1] = mFineTries[0];
-+        mFineWait[1] = mFineWait[0];
-+        mFineTries[0] = 0;
-+        mFineWait[0] = 0;
++        const int over = pastFlat ? 1 : 0;
++        if (!pastFlat) {
++            mFineTries[1] = mFineTries[0];
++            mFineWait[1] = mFineWait[0];
++        }
++        mFineTries[over] = 0;
++        mFineWait[over] = 0;
 +    }
 +}
 +
 +void AxisTracker::lockToCandidate() {
 +    const bool dark = mCandidateDark;
-+    lockTo(mCandidate);
++    lockTo(mCandidate, mCandidatePastFlat);
 +    if (dark) mPairChecks = mT.verifyFrames;
 +}
 +
@@ -11868,7 +11877,7 @@ index 00000000000..a22d6f253f6
 +void AxisTracker::lockToMoved() {
 +    const double rho = mLockRho;
 +    const int checks = mPairChecks;
-+    lockTo(mMovedGrid);
++    lockTo(mMovedGrid, mLockPastFlat);
 +    mLockRho = rho;
 +    mPairChecks = checks;
 +}
@@ -11906,27 +11915,34 @@ index 00000000000..a22d6f253f6
 +}
 +
 +int AxisTracker::wantsLines() const {
-+    if (fineLock()) return kAskedAll;
-+    return mFineRecent ? fineDue() : 0;
++    const int due = mFineRecent ? fineDue() : 0;
++    if (!fineLock()) return due;
++    return mLockPastFlat ? due | 2 | kAskedAgain : kAskedAll;
 +}
 +
-+// Counts a try on the schedules whose turn the frame was (turns: fineDue).
-+void AxisTracker::fineTried(bool found, int turns) {
-+    if (found) {
++// Counts a try on schedule k that found no grid of its own.
++void AxisTracker::fineMissed(int k) {
++    mFineTries[k]++;
++    mFineWait[k] = mFineTries[k] < kFineTriesBeforeSpacing ? 0
++            : mFineTries[k] < kFineTriesBeforeBackoff ? kFineEvery - 1
++                                                      : kFineBackoffEvery - 1;
++}
++
++// Counts a try on the schedules whose turn the frame was (turns: fineDue). over: the schedule the grid
++// it found starts over (1 past a flat part of the picture, else 0), -1 for none.
++void AxisTracker::fineTried(int over, int turns) {
++    if (over >= 0) {
 +        mFineAgain = kFineTriesBeforeSpacing;
 +    } else if (mFineAgain > 0) {
 +        mFineAgain--;
 +    }
 +    for (int k = 0; k < 2; k++) {
 +        if (!(turns & (1 << k))) continue;
-+        if (k == 0 && found) {
++        if (k == over) {
 +            mFineTries[k] = 0;
 +            mFineWait[k] = 0;
 +        } else {
-+            mFineTries[k]++;
-+            mFineWait[k] = mFineTries[k] < kFineTriesBeforeSpacing ? 0
-+                    : mFineTries[k] < kFineTriesBeforeBackoff ? kFineEvery - 1
-+                                                              : kFineBackoffEvery - 1;
++            fineMissed(k);
 +        }
 +    }
 +}
@@ -12036,9 +12052,9 @@ index 00000000000..a22d6f253f6
 +            // Only on the frames given to fine grids, with the raw lines (wantsLines asks for them).
 +            mFineRecent = true;
 +            if (fineTurns == 0) continue;
-+            const bool ok = exactFit(p, span, Grid{s, cf.origin, 0, g.type}, mT).ok;
-+            fineTried(ok, fineTurns);
-+            if (!ok) continue;
++            const ExactFit fit = exactFit(p, span, Grid{s, cf.origin, 0, g.type}, mT);
++            fineTried(!fit.ok ? -1 : fit.pastFlat ? 1 : 0, fineTurns);
++            if (!fit.ok) continue;
 +        }
 +        const double coarseEvent = g.origin + (g.type == GridType::Bilinear ? 0.5 * g.s : 0.0);
 +        const double fineEvent = cf.origin + (g.type == GridType::Bilinear ? 0.5 * s : 0.0);
@@ -12252,7 +12268,7 @@ index 00000000000..a22d6f253f6
 +        const bool found = est.evidence == Evidence::Grid && linesGrid(est.grid, mT);
 +        mFineRecent = found || est.fineCandidates;
 +        if (est.fineCandidates) {
-+            if (fineTurns != 0) fineTried(found, fineTurns);
++            if (fineTurns != 0) fineTried(!found ? -1 : est.pastFlat ? 1 : 0, fineTurns);
 +            fineWaited(fineTurns);
 +        } else if (found) {
 +            mFineTries[0] = mFineTries[1] = 0;
@@ -12265,9 +12281,11 @@ index 00000000000..a22d6f253f6
 +                mCandidateFrames = 1;
 +                mCandidateDoubtful = false;
 +                mCandidateDark = false;
++                mCandidatePastFlat = false;
 +            }
 +            mCandidate = est.grid;
 +            mCandidateDark |= est.pairsDark;
++            mCandidatePastFlat |= est.pastFlat;
 +            mCandidateDoubtful |= est.confidence == Confidence::Doubtful;
 +            mCandidateDecisive = est.confidence == Confidence::Decisive;
 +        } else if (!(est.fineCandidates && mCandidateFrames > 0 && linesGrid(mCandidate, mT) &&
@@ -12285,6 +12303,13 @@ index 00000000000..a22d6f253f6
 +        est.rho = mFrame.rho;
 +        est.offGrid = mFrame.offGrid;
 +        mCandidateFrames = 0;
++        if (fineLock() && mLockPastFlat) {
++            if ((fineTurns & 1) != 0) {
++                fineMissed(0);
++            } else if (mFineWait[0] > 0) {
++                mFineWait[0]--;
++            }
++        }
 +    }
 +    mFrame = est;
 +    mFrame.duplicate = false;
@@ -13028,10 +13053,10 @@ index 00000000000..a22d6f253f6
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..f5c2b20c0f1
+index 00000000000..01427f050e3
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,642 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -13214,6 +13239,8 @@ index 00000000000..f5c2b20c0f1
 +    // The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
 +    // columns): a lock made on it is checked on the first frames that can tell.
 +    bool pairsDark = false;
++    // A grid under exactBelow (or a sharp one) whose exact fit left out a flat part of the picture.
++    bool pastFlat = false;
 +};
 +
 +// Coherence of one grid hypothesis.
@@ -13288,6 +13315,8 @@ index 00000000000..f5c2b20c0f1
 +    double s = 0.0;  // the spacing, measured on acquisition
 +    // How much worse a spacing a pixel off over the span fits (acquisition only).
 +    double spacingContrast = 0.0;
++    // A flat part of the picture said nothing about the origin and was left out (acquisition only).
++    bool pastFlat = false;
 +};
 +ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
 +                  int search = 1);
@@ -13353,7 +13382,7 @@ index 00000000000..f5c2b20c0f1
 +        bool against = false;  // decisively against the lock
 +    };
 +
-+    void lockTo(const Grid& g);
++    void lockTo(const Grid& g, bool pastFlat = false);
 +    void lockToCandidate();
 +    void lockToMoved();
 +    void noteLockRho(const AxisProfile& p);
@@ -13362,7 +13391,8 @@ index 00000000000..f5c2b20c0f1
 +    bool evaluateLock(const AxisProfile& p, const Span& span, int fineTurns, bool* againstOut);
 +    bool fineLock() const;
 +    int fineDue() const;
-+    void fineTried(bool found, int turns);
++    void fineMissed(int k);
++    void fineTried(int over, int turns);
 +    void fineWaited(int turns);
 +
 +    bool mVertical;
@@ -13408,6 +13438,7 @@ index 00000000000..f5c2b20c0f1
 +    bool mCandidateDoubtful = false;
 +    bool mCandidateDecisive = false;
 +    bool mCandidateDark = false;  // one of its frames was pairsDark
++    bool mCandidatePastFlat = false;  // one of its frames was pastFlat
 +    bool mDuplicateUsed = false;
 +
 +    // Holding: the last 3 distinct frames
@@ -13434,12 +13465,16 @@ index 00000000000..f5c2b20c0f1
 +    // a try of [0] starts it over, and is one more try on [1], so that a frame that happens to show
 +    // the grid through what covers it doesn't move the spaced tries past a later one that shows it
 +    // well. A fine lock starts [0] over, so that the next frames try once it's lost, and what [0]
-+    // counted goes on as [1]. Any grid found has the next kFineTriesBeforeSpacing frames try too
-+    // (mFineAgain).
++    // counted goes on as [1]. A grid found past a flat part of the picture has the two change places,
++    // and a lock made on one (mLockPastFlat) starts [1] over while [0] goes on counting the locked
++    // frames: with every part of the picture asked there would be no such lock, only spaced tries, and
++    // one of them may be the first frame after a menu. Any grid found has the next
++    // kFineTriesBeforeSpacing frames try too (mFineAgain).
 +    // mFineRecent: the last estimate had candidates (or there was none yet).
 +    int mFineTries[2] = {0, 0};
 +    int mFineWait[2] = {0, 0};
 +    int mFineAgain = 0;
++    bool mLockPastFlat = false;
 +    bool mFineRecent = true;
 +};
 +
@@ -13666,10 +13701,10 @@ index 00000000000..f5c2b20c0f1
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..1bdc75a6969
+index 00000000000..94524dce09c
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2789 @@
+@@ -0,0 +1,2818 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -14676,6 +14711,35 @@ index 00000000000..1bdc75a6969
 +        EXPECT_TRUE(t.vertical().locked) << c.before << ", " << c.menu;
 +        EXPECT_EQ(t.vertical().grid.n, 448) << c.before << ", " << c.menu;
 +    }
++}
++
++// The columns of a game with a flat right side, locked past it. A menu for five frames, then a picture
++// with detail everywhere: they lock by its third frame, as they would had the flat side kept them from
++// locking (a spaced try comes then). They took six more while that lock had set the tries back. The
++// lines two frames after they were asked for.
++TEST(ThimsyPixelGrid, ALockPastAFlatPartCostsNoLaterOne) {
++    PixelGridTracker t;
++    int asked = kAskedAll, askedBefore = kAskedAll;
++    for (int i = 0; i < 22; i++) {
++        const int seed = 60000 + i;
++        const Native n = pixelArt(512, 448, seed);
++        Frame f = blank(720, 720);
++        draw(f, i < 14 ? flatColumns(n, 380, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
++        if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
++        Profiles p = profilesOf(f);
++        p.x.asked = p.y.asked = askedBefore;
++        if (askedBefore == 0) {
++            p.x.lines.clear();
++            p.y.lines.clear();
++        }
++        t.push(p.x, p.y, (i + 1) * kFrameNs);
++        askedBefore = asked;
++        asked = t.wantsLines();
++        if (i == 13) EXPECT_TRUE(t.horizontal().locked);
++        if (i == 18) EXPECT_FALSE(t.horizontal().locked);
++    }
++    EXPECT_TRUE(t.horizontal().locked);
++    EXPECT_EQ(t.horizontal().grid.n, 512);
 +}
 +
 +// But a picture that only two of the raw columns show another grid in, and the others nothing sharp,

@@ -229,6 +229,8 @@ typedef struct {
     /* The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
      * columns): a lock made on it is checked on the first frames that can tell. */
     int pairs_dark;
+    /* A grid under exact_below (or a sharp one) whose exact fit left out a flat part of the picture. */
+    int past_flat;
 } pg_axis_frame;
 
 /* Coherence of one grid hypothesis. */
@@ -310,6 +312,7 @@ typedef struct {
     double origin;
     double s;      /* the spacing, measured on acquisition */
     double spacing_contrast; /* how much worse a spacing a pixel off over the span fits (acquisition) */
+    int past_flat; /* a flat part of the picture said nothing about the origin and was left out (acquisition) */
 } pg_exact;
 
 pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,
@@ -377,6 +380,7 @@ typedef struct {
     int candidate_doubtful;
     int candidate_decisive;
     int candidate_dark; /* one of its frames was pairs_dark */
+    int candidate_past_flat; /* one of its frames was past_flat */
     int duplicate_used;
 
     /* Holding: the last 3 distinct frames */
@@ -422,11 +426,15 @@ typedef struct {
      * try of [0] starts it over, and is one more try on [1], so that a frame that happens to show the
      * grid through what covers it doesn't move the spaced tries past a later one that shows it well.
      * A fine lock starts [0] over, so that the next frames try once it's lost, and what [0] counted goes
-     * on as [1]. Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try too (fine_again).
-     * fine_recent: the last estimate had candidates (or there was none yet). */
+     * on as [1]. A grid found past a flat part of the picture has the two change places, and a lock made
+     * on one (lock_past_flat) starts [1] over while [0] goes on counting the locked frames: with every
+     * part of the picture asked there would be no such lock, only spaced tries, and one of them may be
+     * the first frame after a menu. Any grid found has the next PG_FINE_TRIES_BEFORE_SPACING frames try
+     * too (fine_again). fine_recent: the last estimate had candidates (or there was none yet). */
     int fine_tries[2];
     int fine_wait[2];
     int fine_again;
+    int lock_past_flat;
     int fine_recent;
 } pg_axis_tracker;
 

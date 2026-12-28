@@ -97,6 +97,7 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     if (a.mCandidateDoubtful != (b.candidate_doubtful != 0)) return "candidate_doubtful";
     if (a.mCandidateDecisive != (b.candidate_decisive != 0)) return "candidate_decisive";
     if (a.mCandidateDark != (b.candidate_dark != 0)) return "candidate_dark";
+    if (a.mCandidatePastFlat != (b.candidate_past_flat != 0)) return "candidate_past_flat";
     if (a.mDuplicateUsed != (b.duplicate_used != 0)) return "duplicate_used";
     for (int i = 0; i < 3; i++)
         if (a.mHold[i].good != (b.hold[i].good != 0) || a.mHold[i].against != (b.hold[i].against != 0)) return "hold";
@@ -117,6 +118,7 @@ const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
     for (int i = 0; i < 2; i++)
         if (a.mFineTries[i] != b.fine_tries[i] || a.mFineWait[i] != b.fine_wait[i]) return "fine_tries, fine_wait";
     if (a.mFineAgain != b.fine_again) return "fine_again";
+    if (a.mLockPastFlat != (b.lock_past_flat != 0)) return "lock_past_flat";
     if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
     return nullptr;
 }
@@ -1207,6 +1209,27 @@ TEST(PixelGridParity, AFineGridAgainAfterAMenu) {
     }
 }
 
+// A lock made past a flat part of the picture, then a menu, then detail everywhere (Android's
+// ALockPastAFlatPartCostsNoLaterOne): the columns lock by the third frame, as without that lock. The
+// raw lines two frames after they were asked for.
+TEST(PixelGridParity, ALockPastAFlatPartCostsNoLaterOne) {
+    Pair pair;
+    int64_t now = 0;
+    pair.onlyAsked = true;
+    for (int i = 0; i < 22; i++) {
+        const int seed = 60000 + i;
+        const Native n = pixelArt(512, 448, seed);
+        Frame f = blank(720, 720);
+        draw(f, i < 14 ? flatColumns(n, 380, 512) : n, Scale::Bilinear, 0, 108, 720, 504);
+        if (i >= 14 && i < 19) drawMenu(f, seed + 7, 160, 200, 400, 320);
+        now += kFrameNs;
+        if (!pair.push(f, now, "past a flat part, frame " + std::to_string(i))) break;
+        if (i == 13) EXPECT_TRUE(pair.lockedX);
+        if (i == 18) EXPECT_FALSE(pair.lockedX);
+    }
+    if (!pair.diverged) expectGrid(pair.c->x.lock, 512, 1.40625, 0.0, "past a flat part");
+}
+
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
 // picture (the snap-back), from the first frame (verifyLock replaces the lock made on its text), over
 // a full-screen picture (a suspect lock checked when the other axis locks); and dark scenery at one
@@ -1460,7 +1483,8 @@ TEST(PixelGridParity, SameGrid) {
 
 bool same(const ExactFit& a, const pg_exact& b) {
     return a.ok == (b.ok != 0) && a.measured == (b.measured != 0) && a.rms == b.rms && a.contrast == b.contrast &&
-           a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast;
+           a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast &&
+           a.pastFlat == (b.past_flat != 0);
 }
 
 TEST(PixelGridParity, ExactFit) {

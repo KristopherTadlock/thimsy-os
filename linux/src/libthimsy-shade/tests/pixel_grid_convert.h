@@ -94,7 +94,8 @@ inline bool same(const AxisFrame& a, const pg_axis_frame& b) {
            a.span.start == b.span.start && a.span.end == b.span.end && a.mirrored == (b.mirrored != 0) &&
            same(a.grid, b.grid) && a.rho == b.rho && a.fitRms == b.fit_rms && a.offGrid == b.off_grid &&
            static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0) &&
-           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0);
+           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0) &&
+           a.pastFlat == (b.past_flat != 0);
 }
 
 inline bool same(const AxisProfile& a, const pg_profile& b) {

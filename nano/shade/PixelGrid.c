@@ -1401,6 +1401,7 @@ static pg_exact exact_default(void) {
     r.origin = 0.0;
     r.s = 0.0;
     r.spacing_contrast = 0.0;
+    r.past_flat = 0;
     return r;
 }
 
@@ -1466,7 +1467,10 @@ static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, cons
                 weight = 1.0 / (e * e + floor_rms * floor_rms);
             } else {
                 weight = search_origin(lines, s, origin, a, b, floor_rms, &o, &model, ws);
-                if (weight <= 0.0) continue;
+                if (weight <= 0.0) {
+                    r.past_flat = 1;
+                    continue;
+                }
             }
             xs[used] = 0.5 * (a + b);
             ds[used] = s * wrap((o - origin) / s);
@@ -1683,6 +1687,7 @@ static void axis_frame_init(pg_axis_frame* f) {
     f->edge_far = 0;
     f->fine_candidates = 0;
     f->pairs_dark = 0;
+    f->past_flat = 0;
 }
 
 /* The refine lambda of estimate(): a peak's phase fit and coherence, for grids of s_lo to s_hi. Under
@@ -1797,6 +1802,7 @@ typedef struct {
     pg_candidate best;
     double exact_rms;
     double nearest_off;
+    int past_flat;
     int full;
 } pg_fine_state;
 
@@ -1813,6 +1819,7 @@ static int fine_acquire(const pg_profile* p, const pg_fit_lines* lines, const pg
     g.n = 0;
     st->best.grid = g;
     st->exact_rms = ef.rms;
+    st->past_flat = ef.past_flat;
     st->nearest_off = g.type == PG_PLATEAU ? fit_edges(&ws->plateau, ef.s, ef.origin, ws).off : 1.0;
     return 1;
 }
@@ -2170,6 +2177,7 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
         st.best = best;
         st.exact_rms = exact_rms;
         st.nearest_off = nearest_off;
+        st.past_flat = 0;
         st.full = 0;
         for (i = 0; i < nfines; i++) {
             leftover[i] = 1e9;
@@ -2267,6 +2275,7 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
         exact_rms = st.exact_rms;
         nearest_off = st.nearest_off;
         if (!found) return;
+        out->past_flat = st.past_flat;
         /* A bilinear grid may be an integer prescale of the picture with nearest then bilinear, whose
          * ramps are one prescaled pixel wide, and a sharp one the same with its own ramps: the coarse
          * grid it is a fraction of (the coarse stage's, or twice it). When that explains the lines as
@@ -2433,6 +2442,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->candidate_doubtful = 0;
     a->candidate_decisive = 0;
     a->candidate_dark = 0;
+    a->candidate_past_flat = 0;
     a->duplicate_used = 0;
     for (i = 0; i < 3; i++) {
         a->hold[i].good = 1;
@@ -2448,6 +2458,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->fine_tries[0] = a->fine_tries[1] = 0;
     a->fine_wait[0] = a->fine_wait[1] = 0;
     a->fine_again = 0;
+    a->lock_past_flat = 0;
     a->fine_recent = 1;
     a->shrink_since = -1;
     a->measured = make_span(0, 0);
@@ -2470,7 +2481,8 @@ void pg_axis_tracker_reset(pg_axis_tracker* a) {
  * sharp ones. */
 static int lines_grid(const pg_grid* g, const pg_tuning* t) { return g->s < t->exact_below || g->type == PG_SHARP; }
 
-static void lock_to(pg_axis_tracker* a, pg_grid g) {
+/* past_flat: the grid was found past a flat part of the picture (fine_tries). */
+static void lock_to(pg_axis_tracker* a, pg_grid g, int past_flat) {
     a->lock.locked = 1;
     a->lock.grid = g;
     a->lock_span = a->measured;
@@ -2487,18 +2499,22 @@ static void lock_to(pg_axis_tracker* a, pg_grid g) {
     a->verify_frames = 0;
     a->lock_rho = -1.0;
     a->pair_checks = 0;
+    a->lock_past_flat = past_flat;
     if (lines_grid(&g, &a->t)) {
-        a->fine_tries[1] = a->fine_tries[0];
-        a->fine_wait[1] = a->fine_wait[0];
-        a->fine_tries[0] = 0;
-        a->fine_wait[0] = 0;
+        const int over = past_flat ? 1 : 0;
+        if (!past_flat) {
+            a->fine_tries[1] = a->fine_tries[0];
+            a->fine_wait[1] = a->fine_wait[0];
+        }
+        a->fine_tries[over] = 0;
+        a->fine_wait[over] = 0;
     }
 }
 
 /* lockToCandidate(). */
 static void lock_to_candidate(pg_axis_tracker* a) {
     const int dark = a->candidate_dark;
-    lock_to(a, a->candidate);
+    lock_to(a, a->candidate, a->candidate_past_flat);
     if (dark) a->pair_checks = a->t.verify_frames;
 }
 
@@ -2506,7 +2522,7 @@ static void lock_to_candidate(pg_axis_tracker* a) {
 static void lock_to_moved(pg_axis_tracker* a) {
     const double rho = a->lock_rho;
     const int checks = a->pair_checks;
-    lock_to(a, a->moved_grid);
+    lock_to(a, a->moved_grid, a->lock_past_flat);
     a->lock_rho = rho;
     a->pair_checks = checks;
 }
@@ -2574,27 +2590,34 @@ static int fine_due(const pg_axis_tracker* a) {
 }
 
 int pg_axis_tracker_wants_lines(const pg_axis_tracker* a) {
-    if (fine_lock(a)) return PG_ASKED_ALL;
-    return a->fine_recent ? fine_due(a) : 0;
+    const int due = a->fine_recent ? fine_due(a) : 0;
+    if (!fine_lock(a)) return due;
+    return a->lock_past_flat ? due | 2 | PG_ASKED_AGAIN : PG_ASKED_ALL;
 }
 
-/* fineTried(): counts a try on the schedules whose turn the frame was (turns: fine_due). */
-static void fine_tried(pg_axis_tracker* a, int found, int turns) {
+/* fineMissed(): counts a try on schedule k that found no grid of its own. */
+static void fine_missed(pg_axis_tracker* a, int k) {
+    a->fine_tries[k]++;
+    a->fine_wait[k] = a->fine_tries[k] < PG_FINE_TRIES_BEFORE_SPACING   ? 0
+                      : a->fine_tries[k] < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
+                                                                        : PG_FINE_BACKOFF_EVERY - 1;
+}
+
+/* fineTried(): counts a try on the schedules whose turn the frame was (turns: fine_due). over: the
+ * schedule the grid it found starts over (1 past a flat part of the picture, else 0), -1 for none. */
+static void fine_tried(pg_axis_tracker* a, int over, int turns) {
     int k;
-    if (found)
+    if (over >= 0)
         a->fine_again = PG_FINE_TRIES_BEFORE_SPACING;
     else if (a->fine_again > 0)
         a->fine_again--;
     for (k = 0; k < 2; k++) {
         if (!(turns & (1 << k))) continue;
-        if (k == 0 && found) {
+        if (k == over) {
             a->fine_tries[k] = 0;
             a->fine_wait[k] = 0;
         } else {
-            a->fine_tries[k]++;
-            a->fine_wait[k] = a->fine_tries[k] < PG_FINE_TRIES_BEFORE_SPACING   ? 0
-                              : a->fine_tries[k] < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
-                                                                                : PG_FINE_BACKOFF_EVERY - 1;
+            fine_missed(a, k);
         }
     }
 }
@@ -2709,12 +2732,12 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
         if (s < a->t.exact_below) {
             /* Only on the frames given to fine grids, with the raw lines (wants_lines asks for them). */
             const pg_grid trial = make_grid(s, cf.origin, 0, g.type);
-            int ok;
+            pg_exact fit;
             a->fine_recent = 1;
             if (!fine_turns) continue;
-            ok = pg_exact_fit(p, span, &trial, &a->t, 1, ws).ok;
-            fine_tried(a, ok, fine_turns);
-            if (!ok) continue;
+            fit = pg_exact_fit(p, span, &trial, &a->t, 1, ws);
+            fine_tried(a, !fit.ok ? -1 : fit.past_flat ? 1 : 0, fine_turns);
+            if (!fit.ok) continue;
         }
         coarse_event = g.origin + (g.type == PG_BILINEAR ? 0.5 * g.s : 0.0);
         fine_event = cf.origin + (g.type == PG_BILINEAR ? 0.5 * s : 0.0);
@@ -2924,7 +2947,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         found = est.evidence == PG_EVIDENCE_GRID && lines_grid(&est.grid, t);
         a->fine_recent = found || est.fine_candidates;
         if (est.fine_candidates) {
-            if (fine_turns) fine_tried(a, found, fine_turns);
+            if (fine_turns) fine_tried(a, !found ? -1 : est.past_flat ? 1 : 0, fine_turns);
             fine_waited(a, fine_turns);
         } else if (found) {
             a->fine_tries[0] = a->fine_tries[1] = 0;
@@ -2937,9 +2960,11 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
                 a->candidate_frames = 1;
                 a->candidate_doubtful = 0;
                 a->candidate_dark = 0;
+                a->candidate_past_flat = 0;
             }
             a->candidate = est.grid;
             a->candidate_dark |= est.pairs_dark;
+            a->candidate_past_flat |= est.past_flat;
             a->candidate_doubtful |= est.confidence == PG_CONFIDENCE_DOUBTFUL;
             a->candidate_decisive = est.confidence == PG_CONFIDENCE_DECISIVE;
         } else if (!(est.fine_candidates && a->candidate_frames > 0 && lines_grid(&a->candidate, t) &&
@@ -2956,6 +2981,12 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         est.rho = a->frame.rho;
         est.off_grid = a->frame.off_grid;
         a->candidate_frames = 0;
+        if (fine_lock(a) && a->lock_past_flat) {
+            if (fine_turns & 1)
+                fine_missed(a, 0);
+            else if (a->fine_wait[0] > 0)
+                a->fine_wait[0]--;
+        }
     }
     a->frame = est;
     a->frame.duplicate = 0;
@@ -3008,7 +3039,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
                 a->uni = measured;
             }
         } else if (lock_good && a->refine_factor > 0 && a->refine_frames >= t->refine_frames) {
-            lock_to(a, a->refine_grid);
+            lock_to(a, a->refine_grid, 0);
         }
     } else if (a->candidate_frames >= need) {
         lock_to_candidate(a);
@@ -3047,7 +3078,7 @@ static void verify_lock(pg_axis_tracker* a, const pg_profile* p, int fine_turn, 
     }
     if (a->verify_frames >= a->t.lock_frames) {
         const pg_grid g = a->verify_grid;
-        lock_to(a, g);
+        lock_to(a, g, 0);
         if (v.pairs_dark) a->pair_checks = a->t.verify_frames;
         a->verify = 0;
     }
@@ -3094,8 +3125,8 @@ void pg_tracker_reset(pg_tracker* t) {
 }
 
 void pg_tracker_hold(pg_tracker* t, const pg_axis_lock* x, const pg_axis_lock* y) {
-    if (x->locked) lock_to(&t->x, x->grid);
-    if (y->locked) lock_to(&t->y, y->grid);
+    if (x->locked) lock_to(&t->x, x->grid, 0);
+    if (y->locked) lock_to(&t->y, y->grid, 0);
 }
 
 static int format_axis(const pg_axis_lock* l, int texel, char* out, size_t cap) {
