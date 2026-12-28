@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "NanoAtomicFile.h"
+#include "NanoHttpAddress.h"
 
 namespace android {
 namespace streamlist {
@@ -70,13 +71,14 @@ inline std::string shortened(const std::string& text, size_t limit) {
 }
 
 // The address to ask: the player's own from the settings, else STANDARD. One typed without "http://" gets
-// it, and "HTTP://" is as good. Anything else is asked as typed (and refused), never quietly replaced.
+// it, "HTTP://" is as good, and a blank or a quote in it is escaped. Anything else is asked as typed (and
+// refused), never quietly replaced.
 inline std::string address(const std::string& typed, const char* standard) {
     std::string u = trimmed(typed);
     if (u.empty()) return standard;
     const size_t scheme = u.find("://");
-    if (scheme == std::string::npos || u.find_first_of("/?#.") < scheme) return "http://" + u;
-    for (size_t i = 0; i < scheme; i++) u[i] = (char)tolower((unsigned char)u[i]);
+    if (scheme == std::string::npos || u.find_first_of("/?#.") < scheme) u.insert(0, "http://");
+    httpaddress::repair(&u);
     return u;
 }
 
@@ -193,10 +195,6 @@ inline std::vector<Bucket> cut(const std::vector<Entry>& entries, const std::vec
 // Where a list's first line begins: after the mark a Windows editor puts there.
 inline size_t listStart(const std::string& text) { return text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; }
 
-inline bool isHttp(const std::string& line) {
-    return line.compare(0, 7, "http://") == 0 || line.compare(0, 8, "https://") == 0;
-}
-
 // The name of an address that has none: its host.
 inline std::string bareName(const std::string& url) {
     const size_t host = url.find("://") + 3;
@@ -252,7 +250,8 @@ inline std::vector<Entry> plsEntries(const std::string& text, const Rules& rules
             continue;
         }
         at.file = true;
-        if (out.size() >= rules.maxEntries || !isHttp(value) || (rules.skip && rules.skip(value))) continue;
+        if (out.size() >= rules.maxEntries || !httpaddress::repair(&value)) continue;
+        if (rules.skip && rules.skip(value)) continue;
         at.entry = (int)out.size();
         out.push_back({at.title, value, rules.noGroup});
     }
@@ -288,7 +287,7 @@ inline List parse(const std::string& text, const Rules& rules) {
         }
         const bool known = named;
         named = false;   // the line after an #EXTINF is its own, also one that cannot be played
-        if (!isHttp(line)) continue;
+        if (!httpaddress::repair(&line)) continue;
         if (rules.skip && rules.skip(line)) continue;
         if (!rules.bareUrls && (!known || e.name.empty())) continue;
         if (e.name.empty()) e.name = bareName(line);
