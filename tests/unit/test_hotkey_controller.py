@@ -3,14 +3,18 @@
 A hotkey acts on the chord's press: the injected key goes down at once. A tapped key stays down for
 TAP_HOLD_MS, so an emulator that reads its key state once a frame sees the press (a down and an up
 sent together can land in one poll and never register).
+
+The controller is the AOSP tree's where there is one, else the text the patch gives it; so is org.json, for
+which fixtures/hotkeys/json has a small stand-in.
 """
 import json
 import os
 import tempfile
 
 from tests import util
+from tests.unit import test_screen_arrangement as arrangement
 
-POLICY = os.path.join(util.AOSP, "frameworks/base/services/core/java/com/android/server/policy")
+CONTROLLER = "frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java"
 ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
 FIXTURES = os.path.join(util.TESTS, "fixtures/hotkeys")
 HOLD = 100   # ThimsyHotkeyController.TAP_HOLD_MS
@@ -38,6 +42,13 @@ ANNOTATIONS = {
 }
 
 
+def controller():
+    path = os.path.join(util.AOSP, CONTROLLER)
+    if os.path.isfile(path):
+        return util.slurp(path, text=True)
+    return arrangement.new_file(util.thimsy_patch(text=True), CONTROLLER)
+
+
 def ev(at, key, down, meta=0, repeat=0):
     return {"at": at, "key": key, "down": down, "meta": meta, "repeat": repeat}
 
@@ -52,9 +63,6 @@ class KeyDrivers(util.TestCase):
         if not (cls.javac and cls.java):
             cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        if not (os.path.isfile(os.path.join(POLICY, "ThimsyHotkeyController.java")) and os.path.isdir(ORG_JSON)):
-            cls.build_error = f"no AOSP tree at {util.AOSP}"
-            return
         cls.work = tempfile.mkdtemp(prefix="thimsy-hotkeys-")
         src = os.path.join(cls.work, "src")
         for rel, text in ANNOTATIONS.items():
@@ -64,9 +72,12 @@ class KeyDrivers(util.TestCase):
         sources = [os.path.join(src, rel) for rel in ANNOTATIONS]
         for top, _dirs, files in os.walk(os.path.join(FIXTURES, "stubs")):
             sources += [os.path.join(top, n) for n in sorted(files) if n.endswith(".java")]
-        sources += [os.path.join(ORG_JSON, n) for n in sorted(os.listdir(ORG_JSON)) if n.endswith(".java")]
-        sources += [os.path.join(POLICY, "ThimsyHotkeyController.java"),
+        org_json = ORG_JSON if os.path.isdir(ORG_JSON) else os.path.join(FIXTURES, "json/org/json")
+        sources += [os.path.join(org_json, n) for n in sorted(os.listdir(org_json)) if n.endswith(".java")]
+        sources += [os.path.join(src, "ThimsyHotkeyController.java"),
                     os.path.join(FIXTURES, "HotkeyControllerCheck.java")]
+        with open(sources[-2], "w", encoding="utf-8") as f:
+            f.write(controller())
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
         proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
@@ -89,7 +100,7 @@ class KeyDrivers(util.TestCase):
         return json.loads(proc.stdout)
 
     def test_hold_is_the_controllers(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn(f"static final long TAP_HOLD_MS = {HOLD};", text)
 
     def test_tap_goes_down_at_once_and_up_after_the_hold(self):
@@ -182,7 +193,7 @@ class KeyDrivers(util.TestCase):
     # key_sequence (disc_next in RetroArch: tray open, next disc, tray closed): each key tapped as the
     # key driver taps it, gap_ms apart; a second press waits for the first sequence to end.
     def test_disc_next_is_the_controllers_action(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn('static final String DISC_NEXT = "disc_next";', text)
         self.assertIn("static final long SEQUENCE_GAP_MS = 150;", text)
 
@@ -304,7 +315,7 @@ class KeyDrivers(util.TestCase):
                                              ev(1310 + HOLD, F2, False)])
 
     def test_the_wait_and_its_timings_are_the_controllers(self):
-        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        text = controller()
         self.assertIn(f"static final long SEQUENCE_RESUME_POLL_MS = {POLL};", text)
         self.assertIn(f"static final long SEQUENCE_RESUME_SETTLE_MS = {SETTLE};", text)
 
