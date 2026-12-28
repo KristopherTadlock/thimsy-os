@@ -109,11 +109,9 @@ public final class PhoneWindowManager {
     private boolean mNanoFnHoldHome;
     private long mNanoChordDownMs;
     private volatile boolean mNanoChordResetPending;
-    private boolean mNanoHoldHome;
-    private static final long NANO_HOLD_QUIT_MS = ThimsyDeviceKeys.FUNCTION_HOLD_MS;
-    private final Runnable mNanoHoldQuit = () -> log.add("hold to quit");
     private final ThimsyHotkeyController mHotkeys = new ThimsyHotkeyController();
-    private final Runnable mNanoQuitHold = () -> nanoHotkeys().onAction(ThimsyHotkeyController.QUIT);
+@HOLDS@
+    private void nanoFunctionHome() { log.add("home"); }
     private final ThimsyDeviceKeys.ComboState mNanoCombo = new ThimsyDeviceKeys.ComboState();
     private final ThimsyDeviceKeys.ComboState mNanoMenuCombo = new ThimsyDeviceKeys.ComboState();
 @FIELDS@

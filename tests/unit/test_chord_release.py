@@ -125,6 +125,7 @@ public class JSONObject {
 }
 METHODS = (
     "private boolean nanoPressChordMaySummon(KeyEvent event, boolean raisesMenu) {",
+    "private static String nanoLaunchId() {",
     "private static boolean nanoDropInput() {",
     "private static long nanoDropFenceNs() {",
     "private static boolean nanoMaybeComboKey(int keyCode) {",
@@ -155,6 +156,9 @@ ON_SELECT = "app=emulator_with_a_menu_on_select "   # and one that opens it at S
 GONE = COMBO + " | -start given from 7 | -select given from 7"
 L1_GONE = COMBO + " | +l1 | -start given from 7 | -select given from 7 | -l1 given from 7"
 FOUR = ("start", "select", "l1", "r1")
+# (settings, pressed, let go under Nano's menu, the launch after it): the game ended by itself meanwhile.
+ENDED = ("%s sys.gammaos.nano.launch_time=1 %s 300 sys.gammaos.nano.drop_input=1 %s "
+         "sys.gammaos.nano.launch_time=%d sys.gammaos.nano.drop_input=0")
 
 
 def orders(app):
@@ -196,9 +200,9 @@ CASES = {
     ],
     "holds and lone taps are as they were": [
         ("+fn 100 -fn", "quick menu"),
-        ("+fn 3100 -fn", "hold to quit"),
+        ("+fn 3100 -fn", "quit"),
         ("+fn +r1 3100 -r1 -fn", "save"),   # a hotkey ends the hold
-        (COMBO.replace(" | ", " ") + " 3100 -start -select", COMBO + " | hold to quit | -start | -select"),
+        (COMBO.replace(" | ", " ") + " 3100 -start -select", COMBO + " | quit | -start | -select"),
     ],
     "the hotkey combo": [
         ("+start +select +r1 200", COMBO),
@@ -313,6 +317,18 @@ CASES = {
         # A button with another hotkey as well: the Quit Game Button counts, on Linux too (cases.json).
         ("persist.gammaos.hotkeys.quit=BUTTON_R2 +fn +r2 1100 -r2 -fn", "quit"),
     ],
+    # The game ends by itself during the hold, and the button is let go under Nano's menu, which no one here sees.
+    "a hold to quit leaves a game started meanwhile alone": [
+        (ENDED % ("", "+fn", "-fn", 2) + " 3000", ""),
+        (ENDED % ("", "+start +select", "-start -select", 2) + " 3000", COMBO),
+        (ENDED % ("persist.gammaos.hotkeys.quit=BUTTON_R1", "+fn +r1", "-r1 -fn", 2) + " 3000", ""),
+        # The next hold, over the new game, is its own.
+        (ENDED % ("", "+fn", "-fn", 2) + " +fn 3100 -fn", "quit"),
+        # The same game still runs: quit as before, for an app with a launch and for one without.
+        ("sys.gammaos.nano.launch_time=1 +fn 3100 -fn", "quit"),
+        ("sys.gammaos.nano.launch_time=1 +start +select 3100", COMBO + " | quit"),
+        ("sys.gammaos.nano.launch_time=1 persist.gammaos.hotkeys.quit=BUTTON_R1 +fn +r1 1100", "quit"),
+    ],
     "what waited is forgotten, and no button is left stuck": [
         ("+fn +r1 menu -r1", ""),
         ("+start +select +r1 menu -r1", COMBO),
@@ -332,7 +348,7 @@ CASES.update({
     # "home": Nano comes to the front and the game is closed.
     "Back held alone always ends in Nano": [
         ("+back 3100 -back", "home"),
-        (SHARED + "+back 4700 -back", "hold to quit | home"),   # 1.5 s after its hold to quit
+        (SHARED + "+back 4700 -back", "quit | home"),   # 1.5 s after its hold to quit
         (SHARED + "show_overlay=1 +back 4700 -back", "+back | home | -back"),   # in Nano's menus too
         ("+r2 +back 3100 -back -r2", "home"),   # a button held since before is not pressed with it
         # Menu's own second code, on the handhelds whose Menu is Back.
@@ -345,7 +361,7 @@ CASES.update({
         (SHARED + "+back 2000 +r1 -r1 4700 -back", "save"),
         (SHARED + "show_overlay=1 +back +vol -vol 4700 -back", "+back | +vol | -vol | -back"),
         # The next press is a hold of its own.
-        (SHARED + "+back +vol -vol -back +back 4700 -back", "+vol | -vol | hold to quit | home"),
+        (SHARED + "+back +vol -vol -back +back 4700 -back", "+vol | -vol | quit | home"),
     ],
     "Back that doubles as the function button, let go in time": [
         (SHARED + "+back 300 -back", "back"),
@@ -374,6 +390,8 @@ class ChordRelease(util.TestCase):
         for mark, part in {
             "@FIELDS@": arrangement.block(pm, "    private final android.util.SparseBooleanArray mNanoChordKeys =",
                                           "    private ThimsyHotkeyController mNanoHotkeys;"),
+            "@HOLDS@": arrangement.block(pm, "    // The launch each of the two holds to quit, below, began over.",
+                                         "    // The launch running now: another one is another game"),
             "@METHODS@": "\n".join(method(s) for s in METHODS),
             "@BACKHOLD@": method("private void nanoBackHoldKey(boolean down, boolean sharedBack, boolean firstDown) {")
             + method("private void nanoBackHoldCancel() {")

@@ -14042,7 +14042,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          Slog.i(TAG, "GammaOS Nano: " + (keepAlive ? "leaving " + nanoAppPkg + " running"
                  : "killing " + nanoAppPkg) + " and returning to nano menu");
          // Set guard to prevent RootWindowContainer from launching anything
-@@ -2608,6 +2621,976 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2608,6 +2621,991 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
@@ -14233,12 +14233,20 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    // one after all, or to be let go of one it has (nanoGiveBack, nanoLetGo).
 +    private final KeyEvent[] mNanoMenuKeys = new KeyEvent[4];
 +    private ThimsyHotkeyController mNanoHotkeys;
-+    private final Runnable mNanoQuitHold = () -> nanoHotkeys().onAction(ThimsyHotkeyController.QUIT);
++    // The launch each of the two holds to quit, below, began over. The game can end by itself during the
++    // hold, and the button's release then stays with Nano's menu (drop_input), so the hold goes on: it
++    // must not quit a game started meanwhile.
++    private volatile String mNanoQuitHoldLaunch = "";
++    private volatile String mNanoHoldQuitLaunch = "";
++    private final Runnable mNanoQuitHold = () -> {
++        if (nanoLaunchId().equals(mNanoQuitHoldLaunch)) nanoHotkeys().onAction(ThimsyHotkeyController.QUIT);
++    };
 +    // Holding the Anbernic button, or the hotkey combo, on its own for this long quits the app, or
 +    // goes Home where the button is Android's HOME key.
 +    private static final long NANO_HOLD_QUIT_MS = ThimsyDeviceKeys.FUNCTION_HOLD_MS;
 +    private volatile boolean mNanoHoldHome;   // set with each post of mNanoHoldQuit
 +    private final Runnable mNanoHoldQuit = () -> {
++        if (!nanoLaunchId().equals(mNanoHoldQuitLaunch)) return;
 +        switch (ThimsyDeviceKeys.functionHold(mNanoHoldHome,
 +                SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true))) {
 +            case ThimsyDeviceKeys.FUNCTION_HOLD_QUIT:
@@ -14251,6 +14259,11 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                break;
 +        }
 +    };
++
++    // The launch running now: another one is another game ("" before the first since the boot).
++    private static String nanoLaunchId() {
++        return SystemProperties.get("sys.gammaos.nano.launch_time", "");
++    }
 +
 +    // The function button held 3 s where it is Android's HOME key: Home, as a Home press over an app
 +    // does in nano mode (nanoKillAppAndRestart, which leaves an app kept running in the background
@@ -14307,7 +14320,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +
 +                        @Override
 +                        public String launchId() {
-+                            return SystemProperties.get("sys.gammaos.nano.launch_time", "");
++                            return nanoLaunchId();
 +                        }
 +                    });
 +        }
@@ -14806,6 +14819,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        mHandler.removeCallbacks(mNanoQuitHold);
 +        if (SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true)
 +                && SystemProperties.getBoolean("persist.gammaos.hotkeys.quithold", true)) {
++            mNanoQuitHoldLaunch = nanoLaunchId();
 +            mHandler.postDelayed(mNanoQuitHold, 1000);
 +        }
 +    }
@@ -14897,6 +14911,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        }
 +        if (hotkeys && (act & ThimsyDeviceKeys.COMBO_START_HOLD) != 0) {
 +            mNanoHoldHome = false;
++            mNanoHoldQuitLaunch = nanoLaunchId();
 +            mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +        }
 +        if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) nanoGiveBack(s.give, event);
@@ -15019,7 +15034,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2636,6 +3619,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3634,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -15470,7 +15485,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      /**
       * Creates an accessor to HDMI control service that performs the operation of
       * turning on TV (optional) and switching input to us. If HDMI control service
-@@ -2758,26 +4185,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,26 +4200,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -15510,7 +15525,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      private boolean gammaNanoForeground() {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
-@@ -2818,6 +4243,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +4258,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -15533,7 +15548,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -3322,8 +4763,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3322,8 +4778,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
          mSettingsObserver = new SettingsObserver(mHandler);
  
@@ -15544,7 +15559,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // ESCAPE). A shell-injected key carries FLAG_VIRTUAL_HARD_KEY and is routed
          // as an Android hard key, not the keyboard ESC RetroArch's exit hotkey wants,
          // so the overlay cannot inject it itself. PWM's triggerVirtualKeypress from
-@@ -4646,21 +6087,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +6102,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -15567,7 +15582,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              }
          }
  
-@@ -4702,10 +6129,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +6144,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -15581,7 +15596,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6830,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6845,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -15615,7 +15630,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +6987,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +7002,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -15643,7 +15658,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +7153,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +7168,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -15735,7 +15750,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6273,7 +7791,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6273,7 +7806,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          final int action = event.getAction();
          if (action == KeyEvent.ACTION_DOWN) {
              // Ignore ONLY genuine auto-repeat (repeatCount>0). Do NOT also gate on
@@ -15744,7 +15759,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // release and re-grab its input devices, and that re-grab can swallow the F12 key-UP
              // of the swivel-back, leaving mGammaRotateDown stuck true. The next genuine
              // swivel-to-open then arrives as a fresh ACTION_DOWN (repeatCount==0) but was rejected
-@@ -6413,15 +7931,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7946,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -15760,7 +15775,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6727,6 +8236,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6727,6 +8251,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          int slash = target.indexOf('/');
          if (slash >= 0) pkg = target.substring(0, slash);
          if (pkg.isEmpty()) return;
@@ -15771,7 +15786,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          try {
              android.app.ActivityManager am = (android.app.ActivityManager)
                      mContext.getSystemService(Context.ACTIVITY_SERVICE);
-@@ -6740,6 +8253,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +8268,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -15807,7 +15822,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +8295,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +8310,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -15819,7 +15834,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +8307,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +8322,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -15830,7 +15845,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +8319,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +8334,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -15867,7 +15882,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +8340,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +8355,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -15875,7 +15890,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6843,21 +8359,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6843,21 +8374,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  // toggle, not an exit signal. Without this check, QR pause
                  // leaves pending_exit=1 and the handoff that follows takes the
                  // "immediate cleanup" branch instead of the normal launch path.
@@ -15898,7 +15913,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      android.os.SystemProperties.set(
                              "sys.gammaos.nano.pending_exit", "1");
                  }
-@@ -6868,9 +8375,363 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8390,365 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -16154,6 +16169,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                    mNanoChordDownMs = event.getEventTime();
 +                    mHandler.removeCallbacks(mNanoHoldQuit);
 +                    mNanoHoldHome = homeFunctionKey;
++                    mNanoHoldQuitLaunch = nanoLaunchId();
 +                    mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +                } else if (!down) {
 +                    mNanoChordArmed = false;
@@ -16228,6 +16244,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mNanoChordDownMs = event.getEventTime();
 +            mHandler.removeCallbacks(mNanoHoldQuit);
 +            mNanoHoldHome = homeFunctionKey;
++            mNanoHoldQuitLaunch = nanoLaunchId();
 +            mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +            return 0;
 +        }
@@ -16264,7 +16281,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8917,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8934,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -16279,7 +16296,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +8925,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +8942,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -16321,7 +16338,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +9150,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +9167,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -16329,7 +16346,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9391,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9408,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -16343,7 +16360,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9761,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9778,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -16358,7 +16375,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +10112,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +10129,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -16374,7 +16391,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +10169,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +10186,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -16384,7 +16401,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10647,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10664,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -16393,7 +16410,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10688,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10705,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -16404,7 +16421,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11765,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11782,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -17774,10 +17791,10 @@ index 00000000000..e02d7126546
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..425206994f0
+index 00000000000..c65db92e35f
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,580 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -18040,7 +18057,8 @@ index 00000000000..425206994f0
 +                Slog.w(TAG, "unknown driver " + driver);
 +                return;
 +        }
-+        // A graceful quit that did not close the app within timeout_ms falls back to "then".
++        // A graceful quit that did not close the app within timeout_ms falls back to "then". Not over
++        // another launch: the app did close, and the player has started a game in it again.
 +        final String then = spec.optString("then", "");
 +        if (!then.isEmpty() && pkg != null) {
 +            final JSONObject next = new JSONObject();
@@ -18048,8 +18066,11 @@ index 00000000000..425206994f0
 +                next.put("driver", then);
 +            } catch (Exception ignore) {
 +            }
++            final String launch = mHost.launchId();
 +            mHandler.postDelayed(() -> {
-+                if (pkg.equals(mHost.foregroundPackage())) run(next, action, pkg);
++                if (pkg.equals(mHost.foregroundPackage()) && Objects.equals(launch, mHost.launchId())) {
++                    run(next, action, pkg);
++                }
 +            }, spec.optInt("timeout_ms", 3000));
 +        }
 +    }
