@@ -1,6 +1,7 @@
 """Every universal hotkey runs as its button is let go (the owner, 2026-12-27: "hotkeys are always on key
 release"), and Start + Select + L1 + R1 runs none but opens the emulator's own menu: PhoneWindowManager's own
-text, cut out of the patch and run on the host with the keys a player presses. The rule itself is held to
+text, cut out of the patch and run on the host with the keys a player presses. Back's 3 s hold, which another
+key pressed with it ends, is run the same way. The rule itself is held to
 Nano's and thimsy-padd's cases by test_device_keys; this is what PhoneWindowManager makes of it: which keys
 the app gets, in which order, and when each action runs.
 """
@@ -17,7 +18,7 @@ POLICY = "frameworks/base/services/core/java/com/android/server/policy/"
 KEYCODES = {"BUTTON_A": 96, "BUTTON_B": 97, "BUTTON_X": 99, "BUTTON_Y": 100, "BUTTON_L1": 102, "BUTTON_R1": 103,
             "BUTTON_L2": 104, "BUTTON_R2": 105, "BUTTON_THUMBL": 106, "BUTTON_THUMBR": 107, "BUTTON_START": 108,
             "BUTTON_SELECT": 109, "F10": 140, "DPAD_UP": 19, "DPAD_DOWN": 20, "DPAD_LEFT": 21, "DPAD_RIGHT": 22,
-            "DPAD_CENTER": 23, "VOLUME_UP": 24, "VOLUME_DOWN": 25}
+            "DPAD_CENTER": 23, "VOLUME_UP": 24, "VOLUME_DOWN": 25, "BACK": 4, "BUTTON_MODE": 110}
 STUBS = {
     "com/android/server/policy/KeyEvent.java": """package com.android.server.policy;
 public final class KeyEvent {
@@ -49,6 +50,9 @@ public final class KeyEvent {
     public long getEventTime() { return time; }
     public long getEventTimeNanos() { return time * 1000000L; }
     public boolean isCanceled() { return cancelled; }
+    public int getRepeatCount() { return 0; }
+    // The one key with no keycode here: the second code a TrimUI Brick's Menu button may send.
+    public int getScanCode() { return code == KEYCODE_UNKNOWN ? 0x100 : 0; }
 }
 """ % ("\n".join(f"    public static final int KEYCODE_{n} = {c};" for n, c in KEYCODES.items()),
        "\n".join(f'            case "{n}": return {c};' for n, c in KEYCODES.items())),
@@ -77,6 +81,14 @@ public final class InputManagerService {
     }
 }
 """,
+    # As PhoneWindowManager's Back hold names them.
+    "android/os/SystemProperties.java": """package android.os;
+public final class SystemProperties {
+    public static boolean getBoolean(String k, boolean d) { return k.equals("sys.gammaos.minimal_boot") || d; }
+}
+""",
+    "android/os/SystemClock.java":
+        "package android.os;\npublic final class SystemClock { public static long uptimeMillis() { return 0; } }\n",
     # ThimsyDeviceKeys reads its table with org.json, which no key here asks for.
     "org/json/JSONException.java": "package org.json;\npublic class JSONException extends Exception { }\n",
     "org/json/JSONArray.java": """package org.json;
@@ -134,6 +146,7 @@ METHODS = (
 
 # (what is pressed, what happens). The app's keys are +key and -key; the rest are the hotkeys.
 COMBO = "+start | +select"
+SHARED = "shared_back=1 "   # Back doubles as the function button (TrimUI Brick, RG405M, Retroid Pocket Classic)
 # Keeping L1 or R1 lets go of Start and Select in the app (the dispatcher cancels them), so they are given back first.
 AGAIN = COMBO + " | +start given from 7 | +select given from 7"
 MENU = "app=emulator_with_a_menu "   # an app whose hotkey profile has a "menu" action
@@ -315,6 +328,32 @@ CASES = {
 }
 
 
+CASES.update({
+    # "home": Nano comes to the front and the game is closed.
+    "Back held alone always ends in Nano": [
+        ("+back 3100 -back", "home"),
+        (SHARED + "+back 4700 -back", "hold to quit | home"),   # 1.5 s after its hold to quit
+        (SHARED + "show_overlay=1 +back 4700 -back", "+back | home | -back"),   # in Nano's menus too
+        ("+r2 +back 3100 -back -r2", "home"),   # a button held since before is not pressed with it
+        # Menu's own second code, on the handhelds whose Menu is Back.
+        (SHARED + "+back +menu2 4700 -menu2 -back", "+menu2 | home | -menu2"),
+    ],
+    "another key pressed while Back is held ends its hold": [
+        ("+back +vol -vol 3100 -back", "+vol | -vol"),
+        (SHARED + "+back +vol -vol +vol -vol 4700 -back", "+vol | -vol | +vol | -vol"),   # brightness
+        (SHARED + "+back +r1 4700 -r1 -back", "save"),
+        (SHARED + "+back 2000 +r1 -r1 4700 -back", "save"),
+        (SHARED + "show_overlay=1 +back +vol -vol 4700 -back", "+back | +vol | -vol | -back"),
+        # The next press is a hold of its own.
+        (SHARED + "+back +vol -vol -back +back 4700 -back", "+vol | -vol | hold to quit | home"),
+    ],
+    "Back that doubles as the function button, let go in time": [
+        (SHARED + "+back 300 -back", "back"),
+        (SHARED + "+back 1500 -back", "quick menu"),
+    ],
+})
+
+
 class ChordRelease(util.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -336,8 +375,14 @@ class ChordRelease(util.TestCase):
             "@FIELDS@": arrangement.block(pm, "    private final android.util.SparseBooleanArray mNanoChordKeys =",
                                           "    private ThimsyHotkeyController mNanoHotkeys;"),
             "@METHODS@": "\n".join(method(s) for s in METHODS),
+            "@BACKHOLD@": method("private void nanoBackHoldKey(boolean down, boolean sharedBack, boolean firstDown) {")
+            + method("private void nanoBackHoldCancel() {")
+            + arrangement.block(pm, "    private final Runnable mNanoBackHoldRunnable = () -> {", "\n    };\n")
+            + "\n    };\n",
+            "@HOLD@": arrangement.block(pm, "        if (nanoChordKey\n                && (keyCode == KeyEvent.KEYCODE_BACK\n",
+                                        "        // Thimsy: the Anbernic button, the device's function button"),
             "@RESET@": arrangement.block(pm, "        if (nanoChordKey && mNanoChordResetPending) {",
-                                         "        // Thimsy: over a running app Back acts when it is let go."),
+                                         "        // Thimsy: the rest of a button used in an Anbernic chord"),
             "@CHORDS@": arrangement.block(pm, "        // Thimsy: the rest of a button used in an Anbernic chord",
                                           "        // A trigger policy key ends here"),
         }.items():
@@ -345,8 +390,8 @@ class ChordRelease(util.TestCase):
             text = text.replace(mark, part)
         files = dict(STUBS)
         files["com/android/server/policy/PhoneWindowManager.java"] = text
-        files["com/android/server/policy/ThimsyDeviceKeys.java"] = arrangement.new_file(
-            patch, POLICY + "ThimsyDeviceKeys.java")
+        for name in ("ThimsyDeviceKeys.java", "ThimsyBackHold.java"):
+            files["com/android/server/policy/" + name] = arrangement.new_file(patch, POLICY + name)
         sources = []
         for rel, body in files.items():
             sources.append(os.path.join(cls.work, "src", rel))

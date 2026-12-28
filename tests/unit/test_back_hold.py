@@ -205,6 +205,11 @@ class BackHoldPlan(util.TestCase):
         self.assertIn("static final long HOLD_MS = 3000;", self.helper)
 
 
+    def test_every_key_pressed_with_back_ends_the_hold_but_menus_own_second_code(self):
+        """The TrimUI Brick's and the MagicX handhelds' Menu is their Back; its driver has BTN_0 for it too."""
+        for scan, ends in ((115, "true"), (0x130, "true"), (0, "true"), (0x100, "false")):   # Volume Up, A
+            self.assertEqual(self.run_check("endshold", str(scan)), ends, scan)
+
     # ---- launchhang (2026-12-09): a game that never drew a window is stopped, not "left saving" ----
 
     def test_a_game_that_never_drew_a_window_is_stopped_not_given_an_esc(self):
@@ -366,6 +371,8 @@ class BackHoldWiring(util.TestCase):
         run = arrangement.block(self.pm(), "    private final Runnable mNanoBackHoldRunnable", "    private static String nanoProp")
         self.assertIn("nanoKeyPhysicallyHeld(KeyEvent.KEYCODE_BACK)", run)
         self.assertIn("!keys.sharedBack && nanoAnbernicPhysicallyHeld()", run)
+        # Any other key pressed, a shared Back's included (test_chord_release runs it).
+        self.assertIn("&& ThimsyBackHold.endsHold(event.getScanCode())) {\n            nanoBackHoldCancel();\n", self.pm())
 
     def test_the_release_of_the_hold_is_not_a_back(self):
         body = self.go_home()
@@ -485,8 +492,6 @@ class BackHoldWiring(util.TestCase):
         # The request number starts above every number the properties still hold.
         raise_ = arrangement.block(pm, "    private long nanoBackHoldRaise()", "\n    private void nanoBackHoldGoHome")
         self.assertIn("sys.gammaos.nano.home_ack", raise_)
-        # Another key down while Back is held cancels the 3 s hold.
-        self.assertIn("nanoBackHoldCancel();", pm)
 
     def test_recovery_spares_the_app_that_was_sent_the_esc(self):
         pm = self.pm()

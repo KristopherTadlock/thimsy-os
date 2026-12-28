@@ -8,6 +8,7 @@ import java.util.Set;
  * Drives ThimsyBackHold from the command line (tests/unit/test_back_hold.py):
  *   plan main=<pkg|-> panel=<pkg|-> launched=<0|1> launch=<pkg|-> keep=<a,b|->
  *   never <pkg|->     escapp <pkg>     up <seq> <ack|->     fallback <failed>     delay <0|1>
+ *   endshold <scan code>
  *   esccheck <startAtHold|-> <startNow|->     (plan also takes drawn=<pkg|-> start=<ms> now=<ms>
  *   escsent=<pkg|->)     recover <pkg|-> <saving a,b|-> <keep a,b|->
  *   launchsaving <launched 0|1> <launchApp|-> <saving a,b|->     escofhold <sentMs> <downMs> <nowMs>
@@ -69,6 +70,7 @@ public final class BackHoldCheck {
             case "escapp": System.out.println(ThimsyBackHold.isEscApp(args[1])); break;
             case "up": System.out.println(ThimsyBackHold.nanoUp(Long.parseLong(args[1]), val(args[2]))); break;
             case "fallback": System.out.println(ThimsyBackHold.fallbackFor(Integer.parseInt(args[1]))); break;
+            case "endshold": System.out.println(ThimsyBackHold.endsHold(Integer.parseInt(args[1]))); break;
             case "delay": System.out.println(ThimsyBackHold.guaranteeDelayMs(args[1].equals("1"))); break;
             default: throw new IllegalArgumentException(args[0]);
         }

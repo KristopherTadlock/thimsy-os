@@ -32,6 +32,8 @@ final class SystemProperties {
     }
 }
 
+final class SingleKeyGestureDetector { static final long sDefaultLongPressTimeout = 500; }
+
 /** Delayed work on the test's own clock. */
 final class Handler {
     private static final class Post {
@@ -94,6 +96,8 @@ public final class PhoneWindowManager {
     private final Handler mHandler = new Handler();
     private final Object mInputManagerInternal = new Object();
     private final Object mNanoBackLock = new Object();
+    private boolean mNanoBackDown;
+    private long mNanoBackDownMs;
     private boolean mNanoBackUsed;
     private final Runnable mNanoBackLongPress = () -> { };
     private boolean mRetroarchSelectDown;
@@ -115,6 +119,30 @@ public final class PhoneWindowManager {
 @FIELDS@
     private ThimsyHotkeyController nanoHotkeys() { return mHotkeys; }
 
+    /** Back, and "shared_back=1" where it doubles as the function button (no function button then). */
+    private static final class NanoKeys {
+        final int[] back = {KeyEvent.KEYCODE_BACK};
+        final int[] emergency = back;
+        final boolean sharedBack = "1".equals(SystemProperties.get("shared_back", ""));
+        boolean isBack(int keyCode) { return contains(back, keyCode); }
+        static boolean contains(int[] a, int keyCode) {
+            for (int c : a) if (c == keyCode) return true;
+            return false;
+        }
+    }
+    private NanoKeys nanoKeys() { return new NanoKeys(); }
+    private volatile boolean mNanoBackHoldPending;
+    private volatile long mNanoBackHoldDownMs;
+    private volatile List<String> mNanoBackHoldLeft = java.util.Collections.emptyList();
+    private Handler nanoBackHoldHandler() { return mHandler; }
+    private void nanoBackHoldGoHome() {
+        mNanoBackUsed = true;
+        log.add("home");
+    }
+    private void nanoEmergencyHoldKey(boolean down) { }
+    private boolean hasLongPressOnBackBehavior() { return false; }
+@BACKHOLD@
+
     // What the class asks of the rest of system_server.
     private String getForegroundAppPackageName() { return SystemProperties.get("app", "").replace('_', ' '); }
     private final Set<Integer> mHeld = new HashSet<>();
@@ -123,8 +151,15 @@ public final class PhoneWindowManager {
     private boolean nanoComboOverApp(int policyFlags) {
         return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", "")) && nanoOverApp(policyFlags);
     }
+    private boolean nanoAnbernicOverApp(int policyFlags) { return nanoOverApp(policyFlags); }
     private boolean nanoKeyPhysicallyHeld(int keyCode) { return mHeld.contains(keyCode); }
-    private boolean nanoAnbernicPhysicallyHeld() { return mHeld.contains(KeyEvent.KEYCODE_F10); }
+    private boolean nanoAnyPhysicallyHeld(int[] keyCodes) {
+        for (int code : keyCodes) if (mHeld.contains(code)) return true;
+        return false;
+    }
+    private boolean nanoAnbernicPhysicallyHeld() {
+        return mHeld.contains(nanoKeys().sharedBack ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_F10);
+    }
     private boolean gammaAnbernicPhysicallyHeld() { return nanoAnbernicPhysicallyHeld(); }
     private int nanoComboController(KeyEvent event) { return event.getDeviceId(); }
     private int nanoPadDeviceFor(int deviceId) { return PAD; }
@@ -156,9 +191,11 @@ public final class PhoneWindowManager {
         final int keyCode = event.getKeyCode();
         final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         final boolean nanoChordKey = true;
-        final boolean sharedBackKey = false;
+        final NanoKeys nanoKeys = nanoKeys();
+@HOLD@
+        final boolean sharedBackKey = nanoKeys.sharedBack && nanoKeys.isBack(keyCode);
         final boolean homeFunctionKey = false;
-        final boolean anbernicKey = keyCode == KeyEvent.KEYCODE_F10;
+        final boolean anbernicKey = keyCode == KeyEvent.KEYCODE_F10 || sharedBackKey;
         if (anbernicKey) {
             final boolean fresh = down && event.getEventTime() == event.getDownTime();
             mNanoFnHoldOwnedByNano = ThimsyDeviceKeys.functionHoldOwnedByNano(mNanoFnHoldOwnedByNano,
@@ -175,6 +212,9 @@ public final class PhoneWindowManager {
     private static final Map<String, Integer> KEYS = new HashMap<>();
     static {
         KEYS.put("fn", KeyEvent.KEYCODE_F10);
+        KEYS.put("back", KeyEvent.KEYCODE_BACK);
+        KEYS.put("vol", KeyEvent.KEYCODE_VOLUME_UP);
+        KEYS.put("menu2", KeyEvent.KEYCODE_UNKNOWN);   // scan code 0x100 (the KeyEvent stand-in)
         KEYS.put("start", KeyEvent.KEYCODE_BUTTON_START);
         KEYS.put("select", KeyEvent.KEYCODE_BUTTON_SELECT);
         KEYS.put("l1", KeyEvent.KEYCODE_BUTTON_L1);
