@@ -8,12 +8,14 @@
 //   - wpa_supplicant disabling the network (CTRL-EVENT-SSID-TEMP-DISABLED) is Android's disable: a
 //     refused key (WRONG_KEY, AUTH_FAILED) is the wrong password, NO_IP no address, and any other
 //     reason the last refusal seen (an access point's rejection, or "not found"), else unknown;
-//   - an access point refusing the key (CTRL-EVENT-AUTH-REJECT) is the wrong password at once, as
-//     nanowifi::failFromWpaEvent maps it;
-//   - "not found" (each scan without the network) and an association rejection count only from the
-//     third in a row, as Android disables a network only after repeated ones: one scan that missed a
-//     network just turned on must not end the wait.
-// A connection to the network clears it. Pure: the Linux network test runs it as it is.
+//   - an access point refusing the key itself (a CTRL-EVENT-AUTH-REJECT that proves it wrong,
+//     nanowifi::authRejectProvesWrongKey) is the wrong password at once;
+//   - "not found" (each scan without the network) and an access point turning the device away (an
+//     association rejection, or any other AUTH-REJECT) count only from the third in a row, as Android
+//     disables a network only after repeated ones: one scan that missed a network just turned on must
+//     not end the wait. Fewer before the time runs out is a timeout.
+// A wrong password stays the cause: wpa_supplicant keeps trying, and after some more refusals disables the
+// network with CONN_FAILED. A connection to the network clears it. Pure: the Linux network test runs it as it is.
 #pragma once
 
 #include <string>
@@ -40,7 +42,7 @@ class WpaJoinTally {
             return;
         }
         const nanowifi::Fail f = nanowifi::failFromWpaEvent(line);
-        if (f == nanowifi::Fail::None) return;
+        if (f == nanowifi::Fail::None || fail_ == nanowifi::Fail::WrongPassword) return;
         if (has("CTRL-EVENT-SSID-TEMP-DISABLED")) {
             if (!eventSsid.empty() && eventSsid != ssid_) return;   // another network's
             if (f == nanowifi::Fail::Unknown && last_ != nanowifi::Fail::None) fail_ = last_;

@@ -48,6 +48,7 @@
 #include "actions/Network.h"
 #include "actions/Run.h"
 #include "actions/SystemActions.h"
+#include "actions/WpaJoinEvents.h"
 #include "compat_test_util.h"
 #include "platform/seams/WiredNet.h"
 
@@ -676,6 +677,39 @@ TEST_F(NetworkTest, JoinFailureCauseFromEvents) {
     ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-ASSOC-REJECT bssid=00:11:22:33:44:55 status_code=17"));
     ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Home\" auth_failures=1 duration=10 reason=CONN_FAILED"));
     EXPECT_TRUE(reasonSoon(nanowifi::Fail::AssocRejected));
+}
+
+// PR 160: an access point that turns the device away (an address filter, no room) counts from the third
+// refusal in a row, at the authentication as at the association. It was a wrong password at the first.
+TEST(WpaJoinTally, AnAccessPointTurningTheDeviceAwayIsNoWrongPassword) {
+    const std::string refused = "CTRL-EVENT-AUTH-REJECT 00:11:22:33:44:55 auth_type=0 auth_transaction=2 status_code=1";
+    nanolinux::net::WpaJoinTally t("Home");
+    t.add(refused, "");
+    t.add("CTRL-EVENT-ASSOC-REJECT bssid=00:11:22:33:44:55 status_code=17", "");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::None);   // not yet: the join's time may run out first
+    t.add(refused, "");
+    EXPECT_EQ(t.fail(), nanowifi::Fail::AssocRejected);
+    t.add("CTRL-EVENT-CONNECTED - Connection to 00:11:22:33:44:55 completed", "");   // let in after all
+    EXPECT_EQ(t.fail(), nanowifi::Fail::None);
+}
+
+// A wrong key is the cause at once and stays it: wpa_supplicant goes on trying during the join's wait, and
+// what follows (more refusals, the network disabled with CONN_FAILED) hid it.
+TEST(WpaJoinTally, AWrongKeyStaysTheCause) {
+    const std::string connFailed =
+            "CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Home\" auth_failures=1 duration=10 reason=CONN_FAILED";
+    nanolinux::net::WpaJoinTally wpa3("Home");
+    wpa3.add("CTRL-EVENT-AUTH-REJECT 00:11:22:33:44:55 auth_type=3 auth_transaction=2 status_code=15", "");
+    EXPECT_EQ(wpa3.fail(), nanowifi::Fail::WrongPassword);
+    wpa3.add(connFailed, "Home");
+    EXPECT_EQ(wpa3.fail(), nanowifi::Fail::WrongPassword);
+
+    nanolinux::net::WpaJoinTally wpa2("Home");
+    wpa2.add("CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Home\" auth_failures=1 duration=10 reason=WRONG_KEY", "Home");
+    EXPECT_EQ(wpa2.fail(), nanowifi::Fail::WrongPassword);
+    wpa2.add("CTRL-EVENT-ASSOC-REJECT bssid=00:11:22:33:44:55 status_code=1", "");
+    wpa2.add(connFailed, "Home");
+    EXPECT_EQ(wpa2.fail(), nanowifi::Fail::WrongPassword);
 }
 
 // nano-144 wifiSavedNow: a refused key forgets only a network that never connected. Linux keeps the

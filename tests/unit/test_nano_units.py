@@ -1741,7 +1741,8 @@ class HostTests(util.TestCase):
                      "ANetworkThatConnectedBeforeGetsTheLongerWait", "ThePageNeverWaitsForever",
                      "OnlyANewNetworkWithAWrongKeyIsForgotten", "OnlyAKeyProblemAsksForThePasswordAgain",
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
-                     "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
+                     "WpaSupplicantEventsMapToTheSameCauses",
+                     "AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
 
     def test_wifi_radio(self):
