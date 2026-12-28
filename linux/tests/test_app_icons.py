@@ -106,6 +106,29 @@ class ShippedApps(unittest.TestCase):
                 self.assertEqual(len(recipes), 1, recipes)
                 self.assertIn("/" + picture.strip("`"), recipes[0].read_text(encoding="utf-8"))
 
+    def test_the_linux_images_fonts_and_programs_are_credited(self):
+        """ATTRIBUTION.md is for both images: a font thimsy-fonts installs, with its release, and the
+        programs that come with art of their own, each app of the Applications list among them."""
+        text = (LINUX.parent / "ATTRIBUTION.md").read_text(encoding="utf-8")
+        section = text.split("## The Linux image's fonts and programs\n", 1)[1].split("\n## ", 1)[0]
+        mk = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        target = mk.split("define THIMSY_FONTS_INSTALL_TARGET_CMDS", 1)[1].split("endef", 1)[0]
+        fonts = re.findall(r"INSTALL_ONE,[^,]*,([\w.-]+)\)", target)
+        self.assertGreater(len(fonts), 4)
+        for name in fonts:
+            with self.subTest(font=name):
+                self.assertIn("`%s`" % name, section)
+        for version in re.findall(r"(?m)^THIMSY_FONTS_(?:NOTO_\w+_)?VERSION = ([\d.]+)$", mk):
+            self.assertRegex(section, r"(?m)^\| [\w ]+ %s \|" % re.escape(version))
+        for package in re.findall(r"(?m)^\|[^|]*\| `([\w-]+)` \| https://", section):
+            self.assertTrue((LINUX / "package" / package).is_dir(), package)
+        apps = [p.parent.name for p in LINUX.glob("package/*/*.mk") if INSTALL.search(p.read_text(encoding="utf-8"))]
+        self.assertGreater(len(apps), 4)
+        for package in apps:
+            # RetroArch's art is a package of its own.
+            package = "retroarch-assets" if package == "retroarch" else package
+            self.assertIn("| `%s` |" % package, section)
+
     def test_nano_asks_one_place_for_an_apps_icon(self):
         # A view that builds Android's path itself shows no icon on Linux (NanoAppIcons.h's Source knows it).
         nano = LINUX.parent / "nano"

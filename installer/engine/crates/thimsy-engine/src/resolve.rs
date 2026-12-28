@@ -353,7 +353,7 @@ pub fn resolve(
         );
     }
 
-    let install = d.install_on(host);
+    let install = install_here(d, host);
     let (available, unavailable_reason) = if !d.buildable() && d.linux.is_some() {
         (false, Some(linux_card_text(d)))
     } else if !d.buildable() {
@@ -437,11 +437,23 @@ fn linux_card_text(d: &Device) -> String {
         .replace("{device}", &d.name)
 }
 
+/// How this computer can install the device: as the catalog says for `host`,
+/// but not at all from a PC its USB driver doesn't run on.
+pub fn install_here(d: &Device, host: Host) -> InstallSupport {
+    if crate::drivers::no_driver_for_arm(d, host) {
+        return InstallSupport::None;
+    }
+    d.install_on(host)
+}
+
 /// The "use Windows" message for a device this computer can't install. A
 /// device Windows can't install either (a Linux card) names Linux.
 pub fn host_text(d: &Device, host: Host) -> String {
     if d.linux.is_some() && d.install_on(Host::Windows) == InstallSupport::None {
         return linux_card_text(d);
+    }
+    if crate::drivers::no_driver_for_arm(d, host) {
+        return crate::drivers::arm_text(d);
     }
     let t = d
         .host_message
@@ -458,6 +470,9 @@ pub fn require_host(d: &Device, host: Host) -> Result<()> {
         return Err(EngineError::new(Code::UnsupportedHost, host_text(d, host))
             .hint("Use a Windows PC")
             .into());
+    }
+    if crate::drivers::no_driver_for_arm(d, host) {
+        return Err(crate::drivers::arm_error(d));
     }
     Ok(())
 }

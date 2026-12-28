@@ -386,16 +386,16 @@ pub struct WorkspaceLock {
 /// Name of the lock file in a workspace.
 pub const LOCK_FILE: &str = ".thimsy.lock";
 
-/// Takes the workspace lock, or fails with `busy` when another run holds it.
-pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
-    fs::create_dir_all(workspace).with_context(|| format!("creating {}", workspace.display()))?;
-    let path = workspace.join(LOCK_FILE);
+/// Takes an exclusive lock on the file at `path` (made when it isn't
+/// there), held until the file is closed: so also when the engine crashes,
+/// is killed or loses power. `None`: another run holds it.
+pub(crate) fn lock_file(path: &Path) -> Result<Option<File>> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&path)
+        .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
     // A lock just released may still be held for a moment by a process
     // that was being started as it was dropped (fork copies descriptors
@@ -411,8 +411,20 @@ pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
         }
     };
     match got {
-        Ok(()) => Ok(WorkspaceLock { _file: file }),
-        Err(fs4::TryLockError::WouldBlock) => Err(EngineError::new(
+        Ok(()) => Ok(Some(file)),
+        Err(fs4::TryLockError::WouldBlock) => Ok(None),
+        Err(fs4::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", path.display()))
+        }
+    }
+}
+
+/// Takes the workspace lock, or fails with `busy` when another run holds it.
+pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
+    fs::create_dir_all(workspace).with_context(|| format!("creating {}", workspace.display()))?;
+    match lock_file(&workspace.join(LOCK_FILE))? {
+        Some(file) => Ok(WorkspaceLock { _file: file }),
+        None => Err(EngineError::new(
             Code::Busy,
             format!(
                 "another Thimsy Installer task is using {}",
@@ -421,9 +433,6 @@ pub fn lock_workspace(workspace: &Path) -> Result<WorkspaceLock> {
         )
         .hint("Another Thimsy Installer task is using this workspace. Wait for it to finish, or close the other installer window.")
         .into()),
-        Err(fs4::TryLockError::Error(e)) => {
-            Err(e).with_context(|| format!("locking {}", path.display()))
-        }
     }
 }
 
