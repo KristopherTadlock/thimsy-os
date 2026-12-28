@@ -35,6 +35,7 @@
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
 #include "NanoThaiMarks.h"  // the room a tone mark needs above its line
+#include "NanoMenuAccent.h" // menuaccent: which colour the Minima look has
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWizText.h"    // wiztext: where the texts of the network and Bluetooth wizard go
 #include "NanoOskText.h"    // nanoosk::visibleText: the end of a long value in the wizard's text field
@@ -10464,16 +10465,16 @@ bool NanoMenu::ps3SwatchColor(int ci, float& r, float& g, float& b) const {
     return true;
 }
 
-// Minima accent colour: follows the shared "Colour" theme setting (mPs3ColorIdx) exactly like the
-// XMB, but defaults to NextUI's signature berry #9B2257 when the setting is left at "Original"
-// (index 0) or unset, so Minima reads as NextUI out of the box. Uses the saturated (sr,sg,sb) set
-// for a bold NextUI-style accent. Defined here because kPs3ColorOpts is file-static.
+// Minima accent colour: follows the shared "Colour" theme setting (mPs3ColorIdx), with one fixed red
+// (menuaccent::kOriginal) at "Original" (index 0) or unset. Uses the saturated (sr,sg,sb) set for a
+// bold NextUI-style accent. Defined here because kPs3ColorOpts is file-static.
 void NanoMenu::minimaAccent(float& r, float& g, float& b) const {
-    int idx = mPs3ColorIdx;
-    if (idx == kPs3ColorCount && customAccentRGB(r, g, b)) return;   // "Custom..." accent (user hex)
-    if (idx <= 0 || idx >= kPs3ColorCount) {   // "Original" -> the XMB's auto per-month hue (as a vivid accent)
-        float c[3]; ps3bg::accentColor(c);
-        r = c[0]; g = c[1]; b = c[2];
+    const int idx = mPs3ColorIdx;
+    const bool custom = idx == kPs3ColorCount && customAccentRGB(r, g, b);   // "Custom..." accent (user hex)
+    const menuaccent::Source from = menuaccent::source(idx, kPs3ColorCount, custom);
+    if (from == menuaccent::Source::Custom) return;
+    if (from == menuaccent::Source::Original) {
+        r = menuaccent::kOriginal.r; g = menuaccent::kOriginal.g; b = menuaccent::kOriginal.b;
         return;
     }
     r = kPs3ColorOpts[idx].sr; g = kPs3ColorOpts[idx].sg; b = kPs3ColorOpts[idx].sb;  // manual preset (saturated)

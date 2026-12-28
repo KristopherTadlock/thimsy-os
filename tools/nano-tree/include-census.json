@@ -1496,6 +1496,7 @@
     "nano:NanoLaunchCommit.h",
     "nano:NanoListMove.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
@@ -1601,6 +1602,7 @@
     "nano:NanoAbxy.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
@@ -7025,6 +7027,12 @@
     "nano:NanoMediaKeys.h"
    ]
   },
+  "test/unit/NanoMenuAccent_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuAccent.h"
+   ]
+  },
   "test/unit/NanoMenuBackdrop_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11361,6 +11369,12 @@
    "needs": {}
   },
   "test/unit/NanoMediaKeys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMenuAccent_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

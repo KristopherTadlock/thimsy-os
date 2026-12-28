@@ -55,11 +55,9 @@ static float minimaValueMaxW(float avail, float labelW, float valueW, float sc) 
     return std::max(avail * 0.40f, avail - std::min(labelW, avail * 0.45f) - gap);
 }
 
-// Resolve the Minima accent colour. Follows the shared "Colour" theme setting (mPs3ColorIdx /
-// kPs3ColorOpts) exactly like the XMB, so the user's colour choice drives it. When left at
-// "Original" (index 0) it defaults to NextUI's signature berry #9B2257 rather than the XMB's
-// per-month hue, so Minima looks like NextUI out of the box. (Defined in NanoMenuPS3Menu.cpp
-// where kPs3ColorOpts is visible.)
+// minimaAccent, the accent colour, follows the shared "Colour" theme setting (mPs3ColorIdx /
+// kPs3ColorOpts). At "Original" (index 0) it is one red all year (NanoMenuAccent.h), not the XMB
+// wave's colour of the month. (Defined in NanoMenuPS3Menu.cpp where kPs3ColorOpts is visible.)
 
 void NanoMenu::minimaSfxTick() {
     // Fire exactly one nav/drill/back sound per frame by diffing this frame's focus vs last.
@@ -237,8 +235,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         if (mCinfoAlpha > 0.001f) mDisplayDirty = true;
     }
 
-    float ar, ag, ab; minimaAccent(ar, ag, ab);   // accent = the Colour setting (berry by default)
-    // Accent-pill text: black on a light accent (Yellow/White/Lime...), white on a dark one (berry),
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // accent = the Colour setting (red by default)
+    // Accent-pill text: black on a light accent (Yellow/White/Lime...), white on a dark one (the red),
     // so the status/hint legends stay legible for every colour preset.
     const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
     const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;

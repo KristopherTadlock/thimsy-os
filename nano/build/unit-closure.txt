@@ -149,6 +149,7 @@ NanoPosterCache_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
+NanoMenuAccent_test	-	-
 NanoMenuSounds_test	-	-
 NanoRelaxed_test	-	-
 NanoSvg_test	-	-
