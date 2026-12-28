@@ -114,6 +114,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   corrections leave no letters behind; a caption held 10 to 16 s stays; CC3 shows no programme names.
 - [ ] **Network Shares (R-445).** Remove a connected share: it disconnects and leaves the list. Remove one that was never
   switched on. Change an NFS share with the path "/" to SMB and press Enabled: "Enter the share name on the server".
+- [ ] **The write buffer in a stall (R-449).** Copy several GB over MTP to a nearly full SD card and save in a game meanwhile:
+  the save takes a few seconds at most. A copy to a healthy card is as fast as in the last build.
+- [ ] **Quick Resume's preview at boot (R-449).** Move a stick and tap A and the D-pad while pads connect: nothing stays held.
+  A short Back tap does not cancel to the menu; Back held 3 s does.
 
 ## 4. Linux, RG ARC-D and RG ARC-S
 
@@ -604,6 +608,13 @@ device tests we need and we can do them later"). New ones are added here as the 
   it stays open (its picture may be turned: known).
 - [ ] **A full internal storage (R-445).** Network Shares > a share > Remove Share: "Cannot Save" shows and the share stays in
   the list. Free some space and remove it again: it goes.
+- [ ] **One overlay at a time (R-448).** One screen, a game running: the function button, then function + Start. The Quick Menu
+  stays alone, and one B returns to the game.
+- [ ] **Dual Screen on the ARC-D with a game on the monitor (R-448).** The function button twice: the Quick Menu opens on the
+  panel, then closes, and the game never pauses. The same with function + Start twice for Applications. With a Nano pop-up on
+  the panel, the function button opens the Quick Menu and the pop-up comes back after it closes.
+- [ ] **Dual Screen on an RG ARC-S (R-448).** A game running, the function button: the Quick Menu is on the monitor, the game is
+  paused, the controller works the menu and B returns to the game.
 
 ## 5. Other devices
 
@@ -624,3 +635,5 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 - [ ] Choose a language, then System default: everything goes back to the computer's language at once (R-146).
 - [ ] macOS: the card gets the right identifier (R-22).
+- [ ] `installer/tests/e2e.sh` twice in one workspace, before a release: ALL PASS both times, and the workspace's `jobs` folder
+  is untouched (R-449).
