@@ -3983,6 +3983,7 @@
   },
   "platform/linux/GamePause.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h"
    ]
   },

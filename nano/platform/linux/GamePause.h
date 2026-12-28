@@ -69,6 +69,7 @@
 #include <string>
 
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace gamepause {
@@ -78,7 +79,7 @@ constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
 // thimsy-stage's: "1" once the game was asked to end, "" from the next launch or the stage's exit
 // (linux/src/thimsy-stage/src/core/StageCore.h kKeyGameClosing; stage_core_test pins the name). A menu
 // raised meanwhile does not hold the game.
-constexpr const char* kClosingKey = "sys.thimsy.game.closing";
+constexpr const char* kClosingKey = thimsy::padd::kGameClosingKey;
 
 // The stage's socket: Options::stagePath when set, else $THIMSY_STAGE_SOCK, else kDefaultStagePath.
 std::string stagePath(const std::string& configured = std::string());

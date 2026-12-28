@@ -1268,8 +1268,8 @@ TEST(RouterSwitch, AnExitDueWhileTheOldGameStillSavesDoesNotEndTheSwitch) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    EXPECT_STREQ(kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
-    a.host.store[kGameClosingKey] = "1";   // its "close keep"
+    EXPECT_STREQ(pp::kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
+    a.host.store[pp::kGameClosingKey] = "1";   // its "close keep"
     a.router->tick(13000 * kMs);
     EXPECT_FALSE(a.host.called("stage close"));
 }
@@ -1287,7 +1287,7 @@ TEST(RouterSwitch, AQuitHeldWhileTheOldGameClosesEndsTheSwitchAtOnce) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    a.host.store[kGameClosingKey] = "1";
+    a.host.store[pp::kGameClosingKey] = "1";
     a.fn(1, 6000);
     a.router->tick(8000 * kMs);
     EXPECT_TRUE(a.host.called("stage close"));
