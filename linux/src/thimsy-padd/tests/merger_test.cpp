@@ -647,13 +647,17 @@ TEST(MergeRoom, ADirectInputPadWithADualShock4sAxes) {
     EXPECT_FALSE(w.event(EV_ABS, ABS_Z, 255));
     EXPECT_TRUE(w.event(EV_ABS, ABS_RX, 255));
 
-    // The same pad on PS3 has no ABS_RX: the right stick as before, the triggers its keys.
-    hori.abs.erase(ABS_RX);
+    // A Saitek Cyborg with a fifth axis between them (SDL: the right stick on a2 and a4), and the HORIPAD on
+    // PS3 with none: the right stick as before, the triggers their keys.
     hori.abs.erase(ABS_RY);
-    const MergedRoutes ps3 = mergedRoutes(hori, m.layout(), 4, android::bmap::PadCodes::DirectInput);
-    std::map<uint16_t, uint16_t> axes;
-    for (const AxisMap& a : ps3.axes) axes[a.code] = a.to;
-    EXPECT_EQ(axes, (std::map<uint16_t, uint16_t>{{ABS_X, ABS_X}, {ABS_Y, ABS_Y}, {ABS_Z, ABS_RX}, {ABS_RZ, ABS_RY}}));
+    for (int pad = 0; pad < 2; ++pad) {
+        const MergedRoutes routes = mergedRoutes(hori, m.layout(), 4, android::bmap::PadCodes::DirectInput);
+        std::map<uint16_t, uint16_t> axes;
+        for (const AxisMap& a : routes.axes) axes[a.code] = a.to;
+        EXPECT_EQ(axes,
+                  (std::map<uint16_t, uint16_t>{{ABS_X, ABS_X}, {ABS_Y, ABS_Y}, {ABS_Z, ABS_RX}, {ABS_RZ, ABS_RY}}));
+        hori.abs.erase(ABS_RX);
+    }
 }
 
 // A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's

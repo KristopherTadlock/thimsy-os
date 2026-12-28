@@ -187,7 +187,9 @@ TEST(PadStandard, APadInDirectInputOrder) {
             // PowerA's and PDP's Switch pads, the HORIPAD 4 (PS4, PS3), a Fighting Commander, a Qanba and a Mad
             // Catz stick.
             {0x20d6, 0xa711}, {0x20d6, 0xa713}, {0x0e6f, 0x0180}, {0x0e6f, 0x0187}, {0x0f0d, 0x0066},
-            {0x0f0d, 0x006e}, {0x0f0d, 0x0084}, {0x2c22, 0x2500}, {0x0738, 0x8480}};
+            {0x0f0d, 0x006e}, {0x0f0d, 0x0084}, {0x2c22, 0x2500}, {0x0738, 0x8480},
+            // A line with a trigger or a stick click on an axis, and Bigben's PS3 pad, whose driver we do not build.
+            {0x0738, 0x8838}, {0x06a3, 0xf622}, {0x06a3, 0xf518}, {0x146b, 0x0902}};
     for (const auto& id : kPads) {
         SCOPED_TRACE(id[1]);
         const PadCodes c = padCodesFor(3, id[0], id[1], "hid-generic", "");
@@ -207,6 +209,8 @@ TEST(PadStandard, APadInDirectInputOrder) {
     EXPECT_EQ(padCodesFor(3, 0x0f0d, 0x0001, "hid-generic", ""), PadCodes::XInput);
     // Their Xbox pads are xpad's, whatever the table says.
     EXPECT_EQ(padCodesFor(3, 0x20d6, 0xa711, "xpad", ""), PadCodes::XInput);
+    // A kernel with hid-bigbenff.c: it renumbers the pad's buttons as gamepad.rst has them.
+    EXPECT_EQ(padCodesFor(3, 0x146b, 0x0902, "bigben", ""), PadCodes::Standard);
 }
 
 // Every pad of the table by the line that put it there: each button SDL_GameControllerDB names is at its place
@@ -236,6 +240,8 @@ TEST(PadStandard, EveryDirectInputPadByItsOwnLine) {
         const PadCodes c = padCodesFor(3, vendor, product, "hid-generic", "");
         EXPECT_EQ(c, PadCodes::DirectInput);
         proved.insert(((uint32_t)vendor << 16) | (uint32_t)product);
+        // A line may name a button twice (06a3:f518's R1 is b6 and b5): one of the two is the family's.
+        std::map<std::string, bool> right;
         std::istringstream fields(line);
         std::string field;
         while (std::getline(fields, field, ',')) {
@@ -243,8 +249,10 @@ TEST(PadStandard, EveryDirectInputPadByItsOwnLine) {
             if (colon == std::string::npos || field.compare(colon + 1, 1, "b") != 0) continue;
             const auto at = kFields.find(field.substr(0, colon));
             if (at == kFields.end()) continue;
-            EXPECT_EQ(physOf(c, 304 + atoi(field.c_str() + colon + 2)), at->second) << field;
+            if (physOf(c, 304 + atoi(field.c_str() + colon + 2)) == at->second) right[at->first] = true;
+            else right.emplace(at->first, false);
         }
+        for (const auto& r : right) EXPECT_TRUE(r.second) << r.first;
     }
     EXPECT_EQ(proved, std::set<uint32_t>(std::begin(kDirectInputPads), std::end(kDirectInputPads)));
 }

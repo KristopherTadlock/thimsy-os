@@ -357,7 +357,7 @@ def directinput_ids():
 
 
 def proof_lines():
-    """directinput.txt: {(vendor, product): [the fields of an SDL line, or a key layout's name]}."""
+    """directinput.txt: {(vendor, product): [the fields of an SDL line ({name: [values]}), or a key layout's name]}."""
     out = {}
     for line in read(DIRECTINPUT).splitlines():
         if line.startswith("#"):
@@ -367,7 +367,9 @@ def proof_lines():
             out.setdefault((int(m.group(1), 16), int(m.group(2), 16)), []).append(m.group(3))
             continue
         guid = bytes.fromhex(line[:32])
-        fields = dict(f.split(":", 1) for f in line.split(",")[2:] if ":" in f)
+        fields = {}
+        for name, value in (f.split(":", 1) for f in line.split(",")[2:] if ":" in f):
+            fields.setdefault(name, []).append(value)
         out.setdefault((guid[4] | guid[5] << 8, guid[8] | guid[9] << 8), []).append(fields)
     return out
 
@@ -502,16 +504,26 @@ class PadCodesTest(unittest.TestCase):
             for fields in lines:
                 if isinstance(fields, str):
                     continue
-                self.assertLessEqual({"a", "b", "x", "y"}, set(fields), ident)
+                for name in "abxy":
+                    self.assertEqual(fields.get(name), [want[name]], ident)
                 for name, button in want.items():
-                    if name in fields:
-                        self.assertIn(fields[name], (button, {"lefttrigger": "a3", "righttrigger": "a4"}.get(name)),
-                                      (ident, name))
-                # The axes mergedRoutes gives the family: no pad of it has its right stick on ABS_RX and ABS_RY,
-                # and one with trigger axes has a stick on a2 and a5 (ABS_Z and ABS_RZ of six) or none.
-                self.assertNotEqual((fields.get("rightx"), fields.get("righty")), ("a3", "a4"), ident)
-                if fields.get("lefttrigger") == "a3":
-                    self.assertIn((fields.get("rightx"), fields.get("righty")), (("a2", "a5"), (None, None)), ident)
+                    # A trigger or a stick click given as an axis says nothing of the buttons.
+                    buttons = [v for v in fields.get(name, []) if re.fullmatch(r"b\d+", v)]
+                    if buttons:
+                        self.assertIn(button, buttons, (ident, name))
+                # The axes mergedRoutes gives the family: a pad with a DualShock 4's triggers has a stick on a2 and
+                # a5 (ABS_Z and ABS_RZ of six) or none, and none with six has it on a3 and a4 (ABS_RX and ABS_RY).
+                stick = (fields.get("rightx"), fields.get("righty"))
+                if fields.get("lefttrigger") == ["a3"]:
+                    self.assertIn(stick, ((["a2"], ["a5"]), (None, None)), ident)
+                if any(v.endswith("a5") for values in fields.values() for v in values):
+                    self.assertNotEqual(stick, (["a3"], ["a4"]), ident)
+        # Pads that a line with a trigger or a stick click on an axis proves, and Bigben's PS3 pad, whose driver our
+        # image does not build.
+        self.assertLessEqual({(0x0738, 0x8838), (0x06A3, 0xF622), (0x06A3, 0xF518), (0x146B, 0x0902)}, set(ids))
+        # The table names pads by hid-generic's word: with that driver built, its own name decides.
+        self.assertEqual(pad_codes_for(0x146B, 0x0902, "hid-generic", ""), "DirectInput")
+        self.assertEqual(pad_codes_for(0x146B, 0x0902, "bigben", ""), "Standard")
 
     def test_pads_whose_driver_only_adds_rumble(self):
         self.assertEqual(pad_codes_for(0x046D, 0xC219, "logitech", ""), "DirectInput")

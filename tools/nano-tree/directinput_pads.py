@@ -6,12 +6,12 @@ pads of other makers number them left, bottom, right, top, L1, R1, L2, R2, Selec
 do is read from two places, one line for each id:
 
 - the Linux lines of SDL_GameControllerDB (--db, a gamecontrollerdb.txt): x:b0, a:b1, b:b2, y:b3, and no other
-  button of the line where the order does not have it;
+  button of the line where the order does not have it (a trigger or a stick click given as an axis is none);
 - AOSP's key layouts (--layouts, a folder of Vendor_*_Product_*.kl): 304 BUTTON_X, 305 BUTTON_A, 306 BUTTON_B,
   307 BUTTON_Y.
 
 Left out, each with its reason on stderr: an id a driver of the kernel claims (--kernel, a source tree: its
-drivers/hid id tables and xpad.c's), an id whose lines do not agree, and Sony's, Nintendo's and 8BitDo's pads
+drivers/hid id tables and xpad.c's, but for NOT_BUILT), an id whose lines do not agree, and Sony's, Nintendo's and 8BitDo's pads
 (hidGenericCodes has them by themselves).
 
     python3 -B tools/nano-tree/directinput_pads.py --db gamecontrollerdb.txt --kernel linux-7.3.5 \\
@@ -32,15 +32,16 @@ ORDER = {"x": "b0", "a": "b1", "b": "b2", "y": "b3", "leftshoulder": "b4", "righ
          "lefttrigger": "b6", "righttrigger": "b7", "back": "b8", "start": "b9", "leftstick": "b10",
          "rightstick": "b11"}
 FACES = ("a", "b", "x", "y")
-# A trigger that is an axis: only where a DualShock 4 has it (ABS_RX, ABS_RY), as core/Merger.cpp's
-# mergedRoutes reads this family.
-TRIGGER_AXES = {"lefttrigger": "a3", "righttrigger": "a4"}
 # hidGenericCodes has these makers' pads by themselves. 8000:1002 is 8BitDo's NES30 with a made-up id.
 MAKERS = {0x054C: "Sony", 0x057E: "Nintendo", 0x2DC8: "8BitDo"}
 IDS = {(0x8000, 0x1002): "8BitDo"}
 # The F710 is claimed by hid-lg.c, which adds rumble and leaves the buttons as they are: padCodesFor asks this
 # table for it too.
 BUTTONS_LEFT_ALONE = {(0x046D, 0xC219)}
+# Drivers our images do not build (linux/gpl/generated/rk3566/linux/config, linux/board's fragments), so hid-generic
+# has their pads. Bigben's 146b:0902: the maker's descriptor at the top of the file is a Game Pad's, buttons 1 to
+# 13. A kernel with the driver renumbers them as gamepad.rst has them, and padCodesFor then goes by its name.
+NOT_BUILT = {"hid-bigbenff.c"}
 
 
 def read(path):
@@ -49,7 +50,8 @@ def read(path):
 
 
 def sdl_lines(path):
-    """[(vendor, product, fields, line)] of the Linux lines whose GUID has the ids."""
+    """[(vendor, product, fields, line)] of the Linux lines whose GUID has the ids; fields: {name: [values]}, for
+    some lines name a button twice."""
     out = []
     for line in read(path).splitlines():
         parts = line.strip().split(",")
@@ -58,7 +60,9 @@ def sdl_lines(path):
         g = bytes.fromhex(parts[0])
         if g[6:8] != b"\0\0" or g[10:12] != b"\0\0":
             continue  # a name's letters, no ids
-        fields = dict(p.split(":", 1) for p in parts[2:] if ":" in p)
+        fields = {}
+        for name, value in (p.split(":", 1) for p in parts[2:] if ":" in p):
+            fields.setdefault(name, []).append(value)
         out.append((g[4] | g[5] << 8, g[8] | g[9] << 8, fields, line.strip()))
     return out
 
@@ -66,12 +70,13 @@ def sdl_lines(path):
 def misfit(fields):
     """The first button of a line that is not where the order has it; "" when they all are."""
     for name, button in ORDER.items():
-        got = fields.get(name, "")
-        if got == button or (got == "" and name not in FACES) or got == TRIGGER_AXES.get(name):
-            continue
-        return "%s:%s" % (name, got)
-    if fields.get("rightx") == "a3" and fields.get("righty") == "a4":
-        return "the right stick on a3 and a4"
+        got = [v for v in fields.get(name, []) if re.fullmatch(r"b\d+", v)]
+        if button not in got and (got or name in FACES):
+            return "%s:%s" % (name, ",".join(got))
+    # Of six axes, core/Merger.cpp's mergedRoutes gives this family a3 and a4 (ABS_RX, ABS_RY) as triggers.
+    if fields.get("rightx") == ["a3"] and fields.get("righty") == ["a4"] and any(
+            v.endswith("a5") for values in fields.values() for v in values):
+        return "the right stick on a3 and a4 of six"
     return ""
 
 
@@ -91,7 +96,8 @@ def layout_ids(folder):
 def kernel_claims(root):
     """{(vendor, product or -1 for all): {source files}} of the kernel's HID drivers and xpad.c."""
     hid = os.path.join(root, "drivers", "hid")
-    files = [f for f in sorted(glob.glob(os.path.join(hid, "*.c"))) if os.path.basename(f) != "hid-quirks.c"]
+    files = [f for f in sorted(glob.glob(os.path.join(hid, "*.c")))
+             if os.path.basename(f) not in NOT_BUILT | {"hid-quirks.c"}]
     defines = {"HID_ANY_ID": -1}
     texts = {}
     for f in [os.path.join(hid, "hid-ids.h")] + files:
@@ -128,7 +134,7 @@ def main():
         lines.setdefault((vendor, product), []).append((fields, line))
     table, proof = [], []
     for ident in sorted(set(lines) | set(layouts)):
-        in_order = [r for r in lines.get(ident, []) if all(r[0].get(k) == ORDER[k] for k in FACES)]
+        in_order = [r for r in lines.get(ident, []) if all(r[0].get(k) == [ORDER[k]] for k in FACES)]
         if not in_order and ident not in layouts:
             continue
         name = "%04x:%04x" % ident
