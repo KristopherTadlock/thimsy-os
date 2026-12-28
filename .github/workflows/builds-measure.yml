@@ -1,0 +1,44 @@
+name: Builds with a failing test (not to be merged)
+on: push
+permissions: {contents: read}
+jobs:
+  stop:
+    strategy:
+      fail-fast: false
+      matrix: {build: [android]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sudo rm -rf /usr/share/dotnet /opt/ghc
+      - if: matrix.build != 'android'
+        run: bash scripts/ci_host_libraries.sh
+      - name: One test that fails, committed
+        run: |
+          case ${{ matrix.build }} in
+            linux) f=linux/tests/test_zz_fails.py ;;
+            *) f=tests/unit/test_zz_fails.py ;;
+          esac
+          printf 'import unittest\nclass Fails(unittest.TestCase):\n    def test_on_purpose(self):\n        self.fail("on purpose")\n' >$f
+          git add $f; git -c user.name=t -c user.email=t@example.invalid commit -qm "a test that fails"
+          mkdir -p out/aosp work; echo x >out/aosp/manifest.txt; echo earlier >out/RG_Cube_Thimsy_OS_v1.0.pac
+          find out work -type f | sort >"$RUNNER_TEMP/before"
+      - name: The build stops, and makes nothing
+        run: |
+          set +e
+          unset GITHUB_ACTIONS
+          case ${{ matrix.build }} in
+            android) docker compose run --rm -T build ;;
+            linux) sh linux/build.sh thimsy_v8_2 ;;
+            both) scripts/build_both.sh --pac-only thimsy_v8_2 ;;
+          esac >"$RUNNER_TEMP/log" 2>&1
+          r=$?
+          tail -40 "$RUNNER_TEMP/log"
+          grep -a "on purpose\|FAILED" "$RUNNER_TEMP/log" | sort | uniq -c
+          echo "exit status $r"
+          echo "images, packages and stamps there now:"
+          sudo find out work \( -name '*.pac*' -o -name '*.img*' -o -name '*.erofs' -o -name 'thimsy-build.stamp' -o -name '.tests-passed' -o -name '*.tar.xz' -o -path 'work/linux/*' \) -type f -not -path '*/nano-base/*' -not -path 'work/nano-composed/*'
+          cat out/RG_Cube_Thimsy_OS_v1.0.pac
+          docker volume ls; docker ps -a
+          [ $r != 0 ] && [ ! -e out/.tests-passed ]
