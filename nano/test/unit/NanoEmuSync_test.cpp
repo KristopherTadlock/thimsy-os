@@ -1190,6 +1190,7 @@ TEST(EmuSyncCard, ThePlayersControllerProfilesGoToTheNewCardToo) {
     for (const std::string& card : {emusync::cardKey(kCube, "7777-0001"), kCardB}) {
         Device d = Device::withA();
         d.base[profile] = {100, 200, 7};
+        d.adopted.clear();   // emuSdAdoptBegin
         ASSERT_TRUE(d.sync(card, true));
         ASSERT_EQ(1u, d.base.count(profile)) << card;
         const emusync::State s = d.base[profile];
