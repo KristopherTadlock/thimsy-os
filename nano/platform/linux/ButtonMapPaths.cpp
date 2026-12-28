@@ -157,6 +157,21 @@ std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::st
     return std::string();
 }
 
+std::string buttonLabelKey(int evdev) {
+    static const struct {
+        int code;
+        const char* name;
+    } kButtons[] = {
+        {BTN_SOUTH, "BTN_SOUTH"},   {BTN_EAST, "BTN_EAST"},     {BTN_NORTH, "BTN_NORTH"},   {BTN_WEST, "BTN_WEST"},
+        {BTN_TL, "BTN_TL"},         {BTN_TR, "BTN_TR"},         {BTN_TL2, "BTN_TL2"},       {BTN_TR2, "BTN_TR2"},
+        {BTN_SELECT, "BTN_SELECT"}, {BTN_START, "BTN_START"},   {BTN_MODE, "BTN_MODE"},     {BTN_THUMBL, "BTN_THUMBL"},
+        {BTN_THUMBR, "BTN_THUMBR"},
+    };
+    for (const auto& b : kButtons)
+        if (b.code == evdev) return std::string("ro.thimsy.device.button_label.") + b.name;
+    return std::string();
+}
+
 android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const PadCodes& pad,
                                     const std::string& coreDir,
                                     const std::vector<android::nanoemudefs::Definition>& defs) {
@@ -270,5 +285,13 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
 
 // padd's trigger gate, on every player's device (core/TriggerGate.h, CU-PARITY-10).
 bool axisTriggerHotkeys() { return true; }
+
+std::string builtInButtonLabel(int evdev) {
+    const std::string key = nanolinux::buttonmap::buttonLabelKey(evdev);
+    if (key.empty()) return std::string();
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key.c_str(), v, "");
+    return std::string(v);
+}
 
 }  // namespace nanoseam

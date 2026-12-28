@@ -380,6 +380,16 @@ TEST(ShadercPreset, LaterReferencesEnd) {
     EXPECT_NE(std::string::npos, runFront(twice, "/sh/p10.slangp").error.find("more than 256 files"));
 }
 
+// A line doubled by hand: RetroArch keeps the first of two equal keys in a file.
+TEST(ShadercPreset, TheFirstOfTwoEqualKeys) {
+    const Run r = runFront(Files{{"/sh/p.slangp", std::string(kPreset1) + "shader0 = b.slang\n"},
+                                 {"/sh/a.slang", slangPass()},
+                                 {"/sh/b.slang", slangPass()}}, "/sh/p.slangp");
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(1u, r.front.preset.passes.size());
+    EXPECT_EQ("/sh/a.slang", r.front.preset.passes[0].path);
+}
+
 // Presets written by hand on a PC.
 TEST(ShadercPreset, WindowsEditors) {
     // A byte order mark before the first line, whichever that is.

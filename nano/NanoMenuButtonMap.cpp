@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoMenuPS3.h"   // ps3::gFontScale
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/LaunchWatch.h"  // the launch that runs in front (Linux)
@@ -170,7 +171,8 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
         m = bmap::padModelForSlot(player, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
     } else if (const int player = bmap::paddPlayerOf(dev)) {
         const nanoslots::Slots slots = readSlots();
-        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag),
+                                  nanoseam::builtInButtonLabel);
     } else {
         m = bmap::padModelFor(dev, padSpecs(), gp);
     }
@@ -401,6 +403,7 @@ static void bmapNextView(NanoBmapUi* ui) {
 // The scene as shown now: the view (drawing or table) and the user's language.
 static void bmapPrepareScene(NanoBmapUi* ui) {
     bmart::Scene& s = ui->scene;
+    s.fontScale = ps3::gFontScale > 0.0f ? ps3::gFontScale : 1.0f;   // the user's Font Size
     if (ui->editing) {   // edit mode: always the table (bmapEditScene)
         s.table = true;
         return;
@@ -536,6 +539,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
 // rowDev: the pad that pressed the Quick Menu's Button Map row (bmapOpenFromQuickMenu); nullptr for the
 // chord over the game, whose pad PhoneWindowManager names in sys.gammaos.nano.bmap_dev.
 void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
+    // Font Size, which render() reads for every other text: a raise for the map alone lays it out before the
+    // overlay's first frame, and the parked overlay draws none.
+    refreshUserFontScale();
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
