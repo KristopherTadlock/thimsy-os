@@ -159,7 +159,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Close the game, start it again: the pointer is off. For a game that saves, check that the .dsv file beside the game has today's time.
 - [ ] SeedlessDS on Android: the same core fix (CU-SEEDLESS-FIFO-1), then the DS homebrew there.
 - [ ] SeedlessDS: run its test programs once through CMake on a fast machine, and the whole-program scripts (Xvfb, xdotool).
-- [ ] SeedlessDS: C pressed while F is held may count as C alone and turn the pointer on. Not checked.
+- [x] ~~SeedlessDS: C pressed while F is held may count as C alone.~~ Read in padd (`Chords::press`): with Universal Hotkeys on, a key pressed while F is held never reaches the game. With them off it does, and C goes to the next layout then (CU-ARCD-21).
 
 ### Menus with the controller alone (CU-ARCD-PAD-MENUS): written and host-tested, on no device
 - [ ] The device checks on the ARC-D (ScummVM's D-pad pointer, the five menu rows, Mouse Mode, PPSSPP's L and R, a mouse and keyboard plugged in during a game, a PortMaster port).
@@ -1308,7 +1308,7 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
 - [x] Option 2 (build 43), provisioned with `ifUnset` from the hotkey profiles: WatermelonDS `dual_screen_preset=internal_top_external_bottom`; SeedlessDS `_DsKeepRatio=true`, `_DsSameSize=false`, `_ExtDisplayDelay=0`, `_DefaultLayout=1` (Landscape x:1), `_ScreenLayout2=2` (Vertical), its `seedless_config.xml` made from a template when SeedlessDS has not written one (dslayouts-D2). HOTKEYS.md and README updated. Host tests: `tests/unit/test_ds_layouts.py` runs Nano's provisioning code on the shipped rules.
   - Build 53 (dslayout53) replaces the layout parts of option 2 (`dual_screen_preset`, `_DefaultLayout`, `_ScreenLayout2` rules removed; the screen profiles write them at each launch): the device check below is superseded by "DS/3DS screen profiles" for those keys.
   - [ ] On the device: on a SeedlessDS that never saved its settings, start a game once, return to Nano, then check Settings > Screens: Screen layout Landscape x:1, Second layout Vertical, Internal screen delay 0, and DualScreen Presets Config: Keep DS ratio on, Same screen size off. On a WatermelonDS that never chose a preset, Settings > Video > Dual screen presets shows "Internal: Top, External: Bottom"; then T4. A value the owner chose before stays in both.
-  - [ ] Cycle layout / Swap layouts hotkeys (WatermelonDS `CYCLE_LAYOUT`, SeedlessDS `s_5`/`s_8`): not shipped, the plan's L3 / R3 being the Hotkey Combo's L3 + R3 (dslayouts-D6). Needs the owner's buttons (D6).
+  - [x] ~~Cycle layout / Swap layouts hotkeys (WatermelonDS `CYCLE_LAYOUT`, SeedlessDS `s_5`/`s_8`).~~ L3 and R3 since dslayout53-8 and CU-ARCD-21, off while the Hotkey Combo is L3 + R3; SeedlessDS's `s_5` stays unbound.
 - [ ] Option 3 (medium, after T1): generated Thimsy reference layouts for WatermelonDS (a variant per Thimsy size), merge-only writer through `appFileWrite`, versionCode gate, owner-edit detection, validator and host tests.
 - [ ] Optional: option 4 (SeedlessDS layout per mode at launch, opt-in); option 5 (upstream requests: proportional variant fallback, "Built-in Screen" prefix match).
 - **(decide)** The plan's §8 D3-D9 (D1 and D2 taken as recommended in build 43, D6 left for the owner's buttons). First: D4 (ship reference layouts).
