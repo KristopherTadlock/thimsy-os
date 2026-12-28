@@ -19555,7 +19555,7 @@ index 22c715c..cbac107 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..5fae2031f2c 100644
+index 77d0b8b9aa0..11a22500445 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -20637,7 +20637,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1009,27 +1311,200 @@ void GamepadManager::releaseAllDevices() {
+@@ -1009,27 +1311,201 @@ void GamepadManager::releaseAllDevices() {
      }
  }
  
@@ -20692,7 +20692,8 @@ index 77d0b8b9aa0..5fae2031f2c 100644
 +        struct input_event was = sourceEvent(EV_ABS, code, dev.axisTold[code]);
 +        struct input_event is = was;
 +        if (!source.dryRun(was, dev.absInfo) || was.value == 0) continue;
-+        if (next.dryRun(is, dev.absInfo) && is.code == was.code) continue;
++        // The same axis still, unless it reads 0 now: axesHeldOver sends only what is pushed.
++        if (next.dryRun(is, dev.absInfo) && is.code == was.code && is.value != 0) continue;
 +        was.value = source.letGoOfAxis(was.code);   // a button may hold it (btn_axis)
 +        outputs->push_back(was);
 +    }
@@ -20846,7 +20847,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
          if (n < 0) {
              if (errno == EAGAIN || errno == EWOULDBLOCK) break;
              if (errno == ENODEV) {
-@@ -1037,8 +1512,8 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1037,8 +1513,8 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Save path for deferred rescan — a replacement device may
                  // already exist but its inotify IN_CREATE was discarded
                  // because this fd was still in mDevices at the time.
@@ -20857,7 +20858,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1522,137 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1523,137 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -21016,7 +21017,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1677,18 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1678,18 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21036,7 +21037,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1710,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1711,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -21047,7 +21048,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1721,8 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1722,8 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21056,7 +21057,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
              }
          }
  
-@@ -1189,6 +1749,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1750,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -21066,7 +21067,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1762,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1763,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -21083,7 +21084,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1793,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1794,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -21106,7 +21107,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1820,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1821,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -21129,7 +21130,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +1862,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +1863,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -21137,7 +21138,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1295,6 +1881,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +1882,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -21145,7 +21146,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +1921,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +1922,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -21166,7 +21167,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +2029,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +2030,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -21185,7 +21186,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +2125,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +2126,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -21247,7 +21248,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2156,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2157,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -21261,7 +21262,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2175,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2176,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -21269,7 +21270,7 @@ index 77d0b8b9aa0..5fae2031f2c 100644
      return true;
  }
  
-@@ -1715,4 +2303,1314 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2304,1314 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
