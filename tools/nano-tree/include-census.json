@@ -5516,6 +5516,7 @@
   },
   "platform/linux/tests/shares_test.cpp": {
    "includes": [
+    "libthimsy:thimsy/atomic_file.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
     "nano:NanoShareConfig.h",
