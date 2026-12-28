@@ -17,11 +17,13 @@ The RK3566 has two decoder blocks. Both are V4L2 *stateless* decoders: the kerne
 | VP9 | VDPU346, `rkvdec` | **software**, as HEVC | (4K once it lands) | 8, 10 |
 | H.264 above 1080p | VDPU346, `rkvdec` | software | (4K once it lands) | 8 |
 | MPEG-4 Part 2, DivX, MJPEG | none | software | | |
-| AV1 | none | not played: the build has no software AV1 decoder | | |
+| AV1 | none | software, with dav1d | | 8, 10 |
 
 Sources, read 2026-11-30: mainline `rockchip_vpu_hw.c` (`rk3568_vpu_variant` uses `rockchip_vdpu2_dec_fmts`: H.264 and MPEG-2 to `FMT_FHD` 1920x1088, VP8 to `FMT_UHD` 3840x2160, at least 48x48); mainline `rkvdec.c` matches rk3288, rk3328, rk3399, rk3588 and rk3576 only. The VDPU346 is Christian Hewitt's series (v3, January 2026), still under review; it adds HEVC, H.264 and VP9 for RK3566 and RK3568.
 
 So today a game's video snap (usually H.264 in mp4, at most 640x480) and most theme videos decode in hardware. HEVC and VP9 files decode on the CPU until the imported kernel has the VDPU346 and its device-tree node; then they move to hardware with no change to Nano or FFmpeg.
+
+A video the CPU cannot decode in time still plays, with no picture left out: each one is shown as soon as it is decoded and the sound goes on at its own speed, so the picture falls further and further behind the sound. That is the same for AV1, HEVC and VP9. Which sizes an RK3566 decodes in time is not measured yet.
 
 ## The parts
 
@@ -33,7 +35,7 @@ So today a game's video snap (usually H.264 in mp4, at most 640x480) and most th
 
 - FFmpeg 9.0, as ROCKNIX builds it. Buildroot's own `ffmpeg` (6.1.5) is too old for the request-API series and is never selected with it.
 - The patch: Jonas Karlman's V4L2 request API series, 13 patches (the `v4l2request` hwdevice, its media-device probe through libudev, the MPEG-2, H.264, HEVC, VP8, VP9 and AV1 hwaccels), as ROCKNIX carries it in one file, `packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request.patch`, at ROCKNIX commit `1958e9c97f57e6873c31fbc3518d64843832d270`. The recipe downloads it at the first build (`THIMSY_FFMPEG_PATCH`); its hash goes into `thimsy-ffmpeg.hash` then. The same series is Karlman's branch `v4l2-request-n8.1` and FFmpeg's draft PR 20847, not merged upstream. Drop the patch when upstream FFmpeg has the hwaccels.
-- An LGPL 2.1+ build (no `--enable-gpl`, `--enable-nonfree` or `--enable-version3`), with `--enable-v4l2-request --enable-libudev --enable-libdrm`, the hwaccels for H.264, HEVC, VP8, VP9 and MPEG-2, and only the decoders, demuxers, parsers and bitstream filters Nano's formats need (`h264_mp4toannexb` and `hevc_mp4toannexb`: Nano's extractor gives Annex B samples, as Android's does). The AC-3 and E-AC-3 decoders are Linux's `NanoAc3` (Android keeps liba52). libudev is libudev-zero (the image has no udev daemon).
+- An LGPL 2.1+ build (no `--enable-gpl`, `--enable-nonfree` or `--enable-version3`), with `--enable-v4l2-request --enable-libudev --enable-libdrm`, the hwaccels for H.264, HEVC, VP8, VP9 and MPEG-2, dav1d for AV1 (FFmpeg's own AV1 decoder needs hardware; the image has dav1d for AVIF pictures anyway), and only the decoders, demuxers, parsers and bitstream filters Nano's formats need (`h264_mp4toannexb` and `hevc_mp4toannexb`: Nano's extractor gives Annex B samples, as Android's does). The AC-3 and E-AC-3 decoders are Linux's `NanoAc3` (Android keeps liba52). libudev is libudev-zero (the image has no udev daemon).
 - The tarball's hash is ROCKNIX's (`thimsy-ffmpeg.hash`); the patch and the licence files get theirs at the first download.
 - In every tier's userland. Dev images also get the `ffmpeg` and `ffprobe` programs (`BR2_PACKAGE_THIMSY_FFMPEG_TOOLS`), for the checks below.
 

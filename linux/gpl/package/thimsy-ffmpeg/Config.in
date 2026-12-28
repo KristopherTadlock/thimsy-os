@@ -4,6 +4,7 @@ config BR2_PACKAGE_THIMSY_FFMPEG
 	depends on !BR2_STATIC_LIBS
 	depends on BR2_PACKAGE_HAS_LIBUDEV
 	depends on !BR2_PACKAGE_FFMPEG # both install libavcodec
+	select BR2_PACKAGE_DAV1D # AV1; needs threads and no static build, as above
 	select BR2_PACKAGE_LIBDRM
 	help
 	  FFmpeg 9.0's libraries for Nano's video and music, an LGPL
