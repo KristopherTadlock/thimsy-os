@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -161,6 +162,82 @@ TEST(MediaKeys, PlayOpensASongAgainOnlyOnceItIsOver) {
     EXPECT_TRUE(mediakeys::playOpensAgain(false, false, true, false, true));
     EXPECT_FALSE(mediakeys::playOpensAgain(false, false, true, false, false));   // paused: it goes on
     EXPECT_FALSE(mediakeys::playOpensAgain(false, true, false, false, false));   // it still opens
+}
+
+// The music worker (mpAudioWorker): it takes a command, and more come while it runs one.
+namespace {
+enum class Cmd { Play, Pause, Seek, Open };
+struct Req {
+    Cmd cmd = Cmd::Play;
+    double arg = 0.0;
+    std::string path;
+    bool radio = false;
+    int id = 0;
+};
+struct Worker {
+    std::deque<Req> queue;
+    int lastId = 0;
+    void ask(Cmd cmd, const std::string& path = "", double arg = 0.0) {
+        if (cmd == Cmd::Open) lastId++;
+        mediakeys::queueCommand(queue, Req{cmd, arg, path, !path.empty(), lastId}, cmd == Cmd::Open, cmd == Cmd::Seek);
+    }
+    Req take() {
+        Req r = queue.front();
+        queue.pop_front();
+        return r;
+    }
+};
+}  // namespace
+
+TEST(MediaKeys, PauseAndPlayWhileAStationConnectsDoNotAskItASecondTime) {
+    Worker w;
+    w.ask(Cmd::Open, "http://a");
+    Req running = w.take();
+    for (int i = 0; i < 3; i++) {
+        w.ask(Cmd::Pause);
+        w.ask(Cmd::Open, "http://a");
+    }
+    EXPECT_EQ(w.queue.size(), 1u);
+    EXPECT_TRUE(mediakeys::takeSameOpen(w.queue, running));
+    EXPECT_EQ(running.id, w.lastId);   // or the player would wait for it for good
+    EXPECT_TRUE(w.queue.empty());
+}
+
+TEST(MediaKeys, TheNextStationDoesNotWaitForTheOnesSkipped) {
+    Worker w;
+    w.ask(Cmd::Open, "http://a");
+    Req running = w.take();
+    w.ask(Cmd::Pause);
+    w.ask(Cmd::Open, "http://a");
+    w.ask(Cmd::Pause);
+    w.ask(Cmd::Open, "http://b");
+    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
+    EXPECT_EQ(running.id, 1);
+    ASSERT_EQ(w.queue.size(), 1u);
+    EXPECT_EQ(w.queue.front().path, "http://b");
+    EXPECT_EQ(w.queue.front().id, w.lastId);
+}
+
+TEST(MediaKeys, APauseWhileAStationConnectsStaysInTheQueue) {
+    Worker w;
+    w.ask(Cmd::Open, "http://a");
+    Req running = w.take();
+    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
+    w.ask(Cmd::Pause);
+    EXPECT_FALSE(mediakeys::takeSameOpen(w.queue, running));
+    ASSERT_EQ(w.queue.size(), 1u);
+    EXPECT_EQ(w.queue.front().cmd, Cmd::Pause);
+}
+
+TEST(MediaKeys, OfSeeksInARowTheLastCounts) {
+    Worker w;
+    w.ask(Cmd::Seek, "", 10.0);
+    w.ask(Cmd::Seek, "", 20.0);
+    w.ask(Cmd::Pause);
+    w.ask(Cmd::Seek, "", 30.0);
+    ASSERT_EQ(w.queue.size(), 3u);
+    EXPECT_EQ(w.queue[0].arg, 20.0);
+    EXPECT_EQ(w.queue[2].arg, 30.0);
 }
 
 TEST(MediaKeys, ASongWithoutTagsHasATitle) {

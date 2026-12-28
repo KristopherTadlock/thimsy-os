@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "NanoJson.h"
 
@@ -69,6 +70,29 @@ private:
 // song or the station ended or did not open; its output may run on in silence, which still is `playing`.
 inline bool playOpensAgain(bool radio, bool opening, bool opened, bool playing, bool over) {
     return over || (radio && !opening && !(opened && playing));
+}
+
+// Puts a command in the music worker's queue (NanoMenuMusic.cpp). An open is for another song or station,
+// or for this one anew: nothing asked before it counts any more, and an open among that would only be
+// waited for. Of seeks in a row the last counts.
+template <class Queue, class Req>
+void queueCommand(Queue& queue, Req req, bool open, bool seek) {
+    if (open) queue.clear();
+    if (seek && !queue.empty() && queue.back().cmd == req.cmd) queue.back() = std::move(req);
+    else queue.push_back(std::move(req));
+}
+
+// Pause and then Play while a station connects ask for it once more (playOpensAgain). Where `done`, the
+// open the worker is just through with, was for the same one, that is it: true, `done` has the new open's
+// number, and the station is not asked a second time.
+template <class Queue, class Req>
+bool takeSameOpen(Queue& queue, Req& done) {
+    if (queue.empty()) return false;
+    const auto& next = queue.front();   // an open is always first (queueCommand)
+    if (next.cmd != done.cmd || next.path != done.path || next.radio != done.radio) return false;
+    done.id = next.id;
+    queue.pop_front();
+    return true;
 }
 
 // A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.

@@ -26,7 +26,7 @@
 #include "NanoAppFiles.h"     // sdOnShare
 #include "NanoListMove.h"     // where a row's song is now
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
-#include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play
+#include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play; the worker's queue
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
@@ -1274,17 +1274,10 @@ void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, b
     }
     {
         std::lock_guard<std::mutex> lk(mMpAudioMutex);
-        // Coalesce repeated Seek / OpenPlay so rapid scrubbing or track-skipping does
-        // not pile up decoder restarts on the worker (only the latest target matters).
-        if ((cmd == MpAudioCmd::Seek || cmd == MpAudioCmd::OpenPlay) &&
-            !mMpAudioQueue.empty() && mMpAudioQueue.back().cmd == cmd) {
-            mMpAudioQueue.back().arg = arg;
-            mMpAudioQueue.back().path = path;
-            mMpAudioQueue.back().radio = radio;
-            mMpAudioQueue.back().id = mMpOpenId;
-        } else {
-            mMpAudioQueue.push_back({cmd, arg, path, radio, mMpOpenId});
-        }
+        // Rapid scrubbing or track-skipping does not pile up decoder restarts on the
+        // worker (only the latest target matters).
+        mediakeys::queueCommand(mMpAudioQueue, MpAudioReq{cmd, arg, path, radio, mMpOpenId},
+                                cmd == MpAudioCmd::OpenPlay, cmd == MpAudioCmd::Seek);
     }
     mMpAudioCv.notify_one();
 }
@@ -1311,6 +1304,7 @@ void NanoMenu::mpAudioWorker() {
                 bool wanted = true;   // not when paused, closed or skipped while it opened
                 {
                     std::lock_guard<std::mutex> lk(mMpAudioMutex);
+                    if (ok) mediakeys::takeSameOpen(mMpAudioQueue, req);
                     for (const auto& r : mMpAudioQueue)
                         if (r.cmd != MpAudioCmd::Play && r.cmd != MpAudioCmd::Seek) wanted = false;
                 }
