@@ -28,9 +28,12 @@
 //   - NintendoPrint: 8BitDo's SN30 Pro in Android (D-input) mode (2dc8:6101, hid-generic): BTN_A..BTN_Y by
 //     its Nintendo print, so the right button (A) is 304, the bottom (B) 305, the top (X) 307 and the left
 //     (Y) 308; Home 306 (Vendor_2dc8_Product_6101.kl).
-//   - DirectInput: the buttons numbered from the left one round to the top, then the shoulders (HORIPAD S
-//     0f0d:00c1, Razer Raiju Ultimate and Tournament Edition, hid-generic): left 304, bottom 305, right
-//     306, top 307, L1 308 to R3 315, Home 316 (Vendor_0f0d_Product_00c1.kl, Vendor_1532_Product_1009.kl).
+//   - DirectInput: the buttons numbered from the left one round to the top, then the shoulders (most
+//     PlayStation and Switch pads of other makers, hid-generic: kDirectInputPads; the Logitech F710 with its
+//     switch on D): left 304, bottom 305, right 306, top 307, L1 308 to R3 315, Home 316
+//     (Vendor_0f0d_Product_00c1.kl, Vendor_1532_Product_1009.kl, Vendor_046d_Product_c219.kl). It is a
+//     DualShock 4's own order: one with ABS_RX and ABS_RY has its triggers there and its right stick on ABS_Z
+//     and ABS_RZ (Vendor_2e95_Product_7725.kl; thimsy-padd's mergedRoutes).
 #pragma once
 
 #include <cstdint>
@@ -199,11 +202,40 @@ inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
     return true;
 }
 
+// The pads hid-generic drives that number their buttons in DirectInput's order: vendor << 16 | product, in
+// order. Made by tools/nano-tree/directinput_pads.py on 2026-12-28, not by the build, from the Linux lines of
+// SDL_GameControllerDB (PPSSPP 1.19.2's copy, of 2025-06-15) and AOSP 14's key layouts, without the ids a
+// driver of Linux 7.3.5 claims. Each id's own line is in nano/test/fixtures/padcodes/directinput.txt. A pad
+// that calls itself a joystick sends codes from 288 on, which no family has, so its entry changes nothing.
+// Read when a pad is plugged in, never for an event.
+inline constexpr uint32_t kDirectInputPads[] = {
+    0x00791800, 0x00791830, 0x007918d2, 0x04284001, 0x044fd007, 0x044fd008, 0x044fd009, 0x044fd00e,
+    0x046dc219, 0x046dcad1, 0x046dcad2, 0x047d4005, 0x06a3f620, 0x06a3f623, 0x07383250, 0x07383384,
+    0x07383480, 0x07385266, 0x07388250, 0x07388384, 0x07388480, 0x07388818, 0x0c120e10, 0x0c120e20,
+    0x0c120e21, 0x0c120ef7, 0x0c121e10, 0x0e6f0109, 0x0e6f011e, 0x0e6f0128, 0x0e6f0130, 0x0e6f0180,
+    0x0e6f0181, 0x0e6f0184, 0x0e6f0187, 0x0e6f0188, 0x0e6f0203, 0x0e6f0207, 0x0e6f0214, 0x0e8f310d,
+    0x0e8f3114, 0x0f0d0009, 0x0f0d0010, 0x0f0d0011, 0x0f0d0022, 0x0f0d004d, 0x0f0d005e, 0x0f0d005f,
+    0x0f0d0066, 0x0f0d006a, 0x0f0d006b, 0x0f0d006e, 0x0f0d0084, 0x0f0d0085, 0x0f0d0087, 0x0f0d0088,
+    0x0f0d0092, 0x0f0d00c1, 0x0f0d00ee, 0x11c04001, 0x11c05503, 0x12bdc003, 0x146b0d01, 0x146b0d13,
+    0x15320401, 0x15320402, 0x15321000, 0x15321004, 0x15321007, 0x15321008, 0x15321009, 0x1532100a,
+    0x1532100b, 0x15321100, 0x187c0600, 0x1a340836, 0x1f4f0008, 0x20bc5656, 0x20d6792a, 0x20d6a710,
+    0x20d6a711, 0x20d6a712, 0x20d6a713, 0x20d6a714, 0x20d6ca6d, 0x21850102, 0x25f083c1, 0x25f083c2,
+    0x2c222000, 0x2c222300, 0x2c222302, 0x2c222500, 0x2c222502, 0x2e957725, 0x62dda715, 0x62dda716,
+    0x75450104,
+};
+
+inline bool isDirectInputPad(int vendor, int product) {
+    const uint32_t id = ((uint32_t)vendor << 16) | (uint32_t)product;
+    for (const uint32_t pad : kDirectInputPads)
+        if (pad == id) return true;
+    return false;
+}
+
 // The family of a pad hid-generic drives. hid-input.c gives its button n the code 303 + n, so the maker's
 // numbering decides. Most number them as Android's Generic.kl reads them (bottom 1, right 2, left 4, top 5:
 // 304, 305, 307, 308), which is XInput. The exceptions:
-//   - the pads AOSP has another layout for: 8BitDo's SN30 Pro, the HORIPAD S, the Scuf Vantage and four
-//     Razer Raiju ids;
+//   - the pads in DirectInput's order (kDirectInputPads);
+//   - 8BitDo's SN30 Pro, by AOSP's layout;
 //   - 8BitDo's others, which number by their print, and it prints both Nintendo's letters and Xbox's: the
 //     Ultimate 2C over Bluetooth (301b) has Xbox's, and the Cube reads it through Generic.kl, so it is taken
 //     as XInput; the rest are read as gamepad.rst says until one is read (controls.md check C-5);
@@ -213,16 +245,20 @@ inline PadCodes hidGenericCodes(int vendor, int product) {
         case 0x2dc8:
             if (product == 0x6101) return PadCodes::NintendoPrint;
             return product == 0x301b ? PadCodes::XInput : PadCodes::Standard;
-        case 0x0f0d: return product == 0x00c1 ? PadCodes::DirectInput : PadCodes::XInput;
-        case 0x1532:
-            return product == 0x1004 || product == 0x1007 || product == 0x1009 || product == 0x100a
-                           ? PadCodes::DirectInput
-                           : PadCodes::XInput;
-        case 0x2e95: return product == 0x7725 ? PadCodes::DirectInput : PadCodes::XInput;
         case 0x054c:
         case 0x057e: return PadCodes::Standard;
-        default: return PadCodes::XInput;
+        default: return isDirectInputPad(vendor, product) ? PadCodes::DirectInput : PadCodes::XInput;
     }
+}
+
+// A pad with a driver that leaves its buttons as hid-input.c numbers them, so the maker's numbering decides as
+// for hid-generic. By id, for the drivers' other pads have not been read: the Logitech F710 with its switch on D
+// (hid-lg.c only adds rumble), a Betop pad in BFM mode and the GameSir G3w (hid-betopff.c, the same), Samsung's
+// GamePad (hid-samsung.c gives button n the same code itself).
+inline bool numberedByItsMaker(std::string_view driver, int vendor, int product) {
+    return (driver == "logitech" && vendor == 0x046d && product == 0xc219) ||
+           (driver == "betop" && vendor == 0x20bc && product == 0x5500) ||
+           (driver == "samsung" && vendor == 0x04e8 && product == 0xa000);
 }
 
 // A pad's family from what its node reports: bus (not used yet; kept so a rule can need it), vendor
@@ -232,7 +268,7 @@ inline PadCodes hidGenericCodes(int vendor, int product) {
 // xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
 // firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
 // unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); a pad hid-generic
-// drives, by its ids (hidGenericCodes).
+// drives, or one whose driver numbers it no other way (numberedByItsMaker), by its ids (hidGenericCodes).
 // Otherwise Standard (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose
 // codes are then read as gamepad.rst says).
 inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
@@ -242,7 +278,7 @@ inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view d
     if (driver == "xpad") return PadCodes::XInput;
     if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
     if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
-    if (driver == "hid-generic") return hidGenericCodes(vendor, product);
+    if (driver == "hid-generic" || numberedByItsMaker(driver, vendor, product)) return hidGenericCodes(vendor, product);
     return PadCodes::Standard;
 }
 

@@ -145,11 +145,12 @@ constexpr uint16_t kTriggerKeyBase = 0x300;
 //     (BTN_TRIGGER up: an old USB pad named in Devices to Capture) has them in the order most such pads use
 //     (kJoystickOrder in Merger.cpp; a guess for any one pad);
 //   - sticks: ABS_X and ABS_Y to the left stick; ABS_RX and ABS_RY to the right, or ABS_Z and ABS_RZ
-//     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout);
-//   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), else ABS_BRAKE
-//     (left) and ABS_GAS (right), to the layout's ABS_Z and ABS_RZ when it has them, else to the
-//     BTN_TL2 and BTN_TR2 keys (kTriggerPress). A pad whose trigger is only a key (a Switch Pro's ZL) pulls
-//     the layout's axis fully with it as well as sending the key: a game reads a trigger the layout has as
+//     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout) or is in DirectInput's order (a
+//     HORIPAD 4 or a fight stick in PS4 mode);
+//   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), ABS_RX and ABS_RY on
+//     one in DirectInput's order that has all four, else ABS_BRAKE (left) and ABS_GAS (right), to the
+//     layout's ABS_Z and ABS_RZ when it has them, else to the BTN_TL2 and BTN_TR2 keys (kTriggerPress). A pad
+//     whose trigger is only a key (a Switch Pro's ZL) pulls the layout's axis fully with it as well as sending the key: a game reads a trigger the layout has as
 //     an axis there and nowhere else (core/Mappings.h);
 //   - the hat: ABS_HAT0X and ABS_HAT0Y.
 // source: the member's source index, written into each AxisMap.

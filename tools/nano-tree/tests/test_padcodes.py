@@ -14,6 +14,8 @@ and padd's shared_cases_test. This file checks what those cannot while builds ar
 - every row's SDL fields resolve, through SDL's Linux button numbering, to the codes the row gives
   (SDL_GameControllerDB's lines for those GUIDs, read 2026-12-01);
 - the header's tables and padCodesFor say what the rows say (the rule written out once more here);
+- every id of the header's kDirectInputPads has a line of its own that proves it
+  (nano/test/fixtures/padcodes/directinput.txt, which tools/nano-tree/directinput_pads.py writes);
 - padd and Nano use the families where they read codes (the hotkey layer, the routes of
   every player's pads, the tap's pad record, NanoAbxy's reading).
 
@@ -35,6 +37,7 @@ PADD = os.path.join(ROOT, "linux", "src", "thimsy-padd")
 HEADER = os.path.join(NANO, "NanoPadStandard.h")
 ABXY = os.path.join(NANO, "NanoAbxy.h")
 ROWS = os.path.join(NANO, "test", "fixtures", "padcodes", "drivers.json")
+DIRECTINPUT = os.path.join(NANO, "test", "fixtures", "padcodes", "directinput.txt")
 
 
 def read(path):
@@ -71,6 +74,8 @@ KERNEL_SONY = {"Triangle": "BTN_NORTH", "Circle": "BTN_EAST", "Cross": "BTN_SOUT
 # and Y 5 (Generic.kl's BUTTON_A, _B, _X, _Y), by an Xbox print or, 8BitDo's SN30 Pro, a Nintendo one.
 KERNEL_HID_INPUT = {"A": "BTN_A", "B": "BTN_B", "X": "BTN_X", "Y": "BTN_Y"}
 # The same with the buttons numbered from the left one round to the top (HORIPAD S, Razer Raiju Ultimate).
+# hid-lg.c (the F710 on D) and hid-betopff.c map no button; hid-samsung.c maps button 1 to BTN_A, 2 to BTN_B, 4 to
+# BTN_X and 5 to BTN_Y, as hid-input.c does.
 KERNEL_HID_DIRECTINPUT = {"X": "BTN_A", "A": "BTN_B", "B": "BTN_C", "Y": "BTN_X"}
 
 DRIVER_FACES = {
@@ -78,6 +83,9 @@ DRIVER_FACES = {
     ("hid-generic", "XInput"): (KERNEL_HID_INPUT, XBOX_PRINT),
     ("hid-generic", "NintendoPrint"): (KERNEL_HID_INPUT, NINTENDO_PRINT),
     ("hid-generic", "DirectInput"): (KERNEL_HID_DIRECTINPUT, XBOX_PRINT),
+    "logitech": (KERNEL_HID_DIRECTINPUT, XBOX_PRINT),
+    "betop": (KERNEL_HID_INPUT, XBOX_PRINT),
+    "samsung": (KERNEL_HID_INPUT, XBOX_PRINT),
     "playstation": (KERNEL_PLAYSTATION, PLAYSTATION_PRINT),
     "nintendo": (KERNEL_NINTENDO, NINTENDO_PRINT),
     "sony": (KERNEL_SONY, PLAYSTATION_PRINT),
@@ -251,6 +259,20 @@ key 0x139    BUTTON_START
 key 0x13c     BUTTON_MODE
 key 0x13d   BUTTON_1
 """,
+    "Vendor_046d_Product_c219.kl": """
+key 304   BUTTON_X
+key 305   BUTTON_A
+key 306   BUTTON_B
+key 307   BUTTON_Y
+key 308   BUTTON_L1
+key 309   BUTTON_R1
+key 310   BUTTON_L2
+key 311   BUTTON_R2
+key 312   BACK
+key 313   BUTTON_START
+key 314   BUTTON_THUMBL
+key 315   BUTTON_THUMBR
+""",
 }
 
 # SDL_GameControllerDB (gamecontrollerdb.txt, platform:Linux), the fields for these GUIDs.
@@ -269,6 +291,16 @@ SDL = {
                                          "rightshoulder": "b5"},
     "030000007e0500000920000011810000": {"a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b5",
                                          "rightshoulder": "b6"},
+    "03000000d620000011a7000011010000": {"a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4",
+                                         "rightshoulder": "b5", "back": "b8", "start": "b9", "guide": "b12"},
+    "030000000d0f00006600000011010000": {"a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4",
+                                         "rightshoulder": "b5", "back": "b8", "start": "b9", "guide": "b12"},
+    "030000006d04000019c2000011010000": {"a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4",
+                                         "rightshoulder": "b5", "back": "b8", "start": "b9"},
+    "03000000bc2000000055000011010000": {"a": "b0", "b": "b1", "x": "b3", "y": "b4", "leftshoulder": "b6",
+                                         "rightshoulder": "b7", "back": "b10", "start": "b11"},
+    "05000000e804000000a000001b010000": {"a": "b0", "b": "b1", "x": "b3", "y": "b4", "leftshoulder": "b6",
+                                         "rightshoulder": "b7", "back": "b10", "start": "b11"},
 }
 SDL_FIELD_POSITION = {"a": "South", "b": "East", "x": "West", "y": "North", "leftshoulder": "L1",
                       "rightshoulder": "R1", "back": "Select", "start": "Start", "guide": "Home"}
@@ -308,15 +340,36 @@ def header_tables():
     return tables
 
 
-# hidGenericCodes, written out once more: the ids that are not XInput, by the layouts above; None is every
-# other product of the vendor.
+# hidGenericCodes' makers, written out once more; None is every other product of the vendor. Every other id is
+# DirectInput where the header's table has it, which directinput.txt proves, else XInput.
 HID_GENERIC = {
     (0x2DC8, 0x6101): "NintendoPrint", (0x2DC8, 0x301B): "XInput", (0x2DC8, None): "Standard",
-    (0x0F0D, 0x00C1): "DirectInput", (0x1532, 0x1004): "DirectInput", (0x1532, 0x1007): "DirectInput",
-    (0x1532, 0x1009): "DirectInput", (0x1532, 0x100A): "DirectInput",
-    (0x2E95, 0x7725): "DirectInput",
     (0x054C, None): "Standard", (0x057E, None): "Standard",
 }
+# The pads whose own driver leaves their buttons as hid-input.c numbers them (numberedByItsMaker).
+MAKERS_NUMBERING = {("logitech", 0x046D, 0xC219), ("betop", 0x20BC, 0x5500), ("samsung", 0x04E8, 0xA000)}
+
+
+def directinput_ids():
+    """The header's kDirectInputPads, in its order: (vendor, product)."""
+    body = re.search(r"kDirectInputPads\[\] = \{(.*?)\n\};", read(HEADER), re.S).group(1)
+    return [(int(i, 16) >> 16, int(i, 16) & 0xFFFF) for i in re.findall(r"0x[0-9a-f]{8}", body)]
+
+
+def proof_lines():
+    """directinput.txt: {(vendor, product): [the fields of an SDL line, or a key layout's name]}."""
+    out = {}
+    for line in read(DIRECTINPUT).splitlines():
+        if line.startswith("#"):
+            continue
+        m = re.fullmatch(r"([0-9a-f]{4}):([0-9a-f]{4}) (Vendor_\1_Product_\2\.kl)", line)
+        if m:
+            out.setdefault((int(m.group(1), 16), int(m.group(2), 16)), []).append(m.group(3))
+            continue
+        guid = bytes.fromhex(line[:32])
+        fields = dict(f.split(":", 1) for f in line.split(",")[2:] if ":" in f)
+        out.setdefault((guid[4] | guid[5] << 8, guid[8] | guid[9] << 8), []).append(fields)
+    return out
 
 
 def pad_codes_for(vendor, product, driver, phys):
@@ -332,8 +385,9 @@ def pad_codes_for(vendor, product, driver, phys):
         return "XboxBtLegacy"
     if vendor == 0x045E or driver == "microsoft":
         return "XInput"
-    if driver == "hid-generic":
-        return HID_GENERIC.get((vendor, product)) or HID_GENERIC.get((vendor, None), "XInput")
+    if driver == "hid-generic" or (driver, vendor, product) in MAKERS_NUMBERING:
+        return (HID_GENERIC.get((vendor, product)) or HID_GENERIC.get((vendor, None)) or
+                ("DirectInput" if (vendor, product) in directinput_ids() else "XInput"))
     return "Standard"
 
 
@@ -423,12 +477,48 @@ class PadCodesTest(unittest.TestCase):
         self.assertEqual(pad_codes_for(0x2DC8, 0x6006, "", ""), "Standard")
         # The header names the same ids (the rule above is this file's own copy).
         header = read(HEADER)
-        self.assertIn('if (driver == "hid-generic") return hidGenericCodes(vendor, product);', header)
+        self.assertIn('if (driver == "hid-generic" || numberedByItsMaker(driver, vendor, product)) '
+                      'return hidGenericCodes(vendor, product);', header)
+        self.assertEqual({(d, int(v, 16), int(p, 16)) for d, v, p in re.findall(
+            r'driver == "(\w+)" && vendor == (0x[0-9a-f]{4}) && product == (0x[0-9a-f]{4})', header)}, MAKERS_NUMBERING)
         body = re.search(r"inline PadCodes hidGenericCodes\(int vendor, int product\) \{(.*?)\n\}", header, re.S).group(1)
         self.assertEqual({int(v, 16) for v in re.findall(r"case (0x[0-9a-f]{4}):", body)}, {v for v, _ in HID_GENERIC})
         self.assertEqual({int(p, 16) for p in re.findall(r"product == (0x[0-9a-f]{4})", body)},
                          {p for _, p in HID_GENERIC if p is not None})
-        self.assertIn("default: return PadCodes::XInput;", body)
+        self.assertIn("default: return isDirectInputPad(vendor, product) ? PadCodes::DirectInput : PadCodes::XInput;",
+                      body)
+
+    def test_every_directinput_id_has_its_own_line(self):
+        ids = directinput_ids()
+        self.assertEqual(ids, sorted(set(ids)))
+        proofs = proof_lines()
+        self.assertEqual(ids, sorted(proofs))
+        # A maker's own rule comes before the table, so none of its pads is in it.
+        self.assertFalse({v for v, _ in ids} & {v for v, _ in HID_GENERIC})
+        want = {"x": "b0", "a": "b1", "b": "b2", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5",
+                "lefttrigger": "b6", "righttrigger": "b7", "back": "b8", "start": "b9", "leftstick": "b10",
+                "rightstick": "b11"}
+        for ident, lines in proofs.items():
+            for fields in lines:
+                if isinstance(fields, str):
+                    continue
+                self.assertLessEqual({"a", "b", "x", "y"}, set(fields), ident)
+                for name, button in want.items():
+                    if name in fields:
+                        self.assertIn(fields[name], (button, {"lefttrigger": "a3", "righttrigger": "a4"}.get(name)),
+                                      (ident, name))
+                # The axes mergedRoutes gives the family: no pad of it has its right stick on ABS_RX and ABS_RY,
+                # and one with trigger axes has a stick on a2 and a5 (ABS_Z and ABS_RZ of six) or none.
+                self.assertNotEqual((fields.get("rightx"), fields.get("righty")), ("a3", "a4"), ident)
+                if fields.get("lefttrigger") == "a3":
+                    self.assertIn((fields.get("rightx"), fields.get("righty")), (("a2", "a5"), (None, None)), ident)
+
+    def test_pads_whose_driver_only_adds_rumble(self):
+        self.assertEqual(pad_codes_for(0x046D, 0xC219, "logitech", ""), "DirectInput")
+        self.assertEqual(pad_codes_for(0x20BC, 0x5500, "betop", ""), "XInput")
+        self.assertEqual(pad_codes_for(0x04E8, 0xA000, "samsung", ""), "XInput")
+        # The same drivers' other pads have not been read: as they were.
+        self.assertEqual(pad_codes_for(0x046D, 0xC216, "logitech", ""), "Standard")
 
     def test_hid_generic_pads_of_another_order(self):
         by_id = {r["id"]: r["codes"] for r in self.rows}
@@ -436,7 +526,7 @@ class PadCodesTest(unittest.TestCase):
         sn30 = by_id["8bitdo-sn30-pro-dinput"]
         self.assertEqual([sn30[p] for p in ("South", "East", "West", "North", "Home")], [305, 304, 308, 307, 306])
         # The HORIPAD S and the Raiju Ultimate: left, bottom, right, top, then L1.
-        for pad in ("horipad-s", "razer-raiju-ultimate-bt"):
+        for pad in ("horipad-s", "razer-raiju-ultimate-bt", "powera-switch-wired", "horipad-4-ps4", "logitech-f710-d"):
             self.assertEqual([by_id[pad][p] for p in ("West", "South", "East", "North", "L1")],
                              [304, 305, 306, 307, 308], pad)
 
