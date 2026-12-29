@@ -865,6 +865,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertNotEqual(int(self.r.read("/run/thimsy/padd.pid").strip()), pid)
 
     def test_12_shutdown_through_sys_powerctl(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
@@ -3295,6 +3296,7 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         self.logs("scraper exited (exit 0)")
 
     def test_08_reboot(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.assertEqual(self.ask(80, "reboot"), "ok")
         wait_for(lambda: self.ran("reboot"), what="reboot")
         self.assertIn("thimsy-session: reboot requested", self.r.read("/dev/kmsg"))
