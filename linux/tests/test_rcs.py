@@ -4447,6 +4447,58 @@ class TestD20Sound(WorldCase):
                           ["-q", "-M", "-c", "1", "sset", "Master", "playback", "60%"]])
         self.assertEqual(self.kmsg(), "")
 
+    # Multi-Volume on (the session's "own"): the volume at power-off may be another output's, so the
+    # card's is restored at its lowest, every other control as it was, and the session is told.
+    STATE = (
+        "state.rk817ext {\n"
+        "\tcontrol.1 {\n\t\tiface MIXER\n\t\tname 'Master Playback Volume'\n\t\tvalue.0 %(l)s\n"
+        "\t\tvalue.1 %(l)s\n\t\tcomment {\n\t\t\taccess 'read write'\n\t\t\ttype INTEGER\n"
+        "\t\t\tcount 2\n\t\t\trange '0 - 255'\n\t\t\tdbmin -9500\n\t\t\tdbvalue.0 -700\n\t\t}\n\t}\n"
+        "\tcontrol.2 {\n\t\tiface MIXER\n\t\tname 'Master Capture Volume'\n\t\tvalue.0 255\n"
+        "\t\tvalue.1 255\n\t}\n"
+        "\tcontrol.3 {\n\t\tiface MIXER\n\t\tname 'Playback Mux'\n\t\tvalue HP\n\t}\n}\n")
+
+    def props_set(self) -> List[List[str]]:
+        return [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
+
+    def test_a_level_per_output_is_restored_at_its_lowest(self) -> None:
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        (self.w.root / "run/thimsy/boot").mkdir(parents=True, exist_ok=True)
+        self.w.write("run/thimsy/props/sys.thimsy.audio.restore", "own")
+        self.w.write("storage/.config/thimsy/root/asound.state", self.STATE % {"l": "236"})
+        self.w.run(self.D20, "start")
+        self.assertEqual(self.alsactl(), [["-f", "/run/thimsy/boot/asound.lowest", "restore"]])
+        restored = [ln.strip() for ln in self.w.read("run/thimsy/boot/asound.lowest").splitlines()]
+        self.assertEqual(restored, [ln.strip() for ln in (self.STATE % {"l": "0"}).splitlines()])
+        self.assertEqual(self.w.read("storage/.config/thimsy/root/asound.state"), self.STATE % {"l": "236"})
+        self.assertEqual(self.props_set(), [["set", "sys.thimsy.audio.restore", "lowest"]])
+        self.assertEqual(self.kmsg(), "")
+
+    def test_a_level_per_output_with_no_saved_state(self) -> None:
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        self.w.write("run/thimsy/family", "rk3566\n")
+        self.w.write("run/thimsy/props/sys.thimsy.audio.restore", "own")
+        self.w.run(self.D20, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "amixer"][1],
+                         ["-q", "-M", "-c", "1", "sset", "Master", "playback", "0%"])
+        self.assertEqual(self.props_set(), [["set", "sys.thimsy.audio.restore", "lowest"]])
+
+    def test_one_level_is_restored_as_it_was(self) -> None:
+        # Multi-Volume off (no key), and the session has set the level already (an empty one).
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        self.w.write("storage/.config/thimsy/root/asound.state", self.STATE % {"l": "236"})
+        for key in (None, ""):
+            with self.subTest(key=key):
+                self.w.clear_calls()
+                if key is not None:
+                    self.w.write("run/thimsy/props/sys.thimsy.audio.restore", key)
+                self.w.run(self.D20, "start")
+                self.assertEqual(self.alsactl(), [["-f", "/storage/.config/thimsy/root/asound.state", "restore"]])
+                self.assertEqual(self.props_set(), [])
+
     def test_a_bad_index_falls_back_to_card_zero(self) -> None:
         self.device("one", None)
         self.cards("rk817ext")

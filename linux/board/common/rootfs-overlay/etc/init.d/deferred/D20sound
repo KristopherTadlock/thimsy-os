@@ -33,10 +33,20 @@
 # names the card (audio.card), a card at that index with another id, or the
 # named card at another index, is a warning: device.json is wrong for this
 # kernel (on RK3566 an HDMI audio card may register before the codec's).
+#
+# With Multi-Volume on, the volume at power-off may be another output's:
+# headphones put in while the device was off must not play at the speaker's
+# level, not even until the session sets theirs. thimsy-session then has
+# "own" in sys.thimsy.audio.restore, the card's volume control is restored at
+# its lowest, and "lowest" in the key has the session set the level of the
+# output that plays (docs/session.md, "Volume per output"). Otherwise the key
+# is not there and the volume is restored with the rest.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D20sound
 STATE=$THIMSY_CONFIG_ROOT/asound.state
+LOWEST=$R/run/thimsy/boot/asound.lowest
+RESTORE_KEY=sys.thimsy.audio.restore
 
 thimsy_ro ro.thimsy.device.audio.card_index 0
 CARD=$RO_OUT
@@ -133,6 +143,31 @@ make_state() {
 	return 1
 }
 
+# own_levels: true when the session sets the level itself (see the header).
+own_levels() {
+	_own=
+	if [ -r "$R/run/thimsy/props/$RESTORE_KEY" ]; then
+		read -r _own < "$R/run/thimsy/props/$RESTORE_KEY" || :
+	fi
+	[ "$_own" = own ]
+}
+
+# lowest_state: LOWEST is a copy of STATE with the card's volume control at 0.
+# In alsactl's file each control.N block names its control before its values
+# (value, or value.0 and value.1).
+lowest_state() {
+	thimsy_ro ro.thimsy.audio.volume_control Master
+	_in=
+	while read -r _l || [ -n "$_l" ]; do
+		case $_l in
+		control.*) _in= ;;
+		"name '$RO_OUT Playback Volume'" | "name '$RO_OUT Volume'") _in=1 ;;
+		"value "* | value.*) [ -z "$_in" ] || _l="${_l%% *} 0" ;;
+		esac
+		printf '%s\n' "$_l"
+	done < "$STATE" > "$LOWEST"
+}
+
 case ${1:-start} in
 start)
 	if ! wait_for_card; then
@@ -141,18 +176,29 @@ start)
 		exit 0
 	fi
 	check_card
+	FROM=$STATE
+	SOUND_LEVEL=60   # the family hook's level for a card with no state
+	if own_levels; then
+		FROM=$LOWEST
+		SOUND_LEVEL=0
+	fi
 	if ! root_dir; then
 		# Nothing is read through a folder that is not root's own.
 		thimsy_warn $TAG "${THIMSY_CONFIG_ROOT#"$R"} is not root's own folder: the sound defaults are used"
 		thimsy_family_hook sound-defaults
 	elif thimsy_own_file "$STATE" && [ -s "$STATE" ]; then
-		"$ALSACTL" -f "$STATE" restore > /dev/null 2>&1 ||
+		[ "$FROM" = "$STATE" ] || lowest_state
+		"$ALSACTL" -f "$FROM" restore > /dev/null 2>&1 ||
 			thimsy_log $TAG "alsactl restore failed ($?)"
 	else
 		if { [ -e "$STATE" ] || [ -L "$STATE" ]; } && ! thimsy_own_file "$STATE"; then
 			thimsy_warn $TAG "${STATE#"$R"} is not root's own file: the sound defaults are used"
 		fi
 		thimsy_family_hook sound-defaults
+	fi
+	if [ "$FROM" = "$LOWEST" ]; then
+		"$PROP" set $RESTORE_KEY lowest > /dev/null 2>&1 ||
+			thimsy_warn $TAG "$RESTORE_KEY could not be set: the volume stays at its lowest until the deferred services are done"
 	fi
 	;;
 stop)

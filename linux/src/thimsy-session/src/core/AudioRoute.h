@@ -224,6 +224,20 @@ bool volumeLevelStays(std::string_view keyWas, std::string_view keyNow, bool oth
 // A level from the output's key, else the shared key, else fallback: 0 to 100, digits only.
 int volumeLevelFrom(std::string_view own, std::string_view shared, int fallback);
 
+// The start of the device with Multi-Volume on. D20sound restores the mixer as it was at power-off, after
+// the jack was read, and that may be another output's level: headphones put in while the device was off
+// would play at the speaker's. So the session asks for the built-in card's volume to be left at its lowest
+// (kRestoreOwn, before Nano starts), D20sound says when it is there (kRestoreLowest), and the session then
+// sets the level of the output that plays and empties the key. With Multi-Volume off the key stays unset
+// and D20sound restores the level as before.
+constexpr const char kKeyVolumeRestore[] = "sys.thimsy.audio.restore";
+constexpr const char kRestoreOwn[] = "own";
+constexpr const char kRestoreLowest[] = "lowest";
+// Whether the session is to set the level now: D20sound has said so, or the deferred services are over
+// and it never did (it could not write the key). An empty key: set already, or Multi-Volume was off, and
+// the level that plays is not touched (a session started again in the same boot).
+bool volumeDueAfterRestore(std::string_view restore, bool deferredOver);
+
 // The mixer an output's level goes to: amixer's device arguments and the control.
 struct VolumeMixer {
     std::vector<std::string> device;   // {"-c", "<card>"} or {"-D", "<ctl device>"}
