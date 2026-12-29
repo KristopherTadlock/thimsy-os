@@ -42,10 +42,7 @@ full usr/lib/libexpat.so.*
 full usr/share/thimsy/emulators/*.json
 full usr/share/thimsy/system/etc/nano_xmb/fonts/*
 full usr/share/fonts/thimsy/Roboto-Regular.ttf
-full usr/share/fonts/thimsy/Noto*-Regular.ttf
-font usr/share/fonts/thimsy/NotoSansCJK-Regular.ttc
-font usr/share/fonts/thimsy/NotoColorEmoji.ttf
-font usr/share/thimsy/system/etc/nano_xmb/nds/dsvecnum.ttf
+full usr/share/thimsy/system/etc/nano_xmb/fontpack/nano-fonts.idx
 full usr/lib/libEGL.so.*
 full usr/lib/libGLESv2.so.*
 full usr/lib/libgallium-*.so
