@@ -1140,6 +1140,8 @@
  "Internal copies kept in Nano Backup": "Interne kopier beholdt i Nano Backup",
  "Internal storage": "Intern lagring",
  "Internal storage failed. Changes made now are lost at restart.": "Feil i intern lagring. Endringer går tapt ved omstart.",
+ "Storage space running out. Some system functions may not work.": "Lite lagringsplass igjen. Enkelte systemfunksjoner virker kanskje ikke.",
+ "Internal storage is full. Changes to settings may be lost.": "Den interne lagringen er full. Endrede innstillinger kan gå tapt.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller stasjon kan ikke brukes: feil partisjonstabell. Kopier filene til en datamaskin, og partisjoner på nytt.",
  "Internet Browser": "Internett-nettleser",
  "Internet Connection": "Internett-tilkobling",

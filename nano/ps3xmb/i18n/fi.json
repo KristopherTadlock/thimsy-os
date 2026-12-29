@@ -1140,6 +1140,8 @@
  "Internal copies kept in Nano Backup": "Sisäiset kopiot säilytetty Nano Backupissa",
  "Internal storage": "Sisäinen tallennustila",
  "Internal storage failed. Changes made now are lost at restart.": "Tallennustilavirhe. Muutokset katoavat uudelleenkäynnistyksessä.",
+ "Storage space running out. Some system functions may not work.": "Tallennustila loppumassa. Osa järjestelmän toiminnoista ei ehkä toimi.",
+ "Internal storage is full. Changes to settings may be lost.": "Sisäinen tallennustila on täynnä. Asetusten muutokset voivat kadota.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Korttia tai asemaa ei voi käyttää: väärä osiotaulu. Kopioi tiedostot tietokoneelle ja osioi se sitten uudelleen.",
  "Internet Browser": "Internet-selain",
  "Internet Connection": "Internet-yhteys",
