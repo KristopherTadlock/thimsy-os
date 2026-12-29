@@ -29,11 +29,11 @@
 //   Linux (platform/linux/Updater.cpp): *.update.tar on the data partition's emulated/0 (and its
 //     Download) and at the top of every drive under /storage; "prepare" reads the file's manifest
 //     only and writes the confirm's manifest.json into /run/thimsy/update (thimsy-update checks
-//     every image as it writes it, so nothing is copied); staging writes sys.gammaos.ota.package and
+//     every image as it writes it, so Nano copies nothing); staging writes sys.gammaos.ota.package and
 //     the same sys.gammaos.ota.prestage=1, which Linux's control keys turn into thimsy-session's
 //     "update" request (controlkeys.d/ota.inc); progress and refusals come from
 //     sys.thimsy.update.state and .progress; once ready Nano restarts the device through its own
-//     power-off path, and boot.cmd tries the new system. No wakelock: the session dozes instead of
+//     power-off path, and the start system installs it on the way (CU-ONE-COPY). No wakelock: the session dozes instead of
 //     sleeping while it writes.
 //   The host (platform/host/Updater.cpp): a fake with no update files that stages at once.
 //
@@ -82,12 +82,14 @@ bool updateDownload(const nano::OtaUpdateInfo& info, const std::function<void(in
 const char* updateDownloadedPackage();
 
 // Starts installing the prepared package (render thread; does not block). theme is "ps3", "dsi" or
-// "" (Android's flasher draws in it).
-void updateStage(const char* theme, const char* package);
+// "" (Android's flasher draws in it). withoutWayBack: updateStageState asked, and the answer was yes.
+void updateStage(const char* theme, const char* package, bool withoutWayBack = false);
 
-enum class UpdateStageState { Running, Ready, Failed };
+// Ask: nothing was changed yet, and going on needs a yes (Linux: no room for a copy of the old system).
+enum class UpdateStageState { Running, Ready, Failed, Ask };
 // How the install goes (render thread, every frame of the "Preparing" screen; reads two or three keys).
-// Running: percent is 0 to 100. Failed: error is the sentence to show.
+// Running: percent is 0 to 100. Failed: error is the sentence to show. Ask: error is
+// the question; a yes calls updateStage again.
 UpdateStageState updateStageState(int* percent, std::string* error);
 
 // The install is ready: true when Nano must release the panel and exit now (Android: the flasher
@@ -100,11 +102,12 @@ bool updateHoldAwake(bool hold);
 
 // What came of an update after the restart into it, until its notice is shown (render thread,
 // polled every few seconds; reads a key and a file). Linux: sys.thimsy.update.result, which
-// thimsy-session writes at Nano's first frame (installed:<version>, or rolled-back:<version> when
-// the new system did not start and the card went back to the old one); version is "" when the key
+// thimsy-session writes at Nano's first frame (installed:<version>; rolled-back:<version> when
+// the new system did not start and the old one was put back; not-installed:<version> when the start
+// system found the update's files changed and left the system as it was); version is "" when the key
 // names none. Android and the host: None, as before (the flasher's own screens say how it went).
 // W40-D15d, CU-W40-D15-4.
-enum class UpdateResult { None, Installed, RolledBack };
+enum class UpdateResult { None, Installed, RolledBack, NotInstalled };
 UpdateResult updateResult(std::string* version);
 // Its notice was shown: updateResult says None for the rest of this boot (Nano restarts after
 // every game, so it is shown once, not at each return).

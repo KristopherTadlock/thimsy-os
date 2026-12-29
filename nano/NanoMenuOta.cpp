@@ -103,6 +103,7 @@ enum {
     OTA_BROWSE_PEEK,    // reading the selected package's manifest (info dialog)
     OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
     OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
+    OTA_ASK,            // the platform asks before it goes on (updateStageState's Ask: Cancel/Install)
     OTA_RESTARTING,     // the platform installs at the next boot: nano restarts the device (Linux)
     OTA_BOARD_STOP,     // the card is for another device: nano says so and powers off (boardStopTick)
 };
@@ -313,8 +314,11 @@ void NanoMenu::otaResultNoticeTick() {
             snprintf(body, sizeof(body), trDyn("Thimsy %s is installed."), version.c_str());
         else
             snprintf(body, sizeof(body), "%s", trDyn("The system update is installed."));
+    } else if (r == nanoseam::UpdateResult::NotInstalled) {
+        snprintf(body, sizeof(body), "%s",
+                 trDyn("The update was not installed because its files were changed. Nothing else was changed."));
     } else if (!version.empty()) {
-        snprintf(body, sizeof(body), trDyn("The update to Thimsy %s could not start. The system was not changed."),
+        snprintf(body, sizeof(body), trDyn("The update to Thimsy %s did not start. Your old version is back."),
                  version.c_str());
     } else {
         snprintf(body, sizeof(body), "%s", trDyn("The update could not start. The system was not changed."));
@@ -371,7 +375,7 @@ void NanoMenu::otaEndFlow() {
     // A package unpacked from storage media is not kept once the flow is left without
     // installing it. Once the flasher has it (Preparing) it is the flasher's to delete.
     if (mOtaStage == OTA_BROWSE || mOtaStage == OTA_BROWSE_PEEK || mOtaStage == OTA_BROWSE_CONFIRM ||
-        mOtaStage == OTA_ERROR)
+        mOtaStage == OTA_ASK || mOtaStage == OTA_ERROR)
         otaDropUnpackedAsync();
     mOtaFlowActive = false;
     mPs3DlgActive = false;
@@ -762,8 +766,8 @@ void NanoMenu::otaFlowTick() {
     if (mOtaStage == OTA_PREPARING) {
         // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
         // progress) until it signals it is ready to take the panel, then release DRM + exit.
-        // (Linux: thimsy-update writes the spare halves; once they read back, Nano restarts the
-        // device and boot.cmd tries the new system.)
+        // (Linux: thimsy-update checks the file and saves the running system; then Nano restarts the
+        // device and the start system installs the update.)
         int pct = 0;
         std::string err;
         const nanoseam::UpdateStageState st = nanoseam::updateStageState(&pct, &err);
@@ -773,6 +777,12 @@ void NanoMenu::otaFlowTick() {
             std::string b = trDyn("The update could not be installed. The system was not changed.");
             if (!err.empty()) b += "\n" + std::string(trDyn(err.c_str()));
             otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
+            return;
+        }
+        if (st == nanoseam::UpdateStageState::Ask) {
+            mOtaStage = OTA_ASK;
+            otaSetDialog("System Update", trDyn(err.c_str()), std::vector<std::string>{"Cancel", "Install"},
+                         /*confirm*/3, 0);
             return;
         }
         if (st == nanoseam::UpdateStageState::Ready) {
@@ -860,6 +870,13 @@ bool NanoMenu::otaDialogAccept() {
                 otaBrowseShowList();
             }
             return true;
+        case OTA_ASK:
+            if (mPs3DlgSel == 1) {
+                otaStartFlash(nanoseam::updatePackageDir(), /*withoutWayBack*/true);
+            } else {
+                otaEndFlow();
+            }
+            return true;
         case OTA_BROWSE_PEEK:        // the copying dialog's only button is Cancel
             otaCancelCopy();
             return true;
@@ -879,12 +896,12 @@ bool NanoMenu::otaDialogAccept() {
 // progress - no black gap, no surfaceflinger restart. The properties and their order are the
 // firmware Updater's (platform/firmware/Updater.cpp, updateStage); Linux hands the file to
 // thimsy-session instead (platform/linux/Updater.cpp).
-void NanoMenu::otaStartFlash(const char* pkg) {
+void NanoMenu::otaStartFlash(const char* pkg, bool withoutWayBack) {
     const char* theme = mNdsTheme ? "dsi" : (mPs3Xmb ? "ps3" : "");
     mOtaStage = OTA_PREPARING;
     otaSetDialog("System Update", otaPreparingBody(0),
                  std::vector<std::string>(), /*info*/0, 0);
-    nanoseam::updateStage(theme, pkg);
+    nanoseam::updateStage(theme, pkg, withoutWayBack);
     ALOGI("NanoMenu: OTA prepare (theme='%s' pkg='%s') - flasher pre-staging in background",
           theme, pkg ? pkg : "");
 }

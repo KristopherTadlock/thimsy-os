@@ -3438,7 +3438,7 @@ private:
     void otaEndFlow();                      // dismiss + invalidate any in-flight worker
     void otaSetDialog(const char* title, const std::string& body,
                       const std::vector<std::string>& opts, int type, int defSel);
-    void otaStartFlash(const char* pkg);    // start the flasher pre-staging + show "Preparing" in nano
+    void otaStartFlash(const char* pkg, bool withoutWayBack = false);    // start the flasher pre-staging + show "Preparing" in nano
     bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
     bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
     bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm

@@ -93,7 +93,7 @@ bool updateDownload(const nano::OtaUpdateInfo&, const std::function<void(int, co
 
 const char* updateDownloadedPackage() { return updatePackageDir(); }
 
-void updateStage(const char*, const char*) {}
+void updateStage(const char*, const char*, bool) {}
 
 UpdateStageState updateStageState(int* percent, std::string*) {
     if (percent) *percent = 100;
