@@ -3911,10 +3911,10 @@ index 00000000000..ce89dc13ff5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..1fee9254d4a
+index 00000000000..5bdbb0166b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,315 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3967,6 +3967,7 @@ index 00000000000..1fee9254d4a
 +    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
 +    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
 +    EXPECT_EQ("mame", emuCatalogAlias("arcade"));
++    EXPECT_EQ("trs-80", emuCatalogAlias("trs_80"));
 +    EXPECT_EQ("", emuCatalogAlias("saturn"));
 +    EXPECT_EQ("", emuCatalogAlias(""));
 +    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
@@ -4058,6 +4059,19 @@ index 00000000000..1fee9254d4a
 +    // gamelists/ and downloaded_media/ keep the folders they always used.
 +    EXPECT_EQ("coleco", esdeCanonSystemName("coleco", ""));
 +    EXPECT_EQ("my_games", esdeThemeSystemName("my_games", "MG"));
++}
++
++// Nano once stored the catalog's trs-80 as trs_80: such a system has the TRS-80's art and name, a second one
++// (trs_80_2) its art, and both keep the gamelist and media folders they have.
++TEST(EsdeSystemName, ATrs80StoredWithAnUnderscoreIsTheTrs80) {
++    EXPECT_EQ("trs-80", esdeThemeSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdePlayedSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("Tandy TRS-80", esdeSystemFullName(esdeThemeSystemName("trs_80", "Tandy TRS-")));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80_2", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs-80_2", "Tandy TRS-"));
++    EXPECT_EQ("trs_80", esdeCanonSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs_80_2", esdeCanonSystemName("trs_80_2", "Tandy TRS-"));
 +}
 +
 +// WiiWare draws with the Wii's art, though it is not the Wii system.
@@ -32528,10 +32542,10 @@ index 00000000000..38a2a9f604f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..e479c560d5c
+index 00000000000..e5d2e537412
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,310 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -32777,6 +32791,40 @@ index 00000000000..e479c560d5c
 +    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
 +    // Releases and other events are never keys.
 +    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
++}
++
++TEST(RescueInput, APressMadeWhileTheMenuOpenedDoesNotCloseIt) {
++    // Core::open waits for the game's suspend: a second press made in that wait (2950) is read only after
++    // the menu opened (3000). Its release is not Resume; the next full press is.
++    Decoder d = decoder();
++    const int64_t opened = 3000;
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3050, 2950, true, opened).has_value());
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
++    EXPECT_EQ(d.releasedPressMs(), 2950);
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3500, 3500, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 3600, 3600, true, opened), Key::Function));
++}
++
++TEST(RescueInput, AHoldReadLateIsTimedFromItsPress) {
++    // The loop was busy for 300 ms: the button has been down since 1000, so its 2 s are over at 3000.
++    Decoder d = decoder();
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1300, 1000, false, -1).has_value());
++    EXPECT_EQ(d.functionHeldMs(1300), 300);
++    EXPECT_EQ(d.functionHeldMs(3000), 2000);
++    // The menu it opened stays when the button is let go.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3400, 3350, true, 3000).has_value());
++    EXPECT_FALSE(d.functionHeld());
++}
++
++TEST(RescueInput, APressStampedAfterTheLoopsClockIsHeldForNoTime) {
++    // It came between the loop's look at the clock (4000) and the read: a hold is never negative, and the
++    // press is still one made in the menu.
++    Decoder d = decoder();
++    const int64_t opened = 4000;
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4002, true, opened).has_value());
++    EXPECT_TRUE(d.functionHeld());
++    EXPECT_EQ(d.functionHeldMs(4000), 0);
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4101, true, opened), Key::Function));
 +}
 +
 +TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
@@ -42886,10 +42934,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..c96e9a97f76
+index 00000000000..822b986ff94
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1803 @@
+@@ -0,0 +1,1884 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44423,6 +44471,87 @@ index 00000000000..c96e9a97f76
 +    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
 +    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
 +    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
++    EXPECT_EQ(autoAddExisting({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS", "psx"), 1);
++    EXPECT_EQ(autoAddExisting({psx, mine}, "/data/media/0/ROMs/PS", "psx"), 0);   // another PS folder: PlayStation's
++}
++
++// A folder goes to the platform's system, by its id, then by its folder's group; else a new one is made.
++TEST(NanoSystemsAutoAdd, AFolderGoesToThePlatformsSystem) {
++    const SysCore genesis = core("genesis", "genesis_plus_gx_libretro_android.so");
++    const SysCore coleco = catalogMade("coleco", "COLECO", "coleco");
++    EXPECT_EQ(autoAddExisting({coleco, genesis}, "/data/media/0/ROMs/megadrive", "genesis"), 1);
++    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/ColecoVision", "coleco"), 1);
++    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/nes", "nes"), -1);
++    EXPECT_EQ(autoAddExisting({}, "/data/media/0/ROMs/nes", "nes"), -1);
++}
++
++// Nano once stored the catalog's trs-80 as trs_80. That system is found by ROMs/trs-80, whether it lists the
++// folder or was added by hand, and scans it; the first of the copies made meanwhile is the one, and a copy
++// left alone keeps the folder it lists.
++TEST(NanoSystemsAutoAdd, ATrs80StoredWithAnUnderscoreIsFoundAgain) {
++    const std::string folder = "/mnt/media_rw/1234-ABCD/ROMs/trs-80";
++    SysCore imported = catalogMade("trs_80", "Tandy TRS-", "trs-80");
++    SysCore copy = catalogMade("trs_80_2", "Tandy TRS-", "trs-80");
++    imported.folders = {folder};
++    copy.folders = {folder};
++    SysCore byHand = imported;
++    byHand.folders.clear();
++    EXPECT_EQ(autoAddExisting({imported}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({byHand}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({copy, imported}, folder, "trs-80"), 1);
++    EXPECT_EQ(autoAddExisting({copy}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({copy}, "/data/media/0/ROMs/trs-80", "trs-80"), -1);   // another folder
++    // A list of several platforms' folders before the copy does not hide it.
++    SysCore mixed = core("new_system", "", false);
++    mixed.folders = {"/mnt/media_rw/1234-ABCD/ROMs/zx81", folder};
++    EXPECT_EQ(autoAddExisting({mixed, copy}, folder, "trs-80"), 1);
++    const auto scans = romFolderAliases("trs_80");
++    EXPECT_EQ(scans.front(), "trs_80");
++    EXPECT_NE(std::find(scans.begin(), scans.end(), "trs-80"), scans.end());
++}
++
++// A player's own list of several platforms' folders does not stop an import from making a platform's system.
++TEST(NanoSystemsAutoAdd, AMixedListIsNoPlatformsSystem) {
++    SysCore eightBit = core("new_system", "", false);
++    eightBit.folders = {"/data/media/0/ROMs/c64", "/data/media/0/ROMs/zx81"};
++    EXPECT_EQ(autoAddExisting({eightBit}, "/data/media/0/ROMs/c64", "c64"), -1);
++    eightBit.id = eightBit.romDir = "new_system_2";
++    EXPECT_EQ(autoAddExisting({eightBit}, "/data/media/0/ROMs/c64", "c64"), -1);
++    SysCore gb = core("gb", "gambatte_libretro_android.so");
++    gb.folders = {"/data/media/0/ROMs/gb", "/data/media/0/ROMs/sgb"};
++    EXPECT_EQ(autoAddExisting({gb}, "/data/media/0/ROMs/sgb", "sgb"), -1);
++    // A second system of the platform left alone is.
++    SysCore psx2 = core("psx_2", "", false);
++    psx2.folders = {"/data/media/0/ROMs/psx/"};
++    EXPECT_EQ(autoAddExisting({eightBit, psx2}, "/data/media/0/ROMs/psx", "psx"), 1);
++}
++
++// A platform of a player's own catalog whose '-' Nano once stored as '_', which no folder group has.
++TEST(NanoSystemsAutoAdd, AnOwnCatalogsSystemStoredWithAnUnderscoreIsFoundAgain) {
++    const SysCore stored = core("my_system", "", false);
++    EXPECT_EQ(autoAddExisting({stored}, "/data/media/0/ROMs/my-system", "my-system"), 0);
++}
++
++// A TRS-80 added by hand beside a stored trs_80 is a second system, as a second PlayStation is: under the id
++// trs-80 it listed the same games again, and a card's entry took the stored one's place.
++TEST(NanoSystemsAutoAdd, ASecondSystemGetsANumber) {
++    EXPECT_EQ(uniqueSystemId("trs-80", {}), "trs-80");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"psx", "trs_80"}), "trs-80_2");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs-80"}), "trs-80_2");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs_80", "trs_80_2"}), "trs-80_3");
++    EXPECT_EQ(uniqueSystemId("psx", {"psx", "psx_2", "ps2"}), "psx_3");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs_80_2"}), "trs-80");   // its first was removed
++    // The two are not one platform to a card's view, and the second still plays as the TRS-80.
++    EXPECT_EQ(platformForFolder("trs_80", {"trs-80"}), 0);
++    EXPECT_EQ(platformForFolder("trs-80_2", {"trs-80"}), -1);
++}
++
++// The id becomes a folder's name and part of a property's: a player's own catalog may have any.
++TEST(NanoSystemsAutoAdd, ACatalogIdMakesAPlainSystemId) {
++    for (const auto& [uid, want] : std::vector<std::pair<const char*, const char*>>{
++             {"trs-80", "trs-80"}, {"ps2", "ps2"}, {"My-System", "my-system"}, {"my  system!", "my_system"},
++             {"../etc", "etc"}, {"a/b", "a_b"}, {"--", "system"}, {"", "system"}})
++        EXPECT_EQ(catalogSystemId(uid), want) << uid;
 +}
 +
 +// The picker's order among cores and among apps is by name, and the first that runs is taken from it.

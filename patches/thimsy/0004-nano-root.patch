@@ -24941,7 +24941,7 @@ index d1b72700c49..dd217699294 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..bbb2cf45a3d 100644
+index b3221c1d5d6..dd35861ce1c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,49 @@
@@ -24995,17 +24995,27 @@ index b3221c1d5d6..bbb2cf45a3d 100644
  // Slugify a display name into a stable lowercase id ([a-z0-9_]).
  static std::string slugify(const std::string& name) {
      std::string s;
-@@ -90,8 +117,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+@@ -88,13 +115,13 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+     s.builtin = false; s.enabled = true;
+     s.name = name.empty() ? "New System" : name;
      s.shortname = shortFromName(s.name);
-     std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
-     std::string uid = id; int k = 2;
+-    std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
+-    std::string uid = id; int k = 2;
 -    auto exists = [&](const std::string& q) {
 -        for (auto& x : systems) if (x.id == q) return true; return false;
-+    auto exists = [&](const std::string& q) {   // the id a system is stored under too (OA-56's view)
-+        for (auto& x : systems) if (x.id == q || x.storedId == q) return true; return false;
-     };
-     while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
-     s.id = uid; s.romDir = uid;
+-    };
+-    while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
+-    s.id = uid; s.romDir = uid;
++    std::vector<std::string> taken;
++    for (const auto& x : systems) {
++        taken.push_back(x.id);
++        if (!x.storedId.empty()) taken.push_back(x.storedId);   // the id it is stored under too (OA-56's view)
++    }
++    s.id = nanosys::uniqueSystemId(preferredId.empty() ? slugify(s.name) : nanosys::catalogSystemId(preferredId), taken);
++    s.romDir = s.id;
+     int maxOrd = -1; for (auto& x : systems) if (x.order > maxOrd) maxOrd = x.order;
+     s.order = maxOrd + 1;
+     s.launchType = NanoMenu::XLT_LIBRETRO_CORE;
 @@ -103,10 +130,94 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
      return (int)systems.size() - 1;
  }

@@ -14944,10 +14944,10 @@ index 00000000000..a0ffd6302fe
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
 new file mode 100644
-index 00000000000..746069de060
+index 00000000000..34038b1eb4f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,256 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15029,7 +15029,7 @@ index 00000000000..746069de060
 +        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
 +        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
 +        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
-+        {"arcade", "mame"},
++        {"arcade", "mame"}, {"trs_80", "trs-80"},
 +    };
 +    const std::string low = lower(name);
 +    for (const auto& a : kAlias)
@@ -15064,6 +15064,8 @@ index 00000000000..746069de060
 +        {"vita", "psvita"}, {"cpc", "amstradcpc"}, {"appleii", "apple2"}, {"jaguar", "atarijaguar"},
 +        {"jaguarcd", "atarijaguarcd"}, {"cdi", "cdimono1"}, {"rpgmaker", "easyrpg"},
 +        {"astrocade", "astrocde"},
++        // How Nano once stored the catalog's trs-80 (nanosys::catalogSystemId keeps the '-').
++        {"trs_80", "trs-80"},
 +    };
 +    return mapCatalogId(canon, kCatalog, sizeof(kCatalog) / sizeof(kCatalog[0]));
 +}
