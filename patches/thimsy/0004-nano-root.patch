@@ -1,3 +1,237 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
+index 78cc078e59c..c14aaa3d8e7 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
+@@ -21,7 +21,7 @@
+ // to nano through system properties:
+ //   - the bridge writes a one-shot transport command to sys.gammaos.nano.media
+ //     on a headphone/car button press; nanoMediaDispatch() runs it on the active
+-//     player (the consume + self-clear lives in pollInput(), mirroring the nav hook);
++//     player (mediaKeysTick() takes it and clears the property);
+ //   - nano publishes its now-playing state (and metadata) via nanoPublishMediaState()
+ //     so the bridge keeps the session active + carries the right PlaybackState (which
+ //     is what makes AVRCP route to it) and shows the track on the headphone/car.
+@@ -33,13 +33,20 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/stat.h>
++#include <sys/system_properties.h>
+ #include <unistd.h>
+ 
+ #include <cutils/properties.h>
+ #include <log/log.h>
++#include <utils/SystemClock.h>   // uptimeMillis
++
++// Exported by libc but declared only in the internal <sys/_system_properties.h>.
++extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+ 
+ #include "NanoMenu.h"
++#include "NanoAtomicFile.h"
+ #include "NanoAudio.h"
++#include "NanoMediaKeys.h"
+ #include "NanoVideo.h"
+ 
+ namespace android {
+@@ -55,6 +62,53 @@ inline void setPropIfChanged(std::string& cache, const char* name, const char* v
+ }
+ }  // namespace
+ 
++// The remote's side of one pass: takes the button it left, runs it, and publishes the player's state.
++// Called by pollInput and by the loops that stand still before it while music can play: the sleep loop
++// (enterDrmSleep) and those parked behind an app. A press nobody took stayed in the property and was
++// carried out at the next pollInput, minutes later. `run` false only drops it. One serial compare when
++// idle, no GL. True: a button came; whether that is the player's activity is the caller's business.
++bool NanoMenu::mediaKeysTick(bool run) {
++    static const prop_info* sPi = nullptr;
++    static uint32_t sSerial = 0;
++    if (!sPi) sPi = __system_property_find("sys.gammaos.nano.media");
++    std::string cmd;
++    if (sPi) {
++        cmd = mediakeys::takeCommand(sSerial,
++            [] { return __system_property_serial(sPi); },
++            [] {
++                char buf[PROPERTY_VALUE_MAX];
++                property_get("sys.gammaos.nano.media", buf, "");
++                return std::string(buf);
++            },
++            [] { property_set("sys.gammaos.nano.media", ""); });
++    }
++    // As musicTick, which does not run behind an app: left set after a Next, it kept a Play from opening
++    // the stopped station again.
++    if (mMpOpening && mpOpenDone()) mMpOpening = false;
++    if (run && !cmd.empty()) nanoMediaDispatch(cmd.c_str());
++    nanoPublishMediaState();
++    return !cmd.empty();
++}
++
++// Whether the music keeps the device up where the framework put the screen off (threadLoop: the resident
++// overlay, and a home without a sleep loop of its own), as enterDrmSleep does: while something plays,
++// and after it as long as SleepHold says, so that the remote's Play still works after its Pause. Takes
++// and releases the nano_music kernel wakelock (CAP_BLOCK_SUSPEND); asked on every pass, screen on too.
++bool NanoMenu::musicKeepsAwake(bool screenOff) {
++    static bool sHeld = false;
++    static mediakeys::SleepHold sHold;
++    // Between two tracks (mMpAdvancing) nothing plays for a moment; paused at the queue's end is no such gap.
++    const bool playing = mMusicPlayer.isPlaying() || (mMpAdvancing && !mMusicPlayer.isPaused());
++    if (mMediaKeyMs > 0) sHold.button(mMediaKeyMs);
++    const bool keep = screenOff && (sHeld ? !sHold.over(android::uptimeMillis(), playing) : playing);
++    if (keep == sHeld) return keep;
++    sHeld = keep;
++    sHold = mediakeys::SleepHold();   // its quiet time starts anew
++    int wl = open(keep ? "/sys/power/wake_lock" : "/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
++    if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
++    return keep;
++}
++
+ // Run one AVRCP transport command on whichever player is the foreground transport.
+ // Video takes priority over music; music is driven even when minimized (the
+ // Now-Playing screen is closed but the queue is still loaded / playing). Radio and
+@@ -75,8 +129,7 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
+     }
+ 
+     // ---- Music / radio: active OR minimized-but-loaded ----
+-    bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
+-    if (musicLoaded) {
++    if (mpLoaded()) {
+         if      (!strcmp(cmd, "play"))      { mpAudioCmd(MpAudioCmd::Play); }
+         else if (!strcmp(cmd, "pause"))     { mpAudioCmd(MpAudioCmd::Pause); }
+         else if (!strcmp(cmd, "playpause")) {
+@@ -97,37 +150,13 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
+ // pattern as nano_music.json.
+ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& artist,
+                                   const std::string& album, const char* kind, double dur) {
+-    auto esc = [](const std::string& s) {
+-        std::string o;
+-        o.reserve(s.size() + 8);
+-        for (char c : s) {
+-            if (c == '"' || c == '\\') { o += '\\'; o += c; }
+-            else if (c == '\n' || c == '\r' || c == '\t') o += ' ';
+-            else o += c;
+-        }
+-        return o;
+-    };
+-    char durbuf[24];
+-    snprintf(durbuf, sizeof durbuf, "%d", (int)(dur + 0.5));
+-    std::string text = "{\"title\":\"" + esc(title) +
+-                       "\",\"artist\":\"" + esc(artist) +
+-                       "\",\"album\":\"" + esc(album) +
+-                       "\",\"kind\":\"" + esc(kind) +
+-                       "\",\"dur\":" + durbuf + "}";
++    const std::string text = mediakeys::metaJson(title, artist, album, kind, dur);
+ 
+     const char* path = "/data/system/nano_media_meta.json";
+-    const char* tmp  = "/data/system/nano_media_meta.json.tmp";
+-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+-    if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
+-    size_t off = 0; bool ok = true;
+-    while (off < text.size()) {
+-        ssize_t w = write(fd, text.c_str() + off, text.size() - off);
+-        if (w <= 0) { ok = false; break; }
+-        off += (size_t)w;
++    if (!mediakeys::replaceMeta([&] { return atomicfile::writeFile(path, text); }, [&] { unlink(path); })) {
++        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
++        return;
+     }
+-    fsync(fd); close(fd);
+-    if (!ok) { unlink(tmp); return; }
+-    if (rename(tmp, path) != 0) { unlink(tmp); return; }
+     (void)chown(path, 0, 0);
+     (void)chmod(path, 0644);
+ }
+@@ -137,13 +166,14 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
+ // stream playing) plus memory pressure that rename stalled ~8s and tripped the render
+ // watchdog, aborting nano. Here, off the render thread, the blocking write is safe.
+ // Writes the file FIRST then bumps the generation prop, so the bridge (which reads the
+-// file when the prop changes) never sees a stale/missing file.
++// file when the prop changes) never sees the last track's; none when it cannot be written.
+ void NanoMenu::mediaMetaWriter() {
+     for (;;) {
+         MediaMetaReq req;
+         {
+             std::unique_lock<std::mutex> lk(mMediaWriteMutex);
+-            mMediaWriteCv.wait(lk, [this] { return mMediaWriteHasPending; });
++            mMediaWriteCv.wait(lk, [this] { return mWorkerExit.quitting() || mMediaWriteHasPending; });
++            if (mWorkerExit.quitting()) return;
+             req = mMediaWritePending;
+             mMediaWriteHasPending = false;
+         }
+@@ -160,7 +190,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string&
+                                    const std::string& album, const char* kind, double dur, unsigned gen) {
+     if (!mMediaWriteStarted) {
+         mMediaWriteStarted = true;
+-        std::thread(&NanoMenu::mediaMetaWriter, this).detach();
++        std::thread([this, running = mWorkerExit.enter()] { mediaMetaWriter(); }).detach();
+     }
+     {
+         std::lock_guard<std::mutex> lk(mMediaWriteMutex);
+@@ -171,12 +201,13 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string&
+ }
+ 
+ // Publish the now-playing state for NanoMediaBridge. Called once per frame from
+-// pollInput(); change-gated so a steady or idle player writes nothing.
++// mediaKeysTick(); change-gated so a steady or idle player writes nothing.
+ void NanoMenu::nanoPublishMediaState() {
+     const char* state = "stopped";
+     const char* kind  = "none";
+     double pos = 0.0, dur = 0.0;
+     std::string title, artist, album;
++    bool trackKnown = true;   // false: a song is opening; its length and title come together after that
+ 
+     if (mVidActive && mVideoTest) {
+         state = mVidStopped ? "stopped" : (mVidPlaying ? "playing" : "paused");
+@@ -191,15 +222,30 @@ void NanoMenu::nanoPublishMediaState() {
+             if (vi >= 0 && vi < (int)mVideos.size()) title = mVideos[vi].name;
+         }
+     } else {
+-        bool musicLoaded = mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty();
+-        if (musicLoaded) {
++        if (mpLoaded()) {
+             state = mMusicPlayer.isPlaying() ? "playing"
+                   : (mMusicPlayer.isStopped() ? "stopped" : "paused");
+             kind  = mMpIsRadio ? "radio" : "music";
+             pos = mMusicPlayer.position();
+-            dur = mMusicPlayer.duration();
+-            auto m = mMusicPlayer.meta();
+-            title = m.title; artist = m.artist; album = m.album;
++            // As Now Playing shows it: a station by its name, a song without tags by its file's.
++            mediakeys::Track t;
++            if (mMpIsRadio) {
++                if (mMpIdx >= 0 && mMpIdx < (int)mMpRadioQueue.size())
++                    t = mediakeys::stationTrack(mMpRadioQueue[mMpIdx].name, mMpRadioQueue[mMpIdx].group);
++            } else {
++                const bool opened = mpOpened();   // before meta(), which the audio worker fills first
++                NanoAudioPlayer::Meta m = mMusicPlayer.meta();
++                t.title = std::move(m.title); t.artist = std::move(m.artist); t.album = std::move(m.album);
++                t.dur = m.durationSec;
++                static const std::string kNone;
++                const bool inQueue = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size();
++                const int ti = mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size() ? mMpQueue[mMpIdx] : -1;
++                trackKnown = mediakeys::songTrack(t, opened, mMusicPlayer.openFailed(),
++                        ti >= 0 && ti < (int)mMusicTracks.size() ? mMusicTracks[ti].title : kNone,
++                        inQueue ? mMpQueueFiles[mMpIdx] : kNone);
++            }
++            title = std::move(t.title); artist = std::move(t.artist); album = std::move(t.album);
++            dur = t.dur;
+         }
+     }
+ 
+@@ -208,7 +254,7 @@ void NanoMenu::nanoPublishMediaState() {
+     // GammaOS Nano: pin the display on while the in-process video / stream player is
+     // actively playing. The player has no framework window and gets no input during a
+     // clip, so without this the home would idle off mid-video (PowerManagerService
+-    // .isNanoDisplayForcedOn reads this flag). Music is audio-only and is deliberately
++    // .isNanoDisplayForcedOn reads this flag, GammaosNanoScreenPin). Music is audio-only and is deliberately
+     // allowed to keep playing with the screen off, so it does NOT set the flag.
+     bool videoPlaying = mVidActive && mVideoTest && mVidPlaying && !mVidStopped;
+     setPropIfChanged(mMediaLastPlaying, "sys.gammaos.nano.media_playing",
+@@ -216,6 +262,7 @@ void NanoMenu::nanoPublishMediaState() {
+     char buf[24];
+     snprintf(buf, sizeof buf, "%d", (int)(pos + 0.5));
+     setPropIfChanged(mMediaLastPos, "sys.gammaos.nano.media.pos", buf);
++    if (!trackKnown) return;
+     snprintf(buf, sizeof buf, "%d", (int)(dur + 0.5));
+     setPropIfChanged(mMediaLastDur, "sys.gammaos.nano.media.dur", buf);
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
 index 38089f122b6..8137da6f1de 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
@@ -8350,7 +8584,7 @@ index 3f568ae08a5..8fd644a238c 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..06a6b3ee228 100644
+index afbd4bb49c5..62289bd52ba 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -11770,9 +12004,9 @@ index afbd4bb49c5..06a6b3ee228 100644
 +}  // namespace
  
 -void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
-+// A launch Nano started drew no window within kStartWatchMs (overlayPoll's watch): the game or app is
-+// stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it can be saved:
-+// it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
++// A launch Nano started drew no window within its limit (overlayPoll's watch; kStartWatchMs on Android):
++// the game or app is stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it
++// can be saved: it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
 +// thread of its own.
 +void NanoMenu::overlayLaunchFailed(const std::string& target) {
 +    const std::string pkg = target;   // a copy: TARGET is mOverlayLaunchTarget, which is cleared below
@@ -12531,7 +12765,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
      // is the resumed activity, or a safety timeout. Throttle the ActivityManager
-@@ -1567,49 +4163,182 @@ void NanoMenu::overlayPoll() {
+@@ -1567,49 +4163,185 @@ void NanoMenu::overlayPoll() {
              // fall through to show/hide reconciliation below (do NOT return)
          } else {
              bool ready = false;
@@ -12552,14 +12786,16 @@ index afbd4bb49c5..06a6b3ee228 100644
 +                        nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
              }
 -            // Ceiling is generous (12s): a RetroArch/DraStic clean-exit can take ~3s to
-+            // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
-+            // The app is stopped, the menu says so and works again; nothing waits on it.
++            // No window 30 s (kStartWatchMs; Linux: at least that, by the program's definition) after the start
++            // command: the start hung (bad content or core, a broken state). The app is stopped, the menu says so
++            // and works again; nothing waits on it. A Linux port is left running instead: the ceiling below.
 +            // The times count from the start command (0 until the worker has closed the old app and given it:
 +            // that can take 10+ s with an ESC wait, and is not the new app's time).
 +            const int64_t startedAt = mOverlayLaunchStartedMs.load();
 +            const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;
 +            (void)power.takePowerHold();   // parity item 5: a hold during a launch is dropped
-+            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
++            const nanolaunchguard::StartLimit limit = nanoseam::overlaylaunch::startLimit();
++            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart, limit)) {
 +                overlayLaunchFailed(mOverlayLaunchTarget);
 +                return;
 +            }
@@ -12570,10 +12806,11 @@ index afbd4bb49c5..06a6b3ee228 100644
 -            if (ready || el > 12000) {
 +            // dismisses the instant the new app is up; the ceiling is only a backstop. A watched start
 +            // that has not drawn is not dismissed onto nothing by it: startFailed ends it (and the
-+            // ceiling stays as the backstop at 90 s, should that ever not run).
++            // ceiling stays as the backstop at 90 s, should that ever not run). Only one that is left
++            // running (undrawnCeilingMs) is dismissed at its limit.
 +            // Before the start command (startedAt 0) only a long backstop applies: the worker is bounded
 +            // (the ESC wait 10 s + the stop + the waits), so 45 s ends it if it never gets there.
-+            const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;
++            const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;
 +            if (ready || (startedAt > 0 ? sinceStart > ceiling : el > 45000)) {
                  mOverlayLaunchPending = false;
 +                mOverlayLaunchWatch = false;
@@ -12730,7 +12967,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +4356,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +4359,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -12744,7 +12981,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,25 +4370,41 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,25 +4373,41 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -12789,7 +13026,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1663,157 +4415,65 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1663,157 +4418,65 @@ void NanoMenu::overlayLaunchGame() {
          return;
      }
  
@@ -12991,7 +13228,7 @@ index afbd4bb49c5..06a6b3ee228 100644
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
          {   size_t pp = apk.find("package:");
              if (pp != std::string::npos) {
-@@ -1824,16 +4484,14 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1824,16 +4487,14 @@ void NanoMenu::overlayLaunchGame() {
                  apk.clear();
              }
          }
@@ -13010,7 +13247,7 @@ index afbd4bb49c5..06a6b3ee228 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,8 +4506,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,8 +4509,10 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -13021,7 +13258,7 @@ index afbd4bb49c5..06a6b3ee228 100644
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
              mXmbRecent.insert(mXmbRecent.begin(), moved);
              saveXmbRecent();
-@@ -1857,51 +4517,33 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,51 +4520,33 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -13094,7 +13331,7 @@ index afbd4bb49c5..06a6b3ee228 100644
  }
  
  // ===================== Orientation control =====================
-@@ -1916,7 +4558,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1916,7 +4561,7 @@ void NanoMenu::overlayLaunchGame() {
  
  static int64_t nanoAppOrientMtime() {
      struct stat st;
@@ -13103,7 +13340,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
  }
  
-@@ -1924,7 +4566,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1924,7 +4569,7 @@ void NanoMenu::appOrientLoad() {
      mAppOrientLoaded = true;
      mAppOrient.clear();
      mAppOrientStamp = nanoAppOrientMtime();
@@ -13112,7 +13349,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      if (fd < 0) return;
      std::string content;
      struct stat st;
-@@ -1934,12 +4576,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1934,12 +4579,7 @@ void NanoMenu::appOrientLoad() {
          while ((n = read(fd, buf, sizeof(buf))) > 0) content.append(buf, (size_t)n);
      }
      close(fd);
@@ -13126,7 +13363,7 @@ index afbd4bb49c5..06a6b3ee228 100644
  }
  
  void NanoMenu::appOrientSave() {
-@@ -1950,8 +4587,9 @@ void NanoMenu::appOrientSave() {
+@@ -1950,8 +4590,9 @@ void NanoMenu::appOrientSave() {
      root.set("apps") = std::move(apps);
      std::string text = njson::serialize(root, true);
  
@@ -13138,7 +13375,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
      size_t off = 0; bool ok = true;
-@@ -1979,7 +4617,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
+@@ -1979,7 +4620,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
  
  void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
      if (pkg.empty()) return;
@@ -13148,7 +13385,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      if (value.empty() || value == "default") mAppOrient.erase(pkg);
      else                                     mAppOrient[pkg] = value;
      appOrientSave();
-@@ -2020,6 +4659,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +4662,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -13160,7 +13397,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +4684,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +4687,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -13178,7 +13415,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +4741,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +4744,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -13193,7 +13430,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2107,10 +4758,945 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2107,10 +4761,945 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      EGLint qw = lw, qh = lh;
      eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
      eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
@@ -14139,7 +14376,7 @@ index afbd4bb49c5..06a6b3ee228 100644
  }
  
  void NanoMenu::orientationTick() {
-@@ -2163,10 +5749,6 @@ void NanoMenu::orientationTick() {
+@@ -2163,10 +5752,6 @@ void NanoMenu::orientationTick() {
          }).detach();
      }
  
@@ -14150,7 +14387,7 @@ index afbd4bb49c5..06a6b3ee228 100644
      // Foreground context. nano is what the user sees when it holds the panel as
      // the DRM-direct home (drm_active) or when the overlay is raised over an app
      // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
-@@ -2182,35 +5764,13 @@ void NanoMenu::orientationTick() {
+@@ -2182,35 +5767,13 @@ void NanoMenu::orientationTick() {
      // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
      // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
      // asked for portrait) will still black-screen - that is inherent to the app, not this.
@@ -18514,7 +18751,7 @@ index d1b72700c49..47c147c1778 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..30d7cf7c5ef 100644
+index b3221c1d5d6..bbb2cf45a3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,49 @@
@@ -19285,7 +19522,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +863,533 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +863,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  
@@ -19519,6 +19756,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
 +    };
 +    h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
 +    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
++    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);   // the card the files go to, for sdMoveFinish's adoption
 +    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
 +    nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
 +    if (mFileJobKind == 3 && !r.committed)
@@ -49833,7 +50071,7 @@ index 6a4a89c92ff..83997010fc1 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..108adaa4acb 100644
+index f9a33380b54..d1dcd72bce9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -50092,7 +50330,54 @@ index f9a33380b54..108adaa4acb 100644
  
  // Merge saved + scan results, dedup by SSID.
  //
-@@ -392,123 +252,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+@@ -314,11 +174,11 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+         std::vector<NanoMenu::WifiNetEntry> saved,
+         std::vector<NanoMenu::WifiNetEntry> scanned,
+         const std::string& connectedSsid) {
+-    // Dedup saved by SSID: keep the lowest network id (that's what
+-    // connect-saved will target) and upgrade the security tier if a
+-    // later entry advertises a stronger one (WPA3 > WPA2 > WEP).
++    // Dedup saved by SSID: keep the lowest network id (what connect-saved
++    // will target for a network out of range) and upgrade the security tier
++    // if a later entry advertises a stronger one (WPA3 > WPA2 > WEP).
+     std::vector<NanoMenu::WifiNetEntry> savedDedup;
+-    for (auto& v : saved) {
++    for (const auto& v : saved) {
+         bool merged = false;
+         for (auto& keep : savedDedup) {
+             if (keep.ssid == v.ssid) {
+@@ -331,7 +191,7 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+                 break;
+             }
+         }
+-        if (!merged) savedDedup.push_back(std::move(v));
++        if (!merged) savedDedup.push_back(v);
+     }
+ 
+     // Dedup scanned by SSID: keep the strongest RSSI and prefer the
+@@ -354,18 +214,14 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+         if (!merged) scannedDedup.push_back(std::move(s));
+     }
+ 
+-    // Cross-annotate: copy saved netId onto the in-range scan entry and mark
++    // Cross-annotate: copy saved netId onto the in-range scan entry (of two
++    // profiles of one name the one that fits its security) and mark
+     // connected state. Keep the SCAN security (the AP's actually-advertised
+     // capability) - do NOT upgrade it from the saved profile. A saved WPA2/WPA3
+     // transition profile reports wpa3-sae even for a WPA2-only AP, and connecting
+     // such an AP with the SAE token then fails to associate (the AP has no SAE).
+     for (auto& s : scannedDedup) {
+-        for (auto& v : savedDedup) {
+-            if (v.ssid == s.ssid) {
+-                s.savedNetId = v.savedNetId;
+-                break;
+-            }
+-        }
++        s.savedNetId = nanonet::savedIdFor(saved, s.ssid, s.security);
+         if (!connectedSsid.empty() && s.ssid == connectedSsid) s.connected = true;
+     }
+     // Append saved networks that weren't in scan results (shown as greyed).
+@@ -392,123 +248,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
      return scannedDedup;
  }
  
@@ -50237,7 +50522,7 @@ index f9a33380b54..108adaa4acb 100644
          out.push_back(std::move(d));
      }
      return out;
-@@ -516,6 +286,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
+@@ -516,6 +282,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
  
  } // anonymous namespace
  
@@ -50251,7 +50536,7 @@ index f9a33380b54..108adaa4acb 100644
  // ---------------------------------------------------------------------------
  // Settings column lifecycle
  // ---------------------------------------------------------------------------
-@@ -527,7 +304,6 @@ void NanoMenu::initSettingsItems() {
+@@ -527,7 +300,6 @@ void NanoMenu::initSettingsItems() {
      mSettingsTreeSelected = 0;
      mSettingsTreeScrollTop = 0;
      mSettingsEditNodeIdx = -1;
@@ -50259,7 +50544,7 @@ index f9a33380b54..108adaa4acb 100644
      buildSettingsTree();
  }
  
-@@ -551,9 +327,7 @@ void NanoMenu::openWifiScreen() {
+@@ -551,9 +323,7 @@ void NanoMenu::openWifiScreen() {
      // take ~300 ms cold and would visibly freeze the XMB. The existing
      // scan thread does a refresh at the end of its cycle so we get a
      // populated list with a "Scanning..." status in the meantime.
@@ -50270,7 +50555,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
      startWifiScanAsync();
  }
-@@ -561,10 +335,7 @@ void NanoMenu::openWifiScreen() {
+@@ -561,10 +331,7 @@ void NanoMenu::openWifiScreen() {
  void NanoMenu::closeWifiScreen() {
      mWifiManageActive = false;
      mWifiRepromptPending.store(false, std::memory_order_relaxed);
@@ -50282,7 +50567,7 @@ index f9a33380b54..108adaa4acb 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -573,129 +344,47 @@ void NanoMenu::closeWifiScreen() {
+@@ -573,129 +340,47 @@ void NanoMenu::closeWifiScreen() {
      mDisplayDirty = true;
  }
  
@@ -50446,7 +50731,7 @@ index f9a33380b54..108adaa4acb 100644
      // Force the render pipeline to pick up the fresh list. Without this
      // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
      // marker, missing toggle-row state flip, etc.) until the next input
-@@ -703,26 +392,73 @@ void NanoMenu::refreshWifiList() {
+@@ -703,26 +388,73 @@ void NanoMenu::refreshWifiList() {
      mDisplayDirty = true;
  }
  
@@ -50533,7 +50818,7 @@ index f9a33380b54..108adaa4acb 100644
      // First-boot resilience. On a fresh wipe the Wi-Fi firmware/driver takes far
      // longer than one scan window to return results (the first boot is saturated by
      // the package scan + dexopt), so the single early scan above comes back empty and
-@@ -735,30 +471,32 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -735,30 +467,32 @@ void NanoMenu::wifiScanThreadFunc() {
      // no-op. Device-verified: the driver becomes ready on the SAME boot (no reboot),
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
@@ -50581,7 +50866,7 @@ index f9a33380b54..108adaa4acb 100644
      // AOSP Android 14's `cmd wifi` has no "connect to saved network by
      // ID" subcommand. Kicking a scan and hoping auto-join picks the
      // right network doesn't actually switch between two saved networks
-@@ -774,27 +512,42 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -774,27 +508,42 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      // same 35s so it remains visible throughout the full
      // disconnect-scan-connect-maybe-retry cycle (cross-band switches
      // on congested 5 GHz need 20-25s end-to-end).
@@ -50638,7 +50923,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          // Rebuild the list immediately so the connected marker and
          // selection land before the follow-up scan fires. refreshWifiList
-@@ -805,170 +558,195 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,170 +554,195 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -50894,8 +51179,17 @@ index f9a33380b54..108adaa4acb 100644
 +
 +bool NanoMenu::wifiRadioAwaited() {
 +    return mWifiWant.load() == 1 && nanowifi::radioPending(1, wifiSteadyMs(), mWifiWantUntilMs.load());
-+}
-+
+ }
+ 
+-void NanoMenu::toggleWifiRadio(bool on) {
+-    if (!nanoNetBridgeCmd(on ? "wifi_enable" : "wifi_disable", ""))
+-        (void)runCmd(on ? "cmd wifi set-wifi-enabled enabled"
+-                        : "cmd wifi set-wifi-enabled disabled");
+-    { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
+-    mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
+-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+-    if (on) startWifiScanAsync();
 +// A connect sent before the radio is on can only fail (Linux: no wpa_supplicant yet; Android: Wi-Fi
 +// still disabled), and the saved networks cannot be read, so a refused key would forget a good profile.
 +// The attempt's time starts when the wait is over.
@@ -50908,17 +51202,8 @@ index f9a33380b54..108adaa4acb 100644
 +    if (!current()) return false;
 +    mWifiAttemptStartMs.store(wifiSteadyMs());
 +    return true;
- }
- 
--void NanoMenu::toggleWifiRadio(bool on) {
--    if (!nanoNetBridgeCmd(on ? "wifi_enable" : "wifi_disable", ""))
--        (void)runCmd(on ? "cmd wifi set-wifi-enabled enabled"
--                        : "cmd wifi set-wifi-enabled disabled");
--    { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
--    mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
--    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
--            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
--    if (on) startWifiScanAsync();
++}
++
 +void NanoMenu::toggleWifiRadio(bool on, bool scan) {
 +    if (!on) wifiAttemptCancel(std::string());   // a connect under way must not go on
 +    const int turn = nextRun();
@@ -50964,7 +51249,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1001,16 +779,14 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1001,16 +775,14 @@ void NanoMenu::handleWifiScreenSelect() {
          // can Connect / Change Password / Forget. This replaces the old "reconnect
          // with the saved key" behaviour, which had no way to correct a wrong saved
          // password -- the framework just silently retried the bad key. See
@@ -50983,7 +51268,7 @@ index f9a33380b54..108adaa4acb 100644
          return;
      }
      if (e.security == 0 || e.security == 4) {
-@@ -1021,13 +797,13 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,13 +793,13 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -51001,7 +51286,7 @@ index f9a33380b54..108adaa4acb 100644
                  return;
              }
              addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw);
-@@ -1049,18 +825,15 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1049,18 +821,15 @@ void NanoMenu::handleWifiScreenY() {
                  || mWifiEntrySelected >= (int)mWifiEntries.size()) return;
          e = mWifiEntries[mWifiEntrySelected];
      }
@@ -51022,7 +51307,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1068,54 +841,237 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,54 +837,237 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -51303,7 +51588,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  void NanoMenu::openWifiManage(const WifiNetEntry& e) {
-@@ -1168,28 +1124,24 @@ void NanoMenu::wifiManageActivate() {
+@@ -1168,28 +1120,24 @@ void NanoMenu::wifiManageActivate() {
      const std::string  ssid = mWifiManageSsid;
      const int security = mWifiManageSecurity;
      const bool wasConnected = mWifiManageConnected;
@@ -51337,7 +51622,7 @@ index f9a33380b54..108adaa4acb 100644
                  return;
              }
              // connect-network overwrites the saved profile with the new key;
-@@ -1201,9 +1153,8 @@ void NanoMenu::wifiManageActivate() {
+@@ -1201,9 +1149,8 @@ void NanoMenu::wifiManageActivate() {
      case WMA_FORGET:
          if (netId >= 0) {
              forgetWifiNetwork(netId);
@@ -51349,7 +51634,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          break;
      default:
-@@ -1212,91 +1163,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +1159,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -51449,7 +51734,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +1189,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +1185,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -51465,7 +51750,7 @@ index f9a33380b54..108adaa4acb 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +1228,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +1224,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -51478,7 +51763,7 @@ index f9a33380b54..108adaa4acb 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +1245,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +1241,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -51489,7 +51774,7 @@ index f9a33380b54..108adaa4acb 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +1258,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +1254,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -51501,7 +51786,7 @@ index f9a33380b54..108adaa4acb 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +1281,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +1277,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -51514,7 +51799,7 @@ index f9a33380b54..108adaa4acb 100644
      }
  }
  
-@@ -1396,71 +1294,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1290,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -51586,7 +51871,7 @@ index f9a33380b54..108adaa4acb 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,23 +1301,15 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,23 +1297,15 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -51617,7 +51902,7 @@ index f9a33380b54..108adaa4acb 100644
      body += std::string(trDyn("IP Address")) + "  " + orDash(ip) + "\n";
      body += std::string(trDyn("Default Gateway")) + "  " + orDash(gw) + "\n";
      body += std::string(trDyn("Primary DNS")) + "  " + orDash(dns) + "\n";
-@@ -1494,7 +1319,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1315,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -51629,7 +51914,7 @@ index f9a33380b54..108adaa4acb 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1333,97 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1329,97 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -51681,17 +51966,8 @@ index f9a33380b54..108adaa4acb 100644
 +    auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
 +
 +    const std::string storage = buildStorageBody();
- 
-     std::string body;
--    if (!gver.empty()) { body += "System Software\nGammaOS " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
--    body += "Android Version\n" + sw + "\n\n";
--    body += "Model\n" + orDash(model) + "\n\n";
--    if (!sec.empty()) body += "Security Patch Level\n" + sec + "\n\n";
--    if (!bdate.empty()) body += "Build Date\n" + bdate + "\n\n";
--    body += "Serial Number\n" + orDash(serial) + "\n\n";
--    body += "MAC Address (Wi-Fi)\n" + orDash(mac) + "\n\n";
--    body += "IP Address\n" + orDash(ip) + "\n\n";
--    body += "System Storage\n" + orDash(storage);
++
++    std::string body;
 +    auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
 +    if (!software.empty()) body += head("System Software") + software + "\n\n";
 +    body += head(sys.osHeading) + orDash(sys.osLine) + "\n\n";
@@ -51702,13 +51978,22 @@ index f9a33380b54..108adaa4acb 100644
 +    body += head("MAC Address (Wi-Fi)") + orDash(mac) + "\n\n";
 +    body += head("IP Address") + orDash(ip);
 +    if (!storage.empty()) body += "\n\n" + storage;
-     return body;
- }
++    return body;
++}
  
 +// System Settings -> Storage, and System Information's last lines: each storage place's free space, in
 +// the platform's order (the firmware's is /data alone). A place that cannot be read shows "-".
 +std::string NanoMenu::buildStorageBody() {
-+    std::string body;
+     std::string body;
+-    if (!gver.empty()) { body += "System Software\nGammaOS " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
+-    body += "Android Version\n" + sw + "\n\n";
+-    body += "Model\n" + orDash(model) + "\n\n";
+-    if (!sec.empty()) body += "Security Patch Level\n" + sec + "\n\n";
+-    if (!bdate.empty()) body += "Build Date\n" + bdate + "\n\n";
+-    body += "Serial Number\n" + orDash(serial) + "\n\n";
+-    body += "MAC Address (Wi-Fi)\n" + orDash(mac) + "\n\n";
+-    body += "IP Address\n" + orDash(ip) + "\n\n";
+-    body += "System Storage\n" + orDash(storage);
 +    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
 +        std::string line = "-";
 +        struct statvfs vfs;
@@ -51722,9 +52007,9 @@ index f9a33380b54..108adaa4acb 100644
 +        if (!body.empty()) body += "\n\n";
 +        body += std::string(trDyn(place.heading)) + "\n" + line;
 +    }
-+    return body;
-+}
-+
+     return body;
+ }
+ 
 +// The test ends by itself at its next step: a look at the link can take seconds, which the menu must
 +// not wait for.
  void NanoMenu::stopNetTest() {
@@ -51794,7 +52079,7 @@ index f9a33380b54..108adaa4acb 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1435,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1431,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -51804,7 +52089,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1449,8 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1445,8 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -51816,7 +52101,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1464,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1460,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -51841,7 +52126,7 @@ index f9a33380b54..108adaa4acb 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1481,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1477,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -51935,13 +52220,8 @@ index f9a33380b54..108adaa4acb 100644
 -                mDisplayDirty = true;
 -                return;
 -            }
-+        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
-+        if (l.haveRadio) {
-+            fromBridge = true;
-+            btOn = l.radioOn;
-+            devs = std::move(l.rows);
-         }
-     }
+-        }
+-    }
 -
 -    // gammaos-net bt list-bonded is the same getBondedDevices() call
 -    // Settings uses; it works whether or not `cmd bluetooth_manager`
@@ -51974,11 +52254,12 @@ index f9a33380b54..108adaa4acb 100644
 -        for (auto& d : mBtEntries) {
 -            if (d.address == "__TOGGLE__") continue;
 -            if (!d.bonded) preservedUnbonded.push_back(d);
--        }
-+    if (!fromBridge) {
-+        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
-+        btOn = list.on;
-+        devs = toMenu(std::move(list.devices));
++        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
++        if (l.haveRadio) {
++            fromBridge = true;
++            btOn = l.radioOn;
++            devs = std::move(l.rows);
+         }
      }
 -    if (btOn) {
 -        for (auto& u : preservedUnbonded) {
@@ -51988,7 +52269,11 @@ index f9a33380b54..108adaa4acb 100644
 -            }
 -            if (!alreadyBonded) devs.push_back(std::move(u));
 -        }
--    }
++    if (!fromBridge) {
++        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
++        btOn = list.on;
++        devs = toMenu(std::move(list.devices));
+     }
 -    // Prepend a synthetic toggle row. Sentinel: address == "__TOGGLE__".
 -    // renderBtScreen / handleBtScreenSelect detect it via address.
 +    // Prepend a synthetic toggle row, its cod the radio's state (1 on). Sentinel: address ==
@@ -52041,7 +52326,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1542,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1538,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -52051,7 +52336,7 @@ index f9a33380b54..108adaa4acb 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1563,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1559,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -52061,7 +52346,7 @@ index f9a33380b54..108adaa4acb 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1572,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1568,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -52163,7 +52448,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1638,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1634,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -52174,7 +52459,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1658,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1654,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -52251,7 +52536,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1694,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1690,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -52384,7 +52669,7 @@ index f9a33380b54..108adaa4acb 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,150 +1810,115 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,150 +1806,115 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -52597,7 +52882,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -2274,8 +1964,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1960,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -52607,7 +52892,7 @@ index f9a33380b54..108adaa4acb 100644
          return;
      }
      if (!d.bonded) {
-@@ -2369,11 +2058,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2369,11 +2054,9 @@ void NanoMenu::renderWifiScreen() {
      }
  
      // Status message (scan in progress, connecting, etc.)
@@ -52621,7 +52906,7 @@ index f9a33380b54..108adaa4acb 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mWifiScanInProgress) {
          drawText(trDyn("Scanning..."), pad, statusY,
-@@ -2385,6 +2072,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2068,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -52636,7 +52921,7 @@ index f9a33380b54..108adaa4acb 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2098,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2094,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -52650,7 +52935,7 @@ index f9a33380b54..108adaa4acb 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2121,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2117,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -52660,7 +52945,7 @@ index f9a33380b54..108adaa4acb 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2431,7 +2134,7 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2130,7 @@ void NanoMenu::renderWifiScreen() {
              }
  
              // Signal bars (left side)
@@ -52669,7 +52954,7 @@ index f9a33380b54..108adaa4acb 100644
              if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
              drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                           sel ? 0.95f : 0.85f,
-@@ -2474,17 +2177,24 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,17 +2173,24 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -52696,7 +52981,7 @@ index f9a33380b54..108adaa4acb 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2520,11 +2230,9 @@ void NanoMenu::renderBtScreen() {
+@@ -2520,11 +2226,9 @@ void NanoMenu::renderBtScreen() {
          devs = mBtEntries;
      }
  
@@ -52710,7 +52995,7 @@ index f9a33380b54..108adaa4acb 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2270,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2266,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -52728,7 +53013,7 @@ index f9a33380b54..108adaa4acb 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2604,16 +2313,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2604,16 +2309,15 @@ void NanoMenu::renderBtScreen() {
      }
  
      bool selBonded = false;
@@ -53002,1205 +53287,3 @@ index 978adceb21e..5126bc49096 100644
  }
  
  } // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..85754875618 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-@@ -8,15 +8,16 @@
-  * uses a parent-index stack; the render thread reads cached property
-  * values that a background thread refreshes.
-  *
-- * All user-visible strings are in English. The string table approach
-- * (id-based lookup) is designed so a future translation layer can
-- * override labels by id without changing the tree structure.
-+ * Labels are in English here and translated as they are drawn (trDyn);
-+ * test/i18n_check.py checks that every language has them.
-  */
- 
- #define LOG_TAG "GammaOSNano"
- 
- #include <algorithm>
-+#include <atomic>
- #include <cerrno>
-+#include <cstddef>
- #include <cstdio>
- #include <cstdlib>
- #include <cstring>
-@@ -30,14 +31,23 @@
- #include <android-base/properties.h>
- #include <log/log.h>
- 
-+#include "NanoHotkeys.h"   // Controller Enable going on: the player bindings are written now (PE-4)
- #include "NanoMenu.h"
- #include "NanoMenuSettingsTree.h"
- #include "NanoMenuStrings.h"
- #include "NanoI18n.h"
--#include "NanoScreenCal.h"
-+#include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
-+#include "NanoPadMerge.h"   // Merge Controllers: its two keys and the one reader (padmerge56 section 14)
-+#include "NanoSettingRows.h"   // what a row stores and does (CU-W40-C8-1 to 3)
-+#include "NanoStreamList.h"    // a playlist address too long for its property
-+#include "platform/seams/FactoryReset.h"   // Factory Reset (CU-MENU-A-3)
-+#include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3), Airplane Mode (CU-W40-C8-2)
- 
- namespace android {
- 
-+// Gamepad > External Controllers' category (player_slots_plan.md section 10.1).
-+static const char* const kSettingsExtPadsId = "gp_ext_pads";
-+
- // ---------------------------------------------------------------------------
- // SettingListOption parser
- // ---------------------------------------------------------------------------
-@@ -220,7 +230,14 @@ void NanoMenu::buildSettingsTree() {
-              "zh-TW:\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87,"
-              "ar-SA:\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9,"
-              "tr-TR:T\xC3\xBCrk\xC3\xA7""e,"
--             "pl-PL:Polski");
-+             "pl-PL:Polski,"
-+             "el-GR:\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC,"
-+             "he-IL:\xD7\xA2\xD7\x91\xD7\xA8\xD7\x99\xD7\xAA,"
-+             "th-TH:\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2,"
-+             "da-DK:Dansk,"
-+             "fi-FI:Suomi,"
-+             "sv-SE:Svenska,"
-+             "nb-NO:Norsk bokm\xC3\xA5l");
-     b.endCategory();
- 
-     // ===== Connected Devices =====
-@@ -235,8 +252,9 @@ void NanoMenu::buildSettingsTree() {
-              "15000:15 seconds,30000:30 seconds,60000:1 minute,"
-              "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
-              "1800000:30 minutes,-1:Never");
--      b.toggle("dark_theme", "Dark Theme",
--               SettingSource::kSecure, "ui_night_mode", "2");
-+      // A list, as the XMB row: Android's values are 1 (off) and 2 (on), not a toggle's 0 and 1.
-+      b.list("dark_theme", "Dark Theme",
-+             SettingSource::kSecure, "ui_night_mode", "1", "1:Off,2:On");
-       // Screen Orientation is the single control for accelerometer_rotation (its
-       // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
-       // controls on the same key desync (Auto-Rotate On silently overrides a fixed
-@@ -275,7 +293,7 @@ void NanoMenu::buildSettingsTree() {
-     b.endCategory();
- 
-     // ===== GammaOS Toolbox =====
--    b.beginCategory("gammaos", "GammaOS");
-+    b.beginCategory("gammaos", "Thimsy");
- 
-       // -- Display --
-       b.beginCategory("gos_display", "Display");
-@@ -364,6 +382,11 @@ void NanoMenu::buildSettingsTree() {
-                SettingSource::kProp, "persist.gammaos.bfi.flip.rgb.b", "1.0");
-       b.endCategory();
- 
-+      // The global shader categories, where the global shaders run (W26-shaders: hidden, not
-+      // store-only, OA-4 R3/R4); the custom engine's rows where it runs too.
-+      const bool globalShaders = nanoplat::get().has(nanoplat::Cap::GlobalShaders);
-+      const bool customShaders = globalShaders && nanoplat::get().has(nanoplat::Cap::CustomShaders);
-+      if (globalShaders) {
-       // -- CRT Shader --
-       b.beginCategory("gos_shader", "CRT Shader");
-         b.toggle("shader_enable", "Enable",
-@@ -372,10 +395,12 @@ void NanoMenu::buildSettingsTree() {
-                SettingSource::kProp, "persist.gammaos.shader.type", "");
-         b.text("shader_bp_grace", "BP Grace Frames",
-                SettingSource::kProp, "persist.gammaos.shader.bp_grace_frames", "6");
-+        if (customShaders) {
-         b.text("shader_custom_preset", "Custom Preset",
-                SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
-         b.text("shader_custom_res", "Custom Res Scale",
-                SettingSource::kProp, "persist.gammaos.shader.custom.res_scale", "");
-+        }
-       b.endCategory();
- 
-       // -- CRT Simple --
-@@ -441,6 +466,7 @@ void NanoMenu::buildSettingsTree() {
-         b.text("blurfill_orientation", "Orientation",
-                SettingSource::kProp, "persist.gammaos.shader.blurfill.orientation", "auto");
-       b.endCategory();
-+      }  // globalShaders
- 
-       // -- Dual-Stack Display --
-       b.beginCategory("gos_dualstack", "Dual-Stack Display");
-@@ -470,22 +496,13 @@ void NanoMenu::buildSettingsTree() {
- 
-       // -- External Display --
-       b.beginCategory("gos_external", "External Display");
--        b.toggle("ext_primary", "External as Primary",
--                 SettingSource::kProp, "persist.gammaos.ext.primary", "false");
--        b.toggle("ext_force_mirror", "Force Mirror",
--                 SettingSource::kProp, "persist.gammaos.ext.force_mirror", "false");
--        b.toggle("ext_mirror_resize", "Mirror Resize",
--                 SettingSource::kProp, "persist.gammaos.ext.mirror_resize", "false");
--        b.toggle("ext_half_4k", "Half 4K",
--                 SettingSource::kProp, "persist.gammaos.ext.half_4k", "false");
-         b.toggle("sec_force_on", "Secondary Force On",
-                  SettingSource::kProp, "persist.gammaos.sec_force_on", "false");
-         b.text("sec_home", "Secondary Home Package",
-                SettingSource::kProp, "persist.gammaos.secondary_home", "");
--        b.toggle("sec_display_enable", "Secondary Display Enable",
--                 SettingSource::kProp, "persist.gammaos.secondary_display.enabled", "false");
--        b.text("sec_display_pkgs", "Secondary Display Packages",
--               SettingSource::kProp, "persist.gammaos.secondary_display.packages", "");
-+        b.list("display_mode", "Mode",
-+               SettingSource::kProp, "persist.gammaos.display.mode", "docked",
-+               "docked:Docked,dual:Dual Screen,mirror:Mirror");
-         b.text("delay_primary_frames", "Display Delay Primary (frames)",
-                SettingSource::kProp, "persist.gammaos.display.delay.primary_frames", "0");
-         b.text("delay_external_frames", "Display Delay External (frames)",
-@@ -497,7 +514,7 @@ void NanoMenu::buildSettingsTree() {
-         b.toggle("dual_focus", "Dual Focus",
-                  SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
-         b.toggle("split_brightness", "Split Brightness",
--                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "false");
-+                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "0");
-       b.endCategory();
- 
-       // -- IME --
-@@ -535,9 +552,15 @@ void NanoMenu::buildSettingsTree() {
-         // daemon reads these via GetIntProperty, so store 0/1 (a "true"/"false" string
-         // never matches =1 and fails GetIntProperty), like the transform toggles below.
-         b.toggle("gp_enable", "Enable",
--                 SettingSource::kProp, "persist.gammaos.gamepad.enable", "0");
--        b.toggle("gp_merge", "Merge Controllers",
--                 SettingSource::kProp, "persist.gammaos.gamepad.merge", "1");
-+                 SettingSource::kProp, "persist.gammaos.gamepad.enable", "1");
-+        // External Controllers (section 10.1): the PS3 screens' page in this tree's form. Its one
-+        // builder row is the Merge Controllers toggle (Merge's one key, on unless stored 0, read through
-+        // readSettingValue's two-key rule); the attached controllers' rows and their Player Number pages
-+        // are made from the shared list while it is shown (settingsExtPadsBuild, below).
-+        b.beginCategory(kSettingsExtPadsId, "External Controllers");
-+          b.toggle("gp_merge", "Merge Controllers",
-+                   SettingSource::kProp, padmerge::kMergeKey, "1");
-+        b.endCategory();
-         b.toggle("gp_hide_source", "Hide Source Device",
-                  SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
-         b.text("gp_devices", "Device Paths",
-@@ -546,6 +569,13 @@ void NanoMenu::buildSettingsTree() {
-         // store 0/1 (a "true"/"false" string parses to 0 = Off). Default "0".
-         b.toggle("gp_abxy_swap", "ABXY Swap",
-                  SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0");
-+        // The arcade cores' Neo Geo layout (D2), through Thimsy's per-game remaps (NanoArcadeRemap.h).
-+        b.list("gp_neogeo_layout", "Neo Geo Layout",
-+               SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini",
-+               "mini:NEOGEO mini,classic:Classic");
-+        // Thimsy's per-game Wii Remote layouts in Dolphin (NanoDolphinWii.h, wiictl53).
-+        b.toggle("gp_wii_layouts", "Wii Layouts",
-+                 SettingSource::kProp, "persist.gammaos.dolphin.wii_layouts", "1");
-         b.toggle("gp_invert_left", "Invert Left Stick",
-                  SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
-         b.toggle("gp_invert_right", "Invert Right Stick",
-@@ -562,8 +592,6 @@ void NanoMenu::buildSettingsTree() {
-                  SettingSource::kProp, "persist.gammaos.gamepad.pwm_enable", "1");
-         b.text("gp_pwm_intensity", "PWM Intensity",
-                SettingSource::kProp, "persist.gammaos.gamepad.pwm_intensity", "255");
--        b.text("gp_device_name", "Device Name",
--               SettingSource::kProp, "persist.gammaos.gamepad.device_name", "Xbox Wireless Controller");
-         b.text("gp_remap_btn", "Button Remap",
-                SettingSource::kProp, "persist.gammaos.gamepad.remap_btn", "");
-         b.text("gp_remap_axis", "Axis Remap",
-@@ -572,11 +600,15 @@ void NanoMenu::buildSettingsTree() {
-                SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
-         b.text("gp_axis_btn", "Axis to Button",
-                SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
--        // Button-to-axis: digital button emulates an analog trigger axis, e.g.
--        // "312:10,313:9" = L2 -> Brake, R2 -> Gas. Press = full (32767), release = 0.
--        // Format is "btn:axis[:value[:keep]]"; keep=1 also forwards the original
--        // digital button (e.g. "312:10:32767:1,313:9:32767:1" keeps L2/R2 working
--        // as buttons too).
-+        // Button-to-axis: a digital button emulates an analog axis, e.g. "304:10" =
-+        // A pulls the left trigger (Brake) fully. Press = value (default 32767), release = 0.
-+        // Format is "btn:axis[:value[:keep]]"; keep=1 also forwards the original button.
-+        // The virtual pad's triggers are analog only (gammapad README, Triggers): there
-+        // is no L2/R2 key, so a rule on 312/313 never applies to a pad's own analog
-+        // trigger (it would write a full pull over the analog value) and keep does
-+        // nothing for them. A pad with digital L2/R2 only already gets a full pull
-+        // without a rule; gammapad's one-time triggers_v2 rewrite removes the old
-+        // "312:10,313:9" default and the keep field of other 312/313 rules.
-         b.text("gp_btn_axis", "Button to Trigger Axis",
-                SettingSource::kProp, "persist.gammaos.gamepad.btn_axis", "");
-         b.text("gp_ff_device", "FF Vibrate Device",
-@@ -611,17 +643,17 @@ void NanoMenu::buildSettingsTree() {
-         b.text("rgb_brightness", "LED Brightness",
-                SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
-         b.toggle("rgb_scale", "Scale with Display Brightness",
--                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "false");
-+                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
-         b.toggle("rgb_fade", "Fade Enable",
--                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
-+                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "1");
-         b.text("rgb_fade_fps", "Fade FPS",
-                SettingSource::kProp, "persist.gammaos.rgb.fade.fps", "60");
-         b.toggle("rgb_pre_fx", "Pre-FX Sampling",
--                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "true");
-+                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "1");
-         b.text("rgb_effect", "Effect Name",
-                SettingSource::kProp, "persist.gammaos.rgb.effect", "");
-         b.toggle("rgb_split", "Split LEDs",
--                 SettingSource::kProp, "persist.gammaos.rgb.split", "false");
-+                 SettingSource::kProp, "persist.gammaos.rgb.split", "0");
-         b.text("rgb_sat_boost", "Saturation Boost",
-                SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
-       b.endCategory();
-@@ -688,7 +720,6 @@ void NanoMenu::buildSettingsTree() {
-         // path SystemUI's File Transfer notification uses), links mtp.gs0, rebinds the UDC and
-         // starts MtpService. Non-persistent: resets to charge-only on unplug/reboot, as stock.
-         b.action("usb_mtp",    "File Transfer (MTP)");
--        b.action("usb_charge", "Charge Only");
-         b.toggle("dc_dimming", "DC Dimming Emulation",
-                  SettingSource::kProp, "persist.gammaos.dcdimmingemulation", "0");
-       b.endCategory();
-@@ -716,6 +747,10 @@ void NanoMenu::buildSettingsTree() {
-                  SettingSource::kSystem, "time_12_24", "12");
-       b.endCategory();
- 
-+      // The CPU fallback Quick Menu, always (nano-rescue, PLAN.md section 5).
-+      b.toggle("rescue_always", "CPU Quick Menu",
-+               SettingSource::kProp, "persist.gammaos.nano.rescue.always", "0");
-+
-       b.beginCategory("sys_dev_options", "Developer Options");
-         b.toggle("stay_awake", "Stay Awake While Charging",
-                  SettingSource::kGlobal, "stay_on_while_plugged_in", "0");
-@@ -734,6 +769,8 @@ void NanoMenu::buildSettingsTree() {
-                "0:Off,0.5:0.5x,1.0:1x,1.5:1.5x,2.0:2x");
-         b.toggle("usb_debug", "USB Debugging",
-                  SettingSource::kGlobal, "adb_enabled", "0");
-+        b.toggle("wifi_debug", "Wireless Debugging",
-+                 SettingSource::kGlobal, "adb_wifi_enabled", "0");
-       b.endCategory();
- 
-       b.beginCategory("sys_reset", "Reset Options");
-@@ -758,6 +795,7 @@ void NanoMenu::buildSettingsTree() {
-              SettingSource::kProp, "gsm.version.baseband", "");
-     b.endCategory();
- 
-+    mSettingsBuiltNodes = mSettingsNodes.size();   // External Controllers' made rows come after these
-     ALOGI("Settings tree built: %zu nodes", mSettingsNodes.size());
- }
- 
-@@ -765,11 +803,49 @@ void NanoMenu::buildSettingsTree() {
- // Navigation
- // ---------------------------------------------------------------------------
- 
-+// What the platform offers (W6-caps; docs/linux/ARCHITECTURE-AUDIT.md R4). An action row whose
-+// capability the platform lacks, a hint row about a feature it lacks, a row bound to a setting it
-+// does not support, and a category with nothing left to show are hidden; the tree itself is built
-+// the same on every platform.
-+static bool settingsActionAvailable(const std::string& id) {
-+    const nanoplat::Platform& platform = nanoplat::get();
-+    if (id == "reset_wifi_bt") return platform.has(nanoplat::Cap::ResetRadios);
-+    if (id == "factory_reset") return platform.has(nanoplat::Cap::FactoryReset);
-+    if (id == "usb_mtp" || id == "usb_charge") return platform.has(nanoplat::Cap::Mtp);
-+    return true;
-+}
-+
-+// A row bound to no setting (kNone: a hint or a screen) that names a feature of its own.
-+static bool settingsHintAvailable(const std::string& id) {
-+    // Apps > "Manage apps from full Android Settings": only where that settings app exists.
-+    if (id == "apps_info") return nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
-+    // Network & Internet > Wi-Fi: only where the device has Wi-Fi.
-+    if (id == "wifi") return nanoplat::get().has(nanoplat::Cap::Wifi);
-+    // Connected Devices > Bluetooth: only where the device has Bluetooth.
-+    if (id == "bt") return nanoplat::get().has(nanoplat::Cap::Bluetooth);
-+    return true;
-+}
-+
-+static bool settingsNodeShown(const std::vector<SettingNode>& nodes, int idx) {
-+    const SettingNode& n = nodes[idx];
-+    // External Controllers on every platform, as in the PS3 menus (on Android its toggle and
-+    // "Controller list not available yet"), and the rows made in it.
-+    if (n.id == kSettingsExtPadsId || n.ownValue) return true;
-+    if (n.type == SettingNodeType::kCategory) {
-+        for (int i = idx + 1; i < (int)nodes.size(); i++)   // the builder adds children after their parent
-+            if (nodes[i].parentIdx == idx && settingsNodeShown(nodes, i)) return true;
-+        return false;
-+    }
-+    if (n.type == SettingNodeType::kAction) return settingsActionAvailable(n.id);
-+    if (n.source == SettingSource::kNone) return settingsHintAvailable(n.id);
-+    return settingSupported(n.source, n.key);
-+}
-+
- void NanoMenu::settingsTreeGetChildren(int parentIdx,
-                                        std::vector<int>& out) const {
-     out.clear();
-     for (int i = 0; i < (int)mSettingsNodes.size(); i++) {
--        if (mSettingsNodes[i].parentIdx == parentIdx) {
-+        if (mSettingsNodes[i].parentIdx == parentIdx && settingsNodeShown(mSettingsNodes, i)) {
-             out.push_back(i);
-         }
-     }
-@@ -777,34 +853,46 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
- 
- void NanoMenu::openSettingsTree() {
-     mMenuState = MENU_SETTINGS;
-+    (void)mSettingsConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);   // a question left open means No
-     mSettingsNavStack.clear();
-+    settingsExtPadsDrop();   // External Controllers' rows from a last visit
-     mSettingsNavStack.push_back(-1);
-     settingsTreeGetChildren(-1, mSettingsTreeVisible);
-     mSettingsTreeSelected = 0;
-     mSettingsTreeScrollTop = 0;
--    mSettingsValuesDirty = true;
-     mDisplayDirty = true;
-     startSettingsValueRefresh();
- }
- 
- void NanoMenu::settingsTreePushCategory(int nodeIdx) {
-     mSettingsNavStack.push_back(nodeIdx);
-+    // External Controllers: the list read now and its rows made (the PS3 screen's QA_EXT_PADS_MENU).
-+    if (nodeIdx >= 0 && nodeIdx < (int)mSettingsNodes.size() && mSettingsNodes[nodeIdx].id == kSettingsExtPadsId) {
-+        extPadsRead();
-+        settingsExtPadsBuild();
-+    }
-     settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
-     mSettingsTreeSelected = 0;
-     mSettingsTreeScrollTop = 0;
--    mSettingsValuesDirty = true;
-     mDisplayDirty = true;
-     startSettingsValueRefresh();
- }
- 
- bool NanoMenu::settingsTreePop() {
-     if (mSettingsNavStack.size() <= 1) return false;
-+    const int popped = mSettingsNavStack.back();
-+    const bool fromPicker = popped >= (int)mSettingsBuiltNodes;   // a Player Number page: only made rows are past them
-     mSettingsNavStack.pop_back();
-     int parentIdx = mSettingsNavStack.back();
-+    if (fromPicker) settingsExtPadsBuild();   // back to the list (nothing changed), its rows as they are now
-     settingsTreeGetChildren(parentIdx, mSettingsTreeVisible);
-     mSettingsTreeSelected = 0;
-+    // The cursor back on the controller's row, where the PS3 screens keep it.
-+    if (fromPicker) settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
-+    // Leaving External Controllers: its made rows go (made again when it is opened).
-+    if (popped >= 0 && popped < (int)mSettingsBuiltNodes && mSettingsNodes[popped].id == kSettingsExtPadsId)
-+        settingsExtPadsDrop();
-     mSettingsTreeScrollTop = 0;
--    mSettingsValuesDirty = true;
-     mDisplayDirty = true;
-     startSettingsValueRefresh();
-     return true;
-@@ -816,120 +904,304 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
-         int idx = mSettingsNavStack[i];
-         if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
-             if (!trail.empty()) trail += " > ";
--            trail += trDyn(mSettingsNodes[idx].label.c_str());
-+            const SettingNode& n = mSettingsNodes[idx];
-+            trail += n.type == SettingNodeType::kExtPad ? n.label.c_str() : trDyn(n.label.c_str());   // a controller's own name
-         }
-     }
-+    if (settingsExtPadsShown() == 2) trail += std::string(" > ") + trDyn("Player Number");   // the page under the controller's name
-     if (trail.empty()) trail = trDyn("Settings");
-     return trail;
- }
- 
- // ---------------------------------------------------------------------------
--// Property read / write
-+// Gamepad > External Controllers (player_slots_plan.md section 10.1)
- // ---------------------------------------------------------------------------
-+//
-+// The PS3 screens' External Controllers (NanoMenuPS3Menu.cpp) in this tree's form, from the same
-+// shared helpers: the rows and the picker are extpads::buildRows / buildPicker (NanoExtPads.h), the
-+// list is extPadsRead / extPadsDue over ExternalPads (gammapad's slots file), a number is asked for
-+// with extPadRequest (the planner's own answer shown at once), Left/Right settle through
-+// extPadStepPress, Y is extPadVibrateId, and the row lights, identify mode and the answers of the
-+// buzz are extPadsTick's (it runs every frame from render, so it also turns identify off when the
-+// page is left). Merge Controllers is the category's builder row; the controllers' rows (a
-+// controller's row, the built-in row and the notes) are nodes made after the builder's
-+// (mSettingsBuiltNodes) from the list as last read, made again on every change and dropped when the
-+// page is left. A controller's row opens its Player Number page, a tree level over that row (the
-+// breadcrumb ends with its name). Only player 1 drives it: the input path drops every event of a
-+// player 2..16 controller before it reaches any handler (pollInput's fdMenuAllowed, section 8.2),
-+// so the handlers below need no player test of their own. As everywhere in this tree, no
-+// description line is shown.
-+
-+static extpads::Tr settingsExtTr() {
-+    return [](const char* s) { return std::string(trDyn(s)); };
-+}
- 
--// Shared with the PS3 binding path (declared in NanoMenuSettingsTree.h).
--std::string readSettingValue(SettingSource src, const std::string& key,
--                             const std::string& def) {
--    if (key.empty()) return def;
--    switch (src) {
--    case SettingSource::kProp: {
--        char buf[PROPERTY_VALUE_MAX] = {};
--        property_get(key.c_str(), buf, def.c_str());
--        return buf;
-+static int settingsExtPadsCategory(const std::vector<SettingNode>& nodes, size_t built) {
-+    for (size_t i = 0; i < built && i < nodes.size(); i++)
-+        if (nodes[i].id == kSettingsExtPadsId) return (int)i;
-+    return -1;
-+}
-+
-+static SettingNode settingsExtPadsNode(SettingNodeType type, const std::string& label,
-+                                       const std::string& value, int arg, int lightId, int parentIdx,
-+                                       int idx) {
-+    SettingNode n;
-+    n.id = type == SettingNodeType::kExtPad ? "ext_pad"
-+         : type == SettingNodeType::kExtPadSet ? "ext_pad_set" : "ext_pads_row";
-+    n.label = label;
-+    n.type = type;
-+    n.source = SettingSource::kNone;
-+    n.selfIdx = idx;
-+    n.parentIdx = parentIdx;
-+    n.screenId = -1;
-+    n.ownValue = true;
-+    n.value = value;
-+    n.arg = arg;
-+    n.lightId = lightId;
-+    return n;
-+}
-+
-+// 0 not shown, 1 the controller list, 2 a controller's Player Number page.
-+int NanoMenu::settingsExtPadsShown() const {
-+    if (mMenuState != MENU_SETTINGS || mSettingsNavStack.empty()) return 0;
-+    const int top = mSettingsNavStack.back();
-+    if (top >= (int)mSettingsBuiltNodes) return 2;   // only a controller's row is ever opened past the builder's nodes
-+    if (top >= 0 && top < (int)mSettingsNodes.size() && mSettingsNodes[top].id == kSettingsExtPadsId) return 1;
-+    return 0;
-+}
-+
-+void NanoMenu::settingsExtPadsDrop() {
-+    if (mSettingsNodes.size() > mSettingsBuiltNodes)
-+        mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes),
-+                             mSettingsNodes.end());
-+}
-+
-+// The made rows again from the list as last read: the list's rows under External Controllers (its
-+// Merge row is the builder's own toggle) and, with a Player Number page shown, the numbers under its
-+// controller's new row, which the page's level moves to (the rows' order can change with the
-+// list). A pending Left/Right step shows its number at once, as on the PS3 list. Called with the
-+// page's controller listed (the callers close the page first); never a page over no controller.
-+void NanoMenu::settingsExtPadsBuild() {
-+    const bool picker = !mSettingsNavStack.empty() && mSettingsNavStack.back() >= (int)mSettingsBuiltNodes;
-+    settingsExtPadsDrop();
-+    const int cat = settingsExtPadsCategory(mSettingsNodes, mSettingsBuiltNodes);
-+    if (cat < 0) return;
-+    const extpads::Tr tr = settingsExtTr();
-+    int padNode = -1;
-+    for (const extpads::Row& r : extpads::buildRows(mExtPads, extPadsMergeOn(), extPadsEnableOn(), tr)) {
-+        if (r.kind == extpads::RowKind::Merge) continue;   // the builder's gp_merge row
-+        const int idx = (int)mSettingsNodes.size();
-+        std::string value = r.value;
-+        if (r.kind == extpads::RowKind::Controller && mExtPadStep.active && mExtPadStep.id == r.id)
-+            value = extpads::fmt1(trDyn("Player %d"), mExtPadStep.shown);
-+        const bool pad = r.kind == extpads::RowKind::Controller;
-+        mSettingsNodes.push_back(settingsExtPadsNode(pad ? SettingNodeType::kExtPad : SettingNodeType::kInfo,
-+                                                     r.label, value, pad ? r.id : -1,
-+                                                     r.kind == extpads::RowKind::Note ? -1 : r.id, cat, idx));
-+        if (pad && r.id == mExtPadId) padNode = idx;
-     }
--    case SettingSource::kGlobal:
--    case SettingSource::kSecure:
--    case SettingSource::kSystem: {
--        const char* ns = (src == SettingSource::kGlobal) ? "global"
--                       : (src == SettingSource::kSecure) ? "secure" : "system";
--        char cmd[256];
--        snprintf(cmd, sizeof(cmd), "settings get %s %s 2>/dev/null", ns, key.c_str());
--        FILE* f = popen(cmd, "r");
--        if (!f) return def;
--        char buf[256] = {};
--        if (fgets(buf, sizeof(buf), f)) {
--            size_t len = strlen(buf);
--            while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r'))
--                buf[--len] = '\0';
--        }
--        pclose(f);
--        std::string val(buf);
--        if (val.empty() || val == "null") return def;
--        return val;
-+    if (!picker) return;
-+    if (padNode < 0) {   // its controller is not listed: the page closes
-+        mSettingsNavStack.pop_back();
-+        return;
-     }
--    default:
--        return def;
-+    mSettingsNavStack.back() = padNode;
-+    // Where the controller's row is in the list now: Back, or its going, puts the cursor there.
-+    std::vector<int> list;
-+    settingsTreeGetChildren(cat, list);
-+    for (size_t i = 0; i < list.size(); i++)
-+        if (list[i] == padNode) mSettingsExtPadsListSel = (int)i;
-+    const extpads::Picker pick = extpads::buildPicker(mExtPads, mExtPadId, tr);
-+    for (const extpads::PickerRow& r : pick.rows) {
-+        const int idx = (int)mSettingsNodes.size();
-+        mSettingsNodes.push_back(settingsExtPadsNode(SettingNodeType::kExtPadSet, r.label, r.value, r.player,
-+                                                     -2, padNode, idx));
-     }
- }
- 
--void writeSettingValue(SettingSource src, const std::string& key,
--                       const std::string& val) {
--    if (key.empty()) return;
--    switch (src) {
--    case SettingSource::kProp:
--        property_set(key.c_str(), val.c_str());
--        break;
--    case SettingSource::kGlobal:
--    case SettingSource::kSecure:
--    case SettingSource::kSystem: {
--        const char* ns = (src == SettingSource::kGlobal) ? "global"
--                       : (src == SettingSource::kSecure) ? "secure" : "system";
--        char cmd[512];
--        snprintf(cmd, sizeof(cmd), "settings put %s %s '%s' 2>/dev/null",
--                 ns, key.c_str(), val.c_str());
--        (void)system(cmd);
--        break;
-+// The cursor on controller `id`'s row of the list, else on row `fallback` (kept inside the list).
-+void NanoMenu::settingsExtPadsSelect(int id, int fallback) {
-+    const int n = (int)mSettingsTreeVisible.size();
-+    mSettingsTreeSelected = std::max(0, std::min(fallback, n - 1));
-+    for (int i = 0; id >= 0 && i < n; i++) {
-+        const int idx = mSettingsTreeVisible[i];
-+        if (idx >= 0 && idx < (int)mSettingsNodes.size() && mSettingsNodes[idx].type == SettingNodeType::kExtPad &&
-+            mSettingsNodes[idx].arg == id)
-+            mSettingsTreeSelected = i;
-     }
--    default:
--        break;
-+}
-+
-+// The rows again after the list changed (extPadsTick: a hot-plug, a swap carried out, a settled
-+// step, a light-up) with the cursor kept on its controller (the list) or its place (Player
-+// Number); a Player Number page whose controller went (its id gone, or listed with another name)
-+// closes to the list, as the PS3 screen's does.
-+void NanoMenu::settingsExtPadsRefresh() {
-+    const int shown = settingsExtPadsShown();
-+    if (shown == 0) return;
-+    const int keepSel = mSettingsTreeSelected;
-+    const int keepId = settingsExtPadFocusedId();
-+    if (shown == 2 && !extPadListed()) {
-+        mSettingsNavStack.pop_back();
-+        settingsExtPadsBuild();
-+        settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
-+        settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
-+        mSettingsTreeScrollTop = 0;
-+    } else {
-+        settingsExtPadsBuild();
-+        settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
-+        settingsExtPadsSelect(keepId, keepSel);
-     }
--    // Font Size: the System font_scale setting was a no-op in nano (nano never read it back). Mirror
--    // it to a fast prop the render loop reads every frame (property_get) and applies as a global text
--    // scale across all themes. The Font Size row exists in both the legacy tree and the PS3-XMB
--    // binding; both write font_scale, so this single hook covers both front-ends.
--    if (src == SettingSource::kSystem && key == "font_scale") {
--        property_set("persist.gammaos.nano.fontscale", val.c_str());
-+    mDisplayDirty = true;
-+}
-+
-+// Per frame (renderSettingsTree): if the builder ran again while the page was shown, its made rows
-+// are gone with the old nodes: read the list and make them again. (extPadsTick does the rest.)
-+void NanoMenu::settingsExtPadsTick() {
-+    if (settingsExtPadsShown() == 0) return;
-+    if (mSettingsNodes.size() > mSettingsBuiltNodes) return;
-+    extPadsRead();
-+    settingsExtPadsRefresh();
-+}
-+
-+int NanoMenu::settingsExtPadFocusedId() const {
-+    if (settingsExtPadsShown() != 1) return -1;
-+    if (mSettingsTreeSelected < 0 || mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return -1;
-+    const int idx = mSettingsTreeVisible[mSettingsTreeSelected];
-+    if (idx < 0 || idx >= (int)mSettingsNodes.size()) return -1;
-+    return mSettingsNodes[idx].type == SettingNodeType::kExtPad ? mSettingsNodes[idx].arg : -1;
-+}
-+
-+// A controller's row (A): its Player Number page, a tree level over that row, the cursor on the
-+// controller's own number (the picker's `sel`: Automatic for a waiting controller).
-+void NanoMenu::settingsExtPadOpen(int nodeIdx) {
-+    if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
-+    extPadOpen(mSettingsNodes[nodeIdx].arg);
-+    mSettingsExtPadsListSel = mSettingsTreeSelected;
-+    mSettingsNavStack.push_back(nodeIdx);
-+    settingsExtPadsBuild();
-+    settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
-+    const int sel = extpads::buildPicker(mExtPads, mExtPadId, settingsExtTr()).sel;
-+    mSettingsTreeSelected = std::max(0, std::min(sel, (int)mSettingsTreeVisible.size() - 1));
-+    mSettingsTreeScrollTop = 0;
-+    mDisplayDirty = true;
-+}
-+
-+// A Player Number row (A): the request (extPadRequest, the planner's answer shown at once), and back
-+// to the list with the cursor on the controller's row, as the PS3 screen's extPadAssign does.
-+void NanoMenu::settingsExtPadAssign(int player) {
-+    const int id = mExtPadId;
-+    if (settingsExtPadsShown() == 2) mSettingsNavStack.pop_back();
-+    extPadRequest(id, player);
-+    settingsExtPadsBuild();
-+    settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
-+    settingsExtPadsSelect(id, mSettingsExtPadsListSel);
-+    mSettingsTreeScrollTop = 0;
-+    mDisplayDirty = true;
-+}
-+
-+// Left/Right (section 10.5): on the list, a controller's number steps (settles like the PS3 list's,
-+// sent by extPadsTick) and Merge Controllers toggles; on the built-in row, a note and in the Player
-+// Number page nothing. True when this page took the press.
-+bool NanoMenu::settingsExtPadStep(int dir) {
-+    const int shown = settingsExtPadsShown();
-+    if (shown == 0) return false;
-+    if (shown == 2) return true;
-+    if (mSettingsTreeSelected < 0 || mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return true;
-+    const int idx = mSettingsTreeVisible[mSettingsTreeSelected];
-+    if (idx < 0 || idx >= (int)mSettingsNodes.size()) return true;
-+    const SettingNodeType type = mSettingsNodes[idx].type;
-+    if (type == SettingNodeType::kToggle) {   // Merge Controllers, the page's one builder row
-+        settingsToggleValue(idx);
-+        return true;
-     }
--    // RG DS / RG DS Plus Screen Calibration: the display controller applies it, so every change
--    // is pushed to the panels at once (and mirrored into baseparameter by the module).
--    if (src == SettingSource::kProp && screencal::isCalibrationKey(key)) {
--        screencal::applyFromProps();
-+    if (type != SettingNodeType::kExtPad) return true;
-+    extPadStepPress(mSettingsNodes[idx].arg, dir);
-+    settingsExtPadsRefresh();
-+    return true;
-+}
-+
-+// Y (Vibrate): the focused controller on the list, the page's own controller in Player Number; the
-+// built-in row, a note and Merge do nothing. A motorless controller answers with the notice.
-+void NanoMenu::settingsExtPadVibrate() {
-+    const int shown = settingsExtPadsShown();
-+    if (shown == 1) {
-+        const int id = settingsExtPadFocusedId();
-+        if (id >= 0) extPadVibrateId(id);
-+    } else if (shown == 2) {
-+        extPadVibrateId(mExtPadId);
-     }
--    // Display saturation rides the display colour matrix, which has no persisted setting of its
--    // own, so applying it is an explicit call. nano re-applies the prop on boot.
--    if (src == SettingSource::kProp && key == "persist.gammaos.nano.display.saturation") {
--        int lvl = atoi(val.c_str());
--        if (lvl < 0) lvl = 0;
--        if (lvl > 100) lvl = 100;
--        char cmd[128];
--        snprintf(cmd, sizeof(cmd), "cmd color_display set-saturation %d 2>/dev/null", lvl);
--        (void)system(cmd);
-+}
-+
-+// The footer's Y prompt: "Vibrate" only where Y buzzes a controller with a motor (the screens' one
-+// rule, extpads::yActionLabel); null elsewhere.
-+const char* NanoMenu::settingsExtPadYAction() const {
-+    const int shown = settingsExtPadsShown();
-+    const int id = shown == 1 ? settingsExtPadFocusedId() : shown == 2 ? mExtPadId : -1;
-+    if (id < 0) return nullptr;
-+    for (const extpads::Pad& p : mExtPads) {
-+        if (p.id != id || p.builtIn) continue;
-+        return shown == 1
-+            ? extpads::yActionLabel(extpads::kExtPadsKind, extpads::RowKind::Controller, p.canVibrate, false)
-+            : extpads::yActionLabel(extpads::kExtPadPickKind, extpads::RowKind::Note, false, p.canVibrate);
-     }
--    // GammaOS Nano orientation: the Screen Orientation setting is the SINGLE control
--    // for accelerometer_rotation (there is no separate Auto-Rotate toggle). "auto"
--    // enables the sensor; any fixed orientation disables it so the nano force
--    // (WMS mapOrientationRequest) engages. Recursion is safe - the inner write's key
--    // is accelerometer_rotation, which does not match this guard.
--    if (src == SettingSource::kProp && key == "persist.gammaos.nano.orientation") {
--        writeSettingValue(SettingSource::kSystem, "accelerometer_rotation",
--                          (val == "auto") ? "1" : "0");
-+    return nullptr;
-+}
-+
-+// ---------------------------------------------------------------------------
-+// Property read / write
-+// ---------------------------------------------------------------------------
-+
-+// The stores behind the dispatcher are the platform's (nanoplat::Settings, W6-caps): the firmware's
-+// keeps Android's property and Settings-provider code and its post-write hooks
-+// (platform/firmware/Settings.cpp); Linux's answers from its own table and supports only what it
-+// implements. android::SettingSource and nanoplat::SettingSource name the same stores.
-+static_assert(static_cast<int>(SettingSource::kNone) == static_cast<int>(nanoplat::SettingSource::kNone) &&
-+              static_cast<int>(SettingSource::kProp) == static_cast<int>(nanoplat::SettingSource::kProp) &&
-+              static_cast<int>(SettingSource::kGlobal) == static_cast<int>(nanoplat::SettingSource::kGlobal) &&
-+              static_cast<int>(SettingSource::kSecure) == static_cast<int>(nanoplat::SettingSource::kSecure) &&
-+              static_cast<int>(SettingSource::kSystem) == static_cast<int>(nanoplat::SettingSource::kSystem),
-+              "android::SettingSource and nanoplat::SettingSource must name the same stores");
-+
-+static nanoplat::SettingSource platformSource(SettingSource src) {
-+    return static_cast<nanoplat::SettingSource>(static_cast<int>(src));
-+}
-+
-+// Shared with the PS3 binding path (declared in NanoMenuSettingsTree.h).
-+std::string readSettingValue(SettingSource src, const std::string& key,
-+                             const std::string& def) {
-+    // Merge Controllers: the one reader of its two keys (padmerge56 section 14), for every row that
-+    // shows or toggles it (Gamepad Settings, the Settings tree, External Controllers). Until the new
-+    // key is stored the older one is read, so a stored Off shows Off before gammapad has copied it,
-+    // exactly as gammapad's own mergeOn reads it; the answer is "1" or "0". Linux never had the older key.
-+    if (src == SettingSource::kProp && key == padmerge::kMergeKey) {
-+        return padmerge::mergeSetting(
-+            [src](const std::string& k) { return nanoplat::get().settings->read(platformSource(src), k, ""); },
-+            def);
-     }
--    // The gammapad daemon watches persist.gammaos.gamepad.config_version (it polls
--    // it every ~1s) and does a lightweight transform reload when it changes. Every
--    // SystemUI gamepad tile bumps it after writing a transform/calibration prop, so
--    // mirror that here for ANY gamepad prop write or the change never applies live.
--    // Do NOT touch full_reload (that forces a heavy device release/re-grab); the
--    // lightweight bump is what the tiles do for the toggle/cycle path.
--    if (src == SettingSource::kProp &&
--        key.rfind("persist.gammaos.gamepad.", 0) == 0 &&
--        key != "persist.gammaos.gamepad.config_version" &&
--        key != "persist.gammaos.gamepad.full_reload") {
--        char vb[PROPERTY_VALUE_MAX] = "0";
--        property_get("persist.gammaos.gamepad.config_version", vb, "0");
--        long v = strtol(vb, nullptr, 10);
--        char nb[16]; snprintf(nb, sizeof(nb), "%ld", v + 1);
--        property_set("persist.gammaos.gamepad.config_version", nb);
-+    const std::string value = nanoplat::get().settings->read(platformSource(src), key, def);
-+    // A playlist address too long for a property is in a file the value names (NanoStreamList.h).
-+    const streamlist::AddressSetting* address =
-+            src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr;
-+    return address ? streamlist::addressOf(*address, value) : value;
-+}
-+
-+bool writeSettingValue(SettingSource src, const std::string& key,
-+                       const std::string& val) {
-+    if (const streamlist::AddressSetting* address =
-+                src == SettingSource::kProp ? streamlist::addressSetting(key) : nullptr) {
-+        nanoplat::Settings& store = *nanoplat::get().settings;
-+        return streamlist::saveAddress(*address, store.read(platformSource(src), key, ""), val,
-+                [&](const std::string& v) { return store.write(platformSource(src), key, v); });
-     }
-+    // A write the platform did not take (an unsupported setting, a value too long) changes nothing more.
-+    if (!nanoplat::get().settings->write(platformSource(src), key, val)) return false;
-+    // Controller Enable going on: the player-binding rules (Dolphin, Flycast, RetroArch's reservations, ARMSX2's
-+    // pins, ...) write nothing while it is Off, so the background run provisions them now instead of at the next
-+    // home start. This one function is where every Nano front-end (the PS3 screens, the Settings tree, Gamepad
-+    // Settings) writes the property, so none needs its own trigger (padmerge56 review 3, PE-4). Written after
-+    // the property is set, as provisionState reads it.
-+    if (src == SettingSource::kProp && key == "persist.gammaos.gamepad.enable" && val == "1")
-+        std::thread([] { nanohotkeys::provision(""); }).detach();
-     // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
-     // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
-     // per-device accel-mount correction the user never sets, so preserve whatever is already in
-@@ -964,29 +1236,90 @@ void writeSettingValue(SettingSource src, const std::string& key,
-         snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
-         property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
-     }
-+    return true;
-+}
-+
-+bool NanoMenu::saveSetting(SettingSource source, const std::string& key, const std::string& val) {
-+    if (writeSettingValue(source, key, val)) return true;
-+    if (!settingSupported(source, key)) return true;   // nothing to keep here; its row is not shown
-+    settingNotSaved(val, streamlist::textLimit(key));
-+    return false;
-+}
-+
-+void NanoMenu::settingNotSaved(const std::string& val, size_t limit) {
-+    showXmbMessage(trDyn("Cannot Save"), trDyn(val.size() > limit
-+                                                   ? "This is too long to be saved."
-+                                                   : "The setting could not be saved."), 240);
-+}
-+
-+std::string settingsListOptions(const SettingNode& n) {
-+    const nanoplat::Platform& platform = nanoplat::get();
-+    settingrows::ListCaps caps;
-+    caps.dualScreen = platform.has(nanoplat::Cap::DualScreen);
-+    caps.mirrorMode = platform.has(nanoplat::Cap::MirrorMode);
-+    caps.accelerometer = platform.has(nanoplat::Cap::Accelerometer);
-+    return settingrows::listOptionsShown(n.key, n.options, caps);
-+}
-+
-+bool settingSupported(SettingSource src, const std::string& key) {
-+    return nanoplat::get().settings->supports(platformSource(src), key);
-+}
-+
-+bool ps3BindingSupported(const Ps3SettingBinding* b) {
-+    return b == nullptr || settingSupported(b->source, b->key);
-+}
-+
-+// A row with a stored value this platform keeps: what the refresh below reads.
-+static bool settingsRowStored(const SettingNode& n) {
-+    return n.source != SettingSource::kNone && n.type != SettingNodeType::kCategory && settingSupported(n.source, n.key);
- }
- 
-+// The shown rows' stored values, read on a thread (a Settings-provider read takes a command each) and
-+// shown row by row as they come. Until its first value comes a row shows "..." and a press on it does
-+// nothing (settingsValueKnown).
- void NanoMenu::startSettingsValueRefresh() {
--    std::vector<int> visible = mSettingsTreeVisible;
--    std::vector<SettingNode> nodes = mSettingsNodes;
--    std::thread([this, visible, nodes]() {
--        std::unordered_map<int, std::string> cache;
--        for (int idx : visible) {
--            if (idx < 0 || idx >= (int)nodes.size()) continue;
--            const auto& n = nodes[idx];
--            if (n.source == SettingSource::kNone) continue;
--            if (n.type == SettingNodeType::kCategory) continue;
--            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
--        }
--        {
--            std::lock_guard<std::mutex> lk(mSettingsValueMutex);
--            for (auto& kv : cache) mSettingsValueCache[kv.first] = std::move(kv.second);
-+    struct Row {
-+        int idx;
-+        SettingSource source;
-+        std::string key, def;
-+    };
-+    std::vector<Row> rows;
-+    for (int idx : mSettingsTreeVisible) {
-+        if (idx < 0 || idx >= (int)mSettingsNodes.size()) continue;
-+        const SettingNode& n = mSettingsNodes[idx];
-+        if (settingsRowStored(n)) rows.push_back({idx, n.source, n.key, n.defaultVal});
-+    }
-+    if (rows.empty()) return;
-+    unsigned began;
-+    {
-+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-+        began = mSettingsValueWrites;
-+    }
-+    std::thread([this, running = mWorkerExit.enter(), rows, began] {
-+        for (const Row& r : rows) {
-+            if (mWorkerExit.quitting()) return;   // ~NanoMenu: the cache is its member
-+            std::string val = readSettingValue(r.source, r.key, r.def);
-+            if (mWorkerExit.quitting()) return;
-+            {
-+                std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-+                // A row changed since this read began keeps what was saved: the read may be older.
-+                const auto w = mSettingsValueWritten.find(r.idx);
-+                if (w == mSettingsValueWritten.end() || w->second <= began)
-+                    mSettingsValueCache[r.idx] = std::move(val);
-+            }
-+            mDisplayDirty = true;
-         }
--        mSettingsValuesDirty = false;
--        mDisplayDirty = true;
-     }).detach();
- }
- 
-+bool NanoMenu::settingsValueKnown(int nodeIdx) const {
-+    {
-+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-+        if (mSettingsValueCache.count(nodeIdx) != 0) return true;
-+    }
-+    return nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size() || !settingsRowStored(mSettingsNodes[nodeIdx]);
-+}
-+
- std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
-     std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-     auto it = mSettingsValueCache.find(nodeIdx);
-@@ -996,22 +1329,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
-     return "";
- }
- 
-+void NanoMenu::settingsCacheSaved(int nodeIdx, const std::string& val) {
-+    std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-+    mSettingsValueCache[nodeIdx] = val;
-+    mSettingsValueWritten[nodeIdx] = ++mSettingsValueWrites;
-+}
-+
-+// Airplane Mode, from either row (the Settings tree's toggle and the XMB menu's): the radios
-+// through platform/seams/Radios.h (the firmware runs cmd connectivity airplane-mode; Linux
-+// turns the radios through SystemActions), off the render thread (PARITY PA-89, CU-W40-C8-2).
-+// One at a time, latest toggle wins (settingrows::LatestToggle): a superseded toggle applies
-+// nothing, so the radios cannot end opposite the row.
-+void NanoMenu::airplaneModeApply(bool on) {
-+    static settingrows::LatestToggle latest;
-+    const unsigned gen = latest.next();
-+    std::thread([on, gen] {
-+        static std::mutex order;
-+        std::lock_guard<std::mutex> lk(order);
-+        if (latest.current(gen)) nanoseam::radios::setAirplaneMode(on);
-+    }).detach();
-+}
-+
- void NanoMenu::settingsToggleValue(int nodeIdx) {
-     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
-+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: there is nothing to turn round
-     const auto& n = mSettingsNodes[nodeIdx];
-     std::string cur = getSettingsCachedValue(nodeIdx);
--    bool isOn = (cur == "1" || cur == "true");
--    std::string newVal;
--    if (n.defaultVal == "true" || n.defaultVal == "false") {
--        newVal = isOn ? "false" : "true";
--    } else {
--        newVal = isOn ? "0" : "1";
-+    const bool isOn = settingrows::toggleIsOn(n.key, cur);
-+    const settingrows::ToggleValues values = settingrows::toggleValues(n.key, n.defaultVal);
-+    const std::string newVal = isOn ? values.off : values.on;
-+    const settingrows::ToggleEffect effect = settingrows::toggleEffect(n.key);
-+    // Wireless Debugging turns on only on a joined Wi-Fi network (as Android's own switch): with
-+    // none, nothing is written and the switch stays Off; the notice says why.
-+    if (adbWifiRefused(n.key.c_str(), newVal)) {
-+        mDisplayDirty = true;
-+        return;
-     }
--    writeSettingValue(n.source, n.key, newVal);
--    {
--        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
--        mSettingsValueCache[nodeIdx] = newVal;
-+    // The held write is this toggle again, once the password is set: the same row, if the tree
-+    // still has it there.
-+    if (debugCredentialGate(n.key.c_str(), cur, newVal, [this, nodeIdx, key = n.key] {
-+            if (nodeIdx < (int)mSettingsNodes.size() && mSettingsNodes[nodeIdx].key == key)
-+                settingsToggleValue(nodeIdx);
-+        })) {
-+        mDisplayDirty = true;
-+        return;
-     }
-+    // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
-+    // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
-+    if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
-+    else if (!saveSetting(n.source, n.key, newVal)) {   // the user was told: the row keeps its value
-+        mDisplayDirty = true;
-+        return;
-+    }
-+    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
-+    settingsCacheSaved(nodeIdx, newVal);
-+    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
-+    // (airplaneModeApply, shared with the XMB row).
-+    if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);
-     // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
-     // grouping is baked into each system's cache; a stale cache would keep the old
-     // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
-@@ -1029,37 +1403,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
- 
- void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
-     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
-+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: no place to step from
-     const auto& n = mSettingsNodes[nodeIdx];
--    auto opts = parseListOptions(n.options);
-+    auto opts = parseListOptions(settingsListOptions(n));
-     if (opts.empty()) return;
--    std::string cur = getSettingsCachedValue(nodeIdx);
--    int curIdx = -1;
--    for (int i = 0; i < (int)opts.size(); i++) {
--        if (opts[i].value == cur) { curIdx = i; break; }
--    }
--    int newIdx = curIdx + direction;
--    if (newIdx < 0) newIdx = (int)opts.size() - 1;
--    if (newIdx >= (int)opts.size()) newIdx = 0;
--    writeSettingValue(n.source, n.key, opts[newIdx].value);
--    {
--        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
--        mSettingsValueCache[nodeIdx] = opts[newIdx].value;
-+    const std::string cur = getSettingsCachedValue(nodeIdx);
-+    std::vector<std::string> values, every;
-+    for (const SettingListOption& o : opts) values.push_back(o.value);
-+    for (const SettingListOption& o : parseListOptions(n.options)) every.push_back(o.value);
-+    // A value that is none of the row's choices stays one more choice (settingrows::steppedChoice), but
-+    // not one this platform leaves out (settingsListOptions).
-+    if (!cur.empty() && settingrows::choiceIndex(every, cur) < 0) mSettingsUnlisted[nodeIdx] = cur;
-+    const auto kept = mSettingsUnlisted.find(nodeIdx);
-+    const std::string newVal = settingrows::steppedChoice(
-+        values, kept == mSettingsUnlisted.end() ? std::string() : kept->second, cur, direction);
-+    if (!saveSetting(n.source, n.key, newVal)) {
-+        mDisplayDirty = true;
-+        return;
-     }
-+    settingsCacheSaved(nodeIdx, newVal);
-     if (n.key == "persist.sys.locale") {
-         nanoInitLocaleFromSystem();
-         buildMenu();
-     }
-+    if (n.key == "ui_night_mode") darkThemeApply(newVal);   // as the PS3 menus' row
-     mDisplayDirty = true;
- }
- 
- void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
-     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
-     const auto& n = mSettingsNodes[nodeIdx];
--    writeSettingValue(n.source, n.key, val);
--    {
--        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
--        mSettingsValueCache[nodeIdx] = val;
--    }
-+    if (saveSetting(n.source, n.key, val)) settingsCacheSaved(nodeIdx, val);
-     mDisplayDirty = true;
- }
- 
-@@ -1067,7 +1441,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
- // Input handling for MENU_SETTINGS
- // ---------------------------------------------------------------------------
- 
-+// A key while the page asks before an action that cannot be undone (Factory Reset): the shared
-+// No / Yes question (NanoConfirm.h), which opens on No. Only Yes does it.
-+void NanoMenu::settingsConfirmKey(nanoconfirm::Key k) {
-+    if (mSettingsConfirm.key(k) == nanoconfirm::Result::Yes && mSettingsConfirm.target() == "factory_reset")
-+        nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1
-+    mDisplayDirty = true;
-+}
-+
- void NanoMenu::handleSettingsTreeSelect() {
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::A); return; }
-     if (mSettingsTreeVisible.empty()) return;
-     if (mSettingsTreeSelected < 0 ||
-         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-@@ -1087,6 +1470,7 @@ void NanoMenu::handleSettingsTreeSelect() {
-         settingsCycleListValue(nodeIdx, 1);
-         break;
-     case SettingNodeType::kText: {
-+        if (!settingsValueKnown(nodeIdx)) break;   // not read yet: the keyboard opens on the stored text
-         mSettingsEditNodeIdx = nodeIdx;
-         std::string prompt = node.label;
-         std::string cur = getSettingsCachedValue(nodeIdx);
-@@ -1106,53 +1490,64 @@ void NanoMenu::handleSettingsTreeSelect() {
-         else if (node.screenId == 1) openBtScreen();
-         break;
-     case SettingNodeType::kAction:
-+        if (!settingsActionAvailable(node.id)) break;   // hidden; never attempted (W6-caps)
-         if (node.id == "reset_wifi_bt") {
--            (void)system("cmd wifi set-wifi-enabled disabled 2>/dev/null");
--            (void)system("cmd bluetooth_manager disable 2>/dev/null");
--            usleep(500000);
--            (void)system("cmd wifi set-wifi-enabled enabled 2>/dev/null");
--            (void)system("cmd bluetooth_manager enable 2>/dev/null");
-+            // Both radios off, 500 ms, both on (platform/seams/Radios.h: the firmware runs the cmd wifi
-+            // and bluetooth_manager lines this row ran). It blocks for at least 500 ms, so it runs on a
-+            // worker, not the render thread (CU-MENU-A-3).
-+            std::thread([] { nanoseam::radios::resetRadios(); }).detach();
-         } else if (node.id == "factory_reset") {
--            property_set("sys.gammaos.nano.factory_reset", "1");
-+            mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
-+            mDisplayDirty = true;
-         } else if (node.id == "usb_mtp") {
--            // Switch the USB gadget into MTP so a desktop can transfer files. Route through
--            // gammaos-net (not `svc usb` directly): nano runs in init's bootstrap mount namespace
--            // where /apex/com.android.art is absent, so app_process - which `svc` launches - cannot
--            // start and the switch silently no-ops. gammaos-net.sh nsenters into the full namespace.
--            // The MTP screen does the switch itself (a none -> mtp rejig, which is what actually
--            // starts MtpService), keeps it alive, and holds the display until Back stops it.
--            openMtpScreen();
-+            setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
-         } else if (node.id == "usb_charge") {
--            (void)system("gammaos-net usb none 2>/dev/null");   // back to charge-only
--            showXmbMessage(trDyn("USB: Charge Only"),
--                           trDyn("File transfer is switched off"), 240);
-+            setUsbMode("none");   // back to charge-only
-         }
-         break;
-     case SettingNodeType::kInfo:
-         break;
-+    case SettingNodeType::kExtPad:
-+        settingsExtPadOpen(nodeIdx);   // the controller's Player Number page
-+        break;
-+    case SettingNodeType::kExtPadSet: {
-+        const int player = node.arg;   // read now: the rows are made again by the call
-+        settingsExtPadAssign(player);
-+        break;
-+    }
-     }
- }
- 
- void NanoMenu::handleSettingsTreeBack() {
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
-+    const int left = mSettingsNavStack.empty() ? -1 : mSettingsNavStack.back();
-     if (!settingsTreePop()) {
-         mMenuState = MENU_MAIN;
-         mDisplayDirty = true;
-+        return;
-     }
-+    // The cursor on the category just left (settingsTreePop puts a Player Number page's on its controller).
-+    for (size_t i = 0; left < (int)mSettingsBuiltNodes && i < mSettingsTreeVisible.size(); i++)
-+        if (mSettingsTreeVisible[i] == left) mSettingsTreeSelected = (int)i;
- }
- 
- void NanoMenu::handleSettingsTreeUp() {
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Up); return; }
-     if (mSettingsTreeSelected > 0) mSettingsTreeSelected--;
-     mDisplayDirty = true;
- }
- 
- void NanoMenu::handleSettingsTreeDown() {
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Down); return; }
-     int maxIdx = (int)mSettingsTreeVisible.size() - 1;
-     if (mSettingsTreeSelected < maxIdx) mSettingsTreeSelected++;
-     mDisplayDirty = true;
- }
- 
- void NanoMenu::handleSettingsTreeLeft() {
-+    if (settingsExtPadStep(-1)) return;   // External Controllers: a number steps, Merge toggles
-     if (mSettingsTreeVisible.empty()) return;
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
-     if (mSettingsTreeSelected < 0 ||
-         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1164,7 +1559,9 @@ void NanoMenu::handleSettingsTreeLeft() {
- }
- 
- void NanoMenu::handleSettingsTreeRight() {
-+    if (settingsExtPadStep(1)) return;   // External Controllers: a number steps, Merge toggles
-     if (mSettingsTreeVisible.empty()) return;
-+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
-     if (mSettingsTreeSelected < 0 ||
-         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1174,6 +1571,8 @@ void NanoMenu::handleSettingsTreeRight() {
-         settingsCycleListValue(nodeIdx, 1);
-     } else if (node.type == SettingNodeType::kCategory) {
-         settingsTreePushCategory(nodeIdx);
-+    } else if (node.type == SettingNodeType::kExtPad) {
-+        settingsExtPadOpen(nodeIdx);   // as Right opens a category
-     }
- }
- 
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.h b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.h
-index 61c22621c2a..9238f426320 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.h
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.h
-@@ -30,6 +30,10 @@ enum class SettingNodeType {
-     kAction,
-     kScreen,
-     kInfo,
-+    // Gamepad > External Controllers' rows (player_slots_plan.md section 10.1), made from the
-+    // controller list while that page is shown (NanoMenu::settingsExtPadsBuild), never by the builder:
-+    kExtPad,      // an attached controller: A opens its Player Number page, Left/Right step its number
-+    kExtPadSet,   // a Player Number row: A asks for that number (arg: the number, 0 = Automatic)
- };
- 
- enum class SettingSource {
-@@ -56,6 +60,15 @@ struct SettingNode {
-     int selfIdx;
-     int parentIdx;
-     int screenId;
-+    // A row that carries what it shows (External Controllers' made rows): `value` is drawn in place
-+    // of a store's ("Player 2", the controller that has a number, or nothing); `arg` is what kExtPad
-+    // (the controller's id) and kExtPadSet (the number) act on; `lightId` is the row's light (a
-+    // controller's id, -2 for a Player Number row lit by the controllers that hold its number, -1 for
-+    // a row that is never lit).
-+    bool ownValue = false;
-+    std::string value;
-+    int arg = -1;
-+    int lightId = -1;
- };
- 
- struct SettingListOption {
-@@ -65,13 +78,21 @@ struct SettingListOption {
- 
- std::vector<SettingListOption> parseListOptions(const std::string& opts);
- 
--// Direct setting read/write primitives (kProp -> property_get/set; kGlobal/
--// kSecure/kSystem -> settings get/put). Shared by the legacy tree and the PS3
--// settings-binding path.
-+// Direct setting read/write primitives, through the platform's settings stores
-+// (nanoplat::Settings, NanoPlatform.h; W6-caps). Shared by the legacy tree and the PS3
-+// settings-binding path. A setting the platform does not support reads as `def`, and a
-+// write to it does nothing. The write returns false when nothing was stored; a menu's own write
-+// goes through NanoMenu::saveSetting, which tells the user.
- std::string readSettingValue(SettingSource src, const std::string& key,
-                              const std::string& def);
--void writeSettingValue(SettingSource src, const std::string& key,
-+bool writeSettingValue(SettingSource src, const std::string& key,
-                        const std::string& val);
-+// Whether the platform supports the setting: the menus hide a row bound to one it does not.
-+bool settingSupported(SettingSource src, const std::string& key);
-+
-+// A list row's choices on this platform ("value:Label,..."): External Display > Mode without Dual
-+// Screen and Mirror where the platform does neither (settingrows::listOptionsShown, CU-W40-C8-3).
-+std::string settingsListOptions(const SettingNode& n);
- 
- // A declarative binding from a PS3-XMB settings leaf (matched by label) to a real
- // backing setting. options uses the parseListOptions "value:Label,..." format; a
-@@ -85,6 +106,8 @@ struct Ps3SettingBinding {
- };
- const Ps3SettingBinding* ps3BindingFor(const std::string& label);
- const Ps3SettingBinding* ps3BindingForItem(const std::string& label, const std::string& path);
-+// True for no binding (nullptr) or one whose setting the platform supports (settingSupported).
-+bool ps3BindingSupported(const Ps3SettingBinding* b);
- 
- class SettingsTreeBuilder {
- public:

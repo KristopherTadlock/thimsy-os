@@ -11289,10 +11289,10 @@ index 00000000000..7b92d82fb5a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..88f566ef546
+index 00000000000..0b60e986206
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1785 @@
+@@ -0,0 +1,1898 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -11355,7 +11355,10 @@ index 00000000000..88f566ef546
 +        posts++;
 +        if (presenting) presented++;
 +    }
-+    void show(bool on) override { shown = on; }
++    void show(bool on) override {
++        shown = on;
++        if (on) postsAtShow = posts;
++    }
 +    uint64_t presentedFrames() override { return presented; }
 +    void logicalSize(int* lw, int* lh) override {
 +        const nanoraster::Canvas c{px.data(), w, h, w, rot};
@@ -11369,6 +11372,7 @@ index 00000000000..88f566ef546
 +    std::vector<nanoraster::Pixel> px;
 +    uint64_t changes = 0;   // the displays seen changing
 +    int locks = 0, posts = 0;
++    int postsAtShow = -1;   // the frames posted when the layer was last shown
 +    uint64_t presented = 0;
 +    bool presenting = true;   // false: SurfaceFlinger is stuck too (no present fence)
 +    bool lockOk = true;       // false: no buffer to paint into at all
@@ -11376,7 +11380,8 @@ index 00000000000..88f566ef546
 +};
 +
 +// SurfaceFlinger behind AsyncSurface (the device's SfBackend), which can get stuck inside a buffer
-+// call (dequeue, post) until released, as a stuck display does.
++// call (dequeue, post) until released, as a stuck display does. As the device's layer, it keeps the last
++// frame posted while hidden and comes up with it. It writes down what the render thread does, in order.
 +enum class Stuck { Never, InLock, InPost };
 +
 +class StuckBackend : public nanorescuecore::SurfaceBackend {
@@ -11384,17 +11389,30 @@ index 00000000000..88f566ef546
 +    StuckBackend(int w, int h, int rot, Stuck where) : w(w), h(h), rot(rot), where(where), px((size_t)w * h, 0) {}
 +    bool lock(nanoraster::Canvas* out) override {
 +        maybeStick(Stuck::InLock);
++        if (!gives) return false;
 +        *out = nanoraster::Canvas{px.data(), w, h, w, rot};
 +        return true;
 +    }
 +    void post() override {
 +        maybeStick(Stuck::InPost);
++        did("frame");
 +        presented++;
 +        posts++;
 +    }
-+    void show(bool on) override { shown = on; }
++    void show(bool on) override {
++        if (on) atShow = px;
++        did(on ? "show" : "hide");
++        shown = on;
++    }
 +    uint64_t presentedFrames() override { return presented.load(); }
-+    nanorescuecore::DisplayCheck follow(bool) override { return nanorescuecore::DisplayCheck(); }
++    nanorescuecore::DisplayCheck follow(bool) override {
++        did("look");
++        return nanorescuecore::DisplayCheck();
++    }
++    std::vector<std::string> done() {
++        std::lock_guard<std::mutex> lk(m);
++        return steps;
++    }
 +
 +    // Waits (real time) until the render thread is stuck in the call.
 +    bool waitStuck(int ms) {
@@ -11413,10 +11431,16 @@ index 00000000000..88f566ef546
 +    const int w, h, rot;
 +    const Stuck where;
 +    std::vector<nanoraster::Pixel> px;
++    std::vector<nanoraster::Pixel> atShow;   // the layer's picture as it last came up (read it once shown)
 +    std::atomic<uint64_t> presented{0}, posts{0};
 +    std::atomic<bool> shown{false};
++    std::atomic<bool> gives{true};   // false: no buffer to be had (lock fails at once)
 +
 +private:
++    void did(const char* step) {
++        std::lock_guard<std::mutex> lk(m);
++        steps.push_back(step);
++    }
 +    void maybeStick(Stuck at) {
 +        if (where != at) return;
 +        std::unique_lock<std::mutex> lk(m);
@@ -11427,6 +11451,7 @@ index 00000000000..88f566ef546
 +    std::mutex m;
 +    std::condition_variable cv;
 +    bool stuck = false, released = false;
++    std::vector<std::string> steps;   // under m
 +};
 +
 +// SurfaceFlinger with the screens switching under the menu (a monitor taking the main screen): the
@@ -12687,6 +12712,94 @@ index 00000000000..88f566ef546
 +    rig.core.key(Key::A);   // Resume
 +    EXPECT_FALSE(rig.core.shown());
 +    EXPECT_TRUE(eventually([&] { return !rig.backend.shown.load(); }));
++}
++
++TEST(RescueE2E, AMenuOpenedAgainComesUpWithItsOwnPicture) {
++    // The CPU Quick Menu setting: a game closed from the menu leaves its Close dialog as the layer's last
++    // frame. The next menu's first frame goes before the show, or that dialog would come up in its place.
++    AsyncRig rig(Stuck::Never);
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_TRUE(rig.backend.atShow == rig.backend.px);
++    rig.core.key(Key::A);
++    rig.core.key(Key::Right);
++    rig.core.key(Key::A);
++    ASSERT_FALSE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return !rig.backend.shown.load(); }));
++    rig.env.in.qsSummon = 0;
++    rig.env.in.showOverlay = false;
++    rig.overlay.drawFrames(1);
++    rig.run(100);
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_TRUE(rig.backend.atShow == rig.backend.px);
++    const nanoraster::Layout& l = rig.core.layout();
++    EXPECT_TRUE(showsText(rig.backend.canvas(), l.rows[0], l.margin / 2, "Close Game", l.textH,
++                          nanoraster::Theme().selected));
++    // Each show came straight after a frame, the looks at the displays apart.
++    int shows = 0;
++    std::string last;
++    for (const std::string& step : rig.backend.done()) {
++        if (step == "look") continue;
++        if (step == "show") {
++            shows++;
++            EXPECT_EQ(last, "frame") << "show " << shows;
++        }
++        last = step;
++    }
++    EXPECT_EQ(shows, 2);
++}
++
++TEST(RescueE2E, TheCorePaintsBeforeItShowsAtEveryOpen) {
++    Rig rig;
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_EQ(rig.surface.postsAtShow, 1);
++    rig.core.key(Key::B);
++    ASSERT_FALSE(rig.core.shown());
++    rig.env.in.showOverlay = false;
++    rig.run(100);
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_EQ(rig.surface.postsAtShow, 2);
++}
++
++TEST(RescueE2E, AMenuWithNoBufferToPaintIntoIsStillShown) {
++    // The buffer call fails at once: the frame is lost, the show is not, and the keys work.
++    AsyncRig rig(Stuck::Never);
++    rig.backend.gives = false;
++    rig.env.in.forced = true;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    EXPECT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    EXPECT_EQ(rig.backend.posts.load(), 0u);
++    rig.core.key(Key::A);
++    rig.core.key(Key::Right);
++    rig.core.key(Key::A);
++    EXPECT_EQ(rig.actions.terminated.size(), 1u);
++}
++
++TEST(RescueE2E, AShowAskedForWhileTheBufferIsSlowGoesBeforeTheLook) {
++    // The first frame's buffer takes longer than the look at the displays is due in: the show goes out
++    // with the frame, not after the look, which a slow SurfaceFlinger can hold for long.
++    AsyncRig rig(Stuck::InLock);
++    nanoraster::Canvas c;
++    ASSERT_TRUE(rig.surface.lock(&c, {}));
++    rig.surface.post();
++    ASSERT_TRUE(rig.backend.waitStuck(2000));
++    rig.surface.show(true);
++    std::this_thread::sleep_for(std::chrono::milliseconds(nanorescuecore::AsyncSurface::kIdlePollMs + 100));
++    rig.backend.release();
++    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load(); }));
++    const std::vector<std::string> steps = rig.backend.done();
++    size_t at = 0;
++    while (at < steps.size() && steps[at] != "frame") at++;
++    ASSERT_LT(at + 1, steps.size());
++    EXPECT_EQ(steps[at + 1], "show");
 +}
 +
 +TEST(RescueE2E, NoBufferAtAllStillGoesBlind) {
@@ -49803,10 +49916,10 @@ index 00000000000..bf0d115eb77
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..fef9fea3c62
+index 00000000000..9a70e2be2e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2186 @@
+@@ -0,0 +1,2217 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -50392,6 +50505,37 @@ index 00000000000..fef9fea3c62
 +    const PadModel m = padModelForPadd(dev, nanoslots::Slots(), specs, gp);
 +    EXPECT_EQ(Phys::South, firstPhys(m, Input::evKey(304)));
 +    EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
++}
++
++// The chords at Nano's home on Linux: the code Nano reads for the button at a position, which padd sends after
++// ABXY Swap and Button Remap. With the bottom and right buttons exchanged by Button Remap, the bottom one did
++// not open the Button Map and the right one did.
++TEST(ButtonMapPad, PaddsButtonAfterButtonRemap) {
++    struct Want { const char* remap; bool swap; int south, east, north, west, l1; };
++    const Want kWant[] = {
++        {"", false, 304, 305, 307, 308, 310},
++        {"", true, 304, 305, 307, 308, 310},
++        {"304:305,305:304", false, 305, 304, 307, 308, 310},
++        {"304:305,305:304", true, 305, 304, 307, 308, 310},
++        // The rules' own codes: 308 is the top button, which padd sends as 307.
++        {"304:308,308:304", false, 307, 305, 304, 308, 310},
++        {"304:308,308:304", true, 304, 308, 307, 305, 310},   // after the swap: the right and left buttons
++        {"304:310,310:304", false, 310, 305, 307, 308, 304},
++    };
++    for (const Want& w : kWant) {
++        SCOPED_TRACE(std::string(w.remap) + (w.swap ? " swap" : ""));
++        GamepadState gp;
++        gp.axisHotkeys = true;   // Linux
++        gp.swap = w.swap;
++        gp.remap = w.remap;
++        const PadModel m = padModelFor(paddPlayerOne(), {cubeSpec()}, gp);
++        EXPECT_EQ(w.south, paddButtonEvdev("FACE_SOUTH", m, gp));
++        EXPECT_EQ(w.east, paddButtonEvdev("FACE_EAST", m, gp));
++        EXPECT_EQ(w.north, paddButtonEvdev("FACE_NORTH", m, gp));
++        EXPECT_EQ(w.west, paddButtonEvdev("FACE_WEST", m, gp));
++        EXPECT_EQ(w.l1, paddButtonEvdev("BUTTON_L1", m, gp));
++        EXPECT_EQ(0, paddButtonEvdev("NONE", m, gp));
++    }
 +}
 +
 +// bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
