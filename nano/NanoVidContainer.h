@@ -144,6 +144,10 @@ inline int64_t ticksToNs(int64_t cluster, int64_t block, int64_t scale) {
     return ns;
 }
 
+// A time the file stores, in seconds, as the player's position counts it: from `zeroUs`, the file's own time
+// at which the position is 0 (NanoMenu::mVidZeroUs).
+inline double playerSec(double fileSec, int64_t zeroUs) { return fileSec - (double)zeroUs / 1e6; }
+
 // Cuts shown text to kMaxCueText bytes, at a whole UTF-8 character.
 inline void cutCueText(std::string& s) {
     if (s.size() <= kMaxCueText) return;

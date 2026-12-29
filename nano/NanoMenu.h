@@ -6373,6 +6373,10 @@ private:
                        std::map<std::string, AssStyle> assStyles;      // keyed by Style Name
                      };  // live line-21 caption (via NanoTsDemux)
     std::vector<VidAudTrk> mVidAudTracks;   // all audio tracks in the current file
+    // The file's own time at which the player's position is 0: where the file begins on Linux, whose extractor
+    // counts from there; 0 on Android, whose extractor gives the file's own times (vidBuildTracks). The times
+    // Nano reads from a Matroska file itself, subtitles and chapters, go through vidbox::playerSec with it.
+    int64_t mVidZeroUs = 0;
     std::vector<VidSubTrk> mVidSubTracks;   // embedded text subs + external SRT/VTT sidecars
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks

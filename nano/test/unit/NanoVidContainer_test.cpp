@@ -154,6 +154,13 @@ TEST(NanoVidContainer, MatroskaTimesThatDoNotFitAreRefused) {
     EXPECT_EQ(-1, ticksToNs(INT64_MAX / 2, 0, 1000000));
 }
 
+// The second part of a split film, on Linux: its own times begin at ten minutes, the position at 0.
+TEST(NanoVidContainer, ALatePartsTimesCountFromItsStart) {
+    EXPECT_DOUBLE_EQ(5.0, playerSec(605.0, 600000000));
+    EXPECT_DOUBLE_EQ(605.0, playerSec(605.0, 0));            // Android: the position is the file's own time
+    EXPECT_DOUBLE_EQ(5.5, playerSec(5.0, -500000));          // sound that begins before the picture
+}
+
 TEST(NanoVidContainer, ShownTextIsCutAtAWholeCharacter) {
     std::string s(100, 'a');
     cutCueText(s);

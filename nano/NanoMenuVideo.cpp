@@ -1908,9 +1908,10 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     std::vector<ChapItem> tmp;
     uint8_t magic[8];
     if (vidbox::readAt(fd, 0, magic, 8)) {
-        if (magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3)
+        if (magic[0] == 0x1A && magic[1] == 0x45 && magic[2] == 0xDF && magic[3] == 0xA3) {
             vidParseMkvChapters(fd, fsize, tmp);     // Matroska / WebM
-        else
+            for (ChapItem& c : tmp) c.t = std::max(0.0, vidbox::playerSec(c.t, mVidZeroUs));
+        } else
             vidParseMp4Chapters(fd, fsize, tmp);     // MP4 / MOV / M4V
     }
     ::close(fd);
@@ -2262,10 +2263,11 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
     // NEVER index mVidSubTracks - the render thread may resize it while the worker runs.
     bool assParsed = tk.assParsed; int wrapStyle = tk.assWrapStyle;
     std::map<std::string, AssStyle> styles = tk.assStyles;
+    const int64_t zeroUs = mVidZeroUs;
     auto load = std::make_shared<VidSubLoad>();
     load->idx = subIdx;
     mVidSubLoad = load;
-    std::thread([load, file, mkvNum, isAss, assParsed, wrapStyle, styles]() {
+    std::thread([load, file, mkvNum, isAss, assParsed, wrapStyle, styles, zeroUs]() {
         std::vector<VidCue>& cues = load->cues;
         int fd = ::open(file.c_str(), O_RDONLY);
         if (fd >= 0) {
@@ -2284,7 +2286,7 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
                         if (raw[k].durNs >= 0) dur = (double)raw[k].durNs / 1e9;
                         else { double next = (k + 1 < raw.size()) ? (double)raw[k + 1].startNs / 1e9 : start + 4.0;
                                dur = next - start; if (dur <= 0.0 || dur > 12.0) dur = 4.0; }
-                        VidCue c; c.t = start; c.d = dur;
+                        VidCue c; c.t = vidbox::playerSec(start, zeroUs); c.d = dur;
                         if (isAss && assParsed && !raw[k].rawAss.empty()) {
                             parseAssEvent(raw[k].rawAss, styles, wrapStyle, (int)k, c);   // sets text + styled + layout
                             if (!c.styled) c.text = raw[k].text;   // parse produced no styled text -> plain fallback
@@ -2319,6 +2321,7 @@ void NanoMenu::vidPublishMkvSubCues() {
 void NanoMenu::vidBuildTracks(const std::string& file, bool demuxed) {
     mVidAudTracks.clear();
     mVidSubTracks.clear();
+    mVidZeroUs = 0;
     if (mVidTsVideoFmt) { AMediaFormat_delete(mVidTsVideoFmt); mVidTsVideoFmt = nullptr; }
     std::vector<int> embSubIdx;
     std::vector<std::string> embSubName;
@@ -2341,6 +2344,11 @@ void NanoMenu::vidBuildTracks(const std::string& file, bool demuxed) {
                 dst = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
             }
             if (dst == AMEDIA_OK) {
+                if (AMediaFormat* whole = AMediaExtractor_getFileFormat(ex)) {
+                    int64_t zero = 0;   // only Linux's extractor gives it (ndk_media_ffmpeg.cpp)
+                    if (AMediaFormat_getInt64(whole, "thimsy-start-us", &zero)) mVidZeroUs = zero;
+                    AMediaFormat_delete(whole);
+                }
                 size_t nt = AMediaExtractor_getTrackCount(ex);
                 for (size_t i = 0; i < nt; i++) {
                     AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, i);
