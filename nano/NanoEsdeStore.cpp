@@ -65,6 +65,7 @@
 #include <tinyxml2.h>
 #include <unistd.h>
 #include <utils/SystemClock.h>
+#include <utils/Timers.h>
 
 #include <algorithm>
 #include <cctype>
