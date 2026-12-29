@@ -78,6 +78,10 @@
 # Anything else there (no filesystem thimsy-session mounts, or an exFAT whose
 # format was cut) is formatted as on a first boot.
 #
+# thimsy-update saves this table too. It reads the state as this script does
+# (its Card.cpp, firstStartDone) and writes nothing before these steps are
+# done: a step added here must be added there.
+#
 # An entry 6 of any other type or name is the user's and is left alone, and
 # info then stays as it is.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"

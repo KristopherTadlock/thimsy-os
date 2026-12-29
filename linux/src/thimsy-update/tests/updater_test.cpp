@@ -521,6 +521,69 @@ TEST_F(UpdaterTest, WithoutAWayBack) {
     normal(v2, "none");
 }
 
+// The file it was installed from lies on the drive still. It is written once more, and then the old version's is
+// asked for and taken, whichever of the two names comes first.
+TEST_F(UpdaterTest, TheLastWayOutDoesNotGoRoundInCircles) {
+    d.opt.withoutBackup = true;
+    ASSERT_TRUE(thimsy::update::apply(d.opt, d.put(wholeOf(v2), v2, "a-new")).ok);
+    for (int round = 0; round < 3; round++) {   // installed; its second three starts; written once more
+        ASSERT_TRUE(install().what == StartEnd::Restart) << round;
+        for (int i = 0; i < 3; i++) trial(v2);
+    }
+    const StartEnd e = install();
+    ASSERT_TRUE(e.what == StartEnd::NeedFile);
+    EXPECT_EQ("thimsy-linux-0.1.0-full-anbernic-rg-arc-d.update.tar", e.file);
+    d.put(wholeOf(v1), v1, "z-old");
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    normal(v1, "rolled-back");
+}
+
+// The old system was back whole when the power went, and system.bak is gone at the next start.
+TEST_F(UpdaterTest, TheResultSurvivesACutAfterTheRestore) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    for (int i = 0; i < 3; i++) trial(v2);
+    struct Off {};
+    ASSERT_TRUE(d.loader() == Boot::Start);
+    try {
+        Hook h;
+        bool restored = false;
+        h.write = [&](const std::string& path, uint64_t offset, size_t len) {
+            if (path != d.disk) return;
+            if (restored && offset + len <= 8 * kMiB) throw Off();   // the record that says so
+            restored = restored || (offset == kRootMiB * kMiB + 65536);
+        };
+        startSystem(d.startOptions());
+        ADD_FAILURE() << "not cut";
+    } catch (const Off&) {
+    }
+    unlink(d.left(kBackupName).c_str());
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    normal(v1, "rolled-back");
+}
+
+// A record that calls the old system longer than its entry must not have the settings written over.
+TEST_F(UpdaterTest, ARestoreStaysInsideTheSystemsEntry) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    for (int i = 0; i < 3; i++) trial(v2);
+    const Version longer = makeVersion("0.1.0", 9, 300);   // 1.2 MiB; the entry has 1
+    writeFile(d.left(kBackupName), longer.root.data(), longer.root.size());
+    {
+        Disk disk;
+        RecordPair p;
+        std::string err;
+        ASSERT_TRUE(disk.open(d.disk, true, &err) && readRecords(disk, &p, &err));
+        p.value.bakSize = longer.root.size();
+        p.value.bakSha = shaOf(longer.root);
+        ASSERT_TRUE(writeRecords(disk, p.value, &err));
+    }
+    const Bytes before = readFile(d.disk);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    const Bytes after = readFile(d.disk);
+    EXPECT_TRUE(std::equal(before.begin() + 13 * kMiB, before.end(), after.begin() + 13 * kMiB));
+}
+
 TEST_F(UpdaterTest, FiveAttemptsThenTheOldSystemGoesBack) {
     prepare(stepOf(v1, v2), v2);
     struct Off {};
@@ -608,6 +671,153 @@ TEST_F(UpdaterTest, ATableThatIsThereOnce) {
     EXPECT_EQ(0, d.runs(Boot::Normal, {&v1}));
     EXPECT_TRUE(settle(d.opt).ok);
     EXPECT_TRUE(d.clean());
+}
+
+// The first start of a written card: D60firstboot replaces the image's GUIDs, makes the games entry, formats it
+// and retypes it, beside Nano and with programs that hold no lock of ours. A table saved over one of those steps
+// is the older one: with the games entry reserved again, the next start would format the player's drive.
+TEST_F(UpdaterTest, ANewCardsTableIsTheFirstStartsAlone) {
+    d.asWritten();
+    const auto untouched = [&](const char* when) {
+        const Bytes before = readFile(d.disk);
+        EXPECT_EQ("none", settle(d.opt).reason) << when;
+        EXPECT_TRUE(readFile(d.disk) == before) << when;
+    };
+    // A step of the script: into the primary table alone, so that the two differ as they do on a new card.
+    const auto step = [&](const std::function<void(Gpt*)>& change) {
+        Disk disk;
+        std::string err;
+        Gpt g = d.table();
+        change(&g);
+        Bytes end(33 * 512);
+        ASSERT_TRUE(disk.open(d.disk, true, &err) && disk.read(kDiskMiB * kMiB - end.size(), end.data(), end.size(), &err) &&
+                    g.save(disk, &err) && disk.write(kDiskMiB * kMiB - end.size(), end.data(), end.size(), &err)) << err;
+    };
+    untouched("as written");
+    step([](Gpt* g) {
+        for (size_t n = 1; n <= 5; n++) g->entry(n).unique[7] = 0x40;
+    });
+    untouched("no games entry yet");
+    step([](Gpt* g) { g->entry(6) = Device::entry("games", kTypeReserved, 15, 1); });
+    untouched("the games entry is made and not formatted");
+    step([](Gpt* g) { guidFromText(kTypeBasic, &g->entry(6).type); });
+    untouched("info is still a drive");
+    step([](Gpt* g) { guidFromText(kTypeReserved, &g->entry(5).type); });
+    EXPECT_EQ("none", settle(d.opt).reason);   // the script has nothing left to write
+    EXPECT_TRUE(d.clean());
+    EXPECT_EQ("games", d.table().entry(6).name);
+}
+
+TEST_F(UpdaterTest, WhenTheFirstStartIsDone) {
+    Gpt g = d.table();
+    EXPECT_TRUE(firstStartDone(g));
+    g.entry(6) = Device::entry("MY DRIVE", kTypeBasic, 15, 1);
+    g.entry(5) = Device::entry("info", kTypeBasic, 14, 1);
+    EXPECT_TRUE(firstStartDone(g));    // an entry of the user's: the script leaves both alone
+    g.entry(3).unique[7] = 0x5a;
+    g.entry(3).unique[8] = 0x91;
+    EXPECT_FALSE(firstStartDone(g));   // one of the image's GUIDs is left
+    Gpt pinned;
+    pinned.makeNew(kDiskMiB * kMiB / kSs, kSs, Guid{1, 2, 3, 4, 5, 6, 7, 0x51, 0x92});
+    pinned.entry(6) = Device::entry("games", kTypeBasic, 15, 1);
+    EXPECT_FALSE(firstStartDone(pinned));   // the card's own GUID
+}
+
+TEST_F(UpdaterTest, NoUpdateWhileTheFirstStartIsFinished) {
+    const std::string lock = d.root + "/run/thimsy/boot/firstboot.lock", file = d.put(stepOf(v1, v2), v2);
+    mkdirs(lock);
+    refused(file, "busy");
+    ASSERT_EQ(0, rmdir(lock.c_str()));
+    Hook h;
+    h.write = [&](const std::string& path, uint64_t, size_t) {
+        if (path == d.left(kNewName)) mkdirs(lock);   // it begins while the files are made
+    };
+    const Gpt before = d.table();
+    EXPECT_EQ("busy", thimsy::update::apply(d.opt, file).reason);
+    EXPECT_FALSE(hasBootNext(d.table()));
+    EXPECT_TRUE(before.entry(6).unique == d.table().entry(6).unique);
+}
+
+// The menu shows before the games drive is mounted: the two files go once it is, in this start or a later one.
+TEST_F(UpdaterTest, FilesOnADriveThatComesLater) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    for (int i = 0; i < 3; i++) trial(v2);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    ASSERT_TRUE(d.loader() == Boot::Normal);
+    d.booted(Boot::Normal);
+    d.mountGames(false);
+    Outcome o = settle(d.opt);
+    EXPECT_EQ("rolled-back", o.reason);
+    EXPECT_TRUE(o.filesLeft);
+    for (int start = 0; start < 2; start++) {
+        ASSERT_TRUE(d.loader() == Boot::Normal);
+        d.booted(Boot::Normal);
+        o = settle(d.opt);
+        EXPECT_EQ("none", o.reason);   // it was said
+        EXPECT_TRUE(o.filesLeft);
+        EXPECT_TRUE(d.there(kBackupName) && d.there(kNewName));
+    }
+    d.mountGames(true);
+    EXPECT_FALSE(settle(d.opt).filesLeft);
+    EXPECT_TRUE(d.clean());
+    d.mountGames(false);
+    const Bytes before = readFile(d.disk);
+    EXPECT_FALSE(settle(d.opt).filesLeft);   // no update behind it: no second look
+    EXPECT_TRUE(readFile(d.disk) == before);
+}
+
+TEST_F(UpdaterTest, FilesLeftByACommitOrAPreparationThatWasCut) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(install().what == StartEnd::Restart);
+    trial(v2);
+    d.mountGames(false);
+    Outcome o = commit(d.opt);
+    EXPECT_EQ("installed", o.reason);
+    EXPECT_TRUE(o.filesLeft);
+    d.mountGames(true);
+    EXPECT_FALSE(settle(d.opt).filesLeft);   // still the start on trial, whose update is kept
+    EXPECT_TRUE(d.clean());
+
+    struct Off {};
+    try {
+        Hook h;
+        h.write = [&](const std::string& path, uint64_t, size_t) {
+            if (path == d.left(kNewName)) throw Off();
+        };
+        thimsy::update::apply(d.opt, d.put(stepOf(v2, v3), v3));
+        ADD_FAILURE() << "not cut";
+    } catch (const Off&) {
+    }
+    d.booted(d.loader());
+    d.mountGames(false);
+    EXPECT_TRUE(settle(d.opt).filesLeft);
+    d.mountGames(true);
+    EXPECT_EQ("none", settle(d.opt).reason);
+    EXPECT_TRUE(d.clean());
+}
+
+// A loader that could not read the record starts the card's system in the middle of an update. What the
+// start system needs to go on is not cleared, and no other update begins.
+TEST_F(UpdaterTest, ANormalStartInTheMiddleOfAnUpdateClearsNothing) {
+    const std::string file = d.put(stepOf(v1, v2), v2);
+    prepare(stepOf(v1, v2), v2);
+    for (const Step step : {Step::Writing, Step::Trial, Step::Restoring}) {
+        {
+            Disk disk;
+            RecordPair p;
+            std::string err;
+            ASSERT_TRUE(disk.open(d.disk, true, &err) && readRecords(disk, &p, &err));
+            p.value.enter(step);
+            ASSERT_TRUE(writeRecords(disk, p.value, &err));
+        }
+        d.booted(Boot::Normal);
+        const Bytes before = readFile(d.disk);
+        EXPECT_EQ("none", settle(d.opt).reason);
+        EXPECT_EQ("busy", thimsy::update::apply(d.opt, file).reason);
+        EXPECT_TRUE(readFile(d.disk) == before) << stepName(step);
+        EXPECT_TRUE(d.there(kBackupName) && d.there(kNewName));
+    }
 }
 
 // A card that was put together from its parts, not from the image, has zeros in the record's two places.

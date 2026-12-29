@@ -63,7 +63,9 @@ class Starter {
                 break;
             case Step::Idle: break;
         }
-        if (rootIs(r_.bakSha, r_.bakSize)) return finish(Result::NotInstalled, Reason::FilesChanged);
+        if (rootIs(r_.bakSha, r_.bakSize)) {   // Restoring says why the old system went back
+            return r_.result == Result::None ? finish(Result::NotInstalled, Reason::FilesChanged) : finish(r_.result, r_.reason);
+        }
         return rescue();
     }
 
@@ -125,7 +127,8 @@ class Starter {
             log(std::string(name) + ": " + (f ? "not what was prepared" : err));
             return nullptr;
         };
-        if (r_.flags & kFlagBackup) bakFile_ = good(kBackupName, r_.bakSize, r_.bakSha);
+        // Never longer than its entry, whatever the record says: the settings and the games lie behind it.
+        if ((r_.flags & kFlagBackup) && r_.bakSize <= shape_.rootBytes()) bakFile_ = good(kBackupName, r_.bakSize, r_.bakSha);
         newFile_ = good(kNewName, r_.newSize, r_.newSha);
         if (bakFile_) {
             const Run all{0, blocksOf(r_.bakSize), true};
@@ -191,14 +194,21 @@ class Starter {
     }
 
     // The last way out. A whole update file is taken only when the system its blocks give is, by its
-    // SHA-256, the record's old or new one: the drive is anyone's.
+    // SHA-256, the record's old or new one: the drive is anyone's. After a trial that failed the old one is
+    // looked for first and the new one written once more at most: the file it was installed from usually lies
+    // there still, and would be tried for ever while the old version's lies beside it.
     StartEnd rescue() {
         rescues_++;
         const bool wantOld = r_.step == Step::Trial || r_.step == Step::Restoring;
         const bool leave = shape_.runningHalf != r_.oldHalf;   // the new kernel stays: only the new system fits it
+        std::vector<std::string> files;
         for (const char* sub : {"", "/Download", "/Linux/var/update"}) {
             if (o_.games.empty() || rescues_ > 1) break;   // a file that reads well once and not again
-            for (const std::string& path : updateFilesIn(o_.games + sub)) {
+            for (const std::string& path : updateFilesIn(o_.games + sub)) files.push_back(path);
+        }
+        for (const bool old : {wantOld, !wantOld}) {
+            if (!old && wantOld && !leave && (r_.flags & kFlagRewritten)) break;
+            for (const std::string& path : files) {
                 UpdateFile u;
                 std::string err;
                 if (!openUpdateFile(path, &u, &err)) {
@@ -211,6 +221,7 @@ class Starter {
                     log(path + ": not one that helps");
                     continue;
                 }
+                if (isOld != old) continue;   // the other round's
                 const SystemReader from(u.map, nullptr, u.file.get(), u.blocksOffset, u.m.rootSize);
                 if (!gives(from, u.m.rootSha)) {
                     log(path + ": damaged");
@@ -225,6 +236,7 @@ class Starter {
                 }
                 if (!newHalfGood() && !fillNewHalf(u)) continue;
                 r_.flags |= kFlagRetried;
+                if (wantOld) r_.flags |= kFlagRewritten;
                 return install(from);
             }
         }

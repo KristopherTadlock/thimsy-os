@@ -12,7 +12,8 @@
 //   commit    on a start on trial that has proved itself: the new boot half becomes the card's, the record is
 //             cleared and the two files go
 //   settle    at the menu of any other start: says how an update ended, and makes the two records, the two
-//             partition tables and the drive's folder what they are with no update
+//             partition tables and the drive's folder what they are with no update. Before D60firstboot has
+//             finished a new card's table it leaves the table alone
 //
 // Pure apart from the files it is given (Options), so tests/updater_test.cpp runs every step on an image
 // file and cuts the power between any two writes.
@@ -59,6 +60,9 @@ struct Outcome {
     std::string reason;
     std::string detail;    // for the log
     std::string version;   // the update's version, when known
+    // commit and settle: done but for the update's files, as the games drive is not mounted yet. A settle
+    // once it is deletes them.
+    bool filesLeft = false;
 };
 
 // Reads the update file's manifest and shape and checks them against the unit. With hashImages, also

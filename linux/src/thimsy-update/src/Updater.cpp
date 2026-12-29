@@ -169,25 +169,50 @@ Guid randomGuid() {
     return g;
 }
 
-// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files.
-// keep: the notice a later settle still has to give.
-Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have, const Record& want) {
+// D60firstboot is at work on the card's table (its lock).
+bool firstStartAtWork(const Options& o) {
+    struct stat st;
+    return lstat((o.root + "/run/thimsy/boot/firstboot.lock").c_str(), &st) == 0;
+}
+
+// The start system has work to do, by the record: a normal start then only came about because the loader
+// could not read the record. Everything the way on needs stays as it is.
+bool startSystemsTurn(const Record& r, const Gpt& g) {
+    return r.step == Step::Writing || r.step == Step::Restoring || (r.step == Step::Trial && hasBootNext(g));
+}
+
+// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files. The
+// record says that there may be files until they are deleted, as the games drive is often not mounted yet
+// when the menu shows. Outcome::filesLeft then says so too.
+Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have) {
     std::string err;
-    if (!have.same || have.value.encode() != want.encode()) {
-        if (!writeRecords(c->disk, want, &err)) return failed("io", err);
+    const std::vector<uint8_t> blank = Record().encode();
+    const bool update = have.value.encode() != blank;
+    Record rest;
+    if (update) rest.flags = kFlagFilesLeft;
+    if (!have.same || have.value.encode() != rest.encode()) {
+        if (!writeRecords(c->disk, rest, &err)) return failed("io", err);
     }
-    if (hasBootNext(c->gpt) || c->gpt.fromBackup() || !c->gpt.otherCopySame(c->disk)) {
+    const bool torn = c->gpt.fromBackup() || !c->gpt.otherCopySame(c->disk);
+    if (hasBootNext(c->gpt) || (torn && firstStartDone(c->gpt))) {
         if (!rereadTable(c->disk, &c->gpt, &err)) return failed("layout", err);
         clearBootNext(&c->gpt);
         if (!c->gpt.save(c->disk, &err)) return failed("io", err);
     }
-    Folder folder;
+    Outcome out = done("", "");
     const std::string games = gamesFolder(o);
-    if (!games.empty() && folder.open(games, false, nullptr)) {
+    if (games.empty()) {
+        out.filesLeft = update;
+        return out;
+    }
+    Folder folder;
+    if (folder.open(games, false, nullptr)) {
         folder.remove(kBackupName);
         folder.remove(kNewName);
+        if (update && !folder.sync(&err)) return failed("io", err);
     }
-    return done("", "");
+    if (update && !writeRecords(c->disk, Record(), &err)) return failed("io", err);
+    return out;
 }
 
 // The files that lead from the running system to `last`, the first one first: last itself when it is
@@ -285,7 +310,8 @@ Outcome apply(const Options& o, const std::string& file) {
     RecordPair records;
     if (!readRecords(card.disk, &records, &err)) return failed("io", err, v);
     if (records.value.step == Step::Trial && bootedTrial(cmdline(o))) return failed("busy", "this start is the trial of an update", v);
-    if (records.value.step == Step::Writing || records.value.step == Step::Restoring) return failed("busy", "an update is being written", v);
+    if (startSystemsTurn(records.value, card.gpt)) return failed("busy", "an update is being written", v);
+    if (firstStartAtWork(o)) return failed("busy", "the card's first start is still being finished", v);
     struct stat st;
     if (lstat((o.root + "/storage/.factory-reset").c_str(), &st) == 0) return failed("reset", "a reset waits for the next start", v);
     if (readPower(o.root).tooLow(kApplyBattery)) return failed("battery", "the battery is under 30 % and no charger is there", v);
@@ -370,8 +396,7 @@ Outcome apply(const Options& o, const std::string& file) {
 
     // From here on the card is written. What an earlier update left goes first, so a power cut leaves a
     // card that starts its system, with nothing waiting.
-    Record idle;
-    const Outcome t = tidy(o, &card, records, idle);
+    const Outcome t = tidy(o, &card, records);
     if (!t.ok) return failed(t.reason, t.detail, v);
     Folder folder;
     uint64_t room = 0;
@@ -384,6 +409,10 @@ Outcome apply(const Options& o, const std::string& file) {
         return failed("space:" + mb(need) + ":" + mb(need - room), "the games drive is too full", v);
     }
 
+    // With the files begun and no more, a later settle has to delete them.
+    Record begun;
+    begun.flags = kFlagFilesLeft;
+    if (!writeRecords(card.disk, begun, &err)) return failed("io", err, v);
     Record r;
     std::vector<uint8_t> buf(kChunk);
     if (backup) {
@@ -453,6 +482,7 @@ Outcome apply(const Options& o, const std::string& file) {
     if (!copyToCard(card.disk, s.otherHalf * s.sectorSize, bootFrom, bootAt, to.bootSize, to.bootSha, step("verifying"), &err)) {
         return failed("readback", err, v);
     }
+    if (firstStartAtWork(o)) return failed("busy", "the card's first start is still being finished", v);
     if (!rereadTable(card.disk, &card.gpt, &err)) return failed("layout", err, v);
     GptEntry next;
     next.type = card.gpt.entry(kBootEntry).type;
@@ -512,15 +542,16 @@ Outcome commit(const Options& o) {
         clearBootNext(&c.gpt);
         if (!c.gpt.save(c.disk, &err)) return failed("io", err, r.version);
     }
-    const Outcome t = tidy(o, &c, records, Record());
+    const Outcome t = tidy(o, &c, records);
     if (!t.ok) return failed(t.reason, t.detail, r.version);
     say(o, "update " + r.version + " is now the card's system");
     report(o, "installed", 100);
-    return done("installed", "kept", r.version);
+    Outcome kept = done("installed", "kept", r.version);
+    kept.filesLeft = t.filesLeft;
+    return kept;
 }
 
 Outcome settle(const Options& o) {
-    if (bootedTrial(cmdline(o))) return done("none", "a start on trial: commit's work");
     OpenCard c;
     const Outcome oc = openCard(o, &c);
     if (!oc.ok) return oc.reason == "busy" ? done("none", oc.detail) : oc;
@@ -528,23 +559,28 @@ Outcome settle(const Options& o) {
     RecordPair records;
     if (!readRecords(c.disk, &records, &err)) return failed("io", err);
     const Record& r = records.value;
+    if (bootedTrial(cmdline(o)) && r.step != Step::Idle) return done("none", "a start on trial: commit's work");
+    if (startSystemsTurn(r, c.gpt)) return done("none", "the start system goes on at the next start", r.version);
     // An update prepared in this start waits for the restart that installs it.
     if (r.step == Step::Ready && !r.bootId.empty() && r.bootId == bootId(o)) return done("none", "an update waits for the next start", r.version);
     Result result = r.step == Step::Idle ? r.result : Result::None;
     const bool unstarted = r.step == Step::Ready;   // its three starts went by before the start system wrote anything
     if (unstarted) result = Result::NotInstalled;
-    if (r.step == Step::Trial) result = hasBootNext(c.gpt) ? Result::RolledBack : Result::Installed;   // kept, and cut before the record
+    if (r.step == Step::Trial) result = Result::Installed;   // kept, and cut before the record
     const std::string version = r.version;
-    const Outcome t = tidy(o, &c, records, Record());
+    const Outcome t = tidy(o, &c, records);
     if (!t.ok) return failed(t.reason, t.detail, version);
+    Outcome out = done("none", "nothing to say", version);
     switch (result) {
-        case Result::Installed: return done("installed", "kept", version);
-        case Result::RolledBack: return done("rolled-back", "it did not start", version);
+        case Result::Installed: out = done("installed", "kept", version); break;
+        case Result::RolledBack: out = done("rolled-back", "it did not start", version); break;
         case Result::NotInstalled: // No version: Nano then says that it could not start, not that its files were changed.
-            return done("not-installed", "it was not installed", unstarted ? "" : version);
+            out = done("not-installed", "it was not installed", unstarted ? "" : version);
+            break;
         case Result::None: break;
     }
-    return done("none", "nothing to say", version);
+    out.filesLeft = t.filesLeft;
+    return out;
 }
 
 std::string status(const Options& o) {

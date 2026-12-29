@@ -24,6 +24,7 @@ namespace update {
 constexpr size_t kUbootEntry = 1, kBootEntry = 2, kRootEntry = 3, kDataEntry = 4, kGamesEntry = 6;
 constexpr size_t kBootNextEntry = 8;
 constexpr const char* kBootNextName = "boot_next";
+constexpr size_t kInfoEntry = 5;
 constexpr uint64_t kLayoutBaseBytes = 8ull << 20;
 
 struct Shape {
@@ -44,6 +45,12 @@ bool readShape(const Gpt& gpt, Shape* out, std::string* err);
 // The boot_next entry: named so and in number 8. The table without it.
 bool hasBootNext(const Gpt& gpt);
 void clearBootNext(Gpt* gpt);
+
+// Whether D60firstboot has nothing left to write into this table: the image's own GUIDs are replaced, the
+// games entry is made and no longer the reserved one that a start formats, and info is retired. Until
+// then the table is that script's alone. It writes with sfdisk beside us and holds no lock we could wait for,
+// so an older table put back over its last step would have the next start format the games drive.
+bool firstStartDone(const Gpt& gpt);
 
 // The table as it is now, read again just before it is changed and written back whole: D60firstboot
 // writes it too. False when an entry the update rests on (1 to 3, 8) is no longer what *gpt says.

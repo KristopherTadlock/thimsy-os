@@ -59,6 +59,7 @@ class Gpt {
     uint32_t sectorSize() const { return sectorSize_; }
     uint64_t firstUsable() const { return firstUsable_; }
     uint64_t lastUsable() const { return lastUsable_; }
+    const Guid& diskGuid() const { return disk_; }
     // True when the copy load() took was the backup (the primary was damaged).
     bool fromBackup() const { return fromBackup_; }
 

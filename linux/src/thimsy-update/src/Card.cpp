@@ -26,6 +26,15 @@ uint32_t get32(const uint8_t* p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+Guid guidOf(const char* text) {
+    Guid g{};
+    guidFromText(text, &g);
+    return g;
+}
+
+// A version 5 GUID: one the image was built with, the same on every card (D60firstboot's is_pinned).
+bool nameBased(const Guid& g) { return g[7] >> 4 == 5 && g[8] >> 6 == 2; }
+
 void tell(const Moved& moved, uint64_t n) {
     if (moved) moved(n);
 }
@@ -73,6 +82,20 @@ bool hasBootNext(const Gpt& gpt) {
 
 void clearBootNext(Gpt* gpt) {
     if (hasBootNext(*gpt)) gpt->entry(kBootNextEntry) = GptEntry();
+}
+
+bool firstStartDone(const Gpt& gpt) {
+    static const Guid kReserved = guidOf("8DA63339-0007-60C0-C436-083AC8230908");
+    static const Guid kBasicData = guidOf("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7");
+    if (gpt.count() < kGamesEntry || nameBased(gpt.diskGuid())) return false;
+    for (size_t n = kUbootEntry; n <= kInfoEntry; n++) {
+        if (gpt.entry(n).used() && nameBased(gpt.entry(n).unique)) return false;
+    }
+    const GptEntry &info = gpt.entry(kInfoEntry), &games = gpt.entry(kGamesEntry);
+    if (!games.used()) return false;
+    if (games.name != "games") return true;   // the user's own: the script leaves it, and info, alone
+    if (games.type == kReserved) return false;
+    return games.type != kBasicData || info.type != kBasicData || info.name != "info";
 }
 
 bool rereadTable(const Disk& disk, Gpt* gpt, std::string* err) {

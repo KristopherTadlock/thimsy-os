@@ -26,7 +26,8 @@
 // Update module starts it (thimsy-session's src/modules/Update.cpp); a person can run it too.
 //
 // Exit status: 0 done (or nothing to do), 1 the step failed (the reason is in the state key and on
-// stderr), 2 a usage error.
+// stderr), 2 a usage error, 3 (commit, settle) done, but the update's files are still on the games drive,
+// which is not mounted yet: settle deletes them once it is.
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,7 @@ namespace {
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kResultKey = "sys.thimsy.update.result";
+constexpr int kFilesLeft = 3;   // an exit status; the session's Update module has it too
 
 int usage() {
     fprintf(stderr,
@@ -201,5 +203,5 @@ int main(int argc, char** argv) {
     }
     printf("%s%s%s\n", out.reason.empty() ? "ok" : out.reason.c_str(), out.version.empty() ? "" : " ",
            out.version.c_str());
-    return 0;
+    return out.filesLeft ? kFilesLeft : 0;
 }

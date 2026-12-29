@@ -69,6 +69,8 @@ enum RecordFlags : uint32_t {
     kFlagBackup = 1u << 0,    // system.bak holds the old system
     kFlagWhole = 1u << 1,     // system.new needs no block of the old system
     kFlagRetried = 1u << 2,   // without a backup: the new system had its second three starts
+    kFlagFilesLeft = 1u << 3,   // idle, and system.bak or system.new may still be on the games drive
+    kFlagRewritten = 1u << 4,   // the last way out wrote the new system once more after its starts had failed
 };
 
 struct Record {

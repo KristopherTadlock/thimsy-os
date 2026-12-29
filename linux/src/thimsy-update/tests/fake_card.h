@@ -76,7 +76,7 @@ inline void writeFile(const std::string& path, const void* data, size_t len) {
     mkdirs(path.substr(0, path.rfind('/')));
     FILE* f = fopen(path.c_str(), "we");
     ASSERT_TRUE(f != nullptr) << path;
-    fwrite(data, 1, len, f);
+    if (len) fwrite(data, 1, len, f);
     fclose(f);
 }
 inline void writeText(const std::string& path, const std::string& text) { writeFile(path, text.data(), text.size()); }
@@ -217,8 +217,7 @@ class Device {
         writeText(root + "/run/thimsy/bootdisk", "BOOT_DISK=mmcblk1\nROOT_PART=mmcblk1p3\nDATA_PART=mmcblk1p4\nBOOT_HOW=partuuid\nBOOT_EMMC=0\n");
         writeText(root + "/sys/class/block/mmcblk1p3/start", std::to_string(lba(kRootMiB)) + "\n");
         writeText(root + "/sys/class/block/mmcblk1p6/dev", "179:6\n");
-        writeText(root + "/proc/self/mountinfo", "30 1 179:3 / / ro - erofs /dev/root ro\n"
-                                                 "31 1 179:6 / /storage/THIMSY rw,nosuid shared:3 - exfat /dev/mmcblk1p6 rw\n");
+        mountGames(true);
         writeText(root + "/usr/share/thimsy/card-layout", "layout=rk3566-1\n");
         opt.root = root;
         opt.device = "anbernic-rg-arc-d";
@@ -229,6 +228,26 @@ class Device {
         booted(Boot::Normal);
     }
     ~Device() { removeTree(root); }
+
+    // The games drive is mounted when the session has checked it, often only after the menu shows.
+    void mountGames(bool on) {
+        writeText(root + "/proc/self/mountinfo", std::string("30 1 179:3 / / ro - erofs /dev/root ro\n") +
+                                                     (on ? "31 1 179:6 / /storage/THIMSY rw,nosuid shared:3 - exfat /dev/mmcblk1p6 rw\n" : ""));
+    }
+
+    // The card as the image leaves it, on a larger card: the backup table where the image ends, not at the
+    // card's end, the image's own GUIDs (version 5), info still a drive, and no games entry.
+    void asWritten() {
+        Disk d;
+        Gpt g = table();
+        std::string err;
+        g.entry(5) = entry("info", kTypeBasic, 14, 1);
+        g.entry(6) = GptEntry();
+        for (size_t n = 1; n <= 5; n++) g.entry(n).unique[7] = 0x50, g.entry(n).unique[8] = 0x80;
+        const Bytes none(33 * 512, 0);
+        ASSERT_TRUE(d.open(disk, true, &err) && g.save(d, &err) &&
+                    d.write(kDiskMiB * kMiB - none.size(), none.data(), none.size(), &err)) << err;
+    }
 
     void makeCard(const Version& v) {
         writeFile(disk, "", 0);
