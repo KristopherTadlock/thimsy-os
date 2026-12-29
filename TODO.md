@@ -235,8 +235,10 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-NANO-HEAP-2: On a development image, note the time from the `kill -SEGV` to "nano exited" in session.log, with the data partition on a slow card: writing the core is allowed 90 s from the choice of the game.
 - [ ] CU-NANO-HEAP-2: Music covers from a network share; take the server off the network while the covers load, then start a game from the card. It must start within about 20 s, without a message that it failed.
 - [ ] ARC-D: sleep and wake with a real press of Power, after a game, in a game, and for an hour; note the battery before and after (kernel 0107, CU-ARCD-SLEEP-2).
-- [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108; then `deep` once (the RK817's sleep pin polarity, register 0xf4).
-- [ ] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights` where `sync()` does not hang (in WSL it does).
+- [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108.
+- [ ] ARC-D: the first `deep`, with the owner at the device: docs/linux/TEST-PLAN.md, DEEPSLEEP, "Deep on the ARC-D, by hand" (CU-ARCD-SLEEP-12 to 14). Then `"mem_sleep": "deep"` in its device file.
+- [ ] ARC-D: the idle sleep at the home, the cable out and in (CU-ARCD-SLEEP-11; the same place).
+- [x] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights`: done 2026-12-28 in WSL, all of `test_e2e.py` and `launch_e2e.py`, with a session linked against an empty `sync()` (which hangs there).
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
 - [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
@@ -249,7 +251,7 @@ Checks on the corrected card:
 - [ ] F tapped over a game: Close Game, the emulator's menu row and the Button Map are there; the game pauses, and resumes every time the menu closes. Close Game, No and Yes.
 - [ ] F held 3 s over a game, over the Quick Menu, with Universal Hotkeys off and in Nano's menus: the home, with the game saved. F with another button does not go home. F held 10 s still recovers.
 - [ ] Sleep (s2idle): tap Power, wait 10 s, tap again; at the home, in a game, on the charger, after 10 minutes. If the screen stays dark, wait 90 s before holding Power, then read last-sleep.txt in the newest `/storage/.bootlog` folder, and pstore.
-- [ ] After s2idle works: `thimsy-prop set persist.thimsy.power.mem_sleep deep` on the test card, one sleep, the same file read, the key emptied again. If deep does not return, the RK817 sleep pin's polarity (register 0xf4, 0x18 under Android). `"mem_sleep": "s2idle"` leaves both ARC files only after repeated cycles. The battery drain of s2idle over a night.
+- [ ] The battery drain of s2idle over a night. (Deep: the steps in docs/linux/TEST-PLAN.md, DEEPSLEEP.)
 - [ ] USB file transfer: umtprd stays up, a file copied each way. No `//.cache` or `//.config` in nano.log or game.log.
 - [ ] Boot time: splash (expected 2.65 s) and menu (3.8 to 4.2 s) from nano.log; no stutter in the menu's first seconds, else raise `kAfterMenuMs`; Wi-Fi and Bluetooth come up when left on.
 
