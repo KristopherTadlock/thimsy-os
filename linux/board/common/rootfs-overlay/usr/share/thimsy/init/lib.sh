@@ -56,6 +56,7 @@ thimsy_tool FLOCK flock
 thimsy_tool SHA256SUM sha256sum
 thimsy_tool READFILE thimsy-readfile
 thimsy_tool SPLASH thimsy-splash
+thimsy_tool READAHEAD thimsy-readahead
 
 # Tunables; /etc/thimsy/init.conf may override them.
 THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
@@ -69,6 +70,7 @@ THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
 THIMSY_MODULES_WAIT_S=10
+THIMSY_MENU_WAIT_S=30
 THIMSY_EMMC_WAIT_CS=200
 THIMSY_EMMC_WAIT_POLLS=100000
 if [ -r "$R/etc/thimsy/init.conf" ]; then
@@ -122,6 +124,16 @@ thimsy_mark() {
 	if [ -d "$R/run/thimsy/boot" ]; then
 		printf '%s\n' "$_up" > "$R/run/thimsy/boot/$1"
 	fi
+}
+
+# thimsy_menu_shown: true once the menu's first frame is on the screen (Nano's
+# sys.thimsy.nano.menu_shown, for the whole boot; the store writes no newline).
+thimsy_menu_shown() {
+	_shown=
+	if [ -r "$R/run/thimsy/props/sys.thimsy.nano.menu_shown" ]; then
+		read -r _shown < "$R/run/thimsy/props/sys.thimsy.nano.menu_shown" || :
+	fi
+	[ "$_shown" = 1 ]
 }
 
 # thimsy_status KEY: the boot screen's line, a key of

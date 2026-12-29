@@ -155,10 +155,14 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 26. With the library open: which threads use the CPU (the --warm helper, the scan, Skia or the JIT), before and after R1.
 - [ ] 27. A switch from one running game to the next still shows a dark screen; decide whether it needs "Starting..." too.
 - [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
+- [ ] CU-PM-READY: docs/linux/TEST-PLAN.md PM-READY-1 to -6: PortMaster ready at its first start, and Mr. Rescue. Nothing of it was built or run on a device.
+- [ ] CU-PM-READY-5, owner: should PortMaster load newer lists and the pictures by itself in the background? Now only when asked to in its Options.
+- [ ] PortMaster's release, owner: `utils/patcher/assets/sfx/Eternity.ogg`, the music of its patch screen, may be used "for the portmaster project until further notice" (its author's note beside it). It has been in the image since W40-D10. Keep, ask the author, or put a sound of ours in its place (the screen needs the file).
+- [ ] At each PortMaster or list update in `thimsy-portmaster`: pin newer `ports.json` files too. `seed.py` replaces older lists on devices.
 - [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
 - [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
 - [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.
-- [ ] At the next PortMaster release: check that read-timeout.py still applies, or drop it if upstream's fetch() catches a read timeout.
+- [ ] At the next PortMaster release: check that read-timeout.py's two lines still apply, or drop them if upstream's fetch() catches a read timeout and its load_info() heeds force_load.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Press F, choose SeedlessDS Menu, then Touch pointer. The game goes on, an arrow appears on the DS's lower screen, with a hint for 5 seconds. The same again: it goes.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: With the arrow on, tap the D-pad: small steps. Hold it: it gets faster and stops at the edges. B touches. The intro is skipped by a touch.
@@ -3505,6 +3509,13 @@ Linux:
 
 - [ ] 1. `stage.sock` (`Stage::onListen`), `overlay.sock` (`PlaneLayer::acceptLocked`) and `rescue.sock` (`SockBackend::accept`): take a launched program only when the `launch-<n>` in `/proc/<SO_PEERCRED pid>/cgroup` is the server's own; refuse it before the current connection is touched. One shared helper; no cgroup on either side (host tests) accepts as today.
 - [ ] 2. On a device: app X parked, app B resumed once and on screen, start X's app with other content from the Quick Menu over B. B's picture and menu stay whole while the old X closes.
+
+## Linux: the RG ARC's buttons by their print (2026-12-28; CU-ARCD-LABELS-1 to 4): host-tested, not tried on the device
+
+- [ ] The checks in docs/linux/TEST-PLAN.md, "The RG ARC's buttons by their print".
+- [ ] SeedlessDS: its menus' confirm was being moved to the right button for the ARC (SDL's `b`). With this change that would make printed B confirm: leave it on `a` before the next SeedlessDS goes into an image.
+- [ ] Joey64's Linux build (its own repository): a key layout for Thimsy's devices, 5448:0001 (308 to BUTTON_X, 307 to BUTTON_Y). By `Generic.kl` an external controller's X and Y are crossed in it, and N64 B is its top button. With that build in the image, remove padd's `xyCrossed` in the same change.
+- [ ] Owner: CU-ARCD-LABELS-4 (Cross in PPSSPP and in PS1 games; Mega Drive and Saturn in RetroArch).
 
 ## Linux: after the ARC-D's first start (CU-FIRST-BOOT-16 to -18)
 

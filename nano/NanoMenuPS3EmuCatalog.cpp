@@ -21,6 +21,7 @@
 #include "NanoJson.h"
 #include "NanoLaunch.h"
 #include "NanoSystemsHeal.h"
+#include "NanoStartupWork.h"   // the catalog parsed by the startup worker and this thread (host-tested)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 
 #include <dirent.h>
@@ -52,16 +53,6 @@ static std::string readWholeFile(const std::string& path, size_t maxSz) {
     return out;
 }
 
-// Whitespace-normalize an am string to single spaces (newlines/tabs -> space).
-static std::string normalizeWs(const std::string& in) {
-    std::string s; bool sp = false;
-    for (char c : in) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { sp = true; }
-        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
-    }
-    return s;
-}
-
 std::vector<std::string> NanoMenu::emuCatalogFiles() {
     const char* dirs[2] = {
         "/data/system/nano_xmb/daijishou",
@@ -85,60 +76,43 @@ std::vector<std::string> NanoMenu::emuCatalogFiles() {
     return files;
 }
 
+// The catalog's parse, shared with the startup worker (NanoMenuRender.cpp's nano-prefetch).
+struct NanoMenu::EmuCatalogWork {
+    startupwork::SharedFiles<std::vector<EmuCatEntry>> files{
+            [] { return NanoMenu::emuCatalogFiles(); },
+            [](const std::string& path) {
+                std::vector<EmuCatEntry> out;
+                const std::string text = readWholeFile(path, 2 * 1024 * 1024);
+                if (!text.empty()) nanosys::addCatalogFile(text, &out);
+                return out;
+            }};
+};
+
+// The startup worker's half: call the result on a worker to parse the catalog's files there.
+std::function<void()> NanoMenu::emuCatalogAhead() {
+    auto work = std::make_shared<EmuCatalogWork>();
+    mEmuCatalogWork = work;
+    return [work] { work->files.help(); };
+}
+
 void NanoMenu::loadEmuCatalog() {
     if (!mEmuCatalog.empty()) return;
-    const std::vector<std::string> files = emuCatalogFiles();
+    // Files the worker has parsed or is at are taken from it, the rest are parsed here.
+    std::shared_ptr<EmuCatalogWork> work = std::move(mEmuCatalogWork);
+    mEmuCatalogWork.reset();
+    if (!work) work = std::make_shared<EmuCatalogWork>();
+    std::vector<std::string> files;
+    std::vector<std::vector<EmuCatEntry>> parsed = work->files.take(&files);
+    if (files != emuCatalogFiles()) {   // the worker looked before /data was there: the user's own files count
+        EmuCatalogWork again;
+        parsed = again.files.take(&files);
+    }
     const std::string base = files.empty() ? std::string() : files[0].substr(0, files[0].rfind('/'));
-    for (const auto& f : files) {
-        std::string text = readWholeFile(f, 2 * 1024 * 1024);
-        if (text.empty()) continue;
-        njson::Value root;
-        if (!njson::parse(text, &root) || !root.isObject()) continue;
-        const njson::Value* plat = root.find("platform");
-        std::string platName = plat ? plat->getString("name") : "";
-        std::string platRegex = plat ? plat->getString("acceptedFilenameRegex") : "";
-        std::string platId = plat ? plat->getString("uniqueId") : "";
-        if (platName.empty()) platName = trDyn("Platform");
-        const njson::Value* players = root.find("playerList");
-        if (!players || !players->isArray()) continue;
-        for (const auto& pv : players->arr) {
-            if (!pv.isObject()) continue;
-            EmuCatEntry e;
-            e.platform = platName;
-            e.platformId = platId;
-            e.player = pv.getString("name");
-            e.amArgs = normalizeWs(pv.getString("amStartArguments"));
-            e.playerRegex = pv.getString("acceptedFilenameRegex");
-            e.platformRegex = platRegex;
-            if (e.player.empty() || e.amArgs.empty()) continue;
-            // The catalog lists every libretro core up to three times (the
-            // RetroArch / RetroArch 32 / RetroArch 64 player variants). Keep
-            // ONLY the 64-bit build (com.retroarch.aarch64): nano's native
-            // LibretroRunner dlopen()s aarch64 cores, so the universal and the
-            // 32-bit variants are pure duplicates here (the single 32-bit-only
-            // core in the whole set could never load anyway).
-            {
-                std::string pkg;
-                size_t np = e.amArgs.find("-n ");
-                if (np != std::string::npos) {
-                    size_t s = np + 3;
-                    size_t epos = e.amArgs.find_first_of(" /", s);
-                    pkg = e.amArgs.substr(s, epos == std::string::npos
-                                                 ? std::string::npos : epos - s);
-                }
-                if (pkg.rfind("com.retroarch", 0) == 0
-                    && pkg != "com.retroarch.aarch64") continue;
-            }
-            // Players are named "<uid> - <player>" in the catalog; the picker
-            // label already leads with the platform display name, so drop the
-            // redundant uid prefix ("ps2 - Aethersx2" -> "Aethersx2").
-            if (!platId.empty() && e.player.size() > platId.size() + 3
-                && strncasecmp(e.player.c_str(), platId.c_str(), platId.size()) == 0
-                && e.player.compare(platId.size(), 3, " - ") == 0)
-                e.player = e.player.substr(platId.size() + 3);
+    for (auto& list : parsed)
+        for (EmuCatEntry& e : list) {
+            if (e.platform.empty()) e.platform = trDyn("Platform");
             mEmuCatalog.push_back(std::move(e));
         }
-    }
     // The user's own emulators, by their own names (Linux's definitions; none on the firmware).
     for (const nanoplat::OwnEmulator& o : nanoplat::get().emulators->ownEmulators())
         nanosys::addOwnEmulator(&mEmuCatalog, o.name, o.package, o.packages, o.system, o.exts);

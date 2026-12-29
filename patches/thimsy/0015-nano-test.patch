@@ -49916,10 +49916,10 @@ index 00000000000..bf0d115eb77
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..9a70e2be2e6
+index 00000000000..5b3d78aa7ab
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2217 @@
+@@ -0,0 +1,2305 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -51873,6 +51873,94 @@ index 00000000000..9a70e2be2e6
 +    m = phys(true, "310:311,311:310");
 +    EXPECT_TRUE(m["btn-l"] == P{Phys::R1});
 +    EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
++}
++
++// The RG ARC on Linux: thimsy-padd gives its own A, B, X and Y by their print to every program but RetroArch
++// (CU-ARCD-LABELS-1), so the map names those buttons. A controller in hand, and any other handheld, go by position.
++TEST(ButtonMapSetting, TheArcsButtonsAreAsPrintedOutsideRetroArch) {
++    nanotest::TempDir t("bmaparcprint");
++    std::map<std::string, std::string> props;
++    ReaderEnv env;
++    env.root = t.path();
++    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    env.paths.plainPaths = true;
++    env.paths.sdlPads = true;
++    env.paths.browserPadAlways = true;
++    env.paths.ppssppMemstick = "/storage/.config/ppsspp";
++    env.paths.facesByPrint = true;
++    Context psp, web, retro;
++    psp.kind = retro.kind = Context::kGame;
++    psp.emulator = "ppsspp";
++    psp.systemId = "psp";
++    web.kind = Context::kBrowser;
++    web.browserPkg = "emu:cog";
++    retro.emulator = "retroarch";
++    const auto printed = [](int evdev) -> std::string {
++        return evdev == 304 ? "B" : evdev == 305 ? "A" : evdev == 307 ? "X" : evdev == 308 ? "Y" : "";
++    };
++    nanoslots::Slots slots;
++    slots.ok = true;
++    nanoslots::Member own, xbox;
++    own.id = 0; own.player = 1; own.builtin = true;
++    xbox.id = 7; xbox.player = 1;
++    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
++    slots.members = {own, xbox};
++    // The pad in hand: 1 the ARC's own, 2 the controller.
++    const auto pad = [&](int tag, const Context& ctx) {
++        GamepadState gp = gamepadStateFrom(env.prop);
++        gp.axisHotkeys = true;
++        PadModel m = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, tag), printed);
++        m.givenByPrint = givenByPrint(env.paths, ctx, m);
++        return m;
++    };
++    const auto keys = [&](int tag, const Context& ctx) {
++        const PadModel m = pad(tag, ctx);
++        std::map<std::string, std::string> out;
++        for (const Row& row : build(env, ctx, m, catalog()).rows)
++            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
++        return out;
++    };
++    for (const int tag : {1, 2}) {   // the same letters on both pads
++        auto m = keys(tag, psp);
++        EXPECT_EQ("A", m["btn-cross"]) << tag;
++        EXPECT_EQ("B", m["btn-circle"]) << tag;
++        EXPECT_EQ("X", m["btn-square"]) << tag;
++        EXPECT_EQ("Y", m["btn-triangle"]) << tag;
++        m = keys(tag, web);
++        EXPECT_EQ("A", m["Enter"]) << tag;
++        EXPECT_EQ("B", m["Back"]) << tag;
++        EXPECT_EQ("X", m["Refresh"]) << tag;
++    }
++    // Joey64 reads the top button as X by itself, and padd leaves X and Y to it (padd's xyCrossed): N64 B, its X.
++    Context n64 = psp;
++    n64.emulator = "joey64";
++    n64.systemId = "n64";
++    EXPECT_EQ("A", keys(1, n64)["btn-a"]);
++    EXPECT_EQ("X", keys(1, n64)["btn-b"]);
++    EXPECT_TRUE(pad(1, psp).givenByPrint);
++    EXPECT_FALSE(pad(2, psp).givenByPrint);
++    EXPECT_FALSE(pad(1, retro).givenByPrint);
++    // ABXY Swap turns the ARC's round.
++    props["persist.gammaos.gamepad.abxy_swap"] = "1";
++    EXPECT_EQ("B", keys(1, psp)["btn-cross"]);
++    EXPECT_EQ("Y", keys(1, psp)["btn-square"]);
++    EXPECT_EQ("B", keys(1, web)["Enter"]);
++    props.clear();
++    // Button Remap is for the button the game gets: "A (South)", printed A, is L1 too.
++    props["persist.gammaos.gamepad.remap_btn"] = "304:310";
++    EXPECT_EQ("A / L1", keys(1, psp)["btn-l"]);
++    props.clear();
++    // Button Combo Map: its bottom and right buttons, and what they give, by the same names.
++    props["persist.gammaos.gamepad.combo_map"] = "304+305=307";
++    std::map<std::string, std::string> combos;
++    const PadModel arc = pad(1, psp);
++    for (const auto& r : chordRows({}, env, arc, "F")) combos[r.keys] = r.action;
++    EXPECT_EQ("X", combos["A + B"]);
++    props.clear();
++    // Another handheld, or Android.
++    env.paths.facesByPrint = false;
++    EXPECT_EQ("B", keys(1, psp)["btn-cross"]);
++    EXPECT_EQ("A", keys(2, psp)["btn-cross"]);
 +}
 +
 +// Button Remap is read as gammapad and padd read it: hex as well as decimal, the last rule for a button.

@@ -44,6 +44,9 @@ DMESG = (
     ("kernel: /dev/fb0", re.compile(r"\bfb0: \S+ frame buffer device")),
     ("kernel: root mounted", re.compile(r"\bVFS: Mounted root\b")),
     ("kernel: /init runs", re.compile(r"\bRun /init as init process")),
+    ("kernel: the rest of the memory is set up", re.compile(r"\bnode 0 deferred pages initialised in \d+ms")),
+    ("kernel: touchscreen ready", re.compile(r"\binput: Goodix Capacitive TouchScreen as\b")),
+    ("kernel: GPU ready (panfrost)", re.compile(r"\[drm\] Initialized panfrost\b")),
 )
 SESSION = (
     ("session: starts", re.compile(r"^thimsy-session starting\b")),
@@ -56,9 +59,18 @@ SPLASH = (                              # thimsy-splash's own lines (nano/platfo
 )
 NANO = (
     ("Nano: empty first frame (DRM splash)", re.compile(r"\bNanoMenu DRM splash: .*\bOK at T\+")),
+    ("Nano: main() runs", re.compile(r"\bmain: the program is loaded")),
+    ("Nano: boot sequence", re.compile(r"\bGammaOS Nano starting\.\.\.")),
+    ("Nano: fonts and icons ready (worker)", re.compile(r"\bstartup preload: worker done\b")),
+    ("Nano: GL starts", re.compile(r"\bNanoMenu: DRM boot path\b")),
+    ("Nano: pads opened", re.compile(r"\bWatching /dev/input for hotplug\b")),
+    ("Nano: menu on the screen", re.compile(r"\bthe menu's first frame is on the screen\b")),
+    ("Nano: games scan starts", re.compile(r"\blaunching background scan thread\b")),
     ("Nano: main loop", re.compile(r"\bNanoMenu: entering main loop")),
     (FIRST_PICTURE, re.compile(r"\bNanoMenu AHB flip #0\b")),
 )
+# How often Nano waited for the card before the menu (thimsy-session's BootEnd module).
+CARD_WAITS = re.compile(r"\bNano waited for the card (\d+) times")
 TUNING = re.compile(r"\bmmc\d+: tuning execution failed")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
@@ -70,6 +82,7 @@ class Start(NamedTuple):
     kernel: Dict[str, float]           # everything after, seconds on the kernel's clock
     zero: Optional[float]              # the counter when the kernel's clock was 0
     tuning_failures: int
+    card_waits: Optional[int] = None
 
     @property
     def offset(self) -> float:
@@ -156,6 +169,7 @@ def read_start(folder: Path) -> Start:
     kernel = first_matches(stamped(dmesg, r"^(?:<\d+>)?\[\s*(\d+\.\d+)\] (.*)$"), DMESG)
     kernel.update(first_matches(stamped(text_of(folder / "log/session.log"), r"^(\d+\.\d+) (.*)$"), SESSION))
     kernel.update(first_matches(stamped(text_of(folder / "log/splash.log"), r"^(\d+\.\d+) (.*)$"), SPLASH))
+    waits = CARD_WAITS.search(text_of(folder / "log/session.log"))
     nano = stamped(text_of(folder / "log/nano/nano.log"), r"^(\d+) (.*)$", 0.001)
     if nano:
         kernel["Nano: first line"] = nano[0][0]
@@ -167,7 +181,8 @@ def read_start(folder: Path) -> Start:
         if NUMBER.fullmatch(value):
             kernel["mark: " + f.name] = float(value)
     loader, spent = read_bootstage(folder / "bootstage")
-    return Start(folder.name, loader, spent, kernel, read_clock(text_of(boot / "clock")), len(TUNING.findall(dmesg)))
+    return Start(folder.name, loader, spent, kernel, read_clock(text_of(boot / "clock")), len(TUNING.findall(dmesg)),
+                 int(waits.group(1)) if waits else None)
 
 
 def is_start(folder: Path) -> bool:
@@ -215,6 +230,10 @@ def table(starts: List[Start]) -> str:
         extra("U-Boot spent in " + name, [s.spent.get(name) for s in starts])
     if any(s.tuning_failures for s in starts):
         lines.append(["SD card tuning failed (times)", *(str(s.tuning_failures) for s in starts)])
+
+    if any(s.card_waits is not None for s in starts):
+        lines.append(["Nano waited for the card before the menu (times)",
+                      *("-" if s.card_waits is None else str(s.card_waits) for s in starts)])
 
     widths = [max(len(r[i]) for r in lines if len(r) > i) for i in range(len(head))]
     text = "\n".join("  ".join([r[0].ljust(widths[0]), *(v.rjust(w) for v, w in zip(r[1:], widths[1:]))]).rstrip()

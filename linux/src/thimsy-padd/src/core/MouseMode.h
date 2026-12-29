@@ -21,6 +21,7 @@
 //   - the bottom face button is the left mouse button and the top one the right, each held to drag;
 //   - the right face button is Back: KEY_BACK on Thimsy Keys, held as long as it is, as Browser Mode's;
 //   - the left face button held makes the pointer Boost times as fast (1.5x to 4x), not the wheel.
+// The RG ARC's own buttons come here as an Xbox pad's of their letters (facesByPrint): A, Y, B and X.
 // Nothing else of Thimsy Gamepad reaches the game while it is on, but L1, R1, Start and Select once all four
 // are held, as on Android: RetroArch opens its menu by them (over an emulator whose menu padd opens,
 // core/Chords keeps the last of them back). What does not come through here as a pad event works on: the

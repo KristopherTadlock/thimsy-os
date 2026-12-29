@@ -62,3 +62,23 @@ CONFIG_SYS_BOOTM_LEN=0x4000000
 # rgxx3 defconfig sets this, and the PMIC then switches the device off at once
 # on a charger's power-on, so no charge screen could show.
 # CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is not set
+
+# The start buzz does not wait (docs/linux/DECISIONS.md, CU-BOOT-1500; patch 0901):
+# U-Boot reads the card while the motor runs, and stops it after 200 ms, or earlier
+# when bootm starts, Linux takes over or U-Boot gives up. Off: it waits, as mainline.
+CONFIG_RGXX3_BUZZ_IN_BACKGROUND=y
+
+# The data cache on before U-Boot relocates (CU-BOOT-1500; patch 0005, FlipBase's):
+# binding the drivers from the device tree without it takes about half a second.
+CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE=y
+
+# The power chip's bus stays at 100 kHz (CU-BOOT-1500-LOADER-3): patch 0902 can run it at
+# 375, but a wrong bit there goes unnoticed and could be a wrong voltage. Not on a release
+# card before each board was checked; uboot-dev.fragment has the line for a test card.
+
+# No text on the serial port from a release card (CU-BOOT-1500; patch 0903 sets the
+# variable "silent"). U_BOOT_ONLY: Linux keeps its console. The SPL stays as it is.
+# With the serial port connected, "setenv silent" at the prompt brings the text back.
+CONFIG_SILENT_CONSOLE=y
+CONFIG_SILENT_U_BOOT_ONLY=y
+# CONFIG_SPL_SILENT_CONSOLE is not set

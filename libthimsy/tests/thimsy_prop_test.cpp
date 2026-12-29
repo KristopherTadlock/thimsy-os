@@ -218,6 +218,19 @@ TEST_F(PropTool, BootStickCount) {
     }
 }
 
+// How the four letters lie, for the button map; a pad block that does not say writes nothing.
+TEST_F(PropTool, BootFaceLayout) {
+    thimsy_test::spit(dir / "device.json", R"({"id": "x", "pad": {"face_layout": "saturn"}})");
+    run({"boot"});
+    EXPECT_EQ(run({"get", "ro.thimsy.device.face_layout"}).out, "saturn\n");
+}
+
+TEST_F(PropTool, BootWithoutAFaceLayout) {
+    thimsy_test::spit(dir / "device.json", R"({"id": "x", "pad": {"face_buttons": 4}})");
+    run({"boot"});
+    EXPECT_EQ(run({"get", "ro.thimsy.device.face_layout"}).out, "\n");
+}
+
 // S-16 and S-12 (CU-REG-BUILD): the kernel's release and the unit's serial, from the running
 // system. The device tree's serial-number comes first (NUL-terminated, as the kernel shows it).
 TEST_F(PropTool, BootWritesTheKernelAndTheDeviceTreeSerial) {

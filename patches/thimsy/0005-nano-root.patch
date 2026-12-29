@@ -57445,6 +57445,162 @@ index 00000000000..6d985a4c6cd
 +
 +}  // namespace nanosoc
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h b/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h
+new file mode 100644
+index 00000000000..cebf02ec82b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h
+@@ -0,0 +1,150 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Startup work that Nano's worker does before the render thread asks for it (NanoMenuRender.cpp's
++// StartupPreload): the menu icons shrunk to the panel, and files parsed by whichever thread is free. The
++// results are the ones the render thread would make itself, by the same code; only the thread differs.
++// No Android or NanoMenu dependencies, so host tests can use it.
++#pragma once
++
++#include <atomic>
++#include <condition_variable>
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <mutex>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace startupwork {
++
++// Box-average downscale of an RGBA image to (dw x dh). Used to right-size icon
++// textures to the panel before upload (the source art is 256/512 but is drawn
++// far smaller on a 1024x768 panel).
++inline void boxDownscaleRGBA(const uint8_t* src, int sw, int sh, int dw, int dh, std::vector<uint8_t>& dst) {
++    dst.resize((size_t)dw * dh * 4);
++    for (int y = 0; y < dh; y++) {
++        int sy0 = y * sh / dh, sy1 = (y + 1) * sh / dh; if (sy1 <= sy0) sy1 = sy0 + 1;
++        for (int x = 0; x < dw; x++) {
++            int sx0 = x * sw / dw, sx1 = (x + 1) * sw / dw; if (sx1 <= sx0) sx1 = sx0 + 1;
++            uint32_t r = 0, g = 0, b = 0, a = 0, cnt = 0;
++            for (int yy = sy0; yy < sy1 && yy < sh; yy++)
++                for (int xx = sx0; xx < sx1 && xx < sw; xx++) {
++                    const uint8_t* p = src + ((size_t)yy * sw + xx) * 4;
++                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; cnt++;
++                }
++            uint8_t* d = dst.data() + ((size_t)y * dw + x) * 4;
++            if (cnt) { d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt; d[3] = a / cnt; }
++            else     { d[0] = d[1] = d[2] = 0; d[3] = 255; }
++        }
++    }
++}
++
++// The image shrunk so that its longer side is maxSize, and its new size; false, and nothing made, when it
++// fits already or maxSize is 0 (no limit).
++inline bool shrinkIcon(const uint8_t* pixels, int width, int height, int maxSize, std::vector<uint8_t>* out,
++                       int* outW, int* outH) {
++    if (maxSize <= 0 || (width <= maxSize && height <= maxSize)) return false;
++    int dw = width, dh = height;
++    if (width >= height) { dw = maxSize; dh = (int)((long)height * maxSize / width); }
++    else                 { dh = maxSize; dw = (int)((long)width * maxSize / height); }
++    if (dw < 1) dw = 1;
++    if (dh < 1) dh = 1;
++    boxDownscaleRGBA(pixels, width, height, dw, dh, *out);
++    *outW = dw;
++    *outH = dh;
++    return true;
++}
++
++// A number the worker needs and the render thread learns later (the icons' size, known with the screen's).
++// wait() returns it, or 0 once giveUp() has said that it is not coming in time.
++class Later {
++public:
++    void set(int v) { put(v); }
++    void giveUp() { put(0); }
++    int wait() {
++        std::unique_lock<std::mutex> l(m_);
++        cv_.wait(l, [this] { return known_; });
++        return v_;
++    }
++
++private:
++    void put(int v) {
++        {
++            std::lock_guard<std::mutex> l(m_);
++            if (known_) return;   // the first word counts
++            known_ = true;
++            v_ = v;
++        }
++        cv_.notify_all();
++    }
++    std::mutex m_;
++    std::condition_variable cv_;
++    bool known_ = false;
++    int v_ = 0;
++};
++
++// Files to read and parse, shared by the threads that call help(): each file is done once, by the thread
++// that comes to it first. take() does what is left on its own thread, waits at most for the file another
++// one is at, and gives the results in the files' order. So taking them is never slower than parsing them
++// all there, whether the worker has finished, is halfway or never ran.
++template <class Result>
++class SharedFiles {
++public:
++    using List = std::function<std::vector<std::string>()>;
++    using Parse = std::function<Result(const std::string& path)>;
++    SharedFiles(List list, Parse parse) : list_(std::move(list)), parse_(std::move(parse)) {}
++
++    void help() {
++        {
++            std::lock_guard<std::mutex> l(m_);
++            if (!listed_) {
++                files_ = list_();
++                results_.resize(files_.size());
++                listed_ = true;
++            }
++        }
++        for (size_t i; (i = next_.fetch_add(1)) < files_.size();) {
++            results_[i] = parse_(files_[i]);
++            std::lock_guard<std::mutex> l(m_);
++            if (++done_ == files_.size()) cv_.notify_all();
++        }
++    }
++
++    std::vector<Result> take(std::vector<std::string>* files = nullptr) {
++        help();
++        std::unique_lock<std::mutex> l(m_);
++        cv_.wait(l, [this] { return done_ == files_.size(); });
++        if (files) *files = files_;
++        return std::move(results_);
++    }
++
++private:
++    List list_;
++    Parse parse_;
++    std::mutex m_;
++    std::condition_variable cv_;
++    bool listed_ = false;
++    std::vector<std::string> files_;
++    std::vector<Result> results_;
++    std::atomic<size_t> next_{0};
++    size_t done_ = 0;
++};
++
++}  // namespace startupwork
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
 new file mode 100644
 index 00000000000..3f3ed3325a9
@@ -59464,10 +59620,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..0ae9b266555
+index 00000000000..a5b6a34cee4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,953 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -60031,7 +60187,65 @@ index 00000000000..0ae9b266555
 +    return names.empty() ? names : "^(.*)\\.(?:" + names + ")$";
 +}
 +
++// Whitespace-normalize an am string to single spaces (newlines/tabs -> space).
++std::string normalizeWs(const std::string& in) {
++    std::string s; bool sp = false;
++    for (char c : in) {
++        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { sp = true; }
++        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
++    }
++    return s;
++}
++
 +}  // namespace
++
++void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out) {
++    njson::Value root;
++    if (!njson::parse(text, &root) || !root.isObject()) return;
++    const njson::Value* plat = root.find("platform");
++    std::string platName = plat ? plat->getString("name") : "";
++    std::string platRegex = plat ? plat->getString("acceptedFilenameRegex") : "";
++    std::string platId = plat ? plat->getString("uniqueId") : "";
++    const njson::Value* players = root.find("playerList");
++    if (!players || !players->isArray()) return;
++    for (const auto& pv : players->arr) {
++        if (!pv.isObject()) continue;
++        CatalogEntry e;
++        e.platform = platName;
++        e.platformId = platId;
++        e.player = pv.getString("name");
++        e.amArgs = normalizeWs(pv.getString("amStartArguments"));
++        e.playerRegex = pv.getString("acceptedFilenameRegex");
++        e.platformRegex = platRegex;
++        if (e.player.empty() || e.amArgs.empty()) continue;
++        // The catalog lists every libretro core up to three times (the
++        // RetroArch / RetroArch 32 / RetroArch 64 player variants). Keep
++        // ONLY the 64-bit build (com.retroarch.aarch64): nano's native
++        // LibretroRunner dlopen()s aarch64 cores, so the universal and the
++        // 32-bit variants are pure duplicates here (the single 32-bit-only
++        // core in the whole set could never load anyway).
++        {
++            std::string pkg;
++            size_t np = e.amArgs.find("-n ");
++            if (np != std::string::npos) {
++                size_t s = np + 3;
++                size_t epos = e.amArgs.find_first_of(" /", s);
++                pkg = e.amArgs.substr(s, epos == std::string::npos
++                                             ? std::string::npos : epos - s);
++            }
++            if (pkg.rfind("com.retroarch", 0) == 0
++                && pkg != "com.retroarch.aarch64") continue;
++        }
++        // Players are named "<uid> - <player>" in the catalog; the picker
++        // label already leads with the platform display name, so drop the
++        // redundant uid prefix ("ps2 - Aethersx2" -> "Aethersx2").
++        if (!platId.empty() && e.player.size() > platId.size() + 3
++            && strncasecmp(e.player.c_str(), platId.c_str(), platId.size()) == 0
++            && e.player.compare(platId.size(), 3, " - ") == 0)
++            e.player = e.player.substr(platId.size() + 3);
++        out->push_back(std::move(e));
++    }
++}
 +
 +void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
 +                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts) {
@@ -60365,10 +60579,10 @@ index 00000000000..0ae9b266555
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..2b3d0f8fcb6
+index 00000000000..0c6c5061f1b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,437 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -60611,6 +60825,11 @@ index 00000000000..2b3d0f8fcb6
 +    std::string playerRegex;    // player acceptedFilenameRegex
 +    std::string platformRegex;  // platform acceptedFilenameRegex
 +};
++
++// Adds the players of one of the catalog's files (a Daijishou platform's JSON), in its order. The platform's
++// name is "" where the file has none: the caller has the words for it. No state of its own, so several
++// threads may read files at a time. A file that is no such JSON adds nothing.
++void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out);
 +
 +// Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
 +// own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
@@ -61017,181 +61236,4 @@ index 00000000000..88a10e9f5e4
 +}
 +
 +}  // namespace textwrap
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h
-new file mode 100644
-index 00000000000..384a4a04fe0
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h
-@@ -0,0 +1,56 @@
-+// Line breaking for Nano's wrapped text: where a line may break, a greedy wrap to a width, the "..."
-+// cut of a text longer than its lines, and how many lines an XMB item description may use
-+// (NanoTextWrap.cpp has the rules). No Android code: host tested.
-+#pragma once
-+
-+#include <cstdint>
-+#include <functional>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace textwrap {
-+
-+// The width of a text in pixels, as NanoMenu::measureText gives it at one size.
-+using Measure = std::function<float(const std::string&)>;
-+
-+// An XMB item description always has kDescLines lines, and up to kDescLinesMax where the screen has
-+// room for them (descLineCap).
-+constexpr int kDescLines = 4;
-+constexpr int kDescLinesMax = 14;
-+// A description line beyond kDescLines must end within this part of the screen's height, from the top:
-+// the next item of the list, which moves down with it, stays on the screen.
-+constexpr float kDescBottom = 0.82f;
-+
-+// Whether a line may break between two characters with no space between them: never inside a
-+// cluster (before a combining mark or a joiner's partner) nor next to a Thai leading or following
-+// vowel (after a leading vowel, before a following vowel). It can still split a Thai consonant
-+// cluster: this is no dictionary.
-+bool clusterBreak(uint32_t prev, uint32_t cp);
-+// A character of a script written without spaces between words that may break next to any other
-+// (Chinese, Japanese): CJK ideographs, kana, CJK punctuation and full-width forms. Not Hangul:
-+// Korean puts spaces between words.
-+bool cjk(uint32_t cp);
-+// Whether a line may break between prev and cp with no space: one of them is cjk, the break is not
-+// inside a cluster, cp may start a line (not closing punctuation, a small kana or the long vowel
-+// mark) and prev may end one (not an opening bracket or quote).
-+bool cjkBreak(uint32_t prev, uint32_t cp);
-+
-+// text in lines no wider than maxW, filled greedily: lines break at spaces (which are dropped) and
-+// between CJK characters; a run that is wider than a line on its own (Thai, which has no spaces
-+// between words, or one long word) breaks at its characters (clusterBreak). A '\n' starts a line.
-+// A single character wider than maxW gets a line of its own. An empty text gives no lines.
-+std::vector<std::string> wrap(const std::string& text, float maxW, const Measure& meas);
-+
-+// The first maxLines of lines; when there were more, the last of them cut with "..." so it fits
-+// maxW, cut at a space or CJK break, else at a character.
-+std::vector<std::string> clip(std::vector<std::string> lines, size_t maxLines, float maxW,
-+                              const Measure& meas);
-+
-+// How many lines an XMB item description may use on a screen screenH high, its first line's
-+// baseline at firstBaseline, lineH apart, each reaching descent below its baseline (device pixels):
-+// kDescLines, and up to kDescLinesMax while the last one ends within kDescBottom of the height.
-+int descLineCap(float screenH, float firstBaseline, float lineH, float descent);
-+
-+}  // namespace textwrap
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h b/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h
-new file mode 100644
-index 00000000000..5874cba3282
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoThaiMarks.h
-@@ -0,0 +1,109 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// Where Thai's marks go. Nano draws a line glyph by glyph, with no shaping engine, and a Thai font's
-+// default marks all sit in one place over the consonant: a tone mark after an upper vowel (ที่), or
-+// before sara am's ring (น้ำ), is printed on top of it, and a mark after a tall consonant (ปี, ป่า) on
-+// its stem. The fonts mend that in their layout tables (GSUB, GPOS); this is the same rule on the
-+// glyphs' own boxes, so it holds for any font and size: the upper of two marks goes up until it clears
-+// the lower one, and a mark that meets a tall consonant's stem goes left of it. No advance changes, so
-+// widths, wrapping and the caret stay as they are, and every other script is left alone.
-+// Pure: no FreeType, no GL (host-tested). Every place that draws a line of text calls it.
-+#pragma once
-+
-+#include <algorithm>
-+#include <cstdint>
-+
-+namespace android {
-+namespace nanothai {
-+
-+// How far above a line's y a raised mark reaches, for a clip that starts there. Its top is up to 1.15 em over
-+// the baseline, which drawText puts 0.8 em under y; in small text the whole pixels of the size, the boxes and
-+// the baseline add up to two more.
-+constexpr float aboveLine(float em) { return 0.35f * em + 2.0f; }
-+
-+// How far a glyph moves from where its font puts it, in pixels: to the right, and up.
-+struct Move {
-+    int dx = 0, up = 0;
-+};
-+
-+// A glyph's bitmap as FreeType gives it (bitmap_left, bitmap_top, width, rows) and its advance, in pixels.
-+struct Box {
-+    int left, top, w, h, advance;
-+};
-+
-+// One line's glyphs in drawing order. A new line starts with a new Marks.
-+class Marks {
-+public:
-+    // The move of the glyph for cp, drawn at em pixels.
-+    Move next(uint32_t cp, const Box& b, int em) {
-+        mBefore = 0;
-+        if (cp - 0x0E01u <= 0x0E4Eu - 0x0E01u) return thai(cp, b, em);
-+        mStacked = mTone = mTall = false;
-+        return Move();
-+    }
-+    // How much further up the glyph before it goes: a tone mark is written before sara am, whose ring it
-+    // belongs over. 0 but for that.
-+    int before() const { return mBefore; }
-+
-+private:
-+    Move thai(uint32_t cp, const Box& b, int em) {
-+        const int gap = std::max(1, (em + 8) / 16);
-+        const bool under = cp >= 0x0E38 && cp <= 0x0E3A;
-+        const bool over = cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E37) || cp >= 0x0E47;
-+        // A mark has no advance; one that has is no mark of the font's (the box of a missing glyph).
-+        if (under && b.advance == 0) return Move();
-+        if (over && b.advance == 0) {
-+            Move m;
-+            if (b.h <= 0) return m;
-+            const int foot = b.top - b.h;
-+            if (mTall && foot < mTallTop) m.dx = std::min(0, mStem - (b.left + b.w));
-+            if (mStacked && cp >= 0x0E47) m.up = std::max(0, mTop + gap - foot);   // not a vowel
-+            mTop = mStacked ? std::max(mTop, b.top + m.up) : b.top + m.up;
-+            mStacked = true;
-+            mTone = cp >= 0x0E48 && cp <= 0x0E4C;
-+            mFoot = foot + m.up;
-+            return m;
-+        }
-+        if (cp == 0x0E33 && mTone) mBefore = std::max(0, b.top + gap - mFoot);   // its box ends at the ring
-+        mStacked = mTone = false;
-+        // Po pla, fo fa, fo fan and lo chula: a stem 0.09 em wide at the right, above the marks' foot. A
-+        // mark ends 0.04 em left of it.
-+        mTall = cp == 0x0E1B || cp == 0x0E1D || cp == 0x0E1F || cp == 0x0E2C;
-+        mTallTop = b.top;
-+        mStem = b.left + b.w - b.advance - (em * 13 + 50) / 100;
-+        return Move();
-+    }
-+
-+    int mBefore = 0;
-+    bool mStacked = false, mTone = false, mTall = false;
-+    int mTop = 0;       // the top of the marks so far
-+    int mFoot = 0;      // the last mark's foot
-+    int mTallTop = 0;   // the tall consonant's top
-+    int mStem = 0;      // where a mark ends beside its stem, from the pen after it
-+};
-+
-+// Whether s has a tone mark or thanthakhat (U+0E48..0E4C), the marks that can stand above a line's box.
-+inline bool hasToneMark(const char* s) {
-+    for (; *s; s++)
-+        if ((unsigned char)s[0] == 0xE0 && (unsigned char)s[1] == 0xB9 && (unsigned char)s[2] >= 0x88 &&
-+            (unsigned char)s[2] <= 0x8C)
-+            return true;
-+    return false;
-+}
-+
-+}  // namespace nanothai
 +}  // namespace android

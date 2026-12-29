@@ -186,6 +186,7 @@ int main(int argc, char** argv) {
     // processes' writes reach Nano: thimsy-session's answers, volumes serial, power state), and the
     // control-key observers. The shell gate needs no set-up: it is linked in (--wrap).
     nanocompat::setLogFile(overlayMode ? kOverlayLogFile : kLogFile);
+    ALOGI("main: the program is loaded");   // linux/tools/boot_times.py: what comes before is the loader's
     std::string err;
     nanocompat::InitOptions opts;
     opts.persistFile = kPersistFile;

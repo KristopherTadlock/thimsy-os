@@ -1118,6 +1118,7 @@ private:
     struct StartupPreload;
     std::shared_ptr<StartupPreload> mStartupPreload;
     void startupPreloadStart();
+    void startupPreloadSize();   // the screen's size is known: the worker shrinks the icons for it
     StartupPreload* startupPreloadJoin();
     // Rasterize (if needed) and return the glyph cached at rasterPx device px.
     // Mono glyphs are rendered at that exact size (crisp, evenly hinted, no
@@ -4739,6 +4740,9 @@ private:
     std::string mEmuPickFilter;                // current emulator-picker substring filter
     void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
     static std::vector<std::string> emuCatalogFiles();   // their paths: the user's, else the image's
+    struct EmuCatalogWork;                     // the parse, which the startup worker begins (BOOT-1500)
+    std::shared_ptr<EmuCatalogWork> mEmuCatalogWork;
+    std::function<void()> emuCatalogAhead();   // the worker's part of it, to be called there
     void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
