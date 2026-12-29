@@ -65,6 +65,20 @@ inline bool boxLikeType(const std::string& t) {
            t == "miximage";
 }
 
+// Whether Nano's own cover or fan art stands in for an ES-DE image type listed before this one (the types are
+// separated by commas or spaces and tried in that order).
+inline bool standsInBefore(const std::string& type, const std::string& imageTypes, bool haveBox, bool haveFanart) {
+    for (size_t p = 0; p <= imageTypes.size();) {
+        size_t q = imageTypes.find_first_of(", \t\r\n", p);
+        if (q == std::string::npos) q = imageTypes.size();
+        const std::string t = imageTypes.substr(p, q - p);
+        p = q + 1;
+        if (t == type) return false;
+        if ((haveBox && boxLikeType(t)) || (haveFanart && t == "fanart")) return true;
+    }
+    return false;
+}
+
 // A game of the Android Games system: a ".app" file with the package of an installed app.
 inline bool appFile(const std::string& rom) {
     return rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0;

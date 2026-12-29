@@ -944,9 +944,11 @@ void NanoMenu::saRequestArt(const std::string& path, int maxDim, int target, con
     mSaDecCv.notify_one();
 }
 
-bool NanoMenu::saArtFailed(int target, const std::string& path) {
+bool NanoMenu::saArtPending(int target, const std::string& path) {
     std::lock_guard<std::mutex> lk(mSaDecMutex);
-    return mSaDecFailed.count(saTagKey(target, path)) != 0;
+    return mSaDecInFlight.count(saTagKey(target, path)) != 0 ||
+           std::any_of(mSaDecDone.begin(), mSaDecDone.end(),
+                       [&](const SaDecRes& r) { return r.target == target && r.path == path; });
 }
 
 // What a ROM scan found (render thread). A game whose pictures are new, changed or gone (PortMaster

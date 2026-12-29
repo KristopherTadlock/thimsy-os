@@ -5806,7 +5806,7 @@ private:
     void saStopArtWorker();
     void saArtThreadFunc();
     void saRequestArt(const std::string& path, int maxDim, int target, const std::string& key);
-    bool saArtFailed(int target, const std::string& path);   // the file did not decode the last time
+    bool saArtPending(int target, const std::string& path);   // asked for and not uploaded yet
     void saDrainArt();                           // render thread: upload + route results
     // persistence + lazy load
     bool loadMusicConfig();

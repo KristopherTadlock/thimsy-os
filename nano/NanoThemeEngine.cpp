@@ -2220,9 +2220,14 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
                 if (!found.empty()) break;
             }
             if (found.empty()) found = unopenable;
-            // A PortMaster port's own screenshot (its cover comes through scrapeEntryFor).
+            // A PortMaster port's own screenshot, unless the list has a type before it that the port's
+            // cover or Nano's fan art stands in for (both come through scrapeEntryFor: esdeGameMediaTex).
             if (found.empty() && tok == "screenshot")
-                if (const PlatformArt* art = platformArtOf(romPath)) found = art->own.screenshot;
+                if (const PlatformArt* art = platformArtOf(romPath)) {
+                    const ScrapeEntry* have = scrapeEntryFor(romPath);
+                    if (!nanoscraper::standsInBefore(tok, imageType, have && !have->box.empty(), have && !have->fan.empty()))
+                        found = art->own.screenshot;
+                }
         }
         if (comma == std::string::npos) break;
         start = comma + 1;
@@ -4154,13 +4159,13 @@ void NanoMenu::renderEsde() {
                     // than disabling scissoring, or later cells this frame bleed past the grid.
                     if (clip) scissorLogicalRect(x, y, w, dimY);
                 } else {
-                    // Repaint only while a real decode is in flight (the rom has a box path),
-                    // never for an unscraped game (which returns 0 forever) or a picture that did
-                    // not decode - else the grid would spin the dirty flag at full rate whenever a
-                    // visible game has no cover.
+                    // Repaint only while the cover's decode is in flight (esdeArtTex sees to the
+                    // other media itself), never for a game without one or whose picture did not
+                    // decode, nor for an imageType that shows no cover (none, marquee) - else the
+                    // grid would spin the dirty flag at full rate for as long as it is open.
                     if (!rom.empty()) {
                         const ScrapeEntry* se = scrapeEntryFor(rom);
-                        if (se && !se->box.empty() && !saArtFailed(SA_BOX, se->box)) anyPending = true;
+                        if (se && saArtPending(romUsesCartArt(rom) ? SA_CART_BOX : SA_BOX, se->box)) anyPending = true;
                     }
                     EsdeSvg d{};
                     if (!defTmpl.empty()) d = esdeArtTex(esdeResolveSystemPath(defTmpl, focSys), (int)cellW, (int)cellH,
