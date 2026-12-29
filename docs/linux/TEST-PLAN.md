@@ -742,7 +742,7 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 ### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
 
 - [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
-- [ ] The ten Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
+- [ ] The eleven Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
 - [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
 - [ ] The design's device checks 1 to 14 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
 - [ ] Sound (CU-IMAGE-MEDIA-2, the design's check 14): a page that loads its sounds with WebAudio's `decodeAudioData` gets past loading and plays them; an Opus-only stream has sound; MP3 with an ID3 tag, Ogg, Opus and FLAC links play; an internet radio stream plays; the launch's log has no "GStreamer element ... not found". Memory with the longer plugin list goes into check 6's numbers.
