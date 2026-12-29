@@ -22,9 +22,15 @@ def colorful_zip():
     return os.path.join(util.TEST_CACHE or os.path.join(util.ROOT, "work/cache"), "nano", f"{theme}-{commit}.zip")
 
 
+# Colorful's own files that scripts/colorful_theme.sh removes for this project's.
+REPLACED = {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp", "_inc/systems/images/androidapps.webp",
+            "_inc/systems/metadata-global/androidapps.xml"}
+
+
 def shipped_colorful(zip_path):
-    """Colorful's files as 50-nano.sh ships them: without quake.webp and ports.webp, with this project's pictures."""
-    files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp"}
+    """Colorful's files as 50-nano.sh ships them: without the pictures and the metadata this project
+    replaces, with its own."""
+    files = csa.theme_files(zip_path) - REPLACED
     for kind in ("images", "metadata-global", "metadata-custom"):
         files |= {f"_inc/systems/{kind}/{f}" for f in os.listdir(os.path.join(PICTURES, kind))}
     return files
