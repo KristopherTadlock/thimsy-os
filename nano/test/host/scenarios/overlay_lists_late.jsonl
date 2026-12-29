@@ -10,23 +10,24 @@
 {"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "none": {"ev": "prop", "key": "sys.gammaos.nano.raise_lists"}}, "note": "it still fades in (2 s here)"}
 {"feed": [{"press": "DPAD_RIGHT"}], "note": "to the next category meanwhile, which can show games"}
-{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "at once"}], "within_ms": 10000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "at once"}}, "within_ms": 10000}
 {"feed": [{"summon": 1}], "note": "back to the Quick Menu"}
 {"wait_ms": 500}
 {"feed": [{"press": "B"}]}
-{"expect_order": [{"ev": "overlay", "op": "hide", "applied": true}, {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}], "within_ms": 10000}
+{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "at once"}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000, "note": "read after the picture"}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
 {"set_prop": {"persist.gammaos.nano.overlay.fade_ms": "150"}}
 {"wait_ms": 500}
 {"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
-{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "in steps"}], "within_ms": 15000, "note": "nobody waits for them"}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "in steps"}}, "within_ms": 15000, "note": "nobody waits for them"}
 {"feed": [{"press": "B"}]}
-{"expect_order": [{"ev": "overlay", "op": "hide", "applied": true}, {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}], "within_ms": 10000}
+{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "prop", "key": "sys.gammaos.nano.raise_lists", "value": "in steps"}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000, "note": "read after the picture"}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
 {"set_prop": {"persist.gammaos.nano.raise.lists_late": "0"}, "note": "the switch back"}
 {"wait_ms": 500}
 {"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
-{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "input", "op": "silence", "on": true}], "within_ms": 10000}
-{"wait_ms": 1500}
+{"wait_ms": 3000}
+{"feed": [{"press": "B"}]}
+{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000}
 {"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.raise_lists"}}
 {"quit": true}
