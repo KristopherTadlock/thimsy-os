@@ -113,6 +113,11 @@ Acts RunState::raStatus(Ms now, thimsyra::RaStatus status) {
     querying_ = false;
     queryDeadline_ = kNever;
     resumeTries_ = 0;
+    if (!held() && toggled_ && status == thimsyra::RaStatus::kPlaying &&
+        ++playingAnswers_ < thimsyra::kRaPlayingAnswers) {
+        return evaluate(now);   // it may not have acted on the stage's PAUSE_TOGGLE yet: asked again
+    }
+    playingAnswers_ = 0;
     Acts out = decide(status);
     append(&out, evaluate(now));
     return out;

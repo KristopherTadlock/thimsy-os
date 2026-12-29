@@ -40,6 +40,7 @@ NanoGpuStall_test	-	-
 NanoHakuxSetup_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoHakuxSetup.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoHotkeyCombo_test	NanoJson.cpp	-
 NanoI18n_test	NanoJson.cpp NanoI18n.cpp	-
+NanoIconLater_test	-	-
 NanoIdlePolicy_test	-	-
 NanoJson_test	NanoJson.cpp	-
 NanoLaunchDisk_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-

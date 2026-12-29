@@ -99,7 +99,7 @@ void BrowserMode::setClick(uint16_t button, uint16_t source, bool down, std::vec
 
 const std::set<uint16_t>& BrowserMode::outputKeys() {
     static const std::set<uint16_t> keys = {KEY_ENTER, KEY_BACK, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_TAB,
-                                            KEY_R, KEY_L, KEY_T, KEY_W, KEY_F13,
+                                            KEY_R, KEY_L, KEY_T, KEY_W, KEY_B, KEY_M, KEY_F13,
                                             KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT};
     return keys;
 }
@@ -217,7 +217,8 @@ void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out
             if (cursor_) setClick(BTN_RIGHT, code, true, out);
             else chord(KEY_R, false, out);
             break;
-        case BTN_NORTH:   // Y: no bookmarks in Cog
+        case BTN_NORTH:   // Y: no bookmarks in Cog; block ads, or with Select a phone's or a computer's pages
+            chord(select ? KEY_M : KEY_B, true, out);
             break;
         case BTN_TL:
             if (!lowMemory_) chord(select ? KEY_W : KEY_TAB, !select, out);

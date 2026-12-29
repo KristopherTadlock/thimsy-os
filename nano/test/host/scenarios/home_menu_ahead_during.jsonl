@@ -1,0 +1,15 @@
+# The Quick Menu's button in the middle of the build ahead (home_menu_ahead.jsonl): the press makes what is
+# missing for its picture, and the build goes on after it. home_ahead_hold 3 stops the build before the menu's
+# rows (NanoMenu::overlayAheadPart) until the press has come.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.ps3xmb.wave_explicit": "true", "persist.gammaos.nano.ps3xmb.wave": "true", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "sys.gammaos.nano.home_ahead_hold": "3"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu", "equals": "building"}, "within_ms": 60000}
+{"wait_ms": 1000}
+{"press": "MODE"}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu_found", "equals": "partly built ahead"}, "within_ms": 30000}
+{"set_prop": {"sys.gammaos.nano.home_ahead_hold": "-2"}}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu", "equals": "built with the wave"}, "within_ms": 120000, "note": "with the menu open"}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "MODE"}
+{"wait_ms": 500}

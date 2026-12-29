@@ -3723,7 +3723,8 @@ std::string NanoMenu::emuSdSlotCard() {
 // profile needs to find (WatermelonDS's preferences and files folder, SeedlessDS's shared_prefs),
 // so the first game has its screen layout too (Dual Screen included). Both edit their own keys of the
 // files they share (WatermelonDS's preferences, SeedlessDS's seedless_config.xml), one after the
-// other, each under the provisioning lock. A kept app may still be running (a process list can miss
+// other, each under the provisioning lock (SeedlessDS's rules once more when the profile moved its
+// screens or put them back: its L3 and R3 depend on it). A kept app may still be running (a process list can miss
 // one named otherwise): its hotkey files are left to the background run. Every launch path of both
 // homes calls this; an app opened on a screen of its own comes here through startAppOnScreen (beside):
 // it starts no game, so the profile takes none (the launched game is the other screen's), and one that

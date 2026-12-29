@@ -20,7 +20,7 @@
       "section": "PostShaderList",
       "mode": "once",
       "always": true,
-      "values": {"PostShader1": "UpscaleSharpBilinear"}
+      "values": {"PostShader1": "ThimsyBorder"}
     },
     {
       "file": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini",

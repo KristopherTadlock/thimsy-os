@@ -179,6 +179,7 @@ listed under System modules.
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
 | `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys); the record is written 1 s after the keys rest. |
+| `sys.thimsy.padd.summon_seq` | thimsy-padd (CU-ARCD-20) | The number of the summon whose show keys were just written; the summon's record on the tap carries the same one. The overlay drops the record of the raise it is already in, which would else count as a second press. |
 | `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
 | `sys.thimsy.padd.fn_hold` | thimsy-padd (CU-W40-D13-4) | The CLOCK_MONOTONIC ms a clean function-button hold over a game began, `0` when it ends or a chord ends it. thimsy-rescue times it for PLAN D5's 2 s no-summon take-over (`overlay.md` 8.1); the session does not read it. |
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
@@ -611,6 +612,15 @@ more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
 has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
 
+**The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
+device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
+`mem_sleep`, the session puts a one-line note on the card (`/storage/.config/thimsy/root/deep-sleep`,
+fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
+from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
+another image is installed or the file is removed and the device restarted; session.log says so. When
+the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+that sleep is an `s2idle`.
+
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
@@ -648,7 +658,7 @@ back. The backlight waits for none of them, and before the suspend the session l
 memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
 `persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
 the next sleep, so a suspend can be tried without a new image; a release image does not read it.
-`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, `deep` too, over SSH or from the game
 menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel

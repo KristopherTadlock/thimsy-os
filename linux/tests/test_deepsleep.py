@@ -206,6 +206,8 @@ class BuildSettingsTest(unittest.TestCase):
         self.assertIn("/sys/power/mem_sleep", sleep_pre)
 
     def test_the_arcs_sleep_in_s2idle_until_deep_is_seen_to_wake_them(self):
+        # Deep is this one word in the device file, and here, once TEST-PLAN.md's rounds (DEEPSLEEP) have
+        # passed on that device (CU-ARCD-SLEEP-14); back is the word s2idle.
         # The first ARC-D wakes from s2idle with kernel patch 0107 (CU-ARCD-SLEEP-1 and 2). "none", for a
         # device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithoutASuspend), caps
         # the clocks with the hook's profile, which has to be there.

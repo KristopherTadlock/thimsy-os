@@ -391,8 +391,6 @@ bool NanoMenu::isLaunchReady() const {
 // answer, another row does not.
 std::string NanoMenu::launchFocus() {
     if (!mPs3Xmb) return std::string();
-    if (mEsdeTheme && mEsdeMenuActive && mEsdeMenuPage == ESDE_PG_APPS)   // the ES-DE menu's apps, over the home
-        return esdeMenuAppPkg(mEsdeMenuSel);
     if (mEsdeTheme && mPs3Stack.empty()) {
         if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
         const int s = mEsdeSysList[mEsdeSysSel];

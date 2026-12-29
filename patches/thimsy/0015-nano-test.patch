@@ -25965,27 +25965,27 @@ index 00000000000..e0ae8057925
 +Rumble/Motor = `Android/0/Device Sensors:Motor 0`
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json
 new file mode 100644
-index 00000000000..aa49c120de6
+index 00000000000..c7dd2fd7176
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json
 @@ -0,0 +1,101 @@
 +{
-+ "_comment": ["SeedlessDS's screen layout as Nano writes it (nano/NanoDsLayout.cpp seedlessConfig, seedlessCtrl, seedlessNudges) and the screen rects SeedlessDS 1.0.1's layout 0 gives from those values (seedlessBase moved by seedlessXform; one screen centred with _SingleScreen), window pixels [x, y, w, h], top-left origin.", "Checked by nano/test/unit/NanoDsLayout_test.cpp (DsLayoutSeedless.GoldenTable). A copy sits in the SeedlessDS app fork's linux/tests at the commit linux/package/seedlessds pins, read by the Linux frontend's layout test (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-2). A change to Nano's SeedlessDS maths updates both copies in the same change."],
++ "_comment": ["SeedlessDS's screen layout as Nano writes it (nano/NanoDsLayout.cpp seedlessConfig, seedlessCtrl, seedlessNudges) and the screen rects SeedlessDS 1.0.1 gives from those values (DsGlView.kt rawRects: _DefaultLayout 0 or 1, exchanged with _ScreenSwap, then the screens' moves; one screen centred with _SingleScreen), window pixels [x, y, w, h], top-left origin. The side by side layouts and one screen are the app's own, without moves; the stacked ones are layout 0 moved (CU-DS-SIDE-DEFAULT).", "Checked by nano/test/unit/NanoDsLayout_test.cpp (DsLayoutSeedless.GoldenTable). A copy sits in the SeedlessDS app fork's linux/tests at the commit linux/package/seedlessds pins, read by the Linux frontend's layout test (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-2). A change to Nano's SeedlessDS maths updates both copies in the same change."],
 + "cases": [
-+  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": false, "resolved": "stacked_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.375", "top_offy": "float:-0.125", "bot_scale": "float:0.5", "bot_offx": "float:-0.125", "bot_offy": "float:0.375", "screen_scale": "float:1.5", "screen_offx": "float:0.375", "screen_offy": "float:-0.125", "ext_scale": "float:1.0"},
-+   "top": [80.0, 0.0, 480.0, 360.0], "bottom": [240.0, 360.0, 160.0, 120.0]},
-+  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": true, "resolved": "stacked_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.125", "top_offy": "float:0.375", "bot_scale": "float:1.5", "bot_offx": "float:-0.375", "bot_offy": "float:-0.125", "screen_scale": "float:0.5", "screen_offx": "float:0.125", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
-+   "top": [240.0, 360.0, 160.0, 120.0], "bottom": [80.0, 0.0, 480.0, 360.0]},
++  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": false, "resolved": "side_bl",
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 67.2, 460.8, 345.6], "bottom": [478.4, 356.8, 153.6, 115.2]},
++  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": true, "resolved": "side_bl",
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [478.4, 356.8, 153.6, 115.2], "bottom": [0.0, 67.2, 460.8, 345.6]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "single", "swap": false, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 640.0, 480.0], "bottom": [0.0, 0.0, 0.0, 0.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "single", "swap": true, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:true"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 0.0, 0.0], "bottom": [0.0, 0.0, 640.0, 480.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "stacked", "swap": false, "resolved": "stacked",
@@ -26005,35 +26005,35 @@ index 00000000000..aa49c120de6
 +   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.125", "top_offy": "float:0.375", "bot_scale": "float:1.5", "bot_offx": "float:-0.375", "bot_offy": "float:-0.125", "screen_scale": "float:0.5", "screen_offx": "float:0.125", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
 +   "top": [240.0, 360.0, 160.0, 120.0], "bottom": [80.0, 0.0, 480.0, 360.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side", "swap": false, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 120.0, 320.0, 240.0], "bottom": [320.0, 120.0, 320.0, 240.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side", "swap": true, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [320.0, 120.0, 320.0, 240.0], "bottom": [0.0, 120.0, 320.0, 240.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side_bl", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 60.0, 480.0, 360.0], "bottom": [480.0, 180.0, 160.0, 120.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 67.2, 460.8, 345.6], "bottom": [478.4, 356.8, 153.6, 115.2]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side_bl", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [480.0, 180.0, 160.0, 120.0], "bottom": [0.0, 60.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [478.4, 356.8, 153.6, 115.2], "bottom": [0.0, 67.2, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "auto", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 0.0, 1440.0, 1080.0], "bottom": [1440.0, 360.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 21.6, 1382.4, 1036.8], "bottom": [1451.2, 726.4, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "auto", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [1440.0, 360.0, 480.0, 360.0], "bottom": [0.0, 0.0, 1440.0, 1080.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [1451.2, 726.4, 460.8, 345.6], "bottom": [0.0, 21.6, 1382.4, 1036.8]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "single", "swap": false, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [240.0, 0.0, 1440.0, 1080.0], "bottom": [0.0, 0.0, 0.0, 0.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "single", "swap": true, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:true"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 0.0, 0.0], "bottom": [240.0, 0.0, 1440.0, 1080.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "stacked", "swap": false, "resolved": "stacked",
@@ -26053,21 +26053,21 @@ index 00000000000..aa49c120de6
 +   "ctrl_layout": {"top_scale": "float:0.375", "top_offx": "float:0.09375", "top_offy": "float:0.375", "bot_scale": "float:1.125", "bot_offx": "float:-0.28125", "bot_offy": "float:-0.125", "screen_scale": "float:0.375", "screen_offx": "float:0.09375", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
 +   "top": [780.0, 810.0, 360.0, 270.0], "bottom": [420.0, 0.0, 1080.0, 810.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side", "swap": false, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 180.0, 960.0, 720.0], "bottom": [960.0, 180.0, 960.0, 720.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side", "swap": true, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [960.0, 180.0, 960.0, 720.0], "bottom": [0.0, 180.0, 960.0, 720.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side_bl", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 0.0, 1440.0, 1080.0], "bottom": [1440.0, 360.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 21.6, 1382.4, 1036.8], "bottom": [1451.2, 726.4, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side_bl", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [1440.0, 360.0, 480.0, 360.0], "bottom": [0.0, 0.0, 1440.0, 1080.0]}
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [1451.2, 726.4, 460.8, 345.6], "bottom": [0.0, 21.6, 1382.4, 1036.8]}
 + ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/esde/basic/capabilities.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/esde/basic/capabilities.xml
@@ -49916,10 +49916,10 @@ index 00000000000..bf0d115eb77
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..8daafc9847b
+index 00000000000..9a70e2be2e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2195 @@
+@@ -0,0 +1,2217 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -51380,6 +51380,10 @@ index 00000000000..8daafc9847b
 +            EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
 +            EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
 +            EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
++            Context cog = ctx;   // what thimsy-padd sends for it to Cog
++            cog.browserNoBookmarks = true;
++            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
++            EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
 +        }
 +    }
 +}
@@ -51405,7 +51409,7 @@ index 00000000000..8daafc9847b
 +}
 +
 +// CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
-+// bookmark rows grey everywhere on Linux.
++// bookmarks row greys everywhere on Linux, where Y has its own action (CU-BROWSER-SPEED-1).
 +TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
 +    EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
 +    EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
@@ -51426,10 +51430,18 @@ index 00000000000..8daafc9847b
 +        EXPECT_TRUE(byAction[action]->dim) << action;
 +        EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
 +    }
-+    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
-+        ASSERT_TRUE(byAction.count(action)) << action;
-+        EXPECT_TRUE(byAction[action]->dim) << action;
-+        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
++    ASSERT_TRUE(byAction.count("Bookmarks"));
++    EXPECT_TRUE(byAction["Bookmarks"]->dim);
++    EXPECT_EQ("Not in this browser", rowKeys(*byAction["Bookmarks"], cube(true)));
++    EXPECT_FALSE(byAction.count("Bookmark this page"));
++    // Y is the top button, printed X on the Cube.
++    const std::map<std::string, std::string> own = {{"Block ads on/off", "X"}, {"Mobile or desktop pages", "Select + X"}};
++    for (const auto& a : own) {
++        ASSERT_TRUE(byAction.count(a.first)) << a.first;
++        EXPECT_FALSE(byAction[a.first]->dim) << a.first;
++        EXPECT_EQ(a.second, rowKeys(*byAction[a.first], cube(true))) << a.first;
++        EXPECT_EQ(1, std::count_if(uiStrings().begin(), uiStrings().end(),
++                                   [&](const char* s) { return a.first == s; })) << a.first;
 +    }
 +    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
 +    for (const Row& row : r.rows)
@@ -51439,6 +51451,12 @@ index 00000000000..8daafc9847b
 +    const MapResult d = build(env, ctx, cube(true), catalog());
 +    for (const Row& row : d.rows)
 +        if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
++    // Android's browsers keep their bookmark rows and have none of Cog's.
++    ctx.browserNoBookmarks = false;
++    std::set<std::string> android;
++    for (const Row& row : build(env, ctx, cube(true), catalog()).rows) android.insert(row.consoleName);
++    EXPECT_TRUE(android.count("Bookmark this page"));
++    for (const auto& a : own) EXPECT_FALSE(android.count(a.first)) << a.first;
 +}
 +
 +// CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
@@ -51699,7 +51717,11 @@ index 00000000000..8daafc9847b
 +    }
 +    EXPECT_TRUE(seen.count(browserHint(BrowserState::kNeedsControllerEnable)));
 +    EXPECT_TRUE(seen.count(browserHint(BrowserState::kBindingsOff)));
-+    for (const auto& r : catalog().browser) EXPECT_TRUE(seen.count(r.action)) << r.action;
++    for (const auto& r : catalog().browser) {
++        EXPECT_FALSE(r.action.empty() && r.noBookmarks.empty()) << r.control;
++        if (!r.action.empty()) EXPECT_TRUE(seen.count(r.action)) << r.action;
++        if (!r.noBookmarks.empty()) EXPECT_TRUE(seen.count(r.noBookmarks)) << r.noBookmarks;
++    }
 +}
 +
 +// The arcade panels (arcade_controls_plan.md §7.4, phase 4): each drawing has the anchors the
@@ -58544,10 +58566,10 @@ index 00000000000..fffccd91971
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..ce0144dde68
+index 00000000000..b6e7c7ac50d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2452 @@
+@@ -0,0 +1,2883 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -58757,35 +58779,53 @@ index 00000000000..ce0144dde68
 +    EXPECT_EQ(pixels(g.bottom, 1600, 1440), (Rect{480, 960, 640, 480}));
 +}
 +
++// CU-DS-SIDE-DEFAULT (owner 2026-12-28): side by side from 5:4 on, stacked on anything narrower, for the DS
++// and the 3DS alike, swapped or not.
 +TEST(DsLayoutGeometry, AutoPicksByShape) {
 +    struct Case { int w, h; Profile want; };
-+    const Case cases[] = {{720, 720, Profile::kStackedBL},   {640, 480, Profile::kStackedBL},
-+                          {1280, 960, Profile::kStackedBL},  {1024, 768, Profile::kStackedBL},
-+                          {1600, 1440, Profile::kStackedBL}, {1240, 1080, Profile::kStackedBL},
-+                          {1080, 1240, Profile::kStackedBL}, {1920, 1080, Profile::kSideBL},
-+                          {1280, 720, Profile::kSideBL},     {3840, 2160, Profile::kSideBL},
++    const Case cases[] = {// 4:3 (RG ARC-D and others), 3:2, 5:3, 16:10, 16:9, ultrawide
++                          {640, 480, Profile::kSideBL},      {960, 720, Profile::kSideBL},
++                          {1024, 768, Profile::kSideBL},     {1280, 960, Profile::kSideBL},
 +                          {960, 640, Profile::kSideBL},      {1620, 1080, Profile::kSideBL},
-+                          {800, 480, Profile::kSideBL},      {960, 544, Profile::kSideBL},
-+                          {1334, 750, Profile::kSideBL}};
++                          {800, 480, Profile::kSideBL},      {1920, 1200, Profile::kSideBL},
++                          {960, 544, Profile::kSideBL},      {1334, 750, Profile::kSideBL},
++                          {1280, 720, Profile::kSideBL},     {1920, 1080, Profile::kSideBL},
++                          {2560, 1440, Profile::kSideBL},    {3840, 2160, Profile::kSideBL},
++                          {2560, 1080, Profile::kSideBL},
++                          // 5:4 itself, and one pixel narrower
++                          {1280, 1024, Profile::kSideBL},    {1279, 1024, Profile::kStackedBL},
++                          // the Cube, 10:9, 8:7, portrait
++                          {720, 720, Profile::kStackedBL},   {1600, 1440, Profile::kStackedBL},
++                          {1240, 1080, Profile::kStackedBL}, {1080, 1240, Profile::kStackedBL},
++                          {480, 640, Profile::kStackedBL},   {480, 800, Profile::kStackedBL},
++                          {0, 0, Profile::kStackedBL}};
 +    for (const Case& k : cases) {
 +        SCOPED_TRACE(std::to_string(k.w) + "x" + std::to_string(k.h));
-+        EXPECT_EQ(autoProfile(Console::kDs, false, k.w, k.h), k.want);
-+        EXPECT_EQ(layout(Console::kDs, Profile::kAuto, false, k.w, k.h).profile, k.want);
++        EXPECT_EQ(autoProfile(k.w, k.h), k.want);
++        for (Console c : {Console::kDs, Console::k3ds})
++            for (bool swap : {false, true}) EXPECT_EQ(layout(c, Profile::kAuto, swap, k.w, k.h).profile, k.want);
 +    }
-+    // 3DS on the square and 16:9.
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 720, 720), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1080), Profile::kSideBL);
-+    // The 3DS's wider top screen: 16:10 and wider side by side (the turn is at 1.58:1), 3:2 stacked
-+    // (the DS puts 3:2 side by side).
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 2560, 1080), Profile::kSideBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 960, 640), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1200), Profile::kSideBL);   // 1516 wide against 1500
-+    EXPECT_EQ(autoProfile(Console::kDs, false, 1920, 1200), Profile::kSideBL);
-+    const Geometry g3 = layout(Console::k3ds, Profile::kAuto, false, 960, 640);
-+    EXPECT_EQ(pixels(g3.top, 960, 640).w, 800);
++    // Every size of Thimsy's devices and monitors has its place in the table above.
++    for (Size s : kSizes) {
++        bool listed = false;
++        for (const Case& k : cases) listed = listed || (k.w == s.w && k.h == s.h);
++        EXPECT_TRUE(listed) << s.w << "x" << s.h;
++    }
 +    // Emulator's own lays out as Single (nothing is written for it).
 +    EXPECT_EQ(layout(Console::kDs, Profile::kOwn, false, 720, 720).profile, Profile::kSingle);
++}
++
++// The rule before it, the bigger first screen: only to know the files Nano wrote with it.
++TEST(DsLayoutGeometry, AutoAsItWasBefore) {
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 720, 720), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 640, 480), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, true, 1280, 960), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 960, 640), Profile::kSideBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 1920, 1080), Profile::kSideBL);
++    // The 3DS turned at 1.58:1: 3:2 was stacked too.
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 960, 640), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1920, 1200), Profile::kSideBL);
 +}
 +
 +TEST(DsLayoutGeometry, SwapPutsTheBottomScreenFirst) {
@@ -59070,6 +59110,11 @@ index 00000000000..ce0144dde68
 +    ASSERT_EQ(c.size(), 2u);
 +    EXPECT_EQ(c[1].find("rect")->getInt("x"), 1440);   // the little screen to the right
 +    EXPECT_EQ(c[1].find("rect")->getInt("y"), 360);
++    // A 4:3 panel: side by side too (CU-DS-SIDE-DEFAULT).
++    Screens arc;
++    arc.main = arc.panel = {640, 480};
++    EXPECT_EQ(screensAt(melonLayout(Console::kDs, Profile::kAuto, false, melonSizes(arc)), {640, 480}),
++              (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 160}}));
 +    // Swapped: the touch screen big.
 +    const njson::Value s = melonLayout(Console::kDs, Profile::kAuto, true, melonSizes(cube()));
 +    EXPECT_EQ(screensAt(s, {1920, 1080}), (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 1440}}));
@@ -59200,6 +59245,54 @@ index 00000000000..ce0144dde68
 +    njson::Value other = e;
 +    other.set("id") = njson::Value::makeString("11111111-2222-3333-4444-555555555555");
 +    EXPECT_FALSE(melonEntryIsNanos(Console::kDs, other));
++}
++
++namespace {
++// Thimsy's Auto layout as Nano wrote it before CU-DS-SIDE-DEFAULT, for a 4:3 panel.
++njson::Value melonAutoBefore(bool swap, const Screens& s) {
++    const MelonSizes sizes = melonSizes(s);
++    njson::Value e = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
++    const njson::Value st = melonLayout(Console::kDs, Profile::kStackedBL, swap, sizes);
++    auto& vs = e.set("layoutVariants");
++    vs = njson::Value::makeArray();
++    const njson::Value now = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
++    for (size_t i = 0; i < st.find("layoutVariants")->arr.size(); i++) {
++        const njson::Value& v = st.find("layoutVariants")->arr[i];
++        const njson::Value* ui = v.find("variant")->find("uiSize");
++        const bool stacked = autoProfileBefore(Console::kDs, swap, ui->getInt("x"), ui->getInt("y")) == Profile::kStackedBL;
++        vs.arr.push_back(stacked ? v : now.find("layoutVariants")->arr[i]);
++    }
++    return e;
++}
++}  // namespace
++
++// Thimsy's Auto layout from before, with 4:3 stacked, is still Nano's and becomes the new one: from this
++// device (its hash is recorded) and from another device's card (nothing recorded).
++TEST(DsLayoutMelon, TheAutoLayoutFromBeforeIsStillNanos) {
++    Screens arc;
++    arc.main = arc.panel = {640, 480};
++    for (bool swap : {false, true}) {
++        const njson::Value old = melonAutoBefore(swap, arc), now = melonLayout(Console::kDs, Profile::kAuto, swap, melonSizes(arc));
++        ASSERT_NE(entryHash(old), entryHash(now));
++        EXPECT_TRUE(melonEntryIsNanos(Console::kDs, old));
++        for (bool recorded : {false, true}) {
++            std::map<std::string, std::string> owned;
++            if (recorded) owned[melonLayoutId(Profile::kAuto, swap)] = entryHash(old);
++            MelonMerge m;
++            ASSERT_TRUE(melonMerge("[" + njson::serialize(old, false) + "]", {now}, owned, &m,
++                                   [](const njson::Value& e) { return melonEntryIsNanos(Console::kDs, e); }));
++            EXPECT_TRUE(m.kept.empty());
++            EXPECT_EQ(m.written[melonLayoutId(Profile::kAuto, swap)], entryHash(now));
++        }
++        // One pixel moved by the user is still the user's.
++        std::string t = njson::serialize(old, false);
++        const size_t at = t.find("\"x\":80,");
++        ASSERT_NE(at, std::string::npos);
++        t.replace(at, 7, "\"x\":81,");
++        njson::Value edited;
++        ASSERT_TRUE(njson::parse(t, &edited));
++        EXPECT_FALSE(melonEntryIsNanos(Console::kDs, edited));
++    }
 +}
 +
 +// A rewrite by the app (Gson: members in its class's order, nulls left out, 1.0 for alpha) hashes the same.
@@ -59342,6 +59435,110 @@ index 00000000000..ce0144dde68
 +
 +// The nudges move SeedlessDS's own base rects (layout 0) onto the targets, through a port of its maths,
 +// on every size and profile; its research values where it has them.
++namespace {
++// What SeedlessDS 1.0.1 shows for the settings Nano wrote (DsGlView.kt rawRects and writeScreenGeometry).
++void seedlessShows(const std::map<std::string, std::string>& v, int w, int h, RectF* top, RectF* bottom) {
++    auto num = [&](const char* k) { return strtod(v.at(k).c_str(), nullptr); };
++    auto on = [&](const char* k) { return v.at(k) == "true"; };
++    auto fit = [](double mw, double mh) {
++        RectF r;
++        r.w = std::min(mw, mh * 4 / 3);
++        r.h = r.w * 3 / 4;
++        return r;
++    };
++    const Nudge nt{num("top_scale"), num("top_offx"), num("top_offy")}, nb{num("bot_scale"), num("bot_offx"), num("bot_offy")};
++    *top = *bottom = RectF();
++    if (on("_SingleScreen")) {
++        RectF r = fit(w, h);
++        r.x = (w - r.w) / 2;
++        r.y = (h - r.h) / 2;
++        const bool b = on("_SingleScreenBottom") != on("_ScreenSwap");
++        *(b ? bottom : top) = seedlessXform(r, w, h, b ? nb : nt);
++        return;
++    }
++    RectF first = seedlessBase(false, w, h), second = seedlessBase(true, w, h);
++    if (v.at("_DefaultLayout") == "1") {
++        first = fit(w * 0.72, h);
++        first.y = (h - first.h) / 2;
++        second.w = w * 0.24;
++        second.h = second.w * 3 / 4;
++        second.x = w - second.w - 8;
++        second.y = h - second.h - 8;
++    } else {
++        ASSERT_EQ(v.at("_DefaultLayout"), "0");   // no other is ever written
++    }
++    if (on("_ScreenSwap")) std::swap(first, second);
++    *top = seedlessXform(first, w, h, nt);
++    *bottom = seedlessXform(second, w, h, nb);
++}
++
++std::map<std::string, std::string> seedlessValues(Profile p, bool swap, Size s, bool before = false) {
++    const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
++    std::map<std::string, std::string> v;
++    for (const auto& pr : seedlessConfig(g, Mode::kHandheld, swap, 1, before)) v[pr.name] = pr.value;
++    for (const auto& pr : seedlessCtrl(seedlessNudges(g, s.w, s.h, before))) v[pr.name] = pr.value;
++    return v;
++}
++}  // namespace
++
++// CU-DS-SIDE-DEFAULT: Single and the two side by side profiles are SeedlessDS's own layouts with its own
++// swap and no move, so both screens are on the display, apart, and L3 (its swap) gives exactly Nano's
++// swapped profile. The stacked ones are moved, with the app's swap off, as before.
++TEST(DsLayoutSeedless, ItsOwnLayoutsAndTheMovedOnes) {
++    for (Size s : kSizes)
++        for (Profile p : kResolved)
++            for (bool swap : {false, true}) {
++                SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p) + (swap ? " swap" : ""));
++                std::map<std::string, std::string> v = seedlessValues(p, swap, s);
++                const bool moved = p == Profile::kStacked || p == Profile::kStackedBL;
++                EXPECT_EQ(seedlessMoved(p), moved);
++                EXPECT_EQ(v["_DefaultLayout"], p == Profile::kSideBL ? "1" : "0");
++                EXPECT_EQ(v["_ScreenSwap"], swap && !moved ? "true" : "false");
++                EXPECT_EQ(v["_SingleScreen"], p == Profile::kSingle ? "true" : "false");
++                EXPECT_EQ(v["_SingleScreenBottom"], "false");
++                RectF t, b;
++                seedlessShows(v, s.w, s.h, &t, &b);
++                const double wide = std::min(t.x + t.w, b.x + b.w) - std::max(t.x, b.x);
++                const double high = std::min(t.y + t.h, b.y + b.h) - std::max(t.y, b.y);
++                EXPECT_TRUE(p == Profile::kSingle || wide < 0.01 || high < 0.01) << wide << " x " << high;
++                for (const RectF& r : {t, b}) {
++                    EXPECT_GE(r.x, -0.01);
++                    EXPECT_GE(r.y, -0.01);
++                    EXPECT_LE(r.x + r.w, s.w + 0.01);
++                    EXPECT_LE(r.y + r.h, s.h + 0.01);
++                }
++                const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
++                if (p != Profile::kSideBL) {   // exactly Nano's own geometry
++                    EXPECT_NEAR(t.x, g.top.x, 0.01);
++                    EXPECT_NEAR(t.y, g.top.y, 0.01);
++                    EXPECT_NEAR(t.w, g.top.w, 0.01);
++                    EXPECT_NEAR(b.x, g.bottom.x, 0.01);
++                    EXPECT_NEAR(b.y, g.bottom.y, 0.01);
++                    EXPECT_NEAR(b.w, g.bottom.w, 0.01);
++                }
++                if (moved) {
++                    EXPECT_NE(v["top_scale"] + v["top_offx"] + v["top_offy"], "1.00.00.0");
++                    EXPECT_EQ(v.count("_ScreenLayout2"), 0u);   // the app's or the user's own
++                    continue;
++                }
++                for (const Pref& none : seedlessCtrl(SeedlessNudges())) EXPECT_EQ(v[none.name], none.value) << none.name;
++                // L3 (s_4): the same as Nano's own swap.
++                v["_ScreenSwap"] = swap ? "false" : "true";
++                EXPECT_EQ(v, seedlessValues(p, !swap, s));
++                v["_ScreenSwap"] = swap ? "true" : "false";
++                // R3 (s_5): the other side by side layout, and back. One screen: nothing changes at all.
++                std::swap(v["_DefaultLayout"], v["_ScreenLayout2"]);
++                EXPECT_EQ(v, seedlessValues(p == Profile::kSide ? Profile::kSideBL : p == Profile::kSideBL ? Profile::kSide : p,
++                                            swap, s));
++            }
++    // The RG ARC-D's default: 461x346 and 154x115 in the corner.
++    RectF t, b;
++    seedlessShows(seedlessValues(Profile::kAuto, false, {640, 480}), 640, 480, &t, &b);
++    EXPECT_EQ(pixels(t, 640, 480), (Rect{0, 67, 461, 346}));
++    EXPECT_EQ(pixels(b, 640, 480), (Rect{478, 357, 154, 115}));
++}
++
++// The nudges of the stacked profiles, and as Nano wrote them before for the side by side ones too.
 +TEST(DsLayoutSeedless, TheNudgesReproduceTheTargets) {
 +    const Size sizes[] = {{720, 720}, {1920, 1080}, {640, 480}, {960, 640}, {1920, 1152}, {480, 640}, {2560, 1440},
 +                          {1280, 720}, {1600, 1440}, {1240, 1080}};
@@ -59350,7 +59547,7 @@ index 00000000000..ce0144dde68
 +            for (bool swap : {false, true}) {
 +                SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p));
 +                const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
-+                const SeedlessNudges n = seedlessNudges(g, s.w, s.h);
++                const SeedlessNudges n = seedlessNudges(g, s.w, s.h, true);
 +                if (p == Profile::kSingle) {
 +                    EXPECT_EQ(n.top.scale, 1);
 +                    EXPECT_EQ(n.bot.offx, 0);
@@ -59385,18 +59582,18 @@ index 00000000000..ce0144dde68
 +    EXPECT_NEAR(n.top.offy, -0.25, 1e-6);
 +    EXPECT_NEAR(n.bot.offx, -0.333333, 1e-6);
 +    // Side by side same size on 16:9 is layout 0 itself.
-+    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080);
++    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080, true);
 +    EXPECT_NEAR(n.top.scale, 1, 1e-9);
 +    EXPECT_NEAR(n.bot.offy, 0, 1e-9);
 +    // 1080p side by side big + little (the little screen centred): top 1.5/0.25/0, bottom 0.5/0.25/0.
-+    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080);
++    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080, true);
 +    EXPECT_NEAR(n.top.scale, 1.5, 1e-9);
 +    EXPECT_NEAR(n.top.offx, 0.25, 1e-9);
 +    EXPECT_NEAR(n.bot.scale, 0.5, 1e-9);
 +    EXPECT_NEAR(n.bot.offx, 0.25, 1e-9);
 +    EXPECT_NEAR(n.bot.offy, 0, 1e-9);
 +    // Only the shape counts: 720p and 1440p get 1080p's numbers.
-+    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720);
++    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720, true);
 +    EXPECT_NEAR(a.bot.offx, n.bot.offx, 1e-9);
 +}
 +
@@ -59427,13 +59624,15 @@ index 00000000000..ce0144dde68
 +    for (const auto& p : seedlessConfig(layout(Console::kDs, Profile::kSingle, true, 720, 720), Mode::kHandheld, true))
 +        cfg[p.name] = p.value;
 +    EXPECT_EQ(cfg["_SingleScreen"], "true");
-+    EXPECT_EQ(cfg["_SingleScreenBottom"], "true");
++    EXPECT_EQ(cfg["_SingleScreenBottom"], "false");   // the app's own swap does it
++    EXPECT_EQ(cfg["_ScreenSwap"], "true");
++    EXPECT_EQ(cfg["_ScreenLayout2"], cfg["_DefaultLayout"]);
 +}
 +
 +// The golden table the SeedlessDS Linux frontend's layout test reads too (parity-17,
 +// CU-SEEDLESS-LINUX-2; test/fixtures/dslayout/seedless_layout_golden.json, copied into the app fork's
 +// linux/tests): for each size, profile and swap, the seedless_config and ctrl_layout values Nano
-+// writes, and the rects SeedlessDS 1.0.1's layout 0 gives from them. A change to Nano's SeedlessDS
++// writes, and the rects SeedlessDS 1.0.1 gives from them. A change to Nano's SeedlessDS
 +// maths shows here and updates both copies.
 +TEST(DsLayoutSeedless, GoldenTable) {
 +    std::ifstream in(nanotest::fixture("dslayout/seedless_layout_golden.json"));
@@ -59478,21 +59677,20 @@ index 00000000000..ce0144dde68
 +        const std::vector<Pref> nudges = seedlessCtrl(n);
 +        EXPECT_EQ(nudges.size(), ctl->obj.size()) << what;
 +        for (const Pref& pr : nudges) EXPECT_EQ(ctl->getString(pr.name), pr.type + ":" + pr.value) << what << " " << pr.name;
-+        // Nano's geometry is the table's rects.
-+        EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
-+        EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
-+        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
-+        // seven digits), as the frontend computes them: two screens through layout 0 and the nudges.
-+        if (g.showTop && g.showBottom) {
-+            auto val = [&](const char* k) {
-+                const std::string t = ctl->getString(k);
-+                return strtod(t.c_str() + t.find(':') + 1, nullptr);
-+            };
-+            const Nudge top{val("top_scale"), val("top_offx"), val("top_offy")};
-+            const Nudge bot{val("bot_scale"), val("bot_offx"), val("bot_offy")};
-+            EXPECT_TRUE(near(seedlessXform(seedlessBase(false, w, h), w, h, top), rectOf(c.find("top")), 0.05)) << what;
-+            EXPECT_TRUE(near(seedlessXform(seedlessBase(true, w, h), w, h, bot), rectOf(c.find("bottom")), 0.05)) << what;
++        // Nano's geometry is the table's rects, but for the app's own Side by Side Big + Little.
++        if (g.profile != Profile::kSideBL) {
++            EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
++            EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
 +        }
++        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
++        // seven digits), as the frontend computes them.
++        std::map<std::string, std::string> v;
++        for (const njson::Value* from : {cfg, ctl})
++            for (const auto& kv : from->obj) v[kv.first] = kv.second.asString().substr(kv.second.asString().find(':') + 1);
++        RectF top, bottom;
++        seedlessShows(v, w, h, &top, &bottom);
++        EXPECT_TRUE(near(top, rectOf(c.find("top")), 0.05)) << what;
++        EXPECT_TRUE(near(bottom, rectOf(c.find("bottom")), 0.05)) << what;
 +    }
 +}
 +
@@ -59624,6 +59822,45 @@ index 00000000000..ce0144dde68
 +    }
 +}
 +
++// Auto (CU-DS-SIDE-DEFAULT) on every size Thimsy knows, swapped or not: both screens whole on the display,
++// apart, through Azahar's own preset or, below its minimum and in portrait, Custom; the side by side ones
++// have the little screen right in the middle (1), the stacked ones below (7).
++TEST(DsLayoutAzahar, AutoIsNeverCutOff) {
++    for (Size s : knownSizes())
++        for (bool swap : {false, true}) {
++            SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + (swap ? " swap" : ""));
++            const Geometry g = layout(Console::k3ds, Profile::kAuto, swap, s.w, s.h);
++            const AzaharPlan a = azaharPlan(g, Mode::kHandheld, s.w, s.h);
++            auto m = iniMap(a);
++            Rect t, b;
++            if (a.custom) {
++                const std::string at = s.h > s.w ? "Layout/custom_portrait_" : "Layout/custom_";
++                auto rect = [&](const std::string& which) {
++                    auto n = [&](const char* k) { return atoi(m[at + which + k].c_str()); };
++                    return Rect{n("_x"), n("_y"), n("_width"), n("_height")};
++                };
++                t = rect("top");
++                b = rect("bottom");
++            } else {
++                EXPECT_EQ(m["Layout/layout_option"], "2");
++                const bool below = g.profile == Profile::kStackedBL;
++                EXPECT_EQ(m["Layout/small_screen_position"], below ? "7" : "1");
++                azaharLarge(s.w, s.h, swap, (float)std::stod(m["Layout/large_screen_proportion"]), below, &t, &b);
++            }
++            EXPECT_TRUE(inside(t, s)) << str(t);
++            EXPECT_TRUE(inside(b, s)) << str(b);
++            EXPECT_FALSE(overlap(t, b)) << str(t) << " / " << str(b);
++            EXPECT_GT(t.w, 0);
++            EXPECT_GT(b.w, 0);
++            // Every landscape size is above the preset's minimum: R3 has its Large Screen stop there.
++            if (s.w >= s.h) EXPECT_FALSE(a.custom);
++        }
++    // The RG ARC-D: 505x303 beside 135x101.
++    const Geometry arc = layout(Console::k3ds, Profile::kAuto, false, 640, 480);
++    EXPECT_EQ(pixels(arc.top, 640, 480).w, 505);
++    EXPECT_EQ(iniMap(azaharPlan(arc, Mode::kHandheld, 640, 480))["Layout/large_screen_proportion"], "3");
++}
++
 +TEST(DsLayoutAzahar, PresetsAndTheirKeys) {
 +    auto m = iniMap(azaharPlan(layout(Console::k3ds, Profile::kSingle, true, 720, 720), Mode::kHandheld, 720, 720));
 +    EXPECT_EQ(m["Layout/layout_option"], "1");
@@ -59730,6 +59967,11 @@ index 00000000000..ce0144dde68
 +TEST(DsLayoutAzahar, TheCycleStopsElsewhere) {
 +    // 640x480: same-size side by side would be cut off (Custom): not a stop...
 +    EXPECT_EQ(azaharCycleText(azaharCycle(Profile::kAuto, false, Mode::kHandheld, 640, 480)), "1, 0, 2");
++    // R3's big + little stop there is Auto's, side by side: written beside another profile.
++    const AzaharPlan arc = azaharPlan(layout(Console::k3ds, Profile::kSingle, false, 640, 480), Mode::kHandheld, 640, 480);
++    ASSERT_EQ(arc.beside.size(), 2u);
++    EXPECT_EQ(arc.beside[0].key + "=" + arc.beside[0].value, "small_screen_position=1");
++    EXPECT_EQ(arc.beside[1].key + "=" + arc.beside[1].value, "large_screen_proportion=3");
 +    // ...unless it is the profile in use, as Custom.
 +    EXPECT_EQ(azaharCycleMap(azaharCycle(Profile::kSide, false, Mode::kHandheld, 640, 480)),
 +              "1=single,0=stacked,2=auto,5=side");
@@ -60084,8 +60326,10 @@ index 00000000000..ce0144dde68
 +    const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
 +    EXPECT_EQ(w.pref(cfg, "_CurrentFx"), "sharp_bilinear");
 +    EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
-+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.5");   // Auto on 640x480: Stacked Big + Little
-+    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "0.5");
++    EXPECT_EQ(w.pref(cfg, "_DefaultLayout"), "1");   // Auto on 640x480: Side by Side Big + Little, its own
++    EXPECT_EQ(w.pref(cfg, "_ScreenLayout2"), "0");
++    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.0");
++    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "1.0");
 +    struct stat st;
 +    EXPECT_NE(stat((w.d / "seedless/shared_prefs/seedless_config.xml").c_str(), &st), 0);   // not Android's folder
 +
@@ -60403,6 +60647,215 @@ index 00000000000..ce0144dde68
 +        spit(w.p.seedlessData + "/shared_prefs/seedless_config.xml", t);
 +        EXPECT_EQ(run(w.p).ran, kv.second);
 +    }
++}
++
++namespace {
++struct Seedless : World {
++    std::string cfg, ctrl;
++    explicit Seedless(Size s) : World(kSeedlessPkg) {
++        p.screens = Screens();
++        p.screens.main = p.screens.panel = s;
++        cfg = p.seedlessData + "/shared_prefs/seedless_config.xml";
++        ctrl = p.seedlessData + "/shared_prefs/ctrl_layout.xml";
++    }
++    void choose(Profile pr, bool swap) {
++        Choices c;
++        Choice& e = c.systems[systemKey(Console::kDs)];
++        e.hasProfile = e.hasSwap = true;
++        e.profile = pr;
++        e.swap = swap;
++        saveChoices(p.choicesFile, c);
++    }
++    // The two files as Nano wrote them before CU-DS-SIDE-DEFAULT for a screen of `s`. saved: the app has
++    // saved its settings since, with every key it knows.
++    void before(Profile pr, bool swap, Size s, bool saved) {
++        const Geometry g = layout(Console::kDs, pr == Profile::kAuto ? autoProfileBefore(Console::kDs, swap, s.w, s.h) : pr,
++                                  swap, s.w, s.h);
++        std::string t = emptyPrefs();
++        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap, 1, true));
++        if (saved) prefSet(&t, {{"_ScreenLayout2", "int", "2"}, {"_Volume", "int", "7"}});
++        spit(cfg, t);
++        t = emptyPrefs();
++        prefSet(&t, seedlessCtrl(seedlessNudges(g, s.w, s.h, true)));
++        spit(ctrl, t);
++    }
++    // What this launch would have recorded for the files as they are.
++    void record() {
++        for (const std::string& f : {cfg, ctrl}) {
++            nanoowned::FileRecord r;
++            r.file = f;
++            r.owner = kOwner;
++            const std::string t = slurp(f);
++            for (const auto& pr : f == cfg ? seedlessConfig(Geometry(), Mode::kHandheld, false, 1, true)
++                                           : seedlessCtrl(SeedlessNudges())) {
++                r.keys.push_back(pr.name);
++                prefGet(t, pr.name, &r.values[pr.name]);
++            }
++            r.keys.push_back("ds:picked");
++            r.values["ds:picked"] = "0";
++            r.sha256 = nanoowned::sha256Hex(t);
++            nanoowned::recordFile(p.sidecar, r);
++        }
++    }
++    // The app's files hold what Nano writes now.
++    void expectNow(Profile pr, bool swap) {
++        const Size s = p.screens.main;
++        const Geometry g = layout(Console::kDs, pr, swap, s.w, s.h);
++        for (const auto& k : seedlessConfig(g, Mode::kHandheld, swap)) EXPECT_EQ(pref(cfg, k.name), k.value) << k.name;
++        for (const auto& k : seedlessCtrl(seedlessNudges(g, s.w, s.h)))
++            EXPECT_NEAR(strtod(pref(ctrl, k.name).c_str(), nullptr), strtod(k.value.c_str(), nullptr), 1e-4) << k.name;
++    }
++};
++}  // namespace
++
++// CU-DS-SIDE-DEFAULT: the files Nano wrote with the formula before (every profile over layout 0 with moves,
++// Auto stacked on 4:3) are Nano's still, on this device (recorded) and from another device's card (nothing
++// recorded, or this device's own record), as the app saved them too. They become the new form.
++TEST(DsLayoutRun, SeedlessDsFilesFromBeforeAreStillNanos) {
++    for (Size here : {Size{640, 480}, Size{720, 720}})
++        for (Size from : {Size{640, 480}, Size{720, 720}, Size{1620, 1080}})
++            for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kStacked, Profile::kStackedBL, Profile::kSide,
++                               Profile::kSideBL})
++                for (bool swap : {false, true})
++                    for (int how = 0; how < 3; how++) {
++                        SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(from.w) + " on "
++                                     + std::to_string(here.w) + " how " + std::to_string(how));
++                        Seedless w(here);
++                        w.choose(pr, swap);
++                        if (how == 2) ASSERT_EQ(run(w.p).ran, Ran::kWritten);   // the new form, then the card's files
++                        w.before(pr, swap, from, true);
++                        if (how == 1) w.record();
++                        const Result r = run(w.p);
++                        EXPECT_NE(r.ran, Ran::kKept) << (r.notes.empty() ? "" : r.notes[0]);
++                        w.expectNow(pr, swap);
++                        EXPECT_FALSE(loadChoices(w.p.choicesFile).kept.count(kSeedlessPkg));
++                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++                    }
++}
++
++// What L3 and R3 left in SeedlessDS is the user's until a pick in Nano, for each layout they work in: it
++// never reads like Nano's own files for another layout or size. In one screen R3
++// changes nothing.
++TEST(DsLayoutRun, SeedlessDsL3AndR3StayUntilAPick) {
++    for (Size s : {Size{640, 480}, Size{720, 720}, Size{1920, 1080}, Size{480, 800}})
++        for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kSide, Profile::kSideBL})
++            for (bool swap : {false, true})
++                for (int key : {3, 5, 8}) {   // L3, R3, both
++                    if (seedlessMoved(layout(Console::kDs, pr, swap, s.w, s.h).profile)) continue;
++                    SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(s.w) + "x"
++                                 + std::to_string(s.h) + " key " + std::to_string(key));
++                    Seedless w(s);
++                    w.choose(pr, swap);
++                    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                    std::string t = slurp(w.cfg);
++                    if (key != 5) prefSet(&t, {{"_ScreenSwap", "boolean", swap ? "false" : "true"}});
++                    if (key != 3)
++                        prefSet(&t, {{"_DefaultLayout", "int", w.pref(w.cfg, "_ScreenLayout2")},
++                                     {"_ScreenLayout2", "int", w.pref(w.cfg, "_DefaultLayout")}});
++                    spit(w.cfg, t);
++                    if (pr == Profile::kSingle && key == 5) {
++                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++                        continue;
++                    }
++                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                    EXPECT_EQ(slurp(w.cfg), t);
++                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                    // A pick in Nano: the profile picked, as Nano writes it.
++                    Choices c = loadChoices(w.p.choicesFile);
++                    cycleSystem(&c, Console::kDs, Item::kSwap);
++                    saveChoices(w.p.choicesFile, c);
++                    EXPECT_NE(run(w.p).ran, Ran::kKept);   // unchanged where L3 had already done the same
++                    w.expectNow(pr, !swap);
++                }
++}
++
++// The user resets the moved screens in SeedlessDS's Edit controls and saves: no moves, as beside Nano's own
++// layouts for another screen, but its settings are still the moved layout's. Theirs until a pick in Nano.
++// (Reset alone clears the file.) With a card's settings of the same layout the same file is Nano's.
++TEST(DsLayoutRun, SeedlessDsMovesResetInTheAppStay) {
++    for (Profile pr : {Profile::kAuto, Profile::kStacked, Profile::kStackedBL})
++        for (bool swap : {false, true})
++            for (bool saved : {false, true}) {
++                SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap" : "") + (saved ? " saved" : ""));
++                Seedless w({720, 720});
++                w.choose(pr, swap);
++                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                std::string t = emptyPrefs();
++                if (saved) prefSet(&t, seedlessCtrl(SeedlessNudges()));
++                spit(w.ctrl, t);
++                EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                EXPECT_EQ(slurp(w.ctrl), t);
++            }
++    // The RG ARC-D's two files on the Cube: Nano's, and stacked again.
++    for (bool swap : {false, true}) {
++        Seedless w({720, 720});
++        w.choose(Profile::kAuto, swap);
++        ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++        const Geometry g = layout(Console::kDs, Profile::kAuto, swap, 640, 480);
++        std::string t = slurp(w.cfg), c = slurp(w.ctrl);
++        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap));
++        prefSet(&c, seedlessCtrl(SeedlessNudges()));
++        spit(w.cfg, t);
++        spit(w.ctrl, c);
++        EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++        w.expectNow(Profile::kAuto, swap);
++    }
++}
++
++// From one of the app's own layouts to a stacked one and back, as docking the Cube does: the moves come and
++// go with it, and the app's own swap is never left on beside them.
++TEST(DsLayoutRun, SeedlessDsBetweenItsOwnAndTheMovedLayouts) {
++    for (bool swap : {false, true}) {
++        Seedless w({720, 720});
++        w.choose(Profile::kAuto, swap);
++        for (Size s : {Size{720, 720}, Size{1920, 1080}, Size{720, 720}, Size{640, 480}}) {
++            SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : ""));
++            w.p.screens.main = s;
++            ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++            w.expectNow(Profile::kAuto, swap);
++            const bool moved = s.w == 720;
++            EXPECT_EQ(w.pref(w.ctrl, "top_scale") + w.pref(w.ctrl, "bot_scale") == "1.01.0", !moved);
++            EXPECT_EQ(w.pref(w.cfg, "_ScreenSwap"), swap && !moved ? "true" : "false");
++        }
++    }
++}
++
++// Azahar with Nano's Auto from before (4:3 stacked, 3:2 stacked), recorded here or brought by a card: still
++// Nano's, and side by side now.
++TEST(DsLayoutRun, AzaharAutoFromBeforeIsStillNanos) {
++    for (Size s : {Size{640, 480}, Size{960, 640}, Size{1620, 1080}})
++        for (bool swap : {false, true}) {
++            // Swapped (the narrower touch screen first), 3:2 was side by side already.
++            if (swap && s.w != 640) continue;
++            for (bool recorded : {false, true}) {
++                SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : "") + (recorded ? " recorded" : ""));
++                World w(kAzaharPkg);
++                w.p.screens = Screens();
++                w.p.screens.main = w.p.screens.panel = s;
++                if (swap) w.pick(Console::k3ds, Item::kSwap);
++                const std::string ini = w.p.azaharUser + "/config/config.ini";
++                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                const std::string now = slurp(ini);
++                EXPECT_EQ(iniGet(now, "Layout", "small_screen_position"), "1");
++                const Geometry g = layout(Console::k3ds, autoProfileBefore(Console::k3ds, swap, s.w, s.h), swap, s.w, s.h);
++                ASSERT_EQ(g.profile, Profile::kStackedBL);
++                std::string old = now;
++                for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini) iniSet(&old, k.section, k.key, k.value);
++                ASSERT_NE(old, now);
++                spit(ini, old);
++                if (recorded) {   // as the Nano before wrote it
++                    nanoowned::FileRecord r;
++                    ASSERT_TRUE(nanoowned::fileRecord(w.p.sidecar, ini, &r));
++                    for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini)
++                        r.values[k.section + "/" + k.key] = k.value;
++                    r.sha256 = nanoowned::sha256Hex(old);
++                    ASSERT_TRUE(nanoowned::recordFile(w.p.sidecar, r));
++                }
++                EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++                EXPECT_EQ(slurp(ini), now);
++                EXPECT_EQ(systemValue(loadChoices(w.p.choicesFile), Console::k3ds, Item::kLayout), "Auto");
++            }
++        }
 +}
 +
 +TEST(DsLayoutRun, SeedlessDsOtherVersionsAreLeftAlone) {
@@ -61966,658 +62419,4 @@ index 00000000000..0b404537a07
 +    EXPECT_EQ(stepsFor(0.001f), 1);
 +    EXPECT_EQ(stepsFor(0.1f), 6);
 +    EXPECT_EQ(stepsFor(5.0f), 6);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-new file mode 100644
-index 00000000000..f82ae488d76
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,648 @@
-+// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
-+// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
-+// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
-+// reads.
-+
-+#include <gtest/gtest.h>
-+
-+#include <stdio.h>
-+#include <sys/stat.h>
-+
-+#include <map>
-+#include <string>
-+#include <vector>
-+
-+#include "NanoDiscs.h"
-+#include "NanoEmuDefs.h"
-+#include "nano_test_fs.h"
-+
-+using namespace android;
-+namespace defs = android::nanoemudefs;
-+
-+namespace {
-+
-+bool writeFile(const std::string& path, const std::string& text, mode_t mode = 0644) {
-+    FILE* f = fopen(path.c_str(), "wb");
-+    if (!f) return false;
-+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-+    return fclose(f) == 0 && ok && chmod(path.c_str(), mode) == 0;
-+}
-+
-+bool mkdirs(const std::string& path) {
-+    for (size_t i = 1; i <= path.size(); i++)
-+        if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
-+    struct stat st;
-+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-+}
-+
-+// The user's folder, as Linux gives it (nanolinux::kUserDefinitionsDir).
-+const char kUserDir[] = "/storage/.config/thimsy/emulators";
-+
-+const char kPpsspp[] = R"({
-+  "schema": 1,
-+  "id": "ppsspp",
-+  "name": "PPSSPP",
-+  "kind": "standalone",
-+  "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
-+  "systems": ["PSP"],
-+  "extensions": ["iso", ".CSO", ".pbp", ".iso"],
-+  "config": {"home": "/storage/.config/ppsspp", "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"},
-+  "bios": [{"slot": "ppsspp_font", "dir": "{card}/emulator_config/ppsspp/PSP/flash0/font",
-+            "no_card_dir": "{home}/PSP/flash0/font"}],
-+  "devices": {"not_families": ["rk3326"], "min_ram_mb": 1024},
-+  "launch": {"linux": [{
-+    "id": "ppsspp",
-+    "argv": ["/usr/bin/ppsspp", "--fullscreen", "{file.path}"],
-+    "env": {"HOME": "/storage", "SDL_VIDEO_DRIVER": "kmsdrm"},
-+    "sdl": true,
-+    "rotation": {"mode": "sdl"},
-+    "first_frame_timeout_s": 30,
-+    "close": {"step": "sigterm", "grace_ms": 4000},
-+    "exit_key": "hotkey+start"
-+  }]},
-+  "actions": {"save_state": {"driver": "key", "key": "F2"}}
-+})";
-+
-+const char kRetroarch[] = R"({
-+  "schema": 1,
-+  "id": "retroarch",
-+  "name": "RetroArch",
-+  "kind": "retroarch",
-+  "packages": ["com.retroarch.aarch64"],
-+  "systems": ["nes", "psx"],
-+  "extensions": "core_info",
-+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
-+  "launch": {"linux": [{
-+    "id": "retroarch",
-+    "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}",
-+             "{file.path}"],
-+    "core_file": "{core}_libretro.so",
-+    "frontend": "libretro",
-+    "hook": "linked",
-+    "close": {"step": "retroarch_quit"}
-+  }]}
-+})";
-+
-+std::string withEntryKey(const std::string& key, const std::string& value) {
-+    return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/x", "{file.path}"], ")") + key + "\": " + value + "}]}}";
-+}
-+
-+std::string refusal(const std::string& text, defs::Origin origin = defs::Origin::Image) {
-+    defs::Definition d;
-+    std::string error;
-+    if (defs::parse(text, origin, &d, &error, origin == defs::Origin::User ? kUserDir : "")) return "(accepted)";
-+    return error;
-+}
-+
-+}  // namespace
-+
-+TEST(NanoEmuDefs, ReadsAStandalone) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_EQ("ppsspp", d.id);
-+    EXPECT_EQ("PPSSPP", d.name);
-+    EXPECT_EQ(defs::Kind::Standalone, d.kind);
-+    EXPECT_EQ((std::vector<std::string>{"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}), d.packages);
-+    EXPECT_EQ((std::vector<std::string>{"psp"}), d.systems);   // lower case
-+    // Lower case, with the dot, each once, in the file's order.
-+    EXPECT_EQ((std::vector<std::string>{".iso", ".cso", ".pbp"}), d.extensions);
-+    EXPECT_EQ("/storage/.config/ppsspp", d.configHome);
-+    ASSERT_EQ(1u, d.bios.size());
-+    EXPECT_EQ("ppsspp_font", d.bios[0].slot);
-+    EXPECT_EQ("{home}/PSP/flash0/font", d.bios[0].noCardDir);
-+    EXPECT_EQ((std::vector<std::string>{"rk3326"}), d.devices.notFamilies);
-+    EXPECT_EQ(1024, d.devices.minRamMb);
-+    ASSERT_EQ(1u, d.launch.size());
-+    const defs::LinuxLaunch& e = d.launch[0];
-+    EXPECT_EQ("/usr/bin/ppsspp", e.argv[0]);
-+    ASSERT_EQ(2u, e.env.size());
-+    EXPECT_EQ("HOME", e.env[0].first);   // in the file's order
-+    EXPECT_FALSE(e.hookStated);   // W40-D15c: launch.json leaves it out
-+    EXPECT_EQ(defs::Hook::Preload, e.hook);   // the default
-+    EXPECT_EQ(defs::Display::Kms, e.display);
-+    EXPECT_TRUE(e.sdl);
-+    EXPECT_EQ("sdl", e.rotation.mode);
-+    EXPECT_EQ(30, e.firstFrameTimeoutS);
-+    EXPECT_EQ(defs::CloseStep::Sigterm, e.close.step);
-+    EXPECT_EQ(4000, e.close.graceMs);
-+    EXPECT_FALSE(e.close.clean);   // the default: Close Game stops it at once
-+    EXPECT_EQ("hotkey+start", e.exitKey);
-+    EXPECT_FALSE(e.frontendLibretro);
-+}
-+
-+TEST(NanoEmuDefs, ReadsRetroArchAsTheLibretroFrontend) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_EQ(defs::Kind::RetroArch, d.kind);
-+    EXPECT_TRUE(d.extensionsFromCoreInfo);
-+    EXPECT_TRUE(d.extensions.empty());
-+    EXPECT_EQ("/usr/share/libretro/info", d.coreInfoDir);
-+    ASSERT_EQ(1u, d.launch.size());
-+    EXPECT_TRUE(d.launch[0].frontendLibretro);
-+    EXPECT_EQ(defs::Hook::Linked, d.launch[0].hook);
-+    EXPECT_EQ(defs::CloseStep::RetroarchQuit, d.launch[0].close.step);
-+    EXPECT_EQ(20, d.launch[0].firstFrameTimeoutS);   // the default
-+    EXPECT_EQ("snes9x_libretro.so", defs::coreFileName(d.launch[0], "snes9x"));
-+    std::vector<defs::Definition> all = {d};
-+    EXPECT_EQ(&all[0], defs::libretroFrontend(all));
-+}
-+
-+TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
-+    EXPECT_NE("(accepted)", refusal("[]"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 2, "id": "x", "name": "X", "kind": "app"})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "X!", "name": "X", "kind": "app"})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "emulator"})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app", "extensions": ["a/b"]})"));
-+    // "core_info" only for a RetroArch definition, with its info folder.
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone",
-+                                       "extensions": "core_info"})"));
-+    // A settings-file game list needs the settings file.
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app", "game_list": "scummvm_ini"})"));
-+    // Its own folder and settings file are plain paths: {home} and {config} come from them.
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
-+                                       "config": {"home": "/storage/{card}/x"}})"));
-+    // Entries: unknown keys, a relative or templated program, unknown placeholders, bad values.
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("shell", "true")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("hook", "\"inject\"")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("display", "\"x11\"")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "0")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "1.5")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "key"})")));   // which key?
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "kill"})")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "sigterm", "clean": 1})")));
-+    // RetroArch is never asked by Close Game (OA-80: no save).
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "retroarch_quit", "clean": true})")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which values?
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("core_file", "\"libretro.so\"")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"A": "{nope}"})")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("cwd", "\"relative\"")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("frontend", "\"libretro\"")));   // a standalone, no core_file
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "x", "argv": ["bin/x"]}]}})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "x", "argv": ["/usr/{file.dir}/x"]}]}})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/../x"]}]}})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/x", "{rom}"]}]}})"));
-+    // Two entries of one id; a definition that opens nothing.
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
-+      "launch": {"linux": [{"id": "a", "argv": ["/usr/bin/x"]}, {"id": "a", "argv": ["/usr/bin/y"]}]}})"));
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone",
-+      "launch": {"linux": [{"id": "a", "argv": ["/usr/bin/x"]}]}})"));
-+    // A bios target of a slot the installer does not know.
-+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
-+      "bios": [{"slot": "dolphin", "dir": "/storage/x"}]})"));
-+    // Joey64's 64DD IPL slot (CU-JOEY64-LINUX-6) is one the installer knows.
-+    std::string joey = kPpsspp;
-+    joey.replace(joey.find("\"ppsspp_font\""), std::string("\"ppsspp_font\"").size(), "\"joey64\"");
-+    EXPECT_EQ("(accepted)", refusal(joey));
-+    // The good ones still pass.
-+    EXPECT_EQ("(accepted)", refusal(kPpsspp));
-+    EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
-+}
-+
-+// Flycast's (CU-CLOSE58-1): Close Game asks the program to end and waits for it.
-+TEST(NanoEmuDefs, ACleanCloseIsRead) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(withEntryKey("close", R"({"step": "sigterm", "grace_ms": 5000, "clean": true})"),
-+                            defs::Origin::Image, &d, &error))
-+            << error;
-+    ASSERT_EQ(1u, d.launch.size());
-+    EXPECT_TRUE(d.launch[0].close.clean);
-+    EXPECT_EQ(5000, d.launch[0].close.graceMs);
-+}
-+
-+TEST(NanoEmuDefs, AUserDefinitionKeepsToItsOwn) {
-+    // Not the libretro frontend.
-+    EXPECT_NE("(accepted)", refusal(kRetroarch, defs::Origin::User));
-+    // Its program is the image's or under its own folder.
-+    const std::string own = R"({"schema": 1, "id": "duck", "name": "Duck", "kind": "standalone", "systems": ["psx"],
-+      "launch": {"linux": [{"id": "duck", "argv": [")";
-+    EXPECT_EQ("(accepted)", refusal(own + R"(/usr/bin/duck"]}]}})", defs::Origin::User));
-+    EXPECT_EQ("(accepted)",
-+              refusal(own + R"(/storage/.config/thimsy/emulators/duck/bin/duck"]}]}})", defs::Origin::User));
-+    EXPECT_NE("(accepted)", refusal(own + R"(/storage/roms/duck"]}]}})", defs::Origin::User));
-+    EXPECT_NE("(accepted)",
-+              refusal(own + R"(/storage/.config/thimsy/emulators/other/duck"]}]}})", defs::Origin::User));
-+    // It never changes where libraries come from.
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::User));
-+    EXPECT_EQ("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::Image));
-+}
-+
-+// The picture Applications shows (CU-APP-ICONS).
-+TEST(NanoEmuDefs, AnIconIsAPngOfTheImagesOrTheUsersOwn) {
-+    const auto with = [](const std::string& icon) {
-+        return R"({"schema": 1, "id": "tool", "name": "Tool", "kind": "app", )" + icon +
-+               R"("launch": {"linux": [{"id": "tool", "argv": ["/usr/bin/tool"]}]}})";
-+    };
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(with(R"("icon": "/usr/share/thimsy/app-icons/tool.png", )"), defs::Origin::Image, &d,
-+                            &error)) << error;
-+    EXPECT_EQ("/usr/share/thimsy/app-icons/tool.png", d.icon);
-+    ASSERT_TRUE(defs::parse(with(""), defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_EQ("", d.icon);
-+    // The image's is checked at the build; a bad one there is a mistake to hear of.
-+    for (const char* bad : {R"("icon": "tool.png", )", R"("icon": "/usr/share/tool.svg", )", R"("icon": 3, )",
-+                            R"("icon": "/data/tool.png", )", R"("icon": "/usr/../data/tool.png", )"})
-+        EXPECT_NE("(accepted)", refusal(with(bad))) << bad;
-+    // A user's may be in its own folder; one that breaks the rule is left out, and the app stays.
-+    const std::string own = "/storage/.config/thimsy/emulators/tool/icon.png";
-+    ASSERT_TRUE(defs::parse(with(R"("icon": ")" + own + R"(", )"), defs::Origin::User, &d, &error,
-+                            kUserDir)) << error;
-+    EXPECT_EQ(own, d.icon);
-+    EXPECT_TRUE(d.notes.empty());
-+    ASSERT_TRUE(defs::parse(with(R"("icon": "/storage/.config/thimsy/emulators/other/icon.png", )"),
-+                            defs::Origin::User, &d, &error, kUserDir)) << error;
-+    EXPECT_EQ("", d.icon);
-+    EXPECT_EQ(1u, d.notes.size());
-+}
-+
-+TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
-+    nanotest::TempDir dir("emudefs");
-+    ASSERT_FALSE(dir.path().empty());
-+    const std::string root = dir.path();
-+    ASSERT_TRUE(mkdirs(root + defs::kImageDir));
-+    ASSERT_TRUE(mkdirs(root + kUserDir));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/retroarch.json", kRetroarch));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/broken.json", "{"));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/README.md", "not a definition"));
-+    // The user's: one of its own, one that takes an image definition's id.
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/duck.json", R"({"schema": 1, "id": "duck", "name": "Duck",
-+      "kind": "standalone", "systems": ["psx"], "launch": {"linux": [{"id": "duck", "argv": ["/usr/bin/duck"]}]}})"));
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json", R"({"schema": 1, "id": "ppsspp", "name": "My PPSSPP",
-+      "kind": "standalone", "packages": ["my.ppsspp"], "systems": ["psp"],
-+      "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/my-ppsspp"]}]}})"));
-+    ASSERT_TRUE(mkdirs(root + "/usr/bin"));
-+    ASSERT_TRUE(writeFile(root + "/usr/bin/my-ppsspp", "#!/bin/sh\n", 0755));
-+    // A file not named after its id, and one with the libretro frontend's: both refused.
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp2.json", kPpsspp));
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/retroarch.json", R"({"schema": 1, "id": "retroarch", "name": "Mine",
-+      "kind": "standalone", "systems": ["nes"], "launch": {"linux": [{"id": "ra", "argv": ["/usr/bin/duck"]}]}})"));
-+
-+    defs::LoadOptions o;
-+    o.root = root;
-+    o.userDirs = {kUserDir};
-+    const defs::LoadResult r = defs::load(o);
-+    ASSERT_EQ(3u, r.defs.size());
-+    EXPECT_EQ("ppsspp", r.defs[0].id);   // the image's first, in name order
-+    EXPECT_EQ("retroarch", r.defs[1].id);
-+    EXPECT_EQ("duck", r.defs[2].id);
-+    EXPECT_EQ(defs::Origin::User, r.defs[2].origin);
-+    // The user's ppsspp is in the shipped one's place, and still found by the shipped one's package.
-+    EXPECT_EQ("My PPSSPP", r.defs[0].name);
-+    EXPECT_EQ(defs::Origin::User, r.defs[0].origin);
-+    EXPECT_EQ(std::string(kUserDir) + "/ppsspp.json", r.defs[0].file);
-+    EXPECT_EQ(std::string(defs::kImageDir) + "/ppsspp.json", r.defs[0].replaces);
-+    EXPECT_EQ("my.ppsspp", r.defs[0].packages[0]);
-+    EXPECT_EQ(&r.defs[0], defs::byPackage(r.defs, "org.ppsspp.ppsspp"));
-+    EXPECT_EQ("", r.defs[2].replaces);
-+    EXPECT_EQ(defs::Origin::Image, r.defs[1].origin);
-+    EXPECT_EQ(&r.defs[1], defs::libretroFrontend(r.defs));
-+    ASSERT_EQ(3u, r.errors.size());
-+    EXPECT_NE(std::string::npos, r.errors[0].find("broken.json"));
-+    EXPECT_NE(std::string::npos, r.errors[1].find("ppsspp2.json"));
-+    EXPECT_NE(std::string::npos, r.errors[1].find("must be named ppsspp.json"));
-+    EXPECT_NE(std::string::npos, r.errors[2].find("cannot be replaced"));
-+}
-+
-+namespace {
-+
-+// A root with the shipped PPSSPP and the user's folder, for what one user file changes.
-+struct UsersFile {
-+    nanotest::TempDir dir{"emudefs_user"};
-+    std::string root = dir.path();
-+
-+    UsersFile() {
-+        if (root.empty()) return;
-+        mkdirs(root + defs::kImageDir);
-+        mkdirs(root + kUserDir);
-+        mkdirs(root + "/usr/bin");
-+        writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp);
-+        writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0755);
-+    }
-+    defs::LoadResult load(const std::string& name, const std::string& text) {
-+        EXPECT_TRUE(writeFile(root + kUserDir + "/" + name, text));
-+        defs::LoadOptions o;
-+        o.root = root;
-+        o.userDirs = {kUserDir};
-+        return defs::load(o);
-+    }
-+};
-+
-+bool says(const std::vector<std::string>& lines, const std::string& what) {
-+    for (const std::string& l : lines)
-+        if (l.find(what) != std::string::npos) return true;
-+    return false;
-+}
-+
-+}  // namespace
-+
-+// PR 160: a user's file with a shipped id takes its place only when it can start.
-+TEST(NanoEmuDefs, AHalfMadeReplacementLeavesTheShippedOne) {
-+    UsersFile u;
-+    ASSERT_FALSE(u.root.empty());
-+    // No launch entry yet, or the key mistyped.
-+    defs::LoadResult r = u.load("ppsspp.json", R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone",
-+      "systems": ["psp"], "lunch": {}})");
-+    ASSERT_EQ(1u, r.defs.size());
-+    EXPECT_EQ("PPSSPP", r.defs[0].name);
-+    EXPECT_TRUE(defs::installed(r.defs[0], u.root));
-+    EXPECT_TRUE(says(r.errors, "no launch.linux entry; the shipped \"ppsspp\" stays"));
-+    // The program is there but was copied without its executable bit.
-+    const std::string own = std::string(kUserDir) + "/ppsspp";
-+    ASSERT_TRUE(mkdirs(u.root + own));
-+    ASSERT_TRUE(writeFile(u.root + own + "/ppsspp", "#!/bin/sh\n", 0644));
-+    const std::string mine = R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone", "systems": ["psp"],
-+      "colour": "red", "launch": {"linux": [{"id": "p", "argv": [")" + own + R"(/ppsspp", "{file.path}"]}]}})";
-+    r = u.load("ppsspp.json", mine);
-+    ASSERT_EQ(1u, r.defs.size());
-+    EXPECT_EQ("PPSSPP", r.defs[0].name);
-+    EXPECT_TRUE(says(r.errors, "chmod +x"));
-+    ASSERT_EQ(0, chmod((u.root + own + "/ppsspp").c_str(), 0755));
-+    r = u.load("ppsspp.json", mine);
-+    ASSERT_EQ(1u, r.defs.size());
-+    EXPECT_EQ("Mine", r.defs[0].name);
-+    EXPECT_TRUE(r.errors.empty());
-+    EXPECT_TRUE(says(r.notes, "unknown key \"colour\""));   // a replacement's notes are kept too
-+}
-+
-+// PR 160: what a user's definition says to no effect is said in the log.
-+TEST(NanoEmuDefs, AUsersDefinitionWithNoEffectSaysWhy) {
-+    UsersFile u;
-+    ASSERT_FALSE(u.root.empty());
-+    // It claims PPSSPP's package: that keeps starting PPSSPP, and this one keeps its other name.
-+    const defs::LoadResult r = u.load("duck.json", R"({"schema": 1, "id": "duck", "name": "Duck", "kind": "standalone",
-+      "packages": ["org.ppsspp.ppsspp", "com.example.duck"], "systems": ["psp"], "extention": [".iso"],
-+      "defaults": [{"system": "psp"}], "launch": {"linux": [{"id": "d", "argv": ["/usr/bin/duck"]}]}})");
-+    ASSERT_EQ(2u, r.defs.size());
-+    EXPECT_EQ((std::vector<std::string>{"com.example.duck"}), r.defs[1].packages);
-+    EXPECT_EQ("ppsspp", defs::byPackage(r.defs, "org.ppsspp.ppsspp")->id);
-+    EXPECT_TRUE(r.errors.empty());
-+    ASSERT_EQ(3u, r.notes.size());
-+    EXPECT_TRUE(says(r.notes, "duck.json: unknown key \"extention\""));
-+    EXPECT_TRUE(says(r.notes, "package \"org.ppsspp.ppsspp\" is already \"ppsspp\"'s"));
-+    EXPECT_TRUE(says(r.notes, "/usr/bin/duck is not there"));
-+}
-+
-+TEST(NanoEmuDefs, SafeModeLoadsOnlyTheImagesAndNoPorts) {
-+    nanotest::TempDir dir("emudefs_safe");
-+    const std::string root = dir.path();
-+    ASSERT_TRUE(mkdirs(root + defs::kImageDir));
-+    ASSERT_TRUE(mkdirs(root + kUserDir));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp));
-+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/portmaster.json", R"({"schema": 1, "id": "portmaster",
-+      "name": "Ports", "kind": "port", "systems": ["ports"], "extensions": [".sh"],
-+      "launch": {"linux": [{"id": "port", "argv": ["/usr/bin/thimsy-port", "{file.path}"]}]}})"));
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/duck.json", R"({"schema": 1, "id": "duck", "name": "Duck",
-+      "kind": "standalone", "systems": ["psx"], "launch": {"linux": [{"id": "duck", "argv": ["/usr/bin/duck"]}]}})"));
-+    ASSERT_TRUE(writeFile(root + kUserDir + "/myport.json", R"({"schema": 1, "id": "myport", "name": "Mine",
-+      "kind": "port", "systems": ["ports"], "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/thimsy-port"]}]}})"));
-+
-+    defs::LoadOptions o;
-+    o.root = root;
-+    o.userDirs = {kUserDir};
-+    EXPECT_EQ(4u, defs::load(o).defs.size());   // a normal boot: all four
-+
-+    o.safeMode = true;
-+    const defs::LoadResult safe = defs::load(o);
-+    ASSERT_EQ(1u, safe.defs.size());   // the image's, without its port; nothing of the user's
-+    EXPECT_EQ("ppsspp", safe.defs[0].id);
-+    EXPECT_TRUE(safe.errors.empty());   // set aside, not refused
-+
-+    EXPECT_TRUE(defs::safeModeOn("1"));
-+    EXPECT_TRUE(defs::safeModeOn("TRUE"));
-+    EXPECT_FALSE(defs::safeModeOn(""));
-+    EXPECT_FALSE(defs::safeModeOn("0"));
-+}
-+
-+TEST(NanoEmuDefs, FindsByPackageIdAndPortableKey) {
-+    std::vector<defs::Definition> all(2);
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &all[0], &error)) << error;
-+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &all[1], &error)) << error;
-+    EXPECT_EQ(&all[0], defs::byPackage(all, "org.ppsspp.ppssppgold"));
-+    EXPECT_EQ(&all[0], defs::byPackage(all, "ppsspp"));
-+    EXPECT_EQ(&all[0], defs::byPackage(all, "emu:ppsspp"));
-+    EXPECT_EQ(&all[1], defs::byPackage(all, "com.retroarch.aarch64"));
-+    EXPECT_EQ(nullptr, defs::byPackage(all, "org.scummvm.scummvm"));
-+    EXPECT_EQ(nullptr, defs::byPackage(all, ""));
-+    EXPECT_EQ(&all[1], defs::byId(all, "retroarch"));
-+}
-+
-+TEST(NanoEmuDefs, ShowsAnEmulatorOnlyWhereTheDeviceMayRunIt) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_TRUE(defs::visibleOn(d, {"rk3566", 2048}));
-+    EXPECT_FALSE(defs::visibleOn(d, {"RK3326", 2048}));   // a family it is never on
-+    EXPECT_FALSE(defs::visibleOn(d, {"rk3566", 512}));    // too little memory
-+    EXPECT_TRUE(defs::visibleOn(d, {"", 0}));             // nothing known: nothing hides it
-+    d.devices.families = {"rk3588"};
-+    EXPECT_FALSE(defs::visibleOn(d, {"rk3566", 2048}));   // only on the families it lists
-+    EXPECT_TRUE(defs::visibleOn(d, {"rk3588", 8192}));
-+}
-+
-+TEST(NanoEmuDefs, InstalledMeansItsProgramCanRun) {
-+    nanotest::TempDir dir("emudefs_bin");
-+    const std::string root = dir.path();
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_FALSE(defs::installed(d, root));
-+    ASSERT_TRUE(mkdirs(root + "/usr/bin"));
-+    ASSERT_TRUE(writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0644));
-+    EXPECT_FALSE(defs::installed(d, root));   // not executable
-+    ASSERT_EQ(0, chmod((root + "/usr/bin/ppsspp").c_str(), 0755));
-+    EXPECT_TRUE(defs::installed(d, root));
-+    defs::Definition none;
-+    EXPECT_FALSE(defs::installed(none, root));   // no Linux entry: Android's alone
-+}
-+
-+TEST(NanoEmuDefs, FillsTheArgvTokenByToken) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &d, &error)) << error;
-+    std::map<std::string, std::string> vars = {
-+        {"core.path", "/usr/lib/libretro/snes9x_libretro.so"}, {"config", "/storage/.config/retroarch/retroarch.cfg"},
-+        {"append", "/run/thimsy/append.cfg"}, {"file.path", "/storage/roms/snes/Two Words.sfc"}};
-+    std::vector<std::string> argv;
-+    ASSERT_TRUE(defs::argvFor(d.launch[0], vars, &argv, &error)) << error;
-+    ASSERT_EQ(8u, argv.size());
-+    EXPECT_EQ("/usr/bin/retroarch", argv[0]);
-+    EXPECT_EQ("/usr/lib/libretro/snes9x_libretro.so", argv[2]);
-+    EXPECT_EQ("/storage/roms/snes/Two Words.sfc", argv[7]);   // one argument, spaces and all
-+    vars.erase("append");
-+    EXPECT_FALSE(defs::argvFor(d.launch[0], vars, &argv, &error));
-+    EXPECT_NE(std::string::npos, error.find("{append}"));
-+    std::string out;
-+    ASSERT_TRUE(defs::expand("--config={config}", {{"config", "/a b.ini"}}, &out, &error));
-+    EXPECT_EQ("--config=/a b.ini", out);
-+}
-+
-+TEST(NanoEmuDefs, NamesCores) {
-+    EXPECT_EQ("snes9x", defs::coreFromPath("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
-+    EXPECT_EQ("pcsx_rearmed", defs::coreFromPath("pcsx_rearmed_libretro.so"));
-+    EXPECT_EQ("mesen", defs::coreFromPath("mesen"));
-+    EXPECT_EQ("", defs::coreFromPath(".so"));
-+    EXPECT_EQ("", defs::coreFromPath("../x y_libretro.so"));
-+}
-+
-+// W40-D2d: an info file's corename, the library_name a core's options file is named by.
-+TEST(NanoEmuDefs, ReadsAValueFromAnInfoFile) {
-+    std::string v;
-+    EXPECT_TRUE(defs::coreInfoValue("display_name = \"x\"\r\ncorename_note = \"y\"\n  corename = \"Beetle PSX HW\"  \r\n",
-+                                    "corename", &v));
-+    EXPECT_EQ("Beetle PSX HW", v);
-+    EXPECT_TRUE(defs::coreInfoValue("corename = plain\n", "corename", &v));
-+    EXPECT_EQ("plain", v);
-+    EXPECT_FALSE(defs::coreInfoValue("corename_x = \"a\"\ndisplay_name = \"b\"\n", "corename", &v));
-+}
-+
-+TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
-+    EXPECT_EQ((std::vector<std::string>{".bin", ".cue", ".m3u", ".pbp"}),
-+              defs::parseCoreInfoExtensions("display_name = \"Sony - PlayStation (PCSX ReARMed)\"\r\n"
-+                                            "supported_extensions_note = \"x\"\n"
-+                                            "supported_extensions = \"BIN|cue|m3u||pbp|cue\"\n"));
-+    EXPECT_TRUE(defs::parseCoreInfoExtensions("corename = \"x\"\n").empty());
-+
-+    nanotest::TempDir dir("emudefs_info");
-+    const std::string root = dir.path();
-+    ASSERT_TRUE(mkdirs(root + "/usr/share/libretro/info"));
-+    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/pcsx_rearmed_libretro.info",
-+                          "supported_extensions = \"bin|cue|img|mdf|pbp|toc|cbn|m3u|chd|iso|exe\"\n"));
-+    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/discsonly_libretro.info",
-+                          "supported_extensions = \"cue|iso|mds|ccd|zip|chd\"\n"));
-+    defs::Definition ra;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &ra, &error)) << error;
-+
-+    // The multi-disc rule (nano-144 e78560cd, NanoDiscs): a core that opens .m3u gets the playlist,
-+    // any other gets the chosen disc's own file.
-+    const std::string pcsx = defs::joinExtensions(defs::extensionsFor(ra, "pcsx_rearmed_libretro_android.so", root));
-+    EXPECT_TRUE(nanodiscs::extsAccept(pcsx, "/storage/roms/psx/Game.m3u"));
-+    // discsonly: a test core whose info lists no .m3u (Android dropped YabaSanshiro at yaba49).
-+    const std::string yaba = defs::joinExtensions(defs::extensionsFor(ra, "discsonly_libretro_android.so", root));
-+    EXPECT_FALSE(yaba.empty());
-+    EXPECT_FALSE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game.m3u"));
-+    EXPECT_TRUE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game (Disc 1).cue"));
-+    // No info file: nothing known.
-+    EXPECT_TRUE(defs::extensionsFor(ra, "opera_libretro_android.so", root).empty());
-+
-+    // A standalone's are its own list.
-+    defs::Definition pp;
-+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &pp, &error)) << error;
-+    EXPECT_EQ(".iso,.cso,.pbp", defs::joinExtensions(defs::extensionsFor(pp, "", root)));
-+}
-+
-+namespace {
-+
-+std::string configRotation(const std::string& values, const std::string& file = "") {
-+    return withEntryKey("rotation", R"({"mode": "config")" + (file.empty() ? "" : ", \"file\": \"" + file + "\"")
-+                                    + ", \"values\": " + values + "}");
-+}
-+
-+const char kFourRotations[] = R"({"0": {"scummvm": {"rotation_mode": "0"}},
-+    "90": {"scummvm": {"rotation_mode": "270"}, "extra": {"x": "1"}},
-+    "180": {"scummvm": {"rotation_mode": "180"}}, "270": {"scummvm": {"rotation_mode": "90"}}})";
-+
-+}  // namespace
-+
-+// W40-D2e: a config rotation names its file and the settings for each of the four rotations.
-+TEST(NanoEmuDefs, ReadsAConfigRotation) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(configRotation(kFourRotations), defs::Origin::Image, &d, &error)) << error;
-+    const defs::Rotation& r = d.launch[0].rotation;
-+    EXPECT_EQ("config", r.mode);
-+    EXPECT_EQ("{config}", r.file);   // the default
-+    ASSERT_EQ(4u, r.values.size());
-+    ASSERT_EQ(2u, r.values.at(90).size());
-+    EXPECT_EQ("scummvm", r.values.at(90)[0].section);
-+    EXPECT_EQ("rotation_mode", r.values.at(90)[0].key);
-+    EXPECT_EQ("270", r.values.at(90)[0].value);
-+    EXPECT_EQ("extra", r.values.at(90)[1].section);
-+    ASSERT_TRUE(defs::parse(configRotation(kFourRotations, "{home}/x.ini"), defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
-+}
-+
-+// CU-APPS-TURN-5: SDL turns the window, and the program's own turn is written as off.
-+TEST(NanoEmuDefs, ReadsAnSdlRotationWithSettings) {
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )") + kFourRotations + "}"),
-+                            defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_EQ("sdl", d.launch[0].rotation.mode);
-+    EXPECT_EQ("{config}", d.launch[0].rotation.file);
-+    EXPECT_EQ(4u, d.launch[0].rotation.values.size());
-+}
-+
-+TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
-+    // Every rotation given; only the four.
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}, "45": {"s": {"k": "4"}}})")));
-+    // Names and values: no brackets, no '=' or newline, strings only, something set.
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s]": {"k": "0"}}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k=x": "0"}}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0\nx"}}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": 0}}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {}, "90": {"s": {"k": "1"}},
-+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
-+    // The file: an absolute path or a placeholder's.
-+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
-+    // Modes none and hook take neither key, sdl only a whole set; a user definition never writes a file.
-+    for (const char* mode : {"none", "hook"})
-+        EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": ")") + mode
-+                                                     + R"(", "values": )" + kFourRotations + "}"))) << mode;
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "file": "/x.ini"})")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", std::string(R"({"mode": "sdl", "values": )")
-+                                                 + kFourRotations + "}"), defs::Origin::User));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
-+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
-+    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
-+}
-+
-+// CU-BROWSER: "browser": true (kind app only) and {url} as a whole argv item, filled with the page
-+// as one argument or dropped when the launch has none.
-+TEST(NanoEmuDefs, BrowserDefinitionAndUrlPlaceholder) {
-+    const char* kCog = R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
-+        "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"]}]}})";
-+    defs::Definition d;
-+    std::string error;
-+    ASSERT_TRUE(defs::parse(kCog, defs::Origin::Image, &d, &error)) << error;
-+    EXPECT_TRUE(d.browser);
-+    std::vector<std::string> argv;
-+    ASSERT_TRUE(defs::argvFor(d.launch[0], {{"url", "https://example.com/a b"}}, &argv, &error)) << error;
-+    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start", "https://example.com/a b"}));
-+    ASSERT_TRUE(defs::argvFor(d.launch[0], {}, &argv, &error)) << error;
-+    EXPECT_EQ(argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start"}));   // dropped, not empty
-+    EXPECT_FALSE(defs::knownPlaceholder("url"));
-+
-+    auto variant = [](const std::string& kind, const std::string& browser, const std::string& argvJson,
-+                      const std::string& envJson = "{}") {
-+        return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": )") + kind +
-+               R"(, "browser": )" + browser + R"(, "systems": ["nes"], "launch": {"linux": [{"id": "a", "argv": )" +
-+               argvJson + R"(, "env": )" + envJson + "}]}}";
-+    };
-+    // {url} only in a browser app definition, as a whole item, never in env.
-+    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}"])")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x", "{url}"])")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("standalone")", "true", R"(["/usr/bin/x", "{url}"])")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "--url={url}"])")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x", "{url}/y"])")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", "true", R"(["/usr/bin/x"])", R"({"U": "{url}"})")));
-+    EXPECT_NE("(accepted)", refusal(variant(R"("app")", R"("yes")", R"(["/usr/bin/x"])")));
-+    EXPECT_EQ("(accepted)", refusal(variant(R"("app")", "false", R"(["/usr/bin/x"])")));
 +}

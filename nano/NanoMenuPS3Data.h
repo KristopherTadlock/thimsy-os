@@ -162,7 +162,6 @@ static const Ps3DataItem kThemeSettingsCh[] = {
   {"Day/Night",22,"Sets the time-of-day lighting (day, dusk, night or automatic).",nullptr,1,nullptr,0},
   {"Home Theme",22,"Switches the home screen between Thimsy XMB, DSi Menu and Minima. Applying restarts the home screen.","Thimsy XMB",1,nullptr,0},
   {"ES-DE Media Folder",62,"Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).","Default",1,nullptr,0},
-  {"Settings Theme",22,"Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.","Thimsy XMB",1,nullptr,0},
   {"Video Audio",22,"Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.","On",1,nullptr,0},
   {"Startup Sound",22,"Custom / ES-DE theme only: plays a short startup sound as the home screen appears when the device starts. Turn off for a silent start.","On",1,nullptr,0},
   {"Startup Menu",22,"Chooses what the home opens on boot or restart: a game system's game list (e.g. jump straight into NDS), a top-level category such as Game, or the Default view. Takes effect on the next boot.","Default",1,nullptr,0},

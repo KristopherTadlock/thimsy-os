@@ -315,6 +315,8 @@ struct BrowserRow {
     std::string control;      // "BTN_A", "BTN_TL", "LSTICK", "DPAD", "START", "SELECT+BTN_TL" ...
     std::string action;       // English
     std::string cursorAction; // in cursor mode, "" = same
+    std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
+                              // with this one only is that browser's alone
 };
 struct Catalog {
     std::map<std::string, Drawing> drawings;
@@ -362,7 +364,7 @@ struct ContextInputs {
     std::string defaultBrowserPkgs;
     std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
     bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
-    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
+    bool browserNoBookmarks = false; // Linux's Cog: Select greyed "Not in this browser", Y its own action
     std::vector<ProfileRef> profiles;
     // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
     // profile is emulator "portmaster". "" (Android): none is.
