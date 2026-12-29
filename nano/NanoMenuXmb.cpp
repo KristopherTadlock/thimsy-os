@@ -4188,25 +4188,27 @@ bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmu
 }
 
 // RetroArch's disc index file for a playlist it is handed (as apps see it: /sdcard/...), in the save
-// folder retroarch.cfg gives it; "" when that folder is not known.
-std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo) {
+// folder retroarch.cfg gives it; "" when that folder is not known. *how: those settings.
+std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo, nanodiscs::SaveDir* how) {
     const std::string content = nanolaunch::appVisiblePath(m3u);
     nanodiscs::SaveDir dir;
     dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
     nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
-    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
+    if (dir.sortByCore) dir.library = raCoreLibrary(coreSo);
+    if (how) *how = dir;
     return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
 }
 
 // The playlist's auto save state (RetroArch's resume point) as apps see it, in the state folder
-// retroarch.cfg gives it; "" when that folder is not known.
-std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo) {
+// retroarch.cfg gives it; "" when that folder is not known. *how: those settings.
+std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo, nanodiscs::SaveDir* how) {
     const std::string content = nanolaunch::appVisiblePath(m3u);
     nanodiscs::SaveDir dir;
     dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
     dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
     nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
-    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
+    if (dir.sortByCore) dir.library = raCoreLibrary(coreSo);
+    *how = dir;
     return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 }
 
@@ -4303,6 +4305,11 @@ int NanoMenu::discWriteIndex(const DiscIndexWrite& w, int lockWaitMs) {
     if (w.path.empty() || w.disc < 0 || w.disc >= (int)w.discs.size()) return EINVAL;
     nanora::RaConfigLock lock(lockWaitMs);
     if (lock.busy()) return EWOULDBLOCK;
+    // RetroArch makes the folder it sorts into at the first game saved there. Without it the disc would start on
+    // its own, with its saves under its own name.
+    const std::string folder = w.path.substr(0, w.path.find_last_of('/'));
+    if (w.sortedFolders > 1) nanora::raMakeDirLike(folder.substr(0, folder.find_last_of('/')));
+    if (w.sortedFolders > 0) nanora::raMakeDirLike(folder);
     const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
     return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
                                  [](bool, const std::string&) { return true; });
@@ -4324,6 +4331,7 @@ static long long discMtimeNs(const std::string& path) {
 
 int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
     int stateDisc = w.stateDisc;
+    DiscIndexWrite left = w;   // with the disc index file as the game that closed left it
     if (afterClose) {
         // RetroArch rewrote the file as it closed when it now names another disc than Nano wrote, or
         // was written since (to the nanosecond where the card keeps it: the close can land within the
@@ -4332,8 +4340,9 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
         const int idx = nanodiscs::readLdci(w.path, &t);
         const bool rewritten = w.writtenNs > 0 ? discMtimeNs(w.path) != w.writtenNs
                                                : w.writtenTime > 0 && t > w.writtenTime;
-        if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;
+        if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = left.ldciIndex = idx; left.ldciTime = t; }
     }
+    stateDisc = nanodiscs::settledStateDisc(w, stateDisc, left.ldciTime);
     const int err = discWriteIndex(w, afterClose ? kDiscLockWaitWorkerMs : kDiscLockWaitMs);
     if (err) return err;   // the disc is launched on its own: the playlist's state is not involved
     int after = stateDisc, result = 0;
@@ -4341,7 +4350,7 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
         errno = 0;
         // The states are read first (a state's own content names its disc): what they hold wins over
         // the record's word and the disc index file's, which only guess (nanodiscs::swapState).
-        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs);
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.keepUnknown);
         const int swapErr = errno;
         if (s.realDisc >= 0 && s.realDisc != stateDisc)
             ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", w.m3u.c_str(), s.realDisc + 1, stateDisc + 1);
@@ -4369,7 +4378,7 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
     // The record follows the disc index file just written, so its time is not taken for RetroArch's.
     long long ldciTime = -1;
     nanodiscs::readLdci(w.path, &ldciTime);
-    if (!nanodiscs::writeRecord(kDiscRecordFile, w.m3u, w.disc, -1, after, ldciTime > 0 ? ldciTime : 0))
+    if (!nanodiscs::writeRecord(kDiscRecordFile, w.m3u, w.disc, -1, after, ldciTime > 0 ? ldciTime : 0, &left))
         ALOGW("NanoMenu: cannot record the resume point of %s", w.m3u.c_str());
     return result;
 }
@@ -4396,29 +4405,40 @@ bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, cons
         showRomMissingMsg(discs[disc].label);
         return false;
     }
+    const long long lastLaunch = nanodiscs::readRecordEntry(kDiscRecordFile, m3u).time;
     if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc)) ALOGW("NanoMenu: cannot record the disc of %s", m3u.c_str());
     if (raM3u) {
         // The disc as the core names it: its line joined to the folder of the path RetroArch is handed,
         // spelt as RetroArch's own file from an earlier game spells it.
         const std::vector<nanodiscs::Disc> asCore = nanodiscs::readPlaylist(m3u, nanolaunch::appVisiblePath(m3u));
-        const std::string ldci = discLdciPath(m3u, coreSo);
+        nanodiscs::SaveDir saves, states;
+        const std::string ldci = discLdciPath(m3u, coreSo, &saves), state = discStatePath(m3u, coreSo, &states);
+        DiscIndexWrite w;
+        w.m3u = m3u;
+        if (!state.empty()) w.statePath = discRawPath(state);
+        w.sortedFolders = (saves.sortByContent ? 1 : 0) + (saves.sortByCore ? 1 : 0);
+        w.sorted = w.sortedFolders > 0 || states.sortByContent || states.sortByCore;
+        w.lastLaunch = lastLaunch;
+        w.olderKnewState = !nanodiscs::besideContent(states) || (!states.sortByContent && !states.sortByCore);
+        if (ldci.empty() && saves.sortByCore && nanodiscs::besideContent(saves)) {
+            // Saves beside the game, sorted by a core whose folder name is not known: the playlist all the same
+            // (the disc on its own would have other saves), on the disc RetroArch ran last. So nothing is known
+            // of the state either.
+            nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, -1, 0, &w);
+            return true;
+        }
         if (!ldci.empty() && disc < (int)asCore.size()) {
-            DiscIndexWrite w;
             w.path = discRawPath(ldci);
             w.discs = asCore;
             w.disc = disc;
-            w.m3u = m3u;
             // The resume point's disc as it is known now, before this launch rewrites the disc index
             // file (whose index would then be the launch's, not the state's).
-            const std::string state = discStatePath(m3u, coreSo);
             if (!state.empty()) {
-                w.statePath = discRawPath(state);
-                long long t = -1;
-                const int idx = nanodiscs::readLdci(w.path, &t);
-                w.stateDisc = nanodiscs::stateDiscOf(nanodiscs::readRecordEntry(kDiscRecordFile, m3u), idx, t);
-                if (again) {
+                w.stateDisc = nanodiscs::stateDiscNow(kDiscRecordFile, &w);
+                if (again && !w.sorted) {
                     // The overlay records this disc now and settles it only after the game closes: what the
                     // state's own content says goes in the record already (discSettle reads it again then).
+                    // Not when sorted: it is not recorded now, and the game can save another state over this one.
                     const int real = nanodiscs::stateFileDisc(w.statePath, asCore);
                     if (real >= 0 && real != w.stateDisc) {
                         ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", m3u.c_str(), real + 1, w.stateDisc + 1);
@@ -4437,9 +4457,10 @@ bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, cons
                     w.writtenNs = discMtimeNs(w.path);
                     // The record follows Nano's write: should the settle never run (a launch that waits
                     // and is dropped, Nano ending first), a later pick must not take this write for
-                    // RetroArch's (stateDiscOf: a disc index file newer than the record's).
-                    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,
-                                                w.writtenTime > 0 ? w.writtenTime : 0))
+                    // RetroArch's (stateDiscOf: a disc index file newer than the record's). Sorted: nothing is
+                    // known until then, as the game can close on a disc that file no longer says.
+                    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.sorted ? -1 : w.stateDisc,
+                                                w.writtenTime > 0 ? w.writtenTime : 0, &w))
                         ALOGW("NanoMenu: cannot record the resume point of %s", m3u.c_str());
                     *again = std::move(w);
                 }

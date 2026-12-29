@@ -5,6 +5,7 @@
 
 #include "core/Requests.h"
 #include "gtest/gtest.h"
+#include "thimsy/padd_protocol.h"
 
 using namespace thimsy::session;
 
@@ -239,6 +240,15 @@ TEST(Requests, AWakeAskedDuringTheSleepsStepsIsSeen) {
     EXPECT_FALSE(wakeWaits("14:wake", "14:wake"));
     EXPECT_FALSE(wakeWaits("14:wake\n15:perf:stock", "15:perf:stock"));
     EXPECT_FALSE(wakeWaits("", ""));
+}
+
+// padd's key: what was read stays in it, in front of what is new (padd_protocol.h's paddRequestValue).
+TEST(Requests, PaddsLinesAreTakenOnce) {
+    using Lines = std::vector<std::string>;
+    namespace pp = thimsy::padd;
+    const std::string two = pp::paddRequestValue(pp::paddRequestValue("", "pad-shell"), "quit-game");
+    EXPECT_EQ(newRequests(two, ""), (Lines{"1:pad-shell", "2:quit-game"}));
+    EXPECT_EQ(newRequests(pp::paddRequestValue(two, "wake"), lastRequest(two)), (Lines{"3:wake"}));
 }
 
 // One request in the key is RequestFilter's to judge, as ever.

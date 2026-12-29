@@ -106,8 +106,10 @@ impl Pac {
         let mut f = File::open(&self.path)?;
         f.seek(SeekFrom::Start(e.offset))?;
         let mut o = File::create(out).with_context(|| format!("creating {}", out.display()))?;
-        util::copy_exact(&mut f, &mut o, e.size, progress)?;
-        o.sync_all()?;
+        util::copy_exact(&mut f, &mut o, e.size, progress)
+            .with_context(|| format!("copying {} to {}", self.path.display(), out.display()))?;
+        o.sync_all()
+            .with_context(|| format!("writing {}", out.display()))?;
         Ok(())
     }
 

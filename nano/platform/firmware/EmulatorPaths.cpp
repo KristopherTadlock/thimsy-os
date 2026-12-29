@@ -18,6 +18,8 @@
 // constants and checks the shared code used before, moved here verbatim. Nothing here changes what
 // Android does.
 
+#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
+
 #include "platform/seams/EmulatorPaths.h"
 
 #include <dirent.h>

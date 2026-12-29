@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..8e08d9b35c8 100644
+index fabc43cd0d8..980ed2a1560 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1139,7 +1139,7 @@ index fabc43cd0d8..8e08d9b35c8 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1742,2149 @@
+@@ -1827,82 +1742,2151 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -1674,6 +1674,7 @@ index fabc43cd0d8..8e08d9b35c8 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "Frequenza fotogrammi dell'orologio dello schermo inferiore. 30 FPS risparmia energia; 60 FPS è più fluido.",
 + "Freeze App Under Clock": "Blocca app sotto l'orologio",
 + "Full Screen": "Schermo intero",
++ "Full Settings": "Impostazioni complete",
 + "GAME SYSTEMS": "SISTEMI DI GIOCO",
 + "GPU": "GPU",
 + "Game Options": "Opzioni gioco",
@@ -1840,9 +1841,11 @@ index fabc43cd0d8..8e08d9b35c8 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Sposta la tua cartella ES-DE e tutto ciò che Nano conserva sui tuoi giochi (gamelist, raccolte, preferiti, giochi nascosti, titoli, copertine e altri media) nella cartella ES-DE sulla scheda microSD, che conterrà l'unica copia. Un dispositivo con ES-DE può usare la scheda così com'è. I file già presenti sulla scheda vengono mantenuti.",
 + "Moving was cancelled. Nothing was changed.": "Spostamento annullato. Non è stato modificato nulla.",
 + "Mute": "Muto",
++ "NANO SETTINGS": "IMPOSTAZIONI NANO",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "I server NFS concedono l'accesso in base all'indirizzo del dispositivo anziché all'account, quindi l'esportazione sul server deve consentire questo dispositivo.",
 + "NO INFORMATION FOR THIS GAME": "NESSUNA INFORMAZIONE PER QUESTO GIOCO",
 + "Name (also the folder name under Shares)": "Nome (anche il nome della cartella in Condivisioni)",
++ "Nano Settings": "Impostazioni Nano",
 + "Nano's game data could not be prepared. Nothing was moved.": "Impossibile preparare i dati dei giochi di Nano. Non è stato spostato nulla.",
 + "Nano's game data could not be read. Nothing was moved.": "Impossibile leggere i dati dei giochi di Nano. Non è stato spostato nulla.",
 + "Navigation Sounds": "Suoni di navigazione",
@@ -2223,7 +2226,6 @@ index fabc43cd0d8..8e08d9b35c8 100644
 + "THEME FONT SIZE": "DIMENSIONE CARATTERE DEL TEMA",
 + "THEME VARIANT": "VARIANTE DEL TEMA",
 + "THERMAL": "TEMPERATURA",
-+ "THIMSY SETTINGS": "IMPOSTAZIONI THIMSY",
 + "THIS IMAGE CAN'T BE SHOWN": "IMPOSSIBILE MOSTRARE QUESTA IMMAGINE",
 + "THIS MANUAL CAN'T BE OPENED": "IMPOSSIBILE APRIRE QUESTO MANUALE",
 + "THIS MANUAL HAS NO PAGES": "QUESTO MANUALE NON HA PAGINE",
@@ -3352,7 +3354,7 @@ index fabc43cd0d8..8e08d9b35c8 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..e91b056eb0d 100644
+index 727476b8ab2..e341a6f2d90 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4472,7 +4474,7 @@ index 727476b8ab2..e91b056eb0d 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5007,6 +5009,7 @@ index 727476b8ab2..e91b056eb0d 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "下画面の時計のフレームレート。30 FPS は省電力、60 FPS はより滑らかです。",
 + "Freeze App Under Clock": "時計の下のアプリを停止",
 + "Full Screen": "全画面",
++ "Full Settings": "すべての設定",
 + "GAME SYSTEMS": "ゲームシステム",
 + "GPU": "GPU",
 + "Game Options": "ゲームオプション",
@@ -5173,9 +5176,11 @@ index 727476b8ab2..e91b056eb0d 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ES-DE フォルダーと、Nano がゲームについて保持しているすべての情報 (ゲームリスト、コレクション、お気に入り、非表示のゲーム、タイトル、ボックスアート、その他のメディア) を microSD カードの ES-DE フォルダーに移動します。以後、カードが唯一のコピーになります。ES-DE を実行しているデバイスは、そのままカードを使用できます。カード上にすでにあるファイルは保持されます。",
 + "Moving was cancelled. Nothing was changed.": "移動をキャンセルしました。何も変更されていません。",
 + "Mute": "ミュート",
++ "NANO SETTINGS": "NANO 設定",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "NFS サーバーはアカウントではなくデバイスのアドレスでアクセスを許可するため、サーバー側のエクスポートでこのデバイスを許可する必要があります。",
 + "NO INFORMATION FOR THIS GAME": "このゲームの情報はありません",
 + "Name (also the folder name under Shares)": "名前 (共有の下のフォルダー名にもなります)",
++ "Nano Settings": "Nano 設定",
 + "Nano's game data could not be prepared. Nothing was moved.": "Nano のゲームデータを準備できませんでした。何も移動していません。",
 + "Nano's game data could not be read. Nothing was moved.": "Nano のゲームデータを読み取れませんでした。何も移動していません。",
 + "Navigation Sounds": "ナビゲーション音",
@@ -5556,7 +5561,6 @@ index 727476b8ab2..e91b056eb0d 100644
 + "THEME FONT SIZE": "テーマのフォントサイズ",
 + "THEME VARIANT": "テーマのバリエーション",
 + "THERMAL": "温度",
-+ "THIMSY SETTINGS": "THIMSY 設定",
 + "THIS IMAGE CAN'T BE SHOWN": "この画像は表示できません",
 + "THIS MANUAL CAN'T BE OPENED": "このマニュアルは開けません",
 + "THIS MANUAL HAS NO PAGES": "このマニュアルにはページがありません",
@@ -6685,7 +6689,7 @@ index 727476b8ab2..e91b056eb0d 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..0bf0f3f6b02 100644
+index 88e9a1716f1..2ffe1794aa5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7805,7 +7809,7 @@ index 88e9a1716f1..0bf0f3f6b02 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8340,6 +8344,7 @@ index 88e9a1716f1..0bf0f3f6b02 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "아래 화면 시계의 프레임 속도입니다. 30 FPS는 전력을 절약하고, 60 FPS는 더 부드럽습니다.",
 + "Freeze App Under Clock": "시계 아래 앱 정지",
 + "Full Screen": "전체 화면",
++ "Full Settings": "전체 설정",
 + "GAME SYSTEMS": "게임 시스템",
 + "GPU": "GPU",
 + "Game Options": "게임 옵션",
@@ -8506,9 +8511,11 @@ index 88e9a1716f1..0bf0f3f6b02 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ES-DE 폴더와 Nano가 게임에 대해 보관하는 모든 정보(게임 목록, 컬렉션, 즐겨찾기, 숨긴 게임, 제목, 박스 아트, 기타 미디어)를 microSD 카드의 ES-DE 폴더로 이동합니다. 이후에는 카드에만 사본이 남습니다. ES-DE를 실행하는 기기에서 카드를 그대로 사용할 수 있습니다. 카드에 이미 있는 파일은 유지됩니다.",
 + "Moving was cancelled. Nothing was changed.": "이동이 취소되었습니다. 아무것도 변경되지 않았습니다.",
 + "Mute": "음소거",
++ "NANO SETTINGS": "NANO 설정",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "NFS 서버는 계정이 아니라 기기 주소로 접근을 허용하므로 서버의 내보내기 설정에서 이 기기를 허용해야 합니다.",
 + "NO INFORMATION FOR THIS GAME": "이 게임의 정보가 없습니다",
 + "Name (also the folder name under Shares)": "이름 (공유 아래의 폴더 이름도 됩니다)",
++ "Nano Settings": "Nano 설정",
 + "Nano's game data could not be prepared. Nothing was moved.": "Nano의 게임 데이터를 준비할 수 없습니다. 아무것도 이동하지 않았습니다.",
 + "Nano's game data could not be read. Nothing was moved.": "Nano의 게임 데이터를 읽을 수 없습니다. 아무것도 이동하지 않았습니다.",
 + "Navigation Sounds": "탐색 소리",
@@ -8889,7 +8896,6 @@ index 88e9a1716f1..0bf0f3f6b02 100644
 + "THEME FONT SIZE": "테마 글꼴 크기",
 + "THEME VARIANT": "테마 변형",
 + "THERMAL": "온도",
-+ "THIMSY SETTINGS": "THIMSY 설정",
 + "THIS IMAGE CAN'T BE SHOWN": "이 이미지를 표시할 수 없습니다",
 + "THIS MANUAL CAN'T BE OPENED": "이 설명서를 열 수 없습니다",
 + "THIS MANUAL HAS NO PAGES": "이 설명서에는 페이지가 없습니다",
@@ -10019,10 +10025,10 @@ index 88e9a1716f1..0bf0f3f6b02 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..ae5d03c0d87
+index 00000000000..115f5a78c6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -10987,6 +10993,7 @@ index 00000000000..ae5d03c0d87
 + "Freeze App Under Clock": "Frys app under klokken",
 + "French": "Fransk",
 + "Full Screen": "Fullskjerm",
++ "Full Settings": "Alle innstillinger",
 + "GAME SYSTEMS": "SPILLSYSTEMER",
 + "GPU": "GPU",
 + "Gain applied after the crystalizer.": "Forsterkning etter krystalliseringen.",
@@ -11347,11 +11354,13 @@ index 00000000000..ae5d03c0d87
 + "Music Folders": "Musikkmapper",
 + "Music Settings": "Musikkinnstillinger",
 + "Mute": "Demp",
++ "NANO SETTINGS": "NANO-INNSTILLINGER",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "NFS-servere gir tilgang etter enhetsadresse i stedet for konto, så eksporten på serveren må tillate denne enheten.",
 + "NO INFORMATION FOR THIS GAME": "INGEN INFORMASJON OM DETTE SPILLET",
 + "Name": "Navn",
 + "Name (also the folder name under Shares)": "Navn (også mappenavnet under Ressurser)",
 + "Name Resolution": "Navneoppløsning",
++ "Nano Settings": "Nano-innstillinger",
 + "Nano's game data could not be prepared. Nothing was moved.": "Nanos spilldata kunne ikke klargjøres. Ingenting ble flyttet.",
 + "Nano's game data could not be read. Nothing was moved.": "Nanos spilldata kunne ikke leses. Ingenting ble flyttet.",
 + "Navigation Sounds": "Navigasjonslyder",
@@ -12136,7 +12145,6 @@ index 00000000000..ae5d03c0d87
 + "THEME FONT SIZE": "TEMAETS SKRIFTSTØRRELSE",
 + "THEME VARIANT": "TEMAVARIANT",
 + "THERMAL": "TERMISK",
-+ "THIMSY SETTINGS": "THIMSY-INNSTILLINGER",
 + "THIS IMAGE CAN'T BE SHOWN": "DETTE BILDET KAN IKKE VISES",
 + "THIS MANUAL CAN'T BE OPENED": "DENNE MANUALEN KAN IKKE ÅPNES",
 + "THIS MANUAL HAS NO PAGES": "DENNE MANUALEN HAR INGEN SIDER",
@@ -13914,7 +13922,7 @@ index 00000000000..ae5d03c0d87
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..c94894a13d2 100644
+index 4b29a41811b..b9f645c9a0f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15034,7 +15042,7 @@ index 4b29a41811b..c94894a13d2 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -15569,6 +15577,7 @@ index 4b29a41811b..c94894a13d2 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "Framerate van de klok op het onderste scherm. 30 FPS bespaart stroom; 60 FPS is vloeiender.",
 + "Freeze App Under Clock": "App onder klok bevriezen",
 + "Full Screen": "Volledig scherm",
++ "Full Settings": "Volledige instellingen",
 + "GAME SYSTEMS": "GAME-SYSTEMEN",
 + "GPU": "GPU",
 + "Game Options": "Game-opties",
@@ -15735,9 +15744,11 @@ index 4b29a41811b..c94894a13d2 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Verplaatst je ES-DE-map en alles wat Nano over je games bewaart (gamelists, collecties, favorieten, verborgen games, titels, boxart en andere media) naar de ES-DE-map op de microSD-kaart, die dan de enige kopie bevat. Een apparaat met ES-DE kan de kaart gewoon gebruiken. Bestanden die al op de kaart staan blijven behouden.",
 + "Moving was cancelled. Nothing was changed.": "Verplaatsen is geannuleerd. Er is niets gewijzigd.",
 + "Mute": "Dempen",
++ "NANO SETTINGS": "NANO-INSTELLINGEN",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "NFS-servers verlenen toegang op basis van apparaatadres in plaats van account, dus de export op de server moet dit apparaat toestaan.",
 + "NO INFORMATION FOR THIS GAME": "GEEN INFORMATIE VOOR DEZE GAME",
 + "Name (also the folder name under Shares)": "Naam (ook de mapnaam onder Shares)",
++ "Nano Settings": "Nano-instellingen",
 + "Nano's game data could not be prepared. Nothing was moved.": "De Game-gegevens van Nano konden niet worden voorbereid. Er is niets verplaatst.",
 + "Nano's game data could not be read. Nothing was moved.": "De Game-gegevens van Nano konden niet worden gelezen. Er is niets verplaatst.",
 + "Navigation Sounds": "Navigatiegeluiden",
@@ -16118,7 +16129,6 @@ index 4b29a41811b..c94894a13d2 100644
 + "THEME FONT SIZE": "LETTERGROOTTE VAN THEMA",
 + "THEME VARIANT": "THEMAVARIANT",
 + "THERMAL": "TEMPERATUUR",
-+ "THIMSY SETTINGS": "THIMSY-INSTELLINGEN",
 + "THIS IMAGE CAN'T BE SHOWN": "DEZE AFBEELDING KAN NIET WORDEN GETOOND",
 + "THIS MANUAL CAN'T BE OPENED": "DEZE HANDLEIDING KAN NIET WORDEN GEOPEND",
 + "THIS MANUAL HAS NO PAGES": "DEZE HANDLEIDING HEEFT GEEN PAGINA'S",
@@ -17247,7 +17257,7 @@ index 4b29a41811b..c94894a13d2 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..8fab888499b 100644
+index 15afaff1086..ad24c362df7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18368,7 +18378,7 @@ index 15afaff1086..8fab888499b 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18903,6 +18913,7 @@ index 15afaff1086..8fab888499b 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "Liczba klatek zegara dolnego ekranu. 30 FPS oszczędza energię; 60 FPS jest płynniejsze.",
 + "Freeze App Under Clock": "Zamrażaj aplikację pod zegarem",
 + "Full Screen": "Pełny ekran",
++ "Full Settings": "Pełne ustawienia",
 + "GAME SYSTEMS": "SYSTEMY GIER",
 + "GPU": "GPU",
 + "Game Options": "Opcje gry",
@@ -19069,9 +19080,11 @@ index 15afaff1086..8fab888499b 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Przenosi folder ES-DE i wszystko, co Nano przechowuje o grach (listy gier, kolekcje, ulubione, ukryte gry, tytuły, okładki i inne multimedia), do folderu ES-DE na karcie microSD, która wtedy zawiera jedyną kopię. Urządzenie z ES-DE może używać karty bez zmian. Pliki już obecne na karcie są zachowywane.",
 + "Moving was cancelled. Nothing was changed.": "Przenoszenie anulowano. Nic nie zmieniono.",
 + "Mute": "Wycisz",
++ "NANO SETTINGS": "USTAWIENIA NANO",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "Serwery NFS przyznają dostęp według adresu urządzenia, a nie konta, więc eksport na serwerze musi zezwalać temu urządzeniu.",
 + "NO INFORMATION FOR THIS GAME": "BRAK INFORMACJI O TEJ GRZE",
 + "Name (also the folder name under Shares)": "Nazwa (także nazwa folderu w Zasobach)",
++ "Nano Settings": "Ustawienia Nano",
 + "Nano's game data could not be prepared. Nothing was moved.": "Nie można przygotować danych gier Nano. Nic nie przeniesiono.",
 + "Nano's game data could not be read. Nothing was moved.": "Nie można odczytać danych gier Nano. Nic nie przeniesiono.",
 + "Navigation Sounds": "Dźwięki nawigacji",
@@ -19452,7 +19465,6 @@ index 15afaff1086..8fab888499b 100644
 + "THEME FONT SIZE": "ROZMIAR CZCIONKI MOTYWU",
 + "THEME VARIANT": "WARIANT MOTYWU",
 + "THERMAL": "TEMPERATURA",
-+ "THIMSY SETTINGS": "USTAWIENIA THIMSY",
 + "THIS IMAGE CAN'T BE SHOWN": "TEGO OBRAZU NIE MOŻNA WYŚWIETLIĆ",
 + "THIS MANUAL CAN'T BE OPENED": "TEJ INSTRUKCJI NIE MOŻNA OTWORZYĆ",
 + "THIS MANUAL HAS NO PAGES": "TA INSTRUKCJA NIE MA STRON",
@@ -20581,7 +20593,7 @@ index 15afaff1086..8fab888499b 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..3ab0f9a221f 100644
+index 319c4a507b1..10b00144669 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21701,7 +21713,7 @@ index 319c4a507b1..3ab0f9a221f 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22236,6 +22248,7 @@ index 319c4a507b1..3ab0f9a221f 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "Taxa de quadros do relógio da tela inferior. 30 FPS economiza energia; 60 FPS é mais fluido.",
 + "Freeze App Under Clock": "Congelar app sob o relógio",
 + "Full Screen": "Tela cheia",
++ "Full Settings": "Definições completas",
 + "GAME SYSTEMS": "SISTEMAS DE JOGOS",
 + "GPU": "GPU",
 + "Game Options": "Opções do jogo",
@@ -22402,9 +22415,11 @@ index 319c4a507b1..3ab0f9a221f 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Move sua pasta do ES-DE e tudo o que o Nano guarda sobre seus jogos (gamelists, coleções, favoritos, jogos ocultos, títulos, arte de capa e outras mídias) para a pasta do ES-DE no cartão microSD, que passa a ter a única cópia. Um dispositivo com ES-DE pode usar o cartão como está. Os arquivos que já estão no cartão são mantidos.",
 + "Moving was cancelled. Nothing was changed.": "A movimentação foi cancelada. Nada foi alterado.",
 + "Mute": "Silenciar",
++ "NANO SETTINGS": "DEFINIÇÕES DO NANO",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "Servidores NFS concedem acesso pelo endereço do dispositivo, e não por conta, então a exportação no servidor precisa permitir este dispositivo.",
 + "NO INFORMATION FOR THIS GAME": "SEM INFORMAÇÕES PARA ESTE JOGO",
 + "Name (also the folder name under Shares)": "Nome (também o nome da pasta em Compartilhamentos)",
++ "Nano Settings": "Definições do Nano",
 + "Nano's game data could not be prepared. Nothing was moved.": "Não foi possível preparar os dados dos jogos do Nano. Nada foi movido.",
 + "Nano's game data could not be read. Nothing was moved.": "Não foi possível ler os dados dos jogos do Nano. Nada foi movido.",
 + "Navigation Sounds": "Sons de navegação",
@@ -22785,7 +22800,6 @@ index 319c4a507b1..3ab0f9a221f 100644
 + "THEME FONT SIZE": "TAMANHO DA FONTE DO TEMA",
 + "THEME VARIANT": "VARIANTE DO TEMA",
 + "THERMAL": "TÉRMICO",
-+ "THIMSY SETTINGS": "DEFINIÇÕES DO THIMSY",
 + "THIS IMAGE CAN'T BE SHOWN": "ESTA IMAGEM NÃO PODE SER EXIBIDA",
 + "THIS MANUAL CAN'T BE OPENED": "ESTE MANUAL NÃO PODE SER ABERTO",
 + "THIS MANUAL HAS NO PAGES": "ESTE MANUAL NÃO TEM PÁGINAS",
@@ -23914,7 +23928,7 @@ index 319c4a507b1..3ab0f9a221f 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..97214cd63d1 100644
+index 82805fed7da..313f3661cc7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25034,7 +25048,7 @@ index 82805fed7da..97214cd63d1 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25569,6 +25583,7 @@ index 82805fed7da..97214cd63d1 100644
 + "Frame rate of the bottom-screen clock. 30 FPS saves power; 60 FPS is smoother.": "Частота кадров часов нижнего экрана. 30 FPS экономит энергию; 60 FPS плавнее.",
 + "Freeze App Under Clock": "Замораживать приложение под часами",
 + "Full Screen": "Во весь экран",
++ "Full Settings": "Все параметры",
 + "GAME SYSTEMS": "ИГРОВЫЕ СИСТЕМЫ",
 + "GPU": "GPU",
 + "Game Options": "Параметры игры",
@@ -25735,9 +25750,11 @@ index 82805fed7da..97214cd63d1 100644
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Перемещает вашу папку ES-DE и всё, что Nano хранит о ваших играх (списки игр, коллекции, избранное, скрытые игры, названия, обложки и другие медиа), в папку ES-DE на карте microSD; тогда на карте будет единственная копия. Устройство с ES-DE сможет использовать карту как есть. Файлы, уже имеющиеся на карте, сохраняются.",
 + "Moving was cancelled. Nothing was changed.": "Перемещение отменено. Ничего не изменено.",
 + "Mute": "Выкл. звук",
++ "NANO SETTINGS": "ПАРАМЕТРЫ NANO",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "Серверы NFS предоставляют доступ по адресу устройства, а не по учётной записи, поэтому экспорт на сервере должен разрешать это устройство.",
 + "NO INFORMATION FOR THIS GAME": "НЕТ ИНФОРМАЦИИ ОБ ЭТОЙ ИГРЕ",
 + "Name (also the folder name under Shares)": "Имя (также имя папки в разделе «Ресурсы»)",
++ "Nano Settings": "Параметры Nano",
 + "Nano's game data could not be prepared. Nothing was moved.": "Не удалось подготовить данные игр Nano. Ничего не перемещено.",
 + "Nano's game data could not be read. Nothing was moved.": "Не удалось прочитать данные игр Nano. Ничего не перемещено.",
 + "Navigation Sounds": "Звуки навигации",
@@ -26118,7 +26135,6 @@ index 82805fed7da..97214cd63d1 100644
 + "THEME FONT SIZE": "РАЗМЕР ШРИФТА ТЕМЫ",
 + "THEME VARIANT": "ВАРИАНТ ТЕМЫ",
 + "THERMAL": "ТЕМПЕРАТУРА",
-+ "THIMSY SETTINGS": "ПАРАМЕТРЫ THIMSY",
 + "THIS IMAGE CAN'T BE SHOWN": "ЭТО ИЗОБРАЖЕНИЕ НЕ УДАЁТСЯ ПОКАЗАТЬ",
 + "THIS MANUAL CAN'T BE OPENED": "ЭТО РУКОВОДСТВО НЕ УДАЁТСЯ ОТКРЫТЬ",
 + "THIS MANUAL HAS NO PAGES": "В ЭТОМ РУКОВОДСТВЕ НЕТ СТРАНИЦ",
@@ -27248,10 +27264,10 @@ index 82805fed7da..97214cd63d1 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..2ff8eaa977e
+index 00000000000..fb6d7a239ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -28216,6 +28232,7 @@ index 00000000000..2ff8eaa977e
 + "Freeze App Under Clock": "Frys appen under klockan",
 + "French": "Franska",
 + "Full Screen": "Helskärm",
++ "Full Settings": "Alla inställningar",
 + "GAME SYSTEMS": "SPELSYSTEM",
 + "GPU": "GPU",
 + "Gain applied after the crystalizer.": "Förstärkning som tillämpas efter kristallisatorn.",
@@ -28576,11 +28593,13 @@ index 00000000000..2ff8eaa977e
 + "Music Folders": "Musikmappar",
 + "Music Settings": "Musikinställningar",
 + "Mute": "Ljud av",
++ "NANO SETTINGS": "NANO-INSTÄLLNINGAR",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "NFS-servrar ger åtkomst per enhetsadress i stället för per konto, så exporten på servern måste tillåta den här enheten.",
 + "NO INFORMATION FOR THIS GAME": "INGEN INFORMATION OM DET HÄR SPELET",
 + "Name": "Namn",
 + "Name (also the folder name under Shares)": "Namn (även mappnamnet under Resurser)",
 + "Name Resolution": "Namnupplösning",
++ "Nano Settings": "Nano-inställningar",
 + "Nano's game data could not be prepared. Nothing was moved.": "Nanos speldata kunde inte förberedas. Ingenting flyttades.",
 + "Nano's game data could not be read. Nothing was moved.": "Nanos speldata kunde inte läsas. Ingenting flyttades.",
 + "Navigation Sounds": "Navigeringsljud",
@@ -29365,7 +29384,6 @@ index 00000000000..2ff8eaa977e
 + "THEME FONT SIZE": "TEMAT TECKENSTORLEK",
 + "THEME VARIANT": "TEMAVARIANT",
 + "THERMAL": "TEMPERATUR",
-+ "THIMSY SETTINGS": "THIMSY-INSTÄLLNINGAR",
 + "THIS IMAGE CAN'T BE SHOWN": "DEN HÄR BILDEN KAN INTE VISAS",
 + "THIS MANUAL CAN'T BE OPENED": "DEN HÄR MANUALEN KAN INTE ÖPPNAS",
 + "THIS MANUAL HAS NO PAGES": "DEN HÄR MANUALEN HAR INGA SIDOR",
@@ -31144,10 +31162,10 @@ index 00000000000..2ff8eaa977e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..9884f3d1631
+index 00000000000..4fc6117808c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -32112,6 +32130,7 @@ index 00000000000..9884f3d1631
 + "Freeze App Under Clock": "หยุดแอปใต้นาฬิกา",
 + "French": "ฝรั่งเศส",
 + "Full Screen": "เต็มหน้าจอ",
++ "Full Settings": "การตั้งค่าทั้งหมด",
 + "GAME SYSTEMS": "ระบบเกม",
 + "GPU": "GPU",
 + "Gain applied after the crystalizer.": "เกนที่ใช้หลังคริสตัลไลเซอร์",
@@ -32472,11 +32491,13 @@ index 00000000000..9884f3d1631
 + "Music Folders": "โฟลเดอร์เพลง",
 + "Music Settings": "การตั้งค่าเพลง",
 + "Mute": "ปิดเสียง",
++ "NANO SETTINGS": "การตั้งค่า NANO",
 + "NFS servers grant access by device address rather than by account, so the export on the server must allow this device.": "เซิร์ฟเวอร์ NFS ให้สิทธิ์ตามที่อยู่ของอุปกรณ์ ไม่ใช่ตามบัญชี การส่งออกบนเซิร์ฟเวอร์จึงต้องอนุญาตอุปกรณ์นี้",
 + "NO INFORMATION FOR THIS GAME": "ไม่มีข้อมูลของเกมนี้",
 + "Name": "ชื่อ",
 + "Name (also the folder name under Shares)": "ชื่อ (เป็นชื่อโฟลเดอร์ใต้ Shares ด้วย)",
 + "Name Resolution": "การแปลงชื่อ",
++ "Nano Settings": "การตั้งค่า Nano",
 + "Nano's game data could not be prepared. Nothing was moved.": "เตรียมข้อมูลเกมของ Nano ไม่ได้ จึงไม่ได้ย้ายอะไร",
 + "Nano's game data could not be read. Nothing was moved.": "อ่านข้อมูลเกมของ Nano ไม่ได้ จึงไม่ได้ย้ายอะไร",
 + "Navigation Sounds": "เสียงนำทาง",
@@ -33261,7 +33282,6 @@ index 00000000000..9884f3d1631
 + "THEME FONT SIZE": "ขนาดตัวอักษรของธีม",
 + "THEME VARIANT": "รูปแบบของธีม",
 + "THERMAL": "ความร้อน",
-+ "THIMSY SETTINGS": "การตั้งค่า THIMSY",
 + "THIS IMAGE CAN'T BE SHOWN": "แสดงภาพนี้ไม่ได้",
 + "THIS MANUAL CAN'T BE OPENED": "เปิดคู่มือนี้ไม่ได้",
 + "THIS MANUAL HAS NO PAGES": "คู่มือนี้ไม่มีหน้า",

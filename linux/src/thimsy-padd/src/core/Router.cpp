@@ -69,9 +69,12 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     if (!evs.empty()) host_->padEvents(evs);
     // gammapad's toast; padd writes none, so the session shows it (its Launch module).
     if (browser_.takeCursorToggle()) {
-        host_->set(pp::kSessionRequestKey,
-                   std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
+        askSession(std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
     }
+}
+
+void Router::askSession(const std::string& verb) {
+    host_->set(pp::kPaddRequestKey, pp::paddRequestValue(host_->get(pp::kPaddRequestKey), verb));
 }
 
 bool Router::mouseComboAllowed() const {
@@ -262,7 +265,7 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
     const DockWake::Verdict v = dockWake_.event(pad, e.type, e.code, e.value, now_ / HotkeyRouter::kMs);
     if (v == DockWake::Verdict::Wake) {
         host_->route("docked and asleep: a controller's button wakes the device");
-        host_->set(pp::kSessionRequestKey, pp::kDockWakeVerb);
+        askSession(pp::kDockWakeVerb);
     }
     if (v != DockWake::Verdict::Pass) return true;
     // A press while the screen is off and a game is frozen (a sleep without a suspend, a doze) would
@@ -1421,14 +1424,14 @@ void Router::flushHotkeys() {
                     // The stage's pid is set but its socket took nothing: the session still closes
                     // the game (controls.md 6.3).
                     host_->route(o.text + ": the stage did not answer, the session's quit-game instead");
-                    host_->set(pp::kSessionRequestKey, "quit-game");
+                    askSession("quit-game");
                 } else {
                     host_->route(o.text + ": the stage did not answer, not sent");
                 }
                 break;
             case HotkeyOut::Kind::SessionQuit:
                 // No stage (a game the session started itself, C-7a): its quit-game.
-                host_->set(pp::kSessionRequestKey, "quit-game");
+                askSession("quit-game");
                 break;
             case HotkeyOut::Kind::Note:
                 host_->route(o.text);
@@ -1620,8 +1623,8 @@ void Router::runButtonActions() {
                     break;
                 case ActionStep::Kind::Shell:
                     // The session runs it as an ordinary user under the shell gate (CU-W40-D5-10).
-                    host_->set(pp::kPadShellKey, s.value);
-                    host_->set(pp::kSessionRequestKey, pp::kPadShellVerb);
+                    host_->set(pp::padShellKey(pp::nextPaddRequest(host_->get(pp::kPaddRequestKey))), s.value);
+                    askSession(pp::kPadShellVerb);
                     break;
                 case ActionStep::Kind::Note:
                     host_->route("button action: " + s.value);

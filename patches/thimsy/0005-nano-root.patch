@@ -4514,7 +4514,7 @@ index f9a33380b54..d1dcd72bce9 100644
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
-index 978adceb21e..5126bc49096 100644
+index 978adceb21e..30f291b3882 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 @@ -15,15 +15,23 @@
@@ -4580,7 +4580,21 @@ index 978adceb21e..5126bc49096 100644
      if (visibleRows < 3) visibleRows = 3;
  
      int numItems = (int)mSettingsTreeVisible.size();
-@@ -87,16 +118,40 @@ void NanoMenu::renderSettingsTree() {
+@@ -70,6 +101,7 @@ void NanoMenu::renderSettingsTree() {
+         int end = mSettingsTreeScrollTop + visibleRows;
+         if (end > numItems) end = numItems;
+ 
++        float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
+         for (int i = mSettingsTreeScrollTop; i < end; i++) {
+             float y = listTop + (float)(i - mSettingsTreeScrollTop) * rowH;
+             bool sel = (i == mSettingsTreeSelected);
+@@ -82,21 +114,45 @@ void NanoMenu::renderSettingsTree() {
+                 drawQuad(pad - 6.0f * sf, y - 2.0f * sf,
+                          mWidth - pad * 2.0f + 12.0f * sf,
+                          rowH - 4.0f * sf,
+-                         0.15f, 0.30f, 0.65f, 0.60f);
++                         ar, ag, ab, 0.60f);
+             }
  
              float textX = pad + 8.0f * sf;
              float textY = y + rowH * 0.15f;
@@ -4594,7 +4608,7 @@ index 978adceb21e..5126bc49096 100644
 +                if (lit > 0.0f) {
 +                    if (!sel)
 +                        drawQuad(pad - 6.0f * sf, y - 2.0f * sf, mWidth - pad * 2.0f + 12.0f * sf,
-+                                 rowH - 4.0f * sf, 0.15f, 0.30f, 0.65f, 0.30f * lit);
++                                 rowH - 4.0f * sf, ar, ag, ab, 0.30f * lit);
 +                    drawRoundedRect(textX, y + (rowH - dot) * 0.5f - 2.0f * sf, dot, dot, dot * 0.5f,
 +                                    1.0f, 0.85f, 0.30f, lit);
 +                }
@@ -4622,7 +4636,7 @@ index 978adceb21e..5126bc49096 100644
              switch (node.type) {
              case SettingNodeType::kCategory:
              case SettingNodeType::kScreen: {
-@@ -108,7 +163,7 @@ void NanoMenu::renderSettingsTree() {
+@@ -108,7 +164,7 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kToggle: {
                  std::string val = getSettingsCachedValue(nodeIdx);
@@ -4631,7 +4645,7 @@ index 978adceb21e..5126bc49096 100644
                  std::string pillStr = std::string("[ ") + (isOn ? trDyn("On") : trDyn("Off")) + " ]";
                  const char* pill = pillStr.c_str();
                  float pScale = rowScale * 0.85f;
-@@ -121,8 +176,11 @@ void NanoMenu::renderSettingsTree() {
+@@ -121,8 +177,11 @@ void NanoMenu::renderSettingsTree() {
                  break;
              }
              case SettingNodeType::kText:
@@ -4645,7 +4659,7 @@ index 978adceb21e..5126bc49096 100644
                  if (val.empty()) val = "-";
                  if (val.size() > 30) val = val.substr(0, 27) + "...";
                  float vw = measureText(val.c_str(), valueScale);
-@@ -142,12 +200,16 @@ void NanoMenu::renderSettingsTree() {
+@@ -142,12 +201,16 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kList: {
                  std::string val = getSettingsCachedValue(nodeIdx);
@@ -4667,7 +4681,7 @@ index 978adceb21e..5126bc49096 100644
                  std::string listStr = "< " + display + " >";
                  float lw = measureText(listStr.c_str(), valueScale);
                  drawText(listStr.c_str(), rightEdge - lw, y + rowH * 0.22f,
-@@ -161,11 +223,23 @@ void NanoMenu::renderSettingsTree() {
+@@ -161,11 +224,23 @@ void NanoMenu::renderSettingsTree() {
                           0.90f, 0.55f, 0.35f, 0.8f);
                  break;
              }
@@ -4692,7 +4706,7 @@ index 978adceb21e..5126bc49096 100644
              float thumbH = scrollBarH * ((float)visibleRows / (float)numItems);
              if (thumbH < 10.0f * sf) thumbH = 10.0f * sf;
              float scrollRange = scrollBarH - thumbH;
-@@ -180,12 +254,72 @@ void NanoMenu::renderSettingsTree() {
+@@ -180,12 +255,73 @@ void NanoMenu::renderSettingsTree() {
      }
  
      std::string footer = themeButtonText(trDyn("Cross: Select | Circle: Back | L/R: Adjust"));
@@ -4755,11 +4769,12 @@ index 978adceb21e..5126bc49096 100644
 +    }
 +    y += inner;
 +    const bool yes = mSettingsConfirm.selection() == nanoconfirm::Choice::Yes;
++    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
 +    for (int i = 0; i < 2; i++) {
 +        const bool sel = (i == 1) == yes;
 +        const char* answer = i == 1 ? trDyn("Yes") : trDyn("No");
 +        const float x = boxX + inner + (float)i * textW / 2.0f;
-+        if (sel) drawQuad(x, y, textW / 2.0f, answerH, 0.15f, 0.30f, 0.65f, 1.0f);
++        if (sel) drawQuad(x, y, textW / 2.0f, answerH, ar, ag, ab, 1.0f);
 +        const float c = sel ? 1.0f : 0.60f;
 +        drawText(answer, x + (textW / 2.0f - measureText(answer, titleScale)) / 2.0f, y + 6.0f * sf, titleScale,
 +                 c, c, c, 1.0f);
@@ -10093,7 +10108,7 @@ index 00000000000..59e5520fccf
 +}  // namespace menusys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-index 2a527c2ab64..a0e7e5efa19 100644
+index 2a527c2ab64..05d57a61429 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 @@ -25,37 +25,31 @@
@@ -10291,7 +10306,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
          renderThemedSliderHud(true, pct, slot);
          return;
      }
-@@ -407,15 +367,98 @@ bool NanoMenu::isLaunchReady() const {
+@@ -407,15 +367,100 @@ bool NanoMenu::isLaunchReady() const {
      // could otherwise block launches indefinitely. Returns true the instant FUSE is
      // up, so the launch fires as soon as it is genuinely safe.
      struct stat st;
@@ -10321,8 +10336,10 @@ index 2a527c2ab64..a0e7e5efa19 100644
 +std::string NanoMenu::launchFocus() {
 +    if (!mPs3Xmb) return std::string();
 +    if (mEsdeTheme && mPs3Stack.empty()) {
-+        if (!mEsdeInGamelist || !esdeHasSys(esdeFocused())) return std::string();
-+        const auto& roms = esdeSys(esdeFocused()).roms;
++        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
++        const int s = mEsdeSysList[mEsdeSysSel];
++        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
++        const auto& roms = mXmbSystems[s].roms;
 +        return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
 +    }
 +    if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();
@@ -10391,7 +10408,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
      mLaunchPending = true;
  }
  
-@@ -433,7 +476,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+@@ -433,7 +478,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
  }
  
  void NanoMenu::cancelPendingLaunch() {
@@ -10404,7 +10421,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
      mShowLaunchBusy = false;
      mLaunchBusyTimer = 0;
  }
-@@ -456,147 +504,46 @@ void NanoMenu::renderLaunchBusyToast() {
+@@ -456,147 +506,46 @@ void NanoMenu::renderLaunchBusyToast() {
      float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
      if (sf < 0.5f) sf = 0.5f;
  
@@ -10574,7 +10591,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
  // Read battery percentage and charging state. IHealth HAL is the primary
  // source (matches what BatteryService exposes to the rest of the system);
  // sysfs is the fallback if the HAL is not reachable (e.g. during early
-@@ -607,25 +554,7 @@ void NanoMenu::pollBattery() {
+@@ -607,25 +556,7 @@ void NanoMenu::pollBattery() {
      if (--mBatteryPollTicks > 0) return;
      mBatteryPollTicks = 60; // ~1s at 60fps
  
@@ -10601,7 +10618,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
  }
  
  // Keep the DSi status-bar volume icon current with the REAL system volume. mVolume is only
-@@ -645,9 +574,9 @@ void NanoMenu::pollVolume() {
+@@ -645,9 +576,9 @@ void NanoMenu::pollVolume() {
      if (v[0]) { int vv = atoi(v); if (vv < 0) vv = 0; if (vv > mMaxVolume) vv = mMaxVolume; mVolume = vv; }
  }
  
@@ -10614,7 +10631,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
  // so the status bar reflects reality without hammering the filesystem every frame.
  static bool readFirstLine(const char* path, char* out, size_t n) {
      FILE* f = fopen(path, "r");
-@@ -665,39 +594,19 @@ void NanoMenu::pollNdsStatus() {
+@@ -665,39 +596,19 @@ void NanoMenu::pollNdsStatus() {
      if (--mNdsStatusPollTicks > 0) return;
      mNdsStatusPollTicks = 30; // ~0.5s at 60fps
  
@@ -10661,7 +10678,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
      for (int card = 0; card < 3 && !audio; card++) {
          for (int dev = 0; dev < 4 && !audio; dev++) {
              snprintf(path, sizeof(path),
-@@ -801,12 +710,12 @@ bool NanoMenu::isRetroArchRunning() {
+@@ -801,12 +712,12 @@ bool NanoMenu::isRetroArchRunning() {
          if (*end != '\0' || pid <= 0) continue;
          char cmdPath[64];
          snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
@@ -10677,7 +10694,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
              closedir(dir);
              return true;
          }
-@@ -815,32 +724,8 @@ bool NanoMenu::isRetroArchRunning() {
+@@ -815,32 +726,8 @@ bool NanoMenu::isRetroArchRunning() {
      return false;
  }
  
@@ -10711,7 +10728,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
      // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
      // It sits over the running game as a non-focusable, input-GRABBING SF layer
      // (overlayShow set drop_input=1), so an injected ESC is never delivered to the
-@@ -849,11 +734,22 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -849,11 +736,22 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the app) gives the game focus so the graceful-exit ESC below actually lands.
      // Only after that do we send the exit commands, wait for the save+quit, and
      // finally fire the power action.
@@ -10735,7 +10752,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
      }
  
      // Close RetroArch gracefully so it auto-saves state before the power action.
-@@ -869,83 +765,39 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -869,83 +767,39 @@ void NanoMenu::prepareShutdown(const char* action) {
      //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
      //     foreground app exits unless this is set, which would wipe the Quick
      //     Resume prime the game's launch armed.
@@ -10840,7 +10857,7 @@ index 2a527c2ab64..a0e7e5efa19 100644
  
      // Quick Resume is primed at game launch time (handleSelect) and by
      // ShutdownThread when the user reboots from within RetroArch via legacy
-@@ -953,8 +805,7 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -953,8 +807,7 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the user has exited RetroArch, so priming here would cause a stale
      // game to auto-launch on the next boot.
  
@@ -11037,7 +11054,7 @@ index 971fea80a7a..5d7d84d6093 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..102e703d67f 100644
+index 0fa4e98c671..f8b658cd8d1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,20 +4,34 @@
@@ -12845,12 +12862,14 @@ index 0fa4e98c671..102e703d67f 100644
          vidSpawnOpenWorker();
      } else {
          VLOGI("vidBeginOpen: defer worker (prev codec not freed) stream=%d", (int)mVidIsStream);
-@@ -2728,8 +2904,6 @@ void NanoMenu::vidSpawnOpenWorker() {
+@@ -2727,9 +2903,7 @@ void NanoMenu::vidSpawnOpenWorker() {
+ // captured at vidBeginOpen, then clears the open latch so playback + input resume.
  void NanoMenu::vidAdoptOpen() {
      mVidAudioStarted = false;
-     mVidPlaying = true;
+-    mVidPlaying = true;
 -    mVidSubLoadBusy.store(false, std::memory_order_release);   // clear any abandoned lazy sub-cue load
 -    mVidSubLoadReady.store(false, std::memory_order_release);
++    mVidStopped = false; mVidPlaying = true;   // together, or the picture runs without its sound
      double startPos = 0.0;
      bool prompting = false;
      if (!mVidIsStream) {
@@ -12935,6 +12954,15 @@ index 0fa4e98c671..102e703d67f 100644
          mVidHintUntil = mEffectTime + 1.5f;
      } else {                                        // Play from beginning
          if (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
+@@ -2945,7 +3123,7 @@ void NanoMenu::vidResumeConfirm() {
+             }
+         }
+     }
+-    mVidPlaying = true;
++    mVidStopped = false; mVidPlaying = true;
+     // Now that the start position is chosen, pre-cache the chapter previews (bounded) before playback.
+     vidChapterPrecacheBegin(mVidResumeSel == 0 ? mVidResumeAskSec : 0.0);
+ }
 @@ -2958,6 +3136,7 @@ void NanoMenu::closeVideoPlayer() {
      // Capture the Resume position before the leave fade (the decoder is still alive here;
      // it is freed later in videoTick once the fade completes).
@@ -13863,7 +13891,7 @@ index 0fa4e98c671..102e703d67f 100644
      MediaOptDlg g = mediaOptDlgGeom(title, opts, sel);
      float A = alpha; if (A <= 0.0f) return;
      float base = (mWidth < mHeight ? mWidth : mHeight);
-@@ -4150,11 +4629,18 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4150,13 +4629,21 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      // Rows.
      float rowsTop = y + g.pad + g.titleH;
      float emp = ps3::emPx(g.rowFs);
@@ -13873,6 +13901,7 @@ index 0fa4e98c671..102e703d67f 100644
 +        if (step && g.vis < g.n)
 +            mTouch.scroll({x, rowsTop, g.w, g.rowH * (float)g.vis}, TouchZones::kUpDown, g.rowH, step);
 +    }
++    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
      for (int vi = 0; vi < g.vis; vi++) {
          int i = g.first + vi;
          float ry = rowsTop + (float)vi * g.rowH;         // row top
@@ -13880,9 +13909,12 @@ index 0fa4e98c671..102e703d67f 100644
          bool s = (i == sel);
 +        if (pick) mTouch.tap({x, ry, g.w, g.rowH}, [pick, i]() { pick(i); });
          if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
-                                g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
+-                               g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
++                               g.rowH * 0.76f, rad * 0.45f, ar, ag, ab, 0.90f * A);
          float ow = measureText(opts[i].c_str(), g.rowFs);
-@@ -4181,7 +4667,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+         float c = s ? 1.0f : 0.82f;
+         float texty = ps3::baselineToTopY(rmid + emp * 0.35f, g.rowFs);
+@@ -4181,7 +4668,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
                  mDisplayDirty = true;                    // keep the marquee animating
              }
              glEnable(GL_SCISSOR_TEST);
@@ -13891,7 +13923,7 @@ index 0fa4e98c671..102e703d67f 100644
              drawText(opts[i].c_str(), x0 - off, texty, g.rowFs, c, c, c, (s ? 1.0f : 0.85f) * A);
              glDisable(GL_SCISSOR_TEST);
          }
-@@ -4198,19 +4684,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4198,19 +4685,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      }
  }
  
@@ -13933,7 +13965,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  static const char* kVidScreenModes[] = {"Normal", "Full Screen", "Original", "Zoom", "Double Scale"};
  static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat", "A-B Repeat", "Folder Repeat"};
-@@ -4218,7 +4713,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
+@@ -4218,7 +4714,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
  void NanoMenu::vidPanelToggle() { if (mVidCpOpen) vidPanelClose(); else vidPanelOpen(); }
  
  void NanoMenu::vidPanelOpen(bool byTouch) {
@@ -13942,7 +13974,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidPanelTouch = byTouch;
      mVidCpOpen = true; mVidCpClosing = false; mVidSubOpen = false;
      mVidCpSel = vidCpDefault(); mVidCpSelPrev = mVidCpSel;
-@@ -4262,10 +4757,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
+@@ -4262,10 +4758,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
      for (int i = 0; i < kVidCpCount; i++) {
          if (i == mVidCpSel) continue;
          const VidCp& b = kVidCp[i];
@@ -13956,7 +13988,7 @@ index 0fa4e98c671..102e703d67f 100644
          float along = dx ? adx : ady, perp = dx ? ady : adx;
          float d = along + perp * 3.0f;
          if (d < bestd) { bestd = d; best = i; }
-@@ -4288,15 +4784,15 @@ void NanoMenu::vidSubBuild(int kind) {
+@@ -4288,15 +4785,15 @@ void NanoMenu::vidSubBuild(int kind) {
              for (const auto& a : mVidAudTracks) mVidSubOpts.push_back(a.name);
              mVidSubSel = (mVidAudCur >= 0 && mVidAudCur < (int)mVidAudTracks.size()) ? mVidAudCur : 0; break;
          case 6: mVidSubLabel = "Global Shaders";  // system-wide display shader (persist.gammaos.shader.*)
@@ -13977,7 +14009,7 @@ index 0fa4e98c671..102e703d67f 100644
                  mVidSubSel = idx;
              }
              break;
-@@ -4351,7 +4847,7 @@ void NanoMenu::vidSubConfirm() {
+@@ -4351,7 +4848,7 @@ void NanoMenu::vidSubConfirm() {
              mVidSubCur = sel - 1;
              if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size()) {
                  const VidSubTrk& t = mVidSubTracks[mVidSubCur];
@@ -13986,7 +14018,7 @@ index 0fa4e98c671..102e703d67f 100644
                  else vidDvbFree();                            // leaving a DVB track
                  // Live line-21 captions: turn the demuxer's CEA-608 decode on for this channel
                  // (off for any non-CC track so it stops scanning user_data).
-@@ -4369,9 +4865,9 @@ void NanoMenu::vidSubConfirm() {
+@@ -4369,9 +4866,9 @@ void NanoMenu::vidSubConfirm() {
          case 6:   // global display shader
              if (sel >= 0 && sel < kVidShaderCount) {
                  if (sel == 0) property_set("persist.gammaos.shader.enable", "0");
@@ -13998,7 +14030,7 @@ index 0fa4e98c671..102e703d67f 100644
                  mVidDispModeUntil = mEffectTime + 1.8f;
              }
              mVidSubOpen = false; break;
-@@ -4404,154 +4900,28 @@ void NanoMenu::vidPanelActivate() {
+@@ -4404,154 +4901,28 @@ void NanoMenu::vidPanelActivate() {
      else if (!strcmp(a, "goto"))       vidGoToOpen();
      else if (!strcmp(a, "scene"))      vidSceneOpen();
      else if (!strcmp(a, "audio")) {
@@ -14158,7 +14190,7 @@ index 0fa4e98c671..102e703d67f 100644
  // UI-scale mirror of pvUiScale/mpUiScale (file-static in NanoMenuPhotos/Music, not
  // visible here): small panels (shorter side <= 768) get 2x so the control glyphs stay
  // legible, matching the audio and photo control panels.
-@@ -4576,11 +4946,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4576,11 +4947,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
      float y0 = vl.y0;
      float colW = vl.colW, rowH = vl.rowH, sz = vl.sz;
      float pulse = 0.5f + 0.5f * sinf(mEffectTime * 2.0f * 3.14159265f / 1.5f);
@@ -14178,7 +14210,7 @@ index 0fa4e98c671..102e703d67f 100644
          // Focus grow matches audio/photo (1.18x, not 1.5x) so the focused glyph stays
          // inside the row pitch instead of overrunning its neighbours.
          float baseScale = focus ? 1.18f : 1.0f;
-@@ -4634,13 +5012,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4634,13 +5013,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
      // dropped per user request - meaningless on a touch panel.)
      if (mVidCpSel >= 0 && mVidCpSel < kVidCpCount) {
          const VidCp& b = kVidCp[mVidCpSel];
@@ -14196,7 +14228,7 @@ index 0fa4e98c671..102e703d67f 100644
          }
          float ls = (sz * 0.42f) / 16.0f, lw = measureText(lab.c_str(), ls);
          drawText(lab.c_str(), vl.cx - lw * 0.5f, ps3::baselineToTopY(vl.labBaseY, ls), ls, 0.96f, 0.96f, 0.96f, A);
-@@ -4652,8 +5030,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4652,8 +5031,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float ih = sz, cx = vl.cx, ty = vl.labBaseY + rowH * 0.75f;
          float fs = (ih * 0.42f) / 16.0f;
          int lvl = mVidVolLevel;
@@ -14207,7 +14239,7 @@ index 0fa4e98c671..102e703d67f 100644
          else if (lvl > 0)  snprintf(nm, sizeof(nm), "+%d", lvl);
          else               snprintf(nm, sizeof(nm), "%d", lvl);
          drawText(nm, cx - measureText(nm, fs) * 0.5f, ps3::baselineToTopY(ty, fs), fs, 1, 1, 1, A);
-@@ -4661,6 +5039,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4661,6 +5040,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float my = ty + ih * 0.25f;
          float totalW = 9 * segW + 8 * gp, x0s = cx - totalW * 0.5f;
          int filled = lvl + 5;                                  // -4 -> 1 seg, 0 -> 5, +4 -> 9
@@ -14239,7 +14271,7 @@ index 0fa4e98c671..102e703d67f 100644
          for (int i = 0; i < 9; i++) {
              float fx = x0s + i * (segW + gp);
              if (i < filled) drawQuad(fx, my, segW, hh, 0.470f, 0.882f, 1.0f, 0.95f * A);   // rgba(120,225,255)
-@@ -4672,10 +5075,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4672,10 +5076,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
      }
  
      // Option list -> the shared XMB-style modal dialog (Screen Mode / Repeat / Audio /
@@ -14271,7 +14303,7 @@ index 0fa4e98c671..102e703d67f 100644
      }
  }
  
-@@ -4702,10 +5124,14 @@ void NanoMenu::vidGoToActivate() {
+@@ -4702,10 +5125,14 @@ void NanoMenu::vidGoToActivate() {
      double target = mVidGoToH * 3600.0 + mVidGoToM * 60.0 + mVidGoToS;
      double dur = mVideoTest ? vidDuration() : 0.0;
      if (dur > 0.0 && target > dur) {
@@ -14288,7 +14320,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
  }
  void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
-@@ -4713,8 +5139,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
+@@ -4713,8 +5140,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
  void NanoMenu::drawVideoGoTo() {
      int W = mWidth, H = mHeight; float et = mVidEnterT;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * et);
@@ -14300,7 +14332,7 @@ index 0fa4e98c671..102e703d67f 100644
      drawText(title, (W - tw) * 0.5f, ps3::baselineToTopY(H * 0.36f, ts), ts, 1, 1, 1, 0.95f * et);
  
      char hb[8], mb[8], sb[8];
-@@ -4730,14 +5158,56 @@ void NanoMenu::drawVideoGoTo() {
+@@ -4730,14 +5159,56 @@ void NanoMenu::drawVideoGoTo() {
          float w = measureText(seg[i], fh);
          bool foc = (segField[i] == mVidGoToField);
          if (foc) { float pad = fh * 0.1f; drawQuad(x - pad, by - fh * 0.6f, w + pad * 2.0f, fh * 1.2f, 1, 1, 1, 0.18f * et); }
@@ -14358,7 +14390,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  
  // Resume / Play-from-beginning prompt shown on opening a partly-watched video.
-@@ -4751,6 +5221,8 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4751,6 +5222,8 @@ void NanoMenu::drawVideoResume(float et) {
      // Darken the just-opened (paused) video frame behind the dialog so it reads,
      // exactly like the fullscreen XMB dialogs darken the blurred menu behind them.
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);
@@ -14367,7 +14399,7 @@ index 0fa4e98c671..102e703d67f 100644
  
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
-@@ -4775,20 +5247,30 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4775,20 +5248,30 @@ void NanoMenu::drawVideoResume(float et) {
      drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1.0f, 1.0f, 1.0f, 0.55f * A);
  
      // Body: where playback was last stopped, centred like the confirm dialogs.
@@ -14403,7 +14435,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  
  // Video-player modal dialog (info / confirm / busy), drawn in the same XMB message-dialog
-@@ -4816,7 +5298,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
+@@ -4816,7 +5299,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
                  if (vi >= 0 && vi < (int)mVideos.size()) f = mVideos[vi].file;
              }
              mVidDlgActive = false;
@@ -14412,7 +14444,7 @@ index 0fa4e98c671..102e703d67f 100644
          }
          else if (mVidDlgYesAct == 2) {              // Change Icon: grab the live frame, then busy -> result
              // The actual frame grab needs the GL context current, so defer it to the next
-@@ -4826,7 +5308,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
+@@ -4826,7 +5309,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
              int vi = (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) ? mVidList[mVidIdx] : -1;
              mVidIconGrabPath = (vi >= 0 && vi < (int)mVideos.size()) ? mVideos[vi].file : std::string();
              mVidIconGrabPending = !mVidIconGrabPath.empty();
@@ -14421,7 +14453,7 @@ index 0fa4e98c671..102e703d67f 100644
              mVidDlgBusyUntil = mEffectTime + 0.65f;
          } else mVidDlgActive = false;
      } else mVidDlgActive = false;                   // confirm -> No
-@@ -4841,6 +5323,8 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4841,6 +5324,8 @@ void NanoMenu::drawVideoDialog(float et) {
      int W = mWidth, H = mHeight;
      float A = (et > 0.0f) ? et : 1.0f;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);   // darken behind the modal
@@ -14430,7 +14462,7 @@ index 0fa4e98c671..102e703d67f 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
      mTextOutlineRatio = 0.5f;
-@@ -4872,16 +5356,26 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4872,16 +5357,26 @@ void NanoMenu::drawVideoDialog(float et) {
      if (mVidDlgKind == 1) {                          // confirm: Yes / No (glowing selected)
          const char* opt[2] = { "Yes", "No" };
          float bxc = XC(VW * 0.5f) - DS(110.0f), byv = Y(innerTop + 470.0f);
@@ -14461,7 +14493,7 @@ index 0fa4e98c671..102e703d67f 100644
      }
      // busy (kind 2): no button hint (web busy dialogs)
  }
-@@ -4972,6 +5466,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
+@@ -4972,6 +5467,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
      mVidPlaying = false;                        // hold real playback until previews are cached (or timeout)
  }
  
@@ -14476,7 +14508,7 @@ index 0fa4e98c671..102e703d67f 100644
  // Render thread: drive the pre-cache seek sweep one step per frame. Seeks the player to each un-cached
  // chapter, lets the decoder settle briefly, grabs the frame into that chapter's texture, and moves on.
  // On the overall timeout (or once all chapters are done) it seeks back to the resume position and starts
-@@ -4983,7 +5485,7 @@ void NanoMenu::vidChapterPrecacheTick() {
+@@ -4983,7 +5486,7 @@ void NanoMenu::vidChapterPrecacheTick() {
          if (mVideoTest) {
              mVidRate = 1.0;
              mVideoTest->seek(mVidChapPreResumeAt);
@@ -14485,7 +14517,7 @@ index 0fa4e98c671..102e703d67f 100644
              mVidPlaying = true;
              mVideoTest->play();
          }
-@@ -5031,7 +5533,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
+@@ -5031,7 +5534,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
      double t = mVidChapters[idx].t;
      mVidRate = 1.0;
      mVideoTest->seek(t);
@@ -14494,7 +14526,7 @@ index 0fa4e98c671..102e703d67f 100644
      if (mVidPlaying) mVideoTest->play();
  }
  
-@@ -5040,7 +5542,7 @@ void NanoMenu::vidSceneOpen() {
+@@ -5040,7 +5543,7 @@ void NanoMenu::vidSceneOpen() {
      double cur = mVideoTest ? mVideoTest->position() : 0.0;
      int sel = 0;
      for (size_t i = 0; i < mVidChapters.size(); i++) if (cur >= mVidChapters[i].t) sel = (int)i;
@@ -14503,7 +14535,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidSceneOpen = true; mVidSceneClosing = false;
      mVidSceneAnimStart = mEffectTime; mVidSceneFocusStart = mEffectTime;
      vidPanelClose();                          // web: v.panel = false
-@@ -5069,7 +5571,7 @@ void NanoMenu::vidSceneActivate() {
+@@ -5069,7 +5572,7 @@ void NanoMenu::vidSceneActivate() {
      if (mVideoTest) {
          mVidRate = 1.0;
          mVideoTest->seek(t);
@@ -14512,7 +14544,7 @@ index 0fa4e98c671..102e703d67f 100644
          if (mVidPlaying) mVideoTest->play();
      }
      mVidSceneOpen = false; mVidSceneClosing = true; mVidSceneCloseStart = mEffectTime;
-@@ -5088,6 +5590,8 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5088,6 +5591,8 @@ void NanoMenu::drawVideoScene(float closeT) {
  
      // Dim backdrop (web rgba(0,0,0,0.72)).
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * A);
@@ -14521,7 +14553,7 @@ index 0fa4e98c671..102e703d67f 100644
  
      // Title (web round(CH*0.034) at CW*0.10, CH*0.16, left, dark shadow).
      {
-@@ -5108,10 +5612,46 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5108,10 +5613,46 @@ void NanoMenu::drawVideoScene(float closeT) {
      float rowH = th + H * 0.10f;                     // cell + label + spacing
      float lblFs = ps3::fontScale(22.0f);             // web round(CH*0.022)
  
@@ -14570,7 +14602,7 @@ index 0fa4e98c671..102e703d67f 100644
  
          // Cell contents: the captured chapter preview frame if we have one (grabbed live from the player
          // as the chapter was watched/jumped to), else the web's gray placeholder. The thumb texture is a
-@@ -5146,11 +5686,18 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5146,11 +5687,18 @@ void NanoMenu::drawVideoScene(float closeT) {
          drawText(lbl, cx, ps3::baselineToTopY(cy + th + H * 0.034f, lblFs), lblFs, lc, lc, lc, (sel ? 1.0f : 0.85f) * A);   // web cy+th+CH*0.034
      }
  
@@ -14592,7 +14624,7 @@ index 0fa4e98c671..102e703d67f 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..51dc9489aca 100644
+index a0824b29e6e..3dd41ba208c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -17951,8 +17983,17 @@ index a0824b29e6e..51dc9489aca 100644
 -        rebuildOpenRomLevels((int)s, std::string());
 +        resortGames((int)s);
 +        if (sys.roms.size() != before) sys.pathExists = !sys.roms.empty();
-+    }
-+    if (dropHiddenRecents()) saveXmbRecent();
+     }
+     if (dropHiddenRecents()) saveXmbRecent();
+-    for (auto& lvl : mPs3Stack) {
+-        int keep = lvl.sel;
+-        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
+-        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
+-        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
+-        else continue;
+-        const int n = (int)lvl.items.size();
+-        if (keep >= n) keep = n - 1;
+-        lvl.sel = keep < 0 ? 0 : keep;
 +    for (auto* stack : gameStacks())
 +        for (auto& lvl : *stack) {
 +            const int keep = lvl.sel;
@@ -18043,17 +18084,7 @@ index a0824b29e6e..51dc9489aca 100644
 +            char name[512];
 +            if (sscanf(line.c_str(), "%*d %*d %*d %*d %511s", name) == 1) add(name);
 +        }
-     }
--    if (dropHiddenRecents()) saveXmbRecent();
--    for (auto& lvl : mPs3Stack) {
--        int keep = lvl.sel;
--        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
--        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
--        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
--        else continue;
--        const int n = (int)lvl.items.size();
--        if (keep >= n) keep = n - 1;
--        lvl.sel = keep < 0 ? 0 : keep;
++    }
 +}
 +
 +void NanoMenu::gameDeleteOffer(int sysIdx, const std::string& romPath, const std::string& name) {
@@ -18550,7 +18581,7 @@ index a0824b29e6e..51dc9489aca 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3885,580 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3885,601 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -18857,25 +18888,27 @@ index a0824b29e6e..51dc9489aca 100644
 +}
 +
 +// RetroArch's disc index file for a playlist it is handed (as apps see it: /sdcard/...), in the save
-+// folder retroarch.cfg gives it; "" when that folder is not known.
-+std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo) {
++// folder retroarch.cfg gives it; "" when that folder is not known. *how: those settings.
++std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo, nanodiscs::SaveDir* how) {
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
 +    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
-+    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
++    if (dir.sortByCore) dir.library = raCoreLibrary(coreSo);
++    if (how) *how = dir;
 +    return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
 +}
 +
 +// The playlist's auto save state (RetroArch's resume point) as apps see it, in the state folder
-+// retroarch.cfg gives it; "" when that folder is not known.
-+std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo) {
++// retroarch.cfg gives it; "" when that folder is not known. *how: those settings.
++std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo, nanodiscs::SaveDir* how) {
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
 +    dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
 +    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
-+    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
++    if (dir.sortByCore) dir.library = raCoreLibrary(coreSo);
++    *how = dir;
 +    return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 +}
 +
@@ -18972,6 +19005,11 @@ index a0824b29e6e..51dc9489aca 100644
 +    if (w.path.empty() || w.disc < 0 || w.disc >= (int)w.discs.size()) return EINVAL;
 +    nanora::RaConfigLock lock(lockWaitMs);
 +    if (lock.busy()) return EWOULDBLOCK;
++    // RetroArch makes the folder it sorts into at the first game saved there. Without it the disc would start on
++    // its own, with its saves under its own name.
++    const std::string folder = w.path.substr(0, w.path.find_last_of('/'));
++    if (w.sortedFolders > 1) nanora::raMakeDirLike(folder.substr(0, folder.find_last_of('/')));
++    if (w.sortedFolders > 0) nanora::raMakeDirLike(folder);
 +    const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
 +    return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
 +                                 [](bool, const std::string&) { return true; });
@@ -18993,6 +19031,7 @@ index a0824b29e6e..51dc9489aca 100644
 +
 +int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
 +    int stateDisc = w.stateDisc;
++    DiscIndexWrite left = w;   // with the disc index file as the game that closed left it
 +    if (afterClose) {
 +        // RetroArch rewrote the file as it closed when it now names another disc than Nano wrote, or
 +        // was written since (to the nanosecond where the card keeps it: the close can land within the
@@ -19001,8 +19040,9 @@ index a0824b29e6e..51dc9489aca 100644
 +        const int idx = nanodiscs::readLdci(w.path, &t);
 +        const bool rewritten = w.writtenNs > 0 ? discMtimeNs(w.path) != w.writtenNs
 +                                               : w.writtenTime > 0 && t > w.writtenTime;
-+        if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;
++        if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = left.ldciIndex = idx; left.ldciTime = t; }
 +    }
++    stateDisc = nanodiscs::settledStateDisc(w, stateDisc, left.ldciTime);
 +    const int err = discWriteIndex(w, afterClose ? kDiscLockWaitWorkerMs : kDiscLockWaitMs);
 +    if (err) return err;   // the disc is launched on its own: the playlist's state is not involved
 +    int after = stateDisc, result = 0;
@@ -19010,7 +19050,7 @@ index a0824b29e6e..51dc9489aca 100644
 +        errno = 0;
 +        // The states are read first (a state's own content names its disc): what they hold wins over
 +        // the record's word and the disc index file's, which only guess (nanodiscs::swapState).
-+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs);
++        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.keepUnknown);
 +        const int swapErr = errno;
 +        if (s.realDisc >= 0 && s.realDisc != stateDisc)
 +            ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", w.m3u.c_str(), s.realDisc + 1, stateDisc + 1);
@@ -19038,7 +19078,7 @@ index a0824b29e6e..51dc9489aca 100644
 +    // The record follows the disc index file just written, so its time is not taken for RetroArch's.
 +    long long ldciTime = -1;
 +    nanodiscs::readLdci(w.path, &ldciTime);
-+    if (!nanodiscs::writeRecord(kDiscRecordFile, w.m3u, w.disc, -1, after, ldciTime > 0 ? ldciTime : 0))
++    if (!nanodiscs::writeRecord(kDiscRecordFile, w.m3u, w.disc, -1, after, ldciTime > 0 ? ldciTime : 0, &left))
 +        ALOGW("NanoMenu: cannot record the resume point of %s", w.m3u.c_str());
 +    return result;
 +}
@@ -19065,29 +19105,40 @@ index a0824b29e6e..51dc9489aca 100644
 +        showRomMissingMsg(discs[disc].label);
 +        return false;
 +    }
++    const long long lastLaunch = nanodiscs::readRecordEntry(kDiscRecordFile, m3u).time;
 +    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc)) ALOGW("NanoMenu: cannot record the disc of %s", m3u.c_str());
 +    if (raM3u) {
 +        // The disc as the core names it: its line joined to the folder of the path RetroArch is handed,
 +        // spelt as RetroArch's own file from an earlier game spells it.
 +        const std::vector<nanodiscs::Disc> asCore = nanodiscs::readPlaylist(m3u, nanolaunch::appVisiblePath(m3u));
-+        const std::string ldci = discLdciPath(m3u, coreSo);
++        nanodiscs::SaveDir saves, states;
++        const std::string ldci = discLdciPath(m3u, coreSo, &saves), state = discStatePath(m3u, coreSo, &states);
++        DiscIndexWrite w;
++        w.m3u = m3u;
++        if (!state.empty()) w.statePath = discRawPath(state);
++        w.sortedFolders = (saves.sortByContent ? 1 : 0) + (saves.sortByCore ? 1 : 0);
++        w.sorted = w.sortedFolders > 0 || states.sortByContent || states.sortByCore;
++        w.lastLaunch = lastLaunch;
++        w.olderKnewState = !nanodiscs::besideContent(states) || (!states.sortByContent && !states.sortByCore);
++        if (ldci.empty() && saves.sortByCore && nanodiscs::besideContent(saves)) {
++            // Saves beside the game, sorted by a core whose folder name is not known: the playlist all the same
++            // (the disc on its own would have other saves), on the disc RetroArch ran last. So nothing is known
++            // of the state either.
++            nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, -1, 0, &w);
++            return true;
++        }
 +        if (!ldci.empty() && disc < (int)asCore.size()) {
-+            DiscIndexWrite w;
 +            w.path = discRawPath(ldci);
 +            w.discs = asCore;
 +            w.disc = disc;
-+            w.m3u = m3u;
 +            // The resume point's disc as it is known now, before this launch rewrites the disc index
 +            // file (whose index would then be the launch's, not the state's).
-+            const std::string state = discStatePath(m3u, coreSo);
 +            if (!state.empty()) {
-+                w.statePath = discRawPath(state);
-+                long long t = -1;
-+                const int idx = nanodiscs::readLdci(w.path, &t);
-+                w.stateDisc = nanodiscs::stateDiscOf(nanodiscs::readRecordEntry(kDiscRecordFile, m3u), idx, t);
-+                if (again) {
++                w.stateDisc = nanodiscs::stateDiscNow(kDiscRecordFile, &w);
++                if (again && !w.sorted) {
 +                    // The overlay records this disc now and settles it only after the game closes: what the
 +                    // state's own content says goes in the record already (discSettle reads it again then).
++                    // Not when sorted: it is not recorded now, and the game can save another state over this one.
 +                    const int real = nanodiscs::stateFileDisc(w.statePath, asCore);
 +                    if (real >= 0 && real != w.stateDisc) {
 +                        ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", m3u.c_str(), real + 1, w.stateDisc + 1);
@@ -19106,9 +19157,10 @@ index a0824b29e6e..51dc9489aca 100644
 +                    w.writtenNs = discMtimeNs(w.path);
 +                    // The record follows Nano's write: should the settle never run (a launch that waits
 +                    // and is dropped, Nano ending first), a later pick must not take this write for
-+                    // RetroArch's (stateDiscOf: a disc index file newer than the record's).
-+                    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,
-+                                                w.writtenTime > 0 ? w.writtenTime : 0))
++                    // RetroArch's (stateDiscOf: a disc index file newer than the record's). Sorted: nothing is
++                    // known until then, as the game can close on a disc that file no longer says.
++                    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.sorted ? -1 : w.stateDisc,
++                                                w.writtenTime > 0 ? w.writtenTime : 0, &w))
 +                        ALOGW("NanoMenu: cannot record the resume point of %s", m3u.c_str());
 +                    *again = std::move(w);
 +                }
@@ -19131,7 +19183,7 @@ index a0824b29e6e..51dc9489aca 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4470,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4491,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -19139,7 +19191,7 @@ index a0824b29e6e..51dc9489aca 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4493,8 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4514,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -19148,7 +19200,7 @@ index a0824b29e6e..51dc9489aca 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,128 +4506,130 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,128 +4527,130 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -19368,7 +19420,7 @@ index a0824b29e6e..51dc9489aca 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4638,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4659,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -19381,7 +19433,7 @@ index a0824b29e6e..51dc9489aca 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4651,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4672,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -19394,7 +19446,7 @@ index a0824b29e6e..51dc9489aca 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4663,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4684,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -19433,7 +19485,7 @@ index a0824b29e6e..51dc9489aca 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,170 +4699,114 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,170 +4720,114 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -19670,7 +19722,7 @@ index a0824b29e6e..51dc9489aca 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4816,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4837,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -19683,7 +19735,7 @@ index a0824b29e6e..51dc9489aca 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4831,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4852,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -19713,7 +19765,7 @@ index a0824b29e6e..51dc9489aca 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4908,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4929,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -19724,7 +19776,7 @@ index a0824b29e6e..51dc9489aca 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5042,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5063,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -19737,7 +19789,7 @@ index a0824b29e6e..51dc9489aca 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5055,17 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5076,17 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -35551,10 +35603,12 @@ index 00000000000..93865a0d90b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
 new file mode 100644
-index 00000000000..b67eb23bd48
+index 00000000000..6521f734b0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
-@@ -0,0 +1,1520 @@
+@@ -0,0 +1,1522 @@
++#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
++
 +#include "NanoProvisionFile.h"
 +
 +#include <ctype.h>
@@ -37437,10 +37491,10 @@ index 00000000000..1b49cf38454
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..52637058b50
+index 00000000000..cb32aa236ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,1499 @@
+@@ -0,0 +1,1502 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -38001,7 +38055,10 @@ index 00000000000..52637058b50
 +            if (fstat(fd, &st) == 0) {
 +                if ((st.st_uid != parent.st_uid || st.st_gid != parent.st_gid) && fchown(fd, parent.st_uid, parent.st_gid) != 0)
 +                    err = errno;
-+                if (!err && (st.st_mode & 0777) != (parent.st_mode & 0777) && fchmod(fd, parent.st_mode & 0777) != 0)
++                // The set-group-ID bit the kernel gave it stays: Android's shared storage has it on every
++                // folder, and it puts the files an app makes there in the group media_rw.
++                if (!err && (st.st_mode & 0777) != (parent.st_mode & 0777) &&
++                    fchmod(fd, (parent.st_mode & 0777) | (st.st_mode & S_ISGID)) != 0)
 +                    err = errno;
 +            }
 +            close(fd);
@@ -46600,12 +46657,15 @@ index 00000000000..176316a872a
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..1072ded6622 100644
+index f80b74c26f9..a84f93b3ccf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-@@ -13,22 +13,37 @@
+@@ -12,33 +12,54 @@
+  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
   */
  
++#define LOG_TAG "gammaos-scraper"   // before the first include: log.h else sets none
++
  #include "NanoScraper.h"
 +#include "NanoScrapeFetch.h"
 +#include "NanoScrapeMatch.h"
@@ -46636,12 +46696,15 @@ index f80b74c26f9..1072ded6622 100644
  #include <zlib.h>
  #include <map>
 +#include <mutex>
-+
+ 
+-#include <log/log.h>
 +#include <curl/curl.h>
  
- #include <log/log.h>
+-#ifndef LOG_TAG
+-#define LOG_TAG "gammaos-scraper"
+-#endif
++#include <log/log.h>
  
-@@ -39,6 +54,14 @@
  namespace android {
  namespace nanoscraper {
  
@@ -46656,7 +46719,7 @@ index f80b74c26f9..1072ded6622 100644
  // ---------------------------------------------------------------------------
  // Small utilities
  // ---------------------------------------------------------------------------
-@@ -52,17 +75,6 @@ std::string cacheKey(const std::string& romPath) {
+@@ -52,17 +73,6 @@ std::string cacheKey(const std::string& romPath) {
      return std::string(buf);
  }
  
@@ -46674,7 +46737,7 @@ index f80b74c26f9..1072ded6622 100644
  
  static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr) {
      struct stat st;
-@@ -71,78 +83,352 @@ static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr
+@@ -71,78 +81,352 @@ static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr
      return true;
  }
  
@@ -46736,9 +46799,15 @@ index f80b74c26f9..1072ded6622 100644
 +    if (b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')               return true;   // MP4 / MOV
 +    if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3)           return true;   // MKV / WebM
 +    if (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "AVI ", 4))                     return true;   // AVI
-+    return false;
-+}
-+
+     return false;
+ }
+ 
+-// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
+-// true if a non-empty file was written (HTTP-level success is checked by the
+-// caller, which inspects the body for API error markers / image magic).
+-static bool curlToFile(const char* curl, const std::string& url,
+-                       const std::vector<std::pair<std::string, std::string>>& getParams,
+-                       const std::string& outPath, int timeoutSec) {
 +static void mkdirsFor(const std::string& filePath) {
 +    for (size_t p = filePath.find('/', 1); p != std::string::npos; p = filePath.find('/', p + 1))
 +        if (!isVolumeRoot(filePath.substr(0, p))) mkdir(filePath.substr(0, p).c_str(), 0775);
@@ -46856,15 +46925,9 @@ index f80b74c26f9..1072ded6622 100644
 +        const char* v = getenv(name);
 +        if (v && *v) return true;
 +    }
-     return false;
- }
- 
--// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
--// true if a non-empty file was written (HTTP-level success is checked by the
--// caller, which inspects the body for API error markers / image magic).
--static bool curlToFile(const char* curl, const std::string& url,
--                       const std::vector<std::pair<std::string, std::string>>& getParams,
--                       const std::string& outPath, int timeoutSec) {
++    return false;
++}
++
 +static_assert(kCurlNoProxyHost == CURLE_COULDNT_RESOLVE_PROXY && kCurlNoHost == CURLE_COULDNT_RESOLVE_HOST &&
 +              kCurlNoConnect == CURLE_COULDNT_CONNECT && kCurlTimedOut == CURLE_OPERATION_TIMEDOUT,
 +              "NanoScrapePlan.h's codes are curl's");
@@ -46905,23 +46968,7 @@ index f80b74c26f9..1072ded6622 100644
 +                      const std::vector<std::pair<std::string, std::string>>& getParams,
 +                      const std::string& outPath, int timeoutSec, bool largeMedia,
 +                      const std::function<bool()>& cancelled, curl_off_t maxBytes) {
-     unlink(outPath.c_str());
--    std::string cmd = shellQuote(curl);
--    cmd += " -s -L --max-time " + std::to_string(timeoutSec);
--    cmd += " -A 'gammaos-nano-scraper'";
--    cmd += " -o " + shellQuote(outPath);
--    if (!getParams.empty()) cmd += " -G";
--    for (const auto& p : getParams)
--        cmd += " --data-urlencode " + shellQuote(p.first + "=" + p.second);
--    cmd += " " + shellQuote(url);
--    cmd += " 2>/dev/null";
--
--    FILE* f = popen(cmd.c_str(), "r");
--    if (!f) return false;
--    char drain[256];
--    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
--    pclose(f);
--    return fileExistsNonEmpty(outPath);
++    unlink(outPath.c_str());
 +    tNoConnection = false;
 +    const bool api = !getParams.empty();
 +    // Media URLs come from the scraping service's answer: never file://, ftp:// or the like.
@@ -46997,7 +47044,23 @@ index f80b74c26f9..1072ded6622 100644
 +    bool saved = rc != CURLE_OK || api || fsync(fd) == 0;
 +    if (close(fd) != 0) saved = false;
 +    if (rc == CURLE_OK && saved && fileExistsNonEmpty(outPath)) return Got::Yes;
-+    unlink(outPath.c_str());
+     unlink(outPath.c_str());
+-    std::string cmd = shellQuote(curl);
+-    cmd += " -s -L --max-time " + std::to_string(timeoutSec);
+-    cmd += " -A 'gammaos-nano-scraper'";
+-    cmd += " -o " + shellQuote(outPath);
+-    if (!getParams.empty()) cmd += " -G";
+-    for (const auto& p : getParams)
+-        cmd += " --data-urlencode " + shellQuote(p.first + "=" + p.second);
+-    cmd += " " + shellQuote(url);
+-    cmd += " 2>/dev/null";
+-
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return false;
+-    char drain[256];
+-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
+-    pclose(f);
+-    return fileExistsNonEmpty(outPath);
 +    if (rc == CURLE_HTTP_RETURNED_ERROR && (status == 404 || status == 410)) return Got::Gone;
 +    if (rc == CURLE_OK && saved) return api ? Got::No : Got::Gone;   // an empty file
 +    return rc == CURLE_OK || rc == CURLE_WRITE_ERROR || rc == CURLE_FILESIZE_EXCEEDED ? Got::Unsaved : Got::No;
@@ -47075,7 +47138,7 @@ index f80b74c26f9..1072ded6622 100644
      char hex[9];
      snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc);
      return std::string(hex);
-@@ -158,30 +444,6 @@ static std::string stripExt(const std::string& name) {
+@@ -158,30 +442,6 @@ static std::string stripExt(const std::string& name) {
      return (d == std::string::npos) ? name : name.substr(0, d);
  }
  
@@ -47106,7 +47169,7 @@ index f80b74c26f9..1072ded6622 100644
  // Decode the handful of HTML entities the APIs return in metadata text (es-de does
  // the same). In-place, conservative; leaves unknown entities untouched.
  static void htmlUnescape(std::string& s) {
-@@ -212,8 +474,7 @@ Engine engineFromName(const std::string& name) {
+@@ -212,8 +472,7 @@ Engine engineFromName(const std::string& name) {
  // platform id). Keyed by lowercased folder/short name with common aliases.
  // Covers the systems GammaOS ships plus the usual retro set; extend as needed.
  // ---------------------------------------------------------------------------
@@ -47116,7 +47179,7 @@ index f80b74c26f9..1072ded6622 100644
      // Nintendo
      {"nes",3,7}, {"famicom",3,7}, {"fds",106,4936}, {"famicomdisksystem",106,4936},
      {"snes",4,6}, {"sfc",4,6}, {"superfamicom",4,6}, {"satellaview",107,6},
-@@ -282,9 +543,17 @@ static const PlatRow kPlatforms[] = {
+@@ -282,9 +541,17 @@ static const PlatRow kPlatforms[] = {
      {"odyssey2",104,4927}, {"o2em",104,4927},
      {"channelf",80,-1},   // es-de has no TheGamesDB platform id for Channel F
      {"pico8",234,-1}, {"openbor",214,-1},   // game engines: ScreenScraper only
@@ -47135,7 +47198,7 @@ index f80b74c26f9..1072ded6622 100644
  };
  
  PlatformIds platformForSystem(const std::string& romDir,
-@@ -292,29 +561,81 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -292,29 +559,81 @@ PlatformIds platformForSystem(const std::string& romDir,
                                const std::string& name,
                                const std::string& manualSsId) {
      PlatformIds out;
@@ -47236,7 +47299,7 @@ index f80b74c26f9..1072ded6622 100644
  // ---------------------------------------------------------------------------
  // Region preference + media selection
  // ---------------------------------------------------------------------------
-@@ -338,6 +659,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
+@@ -338,6 +657,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
  // ---------------------------------------------------------------------------
  // ScreenScraper.fr
  // ---------------------------------------------------------------------------
@@ -47274,7 +47337,7 @@ index f80b74c26f9..1072ded6622 100644
  static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& romPath,
                                           const std::string& displayName,
-@@ -346,7 +698,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -346,7 +696,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& cacheDir,
                                           const std::string& tmpTag,
                                           const std::string& queryName,
@@ -47285,7 +47348,7 @@ index f80b74c26f9..1072ded6622 100644
      ScrapeOutcome r;
      if (cred.ssDevId.empty() || cred.ssDevPw.empty()) {
          r.credMissing = true;
-@@ -354,44 +708,86 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -354,44 +706,86 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -47393,7 +47456,7 @@ index f80b74c26f9..1072ded6622 100644
  
      std::vector<std::string> regs = regionOrder(cred.region);
  
-@@ -463,13 +859,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -463,13 +857,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      if (const njson::Value* nt = jeu->find("note")) { std::string v = nt->getString("text"); if (!v.empty()) r.rating = v + "/20"; }
      if (const njson::Value* ds = jeu->find("dates")) {
          if (ds->isArray() && !ds->arr.empty()) {
@@ -47410,7 +47473,7 @@ index f80b74c26f9..1072ded6622 100644
          }
      }
      if (const njson::Value* dv = jeu->find("developpeur")) r.developer = dv->getString("text");
-@@ -477,110 +869,107 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -477,110 +867,107 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      htmlUnescape(r.synopsis); htmlUnescape(r.genre); htmlUnescape(r.players);
      htmlUnescape(r.developer); htmlUnescape(r.publisher); htmlUnescape(r.releaseDate);
  
@@ -47587,7 +47650,7 @@ index f80b74c26f9..1072ded6622 100644
      }
      return "";
  }
-@@ -589,10 +978,9 @@ std::string firstResName(const njson::Value* game, const char* field,
+@@ -589,10 +976,9 @@ std::string firstResName(const njson::Value* game, const char* field,
  // Free the cached TheGamesDB resource maps (called by the scrape worker on finish so
  // nothing lingers at idle). Idempotent.
  void freeTgdbResources() {
@@ -47601,7 +47664,7 @@ index f80b74c26f9..1072ded6622 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -606,7 +994,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -606,7 +992,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
                                        const std::string& cacheDir,
                                        const std::string& tmpTag,
                                        const std::string& queryName,
@@ -47612,7 +47675,7 @@ index f80b74c26f9..1072ded6622 100644
      ScrapeOutcome r;
      if (cred.tgdbKey.empty()) {
          r.credMissing = true;
-@@ -614,42 +1004,56 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -614,42 +1002,56 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -47687,7 +47750,7 @@ index f80b74c26f9..1072ded6622 100644
      gameId = gsel->getInt("id", -1);
      r.title = gsel->getString("game_title");
      if (gameId < 0) { r.error = "No match"; return r; }
-@@ -662,12 +1066,13 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -662,12 +1064,13 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
@@ -47705,7 +47768,7 @@ index f80b74c26f9..1072ded6622 100644
  
      // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
      // filters client-side (no filter[type]) so screenshot/titlescreen remain as
-@@ -675,13 +1080,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -675,13 +1078,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
@@ -47723,7 +47786,7 @@ index f80b74c26f9..1072ded6622 100644
      const njson::Value* d2 = root2.find("data");
      if (!d2) { r.error = "No media"; return r; }
      std::string base;
-@@ -698,56 +1102,94 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -698,56 +1100,94 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }
@@ -61171,68 +61234,6 @@ index 00000000000..88a10e9f5e4
 +    while (n < kDescLinesMax && firstBaseline + (float)n * lineH + descent <= kDescBottom * screenH) n++;
 +    return n;
 +}
-+
-+}  // namespace textwrap
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h
-new file mode 100644
-index 00000000000..384a4a04fe0
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.h
-@@ -0,0 +1,56 @@
-+// Line breaking for Nano's wrapped text: where a line may break, a greedy wrap to a width, the "..."
-+// cut of a text longer than its lines, and how many lines an XMB item description may use
-+// (NanoTextWrap.cpp has the rules). No Android code: host tested.
-+#pragma once
-+
-+#include <cstdint>
-+#include <functional>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace textwrap {
-+
-+// The width of a text in pixels, as NanoMenu::measureText gives it at one size.
-+using Measure = std::function<float(const std::string&)>;
-+
-+// An XMB item description always has kDescLines lines, and up to kDescLinesMax where the screen has
-+// room for them (descLineCap).
-+constexpr int kDescLines = 4;
-+constexpr int kDescLinesMax = 14;
-+// A description line beyond kDescLines must end within this part of the screen's height, from the top:
-+// the next item of the list, which moves down with it, stays on the screen.
-+constexpr float kDescBottom = 0.82f;
-+
-+// Whether a line may break between two characters with no space between them: never inside a
-+// cluster (before a combining mark or a joiner's partner) nor next to a Thai leading or following
-+// vowel (after a leading vowel, before a following vowel). It can still split a Thai consonant
-+// cluster: this is no dictionary.
-+bool clusterBreak(uint32_t prev, uint32_t cp);
-+// A character of a script written without spaces between words that may break next to any other
-+// (Chinese, Japanese): CJK ideographs, kana, CJK punctuation and full-width forms. Not Hangul:
-+// Korean puts spaces between words.
-+bool cjk(uint32_t cp);
-+// Whether a line may break between prev and cp with no space: one of them is cjk, the break is not
-+// inside a cluster, cp may start a line (not closing punctuation, a small kana or the long vowel
-+// mark) and prev may end one (not an opening bracket or quote).
-+bool cjkBreak(uint32_t prev, uint32_t cp);
-+
-+// text in lines no wider than maxW, filled greedily: lines break at spaces (which are dropped) and
-+// between CJK characters; a run that is wider than a line on its own (Thai, which has no spaces
-+// between words, or one long word) breaks at its characters (clusterBreak). A '\n' starts a line.
-+// A single character wider than maxW gets a line of its own. An empty text gives no lines.
-+std::vector<std::string> wrap(const std::string& text, float maxW, const Measure& meas);
-+
-+// The first maxLines of lines; when there were more, the last of them cut with "..." so it fits
-+// maxW, cut at a space or CJK break, else at a character.
-+std::vector<std::string> clip(std::vector<std::string> lines, size_t maxLines, float maxW,
-+                              const Measure& meas);
-+
-+// How many lines an XMB item description may use on a screen screenH high, its first line's
-+// baseline at firstBaseline, lineH apart, each reaching descent below its baseline (device pixels):
-+// kDescLines, and up to kDescLinesMax while the last one ends within kDescBottom of the height.
-+int descLineCap(float screenH, float firstBaseline, float lineH, float descent);
 +
 +}  // namespace textwrap
 +}  // namespace android

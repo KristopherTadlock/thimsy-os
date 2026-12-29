@@ -122,8 +122,12 @@ class Host : public RouterHost {
     void summonTap(int, int, int32_t) override {}
     bool createPlayer(int, const Layout&, std::string*) override { return false; }
     void destroyPlayer(int) override {}
+    // How often padd asked the session for verb: its line is the last of what is written.
     int requests(const std::string& verb) const {
-        return static_cast<int>(std::count(calls.begin(), calls.end(), "set " + std::string(pp::kSessionRequestKey) + "=" + verb));
+        const std::string start = std::string("set ") + pp::kPaddRequestKey + "=";
+        return static_cast<int>(std::count_if(calls.begin(), calls.end(), [&](const std::string& c) {
+            return c.compare(0, start.size(), start) == 0 && c.substr(c.rfind(':') + 1) == verb;
+        }));
     }
 };
 

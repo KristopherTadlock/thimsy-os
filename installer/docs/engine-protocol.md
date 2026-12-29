@@ -846,7 +846,9 @@ A failed `drivers` ends with the current state:
   `.thimsy.lock`), or another `storage` run the card; nothing was done. Wait,
   or use another workspace.
 - `not_enough_space`: the workspace drive is too full, or (`storage`) the
-  card is; nothing was written to the card.
+  card is; nothing was written to the card. Also when the workspace drive
+  fills up during a build or while its partitions are unpacked for an
+  install; the downloads stay.
 - `bad_input`: the command line asked for something this version can't do
   (e.g. `build --set`), picked package parts with one missing, a folder with
   two packages, a `clean --path` that isn't a cleanable item or comes with a

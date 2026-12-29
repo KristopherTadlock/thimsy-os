@@ -109,6 +109,20 @@ bool NanoMenu::musicKeepsAwake(bool screenOff) {
     return keep;
 }
 
+// One transport command on the film or channel that is up: the remote's, and START's "playpause".
+void NanoMenu::vidMediaButton(const char* cmd) {
+    const mediakeys::Film film = mVidOpenInProgress.load(std::memory_order_relaxed) ? mediakeys::Film::Opening
+                               : mVidResumeAsk ? mediakeys::Film::Asking : mediakeys::Film::Open;
+    switch (mediakeys::filmButton(film, mVidPlaying, cmd)) {
+    case mediakeys::FilmAct::None:   break;
+    case mediakeys::FilmAct::Toggle: vidTogglePlay(); break;
+    case mediakeys::FilmAct::Answer: vidResumeConfirm(); break;
+    case mediakeys::FilmAct::Stop:   vidStop(); break;
+    case mediakeys::FilmAct::Next:   vidStepTitle(+1); break;
+    case mediakeys::FilmAct::Prev:   vidStepTitle(-1); break;
+    }
+}
+
 // Run one AVRCP transport command on whichever player is the foreground transport.
 // Video takes priority over music; music is driven even when minimized (the
 // Now-Playing screen is closed but the queue is still loaded / playing). Radio and
@@ -119,12 +133,7 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
 
     // ---- Video player (incl. IPTV streams) has priority when it is up ----
     if (mVidActive && mVideoTest) {
-        if      (!strcmp(cmd, "play"))      { if (!mVidPlaying) vidTogglePlay(); }
-        else if (!strcmp(cmd, "pause"))     { if (mVidPlaying)  vidTogglePlay(); }
-        else if (!strcmp(cmd, "playpause")) { vidTogglePlay(); }
-        else if (!strcmp(cmd, "stop"))      { vidStop(); }
-        else if (!strcmp(cmd, "next"))      { vidStepTitle(+1); }
-        else if (!strcmp(cmd, "prev"))      { vidStepTitle(-1); }
+        vidMediaButton(cmd);
         return;
     }
 

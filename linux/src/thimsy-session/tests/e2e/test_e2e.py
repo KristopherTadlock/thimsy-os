@@ -960,6 +960,7 @@ class RespawnedSession(SessionCase):
         r.write("/run/thimsy/session/fsck/mmcblk3p1.pid", "%d\n" % cls.orphan_fsck.pid)
         r.write("/run/thimsy/session/deferred-started", "1\n")
         r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/run/thimsy/props/sys.thimsy.padd.request", "7:wake\n8:quit-game")
         r.write("/proc/mounts", "/dev/mmcblk1p3 / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
                                 "/dev/mmcblk2p1 /storage/1234-ABCD vfat rw 0 0\n")
         # The session adopts drives from mountinfo (its superblock options, W8-IDMAP-16).
@@ -984,6 +985,11 @@ class RespawnedSession(SessionCase):
         if cls.padd:
             cls.padd.wait()
         super().tearDownClass()
+
+    def test_a_quit_from_before_this_session_is_not_run(self):
+        self.set_prop("sys.thimsy.padd.request", "7:wake\n8:quit-game\n9:wake")
+        self.logs("request: wake (#9)")
+        self.assertNotIn("request: quit-game", self.log())
 
     def test_respawn(self):
         self.assertEqual(self.orphan.wait(timeout=30), -signal.SIGKILL)  # stopped by the new session
@@ -2866,21 +2872,37 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
                                      "D35bluetooth stop", "D30net stop"])
 
     def test_02_a_button_actions_command(self):
-        key = "sys.thimsy.padd.shell"
+        key = lambda number: "sys.thimsy.padd.shell.%d" % (number % 8)
         self.assertEqual(self.ask(20, "pad-shell"), "error:no command")
         self.assertEqual(self.ask(21, "pad-shell:reboot"), "error:pad-shell takes no argument")
-        self.set_prop(key, "x" * 92)
+        self.set_prop(key(22), "x" * 92)
         self.assertEqual(self.ask(22, "pad-shell"), "error:bad command")
-        self.set_prop(key, "echo one; echo 'two  three'")
+        self.set_prop(key(23), "echo one; echo 'two  three'")
         self.assertEqual(self.ask(23, "pad-shell"), "ok")
-        self.assertEqual(self.prop(key), "")   # taken: the next press does not run it again
+        self.assertEqual(self.prop(key(23)), "")   # taken: the next press does not run it again
         self.logs("button action's command ended: exit 0")
-        self.set_prop(key, "refuse this")
+        self.set_prop(key(24), "refuse this")
         self.assertEqual(self.ask(24, "pad-shell"), "ok")
         self.logs("button action's command ended: refused by the shell gate or not found (127)")
         # Handed over whole, as one argument, and never written to the log.
         self.assertEqual(self.ran("pad-shell"), ["pad-shell 1 [echo one; echo 'two  three']", "pad-shell 1 [refuse this]"])
         self.assertNotIn("echo one", self.log())
+
+        # As padd asks: in its own key, here two presses the session was away for, behind a request of
+        # Nano's. All three are carried out, and Nano's answer stays.
+        self.set_prop("sys.thimsy.session.request", "25:dance")
+        self.set_prop(key(1), "echo first")
+        self.set_prop(key(2), "echo second")
+        self.set_prop("sys.thimsy.padd.request", "1:pad-shell\n2:pad-shell")
+        wait_for(lambda: len(self.ran("pad-shell")) == 4, what="both commands")
+        self.assertEqual(self.ran("pad-shell")[2:], ["pad-shell 1 [echo first]", "pad-shell 1 [echo second]"])
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("25:error:unknown"), what="Nano's answer")
+        # Those it has read stay in the key, and do not run again.
+        self.set_prop("sys.thimsy.padd.request", "1:pad-shell\n2:pad-shell\n3:quit-game")
+        self.logs("request: quit-game (#3)")
+        self.logs("not done: error:no game")
+        self.assertEqual(self.log().count("request: pad-shell (#1)"), 1)
+        self.assertTrue(self.prop("sys.thimsy.session.done").startswith("25:error:unknown"))
 
     def test_03_ssh_only_with_a_password_of_the_users_own(self):
         wait_for(lambda: self.ran("D50ssh"), what="SSH stopped at the start")

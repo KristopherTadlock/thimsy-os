@@ -609,12 +609,12 @@ TEST(RouterMouseMode, ControllerBindingsOffTurnsItOff) {
 }
 
 // The session's banner (CU-ARCD-PAD-MENUS-5): what each case wrote to kMouseSaidKey, in order, without the
-// empty values that say nothing. Never by the request key: a write there replaces what Nano asked for.
+// empty values that say nothing. Never as a request.
 std::vector<std::string> told(const Host& h) {
     const std::string start = std::string("set ") + pp::kMouseSaidKey + "=";
     std::vector<std::string> out;
     for (const std::string& c : h.calls) {
-        EXPECT_EQ(c.find(std::string("set ") + pp::kSessionRequestKey), std::string::npos) << c;
+        EXPECT_EQ(c.find(std::string("set ") + pp::kPaddRequestKey), std::string::npos) << c;
         if (c.size() > start.size() && c.compare(0, start.size(), start) == 0) out.push_back(c.substr(start.size()));
     }
     return out;
@@ -725,7 +725,7 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
-    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "browser-cursor:on");   // the session's banner
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:browser-cursor:on");   // the session's banner
     a.key(BTN_DPAD_RIGHT, 1, 20);
     a.router->tick(20 * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_X 2"));   // the slow start of the d-pad's pointer
@@ -748,13 +748,13 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
-    a.host.store[pp::kSessionRequestKey] = "";
+    a.host.store[pp::kPaddRequestKey] = "";
     a.set(pp::kGameBrowserKey, "0", 20);
     EXPECT_FALSE(a.router->browser().active());
     a.set(pp::kGameBrowserKey, "1", 30);
     EXPECT_TRUE(a.router->browser().active());
     EXPECT_TRUE(a.router->browser().cursorMode());
-    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "");   // nothing was switched: no banner
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "");   // nothing was switched: no banner
 }
 
 namespace {

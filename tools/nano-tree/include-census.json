@@ -1210,6 +1210,7 @@
     "nano:NanoM3uFile.h",
     "nano:NanoMediaKeys.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuMusicCanyon.h",
     "nano:NanoMenuMusicGlobe.h",
