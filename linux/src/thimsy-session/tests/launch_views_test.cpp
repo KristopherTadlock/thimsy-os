@@ -734,7 +734,7 @@ TEST(LaunchViewBind, ASlotHasTheDrivesMountsAndFollowsThem) {
 TEST(LaunchViewBind, ASlotFollowsNoLinkAndALaunchDoes) {
     const uint64_t noLinks = 0x00200000;   // MOUNT_ATTR_NOSYMFOLLOW
     uint64_t set = 0, clear = 0;
-    viewMarks(slotMountFlags(true), &set, &clear);
+    viewMarks(usb::slotMountFlags(true), &set, &clear);
     EXPECT_EQ(set, noLinks | 0xF);         // read-only, nosuid, nodev, noexec
     EXPECT_EQ(clear, 0u);
     viewMarks(MS_NOSUID | MS_NODEV, &set, &clear);
