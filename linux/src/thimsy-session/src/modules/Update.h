@@ -22,7 +22,8 @@
 //     /run/thimsy/boot) and kQuietMs more have passed; or at a power-off or reboot after both, which
 //     waits for it. Without the menu, or without those marks, a trial is never committed. Not
 //     sys.thimsy.nano.first_frame, which only says that Nano has lit the screen: a system whose menu
-//     never comes would have been kept.
+//     never comes would have been kept. The commit runs while the system is in use, so a sleep asked
+//     for meanwhile becomes a doze too: a card whose slots are being changed is not suspended.
 //
 // A child that dies without writing its state (a crash, a signal) leaves "failed:crashed", so
 // Nano's progress screen never waits for ever.
@@ -51,9 +52,6 @@ constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";
 constexpr Ms kQuietMs = 10000;
 constexpr Ms kMarksPollMs = 1000;
 constexpr Ms kCommitWaitMs = 10000;
-// The marks of S03modules (drivers are left to load after the menu) and of D12drivers (they have).
-constexpr const char* kLateModules = "/run/thimsy/boot/late-modules";
-constexpr const char* kLateModulesDone = "/run/thimsy/boot/late-modules-done";
 constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";
 constexpr const char* kLog = "/run/thimsy/log/update.log";
 // The suffix of an update file (tools/mkupdate.py, Nano's Linux Updater's scan).

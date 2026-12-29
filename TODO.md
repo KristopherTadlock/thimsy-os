@@ -278,6 +278,7 @@ The late drivers, on the ARC-D (`linux/docs/init.md`, "Modules"):
 - [ ] Touch in the home a second after the menu, also when nothing else moves on the screen; two-finger tap over a game started at once; touch after a sleep.
 - [ ] Wi-Fi and Bluetooth left on come up; switched on from the menu in its first second they stay on; Bluetooth 20 starts in a row (the chip's clock must be there first).
 - [ ] A start with no menu (Nano held back): the drivers are there after 30 s.
+- [ ] A first start whose setup waits a minute on its first page: the setup's Wi-Fi page and the Wi-Fi rows are there, and `sys.thimsy.net.wifi` was never `0`.
 - [ ] An RG ARC-S: no touch, no radio, no warning in `boot.log`.
 
 The scripts, on the ARC-D (`linux/docs/init.md`, "BusyBox's sh" and "Modules"):

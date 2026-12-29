@@ -408,6 +408,21 @@ TEST_F(UpdateModuleTest, ASwitchOffDuringTheTenSecondsCommitsOnce) {
     EXPECT_EQ(Steps{"commit"}, steps());
 }
 
+// The commit comes while the system is in use: a sleep asked for just then waits for it as a doze.
+TEST_F(UpdateModuleTest, ASleepWaitsForTheCommit) {
+    mark(bootmarks::kDeferredDone);
+    trialAtTheMenu();
+    advance(update::kQuietMs - 1000);
+    EXPECT_EQ("", host->dozeReason());
+    const int before = services.dozeChanges;
+    advance(1000);
+    ASSERT_EQ(Steps{"commit"}, steps());
+    EXPECT_EQ("Update: a system update is being settled", host->dozeReason());
+    services.finish(700, 0);
+    EXPECT_EQ("", host->dozeReason());
+    EXPECT_EQ(before + 2, services.dozeChanges);   // the session looks again: the doze ends in the suspend
+}
+
 // A switch-off without the menu, on a trial whose services ran all the same (rcD's fallback).
 TEST_F(UpdateModuleTest, ASwitchOffWithoutTheMenuKeepsNoTrial) {
     writeFile(services.root() + "/proc/cmdline", "root=PARTUUID=abc thimsy.slot=next\n");

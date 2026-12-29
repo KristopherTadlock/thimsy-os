@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/LateDrivers.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
 #include "thimsy/boot_marks.h"
@@ -162,7 +163,8 @@ class UpdateModule : public Module {
     }
 
     std::string dozeReason(Context&) override {
-        return applyPid_ > 0 ? std::string("a system update is being written") : std::string();
+        if (applyPid_ > 0) return "a system update is being written";
+        return bootPid_ > 0 ? "a system update is being settled" : "";
     }
 
  private:
@@ -184,8 +186,7 @@ class UpdateModule : public Module {
     // could not start or did not end, so that nothing waits for it for ever.
     static bool servicesDone(Context& ctx) {
         const Sysfs& fs = ctx.sysfs();
-        if (!fs.exists(std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredDone)) return false;
-        return !fs.exists(update::kLateModules) || fs.exists(update::kLateModulesDone);
+        return fs.exists(std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredDone) && !lateDriversPending(fs);
     }
 
     // Once per session, once the menu shows: settle, or begin a trial boot's wait for its commit.
@@ -212,6 +213,7 @@ class UpdateModule : public Module {
     void runStep(Context& ctx, const char* step) {
         const pid_t pid = run(ctx, {step}, [this, step](Context& c, int code) {
             bootPid_ = 0;
+            c.dozeReasonChanged();
             if (code != 0) c.log(std::string("thimsy-update ") + step + " exited " + std::to_string(code));
         });
         if (pid < 0) {
@@ -219,6 +221,7 @@ class UpdateModule : public Module {
             return;
         }
         bootPid_ = pid;
+        ctx.dozeReasonChanged();
     }
 
     bool bootDone_ = false;
