@@ -122,7 +122,7 @@ if [[ -z "${SOURCE_DIR:-}" ]]; then
   git -C "$SRC/external/fex" submodule update -q --init --depth 1 "${FEX_SUBMODULES[@]}"
   # hakuX's own patch to adrenotools (its README's table).
   git -C "$NC_DEPS/adrenotools" apply "$SRC/tools/native/adrenotools-kgsl-context-priority.patch"
-  while read -r file _; do
+  while read -r file _ || [[ -n "$file" ]]; do
     [[ -z "$file" || "$file" == \#* ]] && continue
     # A series entry names a patch in this folder, never a path out of it.
     case "$file" in
@@ -138,7 +138,7 @@ if [[ -z "${SOURCE_DIR:-}" ]]; then
   done < "$HERE/patches/series"
 else
   echo "== source: $SOURCE_DIR (as it is)"
-  while read -r file _; do
+  while read -r file _ || [[ -n "$file" ]]; do
     [[ -z "$file" || "$file" == \#* ]] && continue
     case "$file" in
       [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch) ;;

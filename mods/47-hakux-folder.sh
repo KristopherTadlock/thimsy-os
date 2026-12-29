@@ -130,14 +130,18 @@ if ((nano)); then
 # Gives hakuX a folder ("primary" or a card's uuid, then ROMs/<folder>) as if picked in Android's
 # folder picker: NanoNetBridge's uri_grant, sent as Nano's sdUriGrant sends it.
 hakux_uri_grant() {
-    local i n
+    local i n next
     for i in \$(seq 1 30); do
         [ "\$(getprop sys.gammaos.nano.net_generation)" -gt 0 ] 2>/dev/null && break
         sleep 1
     done
     setprop sys.gammaos.nano.uri_grant ""
     for n in 1 2; do   # a Wi-Fi command Nano sends meanwhile replaces it unread
-        setprop sys.gammaos.nano.net_cmd "\$(date +%s)\$\$\$n|uri_grant|$PKG|\$1|\$2"
+        # The number after the last command's: the bridge drops what is not above it, and Nano, which counts
+        # in milliseconds since the boot, comes next. expr, since the shell's own sums may have 32 bits.
+        next=\$(getprop sys.gammaos.nano.net_cmd)
+        next=\$(expr "\${next%%|*}" + 1 2>/dev/null) || next=1
+        setprop sys.gammaos.nano.net_cmd "\$next|uri_grant|$PKG|\$1|\$2"
         for i in \$(seq 1 50); do
             case "\$(getprop sys.gammaos.nano.uri_grant)" in
                 "ok|$PKG") return 0 ;;
