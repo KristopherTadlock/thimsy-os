@@ -16,10 +16,10 @@ builds). A Thimsy update channel for both builds is `multi_device_plan.md` quest
 | Nano's System Update | `nano/NanoMenuOta.cpp` (shared) and the Updater seam `nano/platform/seams/Updater.h` | Browse, confirm, the Preparing screen, the restart. Linux's half is `nano/platform/linux/Updater.cpp`. |
 | Control key | `nano/platform/linux/controlkeys.d/ota.inc` | `sys.gammaos.ota.prestage=1`, Android's flasher trigger, becomes thimsy-session's `update` request. |
 | The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping while it writes, runs `settle` once Nano's menu shows, and on a trial boot `commit` 10 s after the late services (`linux/docs/session.md`, "Update"). |
-| `thimsy-update` (MIT) | `linux/src/thimsy-update/`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, writes and reads back the halves, the GPT entries and the record. |
+| `thimsy-update` (MIT) | `rust/crates/thimsy-update` (in C++ until 2026-12-29, DECISIONS RUST-21), `/usr/libexec/thimsy/thimsy-update` | Checks the file, writes and reads back the halves, the GPT entries and the record. |
 | The boot script | `linux/board/rk3566/uboot/boot.cmd` | Counts the trial's boots and falls back after three. |
 | The update file | `linux/src/thimsy-update/tools/mkupdate.py`, run by `linux/board/rk3566/post-image.d/50-update-file.sh` | `thimsy-linux-<version>-<device>.update.tar`, one per device, beside the card images. |
-| Buildroot | `linux/package/thimsy-update/`, `linux/configs/fragments/features/thimsy-update.fragment` | Installs the program and the `ota-update` feature marker (`Cap::OtaUpdate`, which shows the System Update row). |
+| Buildroot | `linux/package/thimsy-rust` | Installs the program and the `ota-update` feature marker (`Cap::OtaUpdate`, which shows the System Update row). |
 
 ## The card's halves
 
@@ -123,7 +123,7 @@ whole old or the whole new table.
 
 ## The update file
 
-A POSIX ustar archive (`tools/mkupdate.py`; `thimsy-update`'s `src/UpdateFile.cpp` and Nano's
+A POSIX ustar archive (`tools/mkupdate.py`; `thimsy-update`'s `update_file.rs` and Nano's
 `platform/linux/Updater.cpp` read it): `manifest` first, then `uboot.itb` (optional, left out by default: "The boot loader" below), `boot.img` and
 `root.erofs`, stored as they are. The times are `SOURCE_DATE_EPOCH`, so a rebuild gives the same
 bytes. The manifest's lines:
@@ -211,7 +211,7 @@ changed."
 The design rests on these; each is a named constant or a guess marked in the code.
 
 - **U1, the SPL and the uboot entry.** Does the RK3566 SPL load `u-boot.itb` from the entry named
-  `uboot`, or from sector 16384 whatever the GPT says? `thimsy-update`'s `kSplFollowsUbootEntry`
+  `uboot`, or from sector 16384 whatever the GPT says? `thimsy-update`'s `SPL_FOLLOWS_UBOOT_ENTRY`
   (default false) decides: when false, entry 1 never moves and a new U-Boot is copied over the
   running one at commit (after the new kernel and root proved they boot; a power cut in that copy
   needs the card's first part written again from a PC); when true, entry 1 takes `uboot_next`'s
@@ -235,23 +235,24 @@ The plan's alternatives for the counter, GPT attribute bits or U-Boot's environm
 
 ## Tests
 
-- `linux/src/thimsy-update/tests/updater_test.cpp`: checksums, the record and the boot script's
+- `rust/crates/thimsy-update/src/tests` (`tests/run.sh rust`): checksums, the record and the boot script's
   check word, both GPT copies, the manifest's refusals, apply, an unchanged and a new U-Boot, none at all,
   commit, three failed boots and the roll-back, two updates alternating the halves, a stale record,
   a games entry finished while an update is written, dropped or committed, a file that goes away,
-  two programs at once, a grown card's other partitions, a file that the real `mkupdate.py` wrote;
-  on image files with a fake GPT under a temporary root. `test_mkupdate.py`: the archive at the
-  byte level the readers rely on, a byte-identical rebuild, `--read`, the size limits.
-  `make -C linux/src/thimsy-update check`.
+  two programs at once, a grown card's other partitions, a file that the real `mkupdate.py` wrote,
+  and a power cut at each write of apply, commit and settle;
+  on image files with a fake GPT under a temporary root.
+- `linux/tests/test_mkupdate.py`: the archive at the byte level the readers rely on, a byte-identical
+  rebuild, `--read`, the size limits.
 - `linux/tests/test_update_trial.py`: the real `boot.cmd` on a trial (three boots and the fall back, a
   charger's power-on, a record that cannot be written, has no entries or is damaged). The record's
   sector, its bytes after each boot, the entries and the kernel argument come from
-  `linux/src/thimsy-update/tests/fixtures/trial.txt`, which `updater_test.cpp` reads too: change one
+  `linux/src/thimsy-update/tests/fixtures/trial.txt`, which `thimsy-update`'s tests read too: change one
   side and a test fails.
 - `linux/src/thimsy-session/tests/update_test.cpp` and the E2E's `SystemUpdate` case: the module.
 - `nano/platform/linux/tests/updater_test.cpp`: Nano's Linux half.
 - `linux/tests/test_gpt_check.py`: `gpt_check.py --mode card` on an updated card (either half of
-  each pair, a waiting trial's entries 7 to 9; DECISIONS.md CU-W40-D15-5), and that `Updater.h`,
+  each pair, a waiting trial's entries 7 to 9; DECISIONS.md CU-W40-D15-5), and that `updater.rs`,
   `boot.cmd` and `gpt_check.py` name the same entries.
 - `linux/tests/test_post_image.py`: the update file in the card build, with and without U-Boot; its `BootCmdTest` keeps
   `boot.cmd` one joinable bootcmd.

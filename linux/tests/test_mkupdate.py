@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Thimsy OS contributors
-"""tools/mkupdate.py: the update file thimsy-update reads (linux/docs/update.md).
+"""linux/src/thimsy-update/tools/mkupdate.py: the update file thimsy-update reads (linux/docs/update.md).
 
-Checks the archive at the byte level the C++ reader relies on (src/UpdateFile.cpp: ustar magic,
+Checks the archive at the byte level its readers rely on (rust/crates/thimsy-update/src/update_file.rs: ustar magic,
 the header checksum, octal sizes, data on 512-byte boundaries, "manifest" first), the manifest's
 keys, a rebuild giving the same bytes, the size limits from genimage.cfg, and --read finding a
-damaged image. Run: py -3.12 -B -m unittest discover -s linux/src/thimsy-update/tests -p "test_*.py"
+damaged image. tests/run.sh linux runs it.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "tools"))
+sys.path.insert(0, str(HERE.parent / "src/thimsy-update/tools"))
 
 import mkupdate  # noqa: E402
 

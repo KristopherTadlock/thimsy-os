@@ -44,7 +44,7 @@
 # System Update (linux/docs/update.md; DECISIONS.md CU-UPDATER): thimsy-update
 # writes a new system into the spare halves, names them in entries 8
 # (boot_next) and 9 (root_next), and writes the update record into sector
-# 16383 (0x3fff; thimsy-update's Record.h, kRecordOffset): little-endian u32
+# 16383 (0x3fff; thimsy-update's RECORD_OFFSET): little-endian u32
 # words, "THIM" "UPDT" at +0 and +4, the state at +8 (1 trial, 2 failed),
 # the boots left at +12, and at +24 a check word, state ^ tries ^ a5a5a5a5.
 # On a trial with boots left the script takes one (writes tries - 1 back

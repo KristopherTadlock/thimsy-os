@@ -1,3 +1,0 @@
-# UPDATER (DECISIONS.md CU-UPDATER): System Update from an update file on
-# storage media, in every tier (linux/docs/update.md).
-BR2_PACKAGE_THIMSY_UPDATE=y

@@ -12,7 +12,7 @@ A POSIX ustar archive whose first member is "manifest" (key=value lines), then u
 given), boot.img and root.erofs, stored as they are. Deterministic: the members' times are
 SOURCE_DATE_EPOCH (else 0), owner 0, mode 0644, so a rebuild gives the same bytes. Each image is
 checked against its entry's size (--max-*, from genimage.cfg) so a file that would not fit is never
-published. thimsy-update (src/UpdateFile.cpp) reads the same format.
+published. thimsy-update (rust/crates/thimsy-update, update_file.rs) reads the same format.
 
 Python 3.8+, standard library only.
 """

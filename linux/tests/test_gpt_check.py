@@ -675,12 +675,11 @@ class GptCheckTest(unittest.TestCase):
             with open(os.path.join(LINUX_DIR, *rel), encoding="utf-8") as f:
                 return f.read()
 
-        header = read("src", "thimsy-update", "src", "Updater.h")
-        numbers = {}
-        for region in ("Uboot", "Boot", "Root"):
-            m = re.search(r"^constexpr size_t k%sNextEntry = (\d+);$" % region, header, re.M)
-            self.assertIsNotNone(m, region)
-            numbers[region.lower() + "_next"] = int(m.group(1))
+        updater = read("..", "rust", "crates", "thimsy-update", "src", "updater.rs")
+        names = re.search(r'^const NEXT_NAMES: \[&str; 3\] = \["(\w+)", "(\w+)", "(\w+)"\];$', updater, re.M)
+        entries = re.search(r"^const NEXT_ENTRIES: \[usize; 3\] = \[(\d+), (\d+), (\d+)\];$", updater, re.M)
+        self.assertTrue(names and entries)
+        numbers = dict(zip(names.groups(), map(int, entries.groups())))
         self.assertEqual({n: v[0] for n, v in gpt_check.NEXT_NAMES.items()}, numbers)
         self.assertIn("then if part uuid mmc ${thimsy_dev}:%d thimsy_root;" % numbers["root_next"],
                       read("board", "rk3566", "uboot", "boot.cmd"))

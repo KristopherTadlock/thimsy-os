@@ -10,7 +10,7 @@
 #           check-headless-0, the Linux platform's shell gate and
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
-#           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
+#           thimsy-session, thimsy-eq,
 #           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
 #           elsewhere), thimsy-pdf-render, thimsy-sharefs, thimsy-stage,
 #           libthimsy-shade (check: the grid, the border ring, the core and the crop; host-tests.yml
@@ -22,7 +22,7 @@
 #           SDL 2 and the graphics libraries; skipped and said so elsewhere). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
 #           check-compat's, thimsy-btagent's, thimsy-pdf-render's, libthimsy-shade's,
-#           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-update, thimsy-sharefs and
+#           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-sharefs and
 #           thimsy-stage under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
@@ -347,9 +347,7 @@ case "$mode" in
     fi
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
-    # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
-    suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
-    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and where libcurl's and libfuse3's headers
+    # thimsy-sharefs (CU-WEBDAV), under thimsy-session's guard class: its cores' tests, and where libcurl's and libfuse3's headers
     # are installed the program, and its requests against servers of the test's own.
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage is Rust, whose unit tests are the rust mode's: this is its Python E2E.

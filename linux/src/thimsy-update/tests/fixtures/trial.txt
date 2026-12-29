@@ -1,6 +1,6 @@
-# The trial of an update as thimsy-update (src/Record.h, src/Updater.h) and U-Boot's boot script
+# The trial of an update as thimsy-update (rust/crates/thimsy-update) and U-Boot's boot script
 # (board/rk3566/uboot/boot.cmd) must both see it: should they come apart, no update ever starts, or
-# one that does not start is never given up. updater_test.cpp holds the program to this file, and
+# one that does not start is never given up. Its tests hold the program to this file, and
 # linux/tests/test_update_trial.py runs the boot script on it. Cards out there hold such a record
 # while an update waits, so a change here needs a new format number.
 #

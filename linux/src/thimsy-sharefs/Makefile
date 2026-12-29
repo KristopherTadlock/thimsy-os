@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # thimsy-sharefs's host build (g++ and make only; CMakeLists.txt is for the image build), in the
-# pattern of thimsy-update's Makefile.
+# pattern of thimsy-session's Makefile.
 #
 #   make            thimsy-sharefs (-O2; needs libcurl's and libfuse3's headers: pkg-config libcurl fuse3)
 #   make check      the unit tests (tests/*_test.cpp: the cores, no libcurl or libfuse needed) with

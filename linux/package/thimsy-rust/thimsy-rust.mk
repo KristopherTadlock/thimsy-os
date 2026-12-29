@@ -19,12 +19,17 @@ THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
 THIMSY_RUST_DEPENDENCIES = host-rustc
 THIMSY_RUST_INSTALL_STAGING = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
-THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools
+THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools \
+	thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
+# A program that the session starts, in /usr/libexec/thimsy; its link in /usr/bin
+# is for a person at a shell.
+THIMSY_RUST_HELPERS = thimsy-update
 # The features whose program is here, as Nano's Linux capabilities ask for them
-# (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>).
-THIMSY_RUST_FEATURES = stage
+# (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>):
+# ota-update shows the System Update row.
+THIMSY_RUST_FEATURES = stage ota-update
 
 define THIMSY_RUST_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \
@@ -74,6 +79,10 @@ endef
 define THIMSY_RUST_INSTALL_TARGET_CMDS
 	$(foreach p,$(THIMSY_RUST_PROGRAMS),$(INSTALL) -D -m 0755 \
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_HELPERS),$(INSTALL) -D -m 0755 \
+		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/libexec/thimsy/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_HELPERS),ln -sf ../libexec/thimsy/$(p) \
+		$(TARGET_DIR)/usr/bin/$(p)$(sep))
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
 	touch $(addprefix $(TARGET_DIR)/usr/share/thimsy/features/,$(THIMSY_RUST_FEATURES))
 endef

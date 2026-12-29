@@ -8,7 +8,7 @@
 #   libnano_ffi.a      all of Nano's Rust. For Linux libthimsy's code is in it too: a program has one Rust library
 #   libthimsy_ffi.a    libthimsy's code, for the other programs in C++
 #   thimsy-prop, thimsy-readfile, thimsy-readahead     the image's small tools (crates/thimsy-tools)
-#   thimsy-charge, thimsy-stage                        programs with a crate of their own
+#   thimsy-charge, thimsy-stage, thimsy-update         programs with a crate of their own
 # Cargo's own files go to OUT_DIR/target, or to THIMSY_RUST_TARGET_DIR where several share them, so nothing is written
 # in the checkout. An unchanged file keeps its time, so that what links it is not linked again.
 set -euo pipefail
@@ -33,7 +33,7 @@ of() {
     libnano_ffi.a:*) echo nano-ffi-linux libnano_ffi_linux.a ;;
     libthimsy_ffi.a:*-linux-gnu) echo thimsy-ffi libthimsy_ffi.a ;;
     thimsy-prop:*-linux-gnu | thimsy-readfile:*-linux-gnu | thimsy-readahead:*-linux-gnu) echo "thimsy-tools $1" ;;
-    thimsy-charge:*-linux-gnu | thimsy-stage:*-linux-gnu) echo "$1 $1" ;;
+    thimsy-charge:*-linux-gnu | thimsy-stage:*-linux-gnu | thimsy-update:*-linux-gnu) echo "$1 $1" ;;
     *) echo "rust/build.sh: no $1 for $target" >&2; return 1 ;;
   esac
 }

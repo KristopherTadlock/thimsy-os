@@ -108,7 +108,6 @@ linux    suite:thimsy-eq
 linux    suite:thimsy-btagent
 linux    suite:thimsy-btagent-program
 linux    suite:thimsy-pdf-render
-linux    suite:thimsy-update
 linux    suite:thimsy-sharefs
 linux    suite:thimsy-stage
 linux    suite:libthimsy-shade

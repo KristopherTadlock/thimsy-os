@@ -5,8 +5,8 @@
 // temporary root: the update verb (with a path, and without one from sys.gammaos.ota.package), the
 // paths it refuses, one apply at a time, the doze while it writes, a child that dies without its
 // state, and the boot step once the menu shows (settle, or on a trial boot the commit after the late
-// drivers, rcD and ten more seconds, or at a switch-off after them; once per session). thimsy-update's own work on images and a GPT is linux/src/thimsy-update's
-// tests/updater_test.cpp; here the children are recorded, not run.
+// drivers, rcD and ten more seconds, or at a switch-off after them; once per session). thimsy-update's own work on images and a GPT is rust/crates/thimsy-update's
+// tests; here the children are recorded, not run.
 #include <dirent.h>
 #include <stdlib.h>
 #include <string.h>

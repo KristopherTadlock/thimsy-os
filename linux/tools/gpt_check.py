@@ -126,7 +126,7 @@ IMAGE_TAIL_MIB = 1
 GAMES_GAP_MIB = 2
 assert (GAMES_GAP_MIB - IMAGE_TAIL_MIB) * MIB >= MIB
 TILED_REGIONS = ("uboot", "boot", "root")   # each followed by an equal spare
-# An updated card (linux/docs/update.md, thimsy-update's Updater.h): each region
+# An updated card (linux/docs/update.md, thimsy-update's updater.rs): each region
 # names the half it boots from, the other half is spare, and while a trial waits
 # entries 7 to 9 name the new halves, with the active entries' types. Each is
 # optional (uboot_next only when U-Boot changed); none is a type vold mounts.
@@ -419,8 +419,8 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
             if p.first_lba != pair and name == "uboot":
                 rep.warn("uboot names the second half of its pair (LBA %d): the card boots "
                          "only if the SPL follows the uboot entry (linux/docs/update.md, "
-                         "check U1); thimsy-update never moves it while kSplFollowsUbootEntry "
-                         "is false" % p.first_lba)
+                         "check U1); thimsy-update never moves it while "
+                         "SPL_FOLLOWS_UBOOT_ENTRY is false" % p.first_lba)
             continue
         if name == "uboot":
             rep.error("uboot starts at LBA %d; the SPL needs LBA %d"

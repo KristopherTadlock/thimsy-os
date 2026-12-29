@@ -68,7 +68,8 @@ class Rust(util.TestCase):
         """linux/package/thimsy-rust names what Cargo makes: a crate or a program left out would be missing in the image."""
         recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
         packages = re.search(r"(?m)^THIMSY_RUST_PACKAGES = (.*)$", recipe).group(1).split()
-        named = re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", recipe).group(1).split()
+        named = [name for where in ("PROGRAMS", "HELPERS")
+                 for name in re.search(r"(?m)^THIMSY_RUST_%s = (.*)$" % where, recipe).group(1).split()]
         programs = []
         for crate in crates():
             folder = os.path.join(RUST, "crates", crate, "src")

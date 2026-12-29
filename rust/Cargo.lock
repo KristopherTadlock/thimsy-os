@@ -45,3 +45,10 @@ version = "0.1.0"
 dependencies = [
  "thimsy-base",
 ]
+
+[[package]]
+name = "thimsy-update"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+]

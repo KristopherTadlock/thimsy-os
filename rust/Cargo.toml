@@ -10,6 +10,7 @@ members = [
     "crates/thimsy-ffi",
     "crates/thimsy-stage",
     "crates/thimsy-tools",
+    "crates/thimsy-update",
 ]
 
 [workspace.package]
