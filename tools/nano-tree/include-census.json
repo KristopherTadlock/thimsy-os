@@ -2016,6 +2016,7 @@
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMkvText.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoRowFit.h",
     "nano:NanoTextWrap.h",
@@ -2063,6 +2064,11 @@
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "NanoMkvText.h": {
+   "includes": [
+    "lib:zlib:zlib.h"
    ]
   },
   "NanoMonitorHolder.cpp": {
@@ -7384,6 +7390,12 @@
     "nano:NanoMenuUtils.h"
    ]
   },
+  "test/unit/NanoMkvText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMkvText.h"
+   ]
+  },
   "test/unit/NanoMonitorHolder_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10173,6 +10185,9 @@
      "drm.h",
      "drm_mode.h"
     ],
+    "lib:zlib": [
+     "zlib.h"
+    ],
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
@@ -11917,6 +11932,16 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
+  },
+  "test/unit/NanoMkvText_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "test/unit/NanoMonitorHolder_test.cpp": {
    "modules": [

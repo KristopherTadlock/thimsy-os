@@ -94,6 +94,9 @@ struct Muxer {
     AVFormatContext* oc = nullptr;
     AVCodecContext* enc = nullptr;
     AVStream* st = nullptr;
+    enum AVCodecID subtitle = AV_CODEC_ID_NONE;   // when set, a subtitle stream ahead of the encoded one
+    AVStream* text = nullptr;
+    int fromSec = 0;                              // the file's own time of its first sample
 
     ~Muxer() {
         avcodec_free_context(&enc);
@@ -117,6 +120,13 @@ struct Muxer {
             av_dict_set(&oc->metadata, "title", title, 0);
             av_dict_set(&oc->metadata, "artist", "Thimsy", 0);
         }
+        if (subtitle != AV_CODEC_ID_NONE) {
+            text = avformat_new_stream(oc, nullptr);
+            if (!text) return false;
+            text->codecpar->codec_type = AVMEDIA_TYPE_SUBTITLE;
+            text->codecpar->codec_id = subtitle;
+            text->time_base = AVRational{1, 1000};
+        }
         st = avformat_new_stream(oc, nullptr);
         enc = avcodec_alloc_context3(codec);
         if (!st || !enc) return false;
@@ -138,7 +148,23 @@ struct Muxer {
         }
         st->time_base = enc->time_base;
         if (avio_open(&oc->pb, oc->url, AVIO_FLAG_WRITE) < 0) return false;
-        return avformat_write_header(oc, nullptr) >= 0;
+        return avformat_write_header(oc, nullptr) >= 0 && (!text || writeCue("Hello"));
+    }
+
+    // A cue in the file's first half second.
+    bool writeCue(const std::string& line) {
+        AVPacket* pkt = av_packet_alloc();
+        bool ok = pkt && av_new_packet(pkt, (int)line.size()) >= 0;
+        if (ok) {
+            memcpy(pkt->data, line.data(), line.size());
+            pkt->pts = pkt->dts = av_rescale_q(fromSec, AVRational{1, 1}, text->time_base);
+            pkt->duration = av_rescale_q(500, AVRational{1, 1000}, text->time_base);
+            pkt->stream_index = text->index;
+            pkt->flags |= AV_PKT_FLAG_KEY;
+            ok = av_interleaved_write_frame(oc, pkt) >= 0;
+        }
+        av_packet_free(&pkt);
+        return ok;
     }
 
     bool finish() {
@@ -202,7 +228,7 @@ bool encodeTone(Muxer& m, const std::string& path, const std::vector<const char*
                 }
             }
         }
-        f->pts = pos;
+        f->pts = (int64_t)m.fromSec * rate + pos;
         if (ok) ok = encodeAndWrite(m.enc, m.oc, m.st, f);
     }
     av_frame_free(&f);
@@ -435,6 +461,56 @@ TEST_F(MediaTest, AacInAdts) {
     ASSERT_GE(n, 2);
     EXPECT_FALSE(buf[0] == 0xFF && (buf[1] & 0xF6) == 0xF0);   // no ADTS sync word left
     AMediaExtractor_delete(ex);
+}
+
+// A film's .mkv with SubRip subtitles: they are Nano's own reader's. Each came twice, and the film opened only
+// once all of it was read. The sound behind the subtitle stream still plays by its track number.
+TEST_F(MediaTest, AnMkvsSubtitlesAreNoTracks) {
+    const std::string path = dir_ / "film.mkv";
+    Muxer m;
+    m.subtitle = AV_CODEC_ID_SUBRIP;
+    const bool ok = encodeTone(m, path, {"aac"}, 44100, 2, nullptr, AV_PROFILE_UNKNOWN);
+    if (!made(m, ok, path)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 1u);
+    std::string mime;
+    EXPECT_EQ(findTrack(ex, "audio/", &mime), 0);
+    EXPECT_EQ(findTrack(ex, "application/", nullptr), -1);
+    AMediaExtractor_delete(ex);
+    checkTone(path, "audio/mp4a-latm", 44100, 2);
+}
+
+// A later part of a split film, whose own times go on from the part before. The samples count from 0, so Nano,
+// which reads the subtitles' and chapters' own times, is told where the file begins.
+TEST_F(MediaTest, AnMkvThatStartsLateSaysWhere) {
+    const std::string path = dir_ / "part2.mkv";
+    Muxer m;
+    m.subtitle = AV_CODEC_ID_SUBRIP;
+    m.fromSec = 5;
+    const bool ok = encodeTone(m, path, {"aac"}, 44100, 2, nullptr, AV_PROFILE_UNKNOWN);
+    if (!made(m, ok, path)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
+    ASSERT_TRUE(file != nullptr);
+    int64_t start = 0;
+    EXPECT_TRUE(AMediaFormat_getInt64(file, "thimsy-start-us", &start));   // as vidBuildTracks reads it
+    EXPECT_NEAR((double)start, 5e6, 1e5);
+    AMediaFormat_delete(file);
+    ASSERT_TRUE(AMediaExtractor_selectTrack(ex, 0) == AMEDIA_OK);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 0.0, 1e5);
+    AMediaExtractor_delete(ex);
+}
+
+// The names thimsy-ffmpeg.mk enables for an old phone's .3gp: FFmpeg's configure only warns of a wrong one.
+TEST(MediaDecoderNames, AmrIsBuiltByTheseNames) {
+    const AVCodec* nb = avcodec_find_decoder_by_name("amrnb");
+    const AVCodec* wb = avcodec_find_decoder_by_name("amrwb");
+    ASSERT_TRUE(nb != nullptr);
+    ASSERT_TRUE(wb != nullptr);
+    EXPECT_EQ(nb->id, AV_CODEC_ID_AMR_NB);
+    EXPECT_EQ(wb->id, AV_CODEC_ID_AMR_WB);
 }
 
 TEST_F(MediaTest, HeAacInAdts) {
