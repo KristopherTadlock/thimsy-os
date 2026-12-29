@@ -539,7 +539,7 @@ drive already.
   moment, when the launch ended;
 - packing twice gave the same bytes;
 - splitting a development image of early December by this chapter's rules: no file that stays needed one that
-  left. The sizes in 1.4 are from it.
+  left. The sizes in 1.4 are from it, but for PortMaster's and the sums.
 
 The same day, `program_pack.py` on the real release tier's root (nothing of it built again), with the build's own
 erofs-utils and genimage:
