@@ -27,6 +27,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -1666,6 +1667,9 @@ int main(int argc, char** argv) {
                spec.buttons.size(), spec.axes.size(), spec.passThrough ? ", pass-through" : "");
         return 0;
     }
+    // What it uses stays in memory: a button never waits for compressed memory or the card (DECISIONS.md
+    // CU-MEMORY). Nothing is read in for it; where it is not allowed (a test), nothing is lost.
+    mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);
     Daemon d(o, std::move(spec));
     return d.run();
 }

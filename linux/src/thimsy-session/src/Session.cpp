@@ -2489,7 +2489,10 @@ void Session::runSleep(const SleepPlan& plan) {
     }
     deepSleep_.woke();
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
-    if (suspends && !opts_.fakeHw) munlockall();
+    if (suspends && !opts_.fakeHw) {
+        munlockall();
+        mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);   // as main leaves it
+    }
     kmsg("awake");
     sleeping_ = false;
     if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop

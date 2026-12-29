@@ -108,6 +108,11 @@ bool isDir(const std::string& path) {
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+bool exists(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0;
+}
+
 int count(const std::vector<SupAction>& a, SupKind k) {
     int n = 0;
     for (const SupAction& x : a) {
@@ -947,6 +952,7 @@ TEST(Cgroup, TheFakeTree) {
     std::string err;
     ASSERT_TRUE(t.ensureMounted(root + "/proc/self/mounts", &err)) << err;
     ASSERT_TRUE(t.makeLaunch(3, false, 0, 0, &err)) << err;
+    EXPECT_FALSE(exists(t.stageDir(3) + "/memory.swap.max"));   // no memory controller
     EXPECT_TRUE(isDir(t.stageDir(3)));
     EXPECT_TRUE(isDir(t.gameDir(3)));
     EXPECT_FALSE(t.makeLaunch(3, false, 0, 0, &err));   // exists: left alone
@@ -971,6 +977,13 @@ TEST(Cgroup, TheFakeTree) {
     EXPECT_TRUE(CgroupTree::joinSelf((t.gameDir(10) + "/cgroup.procs").c_str()));
     EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "0");
     // From outside, the pid; a cgroup that is not there says why.
+    // With the memory controller the stage and the Quick Menu stay in memory; the game's may go.
+    writeAt(root + "/sys/fs/cgroup/cgroup.controllers", "cpu io memory pids\n");
+    ASSERT_TRUE(t.makeLaunch(11, false, 0, 0, &err));
+    EXPECT_EQ(readAt(t.stageDir(11) + "/memory.swap.max"), "0");
+    EXPECT_FALSE(exists(t.gameDir(11) + "/memory.swap.max"));
+    EXPECT_FALSE(exists(t.launchDir(11) + "/memory.swap.max"));
+    EXPECT_TRUE(t.removeLaunch(11, &err));
     EXPECT_TRUE(CgroupTree::moveIn(t.gameDir(10), 4321));
     EXPECT_EQ(readAt(t.gameDir(10) + "/cgroup.procs"), "4321");
     EXPECT_FALSE(CgroupTree::moveIn(t.gameDir(11), 4321));

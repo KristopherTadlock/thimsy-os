@@ -64,5 +64,8 @@ int main(int argc, char** argv) {
         fprintf(stderr, "thimsy-session: --fake-hw needs --root\n");
         return 2;
     }
+    // What it uses stays in memory, so a key, a sleep or a full memory never waits for compressed memory
+    // or the card (DECISIONS.md CU-MEMORY). Nothing is read in for it. Its children do not inherit it.
+    if (!o.fakeHw) mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);
     return thimsy::session::runSession(o);
 }
