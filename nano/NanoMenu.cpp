@@ -4175,14 +4175,6 @@ bool NanoMenu::threadLoop() {
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
                         }
-                        // The ES-DE menu's Applications page: its highlight is a place in mAppEntries,
-                        // so it follows its app, or A would start the one that took the place.
-                        if (mEsdeMenuPage == ESDE_PG_APPS) {
-                            const int was = mEsdeMenuSel;
-                            mEsdeMenuSel = listmove::highlightedRow(
-                                    mAppEntries, [](const AppEntry& a) { return a.packageName; },
-                                    was >= 0 && was < (int)prevPkgs.size() ? prevPkgs[was] : std::string(), was);
-                        }
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
                             int target = -1;

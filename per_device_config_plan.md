@@ -162,7 +162,7 @@ The local set's `device.json` has the same form. Its `id` names the unit whose l
   ```json
   { "version": 1,
     "theme": { "home.theme": "3", "esde_theme.set": "colorful-simplified-es-de",
-               "esde_theme.color_scheme": "colorful-dark", "esde.settings_theme": "minima" } }
+               "esde_theme.color_scheme": "colorful-dark" } }
   ```
 
   Schema `linux/schema/theme.schema.json` (new). Unknown keys are kept. JSON, not INI: `settings.ini` and its dialect are dropped (OA-47), and Nano already reads and writes JSON (`NanoJson`) on both builds.
@@ -178,7 +178,7 @@ The local set's `device.json` has the same form. Its `id` names the unit whose l
   | DSi style | `dsi.dark`, `dsi.effect`, `dsi.tile_icon`, `dsi.rom_title` | `nds.dark`, `nds.effect`, `nds.tileicon`, `nds.romtitle` |
   | Minima style | `minima.background`, `minima.long_names` | `minima.bg`, `minima.namescroll` |
   | ES-DE theme | `esde_theme.set`, `esde_theme.variant`, `esde_theme.color_scheme`, `esde_theme.font_size` | `esde.themeset`, `.variant`, `.colorscheme`, `.fontsize` |
-  | ES-DE home | `esde.settings_theme`, `esde.menu_color_scheme`, `esde.menu_blur`, `esde.transition`, `esde.clock`, `esde.variant_triggers` | `esde.settingstheme`, `.menucolorscheme`, `.menublur`, `.transition`, `.clock`, `.variant_triggers` |
+  | ES-DE home | `esde.menu_color_scheme`, `esde.menu_blur`, `esde.transition`, `esde.clock`, `esde.variant_triggers` | `.menucolorscheme`, `.menublur`, `.transition`, `.clock`, `.variant_triggers` |
 
 - **Kept local:** the aspect ratio (`esde.aspectratio`) and the other screen-dependent keys (`ndstheme.stack`, `ndstheme.gap`, `ps3xmb.uiscale`, `fontscale`, `ps3xmb.halfres.*`); the two-screen keys (`ps3xmb.bottomclock`, `.bottomclock.fps`, `.controlcenter`); sounds (`nav_sounds`, `boot_sound`, `nds.ambiance`, `esde.videoaudio`); `battpct`, `boot_to`, `esde.themes_url`. Sounds stay local, `nav_sounds` included, although `nano-theme.props` sets it with the theme (OA-55 Q3).
 - **Wallpaper images (OA-55 Q3).** A custom wallpaper image stored on the library card travels with the card's theme: its key (`home.wallpaper_xmb_top`, `home.wallpaper_xmb_bottom`, `home.wallpaper_dsi_top`, `home.wallpaper_dsi_bottom`; device-store `wp.xmb.top` and the rest) goes into `theme.json` as a path relative to the card's root, and each device reads it against its own mount of the card. An image anywhere else (internal storage, another card) stays local: its key is not written to `theme.json`, and the device's own value is used.

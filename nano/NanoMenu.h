@@ -2521,7 +2521,7 @@ private:
     // page (ESDE_PG_THEME + optRow) and Back maps it back via (page - ESDE_PG_THEME). The two
     // trailing pages (downloader, apps) are handled by name, so they can live at the end.
     enum EsdeMenuPage { ESDE_PG_ROOT, ESDE_PG_THEME, ESDE_PG_VARIANT, ESDE_PG_COLOR,
-                        ESDE_PG_ASPECT, ESDE_PG_FONT, ESDE_PG_DOWNLOADER, ESDE_PG_APPS };
+                        ESDE_PG_ASPECT, ESDE_PG_FONT, ESDE_PG_DOWNLOADER };
     struct EsdeInstalledSet { std::string dir, name; nanoesde::Capabilities caps; };
     struct EsdeDlEntry {
         std::string name, reponame, url, author;
@@ -2727,7 +2727,7 @@ private:
     bool kioskAppsOpen() const {   // Applications opened by Start in Kiosk Mode is the only level open
         return mPs3Stack.size() == 1 && applicationsViewOpen();
     }
-    // Settings Theme "minima": the ES-DE home's settings screens are open in the Minima theme.
+    // The ES-DE home's settings screens are open: they are in the Minima theme (esdeApplySettingsTheme).
     bool         mEsdeSettingsMinima = false;
     void         esdeApplySettingsTheme();
     void         esdeSettingsThemeTick();
@@ -2750,7 +2750,6 @@ private:
     void esdeMenuCycle(int dir);
     void esdeMenuSelect();
     void esdeMenuBack();
-    void esdeMenuToggleAndroidGame();   // Y in Applications
     void esdeMenuApplyOption(const char* prop, const std::string& value);
     // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
     // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose

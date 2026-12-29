@@ -1068,7 +1068,7 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     // there: the same question as controlCenterActive's, in every theme, at the home and in the Quick Menu.
     if (is("Control Centre") || is("Control Centre Double Tap") || is("Control Centre Timeout"))
         return hasSecondaryDisplay() && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
-    if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
+    if (is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide: the build says so
     // (ro.gammaos.nano.no_slide, Android) or the platform has no slide switch to act on them
     // (Cap::SlideSwitch; on Linux device.json's slide block and padd's marker, so a device with
@@ -11150,8 +11150,6 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // closePs3Dialog. "0"/empty = GammaOS XMB, "1" = the DSi Menu theme.
     {"Home Theme", SettingSource::kProp, "persist.gammaos.nano.ndstheme", "0",
      "0:Thimsy XMB,1:DSi Menu,2:Minima,3:Custom / ES-DE"},
-    {"Settings Theme", SettingSource::kProp, "persist.gammaos.nano.esde.settingstheme", "xmb",
-     "xmb:Thimsy XMB,minima:Minima"},
     {"Video Audio", SettingSource::kProp, "persist.gammaos.nano.esde.videoaudio", "1", "0:Off,1:On"},
     {"Startup Sound", SettingSource::kProp, "persist.gammaos.nano.boot_sound", "1", "0:Off,1:On"},
     {"Kiosk Mode", SettingSource::kProp, "persist.gammaos.nano.kiosk", "0", "0:Off,1:On"},
@@ -14384,7 +14382,6 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         }
                         esdeApplySettingsTheme();
                     }
-                    if (!strcmp(b->label, "Settings Theme")) esdeApplySettingsTheme();
                     // DSi Dark Theme on/off: apply LIVE. mNdsDark is read every frame by ndsPal()
                     // in each DSi renderer, so flipping the member repaints the DSi home dark/light
                     // with no restart (the persist prop was already written above for reboot).

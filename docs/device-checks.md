@@ -674,8 +674,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   DSi theme, at the home and in the Quick Menu. Turned on and off over a game: the bottom panel, its brightness and the game's
   buttons and touches come back, also with an app open on the bottom screen. An app opened there, the game quit, the switch
   turned off: the app closes. A game then started in that same app stays open.
-- [ ] **An ES-DE home whose Settings Theme is not Minima (R-164, Android).** ES-DE menu > Applications, highlight an app, install
-  one over adb that sorts above it: the highlight stays on the app, and A starts it.
+- [ ] **An ES-DE home's menus (CU-ONE-THEME, Android and Linux).** Theme Settings has Home Theme and no Settings Theme. Nano
+  Settings, the Quick Menu (at the home and over a game) and Applications look like Minima's, also on an install that had
+  Settings Theme on Thimsy XMB. Applications, highlight an app, install one that sorts above it: the highlight stays on it.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

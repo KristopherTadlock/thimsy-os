@@ -78,7 +78,7 @@ THEME_KEYS = frozenset("""
     dsi.dark dsi.effect dsi.tile_icon dsi.rom_title
     minima.background minima.long_names
     esde_theme.set esde_theme.variant esde_theme.color_scheme esde_theme.font_size
-    esde.settings_theme esde.menu_color_scheme esde.menu_blur esde.transition esde.clock esde.variant_triggers
+    esde.menu_color_scheme esde.menu_blur esde.transition esde.clock esde.variant_triggers
 """.split())
 
 # The four wallpaper keys: in theme.json only for an image on the library card, as a path relative to

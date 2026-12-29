@@ -5041,12 +5041,8 @@ void NanoMenu::pollInput() {
                             break;
                         }
                         // ES-DE home: the top button is ES-DE's Y (FAVORITES). It must not open the
-                        // hidden XMB column's option menu below. In the menu's Applications it adds
-                        // the app to, or removes it from, Android Games.
-                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) {
-                            if (mEsdeMenuActive) esdeMenuToggleAndroidGame();
-                            break;
-                        }
+                        // hidden XMB column's option menu below.
+                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
                         if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeToggleFavorite(); break; }
                         // Triangle on the focused Internet Search item picks the engine
                         // (before the generic option menu).

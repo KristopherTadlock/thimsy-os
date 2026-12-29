@@ -2938,9 +2938,9 @@ The search looks the same from the platform list and from a game list, and the g
 - [ ] 1. ES-DE home: from the platform list press Select (search opens), press A on the bar so the keyboard is open: the search view (title, bar, the recents and favorites) shows behind the keyboard, not the platform carousel.
 - [ ] 2. ES-DE home: from a game list press Select (the game's options), choose Search Games, press A on the bar: the same view and keyboard as in 1. Compare the two with and without the keyboard: identical.
 - [ ] 3. Repeat 1 and 2 in XMB, DSi and Minima: the same view from both lists, in each theme's own look.
-- [ ] 3b. ES-DE home with Settings Theme "Minima": from a game list, Search Games: the XMB-styled view like from the platform list (not the Minima list); Back from the search returns to the Minima-styled game options.
+- [ ] 3b. ES-DE home, from a game list, Search Games: the XMB-styled view like from the platform list (not the Minima list); Back from the search returns to the Minima-styled game options.
 - [ ] 4. ES-DE home, from a game list: Search Games, launch another system's game (and one from the same system), close it (and with Back held 3 s, and Home): the menu shows the launched game's system list with that game selected, not the game that was selected before the search. Do it with Settings Theme "Minima" (Settings > Theme settings) and with the default; with the resident overlay (`persist.gammaos.nano.overlay_home`) and with the DRM home.
-- [ ] 5. If 4 is still wrong with the default Settings Theme: take `adb logcat` and `adb shell getprop sys.gammaos.nano.esde_return` after the launch and after the return, and send them (the host code cannot tell what else moved the cursor).
+- [ ] 5. If 4 is still wrong: take `adb logcat` and `adb shell getprop sys.gammaos.nano.esde_return` after the launch and after the return, and send them (the host code cannot tell what else moved the cursor).
 - [ ] 6. A game from the search's Recently Played row, opened from a game list: the same return as 4.
 - [ ] 7. The Quick Menu, Back held 3 s, Dual Screen: unchanged (the game on the main screen is not paused by the search on the second screen).
 ### Search home: the five recent games, See more..., and the favorites (owner request 2026-12-10, item searchhome): done, not tried on the Cube

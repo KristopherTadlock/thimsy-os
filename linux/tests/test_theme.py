@@ -270,7 +270,6 @@ class SharedWithAndroid(unittest.TestCase):
         "persist.gammaos.nano.ndstheme": "3",
         "persist.gammaos.nano.esde.themeset": "colorful-simplified-es-de",
         "persist.gammaos.nano.esde.colorscheme": "colorful-dark",
-        "persist.gammaos.nano.esde.settingstheme": "minima",
         "persist.gammaos.nano.minima.bg": "1a1a2e",
         "persist.gammaos.nano.nav_sounds": "0",
     }

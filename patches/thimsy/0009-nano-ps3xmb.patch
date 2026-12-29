@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..082d184bd2a 100644
+index fabc43cd0d8..959e7af41ed 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1139,7 +1139,7 @@ index fabc43cd0d8..082d184bd2a 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1742,2150 @@
+@@ -1827,82 +1742,2147 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -1526,7 +1526,6 @@ index fabc43cd0d8..082d184bd2a 100644
 + "Custom / ES-DE": "Personalizzato / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Solo tema Personalizzato / ES-DE: riproduce l'audio dei video di giochi e tema nella Home. Disattiva per video silenziosi.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Solo tema Personalizzato / ES-DE: la cartella da cui il tema legge i media dei giochi (copertine, screenshot, marquee, manuali), la cartella downloaded_media di ES-DE, ad esempio una sulla scheda SD. I media ancora nella cartella predefinita continuano a essere mostrati. Puoi copiare i tuoi media nella nuova cartella (i file già presenti vengono mantenuti).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Solo tema Personalizzato / ES-DE: l'aspetto delle schermate Impostazioni e Menu veloce di Nano. I menu dei giochi mantengono il tema ES-DE.",
 + "Custom Button Actions": "Azioni pulsanti personalizzate",
 + "Custom Colour": "Colore personalizzato",
 + "Custom System...": "Sistema personalizzato...",
@@ -2125,7 +2124,6 @@ index fabc43cd0d8..082d184bd2a 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Imposta l'orientamento del menu Home e delle app. Scegli Auto per seguire l'accelerometro, oppure blocca su un orientamento fisso.",
 + "Sets the screen brightness.": "Imposta la luminosità dello schermo.",
 + "Setting changed": "Impostazione modificata",
-+ "Settings Theme": "Tema impostazioni",
 + "Shader: ": "Shader: ",
 + "Share Name": "Nome condivisione",
 + "Share Type": "Tipo di condivisione",
@@ -2411,7 +2409,6 @@ index fabc43cd0d8..082d184bd2a 100644
 + "Zoom": "Zoom",
 + "Zoom In": "Ingrandisci",
 + "Zoom Out": "Riduci",
-+ "android games": "giochi android",
 + "applications": "applicazioni",
 + "back": "indietro",
 + "back cover": "retro copertina",
@@ -3353,7 +3350,7 @@ index fabc43cd0d8..082d184bd2a 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..4be6639065d 100644
+index 727476b8ab2..bb0f1e60de6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4473,7 +4470,7 @@ index 727476b8ab2..4be6639065d 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -4860,7 +4857,6 @@ index 727476b8ab2..4be6639065d 100644
 + "Custom / ES-DE": "カスタム / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "カスタム / ES-DE テーマ専用: ホーム画面でゲームとテーマのビデオの音声を再生します。ビデオを無音にするにはオフにします。",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "カスタム / ES-DE テーマ専用: テーマがゲームのメディア (カバー、スクリーンショット、マーキー、マニュアル) を読み込むフォルダー。ES-DE の downloaded_media フォルダー (SD カード上のものなど) を指定できます。デフォルトのフォルダーに残っているメディアは引き続き表示されます。メディアを新しいフォルダーにコピーできます (すでにあるファイルは保持されます)。",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "カスタム / ES-DE テーマ専用: Nano の設定画面とクイックメニュー画面の外観。ゲームメニューは ES-DE テーマのままです。",
 + "Custom Button Actions": "カスタムボタン動作",
 + "Custom Colour": "カスタムカラー",
 + "Custom System...": "カスタムシステム...",
@@ -5459,7 +5455,6 @@ index 727476b8ab2..4be6639065d 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "ホームメニューとアプリの向きを設定します。「自動」を選ぶと加速度センサーに従い、それ以外では向きが固定されます。",
 + "Sets the screen brightness.": "画面の明るさを設定します。",
 + "Setting changed": "設定を変更しました",
-+ "Settings Theme": "設定テーマ",
 + "Shader: ": "シェーダー: ",
 + "Share Name": "共有名",
 + "Share Type": "共有タイプ",
@@ -5745,7 +5740,6 @@ index 727476b8ab2..4be6639065d 100644
 + "Zoom": "ズーム",
 + "Zoom In": "拡大",
 + "Zoom Out": "縮小",
-+ "android games": "Android ゲーム",
 + "applications": "アプリケーション",
 + "back": "戻る",
 + "back cover": "背面カバー",
@@ -6687,7 +6681,7 @@ index 727476b8ab2..4be6639065d 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..4f1c0f4c69d 100644
+index 88e9a1716f1..cda94d351ae 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7807,7 +7801,7 @@ index 88e9a1716f1..4f1c0f4c69d 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8194,7 +8188,6 @@ index 88e9a1716f1..4f1c0f4c69d 100644
 + "Custom / ES-DE": "사용자 지정 / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "사용자 지정 / ES-DE 테마 전용: 홈 화면에서 게임 및 테마 비디오의 소리를 재생합니다. 무음 비디오로 하려면 끄세요.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "사용자 지정 / ES-DE 테마 전용: 테마가 게임 미디어(커버, 스크린샷, 마키, 설명서)를 읽어 오는 폴더입니다. ES-DE의 downloaded_media 폴더(예: SD 카드에 있는 폴더)를 지정할 수 있습니다. 기본 폴더에 남아 있는 미디어는 계속 표시됩니다. 미디어를 새 폴더로 복사할 수 있습니다 (이미 있는 파일은 유지됨).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "사용자 지정 / ES-DE 테마 전용: Nano 설정 및 빠른 메뉴 화면의 모양입니다. 게임 메뉴는 ES-DE 테마를 유지합니다.",
 + "Custom Button Actions": "사용자 지정 버튼 동작",
 + "Custom Colour": "사용자 지정 색상",
 + "Custom System...": "사용자 지정 시스템...",
@@ -8793,7 +8786,6 @@ index 88e9a1716f1..4f1c0f4c69d 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "홈 메뉴와 앱의 방향을 설정합니다. \"자동\"을 선택하면 가속도계를 따르고, 그 외에는 고정된 방향으로 잠깁니다.",
 + "Sets the screen brightness.": "화면 밝기를 설정합니다.",
 + "Setting changed": "설정이 변경되었습니다",
-+ "Settings Theme": "설정 테마",
 + "Shader: ": "셰이더: ",
 + "Share Name": "공유 이름",
 + "Share Type": "공유 유형",
@@ -9079,7 +9071,6 @@ index 88e9a1716f1..4f1c0f4c69d 100644
 + "Zoom": "줌",
 + "Zoom In": "확대",
 + "Zoom Out": "축소",
-+ "android games": "Android 게임",
 + "applications": "응용 프로그램",
 + "back": "뒤로",
 + "back cover": "뒷면 커버",
@@ -10022,10 +10013,10 @@ index 88e9a1716f1..4f1c0f4c69d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..1c90feeb3dd
+index 00000000000..e06625819e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3891 @@
+@@ -0,0 +1,3888 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -10670,7 +10661,6 @@ index 00000000000..1c90feeb3dd
 + "Custom / ES-DE": "Egendefinert / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Bare egendefinert / ES-DE-tema: spiller av lyden fra spill- og temavideoer på startskjermen. Slå av for stumme videoer.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Bare egendefinert / ES-DE-tema: mappen temaet leser spillmedia fra (omslag, skjermbilder, marquee-bilder, manualer), ES-DE-mappen downloaded_media, for eksempel en på SD-kortet. Media som fortsatt ligger i standardmappen vises fortsatt. Du kan kopiere mediene dine til den nye mappen (filer som allerede er der beholdes).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Bare egendefinert / ES-DE-tema: utseendet til Nano-innstillingene og hurtigmenyen. Spillmenyene beholder ES-DE-temaet.",
 + "Custom Button Actions": "Egendefinerte knappehandlinger",
 + "Custom Colour": "Egendefinert farge",
 + "Custom Package": "Egendefinert pakke",
@@ -11961,7 +11951,6 @@ index 00000000000..1c90feeb3dd
 + "Setting changed": "Innstilling endret",
 + "Settings": "Innstillinger",
 + "Settings List": "Innstillingsliste",
-+ "Settings Theme": "Innstillingstema",
 + "Settings and Connection Status List": "Liste over innstillinger og tilkoblingsstatus",
 + "Shader": "Shader",
 + "Shader Type": "Shadertype",
@@ -12461,7 +12450,6 @@ index 00000000000..1c90feeb3dd
 + "Zoom": "Zoom",
 + "Zoom In": "Zoom inn",
 + "Zoom Out": "Zoom ut",
-+ "android games": "android-spill",
 + "applications": "programmer",
 + "back": "tilbake",
 + "back cover": "bakside",
@@ -13918,7 +13906,7 @@ index 00000000000..1c90feeb3dd
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..3befc979aae 100644
+index 4b29a41811b..4f3dce1250f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15038,7 +15026,7 @@ index 4b29a41811b..3befc979aae 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -15425,7 +15413,6 @@ index 4b29a41811b..3befc979aae 100644
 + "Custom / ES-DE": "Aangepast / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Alleen thema Aangepast / ES-DE: speelt het geluid van game- en themavideo's af op het startscherm. Zet uit voor stille video's.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Alleen thema Aangepast / ES-DE: de map waaruit het thema game-media leest (covers, screenshots, marquees, handleidingen), de downloaded_media-map van ES-DE, bijvoorbeeld een op de SD-kaart. Media die nog in de standaardmap staan blijven zichtbaar. Je kunt je media naar de nieuwe map kopiëren (bestanden die er al staan blijven behouden).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Alleen thema Aangepast / ES-DE: het uiterlijk van de schermen Instellingen en Snelmenu van Nano. De game-menu's behouden het ES-DE-thema.",
 + "Custom Button Actions": "Aangepaste knopacties",
 + "Custom Colour": "Aangepaste kleur",
 + "Custom System...": "Aangepast systeem...",
@@ -16024,7 +16011,6 @@ index 4b29a41811b..3befc979aae 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Stelt de oriëntatie van het startmenu en de apps in. Kies Automatisch om de versnellingsmeter te volgen, of vergrendel op een vaste oriëntatie.",
 + "Sets the screen brightness.": "Stelt de schermhelderheid in.",
 + "Setting changed": "Instelling gewijzigd",
-+ "Settings Theme": "Instellingenthema",
 + "Shader: ": "Shader: ",
 + "Share Name": "Sharenaam",
 + "Share Type": "Sharetype",
@@ -16310,7 +16296,6 @@ index 4b29a41811b..3befc979aae 100644
 + "Zoom": "Zoom",
 + "Zoom In": "Inzoomen",
 + "Zoom Out": "Uitzoomen",
-+ "android games": "android-games",
 + "applications": "toepassingen",
 + "back": "terug",
 + "back cover": "achtercover",
@@ -17252,7 +17237,7 @@ index 4b29a41811b..3befc979aae 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..89a49f7063f 100644
+index 15afaff1086..2b7b48df065 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18373,7 +18358,7 @@ index 15afaff1086..89a49f7063f 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18760,7 +18745,6 @@ index 15afaff1086..89a49f7063f 100644
 + "Custom / ES-DE": "Własny / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Tylko motyw Własny / ES-DE: odtwarza dźwięk wideo gier i motywu na ekranie głównym. Wyłącz dla cichych filmów.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Tylko motyw Własny / ES-DE: folder, z którego motyw czyta multimedia gier (okładki, zrzuty ekranu, bannery, instrukcje), czyli folder downloaded_media programu ES-DE, na przykład na karcie SD. Multimedia pozostałe w folderze domyślnym nadal są wyświetlane. Możesz skopiować multimedia do nowego folderu (istniejące tam pliki zostaną zachowane).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Tylko motyw Własny / ES-DE: wygląd ekranów Ustawień Nano i Szybkiego Menu. Menu gier zachowują motyw ES-DE.",
 + "Custom Button Actions": "Własne czynności przycisków",
 + "Custom Colour": "Kolor własny",
 + "Custom System...": "Własny system...",
@@ -19359,7 +19343,6 @@ index 15afaff1086..89a49f7063f 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Ustawia orientację menu głównego i aplikacji. Wybierz Auto, aby podążać za akcelerometrem, albo zablokuj na stałej orientacji.",
 + "Sets the screen brightness.": "Ustawia jasność ekranu.",
 + "Setting changed": "Zmieniono ustawienie",
-+ "Settings Theme": "Motyw ustawień",
 + "Shader: ": "Shader: ",
 + "Share Name": "Nazwa zasobu",
 + "Share Type": "Typ zasobu",
@@ -19645,7 +19628,6 @@ index 15afaff1086..89a49f7063f 100644
 + "Zoom": "Powiększenie",
 + "Zoom In": "Powiększ",
 + "Zoom Out": "Pomniejsz",
-+ "android games": "gry android",
 + "applications": "aplikacje",
 + "back": "wróć",
 + "back cover": "tylna okładka",
@@ -20587,7 +20569,7 @@ index 15afaff1086..89a49f7063f 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..8a6fa350f96 100644
+index 319c4a507b1..a7c9815a09f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21707,7 +21689,7 @@ index 319c4a507b1..8a6fa350f96 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22094,7 +22076,6 @@ index 319c4a507b1..8a6fa350f96 100644
 + "Custom / ES-DE": "Personalizado / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Somente tema Personalizado / ES-DE: toca o som dos vídeos de jogos e do tema no início. Desative para vídeos silenciosos.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Somente tema Personalizado / ES-DE: a pasta de onde o tema lê as mídias dos jogos (capas, capturas de tela, marquees, manuais), a pasta downloaded_media do ES-DE, por exemplo uma no cartão SD. As mídias que ainda estiverem na pasta padrão continuam aparecendo. Você pode copiar suas mídias para a nova pasta (arquivos já existentes são mantidos).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Somente tema Personalizado / ES-DE: a aparência das telas de Definições e Menu Rápido do Nano. Os menus de jogos mantêm o tema do ES-DE.",
 + "Custom Button Actions": "Ações de botão personalizadas",
 + "Custom Colour": "Cor personalizada",
 + "Custom System...": "Sistema personalizado...",
@@ -22693,7 +22674,6 @@ index 319c4a507b1..8a6fa350f96 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Define a orientação do menu inicial e dos apps. Escolha Automático para seguir o acelerômetro ou trave em uma orientação fixa.",
 + "Sets the screen brightness.": "Define o brilho da tela.",
 + "Setting changed": "Definição alterada",
-+ "Settings Theme": "Tema das definições",
 + "Shader: ": "Shader: ",
 + "Share Name": "Nome do compartilhamento",
 + "Share Type": "Tipo de compartilhamento",
@@ -22979,7 +22959,6 @@ index 319c4a507b1..8a6fa350f96 100644
 + "Zoom": "Zoom",
 + "Zoom In": "Aumentar zoom",
 + "Zoom Out": "Diminuir zoom",
-+ "android games": "jogos android",
 + "applications": "aplicativos",
 + "back": "voltar",
 + "back cover": "contracapa",
@@ -23921,7 +23900,7 @@ index 319c4a507b1..8a6fa350f96 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..ee7ccc3ce52 100644
+index 82805fed7da..907f0bb2cff 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25041,7 +25020,7 @@ index 82805fed7da..ee7ccc3ce52 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1742,2150 @@
+@@ -1820,82 +1742,2147 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25428,7 +25407,6 @@ index 82805fed7da..ee7ccc3ce52 100644
 + "Custom / ES-DE": "Своя / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Только для темы «Своя / ES-DE»: воспроизводит звук видео игр и темы на главном экране. Выключите для беззвучных видео.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Только для темы «Своя / ES-DE»: папка, из которой тема берёт медиа игр (обложки, скриншоты, баннеры, руководства), — папка downloaded_media ES-DE, например на SD-карте. Медиа, оставшиеся в папке по умолчанию, по-прежнему показываются. Можно скопировать медиа в новую папку (уже имеющиеся там файлы сохраняются).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Только для темы «Своя / ES-DE»: внешний вид экранов параметров Nano и быстрого меню. Меню игр сохраняют тему ES-DE.",
 + "Custom Button Actions": "Свои действия кнопок",
 + "Custom Colour": "Свой цвет",
 + "Custom System...": "Своя система...",
@@ -26027,7 +26005,6 @@ index 82805fed7da..ee7ccc3ce52 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Задаёт ориентацию главного меню и приложений. «Авто» следует за акселерометром, иначе ориентация фиксируется.",
 + "Sets the screen brightness.": "Задаёт яркость экрана.",
 + "Setting changed": "Параметр изменён",
-+ "Settings Theme": "Тема параметров",
 + "Shader: ": "Шейдер: ",
 + "Share Name": "Имя ресурса",
 + "Share Type": "Тип ресурса",
@@ -26313,7 +26290,6 @@ index 82805fed7da..ee7ccc3ce52 100644
 + "Zoom": "Масштаб",
 + "Zoom In": "Увеличить",
 + "Zoom Out": "Уменьшить",
-+ "android games": "игры android",
 + "applications": "приложения",
 + "back": "назад",
 + "back cover": "задняя обложка",
@@ -27256,10 +27232,10 @@ index 82805fed7da..ee7ccc3ce52 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..ba30ebd73a2
+index 00000000000..0817f4933b6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3891 @@
+@@ -0,0 +1,3888 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -27904,7 +27880,6 @@ index 00000000000..ba30ebd73a2
 + "Custom / ES-DE": "Egen / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Endast eget / ES-DE-tema: spelar upp ljudet från spel- och temavideor på startskärmen. Stäng av för ljudlösa videor.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Endast eget / ES-DE-tema: mappen som temat läser spelmedia (omslag, skärmdumpar, marquees, manualer) från, ES-DE:s mapp downloaded_media, till exempel en på SD-kortet. Media som ligger kvar i standardmappen visas fortfarande. Du kan kopiera ditt media till den nya mappen (filer som redan finns där behålls).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Endast eget / ES-DE-tema: utseendet på Nano-inställningarna och snabbmenyn. Spelmenyerna behåller ES-DE-temat.",
 + "Custom Button Actions": "Egna knappåtgärder",
 + "Custom Colour": "Egen färg",
 + "Custom Package": "Eget paket",
@@ -29195,7 +29170,6 @@ index 00000000000..ba30ebd73a2
 + "Setting changed": "Inställningen ändrades",
 + "Settings": "Inställningar",
 + "Settings List": "Inställningslista",
-+ "Settings Theme": "Inställningstema",
 + "Settings and Connection Status List": "Lista över inställningar och anslutningsstatus",
 + "Shader": "Shader",
 + "Shader Type": "Shadertyp",
@@ -29695,7 +29669,6 @@ index 00000000000..ba30ebd73a2
 + "Zoom": "Zoom",
 + "Zoom In": "Zooma in",
 + "Zoom Out": "Zooma ut",
-+ "android games": "android-spel",
 + "applications": "program",
 + "back": "tillbaka",
 + "back cover": "baksida",
@@ -31153,10 +31126,10 @@ index 00000000000..ba30ebd73a2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..8575d409db1
+index 00000000000..ca111c7811e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3891 @@
+@@ -0,0 +1,3888 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -31801,7 +31774,6 @@ index 00000000000..8575d409db1
 + "Custom / ES-DE": "กำหนดเอง / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "เฉพาะธีมกำหนดเอง / ES-DE: เล่นเสียงของวิดีโอเกมและธีมบนหน้าโฮม ปิดเพื่อให้วิดีโอไม่มีเสียง",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "เฉพาะธีมกำหนดเอง / ES-DE: โฟลเดอร์ที่ธีมอ่านสื่อเกม (ปก ภาพหน้าจอ มาร์คี คู่มือ) คือโฟลเดอร์ downloaded_media ของ ES-DE เช่นโฟลเดอร์บนการ์ด SD สื่อที่ยังอยู่ในโฟลเดอร์เริ่มต้นจะยังแสดงอยู่ คัดลอกสื่อของคุณไปยังโฟลเดอร์ใหม่ได้ (ไฟล์ที่มีอยู่แล้วจะคงไว้)",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "เฉพาะธีมกำหนดเอง / ES-DE: รูปลักษณ์ของหน้าจอการตั้งค่า Nano และเมนูด่วน เมนูเกมยังใช้ธีม ES-DE",
 + "Custom Button Actions": "การกระทำปุ่มแบบกำหนดเอง",
 + "Custom Colour": "สีกำหนดเอง",
 + "Custom Package": "แพ็กเกจกำหนดเอง",
@@ -33092,7 +33064,6 @@ index 00000000000..8575d409db1
 + "Setting changed": "เปลี่ยนการตั้งค่าแล้ว",
 + "Settings": "การตั้งค่า",
 + "Settings List": "รายการการตั้งค่า",
-+ "Settings Theme": "ธีมการตั้งค่า",
 + "Settings and Connection Status List": "รายการการตั้งค่าและสถานะการเชื่อมต่อ",
 + "Shader": "เชเดอร์",
 + "Shader Type": "ชนิดเชเดอร์",
@@ -33592,7 +33563,6 @@ index 00000000000..8575d409db1
 + "Zoom": "ซูม",
 + "Zoom In": "ซูมเข้า",
 + "Zoom Out": "ซูมออก",
-+ "android games": "android games",
 + "applications": "แอปพลิเคชัน",
 + "back": "ย้อนกลับ",
 + "back cover": "ปกหลัง",
