@@ -54,8 +54,10 @@ inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wall
 // button). powerRaise: raised by a power hold (overlaypause::RaiseKind::PowerHold), which has no code.
 // The XMB only needs its first category selected for that; in an ES-DE theme, Minima or the DSi theme
 // the Quick Menu is a level of its own, and a power hold over a game showed the game list instead.
-inline bool raiseOpensQuickMenu(int summon, bool powerRaise, bool wallpaper) {
-    return !wallpaper && (summon == 1 || (summon == 0 && powerRaise));
+// goingHome: raised by the way home (sys.gammaos.nano.go_home), which has no code either: the home comes
+// up, not the Quick Menu for one frame first (CU-ARCD-17).
+inline bool raiseOpensQuickMenu(int summon, bool powerRaise, bool wallpaper, bool goingHome) {
+    return !wallpaper && !goingHome && (summon == 1 || (summon == 0 && powerRaise));
 }
 
 // Whether the home opens Quick Menu > Power on a taken hold. overlayMode: this Nano is the overlay

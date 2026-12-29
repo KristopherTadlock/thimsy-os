@@ -142,10 +142,6 @@
 
 namespace padd {
 
-// thimsy-stage's (StageCore.h kKeyGameClosing): "1" from when the game is asked to end until it is gone.
-// Read when a quit runs or its "then" is due, never watched.
-constexpr const char* kGameClosingKey = "sys.thimsy.game.closing";
-
 // What the router asks of the daemon (or the replay).
 class RouterHost {
  public:

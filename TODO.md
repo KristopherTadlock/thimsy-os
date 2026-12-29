@@ -107,6 +107,15 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Boot screen, an HDMI output that refuses its mode: Nano still reaches the menu.
 - [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
 - [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
+- [ ] CU-ARCD-19 on the ARC-D: film the function button held 2 s over RetroArch, an SDL emulator, Joey64 and a Vulkan program: the launcher stays until the home is there, with no dark gap and no console text. Note `menu plane:` and `turn: plane` of each in game.log, and Nano's `the launch left a picture: copied`.
+- [ ] CU-ARCD-19 on the ARC-D: the home answers at once when it is there, on the same category as the launcher showed (XMB). See how it looks with an ES-DE and the DSi theme.
+- [ ] CU-ARCD-19 on the ARC-D: a slow save at the way home, a game stopped with `kill -STOP`, a second game picked while the first closes, a monitor plugged in and out during the gap: no picture stays behind.
+- [ ] CU-ARCD-19 on the ARC-D: with Nano kept from starting, the picture goes after 10 s, also with an app parked by Keep Running.
+- [ ] CU-ARCD-19, on a panel that lists several rates (the RG353 family): Refresh Rate Lock at 120, a game, then Automatic and another game: the home is at the panel's own rate (Nano's log: `set to ...`).
+- [ ] CU-ARCD-19: a game started from the search (XMB, Minima), then the function button held: the launcher and the home both stand on that game in its list.
+- [ ] CU-ARCD-19: Close Game and a quit from the Quick Menu still leave the screen dark until the home draws. To cover them the overlay would become the launcher there too (`overlayCloseFocusedApp`, `overlayQuitToHome`), without holding back the save of a game that quits.
+- [ ] CU-ARCD-19 on the ARC-D: 20 times into a game and home: graphics memory (`/sys/kernel/debug/dri/0/gem_names` or `framebuffer`) does not grow. A game's frame times are those of the image before.
+- [ ] CU-ARCD-17: no flash of the Quick Menu on the way home; on Android, Back held 3 s with RetroArch, also with a slow save.
 
 - [ ] CU-PORTS-IMAGE: run ports_image_test as root once on an exFAT partition (the real mount passed on ext4 on 2026-12-27; this PC's WSL kernel has no exFAT).
 - [ ] Restore Default Settings says PortMaster's ports are erased; with the image file they stay. Correct the text in 21 languages, or keep the stronger warning (owner).

@@ -835,6 +835,7 @@ void PlaneLayer::acceptLocked(std::vector<KeyWrite>* /*writes*/, std::vector<std
         // keeps its connection; this is a new one): the gate, then the menu.
         if (gated_) sendLocked("pause on\n", {});
         if (shown_) sendLocked("show\n", {});
+        if (keeps_) sendLocked("keep on\n", {});
         if (shown_ || gated_) nextBeatMs_ = now();
     }
 }
@@ -1433,13 +1434,18 @@ bool PlaneLayer::sendVerb(const std::string& verb) {
         else if (verb == "hide") activityLocked(false, false);   // the hook lifts its gate too
         else if (verb == "pause on") activityLocked(shown_, true);
         else if (verb == "pause off") activityLocked(shown_, false);
-        std::unique_ptr<Out> o(new Out());
-        o->line = verb + "\n";
-        o->queuedMs = now();
-        outbox_.push_back(std::move(o));
+        queueLineLocked(verb);
+        if (verb == "show" && keeps_) queueLineLocked("keep on");
     }
     wake();
     return true;
+}
+
+void PlaneLayer::queueLineLocked(const std::string& line) {
+    std::unique_ptr<Out> o(new Out());
+    o->line = line + "\n";
+    o->queuedMs = now();
+    outbox_.push_back(std::move(o));
 }
 
 bool PlaneLayer::requestShot() {
@@ -1479,14 +1485,30 @@ void PlaneLayer::setActivity(bool shown, bool gated) {
 
 void PlaneLayer::activityLocked(bool shown, bool gated) {
     const bool wasActive = shown_ || gated_;
+    if (shown != shown_) keeps_ = shown && opaque_;   // the hook forgets it at `hide`
     shown_ = shown;
     gated_ = gated;
     if (!wasActive && (shown || gated)) nextBeatMs_ = now();   // the first beat arms the stage's watch
 }
 
 void PlaneLayer::setOpaque(bool opaque) {
-    std::lock_guard<std::mutex> lock(mu_);
-    opaque_ = opaque;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        opaque_ = opaque;
+    }
+    keepPicture(opaque);
+}
+
+void PlaneLayer::keepPicture(bool keep) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        keep = keep && shown_ && opaque_;
+        if (keep == keeps_) return;
+        keeps_ = keep;
+        if (!connected_) return;   // a hook that connects is told it (acceptLocked)
+        queueLineLocked(keep ? "keep on" : "keep off");
+    }
+    wake();
 }
 
 bool PlaneLayer::connected() const {
