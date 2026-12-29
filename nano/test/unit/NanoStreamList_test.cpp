@@ -270,6 +270,9 @@ TEST(NanoStreamList, TheAddressAPlayerTypes) {
     EXPECT_EQ(sl::address("a.example/L.m3u", kStandard), "http://a.example/L.m3u");
     EXPECT_EQ(sl::address("a.example/get?u=http://b.example", kStandard), "http://a.example/get?u=http://b.example");
     EXPECT_EQ(sl::address("ftp://a.example/L.m3u", kStandard), "ftp://a.example/L.m3u");   // refused, and the player told
+    // A file name as it is on the player's own server.
+    EXPECT_EQ(sl::address("192.168.1.5:8000/Anna's TV.m3u", kStandard), "http://192.168.1.5:8000/Anna%27s%20TV.m3u");
+    EXPECT_EQ(sl::address("http://a.example/My%20List.m3u", kStandard), "http://a.example/My%20List.m3u");
 }
 
 TEST(NanoStreamList, NamesWithQuotesAndCommas) {
@@ -295,6 +298,145 @@ TEST(NanoStreamList, WhatEachListTakes) {
     const sl::List tv = sl::parse(text, kTv);
     EXPECT_EQ(names(tv), Names({"Good"}));
     EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
+}
+
+// A list the player wrote for the files on their own server: each address can be asked.
+TEST(NanoStreamList, AddressesAsPeopleWriteThem) {
+    const std::string text = "#EXTM3U\n#EXTINF:-1,Blank\nhttp://a.example/Channel One.m3u8\n"
+                             "#EXTINF:-1,Quote\nhttp://a.example:8000/Bob's Radio.mp3\n"
+                             "#EXTINF:-1,Capitals\nHTTP://A.example/Live\n"
+                             "#EXTINF:-1,Secure\nHttps://a.example/x\n"
+                             "#EXTINF:-1,Page\nHTTPS://www.youtube.com/watch\n"
+                             "#EXTINF:-1,Local\nhttp:/a.example/x\n#EXTINF:-1,Short\nhttp\n";
+    const sl::List tv = sl::parse(text, kTv);
+    ASSERT_EQ(names(tv), Names({"Blank", "Quote", "Capitals", "Secure"}));
+    EXPECT_EQ(tv.entries[0].url, "http://a.example/Channel%20One.m3u8");
+    EXPECT_EQ(tv.entries[1].url, "http://a.example:8000/Bob%27s%20Radio.mp3");
+    EXPECT_EQ(tv.entries[2].url, "http://A.example/Live");
+    EXPECT_EQ(tv.entries[3].url, "https://a.example/x");
+
+    const sl::List pls = sl::parse("[playlist]\nFile1=HTTP://a.example/Bob's Radio.mp3\nTitle1=Bob's Radio\n"
+                                   "File2=http://b.example/My Song.mp3\n", kRadio);
+    ASSERT_EQ(names(pls), Names({"Bob's Radio", "b.example"}));
+    EXPECT_EQ(pls.entries[0].url, "http://a.example/Bob%27s%20Radio.mp3");
+    EXPECT_EQ(pls.entries[1].url, "http://b.example/My%20Song.mp3");
+}
+
+// An address that could be asked before is the same to the byte: playlists and the player's rows know it by that.
+TEST(NanoStreamList, AnAddressThatWorksIsNotChanged) {
+    const Names addresses = {"http://a.example/Channel%20One%27s.m3u8",
+                             "https://u:p%40x@A.example:8443/L?t=a+b&u=HTTP://x",
+                             "http://a.example/%7Bid%7D/[ID]/{W}?q=\"x\"#Frag", "http://a.example/caf\xC3\xA9"};
+    for (const std::string& url : addresses) {
+        const sl::List l = sl::parse("#EXTINF:-1,One\n" + url + "\n", kTv);
+        ASSERT_EQ(l.entries.size(), 1u) << url;
+        EXPECT_EQ(l.entries[0].url, url);
+    }
+}
+
+// "Internet Radio Playlist URL" takes a .pls too.
+TEST(NanoStreamList, APlsIsAListOfStations) {
+    const std::string pls = "[playlist]\nNumberOfEntries=3\n"
+                            "File1=https://a.example/1\nTitle1=One\nLength1=-1\n"
+                            "File2=http://b.example:8000/2\nLength2=-1\n"
+                            "File3=http://c.example/3\nTitle3=Three = 3\nVersion=2\n";
+    Device d;
+    d.network = pls;
+    EXPECT_TRUE(d.open().refreshed);
+    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
+    // The saved copy opens without the network, after a restart too.
+    d.network.clear();
+    d.on.clear();
+    EXPECT_TRUE(d.open().shown);
+    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
+    EXPECT_EQ(d.fetches, 1);
+
+    const sl::List l = sl::parse(pls, kRadio);
+    ASSERT_EQ(l.entries.size(), 3u);
+    EXPECT_EQ(l.entries[0].url, "https://a.example/1");
+    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
+    ASSERT_EQ(l.groups.size(), 1u);
+    EXPECT_EQ(l.groups[0].title, "All Stations");
+    EXPECT_EQ(l.groups[0].total, 3);
+    EXPECT_TRUE(sl::parse(pls, kTv).entries.empty());   // IPTV takes none, as before
+}
+
+TEST(NanoStreamList, APlsTitleStandsBeforeOrAfterItsFile) {
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\nFile2=http://a.example/2\n"
+                              "Title2=Two\nTitle1=One\n", kRadio)), Names({"One", "Two"}));
+    EXPECT_EQ(names(sl::parse("[playlist]\nTitle1=One\nTitle2=Two\n"
+                              "File2=http://a.example/2\nFile1=http://a.example/1\n", kRadio)), Names({"Two", "One"}));
+}
+
+TEST(NanoStreamList, APlsAsPeopleWriteThem) {
+    // A Windows editor's mark and line ends, capitals, blanks, and no [playlist] line or last line end.
+    const sl::List l = sl::parse("\xEF\xBB\xBF" "file1 = http://a.example/1\r\nTITLE1\t=  One \r\n"
+                                 "FILE2=http://b.example/2\r\ntitle2=\r\n File3= http://c.example/3", kRadio);
+    EXPECT_EQ(names(l), Names({"One", "b.example", "c.example"}));
+    EXPECT_EQ(l.entries[0].url, "http://a.example/1");
+    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n", kRadio)), Names({"a.example"}));
+}
+
+TEST(NanoStreamList, APlsWithOddNumbers) {
+    const std::string huge(400, '9');
+    EXPECT_EQ(names(sl::parse("File0=http://a.example/0\nTitle0=Zero\nTitle" + huge + "=Huge\n"
+                              "File" + huge + "=http://a.example/h\nFile4294967296=http://a.example/w\n"
+                              "File-1=http://a.example/m\nFile=http://a.example/n\nFile7\nTitle7=No file\n", kRadio)),
+              Names({"Zero", "Huge", "a.example"}));
+    // Files this device cannot open: their titles name no other station.
+    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nFile1=C:\\Music\\a.mp3\nTitle1=Song\n"
+                              "File2=\nTitle2=Nothing\n", kRadio)), Names({"a.example"}));
+    EXPECT_TRUE(sl::parse("[playlist]\nTitle1=One\nNumberOfEntries=1\n", kRadio).entries.empty());
+}
+
+TEST(NanoStreamList, SeveralPlsPutTogetherKeepTheirTitles) {
+    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nTitle1=A\nFile1=http://b.example/1\nTitle1=B\n", kRadio)),
+              Names({"A", "B"}));
+    EXPECT_EQ(names(sl::parse("Title1=A\nFile1=http://a.example/1\nTitle1=B\nFile1=http://b.example/1\n", kRadio)),
+              Names({"A", "B"}));
+    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n"
+                              "[playlist]\nTitle1=B\nFile1=http://b.example/1\n", kRadio)), Names({"a.example", "B"}));
+}
+
+TEST(NanoStreamList, APlsTakesNoMoreThanTheListHolds) {
+    std::string files, titles;
+    for (int i = 1; i <= 150; i++) {
+        files += "File" + std::to_string(i) + "=http://a.example/" + std::to_string(i) + "\n";
+        titles += "Title" + std::to_string(i) + "=S" + std::to_string(i) + "\n";
+    }
+    for (const std::string& text : {files + titles, titles + files}) {
+        const sl::List l = sl::parse(text, kRadio);   // up to 100
+        ASSERT_EQ(l.entries.size(), 100u);
+        EXPECT_EQ(l.entries.front().name, "S1");
+        EXPECT_EQ(l.entries.back().name, "S100");
+        EXPECT_EQ(l.entries.back().url, "http://a.example/100");
+    }
+    std::string same;
+    for (int i = 0; i < 150; i++) same += "File1=http://a.example/\n";
+    EXPECT_EQ(sl::parse(same, kRadio).entries.size(), 100u);
+}
+
+TEST(NanoStreamList, AVeryLongPlsTitleIsCutBetweenCharacters) {
+    const auto nameFor = [](const std::string& title) {
+        const sl::List l = sl::parse("File1=http://a.example/1\nTitle1=" + title + "\n", kRadio);
+        return l.entries.size() == 1 ? l.entries[0].name : std::string();
+    };
+    EXPECT_EQ(nameFor(std::string(200, 'x')), std::string(200, 'x'));
+    EXPECT_EQ(nameFor(std::string(100000, 'x')), std::string(197, 'x') + "...");
+    EXPECT_EQ(nameFor(std::string(196, 'x') + "\xC3\x89" + std::string(50, 'x')), std::string(196, 'x') + "...");
+}
+
+// A file with anything an .m3u has gives what it gave before .pls was read.
+TEST(NanoStreamList, AnM3uWithPlsLinesInItIsReadAsAnM3u) {
+    const sl::List l = sl::parse("#EXTM3U\nFile1=http://no.example/1\nTitle1=No\n"
+                                 "#EXTINF:-1 group-title=\"News\",Lost\nFile2=http://no.example/2\n"
+                                 "http://bare.example/1\n"
+                                 "#EXTINF:-1 group-title=\"News\",Good\nhttp://a.example/2\n", kRadio);
+    EXPECT_EQ(names(l), Names({"bare.example", "Good"}));
+    ASSERT_EQ(l.groups.size(), 2u);
+    EXPECT_EQ(l.groups[0].title, "All Stations");
+    EXPECT_EQ(l.groups[1].title, "News");
 }
 
 TEST(NanoStreamList, PagesOfYouTubeAndTwitchAreNoStreams) {

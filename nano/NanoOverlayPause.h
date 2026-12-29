@@ -427,6 +427,7 @@ using thimsyra::RaStatus;
 using thimsyra::parseRaStatus;
 using thimsyra::raToggleAtPause;
 using thimsyra::raToggleAtResume;
+using thimsyra::raToggleBack;
 
 // A hotkey profile's "pause" object and its packages (nanohotkeys::Profile, read by the firmware).
 struct ProfilePause {
@@ -534,7 +535,7 @@ inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>&
     case Driver::kLifecycle:
         return activityRunning() ? Recovery::kFinishActivity : Recovery::kNothing;
     case Driver::kRetroArchCmd:
-        return (r.toggled && raToggleAtResume(true, raStatusNow())) ? Recovery::kToggleBack : Recovery::kNothing;
+        return raToggleBack(r.toggled, raStatusNow) ? Recovery::kToggleBack : Recovery::kNothing;
     case Driver::kAppCtl:
     case Driver::kSigStop:
     case Driver::kNone:

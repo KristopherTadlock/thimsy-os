@@ -22,15 +22,19 @@
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Particles.h"
+#include "NanoThreadPriority.h"
 #include "NanoWaveRules.h"
 #include <android-base/properties.h>   // defer heavy home assets during the SetupWizard
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <atomic>
 #include <chrono>
+#include <utility>
 #include <vector>
 
 #include <GLES2/gl2.h>
@@ -189,7 +193,6 @@ static int    sWaveIndexCount = 0;
 static bool   sWaveGeoReady = false;
 
 // wave sequence (steady loop)
-static std::vector<std::vector<float>> sSeqFrames;   // each 16384*4 (xyzw)
 static int    sSeqCount = 0;
 static bool   sSeqReady = false;
 static double sSeqElapsed = 0.0;             // seconds of wave playback accumulated
@@ -607,12 +610,22 @@ static void loadWaveGeo() {
     ALOGI("ps3bg: wave_geo loaded (%d verts, %d indices)", WAVE_NV, sWaveIndexCount);
 }
 
-static void loadWaveSeq() {
+// The sequence as it is uploaded, and the glitter's table of it.
+struct WaveSeq {
+    std::vector<std::vector<float>> frames;   // each 16384*4 (xyzw)
+    std::vector<float> lut, lutMean;
+};
+
+// All of it that needs no GL: on any thread. `stop`, where given: not wanted any more (looked at between
+// the frames).
+static bool readWaveSeq(WaveSeq* seq, const std::atomic<bool>* stop = nullptr) {
+    auto stopped = [stop] { return stop && stop->load(std::memory_order_relaxed); };
+    if (stopped()) return false;
     // seqOk checked the length against the header: a truncated or corrupt file (e.g. an
     // interrupted flash) would otherwise overread the heap at boot, since the wave loads on
     // startup. frameCount is 1 to kSeqMaxFrames.
     uint8_t* raw = readAsset("wave_seq2.bin", waverules::seqOk);
-    if (!raw) return;
+    if (!raw) return false;
     uint32_t frameCount;
     memcpy(&frameCount, raw + 4, 4);
     float zwRatio;
@@ -621,10 +634,10 @@ static void loadWaveSeq() {
     const uint32_t vstride = waverules::kSeqStride;
     const uint16_t* u16 = (const uint16_t*)(raw + waverules::kSeqHeader);
 
-    sSeqFrames.clear();
-    sSeqFrames.resize(frameCount);
-    for (uint32_t f = 0; f < frameCount; f++) {
-        std::vector<float>& fr = sSeqFrames[f];
+    std::vector<std::vector<float>>& frames = seq->frames;
+    frames.resize(frameCount);
+    for (uint32_t f = 0; f < frameCount && !stopped(); f++) {
+        std::vector<float>& fr = frames[f];
         fr.assign((size_t)NV * 4, 0.0f);
         size_t off = (size_t)f * NV * vstride;
         for (int i = 0; i < NV; i++) {
@@ -635,17 +648,18 @@ static void loadWaveSeq() {
         }
     }
     free(raw);
+    if (stopped()) return false;
 
     // Flatten the crest amplitude (per-vertex Y deviation from temporal mean).
     const float flat = 0.72f;
     std::vector<float> meanY((size_t)NV, 0.0f);
     for (uint32_t f = 0; f < frameCount; f++)
-        for (int i = 0; i < NV; i++) meanY[i] += sSeqFrames[f][i * 4 + 1];
+        for (int i = 0; i < NV; i++) meanY[i] += frames[f][i * 4 + 1];
     for (int i = 0; i < NV; i++) meanY[i] /= (float)frameCount;
     for (uint32_t f = 0; f < frameCount; f++)
         for (int i = 0; i < NV; i++) {
             float m = meanY[i];
-            sSeqFrames[f][i * 4 + 1] = m + (sSeqFrames[f][i * 4 + 1] - m) * flat;
+            frames[f][i * 4 + 1] = m + (frames[f][i * 4 + 1] - m) * flat;
         }
 
     // Build the glitter-wave coupling LUT from the (flattened) keyframes, BEFORE the CPU copies are
@@ -654,18 +668,18 @@ static void loadWaveSeq() {
     // glitter rides the silk instead of a coarse 2-sinusoid bob. ~96 floats/keyframe (tiny).
     {
         const int NC = kWaveLutCols;
-        sWaveLut.assign((size_t)frameCount * NC, 0.0f);
-        sWaveLutMean.assign(NC, 0.0f);
+        seq->lut.assign((size_t)frameCount * NC, 0.0f);
+        seq->lutMean.assign(NC, 0.0f);
         std::vector<int> cnt(NC, 0);
         const float span = kWaveLutXMax - kWaveLutXMin;
         for (uint32_t f = 0; f < frameCount; f++) {
-            float* row = &sWaveLut[(size_t)f * NC];
+            float* row = &seq->lut[(size_t)f * NC];
             std::fill(cnt.begin(), cnt.end(), 0);
             for (int i = 0; i < NV; i++) {
-                float w = sSeqFrames[f][i * 4 + 3];
+                float w = frames[f][i * 4 + 3];
                 if (w <= 1e-4f) continue;
-                float xr = sSeqFrames[f][i * 4 + 0] / w;
-                float yr = sSeqFrames[f][i * 4 + 1] / w;
+                float xr = frames[f][i * 4 + 0] / w;
+                float yr = frames[f][i * 4 + 1] / w;
                 const float bin = (xr - kWaveLutXMin) / span * (float)NC;
                 if (bin <= -1.0f || bin >= (float)NC) continue;   // before the cast: a tiny w goes past int
                 const int b = (int)bin;
@@ -681,25 +695,84 @@ static void loadWaveSeq() {
         }
         for (int b = 0; b < NC; b++) {
             double s = 0.0;
-            for (uint32_t f = 0; f < frameCount; f++) s += sWaveLut[(size_t)f * NC + b];
-            sWaveLutMean[b] = (float)(s / (double)frameCount);
+            for (uint32_t f = 0; f < frameCount; f++) s += seq->lut[(size_t)f * NC + b];
+            seq->lutMean[b] = (float)(s / (double)frameCount);
         }
-        sWaveLutCols = NC;
     }
+    return true;
+}
+
+// readWaveSeq ahead, on a thread of its own (prepareSeq). The render thread's, but for `done`.
+struct WaveSeqAhead {
+    WaveSeq seq;
+    bool ok = false;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> done{false};
+    pthread_t thread;
+};
+static WaveSeqAhead* sSeqAhead = nullptr;
+
+void prepareSeq() {
+    if (sSeqAhead && sSeqAhead->stop.load() && sSeqAhead->done.load()) dropPreparedSeq();   // wanted again
+    if (sSeqAhead || sSeqReady || android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return;
+    sSeqAhead = new WaveSeqAhead();
+    const int rc = nanoSmallThread(&sSeqAhead->thread, [](void* arg) -> void* {
+        nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO
+        WaveSeqAhead* ahead = static_cast<WaveSeqAhead*>(arg);
+        ahead->ok = readWaveSeq(&ahead->seq, &ahead->stop);
+        ahead->done.store(true);
+        return nullptr;
+    }, sSeqAhead);
+    if (rc != 0) {   // read where it is loaded, as without this
+        delete sSeqAhead;
+        sSeqAhead = nullptr;
+    }
+}
+
+bool preparingSeq() { return sSeqAhead && !sSeqAhead->done.load(); }
+
+// What prepareSeq read, once it is through; false when nothing was prepared, or it could not be read.
+static bool takeSeqAhead(WaveSeq* seq) {
+    if (!sSeqAhead) return false;
+    pthread_join(sSeqAhead->thread, nullptr);
+    const bool ok = sSeqAhead->ok;
+    if (ok && seq) *seq = std::move(sSeqAhead->seq);
+    delete sSeqAhead;
+    sSeqAhead = nullptr;
+    return ok;
+}
+
+void stopPreparingSeq() {
+    if (sSeqAhead && !sSeqAhead->done.load()) sSeqAhead->stop.store(true);
+}
+
+void dropPreparedSeq() {
+    stopPreparingSeq();
+    takeSeqAhead(nullptr);
+}
+
+static void loadWaveSeq() {
+    WaveSeq seq;
+    if (!takeSeqAhead(&seq) && !readWaveSeq(&seq)) return;
+    const std::vector<std::vector<float>>& frames = seq.frames;
+    const uint32_t frameCount = (uint32_t)frames.size();
+    const int NV = WAVE_NV;
+    sWaveLut = std::move(seq.lut);
+    sWaveLutMean = std::move(seq.lutMean);
+    sWaveLutCols = kWaveLutCols;
 
     // Upload ALL keyframes to one static GPU buffer; the vertex shader now does
     // the Catmull-Rom interpolation, so this replaces the per-frame CPU interp +
     // dynamic VBO re-upload. Keyframe f occupies [f*NV*4 .. (f+1)*NV*4) floats.
-    // Then drop the CPU copies (the GPU owns them) - saves ~21MB resident.
+    // The CPU copies go with `seq` (the GPU owns them) - saves ~21MB resident.
     clearGlErrors();
     glGenBuffers(1, &sWaveSeqVBO);
     glBindBuffer(GL_ARRAY_BUFFER, sWaveSeqVBO);
     const GLsizeiptr frameBytes = (GLsizeiptr)NV * 4 * (GLsizeiptr)sizeof(float);
     glBufferData(GL_ARRAY_BUFFER, frameBytes * (GLsizeiptr)frameCount, nullptr, GL_STATIC_DRAW);
     for (uint32_t f = 0; f < frameCount; f++)
-        glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)f * frameBytes, frameBytes, sSeqFrames[f].data());
+        glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)f * frameBytes, frameBytes, frames[f].data());
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    std::vector<std::vector<float>>().swap(sSeqFrames);
     if (!uploaded("wave_seq2")) {
         glDeleteBuffers(1, &sWaveSeqVBO); sWaveSeqVBO = 0;
         return;
@@ -951,14 +1024,6 @@ void setThemeColor(float r, float g, float b) {
 void clearThemeColor() { sThemeStrTgt = 0.0f; sScrimEpoch++; }
 void setDayNightBlend(float b) { sDayNightTgt = b; sScrimEpoch++; }
 
-// The current month's "Original" hue, forced to a vivid saturation/value so it reads as an accent
-// (the raw per-month base is deliberately dim for a background). December carries hue 0 at zero
-// saturation in the table; forcing s here turns that into a warm red rather than a flat grey.
-void accentColor(float* rgb) {
-    time_t tt = time(nullptr); struct tm lt; localtime_r(&tt, &lt);
-    int m = lt.tm_mon; if (m < 0) m = 0; if (m > 11) m = 11;
-    hsvToRgb(kMonthH[m], 0.70f, 0.80f, rgb);
-}
 void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
 void setWaveEnabled(bool e) { if (e != sWaveEnabled) { sWaveEnabled = e; sScrimEpoch++; } }
 // Wave Half Resolution toggle. Bumping sScrimEpoch re-renders a frozen offscreen wave at the new size;
@@ -1035,7 +1100,7 @@ void shutdown() {
     sScrimFreeze = false; sScrimEpoch = 1; sScrimLastEpoch = 0;
     sWaveSeqVBO = sWaveAttrVBO = sWaveIBO = sQuadVBO = sCompQuadVBO = 0;
     sSeqCount = 0;
-    sSeqFrames.clear();
+    dropPreparedSeq();
     sWaveLut.clear(); sWaveLutMean.clear(); sWaveLutCols = 0;   // glitter-wave coupling LUT
     sReady = false; sWaveGeoReady = false; sSeqReady = false;
     sLoadRetry.reset(); sFboRetry.reset();   // coming back tries at once

@@ -147,7 +147,9 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // the list already holds what they announced. rcD's own deferred-done breadcrumb (in
 // /run/thimsy/boot, with deferred-start before the first deferred script; lib.sh's thimsy_mark,
 // stamped with the seconds since boot) is written before the session's loop has read that event,
-// so it alone does not count; the breadcrumbs remain for the give-up. They stay for the
+// so it alone does not count. With the games drive there already, the session says so by its own key
+// (VolumesOptions' drivesScannedKey) once D10cards' announcements are read, and rcD's later scripts,
+// which wait for the menu, are not waited for; the breadcrumbs remain for the give-up. They stay for the
 // boot, so a later Nano finds them there; a session started again scans by itself and sets the
 // key only once the breadcrumb is there (or an earlier session already set it), watching for it
 // while an earlier session's rcD may still be running.
@@ -180,7 +182,10 @@ struct VolumesOptions {
     std::function<double()> uptime;
     // The session's deferred-done key (DeferredMarks' sessionDone), read through the property
     // store by default. Tests replace it.
+    // The session's word that its list holds the drives that were in at boot, sooner than rcD's end when
+    // the boot card has its games drive (boot_marks.h's kDrivesScannedKey; BOOT-1500). Either key will do.
     std::string deferredDoneKey = thimsy::bootmarks::kDeferredDoneKey;
+    std::string drivesScannedKey = thimsy::bootmarks::kDrivesScannedKey;
     std::function<bool()> sessionDeferredDone;
 };
 

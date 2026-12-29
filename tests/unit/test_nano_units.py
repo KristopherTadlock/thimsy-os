@@ -1723,7 +1723,7 @@ class HostTests(util.TestCase):
                      "MoveGate.ABigQuietMoveIsOffered", "MoveGate.SmallGroupsMoveWhileTheTotalFits",
                      "MoveGate.AStalledMoveIsSlowOnlyWhileALaunchWaits", "MoveGate.ALongQuietMoveIsSlowEvenWhileItMoves",
                      "MoveGate.ALaunchWaitsForTheCardToMount", "MoveGate.TheCardWaitEndsAfter15Seconds",
-                     "MoveGate.NoCardExpectedNoWait"):
+                     "MoveGate.AWaitThatBeganIsKnownUntilItEnds", "MoveGate.NoCardExpectedNoWait"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_wifi_result(self):
@@ -1744,7 +1744,8 @@ class HostTests(util.TestCase):
                      "ANetworkThatConnectedBeforeGetsTheLongerWait", "ThePageNeverWaitsForever",
                      "OnlyANewNetworkWithAWrongKeyIsForgotten", "OnlyAKeyProblemAsksForThePasswordAgain",
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
-                     "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
+                     "WpaSupplicantEventsMapToTheSameCauses",
+                     "AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
 
     def test_wifi_radio(self):
@@ -1979,7 +1980,9 @@ class EmuSyncLocalKeys(util.TestCase):
         and one with other contents goes back (NanoEmuSync_test), and either only when the card's is gone for
         sure. A side emptied whole, or a folder gone from the card, loses its records before the first file is
         filled again: a sync cut off there would else have the rest deleted by the next one. They are blanked, not
-        erased: for RetroArch's profiles the key alone says which are the player's."""
+        erased: for RetroArch's profiles the key alone says which are the player's. And whatever is done to a file,
+        the card is still the one the sync began with, asked after its copy was read: another card put in
+        meanwhile has the same path on the RG Cube, and its settings would go into the emulator unasked."""
         move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         loop = move[move.index("struct File {"):move.index("// An app folder made again counts as this card's")]
         look = loop.index("emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));")
@@ -1989,6 +1992,9 @@ class EmuSyncLocalKeys(util.TestCase):
         gate = loop.index("if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {")
         self.assertIn("if (!missing(f.c) || !cardThere()", loop[gate:gate + 300])
         self.assertLess(gate, loop.index("switch (act) {"))
+        there = loop.index("if (act != emusync::Act::None && !cardThere()) {")
+        self.assertLess(loop.index("emusync::settingsBroken(rel, cardText)) {"), there)
+        self.assertLess(there, loop.index("nanoseam::apps::forceStopWithin(it.pkg, 15000);"))
         self.assertIn("st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));", loop)
         forget = loop.index("if (!forget.empty() && cardThere()) {")
         blank = loop.index("base[k] = emusync::State{};", forget)
@@ -2722,6 +2728,24 @@ class MoveGateWiring(util.TestCase):
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
 
+    def test_a_move_records_the_card_by_its_serial(self):
+        """The RG Cube gives every card the same id. A move from the menu with Keep Emulator Files on microSD
+        off, or setup's after a sync that stopped at once, adopted the card by the id alone, as nothing had
+        read its serial: the home then took it for the card synced before and asked about it. Both workers
+        read it first, and a card it is not known of is left to the home."""
+        folder, move = nano_sources(["NanoMenuPS3Folder.cpp", "NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        job = SdAdoptWiring.body(folder, "void NanoMenu::fileCopyThreadFunc(")
+        self.assertLess(job.index("    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);"),
+                        job.index("nanofilejob::run(std::move(pairs), h);"))
+        sync = SdAdoptWiring.body(move, "void NanoMenu::emuSettingsSyncAsync(")
+        self.assertLess(sync.index("sdCardSerialRead(card);"), sync.index("emuSettingsSync(card, "))
+        self.assertIn("    if (!sdCardKey(sd, false, &mEmuSdAdoptingId)) { mEmuSdAdoptingId.clear(); return false; }\n",
+                      SdAdoptWiring.body(move, "bool NanoMenu::emuMoveAuto()"))
+        finish = SdAdoptWiring.body(move, "void NanoMenu::sdMoveFinish(")
+        known = finish.index("if (sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId)) {")
+        self.assertLess(known, finish.index("property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());"))
+        self.assertLess(finish.index("mEmuSdAdoptingId.clear();", known), finish.index("emuSdAdoptDone("))
+
     def test_an_adoption_that_waits_for_the_home_holds_no_launch(self):
         """A new card's adoption goes on only at the home (emuSdTick), so under a browser opened meanwhile
         every emulator was refused, "Emulator files are moving...", until the browser was left. Its settings
@@ -2818,6 +2842,10 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
         self.assertIn("        if (!ready) expected = raw || sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
+        # No card adopted, while the emulators still point at one: an adoption that did not finish took the
+        # other card's name away (emuSdAdoptBegin), and every start until one did ran on broken links.
+        self.assertIn("    } else if (mode[0] == '1' && card.empty()) {\n", card)
+        self.assertIn("        expected = ready || sdSlotVolumeThere() || mEmuCardWait.waiting();\n", card)
         self.assertTrue(card.endswith("\n    return waits;"), card[-200:])
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
         # the empty directory before its check), and only a microSD card's volume is waited for (a USB
@@ -3096,7 +3124,9 @@ class LaunchHangWiring(util.TestCase):
                         poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))
         # Not dismissed onto nothing at 12 s, and the 12 s / the give-up count from the start command,
         # not from the hand-off (an ESC wait of 10 s before it must not use them up).
-        self.assertIn("const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;", poll)
+        # The limit is the platform's: Android's is the guard's own 30 s (and the 90 s backstop).
+        self.assertIn("const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;", poll)
+        self.assertIn("startLimit() { return nanolaunchguard::StartLimit(); }", self.seam)
         self.assertIn("const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;", poll)
         self.assertIn("if (startedAt > 0 && nanolaunchguard::startFailed(", poll)
         at = o.index("void NanoMenu::overlayLaunchFailed(")

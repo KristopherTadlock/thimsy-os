@@ -68,6 +68,8 @@ TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
 TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_TRUE(tp::isWatched(tp::kGameDefinitionKey));
     EXPECT_TRUE(tp::isWatched(tp::kPowerStateKey));
+    EXPECT_TRUE(tp::isWatched(tp::kGameKindKey));
+    EXPECT_STREQ(tp::kGameKindKey, "sys.thimsy.game.kind");  // the session's Launch module's
     EXPECT_FALSE(tp::isWatched(tp::kSafeModeKey));
     EXPECT_FALSE(tp::isPaddSetting(tp::kGameDefinitionKey));
     EXPECT_STREQ(tp::kGameDefinitionKey, "sys.thimsy.game.definition");  // the session's Launch module's
@@ -78,6 +80,13 @@ TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_STREQ(tp::kTapActionRequest, "action ");  // then the action's name ("menu")
     EXPECT_FALSE(tp::isWatched(tp::kTapActionRequest));
     EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
+}
+
+// The summon's number (CU-ARCD-20): padd writes it, the overlay reads it; no setting, not watched.
+TEST(ProtocolTables, TheSummonNumbersKey) {
+    EXPECT_STREQ(tp::kSummonSeqKey, "sys.thimsy.padd.summon_seq");
+    EXPECT_FALSE(tp::isPaddSetting(tp::kSummonSeqKey));
+    EXPECT_FALSE(tp::isWatched(tp::kSummonSeqKey));
 }
 
 // The clean hold's key and value (CU-W40-D13-4): padd writes it, thimsy-rescue reads it; it is no

@@ -156,9 +156,9 @@ class CommittedRecipes(unittest.TestCase):
                 self.assertLess(mk.index(copy), mk.index(drop))
 
     def test_ppsspp_holds_the_sharp_bilinear_upscaler(self):
-        # SYNC56 (owner54-6, CU-SYNC56-7): the Linux hotkey rule selects PPSSPP's UpscaleSharpBilinear
-        # once (mods/hotkeys/linux/ppsspp.json); the recipe fails the build when the installed assets
-        # lose that shader, rather than leave the setting naming one PPSSPP does not have.
+        # SYNC56 (owner54-6, CU-SYNC56-7): PPSSPP's UpscaleSharpBilinear was the default the Linux hotkey
+        # rule set, and stays the way back; the recipe fails the build when the installed assets lose
+        # that shader, rather than leave a setting naming one PPSSPP does not have.
         mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
         hook = re.search(r"(?ms)^define PPSSPP_CHECK_SHARP_BILINEAR\n(.*?)^endef", mk)
         self.assertIsNotNone(hook)
@@ -166,8 +166,23 @@ class CommittedRecipes(unittest.TestCase):
                       "$(TARGET_DIR)/usr/share/ppsspp/assets/shaders/defaultshaders.ini", hook.group(1))
         self.assertIn("exit 1", hook.group(1))
         self.assertRegex(mk, r"(?m)^PPSSPP_POST_INSTALL_TARGET_HOOKS \+= PPSSPP_CHECK_SHARP_BILINEAR$")
+
+    def test_ppsspp_ships_the_border_shader_its_rule_selects(self):
+        # CU-BORDER-DEFAULT: the three files, from the repository's tarball, into the folder PPSSPP lists;
+        # the .ini's section is the name the rule sets.
+        mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        self.assertIn("/ppsspp-shaders-$(THIMSY_GIT_SHA).tar.gz\n", mk)
+        hook = re.search(r"(?ms)^define PPSSPP_INSTALL_BORDER_SHADER\n(.*?)^endef", mk).group(1)
+        files = re.search(r"for f in ([^;]+);", hook).group(1).split()
+        self.assertEqual(sorted(files), sorted(f.name for f in (REPO / "mods/shaders/ppsspp").iterdir()))
+        self.assertIn("$(TARGET_DIR)/usr/share/ppsspp/assets/shaders/$$f", hook)
+        self.assertRegex(mk, r"(?m)^PPSSPP_POST_INSTALL_TARGET_HOOKS \+= PPSSPP_INSTALL_BORDER_SHADER$")
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertRegex(build, r"(?m)^archive - ppsspp-shaders mods/shaders/ppsspp$")
         rule = json.loads((REPO / "mods/hotkeys/linux/ppsspp.json").read_text(encoding="utf-8"))["provision"]
-        self.assertIn({"PostShader1": "UpscaleSharpBilinear"}, [r.get("values") for r in rule])
+        self.assertIn({"PostShader1": "ThimsyBorder"}, [r.get("values") for r in rule])
+        ini = (REPO / "mods/shaders/ppsspp/thimsy_border.ini").read_text(encoding="utf-8")
+        self.assertIn("[ThimsyBorder]", ini.splitlines())
 
     def test_core_repositories_match_core_sources(self):
         cs = load(REPO / "scripts" / "core_sources.py", "core_sources_for_test")

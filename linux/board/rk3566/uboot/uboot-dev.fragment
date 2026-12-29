@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+# board/rk3566/uboot/uboot-dev.fragment: the RK3566 test card's U-Boot options
+# (thimsy_rk3566_hw_dev, configs/fragments/hw-rk3566-dev.fragment), merged after
+# uboot.fragment: the last value counts.
+#
+# A test card without one of the faster start's steps (docs/linux/DECISIONS.md,
+# CU-BOOT-1500): take the "#: " off its line here, commit, and build and write a new
+# card. The U-Boot of a card that is already written changes only when the card is
+# written again (card.conf, CARD_UPDATE_LOADER).
+#: # CONFIG_RGXX3_BUZZ_IN_BACKGROUND is not set
+#: # CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE is not set
+#
+# The other way round, a step no card has yet: the power chip's bus at 375 instead of
+# 100 kHz (CU-BOOT-1500-LOADER-3). Only on a card made to check it, with the serial port
+# connected: the RK817's and the CPU regulator's registers read many times at both speeds
+# must be the same, and so must the voltages U-Boot has set. The i2c command is for that
+# ("i2c speed" changes the speed at the prompt); try it first, without the second line.
+# The two lines together have not been compiled.
+#+ CONFIG_CMD_I2C=y
+#+ CONFIG_DEVICE_TREE_INCLUDES="rk3566-anbernic-rgxx3-i2c0.dtsi"
+
+# A test card's U-Boot prints on the serial port. As on a release card: take these out.
+# CONFIG_SILENT_CONSOLE is not set
+# CONFIG_SILENT_U_BOOT_ONLY is not set

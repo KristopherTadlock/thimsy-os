@@ -58,6 +58,12 @@ enum class Fail : int {
 // The Android security numbers Nano uses (NanoMenu's WifiNetEntry::security).
 constexpr int kSecOpen = 0, kSecWep = 1, kSecWpa2 = 2, kSecWpa3 = 3, kSecOwe = 4;
 
+// The kinds a saved profile is kept by: Android has one for each name and kind, WPA2 and WPA3 in one, open
+// and Enhanced Open in one. A network that changed its kind of security can so have two of one name.
+inline int securityKind(int security) {
+    return security == kSecWpa3 ? kSecWpa2 : security == kSecOwe ? kSecOpen : security;
+}
+
 // The security of a network from what a scan or the saved list calls it: Android's and wpa_supplicant's
 // flags ("[WPA2-PSK-CCMP][ESS]"), `cmd wifi list-networks`' type ("wpa3-sae"). The strongest one named;
 // a company network (EAP) counts as one with a password, never as open.
@@ -253,11 +259,34 @@ inline const char* nextStepFor(Fail f) {
     return shouldReprompt(f) ? "Press OK to enter the password again." : "Press OK to try again.";
 }
 
+// The number after " NAME=" in a wpa_supplicant event line, -1 when there is none.
+inline int wpaEventNumber(const std::string& line, const char* name) {
+    const std::string key = std::string(" ") + name + "=";
+    const size_t p = line.find(key);
+    if (p == std::string::npos) return -1;
+    int v = -1;
+    for (size_t i = p + key.size(); i < line.size() && line[i] >= '0' && line[i] <= '9' && v < 100000; i++)
+        v = (v < 0 ? 0 : v) * 10 + (line[i] - '0');
+    return v;
+}
+
+// Whether a "CTRL-EVENT-AUTH-REJECT <bssid> auth_type=T auth_transaction=N status_code=S" line proves a
+// wrong key. Open, WPA2 and OWE networks authenticate without one (auth_type=0), so there the access
+// point turned the device away: an address filter (status 1), no room (17). WPA3 (auth_type=3) tries the
+// key in its second step only; WEP's shared key (auth_type=1) fails with status 15. A line without one of
+// these numbers proves nothing: a wrong password forgets a new network.
+inline bool authRejectProvesWrongKey(const std::string& line) {
+    const int type = wpaEventNumber(line, "auth_type");
+    const int status = wpaEventNumber(line, "status_code");
+    if (type == 3) return wpaEventNumber(line, "auth_transaction") == 2 && status > 0 && status != 17;
+    return type == 1 && status == 15;
+}
+
 // The Linux build: a wpa_supplicant control-interface event line to a Fail (None: not about a
 // failure). wpa_supplicant disables a network temporarily after a failed key
 // ("CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=".." auth_failures=1 duration=10 reason=WRONG_KEY");
-// "CTRL-EVENT-AUTH-REJECT" and "CTRL-EVENT-ASSOC-REJECT status_code=N" come from the access point;
-// "CTRL-EVENT-NETWORK-NOT-FOUND" when a scan finds no such network.
+// "CTRL-EVENT-AUTH-REJECT" (above) and "CTRL-EVENT-ASSOC-REJECT status_code=N" come from the access
+// point; "CTRL-EVENT-NETWORK-NOT-FOUND" when a scan finds no such network.
 inline Fail failFromWpaEvent(const std::string& line) {
     auto has = [&](const char* s) { return line.find(s) != std::string::npos; };
     if (has("CTRL-EVENT-SSID-TEMP-DISABLED")) {
@@ -267,7 +296,8 @@ inline Fail failFromWpaEvent(const std::string& line) {
     }
     if (has("CTRL-EVENT-NETWORK-NOT-FOUND")) return Fail::NotFound;
     if (has("CTRL-EVENT-ASSOC-REJECT")) return Fail::AssocRejected;
-    if (has("CTRL-EVENT-AUTH-REJECT")) return Fail::WrongPassword;
+    if (has("CTRL-EVENT-AUTH-REJECT"))
+        return authRejectProvesWrongKey(line) ? Fail::WrongPassword : Fail::AssocRejected;
     return Fail::None;
 }
 

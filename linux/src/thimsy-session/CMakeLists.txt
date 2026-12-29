@@ -105,6 +105,8 @@ list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
 list(APPEND _core_sources src/core/PortsImage.cpp src/io/PortsImageIo.cpp src/io/Loop.cpp)
 # Where a sleep stopped, on a development image (io/SleepLog.h).
 list(APPEND _core_sources src/io/SleepLog.cpp)
+# The way back from a deep sleep that does not wake (io/DeepSleepGuard.h).
+list(APPEND _core_sources src/io/DeepSleepGuard.cpp)
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 list(APPEND _core_sources src/core/InputNodes.cpp)
 # CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.

@@ -23,6 +23,7 @@
   "notes": [
     "PortMaster's own browser, where ports are found and installed (W40-D10, CU-W40-D10-1). Nano lists it in Applications.",
     "The image ships PortMaster at a pinned release with its copyleft tools built from source (package thimsy-portmaster); PortMaster's own offer to update itself stays: it asks first, and start links Thimsy's builds of those tools again each time (CU-W40-D10-3).",
-    "PortMaster needs a network connection to list and install ports; without one it says so itself."
+    "It opens in its menu from the first start, with its lists of ports from the image (CU-PM-READY-1). Installing a port needs a network connection, and so do newer lists and the ports' pictures, which it loads when asked to in its Options.",
+    "PortMaster's disclaimer, which it would show at its first start: PortMaster does not endorse or support any form of piracy. All ready-to-run ports included in our software are provided with full respect to the wishes and licenses of the respective copyright holders. We take intellectual property rights very seriously and ensure that our offerings comply with all relevant legal requirements and permissions. It is important to note that game files for ports that are not ready-to-run must be obtained legally. Users are required to purchase or otherwise acquire these games through legitimate means to include support for them in PortMaster. By using our software, you agree to abide by these terms and respect the rights of content creators and developers."
   ]
 }

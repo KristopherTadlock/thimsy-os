@@ -105,15 +105,19 @@ class CommittedTree(unittest.TestCase):
 
     def test_the_dev_hardware_pack_is_the_release_ones_twin(self):
         # CU-FIRST-BOOT-15: a test card differs from a release card in its tier, and in one kernel
-        # fragment (sleep debugging) after the release's own.
+        # fragment (sleep debugging) and one U-Boot fragment (CU-BOOT-1500: a card without one of
+        # the faster start's steps) after the release's own.
         dev, rel = self.tree.targets["thimsy_rk3566_hw_dev"], self.tree.targets["thimsy_rk3566_hw"]
         self.assertEqual(dev.fragments, rel.fragments + ["hw-rk3566-dev"])
         d, r = self.merges["thimsy_rk3566_hw_dev"], self.merges["thimsy_rk3566_hw"]
         differ = {s for s in set(d.settings) | set(r.settings) if d.value(s) != r.value(s)}
-        key = "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"
-        self.assertEqual(differ, {key})
-        self.assertEqual(d.value(key).strip('"').split(), r.value(key).strip('"').split() +
-                         ["$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"])
+        more = {"BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES": "board/rk3566/linux-dev.fragment",
+                "BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES": "board/rk3566/uboot/uboot-dev.fragment"}
+        self.assertEqual(differ, set(more))
+        for key, path in more.items():
+            self.assertEqual(d.value(key).strip('"').split(), r.value(key).strip('"').split() +
+                             ["$(BR2_EXTERNAL_THIMSY_PATH)/" + path])
+            self.assertTrue((LINUX / path).is_file(), path)
         have = kernel_options(LINUX / "board/rk3566/linux-dev.fragment")
         self.assertEqual((have.get("CONFIG_PM_DEBUG"), have.get("CONFIG_DPM_WATCHDOG")), ("y", "y"))
         # Both end before a person gives up on a dark screen and cuts the power, which loses the
@@ -299,6 +303,19 @@ class CommittedTree(unittest.TestCase):
         for target in ("thimsy_rk3566_hw", "thimsy_rk3566_hw_dev"):
             frags = self.tree.build_merge(target).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
             self.assertIn("board/rk3566/linux.d/bootscreen.fragment", frags)
+
+    def test_rk3566_sets_up_the_memory_beside_the_start(self):
+        # BOOT-1500: the option, what it depends on in ROCKNIX's config, and that the build takes it. The
+        # clearing of freed memory is the owner's to decide, so nothing here changes it.
+        have = kernel_options(LINUX / "board" / "rk3566" / "linux.d")
+        self.assertEqual(have.get("CONFIG_DEFERRED_STRUCT_PAGE_INIT"), "y")
+        self.assertNotIn("CONFIG_INIT_ON_FREE_DEFAULT_ON", have)
+        base = kernel_options(LINUX / "gpl/generated/rk3566/linux/config")
+        for opt in ("CONFIG_SPARSEMEM", "CONFIG_64BIT", "CONFIG_INIT_ON_FREE_DEFAULT_ON"):
+            self.assertEqual(base.get(opt), "y", opt)
+        self.assertNotEqual(base.get("CONFIG_KMSAN"), "y")
+        frags = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+        self.assertIn("board/rk3566/linux.d/boot-parallel.fragment", frags)
 
     def test_usb_ethernet_adapters_are_built_in(self):
         # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.

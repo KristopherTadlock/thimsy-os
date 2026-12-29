@@ -1409,3 +1409,25 @@ TEST(PlayerSlots, TheNamesAreTheSharedOnes) {
     EXPECT_EQ(retroarchAutoconfigFile(1), std::string(pp::kRetroarchAutoconfigFile));
     EXPECT_EQ(retroarchAutoconfigFile(3), "autoconfig/udev/Thimsy Player 3.cfg");
 }
+
+// The ARC's own A is an Xbox pad's under a standalone (CU-ARCD-LABELS-1); a controller's stays, as player 1's
+// second pad and as another player's.
+TEST(PlayerSlots, OnlyTheArcsOwnButtonsGoByTheirPrint) {
+    for (const bool merge : {true, false}) {
+        SCOPED_TRACE(merge);
+        Bench b(merge ? std::map<std::string, std::string>{} : kMergeOff);
+        Pad x = xpad("1");
+        b.plug(&x);
+        b.set(pp::kGameKindKey, "standalone");
+        b.app("unlisted");
+        ASSERT_TRUE(b.router->merger()->printed());
+        const int n = merge ? 1 : 2;
+        const std::pair<uint16_t, uint16_t> buttons[] = {
+            {304, BTN_SOUTH}, {305, BTN_EAST}, {307, BTN_WEST}, {308, BTN_NORTH}};
+        for (const auto& k : buttons) {
+            b.press(&x, k.first);
+            EXPECT_EQ(b.host.down[n], std::set<uint16_t>{k.second}) << k.first;
+            b.release(&x, k.first);
+        }
+    }
+}

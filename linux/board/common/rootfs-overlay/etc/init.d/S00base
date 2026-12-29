@@ -240,6 +240,27 @@ boot_language() {
 	printf '%s\n' "$PERSIST_OUT" > "$R/run/thimsy/boot/lang"
 }
 
+# read_ahead: the files this start needs up to the menu are read from the card
+# before they are asked for, at the lowest priorities, by the card's own list
+# (libthimsy/tools/thimsy-readahead.cpp; BOOT-1500). Nothing waits for it, and
+# without the program or the list the start goes on as it did before.
+read_ahead() {
+	[ -r "$R/usr/share/thimsy/readahead.list" ] || return 0
+	"$READAHEAD" --root "$R" --until "$R/run/thimsy/props/sys.thimsy.nano.menu_shown" \
+		--report "$R/run/thimsy/boot" "$R/usr/share/thimsy/readahead.list" \
+		< /dev/null > /dev/null 2>&1 &
+}
+
+# quick_rcu: what waits for every core to have let go of old data (an input
+# device opened or grabbed, a mount, a driver loaded) is told so at once by
+# interrupting the cores, and not after 10 to 30 ms, while the start lasts.
+# thimsy-session's BootEnd module sets it back when the menu shows, or 30 s
+# after its own start (BOOT-1500). A kernel without the file does without.
+quick_rcu() {
+	[ -w "$R/sys/kernel/rcu_expedited" ] || return 0
+	echo 1 > "$R/sys/kernel/rcu_expedited" 2>/dev/null || :
+}
+
 mount_data() {
 	"$MOUNT" -t ext4 -o "$THIMSY_DATA_MOUNT_OPTS" "$R/dev/$DATA_PART" "$R/storage"
 }
@@ -770,7 +791,9 @@ bind_home() {
 
 case ${1:-start} in
 start)
+	read_ahead # first: the card has nothing to do while the mounts are made
 	mount_base
+	quick_rcu
 	thimsy_mark s00-mounts
 	boot_reason || thimsy_warn $TAG "the boot reason was not recorded"
 	boot_screen

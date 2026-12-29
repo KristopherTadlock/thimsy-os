@@ -735,6 +735,25 @@ TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
     EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), 20000);
 }
 
+// What a switch reads of the game it started (OverlayLaunch.cpp).
+TEST(OverlayPlaneSize, TheNextGamesLaunchJson) {
+    compat_test::ScratchDir d;
+    const std::string path = d / "launch.json";
+    setenv(kLaunchJsonEnv, path.c_str(), 1);
+    NextGame next = nextGame();   // no file
+    EXPECT_EQ(next.firstFrameTimeoutMs, 20000);
+    EXPECT_FALSE(next.port);
+    writeFile(path, "{\"definition\": \"portmaster\", \"kind\": \"port\", \"first_frame_timeout_s\": 60}");
+    next = nextGame();
+    EXPECT_EQ(next.firstFrameTimeoutMs, 60000);
+    EXPECT_TRUE(next.port);
+    writeFile(path, "{\"definition\": \"joey64\", \"kind\": \"standalone\", \"first_frame_timeout_s\": 60}");
+    next = nextGame();
+    EXPECT_EQ(next.firstFrameTimeoutMs, 60000);
+    EXPECT_FALSE(next.port);
+    unsetenv(kLaunchJsonEnv);
+}
+
 // ---- The plane against a fake hook -----------------------------------------------------------------
 
 TEST_F(PlaneTest, TakesTheHooksBuffersAndSendsAFrame) {
@@ -858,6 +877,41 @@ TEST_F(PlaneTest, NoHookByTheFirstFrameTimeoutIsAMiss) {
     ASSERT_TRUE(hook.send("hello 1 7\n"));
     ASSERT_TRUE(hook.send("path a late but here\n"));
     ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a late but here"; }));
+}
+
+// Parity item 4: another game started under the same overlay. The old game's hook says nothing of the new one,
+// and without its own miss the stage would take a program no hook reaches for one that never started.
+TEST_F(PlaneTest, ASwitchsNextGameWithoutAHookIsAMissToo) {
+    std::unique_ptr<PlaneLayer> p = started();
+    {
+        FakeHook old(sock);
+        ASSERT_TRUE(old.send("hello 1 4242\n"));
+        ASSERT_TRUE(old.send("path a the old game\n"));
+        ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a the old game"; }));
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    p->nextGame(1000);
+    EXPECT_TRUE(p->path() != Path::A);
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "none no hook within 1 s"; }, 4000));
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("path none no-hook"); }));
+    // A port that had only been unpacking says its path when it draws.
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 7\n"));
+    ASSERT_TRUE(hook.send("path a late but here\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a late but here"; }));
+}
+
+// Its hook connected before the session had answered: no miss.
+TEST_F(PlaneTest, ASwitchsNextGameWhoseHookIsHereAlreadyIsNoMiss) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 7\n"));
+    ASSERT_TRUE(hook.send("path a here\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a here"; }));
+    p->nextGame(100);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    EXPECT_EQ(get(kPathKey), "a here");
+    EXPECT_FALSE(stage.has("path none no-hook"));
 }
 
 TEST_F(PlaneTest, AllocIsAnsweredWithNanosOwnBuffers) {

@@ -649,7 +649,11 @@ sys.gammaos.nano.globe.live
 sys.gammaos.nano.go_home
 sys.gammaos.nano.handoff_fired
 sys.gammaos.nano.home_ack
+sys.gammaos.nano.home_ahead_hold
+sys.gammaos.nano.home_ahead_ram
 sys.gammaos.nano.home_launching
+sys.gammaos.nano.home_menu
+sys.gammaos.nano.home_menu_found
 sys.gammaos.nano.hotkeys_launch
 sys.gammaos.nano.ime_away
 sys.gammaos.nano.ime_need_switch
@@ -702,6 +706,7 @@ sys.gammaos.nano.pending_exit
 sys.gammaos.nano.prswap
 sys.gammaos.nano.pspclock.appsrc
 sys.gammaos.nano.pspclock_summon
+sys.gammaos.nano.qr_share_missing
 sys.gammaos.nano.qs_summon
 sys.gammaos.nano.rescue_active
 sys.gammaos.nano.restart

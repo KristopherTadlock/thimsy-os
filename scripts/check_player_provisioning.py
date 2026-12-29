@@ -68,7 +68,7 @@ KNOWN_MODES = {"add", "append", "ifUnset", "set", "once", "onceIfDefault"}
 RULE_KEYS = {"file", "format", "mode", "values", "defaults", "section",
              "type", "template", "mkdir", "always", "onceFile", "requires",
              "binds", "separator", "assign", "freeKey", "stickClicks",
-             "unique", "players", "slots", "onlyDefaults"}
+             "unique", "players", "slots", "onlyDefaults", "while"}
 PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision",
                 "pause",   # the menu's pause of a RetroArch-family app (OA-71)
                 # Why there is no "menu" action: the app's own buttons open its menu, or it has none.

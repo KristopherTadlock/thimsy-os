@@ -241,6 +241,11 @@ struct CatalogEntry {
     std::string platformRegex;  // platform acceptedFilenameRegex
 };
 
+// Adds the players of one of the catalog's files (a Daijishou platform's JSON), in its order. The platform's
+// name is "" where the file has none: the caller has the words for it. No state of its own, so several
+// threads may read files at a time. A file that is no such JSON adds nothing.
+void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out);
+
 // Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
 // own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
 // for, the system's ES-DE folder name and the file types it opens (".nds,.zip", "" when it does not say:

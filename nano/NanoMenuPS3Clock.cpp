@@ -2890,6 +2890,7 @@ void NanoMenu::pspClockEntranceIcons(float sc, float ox, float oy, float reveal,
         if (lt <= 0.0f || lt >= 1.0f) continue;
         GLuint tex = iconTexForIcon(ic.id);
         if (tex == 0) continue;
+        if (mIconLater.any()) iconTexNow(tex);
         float e = e3(lt), seg = e * 3.0f;
         int si = std::min(2, (int)seg); float sf = seg - si;
         float px = ic.px[si] + (ic.px[si+1]-ic.px[si])*sf;

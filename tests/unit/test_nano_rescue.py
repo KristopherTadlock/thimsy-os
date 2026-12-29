@@ -247,6 +247,14 @@ class Programs(util.TestCase):
                            "RescueE2E.NoBufferAtAllStillGoesBlind",
                            "RescueE2E.ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose")
 
+    def test_a_menu_opened_again_shows_its_own_picture(self):
+        """The first frame goes before the show, or the layer comes up with the last menu's Close dialog; a
+        slow or refused buffer never costs the show."""
+        self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AMenuOpenedAgainComesUpWithItsOwnPicture",
+                           "RescueE2E.TheCorePaintsBeforeItShowsAtEveryOpen",
+                           "RescueE2E.AMenuWithNoBufferToPaintIntoIsStillShown",
+                           "RescueE2E.AShowAskedForWhileTheBufferIsSlowGoesBeforeTheLook")
+
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",

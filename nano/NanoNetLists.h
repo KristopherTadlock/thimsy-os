@@ -130,6 +130,24 @@ inline List<Entry> parseBt(const std::string& text) {
     return l;
 }
 
+// The saved profile to join or forget for the network `ssid` in range, whose access point has `security`:
+// the lowest id of that kind (nanowifi::securityKind), else the lowest of the name; -1 for none. The other
+// kind's profile cannot join it. NanoNetBridge.java's publishWifiList (the usual list on Android) goes by the
+// kind too; it also knows the joined profile, which comes first there, and falls back to the last of the name.
+template <typename Entry>
+inline int savedIdFor(const std::vector<Entry>& saved, const std::string& ssid, int security) {
+    int best = -1;
+    bool bestFits = false;
+    for (const Entry& e : saved) {
+        if (e.savedNetId < 0 || e.ssid != ssid) continue;
+        const bool fits = nanowifi::securityKind(e.security) == nanowifi::securityKind(security);
+        if (best >= 0 && (fits == bestFits ? e.savedNetId >= best : bestFits)) continue;
+        best = e.savedNetId;
+        bestFits = fits;
+    }
+    return best;
+}
+
 // What `cmd wifi status` says:
 //   Wifi is enabled                      (or: Wifi is disabled)
 //   Wifi is connected to "Home"

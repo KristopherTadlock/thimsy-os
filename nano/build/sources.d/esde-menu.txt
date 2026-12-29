@@ -1,0 +1,5 @@
+# The ES-DE home's Applications, pinned apps first (NanoAppOrder.h), and the text on the ES-DE menu's selected
+# row (NanoEsdeMenuInk.h).
+[test-unit]
+test/unit/NanoAppOrder_test.cpp
+test/unit/NanoEsdeMenuInk_test.cpp

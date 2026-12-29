@@ -26,6 +26,9 @@ BR2_PACKAGE_WPA_SUPPLICANT=y
 BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
 BR2_PACKAGE_WPA_SUPPLICANT_CTRL_IFACE=y
 BR2_PACKAGE_WPA_SUPPLICANT_WPA3=y
+# Nano offers WEP networks; without this wpa_supplicant refuses their key
+# (it has no wep_key0 setting) and none can be joined.
+BR2_PACKAGE_WPA_SUPPLICANT_WEP=y
 BR2_PACKAGE_WIRELESS_REGDB=y
 # SSH: present, started by D50ssh only when the user turns it on (or at boot
 # on dev images): dropbear in inetd mode ("dropbear -i") behind BusyBox

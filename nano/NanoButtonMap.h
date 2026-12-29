@@ -207,6 +207,8 @@ struct PadModel {
     // Linux: thimsy-padd's device with the handheld's own Nintendo print in hand (padModelForPadd). The
     // codes here are the ones apps get, while Nano reads its bottom and right buttons by their print.
     bool readByPrint = false;
+    // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
+    bool givenByPrint = false;
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -315,6 +317,8 @@ struct BrowserRow {
     std::string control;      // "BTN_A", "BTN_TL", "LSTICK", "DPAD", "START", "SELECT+BTN_TL" ...
     std::string action;       // English
     std::string cursorAction; // in cursor mode, "" = same
+    std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
+                              // with this one only is that browser's alone
 };
 struct Catalog {
     std::map<std::string, Drawing> drawings;
@@ -362,7 +366,7 @@ struct ContextInputs {
     std::string defaultBrowserPkgs;
     std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
     bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
-    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
+    bool browserNoBookmarks = false; // Linux's Cog: Select greyed "Not in this browser", Y its own action
     std::vector<ProfileRef> profiles;
     // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
     // profile is emulator "portmaster". "" (Android): none is.
@@ -549,6 +553,9 @@ struct ReaderPaths {
     // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
     // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
     bool browserPadAlways = false;
+    // The handheld whose own A, B, X and Y thimsy-padd gives by their print to every program but RetroArch
+    // (the RG ARC on Linux, CU-ARCD-LABELS-1; core/PadClass.h's facesByPrint). false: by position.
+    bool facesByPrint = false;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };
@@ -587,6 +594,9 @@ struct ReaderEnv {
     std::string wiiDataDir;
     std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 };
+// Whether the emulator of ctx, or the browser, gets the pad in hand's A, B, X and Y by their print:
+// PadModel::givenByPrint, for build and chordRows.
+bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad);
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 
 // The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
@@ -619,7 +629,8 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 // The chords (Button Map, Switch Screen) take their wanted code from this model, not
 // from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
-// pad's codes, whichever of the slot's members pressed.
+// pad's codes, whichever of the slot's members pressed. For thimsy-padd's device, which has codes of its own,
+// they take paddButtonEvdev's.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
 
 // padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
@@ -674,6 +685,10 @@ int playersFrom(const std::vector<DeviceId>& gamepads, const GamepadState& gp);
 // button sending it. 0 when the setting is NONE or (evdev) the pad lacks the button.
 int buttonMapKeycode(const std::string& setting, const PadModel& m);
 int buttonMapEvdev(const std::string& setting, const PadModel& m);
+// The evdev code for thimsy-padd's device of player 1 (m: its padModelFor), which sends a button after ABXY
+// Swap and Button Remap at Nano's home too: the code sent, with the swap undone as nanoabxy::unswap undoes
+// it. So the button is the one at that position whatever the remap, as padd takes it over a game.
+int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp);
 
 // Two hotkeys can't share a button (Settings > Gamepad Settings > Hotkeys). rows: every button row's
 // current value; the Button Map row holds FACE_* or BUTTON_* and the hotkey rows Android keycode

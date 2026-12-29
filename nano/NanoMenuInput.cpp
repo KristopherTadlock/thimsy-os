@@ -942,6 +942,7 @@ void NanoMenu::tickAutoScroll() {
     if (mPs3AutoScrollTarget < 0) return;
     if (!applicationsViewOpen()) { mPs3AutoScrollTarget = -1; return; }
     if (mNavHeldDir != NavDir::None) { mPs3AutoScrollTarget = -1; return; }   // user takes over
+    if (mLaunchPending) { mPs3AutoScrollTarget = -1; return; }   // a launch that waits is for the app the highlight is on
     int n = (int)mPs3Stack.back().items.size();
     if (n <= 0) { mPs3AutoScrollTarget = -1; return; }
     if (mPs3AutoScrollTarget > n - 1) mPs3AutoScrollTarget = n - 1;           // list shrank
@@ -1952,7 +1953,14 @@ void NanoMenu::menuFeedPoll(bool parked) {
     }
 }
 
-void NanoMenu::menuSummon(int which) {
+void NanoMenu::menuSummon(int which, int seq) {
+    if (seq != 0 && seq == mRaiseSummonSeq) {
+        // The press this raise answered, its record later than the show key (RG ARC-D, 2026-12-28: the
+        // Quick Menu closed 40 ms after it opened).
+        mRaiseSummonSeq = 0;
+        ALOGI("NanoMenu: summon %d on the menu feed is the raise's own", which);
+        return;
+    }
     ALOGI("NanoMenu: summon %d on the menu feed", which);
     if (which == overlayraise::kSummonQuickMenu) {
         // The function button let go on its own: its press and release, through everything that reads
@@ -2514,7 +2522,9 @@ void NanoMenu::quickMenuButtonReleased() {
         if (mPs3DlgActive) closePs3Dialog(false);
         if (mPs3DlgActive || mPs3OptActive) return;   // a dialog that must stay up
     }
-    if (!ndsInModal()) toggleQuickMenu();
+    if (ndsInModal()) return;
+    if (!quickMenuOpen()) homePressNote(lastEventMs(), "the key's release");
+    toggleQuickMenu();
 }
 
 // The HOME function key held on its own for the hold (devkeys::functionHold): Home.
@@ -3896,8 +3906,10 @@ void NanoMenu::pollInput() {
             }
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
+            if (!mKeyReplaying)     // a replayed key goes by the event that made it
+                mLastEventStampMs = (int64_t)ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
             if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
-                menuSummon(ev.code);
+                menuSummon(ev.code, ev.value);
                 continue;
             }
             // The kernel dropped this device's queue: the rest of the packet is incomplete, so it is

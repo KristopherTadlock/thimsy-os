@@ -363,12 +363,10 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
   `requestNetwork()`s an internet network and fetches over `Network.openConnection()`), and the
   firmware FileOps runs `mkdir`, `rm`, `mv`, `chown` and `restorecon`; on Linux they are libcurl
   and system calls.
-- **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
-  (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
-  `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
-  the LAUNCHER activity, `am start` pinned to the panel) after closing the overlay; B returns to
-  the root page. This gives the ES-DE home a way to reach any app without switching to the XMB
-  home, mirroring how ES-DE lets a user quit to other applications.
+- **Applications** (`kEsdeRowApps`) opens Minima's Applications grid, lent like the settings screens; B returns
+  to this row. Pinned apps come first, with a push-pin (`NanoAppOrder.h`), while ES-DE is the home.
+- **Colours**: ES-DE's dark panel, or the Background Colour. The selected row's bar is `minimaAccent()`, the
+  accent of Minima and the Quick Menu (Theme Settings > Colour), with text by `NanoEsdeMenuInk.h`.
 - **Thimsy Settings** (`esdeRowThimsySettings`, the last root row) opens the root menu
   (`esdeOpenRootMenu`), as Back at the system view does: Minima's own categories list, lent to the
   ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view

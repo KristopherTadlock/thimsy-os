@@ -91,6 +91,11 @@ struct RuleState {
 // "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
 // user bound the same key elsewhere).
 //
+// "while" (CU-DS-SIDE-DEFAULT; "stickClicks" rules only): {"file", "values"}, numbers in another of the
+// app's preference files, in the same folder. While one of them is there with another value, the rule does
+// as while the combo is on the sticks: it binds nothing and takes Nano's own binds off. A value or a file
+// that is missing stands in nobody's way. SeedlessDS: no moved screens in ctrl_layout.xml.
+//
 // "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is
 // set once whatever it holds, recorded in the sidecar under "<file>#once" (owner "settings-once")
 // before the file is written, and never set again, so a value the user picks later, or a key the

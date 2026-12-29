@@ -55,9 +55,9 @@ RETROARCH_EXTRA_DOWNLOADS = \
 # other repository tarballs (CU-RA-PATCH-7).
 RETROARCH_PRESETS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/retroarch-presets-$(THIMSY_GIT_SHA).tar.gz
 
-# Thimsy's shaders for the emulators (owner54-6; mods/shaders/thimsy, public
-# domain): RetroArch's sharp-bilinear-simple as Android ships it
-# (mods/54-shaders.sh), packed by linux/build.sh as emulator-shaders-<sha>.tar.gz.
+# Thimsy's shaders for the emulators (owner54-6, CU-BORDER-DEFAULT;
+# mods/shaders/thimsy): its border shader and RetroArch's sharp-bilinear-simple
+# (public domain), as Android ships them (mods/54-shaders.sh), packed by linux/build.sh as emulator-shaders-<sha>.tar.gz.
 # The hotkey profiles' Linux rules select the GLSL preset once
 # (mods/hotkeys/linux/retroarch.json; CU-SYNC56-7).
 RETROARCH_SHADERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulator-shaders-$(THIMSY_GIT_SHA).tar.gz
@@ -223,6 +223,10 @@ define RETROARCH_INSTALL_THIMSY_SHADERS
 		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/sharp-bilinear-simple.glslp
 	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.glsl \
 		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/sharp-bilinear-simple.glsl
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/thimsy-border.glslp \
+		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/thimsy-border.glslp
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/thimsy-border.glsl \
+		$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/thimsy-border.glsl
 endef
 
 ifeq ($(BR2_PACKAGE_RETROARCH_SLANG),y)
@@ -231,6 +235,10 @@ define RETROARCH_INSTALL_THIMSY_SLANG_SHADERS
 		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/sharp-bilinear-simple.slangp
 	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.slang \
 		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/shaders/sharp-bilinear-simple.slang
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/thimsy-border.slangp \
+		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/thimsy-border.slangp
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/shaders/thimsy-border.slang \
+		$(RETROARCH_SHADER_DIR)/shaders_slang/thimsy/shaders/thimsy-border.slang
 endef
 endif
 

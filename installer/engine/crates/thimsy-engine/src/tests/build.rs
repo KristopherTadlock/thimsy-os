@@ -1646,6 +1646,8 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
 
     // The device never answers in download mode: device_not_found, and no
     // "flashing stopped" wording (nothing was written).
+    let usb_rule = |there| crate::drivers::test::RULE.with(|r| r.set(there));
+    usb_rule(Some(true));
     fake_env(&[("FAKE_SPD_NO_DEVICE", "1")]);
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
@@ -1653,6 +1655,16 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
     assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
+    // The same on Linux without a USB rule: what the driver step found
+    // reaches the hint, beside the steps.
+    usb_rule(Some(false));
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DeviceNotFound);
+    let shown = crate::error::shown_hint(&err).unwrap();
+    assert!(shown.contains("Set up USB access"), "{shown}");
+    assert!(shown.contains("Repeat the download-mode steps"), "{shown}");
+    usb_rule(None);
     // On Linux, with the device connected but not openable: USB access.
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
     let (rep, _) = quiet();

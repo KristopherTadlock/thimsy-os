@@ -891,8 +891,9 @@ and the position in it into the outermost pixels of its picture: near-black code
 of 53 pixels, each with a checksum. SurfaceFlinger now reads that ring and takes the grid from it. The frame
 and the viewport are read, not guessed, so nothing drifts, a dark scene or a toast can't move them, and Pass A,
 the estimator and the tracker stop. One thing the ring doesn't say is measured: whether the frame only repeats
-a smaller picture ("Multiples", below). Without a ring everything is as in build 58. The emulators and the ring's format are not
-changed. `persist.gammaos.shader.crop.border` turns it `off` (default on; it matters only with Sharpen
+a smaller picture ("Multiples", below). Without a ring everything is as in build 58. The ring's format is not
+changed. Since 2026-12-28 the shader is in the repository (`mods/shaders`) and the default in the emulators that
+take one (docs/linux/DECISIONS.md CU-BORDER-DEFAULT). `persist.gammaos.shader.crop.border` turns it `off` (default on; it matters only with Sharpen
 Pixels on or a custom preset on the game).
 
 **Parts**

@@ -106,6 +106,22 @@ TEST(SleepPlan, OnlyADevelopmentImageTakesTheTestMode) {
     EXPECT_EQ(preferredMemSleep("", "", true), "");                   // deep, by chooseMemSleep
 }
 
+// After a deep sleep that did not wake (io/DeepSleepGuard.h): s2idle wherever it would have been deep,
+// the family hook's deep included, and no other mode changes.
+TEST(SleepPlan, WithoutDeepTheSleepIsS2idle) {
+    EXPECT_EQ(withoutDeep("[s2idle] deep", "deep"), "s2idle");
+    EXPECT_EQ(withoutDeep("[s2idle] deep", ""), "s2idle");   // no mode in device.json is deep
+    EXPECT_EQ(withoutDeep("[s2idle] deep", "s2idle"), "s2idle");
+    EXPECT_EQ(withoutDeep("[s2idle] shallow deep", "shallow"), "shallow");
+    EXPECT_EQ(withoutDeep("[s2idle] deep", kNoSuspend), kNoSuspend);
+    EXPECT_EQ(withoutDeep("[s2idle]", "deep"), "deep");      // not offered: s2idle by chooseMemSleep
+    SleepContext c = full();
+    c.preferredMemSleep = withoutDeep(c.memSleepOffered, "deep");
+    const std::vector<std::string> l = lines(planSleep(c).sleep);
+    ASSERT_GE(l.size(), 2u);
+    EXPECT_EQ(l[l.size() - 2], "write /sys/power/mem_sleep s2idle");
+}
+
 // power.mem_sleep "none" (the ARCs): the whole sleep, but the kernel is asked for nothing.
 TEST(SleepPlan, NoneTurnsEverythingOffWithoutASuspend) {
     SleepContext c = full();

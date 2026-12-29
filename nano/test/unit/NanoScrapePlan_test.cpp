@@ -523,6 +523,18 @@ TEST(ScrapePlan, NanosOwnArtBeforeAnAppIcon) {
     EXPECT_TRUE(androidGamesIconTurn("cover", false, true));
 }
 
+// A PortMaster port with a cover and a screenshot of its own: the type the theme lists first is shown.
+TEST(ScrapePlan, TheCoverGoesBeforeAPortsScreenshotWhereItIsListedFirst) {
+    for (const char* types : {"cover, screenshot", "cover screenshot", "miximage, screenshot, cover", "marquee,image,screenshot"})
+        EXPECT_TRUE(standsInBefore("screenshot", types, true, false)) << types;
+    for (const char* types : {"screenshot", "screenshot, cover", "marquee, screenshot, miximage", "3dbox, screenshot", ""})
+        EXPECT_FALSE(standsInBefore("screenshot", types, true, false)) << types;
+    // Scraped fan art shows the same way; what Nano does not have stands in for nothing.
+    EXPECT_TRUE(standsInBefore("screenshot", "fanart, screenshot", true, true));
+    EXPECT_FALSE(standsInBefore("screenshot", "fanart, screenshot", true, false));
+    EXPECT_FALSE(standsInBefore("screenshot", "cover, screenshot", false, false));
+}
+
 TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     // A lookup for the metadata of a game whose cover was picked by hand: the cover stays manual.
     EXPECT_EQ(resultScraper("manual", true, false, "screenscraper"), std::string("manual"));

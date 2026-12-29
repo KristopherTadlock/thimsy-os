@@ -1,0 +1,3 @@
+# The Minima look's accent (NanoMenuAccent.h): the rule's host test.
+[test-unit]
+test/unit/NanoMenuAccent_test.cpp

@@ -55,11 +55,9 @@ static float minimaValueMaxW(float avail, float labelW, float valueW, float sc) 
     return std::max(avail * 0.40f, avail - std::min(labelW, avail * 0.45f) - gap);
 }
 
-// Resolve the Minima accent colour. Follows the shared "Colour" theme setting (mPs3ColorIdx /
-// kPs3ColorOpts) exactly like the XMB, so the user's colour choice drives it. When left at
-// "Original" (index 0) it defaults to NextUI's signature berry #9B2257 rather than the XMB's
-// per-month hue, so Minima looks like NextUI out of the box. (Defined in NanoMenuPS3Menu.cpp
-// where kPs3ColorOpts is visible.)
+// minimaAccent, the accent colour, follows the shared "Colour" theme setting (mPs3ColorIdx /
+// kPs3ColorOpts). At "Original" (index 0) it is one red all year (NanoMenuAccent.h), not the XMB
+// wave's colour of the month. (Defined in NanoMenuPS3Menu.cpp where kPs3ColorOpts is visible.)
 
 void NanoMenu::minimaSfxTick() {
     // Fire exactly one nav/drill/back sound per frame by diffing this frame's focus vs last.
@@ -77,7 +75,7 @@ void NanoMenu::minimaSfxTick() {
 // (default: pure-black NextUI canvas) or a 6-digit hex RGB. Returns true + the parsed colour when
 // a solid colour is set, so the Minima backdrop fills with it instead of black / the wave. Read
 // live each frame so a chooser change applies immediately (property_get is a cheap shmem read).
-bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) {
+bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) const {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.minima.bg", v, "none");
     if (v[0] == '\0' || !strcmp(v, "none") || !strcmp(v, "black") || !strcmp(v, "0")) return false;
@@ -237,8 +235,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         if (mCinfoAlpha > 0.001f) mDisplayDirty = true;
     }
 
-    float ar, ag, ab; minimaAccent(ar, ag, ab);   // accent = the Colour setting (berry by default)
-    // Accent-pill text: black on a light accent (Yellow/White/Lime...), white on a dark one (berry),
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // accent = the Colour setting (red by default)
+    // Accent-pill text: black on a light accent (Yellow/White/Lime...), white on a dark one (the red),
     // so the status/hint legends stay legible for every colour preset.
     const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
     const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;
@@ -1672,6 +1670,10 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
                 const float tint = (focused && it.nmapTex) ? 0.0f : 1.0f;
                 drawIconTex(it.iconTex, cx + (cellW - iconSz) * 0.5f, iy, iconSz, iconSz, tint, tint, tint, 1.0f);
             }
+            if (it.pinned && mIconTextures[20]) {   // the ES-DE home: a push-pin in the tile's corner
+                const float ps = cellW * 0.14f, pt = focused ? 0.0f : 1.0f;
+                drawIconTex(mIconTextures[20], cx + cellW - hlIn - 2.0f * sc - ps, cy + hlIn + 2.0f * sc, ps, ps, pt, pt, pt, 1.0f);
+            }
             if (!mAppGridLblOk[ii]) fitLabel(ii);
             const float tc = focused ? 0.0f : 1.0f;   // black on the white tile, white on the canvas
             const float ly = iy + iconSz + tGap + (lineH - lblPx * lfg) * 0.5f;
@@ -1823,8 +1825,9 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
         std::vector<Hint> mid;
         if (onTile) {
             const std::string& pkg = lvl.items[lvl.sel].payloadStr;
+            const bool pinned = onEsdeHome() ? lvl.items[lvl.sel].pinned : isAppPinned(pkg);
             if (!(mOverlayMode && !mOverlayWallpaper)) mid.push_back({3, "Options", BTN_NORTH});
-            if (!pkg.empty()) mid.push_back({2, isAppPinned(pkg) ? "Unpin" : "Pin", BTN_WEST});
+            if (!pkg.empty()) mid.push_back({2, pinned ? "Unpin" : "Pin", BTN_WEST});
             mid.push_back({-1, "Search", BTN_SELECT});
         } else if (!mAppGridQuery.empty()) {
             mid.push_back({2, "Clear", BTN_WEST});

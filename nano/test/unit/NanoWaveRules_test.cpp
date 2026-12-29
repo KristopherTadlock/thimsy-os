@@ -147,3 +147,20 @@ TEST(WaveRules, GlitterNobodyDrawsStandsStill) {
     EXPECT_TRUE(c.draw(false));                                  // back: a fresh projection
     EXPECT_TRUE(c.newFrame());
 }
+
+// The shipped look of an ES-DE home's settings, Minima on a Background Colour, never shows the wave.
+TEST(WaveRules, TheHomesQuickMenuShowsTheWaveOnlyWhereItCanBeSeen) {
+    EXPECT_FALSE(homeMenuShowsWave(false, true));          // as shipped
+    EXPECT_FALSE(homeMenuShowsWave(false, false));         // black
+    EXPECT_FALSE(homeMenuShowsWave(true, true));           // the colour goes before a chosen wave
+    EXPECT_TRUE(homeMenuShowsWave(true, false));
+}
+
+TEST(WaveRules, NothingIsDrawnUnderMinimasOwnPage) {
+    EXPECT_TRUE(minimaCovers(true, false, false, false, false));
+    EXPECT_FALSE(minimaCovers(false, false, false, false, false));   // the ES-DE home, or another theme's
+    EXPECT_FALSE(minimaCovers(true, true, false, false, false));     // a video or the music
+    EXPECT_FALSE(minimaCovers(true, false, true, false, false));     // the PSP clock over it
+    EXPECT_FALSE(minimaCovers(true, false, false, true, false));     // the Wi-Fi wizard, in the XMB's look
+    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass buttons
+}

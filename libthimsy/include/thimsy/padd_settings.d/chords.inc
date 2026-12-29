@@ -35,6 +35,11 @@ THIMSY_PADD_WATCH(kFnUsedKey)
 // starts and stops, as kFnKey is.
 THIMSY_PADD_KEY(kFnHoldKey, "sys.thimsy.padd.fn_hold")
 
+// The number of the summon kSummonKey and kShowOverlayKey ask for, written before both: the same as
+// the value of that summon's record on the tap. The overlay raises on the keys, and its own summon's
+// record can come after it has the tap; by the number it is not read as a second press.
+THIMSY_PADD_KEY(kSummonSeqKey, "sys.thimsy.padd.summon_seq")
+
 // The running game's process group, the session's own key (Nano's Launcher writes it today). padd
 // acts over a game when the stage's pid is set, or, with no stage, when this one is (C-7a).
 THIMSY_PADD_KEY(kGamePidKey, "sys.thimsy.game.pid")

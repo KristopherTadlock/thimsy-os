@@ -1,0 +1,13 @@
+# The Quick Menu at the ES-DE home, built ahead while the home stands still: the press finds it ready.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.ps3xmb.wave_explicit": "true", "persist.gammaos.nano.ps3xmb.wave": "true", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu", "equals": "built with the wave"}, "within_ms": 120000, "note": "with no key pressed"}
+{"press": "MODE"}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu_found", "equals": "ready"}, "within_ms": 15000}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "MODE", "note": "closes it: the game list again"}
+{"wait_ms": 500}
+{"press": "MODE"}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu_found", "equals": "in use"}, "within_ms": 15000}

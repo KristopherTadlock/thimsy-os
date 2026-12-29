@@ -106,6 +106,29 @@ TEST(NanoNetLists, ReadsDevicesWithARealAddressOnly) {
     EXPECT_FALSE(l.rows[1].bonded);
 }
 
+// A network changed from open to WPA2: Android keeps both profiles under the one name, and the lower id is the
+// old one's, which cannot join it any more.
+TEST(NanoNetLists, TheSavedProfileFitsTheNetworksSecurity) {
+    using nanowifi::kSecOpen;
+    using nanowifi::kSecOwe;
+    using nanowifi::kSecWep;
+    using nanowifi::kSecWpa2;
+    using nanowifi::kSecWpa3;
+    auto row = [](const std::string& ssid, int security, int id) { return Wifi{ssid, "", -127, security, id, false}; };
+    const std::vector<Wifi> saved = {row("Home", kSecOpen, 1), row("Cafe", kSecWpa2, 2), row("Home", kSecWpa2, 5)};
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa2), 5);
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa3), 5);   // WPA2 and WPA3 share a profile
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOpen), 1);
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOwe), 1);    // so do open and Enhanced Open
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWep), 1);    // none fits: the lowest, still shown as saved
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Cafe", kSecOpen), 2);
+    EXPECT_EQ(nanonet::savedIdFor(saved, "Other", kSecOpen), -1);
+    // Whatever their order; two that fit give the lowest id.
+    const std::vector<Wifi> wep = {row("Home", kSecWpa3, 7), row("Home", kSecWpa2, 6), row("Home", kSecWep, 3)};
+    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWpa2), 6);
+    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWep), 3);
+}
+
 TEST(NanoNetLists, ReadsTheJoinedNetwork) {
     const auto st = nanonet::parseWifiStatus(
             "Wifi is enabled\n"

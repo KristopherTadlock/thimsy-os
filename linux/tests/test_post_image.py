@@ -316,6 +316,8 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertIn("usr/bin/thimsy-nano", files)              # the tier
             self.assertIn("usr/lib/dri/panfrost_dri.so", files)      # the GPU pack
             self.assertIn("usr/lib/modules/6.12.0/kernel/x.ko", files)
+            # What its start reads first, from this root (BOOT-1500; tests/test_readahead.py).
+            self.assertIn("0 0 /usr/bin/thimsy-nano\n", files["usr/share/thimsy/readahead.list"])
             self.assertIn("usr/lib/firmware/rtw88/fw.bin", files)
             self.assertNotIn("usr/bin/busybox", files)               # only modules and firmware
             self.assertIn("usr/share/thimsy/family/rk3566/hook", files)

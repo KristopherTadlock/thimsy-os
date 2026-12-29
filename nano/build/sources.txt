@@ -491,6 +491,7 @@ test/unit/NanoGpuStall_test.cpp
 test/unit/NanoHakuxSetup_test.cpp
 test/unit/NanoHotkeyCombo_test.cpp
 test/unit/NanoI18n_test.cpp
+test/unit/NanoIconLater_test.cpp
 test/unit/NanoIdlePolicy_test.cpp
 test/unit/NanoJson_test.cpp
 test/unit/NanoLaunchDisk_test.cpp
@@ -546,6 +547,7 @@ test/unit/NanoSearchMatch_test.cpp
 test/unit/NanoSettingRows_test.cpp
 test/unit/NanoSharedFiles_test.cpp
 test/unit/NanoSoc_test.cpp
+test/unit/NanoStartupWork_test.cpp
 test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp

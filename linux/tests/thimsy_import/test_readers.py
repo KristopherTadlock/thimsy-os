@@ -183,6 +183,17 @@ class SchemaTest(unittest.TestCase):
             doc = json.loads((c.LINUX / rel).read_text(encoding="utf-8"))
             self.assertEqual(devicejson.check(doc), [], rel)
 
+    def test_a_wrong_shape_is_named(self):
+        """A pad block of the wrong shape gives the schema's message, as `catalog.py check` prints it. The
+        cross-field rules ran on it too and raised, so neither the file nor the mistake was named."""
+        text = (c.LINUX / self.BOARDS[0]).read_text(encoding="utf-8")
+        for field, value in (("rumble", "vibrator"), ("rumble", None), ("sources", None),
+                             ("buttons", {"south": 304}), ("sticks", ["left"]), ("triggers", {"l2": 312})):
+            bad = json.loads(text)
+            bad["pad"][field] = value
+            errs = devicejson.check(bad)
+            self.assertTrue(any("/pad/" + field in e for e in errs), "%s: %s" % (field, errs))
+
     def test_thimsy_prop_fields(self):
         """modules, product and props: the fields thimsy-prop boot reads (libthimsy/tools/thimsy-prop.cpp)."""
         doc = json.loads((c.LINUX / self.BOARDS[0]).read_text(encoding="utf-8"))

@@ -1,0 +1,11 @@
+# Nano starts again (a turned screen, Screen Orientation) in a boot whose Quick Resume went to the home
+# because the game's network share did not come (quick_resume_share_missing.jsonl leaves the key). The game can
+# be opened now, as when the share has come up since: it is not started in place of the menu, and stays armed
+# for the next boot.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc", "persist.gammaos.nano.qr_core": "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", "persist.thimsy.qr.closed": "saved", "sys.boot_completed": "1", "sys.gammaos.nano.qr_share_missing": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/Test Game.sfc": "not a real ROM\n", "/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000}
+{"expect_no_launch": true}
+{"expect_persist": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}, "note": "the next boot tries again"}
+{"expect_persist": {"key": "persist.thimsy.qr.closed", "equals": "saved"}}
+{"expect_prop": {"key": "sys.gammaos.nano.handoff_fired", "nonempty": false}}

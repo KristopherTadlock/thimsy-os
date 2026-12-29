@@ -177,6 +177,9 @@ class ScenarioFormat(util.TestCase):
         self.assertIn("expect_launch", kinds["quick_resume_linux.jsonl"])
         self.assertIn("expect_no_launch", kinds["quick_resume_stale.jsonl"])
         self.assertIn("expect_no_launch", kinds["quick_resume_cap_off.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_share_off.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_share_missing.jsonl"])
+        self.assertIn("expect_no_launch", kinds["quick_resume_share_tried.jsonl"])
         self.assertIn("expect_no_launch", kinds["launch_game.jsonl"])
 
     def test_scenario_selection(self):

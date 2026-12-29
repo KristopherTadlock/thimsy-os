@@ -585,6 +585,37 @@ TEST(ButtonMapPad, PaddsPlayerOneIsNotTheFirstHandheld) {
     EXPECT_EQ(Phys::East, firstPhys(m, Input::evKey(305)));
 }
 
+// The chords at Nano's home on Linux: the code Nano reads for the button at a position, which padd sends after
+// ABXY Swap and Button Remap. With the bottom and right buttons exchanged by Button Remap, the bottom one did
+// not open the Button Map and the right one did.
+TEST(ButtonMapPad, PaddsButtonAfterButtonRemap) {
+    struct Want { const char* remap; bool swap; int south, east, north, west, l1; };
+    const Want kWant[] = {
+        {"", false, 304, 305, 307, 308, 310},
+        {"", true, 304, 305, 307, 308, 310},
+        {"304:305,305:304", false, 305, 304, 307, 308, 310},
+        {"304:305,305:304", true, 305, 304, 307, 308, 310},
+        // The rules' own codes: 308 is the top button, which padd sends as 307.
+        {"304:308,308:304", false, 307, 305, 304, 308, 310},
+        {"304:308,308:304", true, 304, 308, 307, 305, 310},   // after the swap: the right and left buttons
+        {"304:310,310:304", false, 310, 305, 307, 308, 304},
+    };
+    for (const Want& w : kWant) {
+        SCOPED_TRACE(std::string(w.remap) + (w.swap ? " swap" : ""));
+        GamepadState gp;
+        gp.axisHotkeys = true;   // Linux
+        gp.swap = w.swap;
+        gp.remap = w.remap;
+        const PadModel m = padModelFor(paddPlayerOne(), {cubeSpec()}, gp);
+        EXPECT_EQ(w.south, paddButtonEvdev("FACE_SOUTH", m, gp));
+        EXPECT_EQ(w.east, paddButtonEvdev("FACE_EAST", m, gp));
+        EXPECT_EQ(w.north, paddButtonEvdev("FACE_NORTH", m, gp));
+        EXPECT_EQ(w.west, paddButtonEvdev("FACE_WEST", m, gp));
+        EXPECT_EQ(w.l1, paddButtonEvdev("BUTTON_L1", m, gp));
+        EXPECT_EQ(0, paddButtonEvdev("NONE", m, gp));
+    }
+}
+
 // bmap_dev names the pad of player 1's that pressed the chord. The word goes: Joey64's reader compares the
 // descriptor with the saved one.
 TEST(ButtonMapPad, PaddNamesThePadThatPressed) {
@@ -1427,6 +1458,10 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
             EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
+            Context cog = ctx;   // what thimsy-padd sends for it to Cog
+            cog.browserNoBookmarks = true;
+            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
         }
     }
 }
@@ -1452,7 +1487,7 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
 }
 
 // CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
-// bookmark rows grey everywhere on Linux.
+// bookmarks row greys everywhere on Linux, where Y has its own action (CU-BROWSER-SPEED-1).
 TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
     EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
@@ -1473,10 +1508,18 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
         EXPECT_TRUE(byAction[action]->dim) << action;
         EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
     }
-    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
-        ASSERT_TRUE(byAction.count(action)) << action;
-        EXPECT_TRUE(byAction[action]->dim) << action;
-        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
+    ASSERT_TRUE(byAction.count("Bookmarks"));
+    EXPECT_TRUE(byAction["Bookmarks"]->dim);
+    EXPECT_EQ("Not in this browser", rowKeys(*byAction["Bookmarks"], cube(true)));
+    EXPECT_FALSE(byAction.count("Bookmark this page"));
+    // Y is the top button, printed X on the Cube.
+    const std::map<std::string, std::string> own = {{"Block ads on/off", "X"}, {"Mobile or desktop pages", "Select + X"}};
+    for (const auto& a : own) {
+        ASSERT_TRUE(byAction.count(a.first)) << a.first;
+        EXPECT_FALSE(byAction[a.first]->dim) << a.first;
+        EXPECT_EQ(a.second, rowKeys(*byAction[a.first], cube(true))) << a.first;
+        EXPECT_EQ(1, std::count_if(uiStrings().begin(), uiStrings().end(),
+                                   [&](const char* s) { return a.first == s; })) << a.first;
     }
     const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const Row& row : r.rows)
@@ -1486,6 +1529,12 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     const MapResult d = build(env, ctx, cube(true), catalog());
     for (const Row& row : d.rows)
         if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
+    // Android's browsers keep their bookmark rows and have none of Cog's.
+    ctx.browserNoBookmarks = false;
+    std::set<std::string> android;
+    for (const Row& row : build(env, ctx, cube(true), catalog()).rows) android.insert(row.consoleName);
+    EXPECT_TRUE(android.count("Bookmark this page"));
+    for (const auto& a : own) EXPECT_FALSE(android.count(a.first)) << a.first;
 }
 
 // CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
@@ -1746,7 +1795,11 @@ TEST(ButtonMapStrings, ListedOnceAndNonEmpty) {
     }
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kNeedsControllerEnable)));
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kBindingsOff)));
-    for (const auto& r : catalog().browser) EXPECT_TRUE(seen.count(r.action)) << r.action;
+    for (const auto& r : catalog().browser) {
+        EXPECT_FALSE(r.action.empty() && r.noBookmarks.empty()) << r.control;
+        if (!r.action.empty()) EXPECT_TRUE(seen.count(r.action)) << r.action;
+        if (!r.noBookmarks.empty()) EXPECT_TRUE(seen.count(r.noBookmarks)) << r.noBookmarks;
+    }
 }
 
 // The arcade panels (arcade_controls_plan.md §7.4, phase 4): each drawing has the anchors the
@@ -1898,6 +1951,94 @@ TEST(ButtonMapSetting, RowsFollowTheSwapAndRemapOnLinux) {
     m = phys(true, "310:311,311:310");
     EXPECT_TRUE(m["btn-l"] == P{Phys::R1});
     EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
+}
+
+// The RG ARC on Linux: thimsy-padd gives its own A, B, X and Y by their print to every program but RetroArch
+// (CU-ARCD-LABELS-1), so the map names those buttons. A controller in hand, and any other handheld, go by position.
+TEST(ButtonMapSetting, TheArcsButtonsAreAsPrintedOutsideRetroArch) {
+    nanotest::TempDir t("bmaparcprint");
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.root = t.path();
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    env.paths.plainPaths = true;
+    env.paths.sdlPads = true;
+    env.paths.browserPadAlways = true;
+    env.paths.ppssppMemstick = "/storage/.config/ppsspp";
+    env.paths.facesByPrint = true;
+    Context psp, web, retro;
+    psp.kind = retro.kind = Context::kGame;
+    psp.emulator = "ppsspp";
+    psp.systemId = "psp";
+    web.kind = Context::kBrowser;
+    web.browserPkg = "emu:cog";
+    retro.emulator = "retroarch";
+    const auto printed = [](int evdev) -> std::string {
+        return evdev == 304 ? "B" : evdev == 305 ? "A" : evdev == 307 ? "X" : evdev == 308 ? "Y" : "";
+    };
+    nanoslots::Slots slots;
+    slots.ok = true;
+    nanoslots::Member own, xbox;
+    own.id = 0; own.player = 1; own.builtin = true;
+    xbox.id = 7; xbox.player = 1;
+    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
+    slots.members = {own, xbox};
+    // The pad in hand: 1 the ARC's own, 2 the controller.
+    const auto pad = [&](int tag, const Context& ctx) {
+        GamepadState gp = gamepadStateFrom(env.prop);
+        gp.axisHotkeys = true;
+        PadModel m = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, tag), printed);
+        m.givenByPrint = givenByPrint(env.paths, ctx, m);
+        return m;
+    };
+    const auto keys = [&](int tag, const Context& ctx) {
+        const PadModel m = pad(tag, ctx);
+        std::map<std::string, std::string> out;
+        for (const Row& row : build(env, ctx, m, catalog()).rows)
+            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
+        return out;
+    };
+    for (const int tag : {1, 2}) {   // the same letters on both pads
+        auto m = keys(tag, psp);
+        EXPECT_EQ("A", m["btn-cross"]) << tag;
+        EXPECT_EQ("B", m["btn-circle"]) << tag;
+        EXPECT_EQ("X", m["btn-square"]) << tag;
+        EXPECT_EQ("Y", m["btn-triangle"]) << tag;
+        m = keys(tag, web);
+        EXPECT_EQ("A", m["Enter"]) << tag;
+        EXPECT_EQ("B", m["Back"]) << tag;
+        EXPECT_EQ("X", m["Refresh"]) << tag;
+    }
+    // Joey64 reads the top button as X by itself, and padd leaves X and Y to it (padd's xyCrossed): N64 B, its X.
+    Context n64 = psp;
+    n64.emulator = "joey64";
+    n64.systemId = "n64";
+    EXPECT_EQ("A", keys(1, n64)["btn-a"]);
+    EXPECT_EQ("X", keys(1, n64)["btn-b"]);
+    EXPECT_TRUE(pad(1, psp).givenByPrint);
+    EXPECT_FALSE(pad(2, psp).givenByPrint);
+    EXPECT_FALSE(pad(1, retro).givenByPrint);
+    // ABXY Swap turns the ARC's round.
+    props["persist.gammaos.gamepad.abxy_swap"] = "1";
+    EXPECT_EQ("B", keys(1, psp)["btn-cross"]);
+    EXPECT_EQ("Y", keys(1, psp)["btn-square"]);
+    EXPECT_EQ("B", keys(1, web)["Enter"]);
+    props.clear();
+    // Button Remap is for the button the game gets: "A (South)", printed A, is L1 too.
+    props["persist.gammaos.gamepad.remap_btn"] = "304:310";
+    EXPECT_EQ("A / L1", keys(1, psp)["btn-l"]);
+    props.clear();
+    // Button Combo Map: its bottom and right buttons, and what they give, by the same names.
+    props["persist.gammaos.gamepad.combo_map"] = "304+305=307";
+    std::map<std::string, std::string> combos;
+    const PadModel arc = pad(1, psp);
+    for (const auto& r : chordRows({}, env, arc, "F")) combos[r.keys] = r.action;
+    EXPECT_EQ("X", combos["A + B"]);
+    props.clear();
+    // Another handheld, or Android.
+    env.paths.facesByPrint = false;
+    EXPECT_EQ("B", keys(1, psp)["btn-cross"]);
+    EXPECT_EQ("A", keys(2, psp)["btn-cross"]);
 }
 
 // Button Remap is read as gammapad and padd read it: hex as well as decimal, the last rule for a button.
