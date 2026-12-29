@@ -112,13 +112,21 @@ struct LdciWrite {
     int stateDisc = -1;
     long long writtenTime = -1;
     long long writtenNs = -1;
-    long long ldciTime = -1;   // the disc index file's time before Nano wrote it (stateDiscNow)
+    int ldciIndex = -1;        // what the disc index file said before Nano wrote it, and its time
+    long long ldciTime = -1;   // (stateDiscNow; as the game under the overlay left it once that has closed)
     // Whether RetroArch sorts saves or states into folders: the record then has an entry for the state file
     // itself. savedDisc and savedTime: that entry's disc, and the state's modification time then.
     bool sorted = false;
     int savedDisc = -1;
     long long savedTime = -1;
     int sortedFolders = 0;     // how many of path's last folders are RetroArch's sorting
+    // For a sorted state with no entry yet, by the playlist's, which an older Nano made: when that was, and whether
+    // that Nano looked for the state where it is (it did not look below the game's folder).
+    long long lastLaunch = -1;
+    bool olderKnewState = false;
+    // The record before writeRecord first wrote it for this launch, and as it wrote it then. For a launch over a
+    // game it writes twice, and only the second time, with that game closed, is it known what that game saved.
+    std::string record, written;
 };
 // ldciIndex of the file at path; -1 when there is none. *time (when given): when the file was last
 // written, in seconds since the epoch (-1 when there is none).
@@ -157,16 +165,17 @@ constexpr size_t kMaxRecords = 500;
 // stateDisc and ldciTime (kKeep: leave what the entry has) set the state disc and the disc index file's time.
 constexpr long long kKeep = -2;
 // w (with a stateDisc and ldciTime): the launch they are about. When it is sorted they go into its state's own
-// entry (none for a disc that is not known); entries another launch left for that state, or for another state
-// with this disc index file, go.
+// entry (none for a disc that is not known). Another state's entry with this disc index file keeps the disc that
+// file told before this launch wrote it, and names it no more; it goes when that disc is not known.
 std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time = 0,
                      int stateDisc = (int)kKeep, long long ldciTime = kKeep, const LdciWrite* w = nullptr);
 // The same on the file at recordFile: read, and written whole (a temporary file renamed over it).
-// writeRecord records the time now unless given one.
+// writeRecord records the time now unless given one. A second call with the same w starts from the record as it
+// was before the first, unless something else has written it since.
 Recorded readRecordEntry(const std::string& recordFile, const std::string& m3uPath);
 int readRecord(const std::string& recordFile, const std::string& m3uPath);
 bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time = -1,
-                 int stateDisc = (int)kKeep, long long ldciTime = kKeep, const LdciWrite* w = nullptr);
+                 int stateDisc = (int)kKeep, long long ldciTime = kKeep, LdciWrite* w = nullptr);
 
 // The disc the chooser starts on: whichever of RetroArch's disc index file (ldciIndex, written at
 // ldciTime) and Nano's record entry is newer, RetroArch's on a tie or when the entry has no time;
@@ -204,7 +213,8 @@ std::string stashPath(const std::string& autoPath, int disc);
 // was once taken for disc 2's). Unknown is always safe: the state is put aside, never resumed.
 int stateDiscOf(const Recorded& recorded, int ldciIndex, long long ldciTime);
 // The disc w's state is believed to be on before a launch, by the playlist's entry; when sorted, by the state's
-// own, and -1 when that is about another disc index file (another core's). Fills in w's times and savedDisc.
+// own, and -1 when that is about another disc index file (another core's). Without one, by the playlist's where the
+// file times prove it. Fills in w's times, ldciIndex and savedDisc.
 int stateDiscNow(const std::string& recordFile, LdciWrite* w);
 // The same once the game has closed, before the state is moved: stateDisc as shipped. When sorted, a state not
 // saved since its entry was made is on the entry's disc whatever was played since, and a disc index file

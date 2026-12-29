@@ -901,6 +901,8 @@ struct SortedGame {
         w.statePath = nanodiscs::statePath(nanodiscs::saveFolder(states, m3u), m3u);
         w.sortedFolders = saves.sortByCore ? 1 : 0;
         w.sorted = saves.sortByCore || states.sortByCore;
+        w.lastLaunch = nanodiscs::readRecordEntry(record, m3u).time;
+        w.olderKnewState = !nanodiscs::besideContent(states) || !states.sortByCore;
         return w;
     }
     void put(const std::string& path, const std::string& text) const {
@@ -921,6 +923,37 @@ struct SortedGame {
         EXPECT_TRUE(s.ok);
         EXPECT_TRUE(nanodiscs::writeRecord(record, m3u, disc, now, disc, w.writtenTime, &w));
         return s;
+    }
+    // The same from the overlay: the game under it closes (`close`) between Nano's two writes.
+    template <typename Close>
+    nanodiscs::StateSwap pickOver(const std::string& core, int disc, Close close) {
+        now += 100;
+        nanodiscs::LdciWrite w = files(core);
+        w.stateDisc = nanodiscs::stateDiscNow(record, &w);
+        const std::string ldci = nanodiscs::ldciText(disc, discs[(size_t)disc].corePath);
+        if (readFile(w.path) != ldci) put(w.path, ldci);
+        nanodiscs::readLdci(w.path, &w.writtenTime);
+        EXPECT_TRUE(nanodiscs::writeRecord(record, m3u, disc, now, -1, w.writtenTime, &w));
+        close();
+        now += 1;
+        long long t = -1;
+        const int idx = nanodiscs::readLdci(w.path, &t);
+        if (idx != disc || t > w.writtenTime) {
+            w.stateDisc = w.ldciIndex = idx;
+            w.ldciTime = t;
+        }
+        const int known = nanodiscs::settledStateDisc(w, w.stateDisc, w.ldciTime);
+        if (readFile(w.path) != ldci) put(w.path, ldci);
+        nanodiscs::readLdci(w.path, &w.writtenTime);
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, known, disc, &discs, w.sorted);
+        EXPECT_TRUE(s.ok);
+        EXPECT_TRUE(nanodiscs::writeRecord(record, m3u, disc, now, disc, w.writtenTime, &w));
+        return s;
+    }
+    // The game closes on the disc it started on: RetroArch leaves its disc index file as it is.
+    void save(const std::string& core, const std::string& state) {
+        now += 100;
+        put(files(core).statePath, state);
     }
     // The game closes on `disc`; state "": without saving its place.
     void play(const std::string& core, int disc, const std::string& state) {
@@ -1005,11 +1038,44 @@ TEST(Discs, WithStatesSortedAloneTheOtherCoresSessionTellsNothing) {
     g.play("B", 1, "");
     EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
     EXPECT_EQ(g.text("A/G.nano-prev2.state.auto"), "A on 1 again");
-    // The other core is picked: Nano's own write of the file is about that core's state.
+    // The other core is picked: Nano's own write of the file is about that core's state, and this one's keeps the
+    // disc the file told until then.
     g.play("A", 0, "A on 1 at last");
     g.pick("B", 1);
-    EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
-    EXPECT_EQ(g.text("A/G.nano-prev3.state.auto"), "A on 1 at last");
+    EXPECT_EQ(g.pick("A", 1).stashedAs, 0);
+    EXPECT_EQ(g.text("A/G.nano-disc1.state.auto"), "A on 1 at last");
+    // But not for a state it saves after that.
+    g.pick("B", 1);
+    g.save("A", "A on 2");
+    EXPECT_EQ(g.pick("A", 0).stashedAs, -1);
+}
+
+// Two cores in turn, each picked over the other's running game, which saves its state only as it closes.
+TEST(Discs, WithStatesSortedAloneTwoCoresInTurnEachResume) {
+    SortedGame g(false, true);
+    g.pick("A", 0);
+    g.pickOver("B", 1, [&] { g.play("A", 1, "A on 2"); });
+    EXPECT_EQ(g.pickOver("A", 1, [&] { g.save("B", "B on 2"); }).step, Step::Resume);
+    EXPECT_EQ(g.pickOver("B", 1, [&] { g.save("A", "A on 2 again"); }).step, Step::Resume);
+    // Something else wrote the record while the game closed: that is kept, and the closed game's disc is not known.
+    g.pickOver("A", 1, [&] {
+        g.save("B", "B on 2 again");
+        EXPECT_TRUE(nanodiscs::writeRecord(g.record, "/a/Other.m3u", 1));
+    });
+    EXPECT_EQ(nanodiscs::readRecord(g.record, "/a/Other.m3u"), 1);
+    EXPECT_EQ(g.pick("B", 1).stashedAs, -1);
+}
+
+// Core A names its disc in its states, core B does not. The disc A's state names, read before B saved its own
+// over it, was taken for B's.
+TEST(Discs, AStateSavedAsTheGameClosesIsNotOnTheDiscOfTheOneBefore) {
+    SortedGame g(true, false);
+    g.pick("A", 1);
+    EXPECT_EQ(g.pickOver("B", 1, [&] { g.save("A", "x/G2.chd"); }).step, Step::Resume);
+    EXPECT_EQ(g.pickOver("A", 0, [&] { g.play("B", 0, "B on 1"); }).stashedAs, -1);
+    EXPECT_EQ(g.text("G.nano-disc2.state.auto"), "");
+    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "B on 1");
+    EXPECT_FALSE(g.pick("B", 1).restored);
 }
 
 // What the file times say of a sorted state, for a launch over a game too: it closes with a state of its own or
@@ -1029,11 +1095,12 @@ TEST(Discs, ASortedStatesDiscByWhenItWasSaved) {
     EXPECT_EQ(nanodiscs::settledStateDisc(w, 0, g.now + 500), 0);    // as shipped: the file's disc
 }
 
-// An older Nano wrote and looked beside the game: its entry is about no sorted state. It keeps the new entries.
+// An older Nano wrote and looked beside the game: its entry is about no sorted state, though what RetroArch wrote
+// since tells the disc. It keeps the new entries.
 TEST(Discs, AnOlderEntrySaysNothingAboutASortedState) {
     SortedGame g(true, true);
-    ASSERT_TRUE(nanodiscs::writeRecord(g.record, g.m3u, 1, g.now, 1, g.now));
     g.play("A", 0, "A on 1");
+    ASSERT_TRUE(nanodiscs::writeRecord(g.record, g.m3u, 1, g.now, 1, g.now));
     EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
     EXPECT_EQ(g.text("A/G.nano-prev2.state.auto"), "A on 1");
     const nanodiscs::Recorded entry = nanodiscs::readRecordEntry(g.record, g.m3u);
@@ -1043,6 +1110,49 @@ TEST(Discs, AnOlderEntrySaysNothingAboutASortedState) {
     const nanodiscs::Recorded state = nanodiscs::recordedEntry(later, g.files("A").statePath);
     EXPECT_EQ(state.disc, 1);
     EXPECT_EQ(state.ldci, nanodiscs::recordKey(g.files("A").path));
+
+    SortedGame since(true, true);
+    ASSERT_TRUE(nanodiscs::writeRecord(since.record, since.m3u, 1, since.now, 1, since.now));
+    since.play("A", 0, "A on 1");
+    EXPECT_EQ(since.pick("A", 0).step, Step::Resume);
+
+    // Saved well after this core's file: another core that uses the same state can have saved it.
+    SortedGame apart(true, true);
+    ASSERT_TRUE(nanodiscs::writeRecord(apart.record, apart.m3u, 1, apart.now, 1, apart.now));
+    apart.play("A", 0, "");
+    apart.save("A", "a state");
+    EXPECT_EQ(apart.pick("A", 0).stashedAs, -1);
+}
+
+// In RetroArch's own folders the older Nano knew both files: the first pick after an update resumed, and still does.
+TEST(Discs, AnOlderEntryHoldsInRetroArchsOwnFolders) {
+    for (const bool saves : {true, false}) {
+        SortedGame g(saves, true);
+        // The later line of a key counts.
+        g.cfg += "savefiles_in_content_dir = \"false\"\nsavestates_in_content_dir = \"false\"\n"
+                 "savefile_directory = \"" + g.psx + "\"\nsavestate_directory = \"" + g.psx + "\"\n";
+        g.put(g.files("A").path, nanodiscs::ldciText(0, g.discs[0].corePath));
+        ASSERT_TRUE(nanodiscs::writeRecord(g.record, g.m3u, 0, g.now, 0, g.now));
+        g.save("A", "A on 1");
+        EXPECT_EQ(g.pick("A", 0).step, Step::Resume);
+        // A state older than the entry: from before the sorting was last changed.
+        SortedGame old(saves, true);
+        old.cfg = g.cfg;
+        for (size_t at; (at = old.cfg.find(g.psx)) != std::string::npos;) old.cfg.replace(at, g.psx.size(), old.psx);
+        old.save("A", "A on 2");
+        old.now += 100;
+        old.put(old.files("A").path, nanodiscs::ldciText(0, old.discs[0].corePath));
+        ASSERT_TRUE(nanodiscs::writeRecord(old.record, old.m3u, 0, old.now, 0, old.now));
+        EXPECT_EQ(old.pick("A", 0).stashedAs, -1);
+        // A launch that was given up: the file names its disc, the entry the disc of the game before it.
+        SortedGame up(saves, true);
+        up.cfg = g.cfg;
+        for (size_t at; (at = up.cfg.find(g.psx)) != std::string::npos;) up.cfg.replace(at, g.psx.size(), up.psx);
+        up.put(up.files("A").path, nanodiscs::ldciText(1, up.discs[1].corePath));
+        ASSERT_TRUE(nanodiscs::writeRecord(up.record, up.m3u, 1, up.now, 0, up.now));
+        up.save("A", "A on 1 or 2");
+        EXPECT_EQ(up.pick("A", 1).stashedAs, -1);
+    }
 }
 
 // The state beside the game is the same file with Sort Saves on and off: what one setting recorded for it does

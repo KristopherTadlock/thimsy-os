@@ -1068,8 +1068,11 @@ class HostTests(util.TestCase):
                      "Discs.SortedByCoreEachCoreResumesItsOwnDisc",
                      "Discs.WithSavesSortedAloneAnotherCoresStateIsKeptAside",
                      "Discs.WithStatesSortedAloneTheOtherCoresSessionTellsNothing",
+                     "Discs.WithStatesSortedAloneTwoCoresInTurnEachResume",
+                     "Discs.AStateSavedAsTheGameClosesIsNotOnTheDiscOfTheOneBefore",
                      "Discs.ASortedStatesDiscByWhenItWasSaved",
                      "Discs.AnOlderEntrySaysNothingAboutASortedState",
+                     "Discs.AnOlderEntryHoldsInRetroArchsOwnFolders",
                      "Discs.SortingSwitchedOffAndOnAgainForgetsTheStatesDisc"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
@@ -2588,6 +2591,8 @@ class ArcadeRemapWiring(util.TestCase):
         # the disc before the game closes) reads the state's own content.
         self.assertNotIn("stateTime", launch)
         self.assertIn("nanodiscs::stateFileDisc(w.statePath, asCore)", launch)
+        # Not where RetroArch sorts: the game that closes can save another state over the one read here.
+        self.assertIn("if (again && !w.sorted) {", launch)
         self.assertLess(launch.index("nanodiscs::stateFileDisc("), launch.index("discWriteIndex(w)"))
         # Read before the disc index file is rewritten, which would make its index the launch's.
         self.assertLess(launch.index("nanodiscs::stateDiscNow("), launch.index("discSettle(w, false)"))
@@ -2625,7 +2630,7 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertIn("w.writtenNs = discMtimeNs(w.path);", early)
         self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.sorted ? -1 : w.stateDisc,", early)
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
-        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = idx; ldciTime = t; }", settle)
+        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = left.ldciIndex = idx; left.ldciTime = t; }", settle)
         # Judged by the file times before Nano writes the disc index file again and moves the state.
         self.assertLess(settle.index("nanodiscs::settledStateDisc("), settle.index("discWriteIndex(w, afterClose ?"))
         self.assertIn("discMtimeNs(w.path) != w.writtenNs", settle)
