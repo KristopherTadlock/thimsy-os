@@ -76,7 +76,7 @@ if ((compile)); then
     rm -rf "$OUT"
     mv "$OUT.partial" "$OUT"
   else
-    [[ -n ${AOSP_DIR:-} ]] || { echo "set AOSP_DIR to GammaOS's source tree (fetched there if missing)" >&2; exit 1; }
+    [[ -n ${AOSP_DIR:-} ]] || { echo "set AOSP_DIR to GammaOS's source tree, or to an empty or new folder to fetch it into" >&2; exit 1; }
     bash "$ROOT/scripts/aosp/system.sh" "$AOSP_DIR" "$OUT"
   fi
 fi
