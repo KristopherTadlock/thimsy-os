@@ -7525,10 +7525,10 @@ index 00000000000..33da3d9cff2
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h b/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h
 new file mode 100644
-index 00000000000..c03c1b511ee
+index 00000000000..445bcc6c45e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoWaveRules.h
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,139 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7612,6 +7612,19 @@ index 00000000000..c03c1b511ee
 +inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, float musicAt, float musicTo) {
 +    return built.epoch == now.epoch && built.month == now.month && fabsf(built.light - now.light) <= 1e-4f &&
 +           !fading && musicAt == musicTo;
++}
++
++// ---- the settings of an ES-DE home, always in the Minima look ----
++// Whether the Quick Menu opened there shows the wave: Minima paints a background of its own over the
++// whole screen, but for a wave the user chose and no Background Colour hides.
++inline bool homeMenuShowsWave(bool waveChosen, bool solidBackground) {
++    return waveChosen && !solidBackground;
++}
++
++// This frame is Minima's alone, so nothing under it is drawn (a chosen wave it draws itself). Not with a
++// screen that has no Minima look: the players, the PSP clock, a modal in the XMB's, the glass buttons.
++inline bool minimaCovers(bool lent, bool player, bool clock, bool xmbModal, bool glassScreen) {
++    return lent && !player && !clock && !xmbModal && !glassScreen;
 +}
 +
 +// ---- one picture, two screens ----

@@ -2487,7 +2487,7 @@ index 00000000000..d17caad8d36
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..9400126a5a1
+index 00000000000..bf2d519b981
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 @@ -0,0 +1,672 @@
@@ -3022,7 +3022,7 @@ index 00000000000..9400126a5a1
 +            startPauseActivity(true);
 +            break;
 +        case Driver::kRetroArchCmd:
-+            if (toggled_ && overlaypause::raToggleAtResume(true, retroArchStatus())) retroArchSend("PAUSE_TOGGLE");
++            if (overlaypause::raToggleBack(toggled_, [] { return retroArchStatus(); })) retroArchSend("PAUSE_TOGGLE");
 +            break;
 +        case Driver::kSigStop:
 +            for (int pid : stopped_) kill(pid, SIGCONT);
@@ -4179,10 +4179,10 @@ index 00000000000..78411de3d83
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/MenuFeed.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/MenuFeed.cpp
 new file mode 100644
-index 00000000000..5426bdec662
+index 00000000000..38e2045a9bc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/MenuFeed.cpp
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4208,6 +4208,7 @@ index 00000000000..5426bdec662
 +
 +bool menuFeedPresent() { return false; }
 +void menuFeedStandby(bool) {}
++int menuFeedSummonSeq() { return 0; }
 +int menuFeedFd() { return -1; }
 +size_t readMenuFeed(std::vector<struct input_event>*, std::vector<int>*) { return 0; }
 +
@@ -9350,10 +9351,10 @@ index 00000000000..4c237e46b4d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/MenuFeed.h b/frameworks/base/cmds/gammaos-nano/platform/seams/MenuFeed.h
 new file mode 100644
-index 00000000000..d01de291026
+index 00000000000..f10256db2c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/MenuFeed.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,76 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9415,6 +9416,11 @@ index 00000000000..d01de291026
 +// The feed's descriptor while the game's pad is silenced, an identity for pollInput's per-device
 +// state (it changes when the feed is replaced); -1 otherwise and where the platform has none.
 +int menuFeedFd();
++
++// The number of the summon the show key asks for (padd's kSummonSeqKey), which its record on the feed
++// has as its value; 0 when there is none. The record comes after the keys, so the overlay may have
++// raised and opened the feed by then: a record with the raise's own number is not another press.
++int menuFeedSummonSeq();
 +
 +// Appends the events waiting on the feed and returns how many. While the pad is not silenced it
 +// appends nothing (Linux: drops what waits on the standby connection and gives back a summon's
