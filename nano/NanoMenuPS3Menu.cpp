@@ -1322,7 +1322,7 @@ void NanoMenu::openHelpPage() {
         "Menu and Minima. Applying restarts the home screen.\n\n"
         "Accent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy "
         "XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. "
-        "Minima also has its own solid Background Colour.\n\n"
+        "Minima also has its own solid Background Colour. The ES-DE menu has the same colour as Minima.\n\n"
         "Collections. On any game press the Options button and choose Add to Collection to group games "
         "across systems (for example a Favourites list). Collections appear under Game.\n\n"
         "Hide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. "

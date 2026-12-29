@@ -371,6 +371,8 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
   home, mirroring how ES-DE lets a user quit to other applications.
   Pinned apps come first, with a push-pin (`NanoAppOrder.h`, order `mEsdeAppOrder`); the left button (X in
   ES-DE's prompts) pins and unpins. The Minima grid and the XMB list show the same order while ES-DE is the home.
+- **Colours**: ES-DE's dark panel, or the Background Colour. The selected row's bar is `minimaAccent()`, the
+  accent of Minima and the Quick Menu (Theme Settings > Colour), with text by `NanoEsdeMenuInk.h`.
 - **Nano Settings** (`kEsdeRowNanoSettings`, the last root row) hands off to the shared XMB menu
   stack (Quick Menu / Full Settings), the same tree the built-in homes reach.
 

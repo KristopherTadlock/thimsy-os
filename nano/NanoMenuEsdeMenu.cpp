@@ -11,6 +11,7 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeMenuInk.h"   // the text on the selected row
 #include "NanoI18n.h"
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
@@ -87,12 +88,16 @@ static int esdeRootRows() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 6 :
 // ES-DE menu colors are a GLOBAL scheme (dark/darkred/light in ViewController::setMenuColors),
 // NOT theme-driven, so the panel looks the same across every theme. Mirror all three with their
 // exact constants, selected by persist.gammaos.nano.esde.menucolorscheme (default dark, matching
-// ES-DE's own default). The selected row is a solid bar in the selector colour (black / dark red /
-// white) with the text kept at its normal shade - ES-DE never brightens the selected row.
-// A Background Colour (persist.gammaos.nano.minima.bg) replaces the frame, with a darker shade
-// of it for the selector and text dark or light to read on it.
-struct EsdeMenuCol { float frame[3], title, prim, sec, sel[3], sep[3]; };
-static EsdeMenuCol esdeMenuColors() {
+// ES-DE's own default). The selected row is a solid bar in the accent of Minima and the Quick Menu
+// (ACCENT: NanoMenu::minimaAccent, Theme Settings > Colour), with text that reads on it (barInk). The
+// light and darkred schemes keep ES-DE's own selector and never brighten the row.
+// A Background Colour (persist.gammaos.nano.minima.bg) replaces the frame, with text dark or light to
+// read on it.
+struct EsdeMenuCol {
+    float frame[3], title, prim, sec, sel[3], sep[3];
+    bool accentBar;   // sel is the accent
+};
+static EsdeMenuCol esdeMenuColors(const float (&accent)[3]) {
     char bg[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.minima.bg", bg, "none");
     unsigned int br = 0, bgg = 0, bb = 0;
@@ -102,21 +107,21 @@ static EsdeMenuCol esdeMenuColors() {
         auto shade = [](float c, float k) { return std::max(0.0f, std::min(1.0f, c * k)); };
         auto lift = [](float c, float d) { return std::max(0.0f, std::min(1.0f, c + d)); };
         if (light)
-            return {{r, g, b}, 0.33f, 0.40f, 0.47f, {shade(r, 0.82f), shade(g, 0.82f), shade(b, 0.82f)},
-                    {shade(r, 0.88f), shade(g, 0.88f), shade(b, 0.88f)}};
-        return {{r, g, b}, 0.56f, 0.62f, 0.68f, {shade(r, 0.55f), shade(g, 0.55f), shade(b, 0.55f)},
-                {lift(r, 0.09f), lift(g, 0.09f), lift(b, 0.09f)}};
+            return {{r, g, b}, 0.33f, 0.40f, 0.47f, {accent[0], accent[1], accent[2]},
+                    {shade(r, 0.88f), shade(g, 0.88f), shade(b, 0.88f)}, true};
+        return {{r, g, b}, 0.56f, 0.62f, 0.68f, {accent[0], accent[1], accent[2]},
+                {lift(r, 0.09f), lift(g, 0.09f), lift(b, 0.09f)}, true};
     }
     char msch[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.menucolorscheme", msch, "dark");
     auto hx = [](int v) { return v / 255.0f; };
     // ES-DE ViewController::setMenuColors: separators are 0xC6C7C6 (light) / 0x303030 (dark, darkred).
     if (!strcmp(msch, "light"))                   // 0xEFEFEF / 0x555555 / 0x777777 / 0x888888 / 0xFFFFFF
-        return {{hx(0xEF), hx(0xEF), hx(0xEF)}, hx(0x55), hx(0x77), hx(0x88), {1.0f, 1.0f, 1.0f}, {hx(0xC6), hx(0xC7), hx(0xC6)}};
+        return {{hx(0xEF), hx(0xEF), hx(0xEF)}, hx(0x55), hx(0x77), hx(0x88), {1.0f, 1.0f, 1.0f}, {hx(0xC6), hx(0xC7), hx(0xC6)}, false};
     if (!strcmp(msch, "darkred"))                 // dark frame/text, 0x461816 selector
-        return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {hx(0x46), hx(0x18), hx(0x16)}, {hx(0x30), hx(0x30), hx(0x30)}};
-    // dark (default): 0x191919 / 0x909090 / 0x808080 / 0x939393 / 0x000000
-    return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {0.0f, 0.0f, 0.0f}, {hx(0x30), hx(0x30), hx(0x30)}};
+        return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {hx(0x46), hx(0x18), hx(0x16)}, {hx(0x30), hx(0x30), hx(0x30)}, false};
+    // dark (default): 0x191919 / 0x909090 / 0x808080 / 0x939393, and the accent for ES-DE's 0x000000
+    return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {accent[0], accent[1], accent[2]}, {hx(0x30), hx(0x30), hx(0x30)}, true};
 }
 
 // ES-DE displays an aspect ratio the same as its key except that a "<ratio>_vertical" key is
@@ -682,11 +687,16 @@ void NanoMenu::renderEsdeMenu() {
     float menuY = H * 0.13f;
     menuY += (1.0f - a) * unit * 0.03f;                // slide up + fade in
 
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
+    const esdeink::Ink barInk = esdeink::onBar(mc.sel, mc.frame);
     const float* cFrame = mc.frame;
     const float cTitle = mc.title, cPrim = mc.prim, cSec = mc.sec;
     // List rows (downloader, apps, pickers): bright when selected, on a dark or a light frame.
-    auto rowShade = [&](bool cur) { return cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f); };
+    auto rowShade = [&](bool cur) {
+        if (cur && mc.accentBar) return barInk.text;
+        return cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
+    };
     float rad = unit * 0.028f;   // corner radius as a fraction of the screen
     drawRoundedRect(menuX, menuY, menuW, menuH, rad, cFrame[0], cFrame[1], cFrame[2], a);
     drawRoundedRect(menuX, menuY, menuW, titleH, rad, cFrame[0], cFrame[1], cFrame[2], a);
@@ -744,17 +754,20 @@ void NanoMenu::renderEsdeMenu() {
         int i = mEsdeMenuScroll + r;
         float ry = listY + r * rowH;
         bool cur = (i == mEsdeMenuSel);
-        // ES-DE ComponentList selector: the selected row is a solid bar in mMenuColorSelector
-        // (black / dark red / white per scheme), drawn behind the row; the text stays its normal
-        // colour (ES-DE does not brighten the selected row), so selection reads as a bar, not a tint.
+        // ES-DE ComponentList selector: the selected row is a solid bar behind the row, here in the
+        // accent (esdeMenuColors).
+        const bool onAccent = cur && mc.accentBar;
         if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);
+        if (onAccent && barInk.edge)
+            drawQuad(menuX, ry, unit * 0.008f, rowH, barInk.text, barInk.text, barInk.text, a);
+        const float cRow = onAccent ? barInk.text : cPrim, cVal = onAccent ? barInk.text : cSec;
 
         if (mEsdeMenuPage == ESDE_PG_ROOT) {
             if (i == 0) {                              // THEME DOWNLOADER submenu row
                 drawText(trDyn("THEME DOWNLOADER"), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 continue;
             }
             if (i >= kEsdeRowPlatform) {               // an action row (opens a submenu or screen)
@@ -763,17 +776,17 @@ void NanoMenu::renderEsdeMenu() {
                                 : i == esdeRowApps()    ? trDyn("APPLICATIONS")
                                 : i == esdeRowNanoSettings() ? trDyn("NANO SETTINGS") : esdeMenuPlatformLabel();
                 drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 continue;
             }
             std::string lbl, prop; std::vector<std::pair<std::string, std::string>> opts;
             int ci = esdeMenuOptionCtx(i - 1, lbl, prop, opts);
             lbl = std::string(trDyn(lbl.c_str()));
             std::string val = (ci >= 0 && ci < (int)opts.size()) ? opts[ci].second : std::string();
-            float br = opts.empty() ? 0.314f : 1.0f;   // disabled rows dimmed (ES-DE grays these)
-            float lc = cPrim * br;
+            // Disabled rows are dimmed (ES-DE grays these).
+            float lc = !opts.empty() ? cRow : onAccent ? barInk.off : cPrim * 0.314f;
             float labelW = measureText(lbl.c_str(), rowSc);
             drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
             if (!val.empty()) {
@@ -786,7 +799,7 @@ void NanoMenu::renderEsdeMenu() {
                 if (avail > 0.0f && vw > avail) { valSc *= avail / vw; vw = avail; }
                 float vGlyphH = glyphH * (valSc / rowSc);
                 drawText(shown.c_str(), menuX + menuW - padX - vw, ry + (rowH - vGlyphH) * 0.5f,
-                         valSc, cSec, cSec, cSec, a);
+                         valSc, cVal, cVal, cVal, a);
             }
         } else if (dl) {                               // downloader theme entry
             if (i >= (int)dlSnap.size()) continue;
@@ -796,12 +809,14 @@ void NanoMenu::renderEsdeMenu() {
             if (e.installed) {
                 const char* tag = trDyn("INSTALLED");
                 float vw = measureText(tag, subSc);
-                drawText(tag, menuX + menuW - padX - vw, ry + rowH * 0.18f, subSc, 0.5f, 0.75f, 0.5f, a);
+                const float tr = onAccent ? lc : 0.5f, tg = onAccent ? lc : 0.75f;   // green is lost on most accents
+                drawText(tag, menuX + menuW - padX - vw, ry + rowH * 0.18f, subSc, tr, tg, tr, a);
             }
             char sub[160];
             snprintf(sub, sizeof(sub), trDyn("%s   %d variants  %d colours  %d aspects"),
                      e.author.c_str(), e.variants, e.colorSchemes, e.aspectRatios);
-            drawText(sub, menuX + padX, ry + rowH * 0.58f, subSc, 0.45f, 0.45f, 0.45f, a);
+            const float sc = onAccent ? barInk.note : 0.45f;
+            drawText(sub, menuX + padX, ry + rowH * 0.58f, subSc, sc, sc, sc, a);
         } else if (apps) {                             // app launcher row
             const AppEntry* app = esdeMenuApp(i);
             if (!app) continue;
@@ -849,10 +864,15 @@ void NanoMenu::renderEsdeMenu() {
     // Scroll indicators.
     if (rows > maxFit) {
         float ix = menuX + menuW - padX * 0.5f;
-        if (mEsdeMenuScroll > 0)
-            drawText("^", ix, listY + rowH * 0.1f, rowSc, 0.7f, 0.7f, 0.7f, a);
-        if (mEsdeMenuScroll + maxFit < rows)
-            drawText("v", ix, listY + (maxFit - 1) * rowH + rowH * 0.1f, rowSc, 0.7f, 0.7f, 0.7f, a);
+        auto markShade = [&](int i) { return mc.accentBar && i == mEsdeMenuSel ? barInk.text : 0.7f; };
+        if (mEsdeMenuScroll > 0) {
+            const float c = markShade(mEsdeMenuScroll);
+            drawText("^", ix, listY + rowH * 0.1f, rowSc, c, c, c, a);
+        }
+        if (mEsdeMenuScroll + maxFit < rows) {
+            const float c = markShade(mEsdeMenuScroll + maxFit - 1);
+            drawText("v", ix, listY + (maxFit - 1) * rowH + rowH * 0.1f, rowSc, c, c, c, a);
+        }
     }
 
     float footY = menuY + menuH - footerH;
@@ -929,7 +949,9 @@ void NanoMenu::renderEsdeDiscList() {
     const float menuH = titleH + (float)shown * rowH + footerH;
     const float menuX = (W - menuW) * 0.5f;
     const float menuY = std::max(0.0f, (H - menuH) * 0.5f) + (1.0f - a) * unit * 0.03f;
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
+    const esdeink::Ink barInk = esdeink::onBar(mc.sel, mc.frame);
     const float cPrim = mc.prim;
     const float rad = unit * 0.028f;
     drawRoundedRect(menuX, menuY, menuW, menuH, rad, mc.frame[0], mc.frame[1], mc.frame[2], a);
@@ -963,8 +985,10 @@ void NanoMenu::renderEsdeDiscList() {
         const int i = first + r;
         const float ry = listY + (float)r * rowH;
         const bool cur = (i == sel);
-        if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);   // ES-DE's selector bar
-        const float lc = cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
+        if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);   // the menu's selector bar
+        if (cur && mc.accentBar && barInk.edge)
+            drawQuad(menuX, ry, unit * 0.008f, rowH, barInk.text, barInk.text, barInk.text, a);
+        const float lc = cur && mc.accentBar ? barInk.text : cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
         const char* lbl = mPs3DlgOptions[i].c_str();
         float rowSc = rowSc0, w = measureText(lbl, rowSc);
         const float room = menuW - 2.0f * padX;
@@ -976,8 +1000,10 @@ void NanoMenu::renderEsdeDiscList() {
     for (int r = 0; r <= shown; r++) drawQuad(menuX, listY + (float)r * rowH, menuW, sepH, mc.sep[0], mc.sep[1], mc.sep[2], a);
     if (n > shown) {   // more discs than rows: where the list goes on
         const float ix = menuX + menuW - padX * 0.5f;
-        if (first > 0) drawText("^", ix, listY + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
-        if (first + shown < n) drawText("v", ix, listY + (float)(shown - 1) * rowH + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
+        auto markShade = [&](int i) { return mc.accentBar && i == sel ? barInk.text : 0.7f; };
+        const float up = markShade(first), down = markShade(first + shown - 1);
+        if (first > 0) drawText("^", ix, listY + rowH * 0.1f, rowSc0, up, up, up, a);
+        if (first + shown < n) drawText("v", ix, listY + (float)(shown - 1) * rowH + rowH * 0.1f, rowSc0, down, down, down, a);
     }
 }
 
@@ -1452,7 +1478,8 @@ void NanoMenu::drawEsdeInfoPanel(float a, bool inViewer) {
     const float W = (float)mWidth, H = (float)mHeight, unit = std::min(W, H);
     const bool vertical = H > W;
     esdeDrawMenuBackdrop(a);
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
 
     const ScrapeEntry* se = esdeMetaFor(mEsdeInfoRom);
     std::string title;
