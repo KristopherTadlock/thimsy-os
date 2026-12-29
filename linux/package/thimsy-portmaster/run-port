@@ -15,13 +15,18 @@ fi
 # now, a port could make nothing but in .local and .cache; what it made there is
 # copied once, under a temporary name first, and stays where it was too.
 # Emulators and the browser have their folders in the same place: not a port's.
-# When it cannot be done the port starts with the HOME it had, and its saves.
+# When it cannot be done the port starts with the HOME it had, and its saves. So
+# all is copied or nothing: a folder kept from a try that failed would be older
+# than what ports saved in the old one since. Until the copy is noted no port has
+# had this HOME, and a new try begins with nothing.
 ports_home() {
-	local home old="${HOME:-/storage}/.local/share" part f name
+	local home old="${HOME:-/storage}/.local/share" part f name need=0 free
 	home="$(readlink -f "$PM_PORTS")/.home"
-	mkdir -p "$home/.config" "$home/.cache" "$home/.local/share" || return 1
+	mkdir -p "$home/.config" "$home/.cache" "$home/.local" || return 1
 	if [ ! -e "$home/.thimsy-copied" ]; then
 		part="$home/.thimsy-part"
+		rm -rf "$part" "$home/.local/share" && mkdir "$part" || return 1
+		set --
 		for f in "$old"/*; do
 			name="${f##*/}"
 			case "$name" in
@@ -29,13 +34,24 @@ ports_home() {
 			PortMaster) continue ;;   # ports take that one for the control folder
 			esac
 			[ -e "$f" ] && [ ! -L "$f" ] || continue
-			[ -e "$home/.local/share/$name" ] && continue   # whole: a copy gets its name last
-			pm_log "copying $f to $home"
-			rm -rf "$part" && cp -a "$f" "$part" && "$PM_SYNC" && mv "$part" "$home/.local/share/$name" ||
-				{ rm -rf "$part"; return 1; }
+			set -- "$@" "$f"
 		done
-		"$PM_SYNC" && : > "$home/.thimsy-copied" || return 1
+		if [ $# -gt 0 ]; then
+			# With too little room not even begun: it would be tried at each port's start.
+			need="$(du -skc "$@" | awk 'END { print $1 }')"
+			free="$(df -Pk "$home" | awk 'NR == 2 { print $4 }')"
+			if [ "${free:-0}" -le $((${need:-0} + 1024)) ]; then
+				pm_log "no room for the $need KB ports have in $old"
+				rm -rf "$part"
+				return 1
+			fi
+			pm_log "copying to $home: $*"
+			cp -a "$@" "$part/" || { rm -rf "$part"; return 1; }
+		fi
+		"$PM_SYNC" && mv "$part" "$home/.local/share" && "$PM_SYNC" && : > "$home/.thimsy-copied" && "$PM_SYNC" ||
+			return 1
 	fi
+	mkdir -p "$home/.local/share"
 	export HOME="$home"
 }
 # Not PortMaster.sh: a port never runs it.

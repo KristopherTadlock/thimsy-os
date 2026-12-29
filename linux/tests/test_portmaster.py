@@ -834,11 +834,50 @@ class PortMasterScripts(unittest.TestCase):
         (tools / "cp").write_text("#!/bin/sh\nmkdir -p \"$3\"; exit 1\n")
         os.chmod(tools / "cp", 0o755)
         self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
-        self.assertEqual(list((home / ".local/share").iterdir()), [])
+        self.assertFalse((home / ".local/share").exists())
         self.assertFalse((home / ".thimsy-part").exists())
         (home / ".thimsy-part").mkdir()   # a power cut left half a copy
         self.assertEqual(self.port_home(), str(home))
         self.assertEqual((home / ".local/share/love/save.txt").read_text(), "save")
+
+    def test_a_port_never_goes_back_to_an_older_save(self) -> None:
+        """Room for one folder and not for the other: the port goes on in its old HOME, so what was copied
+        is not kept, and the start that copies all takes the save as it is then."""
+        old = self.storage / ".local/share"
+        for name in ("a", "b"):
+            (old / name).mkdir(parents=True)
+            (old / name / "save.txt").write_text("first")
+        home = self.storage / "ports/.home"
+        self.port_home()
+        shutil.rmtree(str(home))
+        tools = self.root / "half"
+        tools.mkdir()
+        (tools / "cp").write_text("#!/bin/bash\n/bin/cp -a \"$2\" \"${@: -1}\"; exit 1\n")
+        os.chmod(tools / "cp", 0o755)
+        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
+        (home / ".local/share/a").mkdir(parents=True)   # as if one had got its name before a power cut
+        (home / ".local/share/a/save.txt").write_text("first")
+        (old / "a/save.txt").write_text("second")
+        self.assertEqual(self.port_home(), str(home))
+        self.assertEqual((home / ".local/share/a/save.txt").read_text(), "second")
+        self.assertEqual((home / ".local/share/b/save.txt").read_text(), "first")
+
+    def test_too_little_room_is_not_tried(self) -> None:
+        old = self.storage / ".local/share"
+        (old / "love").mkdir(parents=True)
+        (old / "love/save.txt").write_text("save")
+        home = self.storage / "ports/.home"
+        self.port_home()
+        shutil.rmtree(str(home))
+        tools = self.root / "small"
+        tools.mkdir()
+        (tools / "df").write_text("#!/bin/sh\necho head; echo /dev/loop0 9 9 1000 99% /x\n")
+        (tools / "cp").write_text("#!/bin/sh\ntouch \"%s\"; exit 1\n" % (tools / "called"))
+        for tool in ("df", "cp"):
+            os.chmod(tools / tool, 0o755)
+        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
+        self.assertFalse((tools / "called").exists())
+        self.assertEqual(self.port_home(), str(home))
 
     def test_no_emulators_folder_is_taken_for_a_ports(self) -> None:
         text = (PKG / "run-port").read_text(encoding="utf-8")
