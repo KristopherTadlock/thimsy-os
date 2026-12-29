@@ -200,6 +200,7 @@ case "$mode" in
     failed=""
     jobs="${THIMSY_CXX_JOBS:-1}"
     only="${THIMSY_CXX_PART:-}"
+    [ "$mode" != scenarios ] || only=""   # the parts are cxx's; what scenarios builds is in none of them
     parts=""
     part=""
     # part NAME: the suites from here to the next part belong to it (THIMSY_CXX_PART).
