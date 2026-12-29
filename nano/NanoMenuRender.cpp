@@ -5168,22 +5168,22 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     if (mFtNumFaces == 0) return nullptr;
 
     using Has = nanofont::FontSet::Has;
-    int slot = -1;
+    int font = -1;
     FT_UInt gi = 0;
     // Whether that font has the letter. Unknown: it is opened to see, before a later font is asked.
     const auto takes = [&](int i) {
         if (const FT_Face f = fontFace(i)) gi = FT_Get_Char_Index(f, cp);
         else if (mFtFont[i] < 0 || mFonts->has(mFtFont[i], cp) == Has::No) return false;
         else gi = 0;
-        if (gi != 0 || !fontFace(i)) slot = i;
-        return slot >= 0;
+        if (gi != 0 || !fontFace(i)) font = i;
+        return font >= 0;
     };
     // ES-DE theme font: try the element's typeface first (it covers Latin), so CJK/Arabic/emoji
     // still fall through to the Noto faces below.
     // A theme font of pictures only (an emoji font) has no outlines to draw text with: the faces below.
     if (preferFace >= 0 && !mFtPictures[preferFace]) takes(preferFace);
     // DSi theme: try the DSVec faces first (digits -> DSVecNum, else DSVec letters).
-    if (slot < 0 && mNdsFontPref) {
+    if (font < 0 && mNdsFontPref) {
         const int pref = (cp >= '0' && cp <= '9' && mNdsNumIdx >= 0) ? mNdsNumIdx : mNdsFontIdx;
         if (pref >= 0) {
             // All of the DSi home's texts: the whole file at once.
@@ -5191,13 +5191,13 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
             takes(pref);
         }
     }
-    for (int i = 0; slot < 0 && i < mFtNumFaces; i++) takes(i);
-    if (slot < 0 && mFtFaces[0]) {
+    for (int i = 0; font < 0 && i < mFtNumFaces; i++) takes(i);
+    if (font < 0 && mFtFaces[0]) {
         // Fallback to '?' in primary font
         gi = FT_Get_Char_Index(mFtFaces[0], '?');
-        if (gi != 0) slot = 0;
+        if (gi != 0) font = 0;
     }
-    if (slot < 0) {
+    if (font < 0) {
         // No glyph anywhere (not even '?'): cache a blank so we do not re-probe
         // every face for this codepoint every frame.
         GlyphInfo blank = {};
@@ -5206,16 +5206,16 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         auto r = mGlyphCache.emplace(monoKey, blank);
         return &r.first->second;
     }
-    FT_Face face = fontFace(slot);
-    const int inSet = mFtFaces[slot] ? -1 : mFtFont[slot];   // the background reader's
-    const bool isColorFace = mFtPictures[slot] || (inSet < 0 && slot != preferFace && FT_HAS_COLOR(face));
+    FT_Face face = fontFace(font);
+    const int inSet = mFtFaces[font] ? -1 : mFtFont[font];   // the background reader's
+    const bool isColorFace = mFtPictures[font] || (inSet < 0 && font != preferFace && FT_HAS_COLOR(face));
 
     // Mono glyphs rasterize at the exact display size (crisp); color emoji use a
     // fixed strike normalized to mFontSize. The cache key picks the matching slot.
     const int px = isColorFace ? mFontSize : rasterPx;
     const uint64_t key = isColorFace ? colorKey : monoKey;
     // The DSi theme's DSVec faces are pixel-grid designs and keep full hinting; all else is hinted lightly.
-    const bool dsvecFace = slot == mNdsFontIdx || slot == mNdsNumIdx;
+    const bool dsvecFace = font == mNdsFontIdx || font == mNdsNumIdx;
     // The letter's place in a text while it is not here: the width it will have, by the rule FreeType rounds it
     // with (nanofont::widthAt, host-tested), so that nothing moves when it comes.
     const auto awaited = [&](bool asked) {
