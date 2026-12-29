@@ -1,0 +1,11 @@
+# The fonts read when a text needs them: their index, what is held of them, FreeType over that, and the
+# background reader. The production files are in [core] too (sources.txt).
+[test-unit]
+NanoFontIndex.cpp
+NanoFontStream.cpp
+NanoFontWorker.cpp
+test/unit/NanoFontIndex_test.cpp
+test/unit/NanoFontQueue_test.cpp
+test/unit/NanoFontStore_test.cpp
+test/unit/NanoFontStream_test.cpp
+test/unit/NanoFontWorker_test.cpp

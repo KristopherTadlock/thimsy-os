@@ -140,6 +140,11 @@ NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoFirstPad_test	-	-
 NanoFolderLister_test	-	-
+NanoFontIndex_test	NanoFontIndex.cpp	-
+NanoFontQueue_test	-	-
+NanoFontStore_test	NanoFontIndex.cpp	-
+NanoFontStream_test	NanoFontIndex.cpp NanoFontStream.cpp	ft2build.h
+NanoFontWorker_test	NanoFontIndex.cpp NanoFontWorker.cpp	-
 NanoHelpRow_test	-	-
 NanoRowFit_test	-	-
 NanoProxyKey_test	-	-

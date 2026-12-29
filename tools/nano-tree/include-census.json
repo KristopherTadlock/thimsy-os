@@ -580,6 +580,50 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoFontIndex.cpp": {
+   "includes": [
+    "nano:NanoFontIndex.h"
+   ]
+  },
+  "NanoFontReader.h": {
+   "includes": [
+    "nano:NanoFontIndex.h",
+    "nano:NanoFontStore.h"
+   ]
+  },
+  "NanoFontStore.h": {
+   "includes": [
+    "nano:NanoFontIndex.h"
+   ]
+  },
+  "NanoFontStream.cpp": {
+   "includes": [
+    "nano:NanoCjkFace.h",
+    "nano:NanoFontStream.h"
+   ]
+  },
+  "NanoFontStream.h": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "nano:NanoFontIndex.h",
+    "nano:NanoFontReader.h",
+    "nano:NanoFontStore.h"
+   ]
+  },
+  "NanoFontWorker.cpp": {
+   "includes": [
+    "nano:NanoFontWorker.h",
+    "nano:NanoThreadPriority.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoFontWorker.h": {
+   "includes": [
+    "nano:NanoFontQueue.h",
+    "nano:NanoFontReader.h",
+    "nano:NanoFontStore.h"
+   ]
+  },
   "NanoGpuStall.h": {
    "includes": [
     "nano:NanoRescueShm.h"
@@ -2691,6 +2735,15 @@
     "shim:compat/include/utils/Errors.h",
     "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h"
+   ]
+  },
+  "fontpack/nano_fontpack_tool.cpp": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "nano:NanoCjkFace.h",
+    "nano:NanoFontIndex.h",
+    "nano:NanoFontReader.h",
+    "nano:NanoFontStream.h"
    ]
   },
   "liba52/liba52/bit_allocate.c": {
@@ -6978,6 +7031,37 @@
     "nano:NanoFolderLister.h"
    ]
   },
+  "test/unit/NanoFontIndex_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFontIndex.h"
+   ]
+  },
+  "test/unit/NanoFontQueue_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFontQueue.h"
+   ]
+  },
+  "test/unit/NanoFontStore_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFontStore.h"
+   ]
+  },
+  "test/unit/NanoFontStream_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFontStream.h",
+    "nano:test/unit/nano_test_font.h"
+   ]
+  },
+  "test/unit/NanoFontWorker_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFontWorker.h"
+   ]
+  },
   "test/unit/NanoFrameFlag_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8558,6 +8642,33 @@
    "modules": [
     "gammaos-nano",
     "gammaos_nano_filejob_tests"
+   ],
+   "needs": {}
+  },
+  "NanoFontIndex.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests",
+    "nano-fontpack"
+   ],
+   "needs": {}
+  },
+  "NanoFontStream.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests",
+    "nano-fontpack"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
+  },
+  "NanoFontWorker.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -10354,6 +10465,16 @@
    ],
    "needs": {}
   },
+  "fontpack/nano_fontpack_tool.cpp": {
+   "modules": [
+    "nano-fontpack"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
+  },
   "liba52/liba52/bit_allocate.c": {
    "modules": [
     "liba52_nano"
@@ -11372,6 +11493,40 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoFontIndex_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFontQueue_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFontStore_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFontStream_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
+  },
+  "test/unit/NanoFontWorker_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFrameFlag_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -12329,6 +12484,9 @@
    "NanoWriteBuffer.cpp": "",
    "NanoEmuSync.cpp": "",
    "NanoTextWrap.cpp": "",
+   "NanoFontIndex.cpp": "",
+   "NanoFontStream.cpp": "",
+   "NanoFontWorker.cpp": "",
    "NanoPrompt.cpp": "",
    "NanoMenuPrompt.cpp": "",
    "NanoMenuNdsBanner.cpp": "",

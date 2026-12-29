@@ -170,6 +170,9 @@ cc_binary {
         "NanoWriteBuffer.cpp",   // the kernel's write buffer sized for the storage being written (host-tested)
         "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
         "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
+        "NanoFontIndex.cpp",     // which font file has which character, and the fonts' pack (host-tested)
+        "NanoFontStream.cpp",    // FreeType over the parts of a font that are in memory (host-tested)
+        "NanoFontWorker.cpp",    // reads the fonts from the storage in the background (host-tested)
         "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
         "NanoMenuPrompt.cpp",    // Nano mode's pop-ups: shown over the home, the menus and apps
         "NanoMenuNdsBanner.cpp",
@@ -835,6 +838,9 @@ cc_test_host {
         "NanoEmuSync.cpp",
         "NanoManual.cpp",
         "NanoTextWrap.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
         "NanoSdAdopt.cpp",
         "NanoPrompt.cpp",
         "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
@@ -860,7 +866,7 @@ cc_test_host {
     ],
     static_libs: [
         "libtinyxml2",
-        "libft2.nodep",   // NanoRescueText.cpp
+        "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp
     ],
     shared_libs: [
         "libbase",

@@ -145,6 +145,9 @@ NanoUsbGuard.cpp
 NanoWriteBuffer.cpp
 NanoEmuSync.cpp
 NanoTextWrap.cpp
+NanoFontIndex.cpp
+NanoFontStream.cpp
+NanoFontWorker.cpp
 NanoPrompt.cpp
 NanoMenuPrompt.cpp
 NanoMenuNdsBanner.cpp
