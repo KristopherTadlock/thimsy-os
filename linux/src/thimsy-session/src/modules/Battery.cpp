@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "modules/Battery.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -153,6 +156,16 @@ long long nextToastGen(const std::string& current) {
 
 namespace {
 
+// Writes TEXT into the file that is there, over what it holds: that takes no new room, so it works on a
+// full disk. Nothing reads toast.json between two generations, so no reader sees half of it.
+bool writeInPlace(const std::string& path, const std::string& text) {
+    const int fd = open(path.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool ok = pwrite(fd, text.data(), text.size(), 0) == static_cast<ssize_t>(text.size()) &&
+                    ftruncate(fd, static_cast<off_t>(text.size())) == 0;
+    return close(fd) == 0 && ok;
+}
+
 // toast.json holding what JSON makes of the next generation, then its number in the key. WHAT names it in
 // the log.
 template <typename Json>
@@ -162,8 +175,11 @@ bool writeBanner(Context& ctx, const std::string& what, const Json& json) {
     std::string err;
     // Nano reads it (as root today, as nano once OA-27 lands): readable by everyone, on the data
     // partition, not fsynced (a notice lost in a power cut is nothing to keep).
-    if (!makeDirs(dir, 0755) ||
-        !writeFileAtomic(dir + "/toast.json", json(gen), AtomicWriteOptions{0644, false}, &err)) {
+    // On a full disk the new file has no room (root's reserve is only on newer cards, CU-DATA-ROOM-4):
+    // then the last banner's file takes the text.
+    const std::string file = dir + "/toast.json", text = json(gen);
+    if (!makeDirs(dir, 0755) || (!writeFileAtomic(file, text, AtomicWriteOptions{0644, false}, &err) &&
+                                 !writeInPlace(file, text))) {
         ctx.log("cannot write the " + what + ": " + (err.empty() ? "cannot make " + dir : err));
         return false;
     }

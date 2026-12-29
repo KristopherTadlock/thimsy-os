@@ -339,7 +339,8 @@ a card's first boot: `D60firstboot` then gives the card random GPT GUIDs
 
 Then, **on that disk only**: the partition whose GPT name is `data`
 (`PARTNAME=` in its uevent) is mounted at `/storage` (ext4,
-`noatime,nosuid,nodev`). A second card's `data` partition and the eMMC's are
+`noatime,nosuid,nodev,resuid=1000`: Nano's user may use the 3 % a new card keeps
+in reserve, CU-DATA-ROOM-4). A second card's `data` partition and the eMMC's are
 never looked at. If the user added a partition of the same name to the boot
 card, the lowest entry number wins: the image's own. If the boot disk is an eMMC (`device/type` is `MMC`), none
 of its partitions is used. If there is no data partition, or it won't mount

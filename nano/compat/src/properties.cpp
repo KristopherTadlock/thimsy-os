@@ -279,6 +279,10 @@ std::chrono::milliseconds pollInterval() {
     return std::chrono::milliseconds(st && st->watching() ? 1000 : 20);
 }
 
+// Set when a setting could not be saved (the disk is full, or read-only after an error); thimsy-session's
+// StorageRoom module tells the player and clears it. In RAM, so it can be set then (CU-DATA-ROOM-6).
+constexpr const char* kWriteFailedKey = "sys.thimsy.storage.write_failed";
+
 int setProperty(const char* key, const char* value) {
     if (key == nullptr) return -1;
     if (value == nullptr) value = "";
@@ -291,6 +295,7 @@ int setProperty(const char* key, const char* value) {
     if (r != thimsy::ConfigStore::SetResult::Ok) {
         if (r == thimsy::ConfigStore::SetResult::IoError) {
             __android_log_print(ANDROID_LOG_WARN, kTag, "property_set %s: %s", key, thimsy::toString(r));
+            if (strncmp(key, "persist.", 8) == 0) st->set(kWriteFailedKey, "1");
         }
         return -1;
     }

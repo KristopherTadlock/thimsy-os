@@ -840,6 +840,9 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".
     if (b.key == "mouse_mode") return std::string(trDyn("Mouse Mode")) + ": " + trDyn(b.arg == "on" ? "On" : "Off");
     if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
+    // The first is Android's own low-storage notification, title and text.
+    if (b.key == nanoprompt::kStorageLowKey) return trDyn("Storage space running out. Some system functions may not work.");
+    if (b.key == nanoprompt::kStorageFullKey) return trDyn("Internal storage is full. Changes to settings may be lost.");
     if (b.key == nanoprompt::kWrongTableKey)
         return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
     if (b.key == "battery_low") {

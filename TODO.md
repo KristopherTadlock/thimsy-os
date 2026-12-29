@@ -3524,6 +3524,18 @@ Linux:
 - [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
 - [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.
 
+## Room on the data partition (2026-12-28, docs/linux/DECISIONS.md CU-DATA-ROOM): host-tested, on no device
+
+Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
+
+- [ ] Joey64: when the fork's next release has the class archives in its package, pin it in `linux/package/joey64/joey64.mk` and `.hash`, and delete the archives an older one left on `/storage`.
+- [ ] The browser's kept pages: 20 MB on `/storage` (as it is), or an ext4 image file of about 200 MB on the games drive (CU-DATA-ROOM-2): the owner's decision.
+- [ ] The firmware partition's padding: OA-63 has 32 MiB after the last 32 MiB step (64 MiB on RK3566, which has at most 3.9 MiB of firmware). The owner, 2026-12-28: "We planned for a dynamic allocation based on 32mb chunks with a 64mb buffer after the last fitted chunk". That would be 96 MiB on RK3566 and move its games drive by 32 MiB: the owner's decision; nothing is changed.
+- [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
+- [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
+- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8).
+- [ ] Thumbnails: 96 MB is much for a data partition of 256 MiB; a smaller limit on a small one (CU-DATA-ROOM-8).
+
 ## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
 
 - [ ] 1. RG ARC-D on a fresh card: RetroArch (Shaders lists the global preset), YabaSanshiro 2 and PPSSPP (post-processing: Thimsy Sharp Bilinear) are sharp, with a thin dark edge. Pick another shader in each, go home and back: it stays.

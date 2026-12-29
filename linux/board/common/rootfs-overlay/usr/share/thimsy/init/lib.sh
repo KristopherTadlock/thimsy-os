@@ -59,7 +59,7 @@ thimsy_tool SPLASH thimsy-splash
 thimsy_tool READAHEAD thimsy-readahead
 
 # Tunables; /etc/thimsy/init.conf may override them.
-THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
+THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev,resuid=1000
 THIMSY_GAMES_NAME=games
 THIMSY_GAMES_LABEL=THIMSY
 THIMSY_GAMES_MIN_MIB=64
