@@ -5022,8 +5022,10 @@
   "platform/linux/tests/buttonmappaths_test.cpp": {
    "includes": [
     "missing:ButtonMapPaths.h",
+    "missing:Launcher.h",
     "missing:compat_test_util.h",
     "nano:NanoPadStandard.h",
+    "nano:NanoPlatform.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/cutils/properties.h"
    ]
