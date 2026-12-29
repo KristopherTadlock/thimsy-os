@@ -28,7 +28,8 @@ inline Ink onBar(const float* bar, const float* panel) {
     ink.off  = l + (ink.text - l) * 0.5f;
     const float apart = std::max({std::fabs(bar[0] - panel[0]), std::fabs(bar[1] - panel[1]),
                                   std::fabs(bar[2] - panel[2])});
-    ink.edge = apart < 0.12f;
+    // Both by hue and by lightness: Black on the shipped Background Colour differs most in blue, by 0.13.
+    ink.edge = apart < 0.2f && std::fabs(l - luma(panel)) < 0.12f;
     return ink;
 }
 

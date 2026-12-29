@@ -63,3 +63,22 @@ TEST(EsdeMenuInk, ABarInThePanelsColourGetsAMark) {
     EXPECT_TRUE(onBar(kWhite, kWhite).edge);
     EXPECT_TRUE(onBar(kNavy, kNavy).edge);
 }
+
+// Presets of Colour on presets of Background Colour, near each other but not equal.
+TEST(EsdeMenuInk, BlackOnTheShippedBackgroundColourGetsAMark) {
+    EXPECT_TRUE(onBar(kBlack, kNavy).edge);
+}
+
+TEST(EsdeMenuInk, BlackOnSlateAndCrimsonOnCrimsonGetAMark) {
+    const float slate[3] = {0.125f, 0.133f, 0.169f};          // 20222b
+    const float crimsonPanel[3] = {0.702f, 0.071f, 0.169f};   // b3122b
+    const float crimson[3] = {0.863f, 0.078f, 0.235f};
+    EXPECT_TRUE(onBar(kBlack, slate).edge);
+    EXPECT_TRUE(onBar(crimson, crimsonPanel).edge);
+}
+
+TEST(EsdeMenuInk, ABarThatIsLighterThanThePanelGetsNoMark) {
+    const float amber[3] = {0.824f, 0.412f, 0.118f};          // d2691e
+    const float orange[3] = {1.000f, 0.541f, 0.165f};
+    EXPECT_FALSE(onBar(orange, amber).edge);
+}
