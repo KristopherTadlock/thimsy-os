@@ -922,7 +922,8 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 ### Room on the data partition (CU-DATA-ROOM-1 to -8): host-tested, no image built, device checks owed
 
 - [x] `test_rcs` (`TestD60DataRoom`: growth, both library places, each power cut), `test_layout`, `test_gpt_check`, `test_card_image`, `test_post_image`, `test_cog_start`; `storage_room_test`, `gpu_env_test`, `launch_test`; `NanoPrompt_test`, `properties_test`; the engine's `sdcard` tests. The real `genimage`, `sfdisk`, `mkfs.ext4`, `resize2fs` and `e2fsck` on image files.
-- [ ] QEMU: the first boot of an image on a sparse disk of 16 GB: `/storage` is 3 GB and more, games is behind it, `e2fsck -fn` on the partition afterwards is clean. The same with the machine killed while `resize2fs` runs, twice.
+- [x] QEMU, by hand (2026-12-28): S00base and D60firstboot with the real tools and kernel on sparse disks of 3, 16 and 64 GiB, and 14 power cuts (CU-DATA-ROOM-3).
+- [ ] QEMU: the same first boot with a whole built image.
 - [ ] 1. RG ARC-D, a blank card of 32 GB or more, the image written with Etcher: it starts (the loader and the kernel take a table whose entry 5 lies before entry 4), `df -h /storage` says about 4 GB after the setup, and the games drive is there. How long "Preparing internal storage." stays.
 - [ ] 2. The same card written with the installer instead.
 - [ ] 3. Power cut during the first boot, at the setup page, several times: the next start finishes, and settings made before are kept.
