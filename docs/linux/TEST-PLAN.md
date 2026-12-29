@@ -989,6 +989,17 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] The first system's games are there as soon as before, also after a start with Wi-Fi off.
 - [ ] First start of a new card, a factory reset, an update and its trial, a start by the charger, and a start after the power was cut during a game: each as before.
 - [ ] The icons and the emulator picker look as before, in portrait and on a monitor too.
+### The cleaner kernel and background work that gives way (CU-KERNEL-CLEAN): host-tested, no image built, device checks owed
+
+- [x] `test_defconfig`, `test_rcs`, `thimsy_readahead_test`, `io_test`, `shader_compile_test`, `ports_image_test`; the kernel's own `conf` over both cards' fragments.
+- [ ] Image: `gzip -dc /proc/config.gz` (or the build's `.config`) has the nine options as in `release-clean.fragment`; the `Memory:` line of `dmesg` against the image before.
+- [ ] `cat /proc/sys/kernel/io_uring_disabled /proc/sys/kernel/unprivileged_bpf_disabled`: 1 and 2. As user `game`, `io_uring_setup` and `bpf` (a map or a program) are refused (`EPERM`); as root both work.
+- [ ] Every emulator, the browser and five ports with different runtimes start and play.
+- [ ] A test card: `echo c > /proc/sysrq-trigger`; the crash record after the restart still names functions. SSH over USB and file transfer work.
+- [ ] With Syncthing on, `cat /proc/$(pidof syncthing)/autogroup` ends in `nice 10`, and the game's in `nice 0`. A shader that compiles during a game: `nice 19`, and `nice 10` after the game was left.
+- [ ] The heaviest game while Syncthing scans a large folder, this image against the one before: frame times, and each program's processor time in `top`. By hand on the old image: `echo 10 > /proc/$(pidof syncthing)/autogroup`.
+- [ ] A port started right after a card with a ports image was put in starts as quickly as before.
+
 ### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
 
 - [ ] PortMaster's own screen and one port: printed A confirms, B goes back, X and Y as the port names them. In PortMaster's options no "swap" of the button pictures is on.
