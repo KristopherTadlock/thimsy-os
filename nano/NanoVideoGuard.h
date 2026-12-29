@@ -18,13 +18,14 @@
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
 // followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
 // again, when the next video may take the decoder, how much of a decoded picture its memory really
-// holds, and how its samples become colours. Header only, host-tested
+// holds, and how its samples become colours. And the codec names the library shows. Header only, host-tested
 // (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
 #include <stdint.h>
 
 #include <algorithm>
+#include <string>
 
 namespace nanovideo {
 
@@ -318,6 +319,32 @@ inline YuvToRgb yuvToRgb(bool full, bool hd) {
     const float vg = hd ? -0.4681f : -0.714136f;
     return {{y, y, y, 0.0f, ug * c, ub * c, vr * c, vg * c, 0.0f},
             {full ? 0.0f : 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f}};
+}
+
+// A codec's name as a scan before kVideoMetaVersion 8 kept it when FFmpeg had it and Android no MIME type for
+// it ("X-FFMPEG-MJPEG").
+inline bool innerCodecName(const std::string& name) { return name.compare(0, 9, "X-FFMPEG-") == 0; }
+
+// The name the library shows for a track's MIME type.
+inline std::string codecShortName(const char* mime) {
+    if (!mime) return "";
+    std::string m = mime;
+    if (m == "video/avc")        return "AVC";
+    if (m == "video/hevc")       return "HEVC";
+    if (m == "video/x-vnd.on2.vp8") return "VP8";
+    if (m == "video/x-vnd.on2.vp9") return "VP9";
+    if (m == "video/av01")       return "AV1";
+    if (m == "video/mp4v-es")    return "MPEG4";
+    if (m == "audio/mp4a-latm")  return "AAC";
+    if (m == "audio/mpeg")       return "MP3";
+    if (m == "audio/ac3")        return "AC3";
+    if (m == "audio/raw")        return "PCM";
+    size_t sl = m.find('/');
+    std::string s = (sl != std::string::npos) ? m.substr(sl + 1) : m;
+    for (auto& c : s) if (c >= 'a' && c <= 'z') c -= 32;
+    if (innerCodecName(s)) s.erase(0, 9);
+    if (s.compare(0, 4, "PCM_") == 0) return "PCM";   // a camera's, big-endian
+    return s;
 }
 
 }  // namespace nanovideo

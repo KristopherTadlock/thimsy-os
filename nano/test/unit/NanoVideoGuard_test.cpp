@@ -23,9 +23,11 @@
 
 #include "NanoVideoGuard.h"
 
+using nanovideo::codecShortName;
 using nanovideo::decoderTurn;
 using nanovideo::FilmEnd;
 using nanovideo::fullRange;
+using nanovideo::innerCodecName;
 using nanovideo::kBrokenSoundTries;
 using nanovideo::kSecNs;
 using nanovideo::PicturePace;
@@ -385,6 +387,30 @@ TEST(NanoVideoPace, AWaitNeverGrows) {
     PicturePace p(false);
     EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 15.0, false), 200 * kMs);
     EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 19.85, false), 200 * kMs);   // 50 ms apart: left alone
+}
+
+// Linux: Motion JPEG and DivX 3 films, and a camera's big-endian sound, have no Android type.
+TEST(NanoVideoCodecName, FfmpegsPrefixIsNotShown) {
+    EXPECT_EQ(codecShortName("video/x-ffmpeg-mjpeg"), "MJPEG");
+    EXPECT_EQ(codecShortName("video/x-ffmpeg-msmpeg4v3"), "MSMPEG4V3");
+    EXPECT_EQ(codecShortName("audio/x-ffmpeg-pcm_s16be"), "PCM");
+}
+
+TEST(NanoVideoCodecName, TheOthersStayAsTheyWere) {
+    EXPECT_EQ(codecShortName("video/avc"), "AVC");
+    EXPECT_EQ(codecShortName("video/mpeg2"), "MPEG2");
+    EXPECT_EQ(codecShortName("audio/raw"), "PCM");
+    EXPECT_EQ(codecShortName("audio/3gpp"), "3GPP");
+    EXPECT_EQ(codecShortName(nullptr), "");
+}
+
+// Which films in a library of an older version are read again for their names.
+TEST(NanoVideoCodecName, OnlyFfmpegsNamesAreStale) {
+    EXPECT_TRUE(innerCodecName("X-FFMPEG-MJPEG"));
+    EXPECT_TRUE(innerCodecName("X-FFMPEG-PCM_S16BE"));
+    EXPECT_FALSE(innerCodecName("MJPEG"));
+    EXPECT_FALSE(innerCodecName("AVC"));
+    EXPECT_FALSE(innerCodecName(""));
 }
 
 TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {
