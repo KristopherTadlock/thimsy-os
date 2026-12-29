@@ -44,7 +44,9 @@ class SleepTestTool(unittest.TestCase):
             self.write(path, text)
         os.chmod(str(self.root / "etc/init.d/deferred/D30net"), 0o755)
         # sync says what the card held when it was called.
-        self.stub("sync", 'tail -n 1 "$THIMSY_ROOT/storage/.bootlog/sleep-test.txt" >> "$THIMSY_ROOT/synced"')
+        self.stub("sync", 'tail -n 1 "$THIMSY_ROOT/storage/.bootlog/sleep-test.txt" >> "$THIMSY_ROOT/synced"\n'
+                          'echo "$(cat "$THIMSY_ROOT/sys/power/mem_sleep") $(cat "$THIMSY_ROOT/sys/power/pm_test")"'
+                          ' >> "$THIMSY_ROOT/modes"')
         self.stub("bluetoothctl", 'echo "bluetoothctl $*" >> "$THIMSY_ROOT/calls"')
 
     def stub(self, name, body):
@@ -89,9 +91,68 @@ class SleepTestTool(unittest.TestCase):
         self.run_tool("-f", "-n", "1")
         self.assertFalse([s for s in self.steps() if "deep" in s])
         self.write("storage/.bootlog/sleep-test.txt", "")
+        self.write("sys/power/mem_sleep", "[s2idle] deep\n")   # as the kernel always shows it
         self.run_tool("-f", "-n", "1", "deep")
         self.assertIn("begin deep 1/1", self.steps())
-        self.assertEqual(self.read("sys/power/mem_sleep"), "deep\n")
+        self.assertIn("deep none", self.read("modes").splitlines())
+        self.assertEqual(self.read("sys/power/mem_sleep"), "s2idle\n")   # as it was before the test
+
+    def test_the_way_into_deep_a_step_at_a_time(self):
+        parts = ["deep-devices", "deep-platform", "deep-processors", "deep-core"]
+        r = self.run_tool("-f", "-n", "1", *parts)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual([s for s in self.steps() if s.startswith("begin")], ["begin %s 1/1" % p for p in parts])
+        modes = self.read("modes").splitlines()
+        for level in ("devices", "platform", "processors", "core"):
+            with self.subTest(level=level):
+                self.assertIn("deep " + level, modes)
+        self.assertNotIn("deep none", modes)          # never the real thing
+        self.assertEqual(self.read("sys/class/rtc/rtc0/wakealarm"), "0\n")   # and no alarm for it
+        self.assertEqual(self.read("sys/power/pm_test"), "none\n")
+        self.assertEqual(self.read("sys/power/mem_sleep"), "s2idle\n")
+
+    def test_a_long_sleep_says_what_it_drew(self):
+        self.write("sys/class/power_supply/battery/charge_now", "3000000\n")
+        self.stub("date", 'n=$(cat "$THIMSY_ROOT/now" 2>/dev/null || echo 1000); echo "$n"\n'
+                          'echo $((n + 2903)) > "$THIMSY_ROOT/now"\n'
+                          '[ "$n" = 1000 ] && echo 2920400 > "$THIMSY_ROOT/sys/class/power_supply/battery/charge_now"\n:')
+        self.run_tool("-f", "-n", "1", "-s", "3600", "s2idle")
+        self.assertIn("end s2idle 1/1: back after 2903 s, 79600 uAh, about 98 mA", self.steps())
+        self.write("now", "5000")   # a short one: the gauge's steps are too coarse
+        self.stub("date", "echo 5000")
+        self.run_tool("-f", "-n", "1", "s2idle")
+        self.assertIn("end s2idle 1/1: back after 0 s", self.steps())
+
+    def facts(self):
+        out = self.run_tool("facts")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        return out.stdout
+
+    def test_facts_read_and_change_nothing(self):
+        self.stub("dmesg", 'echo "[    1.2] rockchip-pm-config rockchip-suspend: BL31 sleep mode 0x5ec, wake sources 0x10"')
+        clocks = self.root / "proc/device-tree/usb@fd8c0000/clocks"
+        clocks.parent.mkdir(parents=True)
+        clocks.write_bytes(b"\0" * 28)
+        self.write("sys/kernel/debug/regmap/0-0020/registers", "00: 12\nb5: 0f\nb6: 30\nf4: 18\nf5: 00\n")
+        self.write("sys/class/power_supply/battery/charge_now", "3000000\n")
+        text = self.facts()
+        for line in ("mem_sleep:    [s2idle] deep", "BL31 sleep mode 0x5ec, wake sources 0x10",
+                     "USB clock:    28 bytes, named", "RK817 0xb5:   0x0f", "RK817 0xb6:   0x30",
+                     "RK817 0xf4:   0x18: sleep pin function 3 (0 none, 1 sleep, 2 off, 3 reset), polarity low",
+                     "battery:      3000000 uAh", "deep's note:  none"):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+        self.assertEqual(self.read("sys/power/mem_sleep"), "[s2idle] deep\n")
+        self.assertEqual(self.read("sys/power/state"), "freeze mem\n")
+        self.assertEqual(self.read("synced"), "")
+        clocks.write_bytes(b"\0" * 24)
+        self.write("sys/kernel/debug/regmap/0-0020/registers", "f4: 28\n")
+        self.write("storage/.config/thimsy/root/deep-sleep", "off v1 1\n")
+        text = self.facts()
+        self.assertIn("24 bytes, NOT the 28 of kernel patch 0107: do not try deep", text)
+        self.assertIn("sleep pin function 1 (0 none, 1 sleep, 2 off, 3 reset), polarity high", text)
+        self.assertIn("RK817 0xb5:   not read", text)
+        self.assertIn("deep's note:  off v1 1", text)
 
     def test_everything_it_changed_is_put_back(self):
         self.run_tool("-f", "-n", "1", "-u", "s2idle")
@@ -149,10 +210,15 @@ class SleepTestTool(unittest.TestCase):
 
     def test_the_report_names_the_step_that_did_not_end(self):
         self.write("storage/.bootlog/sleep-test.txt", "1.0 start: devices\n2.0 begin devices 2/3\n")
-        self.assertIn("RESULT: it stopped in: devices 2/3.", self.run_tool("report").stdout)
+        out = self.run_tool("report").stdout
+        self.assertIn("RESULT: it stopped in: devices 2/3.", out)
+        self.assertNotIn("firmware", out)
+        for part, firmware in (("deep-core", False), ("deep", True)):
+            self.write("storage/.bootlog/sleep-test.txt", "1.0 start: x\n2.0 begin %s 1/1\n" % part)
+            self.assertEqual("the firmware's sleep" in self.run_tool("report").stdout, firmware, part)
 
     def test_a_wrong_word_starts_nothing(self):
-        for args in (("core",), ("-n", "0"), ("-n", "x"), ("-s", "5"), ("-z",)):
+        for args in (("core",), ("deep-freezer",), ("-n", "0"), ("-n", "x"), ("-s", "5"), ("-z",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("-f", *args).returncode, 2)
         self.assertEqual(self.read("sys/power/state"), "freeze mem\n")
