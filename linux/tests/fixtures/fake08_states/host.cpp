@@ -8,6 +8,8 @@
 //                                        does, and compares with STATE.trace
 //   host CORE CART later STATE [FRAME]   the same after 92 frames
 //   host CORE CART bad   STATE [FRAME]   states that must be refused, the running game unharmed, and memory
+//   host CORE CART parts STATE [FRAME]   STATE is of b.p8 while CART, in the same folder, runs: no state may
+//                                        name a cart that is missing or outside the folder
 //
 // FRAME: 600 times n plus 0 to 40 or 303 to 311, where no button is held (see script()).
 #include <dlfcn.h>
@@ -210,6 +212,42 @@ static void loadInNewSession(Core& core, const std::string& path, int at, int be
     same("the game after a load in a new session", first, play(core, at, kFollow));
 }
 
+static void refuseOtherCarts(Core& core, const std::string& path, const std::string& folder) {
+    const std::vector<char> good = readFile(path);
+    std::vector<char> own(core.stateSize());
+    play(core, 0, 92);
+    check("save", core.serialize(own.data(), own.size()));
+    Trace first = play(core, 92, 60);
+    check("load", core.unserialize(own.data(), own.size()));
+
+    // The name is in the last part, 256 bytes long.
+    size_t name = 4;
+    for (int part = 0; part < 3; part++) {
+        size_t size;
+        memcpy(&size, good.data() + name, sizeof(size));
+        name += sizeof(size) + size;
+    }
+    while (name + 256 < good.size() && memcmp(good.data() + name, "b.p8", 5) != 0) name++;
+    check("the state names its cart", name + 256 < good.size());
+    if (gFailed) return;
+    const std::string outside = folder.substr(folder.rfind('/') + 1) + "/b.p8";
+    const std::vector<std::string> badNames = {
+        "../" + outside, "x/../../" + outside, folder + "/b.p8", "..\\b.p8", "folder.p8", "text.p8", "nolua.p8",
+        std::string(256, 'b')};
+    for (const std::string& bad : badNames) {
+        std::vector<char> state = good;
+        memset(state.data() + name, 0, 256);
+        memcpy(state.data() + name, bad.data(), bad.size());
+        check(("refused: a state of " + bad).c_str(), !core.unserialize(state.data(), state.size()));
+    }
+    const std::string cart = folder + "/b.p8", away = folder + "/away";
+    check("b.p8 goes away", rename(cart.c_str(), away.c_str()) == 0);
+    check("refused: a state whose cart is missing", !core.unserialize(good.data(), good.size()));
+    check("b.p8 comes back", rename(away.c_str(), cart.c_str()) == 0);
+    same("the game goes on after them", first, play(core, 92, 60));
+    check("the state loads with its cart there", core.unserialize(good.data(), good.size()));
+}
+
 static void refuse(Core& core, const std::string& path) {
     const std::vector<char> good = readFile(path);
     std::vector<char> own(core.stateSize());
@@ -251,7 +289,11 @@ int main(int argc, char** argv) {
     Core core(argv[1]);
     GameInfo info{argv[2], cart.data(), cart.size(), nullptr};
     check("the cart loads", core.symbol<bool (*)(const GameInfo*)>("retro_load_game")(&info));
+    // RetroArch frees the cart's data here. (The core without the patch, played with "save", still needs it.)
+    if (mode != "save") std::vector<char>(cart.size(), 'x').swap(cart);
+    const std::string path = argv[2];
     if (mode == "save") save(core, state, at);
+    else if (mode == "parts") refuseOtherCarts(core, state, path.substr(0, path.rfind('/')));
     else if (mode == "bad") refuse(core, state);
     else loadInNewSession(core, state, at, mode == "fresh" ? 0 : 92);
     core.symbol<void (*)()>("retro_unload_game")();

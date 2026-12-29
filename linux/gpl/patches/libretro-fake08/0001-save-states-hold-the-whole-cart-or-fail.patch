@@ -17,6 +17,11 @@ cart goes on from where it was.
   of the pause menu.
 - Save the rest of what a cart can see: the whole sound state, the frame
   counter behind time(), the open pause menu and the cartdata names.
+- Name the running cart, for games in several cart files: a load brings that
+  cart back, from which reload() copies, and fails when it is not there.
+  Names that lead out of the cart folder are refused.
+- Keep a copy of the cart that the frontend hands over. RetroArch frees its
+  own before the first frame, when the core reads it.
 - Start a waiting cart before a state is loaded or saved. It used to start
   with the first frame and wiped a state that was loaded before.
 - retro_serialize and retro_unserialize say when they fail, and why in the
@@ -29,7 +34,7 @@ in its own way; take this patch out when a release has them all.
 Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
 ---
 diff --git a/platform/libretro/libretro.cpp b/platform/libretro/libretro.cpp
-index 589d4f2..43760af 100644
+index 589d4f2..90e072c 100644
 --- a/platform/libretro/libretro.cpp
 +++ b/platform/libretro/libretro.cpp
 @@ -1,6 +1,7 @@
@@ -40,7 +45,7 @@ index 589d4f2..43760af 100644
  
  #include "libretro.h"
  #include "libretro_core_options.h"
-@@ -508,230 +509,122 @@ EXPORT void retro_run()
+@@ -508,230 +509,126 @@ EXPORT void retro_run()
      frame++;
  }
  
@@ -53,7 +58,7 @@ index 589d4f2..43760af 100644
 +//  - the cart's Lua state (eris), without which only the picture would come back
 +//  - the memory
 +//  - the sound
-+//  - the rest of the VM
++//  - the rest of the VM, with the name of the running cart: a game can be several cart files
 +// Version 1 states hold no Lua state, or one of another build, and are refused.
 +#define LUASTATEBUFFSIZE (2 * 1024 * 1024)
 +#define SAVE_STATE_HEADER_SIZE 4
@@ -210,12 +215,15 @@ index 589d4f2..43760af 100644
  
 -    if (log_cb) {
 -        log_cb(RETRO_LOG_INFO, "LEGACY deserializing lua state\n");
--    }
++    vmSessionState_t session;
++    size_t luaStateSize = 0;
++    if (_vm->getSessionState(&session)) {
++        luaStateSize = _vm->serializeLuaState(to + sizeof(size_t), LUASTATEBUFFSIZE);
+     }
 -    _vm->deserializeLuaState(luaStateBuffer, luaStateSize);
 -
 -    if (log_cb) {
 -        log_cb(RETRO_LOG_INFO, "LEGACY copying pico 8 memory\n");
-+    size_t luaStateSize = _vm->serializeLuaState(to + sizeof(size_t), LUASTATEBUFFSIZE);
 +    if (luaStateSize == 0) {
 +        if (log_cb) {
 +            log_cb(RETRO_LOG_ERROR, "the cart cannot be saved: %s\n", _vm->getStateError().c_str());
@@ -227,14 +235,12 @@ index 589d4f2..43760af 100644
  
 -    memcpy(_memory->data, ((char*)data + offset), sizeof(PicoRam));
 -    offset += sizeof(PicoRam);
-+    to = putStatePart(to, _memory->data, sizeof(PicoRam));
-+    to = putStatePart(to, _audio->getAudioState(), sizeof(audioState_t));
- 
+-
 -    if (log_cb) {
 -        log_cb(RETRO_LOG_INFO, "LEGACY copying audio state\n");
 -    }
-+    vmSessionState_t session;
-+    _vm->getSessionState(&session);
++    to = putStatePart(to, _memory->data, sizeof(PicoRam));
++    to = putStatePart(to, _audio->getAudioState(), sizeof(audioState_t));
 +    putStatePart(to, &session, sizeof(session));
  
 -    memcpy(&_audio->getAudioState()->_musicChannel, ((char*)data + offset), sizeof(musicChannel));
@@ -330,26 +336,29 @@ index 589d4f2..43760af 100644
  
 -    if (log_cb) {
 -        log_cb(RETRO_LOG_INFO, "copying audio state\n");
-+    if (!_vm->deserializeLuaState(lua, luaSize)) {
++    vmSessionState_t session;
++    memcpy(&session, sessionPart, sizeof(session));
++    std::unique_ptr<Cart> cart;
++    if (!_vm->openStateCart(&session, &cart) || !_vm->deserializeLuaState(lua, luaSize)) {
 +        if (log_cb) {
 +            log_cb(RETRO_LOG_ERROR, "the cart cannot be loaded: %s\n", _vm->getStateError().c_str());
 +        }
 +        return false;
      }
-+    memcpy(_memory->data, ram, sizeof(PicoRam));
-+    memcpy(_audio->getAudioState(), audio, sizeof(audioState_t));
- 
+-
 -    size_t musicChannelSize;
 -    memcpy(&musicChannelSize, ((char*)data + offset),  sizeof(size_t));
 -    offset += sizeof(size_t);
-+    vmSessionState_t session;
-+    memcpy(&session, sessionPart, sizeof(session));
-+    _vm->setSessionState(&session);
- 
+-
 -    if (musicChannelSize != sizeof(musicChannel)) {
 -        log_cb(RETRO_LOG_WARN, "mismatch in expected music channel size\n");
--    }
--
++    if (cart) {
++        _vm->replaceCart(std::move(cart));
+     }
++    memcpy(_memory->data, ram, sizeof(PicoRam));
++    memcpy(_audio->getAudioState(), audio, sizeof(audioState_t));
++    _vm->setSessionState(&session);
+ 
 -    memcpy(&_audio->getAudioState()->_musicChannel, ((char*)data + offset), musicChannelSize);
 -    offset += musicChannelSize;
 -    
@@ -420,7 +429,7 @@ index 3158b96..5ac3d0b 100644
  
  function __z8_strlen(s)
 diff --git a/source/vm.cpp b/source/vm.cpp
-index 63a6a63..93279a5 100644
+index 63a6a63..78f9f13 100644
 --- a/source/vm.cpp
 +++ b/source/vm.cpp
 @@ -171,18 +171,17 @@ bool _initializeLuaState(lua_State* luaState) {
@@ -513,7 +522,17 @@ index 63a6a63..93279a5 100644
  
      return ret;
  }
-@@ -1490,34 +1493,83 @@ std::string Vm::getLuaLine(string filename, int linenumber) {
+@@ -781,7 +784,8 @@ void Vm::QueueCartChange(std::string filename){
+ 
+ void Vm::QueueCartChange(const unsigned char* cartData, size_t size){
+     _nextCartKey = "";
+-    _nextCartData = cartData;
++    _dataCart.assign(cartData, cartData + size);
++    _nextCartData = _dataCart.data();
+     _nextCartSize = size;
+     _cartChangeQueued = true;
+     _pauseMenu = false;
+@@ -1490,34 +1494,137 @@ std::string Vm::getLuaLine(string filename, int linenumber) {
  }
  
  
@@ -566,13 +585,7 @@ index 63a6a63..93279a5 100644
 -	lua_pushlstring(_luaState, src, len);
 +    lua_getfield(_luaState, -1, "restore_all");
 +    lua_pushlstring(_luaState, src, len);
- 
--	if (lua_pcall(_luaState, 1, 0, 0) != 0) {
--		std::string e = lua_tostring(_luaState, -1);
--		lua_pop(_luaState, 1);
--		return;
--	}
--	lua_pop(_luaState, 1);
++
 +    bool restored = lua_pcall(_luaState, 1, 0, 0) == LUA_OK;
 +    if (!restored) {
 +        const char* message = lua_tostring(_luaState, -1);
@@ -586,14 +599,72 @@ index 63a6a63..93279a5 100644
 +    lua_gc(_luaState, LUA_GCCOLLECT, 0);
 +
 +    return restored;
- }
- 
++}
++
 +std::string Vm::getStateError() {
 +    return _stateError;
 +}
 +
-+void Vm::getSessionState(vmSessionState_t* state) {
++// Carts are named by their place in the cart folder; the name comes back from a file.
++static bool isStateCartName(const std::string& name) {
++    return name.length() < sizeof(vmSessionState_t::cartName) && !isAbsolutePath(name) &&
++        name.find('\\') == std::string::npos && ("/" + name + "/").find("/../") == std::string::npos;
++}
++
++// The running cart's file, seen from the cart folder. Empty for the cart that came as data.
++std::string Vm::getStateCartName() {
++    std::string name = CurrentCartFilename();
++    const std::string folder = _host->getCartDirectory() + "/";
++    if (folder.length() > 1 && name.compare(0, folder.length(), folder) == 0) {
++        name.erase(0, folder.length());
++    }
++    return name;
++}
+ 
+-	if (lua_pcall(_luaState, 1, 0, 0) != 0) {
+-		std::string e = lua_tostring(_luaState, -1);
+-		lua_pop(_luaState, 1);
+-		return;
+-	}
+-	lua_pop(_luaState, 1);
++bool Vm::openStateCart(const vmSessionState_t* state, std::unique_ptr<Cart>* cart) {
++    const std::string name(state->cartName, strnlen(state->cartName, sizeof(state->cartName)));
++    if (!isStateCartName(name)) {
++        _stateError = "the state names no cart of the cart folder";
++        return false;
++    }
++    if (_loadedCart && name == getStateCartName()) {
++        return true;
++    }
++    try {
++        cart->reset(name.empty() ? new Cart(_dataCart.data(), _dataCart.size())
++                                 : new Cart(name, _host->getCartDirectory()));
++    }
++    catch (const std::exception&) { // a folder with that name
++        _stateError = "cart file not readable: " + name;
++        return false;
++    }
++    if (!(*cart)->LoadError.empty() || (*cart)->LuaString.empty()) {
++        _stateError = (*cart)->LoadError.empty() ? "no Lua in the cart " + name : (*cart)->LoadError;
++        return false;
++    }
++    return true;
+ }
+ 
++void Vm::replaceCart(std::unique_ptr<Cart> cart) {
++    CloseCart(); // writes the save data of the cart that goes
++    _loadedCart = cart.release();
++    _cartLoadError = "";
++}
++
++bool Vm::getSessionState(vmSessionState_t* state) {
 +    memset(state, 0, sizeof(*state));
++    const std::string cartName = getStateCartName();
++    if (!isStateCartName(cartName)) {
++        _stateError = "its file is outside the cart folder or its name is too long: " + cartName;
++        return false;
++    }
++    cartName.copy(state->cartName, sizeof(state->cartName) - 1);
 +    state->frameCount = _picoFrameCount;
 +    state->paused = _pauseMenu ? 1 : 0;
 +    memcpy(state->drawStateCopy, _drawStateCopy, sizeof(state->drawStateCopy));
@@ -602,9 +673,11 @@ index 63a6a63..93279a5 100644
 +        _cartdataKeys[i].copy(state->cartdataKeys[i], sizeof(state->cartdataKeys[i]) - 1);
 +    }
 +    _currentCartdataKey.copy(state->currentCartdataKey, sizeof(state->currentCartdataKey) - 1);
++    return true;
 +}
 +
 +void Vm::setSessionState(const vmSessionState_t* state) {
++    _cartChangeQueued = false; // the error screen of a cart that did not start
 +    _picoFrameCount = state->frameCount;
 +    _pauseMenu = state->paused != 0;
 +    memcpy(_drawStateCopy, state->drawStateCopy, sizeof(_drawStateCopy));
@@ -618,10 +691,17 @@ index 63a6a63..93279a5 100644
 +        strnlen(state->currentCartdataKey, sizeof(state->currentCartdataKey)));
 +}
 diff --git a/source/vm.h b/source/vm.h
-index 7206d7f..bd46ea8 100644
+index 7206d7f..b8d947c 100644
 --- a/source/vm.h
 +++ b/source/vm.h
-@@ -18,6 +18,16 @@ using namespace std;
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <memory>
+ #include <vector>
+ #include <string>
+ using namespace std;
+@@ -18,6 +19,17 @@ using namespace std;
  
  using namespace z8;
  
@@ -633,20 +713,32 @@ index 7206d7f..bd46ea8 100644
 +    int32_t cartdataKeyCount;
 +    char cartdataKeys[4][65];
 +    char currentCartdataKey[65];
++    char cartName[256];       // the running cart, see getStateCartName
 +};
 +
  class Vm {
      Host* _host;
      PicoRam* _memory;
-@@ -47,6 +57,7 @@ class Vm {
+@@ -45,8 +57,10 @@ class Vm {
+     string _nextCartKey;
+     const unsigned char* _nextCartData;
      size_t _nextCartSize;
++    vector<unsigned char> _dataCart; // the cart that came as data: the host frees its own copy
  
      string _cartLoadError;
 +    string _stateError;
  
      string _cartdataKeys[4];
      int _cartdataKeyCount;
-@@ -79,6 +90,8 @@ class Vm {
+@@ -58,6 +72,7 @@ class Vm {
+     vector<string> _cartList;
+ 
+     bool loadCart(Cart* cart);
++    string getStateCartName();
+     void vm_reload(int destaddr, int sourceaddr, int len, Cart* cart);
+ 
+ 
+@@ -79,6 +94,8 @@ class Vm {
  
      // void UpdateAndDraw();
      bool Step();
@@ -655,7 +747,7 @@ index 7206d7f..bd46ea8 100644
  
      uint8_t* GetPicoInteralFb();
      uint8_t* GetScreenPaletteMap();
-@@ -173,7 +186,11 @@ class Vm {
+@@ -173,7 +190,16 @@ class Vm {
      string getCartBreadcrumb();
      string getCartParam();
  
@@ -663,8 +755,13 @@ index 7206d7f..bd46ea8 100644
 -    void deserializeLuaState(const char* src, size_t len);
 +    size_t serializeLuaState(char* dest, size_t capacity);
 +    bool deserializeLuaState(const char* src, size_t len);
-+    void getSessionState(vmSessionState_t* state);
++    // False when the running cart cannot be named in a state.
++    bool getSessionState(vmSessionState_t* state);
 +    void setSessionState(const vmSessionState_t* state);
++    // Reads the state's cart when another one is running. False when there is no such cart.
++    bool openStateCart(const vmSessionState_t* state, std::unique_ptr<Cart>* cart);
++    // Puts a cart in the running one's place without starting it: its Lua state comes from a state.
++    void replaceCart(std::unique_ptr<Cart> cart);
 +    // Why the last save or load of a state failed.
 +    std::string getStateError();
  };

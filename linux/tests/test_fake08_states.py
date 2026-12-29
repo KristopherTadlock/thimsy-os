@@ -4,7 +4,8 @@
 The pinned core says that it can save, but its states held the console's memory and not the cart's Lua state:
 a load showed the old picture for a frame and the game went on from where it was. The patch is checked for its
 form here. With THIMSY_FAKE08_SOURCE (the recipe's download, or a folder with its files) the core is built for
-this computer, with and without the patch, and plays a cart that has everything a state must bring back.
+this computer, with and without the patch, and plays a cart that has everything a state must bring back, and a
+game in two cart files that load each other.
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ class ThePatch(unittest.TestCase):
         """The fault's core: eris failed, nobody heard of it, and RetroArch said "Saved state"."""
         self.assertIn('lua_getfield(luaState, -1, "init_persist_all");', self.added)
         self.assertRegex(self.added, r"if \(luaStateSize == 0\) \{(?:.*\n){1,4}\s+return false;")
-        self.assertRegex(self.added, r"if \(!_vm->deserializeLuaState\(lua, luaSize\)\) \{(?:.*\n){1,4}\s+return false;")
+        self.assertRegex(self.added, r"!_vm->deserializeLuaState\(lua, luaSize\)\) \{(?:.*\n){1,4}\s+return false;")
         self.assertIn("len > capacity", self.added)
 
 
@@ -83,7 +84,13 @@ class TheCore(unittest.TestCase):
         cls.host = cls.dir / "host"
         subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Werror", "-o", str(cls.host),
                         str(FIXTURE / "host.cpp"), "-ldl"], check=True)
-        cls.carts = {"states": FIXTURE / "states.p8", "ld45": cls.dir / "after/carts/ld45.p8"}
+        parts = cls.dir / "parts"
+        shutil.copytree(FIXTURE / "parts", parts)
+        (parts / "folder.p8").mkdir()
+        (parts / "text.p8").write_text("no cart\n")
+        (parts / "nolua.p8").write_text("pico-8 cartridge\nversion 41\n__gfx__\n00\n")
+        cls.carts = {"states": FIXTURE / "states.p8", "ld45": cls.dir / "after/carts/ld45.p8",
+                     "parts": parts / "a.p8"}
 
     def play(self, core: str, cart: str, mode: str, at: int):
         return subprocess.run([str(self.host), str(self.core[core]), str(self.carts[cart]), mode,
@@ -97,6 +104,31 @@ class TheCore(unittest.TestCase):
                 with self.subTest(cart=cart, at=at, mode=mode):
                     run = self.play("after", cart, mode, at)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_game_in_several_carts(self):
+        """parts/a.p8 and b.p8 load each other after 1000 frames. A state names the cart that ran: 600 is in a.p8 as
+        RetroArch gave it, 1800 in b.p8, 2400 in a.p8 as b.p8 loaded it. "save" loads the state 638 frames later, in
+        the next cart (from 600 and 1800); "fresh" and "later" load it into a.p8."""
+        for at in (600, 1800, 2400):
+            for mode in ("save", "fresh", "later"):
+                with self.subTest(at=at, mode=mode):
+                    run = self.play("after", "parts", mode, at)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_state_whose_cart_is_not_there_is_refused(self):
+        self.assertEqual(self.play("after", "parts", "save", 1800).returncode, 0)
+        for mode in ("parts", "bad"):
+            with self.subTest(mode=mode):
+                run = self.play("after", "parts", mode, 1800)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_the_cart_that_goes_keeps_its_save_data(self):
+        """a.p8 counts its starts in its save data; a state of b.p8, loaded after the count, must not lose it."""
+        self.assertEqual(self.play("after", "parts", "save", 1800).returncode, 0)
+        saved = self.dir / "cdata/thimsy_parts_a.p8d.txt"
+        saved.unlink()
+        self.assertEqual(self.play("after", "parts", "later", 1800).returncode, 0)
+        self.assertEqual(saved.read_text()[:8], "00020000")  # its start, and b.p8 loading it again
 
     def test_what_is_no_state_is_refused(self):
         for cart in self.carts:
