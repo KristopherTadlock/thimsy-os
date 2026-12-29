@@ -6,9 +6,10 @@
 // order. The Suspend step is the write to /sys/power/state, which returns only after the device
 // has woken; the wake steps follow it.
 //
-// Sleep: tell Nano (sys.thimsy.power.state=sleeping); SIGSTOP the game's process group; stop Wi-Fi
-// (the deferred D30net script, when wpa_supplicant runs); backlight to 0; sync; the family hook's
-// sleep-pre; mem_sleep; state.
+// Sleep: tell Nano (sys.thimsy.power.state=sleeping); backlight to 0, so the press is answered at once
+// (the steps after it take up to about 3 s); SIGSTOP the game's process group; stop Wi-Fi (the deferred
+// D30net script, when wpa_supplicant runs); sync; the family hook's sleep-pre; mem_sleep; state. A
+// suspend the kernel refuses is tried again (afterRefusal below).
 // Wake: backlight back first, so a slow or stuck hook never leaves the screen dark; the hook's
 // sleep-post; SIGCONT the game; Wi-Fi again; tell Nano (awake). Wi-Fi again is D30net's follow, not its
 // start: start waits up to 5 s for an interface, and a USB stick is off the bus for a moment after a wake
@@ -23,8 +24,8 @@
 // and every reason are gone.
 //
 // The sleep without a suspend (device.json's power.mem_sleep "none"): for a board that has not been
-// seen to wake from a suspend. Everything the sleep does happens, the screen going off first (the
-// game frozen, the shares, the radios, the module steps, sync), and in place of the hook's sleep-pre,
+// seen to wake from a suspend. Everything the sleep does happens (the screen off, the game frozen,
+// the shares, the radios, the module steps, sync), and in place of the hook's sleep-pre,
 // mem_sleep and the suspend the hook caps the clocks (perf-powersave, where it offers it). The session
 // then waits in its loop as in a doze, until Power, the lid or a module wakes it; the wake is the whole
 // wake, and Perf's own step puts the user's clocks back. It draws more than a suspend, but the kernel
@@ -45,6 +46,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/Types.h"
+
 namespace thimsy {
 namespace session {
 
@@ -52,9 +55,9 @@ namespace session {
 namespace sleeprank {
 // Before the suspend, in this order.
 constexpr int kPowerState = 100;   // sys.thimsy.power.state=sleeping
+constexpr int kBacklight = 110;    // backlight off
 constexpr int kStopGame = 200;     // SIGSTOP to the game's group
 constexpr int kWifi = 300;         // D30net stop
-constexpr int kBacklight = 400;    // backlight off
 constexpr int kSync = 500;
 constexpr int kFamilyHook = 600;   // the hook's sleep-pre
 constexpr int kMemSleep = 700;     // /sys/power/mem_sleep
@@ -154,6 +157,17 @@ std::string preferredMemSleep(const std::string& device, const std::string& test
 // The preferred mode once a deep sleep did not wake (io/DeepSleepGuard.h): "s2idle" where it would have
 // been deep, else the mode as it is.
 std::string withoutDeep(const std::string& offered, const std::string& preferred);
+// A suspend the kernel refused: a driver was busy for a moment (the GPU with a frozen game's last job,
+// a battery reading). Tried again with the screen dark, else one busy driver lights it again, maybe in
+// a bag. The last try is in s2idle, which asks less of the firmware than deep. Never after a sleep
+// that happened, and not once somebody wants the device up (Session::wantedUp).
+constexpr int kSuspendTries = 5;
+constexpr Ms kSuspendRetryMs = 1000;       // between two tries
+constexpr Ms kSuspendGiveUpMs = 10000;     // a try that took this long (tasks that do not freeze: 20 s) is the last
+enum class AfterRefusal { TryAgain, TryS2idle, GiveUp };
+// refused: the tries so far; since: ms from the first one; deep: they were in deep.
+AfterRefusal afterRefusal(int refused, Ms since, bool deep);
+
 // "mem" if /sys/power/state offers it, else "freeze", else empty (the device can't sleep).
 std::string chooseState(const std::string& offered);
 

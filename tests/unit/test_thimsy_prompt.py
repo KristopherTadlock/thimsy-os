@@ -60,6 +60,7 @@ NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano
            "Internal storage failed. Changes made now are lost at restart.",
            "Storage space running out. Some system functions may not work.",
            "Internal storage is full. Changes to settings may be lost.",
+           "The device did not wake up. It now uses a lighter sleep, which needs more battery.",
            "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.",
            "The app did not start", "The game did not start",
            "All 16 players are taken. This controller waits for a free player.")

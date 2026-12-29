@@ -124,7 +124,7 @@ std::string DeepSleepGuard::start(const Sysfs& sysfs, const std::string& image, 
     sysfs_ = sysfs;
     image_ = image;
     waitMs_ = waitMs;
-    open_ = armed_ = false;
+    open_ = armed_ = turnedOff_ = false;
     rest_ = DeepNote();
     std::string mounts;
     readFile(sysfs_.path("/proc/mounts"), &mounts);
@@ -148,6 +148,7 @@ std::string DeepSleepGuard::start(const Sysfs& sysfs, const std::string& image, 
         // finds the old note and comes to the same end.
         if (pid > 0 && !waitChild(pid, waitMs_, &st)) child_ = pid;
     }
+    turnedOff_ = rest_.kind == DeepNote::Kind::Off && found.kind != DeepNote::Kind::Off;
     switch (rest_.kind) {
         case DeepNote::Kind::Off:
             return std::string(found.kind == DeepNote::Kind::Off
@@ -188,9 +189,9 @@ bool DeepSleepGuard::arm(std::string* why) {
     return armed_;
 }
 
-void DeepSleepGuard::woke() {
+void DeepSleepGuard::woke(bool slept) {
     if (!open_) return;
-    if (armed_) rest_ = DeepNote();   // a deep sleep that came back
+    if (armed_ && slept) rest_ = DeepNote();   // a deep sleep that came back
     open_ = armed_ = false;
     const pid_t pid = store(rest_);
     if (pid > 0) child_ = pid;

@@ -662,6 +662,17 @@ TEST(Prompt, TheCardNoticeOfABootIsShownAtTheHomesFirstLook) {
     EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 }
 
+// The start after a deep sleep that did not wake: written before the boot's first home looks.
+TEST(Prompt, TheDeepSleepNoticeWaitsForTheHomesFirstLook) {
+    Banner b;
+    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"deep_sleep_failed\",\"arg\":\"\","
+                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
+    EXPECT_EQ(b.key, kDeepSleepFailedKey);
+    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
+    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
+    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
+}
+
 // Internal storage that runs out may be found before the first home, or as a game ends.
 TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
     for (const char* key : {kStorageLowKey, kStorageFullKey}) {

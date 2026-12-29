@@ -158,8 +158,10 @@ TEST_F(DeepSleepGuardTest, AFailedWakeReturnsTheDeviceToS2idleAtTheNextStart) {
     EXPECT_FALSE(guard.allowed());
     EXPECT_NE(log.find("did not end in a wake: s2idle"), std::string::npos) << log;
     EXPECT_EQ(note(), std::string("off ") + kImage + "\n");
+    EXPECT_TRUE(guard.turnedOff());   // the player is told
     restart("boot-3");   // and it stays so
     EXPECT_FALSE(guard.allowed());
+    EXPECT_FALSE(guard.turnedOff());   // once
     restart("boot-4", "v0.4 1800000000");   // until another image is installed
     EXPECT_TRUE(guard.allowed());
     EXPECT_EQ(note(), "");
@@ -197,6 +199,7 @@ TEST_F(DeepSleepGuardTest, AnEmptyBatteryIsForgivenOnceAndAGoodWakeClearsIt) {
     restart("boot-2");
     EXPECT_TRUE(guard.allowed());
     EXPECT_NE(log.find("tried once more"), std::string::npos) << log;
+    EXPECT_FALSE(guard.turnedOff());
     ASSERT_TRUE(arm());
     restart("boot-3");   // again, and the battery is low still
     EXPECT_FALSE(guard.allowed());
@@ -210,6 +213,21 @@ TEST_F(DeepSleepGuardTest, AnEmptyBatteryIsForgivenOnceAndAGoodWakeClearsIt) {
     ASSERT_TRUE(arm());
     restart("boot-6");
     EXPECT_TRUE(guard.allowed());   // the first doubt again
+}
+
+// The kernel refused the suspend, or the last try was an s2idle: nothing was learnt about deep.
+TEST_F(DeepSleepGuardTest, ASleepThatWasRefusedLeavesTheDoubt) {
+    restart("boot-1");
+    ASSERT_TRUE(arm());
+    battery(2);
+    restart("boot-2");
+    const std::string doubt = note();
+    ASSERT_EQ(doubt, std::string("doubt ") + kImage + "\n");
+    ASSERT_TRUE(arm());
+    guard.woke(false);
+    while (waitpid(-1, nullptr, 0) > 0) {
+    }
+    EXPECT_EQ(note(), doubt);
 }
 
 TEST_F(DeepSleepGuardTest, NoNoteNoDeep) {

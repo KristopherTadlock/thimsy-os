@@ -784,6 +784,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "内部ストレージの異常です。変更内容は再起動すると失われます。",
  "Storage space running out. Some system functions may not work.": "空き容量が残りわずかです。一部のシステム機能が動作しない可能性があります。",
  "Internal storage is full. Changes to settings may be lost.": "内部ストレージがいっぱいです。設定の変更が失われる可能性があります。",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "本体が復帰しませんでした。今後は浅いスリープを使います。電池の消費は増えます。",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "カードかドライブを使えません：パーティション表が不正です。ファイルをPCに保存し、パーティションを再作成してください。",
  "Internet Browser": "インターネット ブラウザ",
  "Internet Browser Start Control": "インターネット ブラウザ起動制限",

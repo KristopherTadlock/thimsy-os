@@ -1140,6 +1140,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "Feil i intern lagring. Endringer går tapt ved omstart.",
  "Storage space running out. Some system functions may not work.": "Lite lagringsplass igjen. Enkelte systemfunksjoner virker kanskje ikke.",
  "Internal storage is full. Changes to settings may be lost.": "Den interne lagringen er full. Endrede innstillinger kan gå tapt.",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Enheten våknet ikke. Den bruker nå en lettere dvale, som krever mer batteri.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller stasjon kan ikke brukes: feil partisjonstabell. Kopier filene til en datamaskin, og partisjoner på nytt.",
  "Internet Browser": "Internett-nettleser",
  "Internet Connection": "Internett-tilkobling",

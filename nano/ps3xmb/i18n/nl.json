@@ -784,6 +784,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "Interne opslag defect. Wijzigingen gaan verloren bij opnieuw starten.",
  "Storage space running out. Some system functions may not work.": "Opslagruimte bijna vol. Sommige systeemfuncties werken mogelijk niet.",
  "Internal storage is full. Changes to settings may be lost.": "Interne opslag vol. Gewijzigde instellingen gaan mogelijk verloren.",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Het apparaat werd niet wakker. Het gebruikt nu een lichtere slaapstand, die meer accu kost.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kaart of schijf niet bruikbaar: foute partitietabel. Kopieer de bestanden naar een pc en partitioneer opnieuw.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Controle voor starten internetbrowser",

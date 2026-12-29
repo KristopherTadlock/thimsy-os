@@ -784,6 +784,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "Interner Speicher ausgefallen. Änderungen gehen beim Neustart verloren.",
  "Storage space running out. Some system functions may not work.": "Speicherplatz wird knapp. Einige Systemfunktionen könnten ausfallen.",
  "Internal storage is full. Changes to settings may be lost.": "Interner Speicher voll. Geänderte Einstellungen gehen eventuell verloren.",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Das Gerät ist nicht aufgewacht. Es nutzt jetzt einen leichteren Schlaf, der mehr Akku braucht.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Karte/Laufwerk nicht nutzbar: falsche Partitionstabelle. Dateien auf Computer kopieren, dann neu partitionieren.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Internetbrowser-Startsteuerung",

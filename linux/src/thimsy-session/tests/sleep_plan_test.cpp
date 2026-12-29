@@ -38,9 +38,9 @@ TEST(SleepPlan, EverythingInOrder) {
     SleepPlan p = planSleep(full());
     std::vector<std::string> want = {
         "set sys.thimsy.power.state=sleeping",
+        "backlight off",   // at once: Wi-Fi alone takes about 2 s to stop
         "signal group 1234 STOP",
         "script D30net stop",
-        "backlight off",
         "sync",
         "hook sleep-pre",
         "write /sys/power/mem_sleep deep",
@@ -72,6 +72,20 @@ TEST(SleepPlan, NothingRunningNothingToStop) {
     EXPECT_EQ(lines(p.wake), std::vector<std::string>{"set sys.thimsy.power.state=awake"});
 }
 
+// A suspend the kernel refuses: five tries, the last of a deep sleep in s2idle, and none after a try that
+// took very long.
+TEST(SleepPlan, ARefusedSuspendIsTriedAgain) {
+    for (int refused : {1, 2, 3}) {
+        EXPECT_EQ(afterRefusal(refused, refused * 1100, true), AfterRefusal::TryAgain) << refused;
+        EXPECT_EQ(afterRefusal(refused, refused * 1100, false), AfterRefusal::TryAgain) << refused;
+    }
+    EXPECT_EQ(afterRefusal(4, 4400, true), AfterRefusal::TryS2idle);
+    EXPECT_EQ(afterRefusal(4, 4400, false), AfterRefusal::TryAgain);
+    EXPECT_EQ(afterRefusal(5, 5500, true), AfterRefusal::GiveUp);
+    EXPECT_EQ(afterRefusal(5, 5500, false), AfterRefusal::GiveUp);
+    EXPECT_EQ(afterRefusal(1, 20000, true), AfterRefusal::GiveUp);   // tasks that do not freeze
+}
+
 TEST(SleepPlan, ChoosesTheModes) {
     EXPECT_EQ(chooseMemSleep("s2idle [deep]", ""), "deep");
     EXPECT_EQ(chooseMemSleep("[s2idle] deep", "deep"), "deep");
@@ -83,8 +97,7 @@ TEST(SleepPlan, ChoosesTheModes) {
     EXPECT_EQ(chooseState(""), "");
 }
 
-// The ARCs' device.json says s2idle (deep did not wake on the first unit). The family hook asks for
-// deep, so the session's own write comes after it and right before the suspend.
+// A device.json that says s2idle (the ARC-S; the way back from deep). The family hook asks for deep, so the session's own write comes after it and right before the suspend.
 TEST(SleepPlan, S2idleFromDeviceJsonIsTheLastWordOnMemSleep) {
     SleepContext c = full();
     c.preferredMemSleep = "s2idle";
@@ -132,7 +145,7 @@ TEST(SleepPlan, NoneTurnsEverythingOffWithoutASuspend) {
     SleepPlan p = planScreenOff(c);
     std::vector<std::string> want = {
         "set sys.thimsy.power.state=sleeping",
-        "backlight off",   // before Wi-Fi's 2 s: a second tap would wake it again
+        "backlight off",
         "signal group 1234 STOP",
         "script D30net stop",
         "sync",
@@ -276,8 +289,8 @@ TEST(SleepPlan, DozeKeepsWifiAndDoesNotSuspend) {
     DozePlan d = planDoze(full());
     std::vector<std::string> doze = {
         "set sys.thimsy.power.state=sleeping",
-        "signal group 1234 STOP",
         "backlight off",
+        "signal group 1234 STOP",
     };
     EXPECT_EQ(lines(d.doze), doze);
     std::vector<std::string> wake = {
@@ -309,8 +322,7 @@ TEST(SleepPlan, AfterTheDozeTheRestOfTheSleep) {
     EXPECT_EQ(lines(p.wake), lines(planSleep(full()).wake));
     // Together, the doze and the rest are the whole sleep, in its order.
     std::vector<std::string> whole = lines(planDoze(full()).doze);
-    whole.insert(whole.begin() + 2, "script D30net stop");  // Wi-Fi stops after the game, before the backlight
     std::vector<std::string> rest = lines(p.sleep);
-    whole.insert(whole.end(), rest.begin() + 1, rest.end());
+    whole.insert(whole.end(), rest.begin(), rest.end());
     EXPECT_EQ(whole, lines(planSleep(full()).sleep));
 }

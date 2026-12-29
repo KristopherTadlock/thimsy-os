@@ -696,6 +696,9 @@ class BootDrivesKeysAndRequests(SessionCase):
         log = self.log()
         self.assertIn("sleep: backlight off", log)
         self.assertIn("wake: backlight restore", log)
+        # The press is answered at once: the steps after it take seconds.
+        steps = [l.split("sleep: ", 1)[1] for l in log.splitlines() if " sleep: " in l]
+        self.assertEqual(steps[:2], ["set sys.thimsy.power.state=sleeping", "backlight off"])
         self.assertIn("hook sleep-pre", self.commands())
         self.assertIn("hook sleep-post", self.commands())
         self.assertEqual(self.ran("D30net"), [])  # Wi-Fi was off
@@ -2130,6 +2133,84 @@ class DeepSleepNote(SessionCase):
         self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
 
 
+class ARefusedSuspend(DeepSleepNote):
+    """The kernel refuses the suspend (here: /sys/power/state takes no write; on a device a busy driver):
+    tried again in the dark, in s2idle at last, and ended by a press of Power."""
+
+    REFUSED = "sleep: refused; trying again"
+
+    def setUp(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root may write a read-only file")
+        self.before = self.log()
+        self.r.write("/sys/power/mem_sleep", "[s2idle] deep\n")
+        self.r.write("/sys/power/state", "freeze mem\n", 0o444)
+        self.addCleanup(os.chmod, self.r.p("/sys/power/state"), 0o644)
+
+    def since(self) -> str:
+        return self.log()[len(self.before):]
+
+    def ask(self) -> None:
+        self.set_prop("sys.thimsy.session.request", "%d:sleep" % (90 + self.before.count("request: sleep")))
+        wait_for(lambda: self.REFUSED in self.since(), what="the first refusal")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "0")
+
+    def wait_awake(self) -> None:
+        wait_for(lambda: "wake: set sys.thimsy.power.state=awake" in self.since(), what="the wake")
+        self.sync()
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "100")
+
+    def test_01_the_note_is_there_in_deep_and_gone_after_the_wake(self):
+        self.ask()
+        os.chmod(self.r.p("/sys/power/state"), 0o644)   # the driver has let go
+        self.wait_awake()
+        self.assertEqual(self.r.read("/sys/power/state"), "mem")
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+        self.assertNotIn("the device stays up", self.since())
+        wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+
+    def test_02_no_note_no_deep(self):
+        self.ask()   # refused to the end: the last try is an s2idle, and the screen comes back
+        self.wait_awake()
+        self.assertEqual(self.since().count(self.REFUSED), 4)
+        self.assertEqual(self.since().count(self.REFUSED + " in s2idle"), 1)
+        self.assertIn("refused 5 time(s), given up; the device stays up", self.since())
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+        wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+
+    def test_03_a_press_of_power_ends_it(self):
+        self.ask()
+        self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
+        self.wait_awake()
+        self.assertIn("Power was pressed; the device stays up", self.since())
+        self.assertLess(self.since().count(self.REFUSED), 4)
+        self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")
+
+
+class PowerWhileTheDeviceFallsAsleep(SessionCase):
+    """The screen is dark at once, the suspend seconds later: a press in between wakes the device instead
+    of being lost in the sleep. The family hook holds the sleep's steps."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/usr/share/thimsy/family/rk3566/hook", HOLD_THE_WAKE.replace("sleep-post", "sleep-pre"), 0o755)
+
+    def test_the_press_ends_the_sleep_and_its_release_is_no_new_one(self):
+        self.r.write("/hold", "")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: os.path.exists(self.r.p("/held")), what="the hook")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "0")
+        time.sleep(0.3)   # past the first tap's release, 200 ms after its press
+        self.keys("event0", "KEY_POWER 1\nKEY_POWER 0\n")
+        os.unlink(self.r.p("/hold"))
+        self.logs("sleep: Power was pressed; no suspend")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.sync()
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "100")
+        self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")   # never asked
+        self.assertEqual(self.log().count("sleep: backlight off"), 1)
+
+
 class TheStartAfterADeepSleepThatDidNotWake(DeepSleepNote):
     """device.json says deep, and so does the hook; the note is still there from the last start."""
 
@@ -2145,12 +2226,25 @@ class TheStartAfterADeepSleepThatDidNotWake(DeepSleepNote):
             self.sleep_once()
             self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
             self.assertEqual(self.r.read(self.NOTE), "off %s\n" % self.IMAGE)
+        # And the player is told, once, before the home's first look.
+        toast = json.loads(self.r.read("/storage/.config/thimsy/data/system/nano_prompt/toast.json"))
+        self.assertEqual((toast["key"], toast["duration_ms"]), ("deep_sleep_failed", 10000))
+        self.assertEqual(self.prop("sys.thimsy.power.deep_failed"), "told")
 
     def test_02_no_note_no_deep(self):
         # The development images' test key does not get past it either.
         self.r.persist_edit({"persist.thimsy.power.mem_sleep": "deep"})
         self.sleep_once()
         self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+
+
+class TheSameOnAReleaseImage(TheStartAfterADeepSleepThatDidNotWake):
+    """Nothing of the way back hangs on a development image."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.type", "release")
 
 
 class SessionBackWithTheScreenOff(SessionCase):

@@ -64,11 +64,14 @@ class DeepSleepGuard {
     std::string start(const Sysfs& sysfs, const std::string& image, int waitMs = kNoteWaitMs);
 
     bool allowed() const { return kept_ && rest_.kind != DeepNote::Kind::Off; }
+    // This start is the one that turned deep off: the player is told (modules/SleepNotice.h).
+    bool turnedOff() const { return turnedOff_; }
 
     // Before a deep suspend: true once the note is on the card. False with the reason: do not go deep.
     bool arm(std::string* why);
-    // The wake's last step has run (or the suspend was given up). Not waited for.
-    void woke();
+    // The wake's last step has run. slept: the device was in deep; false when the suspend was given up or
+    // ended in s2idle, which says nothing against a doubt. Not waited for.
+    void woke(bool slept = true);
     // The session's loop collected a child that nobody else knows: its number may be another's soon.
     void reaped(pid_t pid) {
         if (pid == child_) child_ = 0;
@@ -82,6 +85,7 @@ class DeepSleepGuard {
     std::string image_;
     int waitMs_ = kNoteWaitMs;
     bool kept_ = false;    // /storage outlives a restart
+    bool turnedOff_ = false;
     bool open_ = false;    // the card may have an Asleep note
     bool armed_ = false;   // and it was written for sure
     DeepNote rest_;        // what the card says while no deep sleep is under way

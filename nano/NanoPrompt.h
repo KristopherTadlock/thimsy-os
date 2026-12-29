@@ -88,17 +88,19 @@ struct Banner {
 // started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
 // wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
 // found about when the home first looks. storage_low and storage_full (internal storage has little or no
-// room left) may be found before the boot's first Nano, or as a game has just ended.
+// room left) may be found before the boot's first Nano, or as a game has just ended. deep_sleep_failed is
+// written before the boot's first Nano when the last start ended in a deep sleep that did not wake (Linux).
 // kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
 constexpr const char* kStorageVolatileKey = "storage_volatile";
 constexpr const char* kWrongTableKey = "wrong_table";
 constexpr const char* kStorageLowKey = "storage_low";
 constexpr const char* kStorageFullKey = "storage_full";
+constexpr const char* kDeepSleepFailedKey = "deep_sleep_failed";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
 inline bool startNotice(const Banner& b) {
     return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey ||
-                        b.key == kStorageLowKey || b.key == kStorageFullKey);
+                        b.key == kStorageLowKey || b.key == kStorageFullKey || b.key == kDeepSleepFailedKey);
 }
 // Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.

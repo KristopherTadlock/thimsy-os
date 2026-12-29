@@ -843,6 +843,8 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     // The first is Android's own low-storage notification, title and text.
     if (b.key == nanoprompt::kStorageLowKey) return trDyn("Storage space running out. Some system functions may not work.");
     if (b.key == nanoprompt::kStorageFullKey) return trDyn("Internal storage is full. Changes to settings may be lost.");
+    if (b.key == nanoprompt::kDeepSleepFailedKey)
+        return trDyn("The device did not wake up. It now uses a lighter sleep, which needs more battery.");
     if (b.key == nanoprompt::kWrongTableKey)
         return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
     if (b.key == "battery_low") {

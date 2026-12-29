@@ -189,6 +189,7 @@ listed under System modules.
 | `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
+| `sys.thimsy.power.deep_failed` | session; the `SleepNotice` module | `1` at the start after a deep sleep that did not wake, `told` once the notice for it is written (Sleep, below). |
 | `sys.thimsy.game.woken` | session | `1` once a wake has lit the screen and let the game run, `0` again just before `sleeping`. thimsy-padd drops a button press over a game while the device sleeps, until this is `1`; `sys.thimsy.power.state` says `awake` later, after Wi-Fi and the shares. A wake kept dark (`PlugWake`) leaves it `0`. |
 | `sys.thimsy.power.held` | session | `1` while the device sleeps without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below), `0` once it wakes. Nano reads it: it takes no input and draws nothing meanwhile. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
@@ -208,7 +209,7 @@ listed under System modules.
 | `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice, StorageRoom and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, CardNotice's `wrong_table` and StorageRoom's `storage_low` and `storage_full`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
+| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, CardNotice's `wrong_table`, StorageRoom's `storage_low` and `storage_full` and SleepNotice's `deep_sleep_failed`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -614,9 +615,9 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 ### Sleep
 
-In order: `sys.thimsy.power.state=sleeping`; SIGSTOP to the game's process group; Wi-Fi stopped
-(`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a running process);
-every backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
+In order: `sys.thimsy.power.state=sleeping`; every backlight to 0; SIGSTOP to the game's process
+group; Wi-Fi stopped (`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a
+running process); `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the backlights back;
 the hook's `sleep-post`; SIGCONT to the game; `D30net follow`; `sys.thimsy.power.state=awake`. (`follow`,
@@ -627,9 +628,21 @@ is before them. The family hook is run as `sh /usr/share/thimsy/family/<family>/
 hook or script that is stuck in the kernel, and so survives its SIGKILL, is given up on after 1 s
 more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 
-**`s2idle` on the ARC-D and ARC-S.** Their `device.json` says `"mem_sleep": "s2idle"`: the first ARC-D
-wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
-has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
+**A second press before the suspend (CU-ARCD-SLEEP-16), every device.** The screen is dark at once, the
+suspend about 2 s later, mostly Wi-Fi's stop. Just before the suspend the session looks at the power
+key's own device: a press since the screen went off leaves the suspend out and runs the wake
+("sleep: Power was pressed; no suspend"), and its release is no new sleep. The press that asked for the
+sleep is older than that.
+
+**A refused suspend (CU-ARCD-SLEEP-17), every device.** The kernel gives a suspend up when a driver is
+busy or a wake source fires. Until now the screen then came back on and stayed on. The session tries
+again instead, the screen still dark: five tries, 1 s apart, the last of a `deep` sleep in `s2idle`, and
+none after 10 s (`core/SleepPlan.h`'s `afterRefusal`). A press of Power, Nano's wake or a change of the
+outside power ends it. After the last one the wake runs, and session.log names the device that refused.
+
+**Deep or `s2idle` (CU-ARCD-SLEEP-15).** The ARC-D's `device.json` says `"mem_sleep": "deep"` (the
+RK3566's BL31 turns the rails off); the ARC-S's says `s2idle` until an ARC-D has woken from deep. The
+session writes the mode after the hook, whose `deep` it replaces.
 
 **The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
 device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
@@ -638,16 +651,16 @@ fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A 
 from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
 another image is installed or the file is removed and the device restarted; session.log says so. When
 the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
-that sleep is an `s2idle`.
+that sleep is an `s2idle`. The start that turns deep off tells the player, once: the session sets
+`sys.thimsy.power.deep_failed` to `1`, and the `SleepNotice` module writes the notice
+`deep_sleep_failed` for the home's first look, for 10 s, and sets the key to `told` (CU-ARCD-SLEEP-18).
 
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
 offers it, and the session goes back to its loop. Power wakes it, by a tap or a long press, as do the
 lid, the charger (PlugWake) and Nano's home; the wake is the whole wake above, and the Perf module puts
-the user's clocks back. The screen goes off first here, right after the power state: before a suspend
-it waits for Wi-Fi to stop, about 2 s, and a second tap in that time would wake a device that hears
-every tap. The press that asked for the sleep never wakes it, however late its release is
+the user's clocks back. The press that asked for the sleep never wakes it, however late its release is
 read (`KeyMachine::noteScreenOff`), and for 1 s after the wake a second tap is not a sleep. The volume
 keys do nothing meanwhile, and padd drops a button pressed over the frozen game, which would otherwise
 read it at the wake. Nano runs on too, so `sys.thimsy.power.held` is `1` meanwhile: the home stops in
@@ -690,8 +703,8 @@ relight; the others are still given back. With no backlight device the plan has 
 
 **The doze (W37-screen).** A sleep asked for while `thimsy-nano-scrape` runs does not suspend, as on
 Android, where the scraper's `nano_scrape` wakelock keeps the device up with the screen off. The
-session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP to the game's
-group, every backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
+session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, every backlight to 0,
+SIGSTOP to the game's group) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
 1 s or more after the doze began and with the lid open, wakes it instead: the backlights back, SIGCONT
 to the game, `sys.thimsy.power.state=awake`. So does Power held 0.5 s, while it is still held: Nano is
@@ -1302,7 +1315,7 @@ left out (logged) until the session starts again; one that throws is logged and 
 | Request verbs, by prefix (`perf:`, `launch`, `reboot:safe`) | A request the built-in verbs refuse goes to the module with the longest matching prefix. A prefix matches a body equal to it, a body starting with it when it ends in `:`, or a body starting with it and then `:`. Built-ins win: a built-in's bare name, or anything under a built-in that takes an argument (`eject:`), is refused at start and logged. The module answers at once (`ok`, `error:<why>`) or later, through its context. |
 | Uevent subsystems (`drm`, `power_supply`, `extcon`, `udc` ...) | Added to the uevent filter (`io/Netlink.h`); each event of the subsystem goes to the modules that declared it. Events of a subsystem nobody declared are dropped before they are parsed. |
 | Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value, unless a module asked for the key's next write with `Context::hearNextWrite`, as `WriteBuffer` does after a write that failed; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
-| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 200 the game stopped, 300 Wi-Fi, 400 the backlight, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 200 the backlight, 210 the hook, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
+| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 110 the backlight, 200 the game stopped, 300 Wi-Fi, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 200 the backlight, 210 the hook, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
 
 **What a module gets** (`Context`): the store, the clock, `sysfs()` and `path()` under `--root`
 (so the same code runs on fake hardware), `device.json` and the family, `tool()` and `spawn()` (its
@@ -2185,7 +2198,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
-| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |

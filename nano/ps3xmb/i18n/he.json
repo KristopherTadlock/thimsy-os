@@ -1140,6 +1140,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "האחסון הפנימי נכשל. שינויים יאבדו בהפעלה מחדש.",
  "Storage space running out. Some system functions may not work.": "שטח האחסון עומד להיגמר. ייתכן שחלק מתפקודי המערכת לא יפעלו.",
  "Internal storage is full. Changes to settings may be lost.": "האחסון הפנימי מלא. שינויים בהגדרות עלולים ללכת לאיבוד.",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "המכשיר לא התעורר. מעתה הוא משתמש בשינה קלה יותר, שצורכת יותר סוללה.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "לא ניתן להשתמש בכרטיס או בכונן: טבלת המחיצות שגויה. יש להעתיק את הקבצים למחשב ואז לחלק מחדש למחיצות.",
  "Internet Browser": "דפדפן אינטרנט",
  "Internet Connection": "חיבור לאינטרנט",

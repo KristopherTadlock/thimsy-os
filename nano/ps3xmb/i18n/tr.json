@@ -784,6 +784,7 @@
  "Internal storage failed. Changes made now are lost at restart.": "Dahili depolama arızalı. Değişiklikler yeniden başlatınca kaybolur.",
  "Storage space running out. Some system functions may not work.": "Depolama alanı azalıyor. Bazı sistem işlevleri çalışmayabilir.",
  "Internal storage is full. Changes to settings may be lost.": "Dahili depolama dolu. Ayar değişiklikleri kaybolabilir.",
+ "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Cihaz uyanmadı. Artık daha çok pil harcayan daha hafif bir uyku kullanıyor.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kart/sürücü kullanılamıyor: bölüm tablosu yanlış. Dosyaları bilgisayara kopyalayın, sonra yeniden bölümlendirin.",
  "Internet Browser": "İnternet Tarayıcı",
  "Internet Browser Start Control": "İnternet Tarayıcı Başlat Denetimi",
