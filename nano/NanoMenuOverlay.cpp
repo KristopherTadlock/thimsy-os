@@ -148,6 +148,21 @@ static uint64_t overlayNowNs() { return (uint64_t)systemTime(SYSTEM_TIME_MONOTON
 // heartbeat saying so (nano-rescue would take it for the home still being up).
 static std::atomic<nanorescue::OverlayHeartbeat*> sOverlayHb{nullptr};
 
+// Shared with the threads, so a process that ends under them does not matter.
+struct NanoMenu::OverlayKeep {
+    enum { kNone, kPrepared, kStopped, kRefused, kFits, kOver };
+    menumemory::Keeper keeper;         // one thread at a time: the next starts once the last has answered
+    std::atomic<bool> stop{false};     // the menu is asked for
+    std::atomic<int> answer{kNone};
+    std::atomic<long> lockedMb{0};
+};
+
+// A menu closed over an app: what the press thread asks.
+static std::atomic<bool> sParkedOverApp{false};
+
+// The menu's small set first and always kept (NanoOverlayRaise.h's Ahead); 0 goes back.
+static bool overlaySmallSetOn() { return property_get_bool("persist.gammaos.nano.raise.small_set", true); }
+
 void NanoMenu::overlayInitLayer() {
     // Crash/kill recovery: if a previous overlay instance died while an app was
     // frozen, thaw it now. Then install a SIGTERM/SIGINT handler so a graceful
@@ -244,7 +259,7 @@ void NanoMenu::overlayInitLayer() {
         mPs3Xmb = true;
         initPs3Menu();
         ps3::layoutComputeNative(mWidth, mHeight);
-        ps3bg::init();
+        if (!(appInFront && overlaySmallSetOn() && overlayNoWave())) ps3bg::init();
         // In-game overlay perf: FREEZE the offscreen-only wave (the glass-icon
         // refraction source; the dark scrim hides the wave itself). It is rendered
         // ONCE and reused every frame - the animation is imperceptible in the small
@@ -1491,6 +1506,8 @@ void NanoMenu::overlayShow() {
     const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
     if (summon) property_set("sys.gammaos.nano.qs_summon", "0");
     if (mOverlayShown) return;
+    sParkedOverApp.store(false, std::memory_order_relaxed);
+    if (mKeep) mKeep->stop = true;
     mRaiseSummonSeq = summon ? nanoseam::menuFeedSummonSeq() : 0;
     overlayReadGoHome();   // it can have come since this poll read it
     mRaiseGoingHome = mGoHomePending;
@@ -1686,7 +1703,11 @@ void NanoMenu::overlayShow() {
         // A raise is under way until its first presented frame (gpuEnd clears this): a healthy one
         // took 1 to 1.6 s on the Cube with its GPU working set dropped, more than the 800 ms a summon
         // may otherwise go without a frame (NanoGpuStall.h's kRaiseCapMs).
-        nanorescue::setFlag(mHb, nanorescue::kFlagRaising, true);
+        // Not one that finds its first picture drawn before: that one is out within a few frames, and the longer
+        // cap would only keep the CPU's menu back when the GPU hangs.
+        const bool ready = !mapOnly && !promptOnly && mSmallSet && mPs3MenuBuilt && mOverlayGpuParked && mOverlayGpuKept
+                && !mOverlayWallpaper && !mLookSeen.empty() && mLookSeen == overlayLook();
+        nanorescue::setFlag(mHb, nanorescue::kFlagRaising, !ready);
         mHb->summonSeq.fetch_add(1);
     }
     mRaiseStartMs = raiseStartMs;
@@ -1813,6 +1834,12 @@ void NanoMenu::overlayBeforeFrame() {
             case overlayraise::LateLists::Do::Step: overlayListsStep(false); break;
             case overlayraise::LateLists::Do::Nothing: break;
         }
+    }
+    // Icons that are still names (the small set was all there was): one worker makes them once the menu stands,
+    // so moving about in it does not make them one by one. The next park lets it go.
+    if (mIconLater.any() && mSmallSet && mRaiseNotes.frames > 0 && mOverlayEnterStart < 0.0f && !mLateLists.pending()) {
+        mIconLater.start(/*workers=*/1);
+        iconLaterUpload(2);
     }
     mRaiseNotes.drawFromNs = systemTime(SYSTEM_TIME_MONOTONIC);
 }
@@ -2081,13 +2108,26 @@ static long overlayFreeRamMb() {
     return kb < 0 ? -1 : kb / 1024;
 }
 
+// The same for the menu behind the app, or what a host scenario says it is.
+static long overlayRaiseRamMb() {
+    const int said = property_get_int32("sys.gammaos.nano.raise_ram", -1);
+    return said >= 0 ? said : overlayFreeRamMb();
+}
+
+bool NanoMenu::overlayNoWave() const {
+    return overlayraise::lookHasNoWave(mMinimaTheme, mEsdeTheme, mEsdeSettingsMinima, mNdsTheme);
+}
+
 // The menu built behind the running app, or at an ES-DE home (homeAheadTick), in parts
 // (NanoOverlayRaise.h's Ahead says when). What a raise needs comes first: the icons, the wave behind the
 // glass, the menu itself. Then the wave's first picture (its shaders' last compile and its textures), over an
 // app the Quick Menu's own (overlayRehearse), and the text pre-warm; a raise that comes before them does
 // without. Every part only fills a cache or is done once, so parts may run again.
+// With the small set (mSmallSet) everything up to the unseen picture is that set: the rows' icons alone, and
+// the menu built with the others' names only (NanoIconLater.h), which come after it, one to a part.
 bool NanoMenu::overlayAheadPart() {
     bool more = false;   // this phase has another part
+    const bool noWave = mOverlayMode ? mSmallSet && overlayNoWave() : !homeMenuWave();   // covered: neither it nor its 21 MB
     switch (mAheadPhase) {
         case 0:
             if (mAheadAt == 0) initGlassIcons();
@@ -2095,10 +2135,10 @@ bool NanoMenu::overlayAheadPart() {
             more = mAheadAt < 7;
             break;
         case 1:
-            more = ps3MenuIconAhead(mAheadAt);
+            more = ps3MenuIconAhead(mAheadAt, mSmallSet);
             break;
         case 2: {
-            if (!mOverlayMode && !homeMenuWave()) break;   // covered: neither it nor its 21 MB
+            if (noWave) break;
             const bool ready = ps3bg::init(true);
             // Frozen as soon as it is ready, as overlayInitLayer's warm-up: a raise that finds it ready
             // (overlayGpuUnpark) does not freeze it again, and would draw it anew at every frame. The home
@@ -2110,10 +2150,12 @@ bool NanoMenu::overlayAheadPart() {
         case 3:
             mPs3Xmb = true;   // as overlayInitLayer's warm-up
             if (!mOverlayMode && !mPs3MenuBuilt) mHomeMenuUnseen = true;
+            if (mSmallSet) mIconsLater = true;
             initPs3Menu(false);
+            if (mSmallSet) mIconsLater = false;
             break;
         case 4: {
-            if (!mOverlayMode && !homeMenuWave()) break;
+            if (noWave) break;
             ps3::layoutComputeNative(mWidth, mHeight);
             static const float kIdentity[4] = {1.0f, 0.0f, 0.0f, 1.0f};   // offscreen: nothing is turned
             if (!mOverlayMode && mCurrentEffect == 22) ps3part::init();   // the visible wave's glitter
@@ -2124,6 +2166,22 @@ bool NanoMenu::overlayAheadPart() {
         case kAheadRehearse:
             more = mOverlayMode && overlayRehearse(mAheadAt);
             break;
+        case kAheadIcons: {
+            if (!mSmallSet) break;
+            mIconLater.stop();   // a raise's worker, long at its end: this thread makes them now, one by one
+            if (mRestGone) {     // given back since the rows were made: their names again, in a part of its own
+                mRestGone = false;
+                mIconsLater = true;
+                rebuildPs3CatsPreserveSel();
+                mIconsLater = false;
+                more = true;
+                break;
+            }
+            iconlater::Made made;
+            if (mIconLater.any() && mIconLater.next(&made)) iconLaterFill(made);
+            more = mIconLater.any();
+            break;
+        }
         case kAheadText:
             more = ps3MenuWarmText(mAheadAt);
             break;
@@ -2132,7 +2190,12 @@ bool NanoMenu::overlayAheadPart() {
             return false;
     }
     if (more) mAheadAt++;
-    else { mAheadPhase++; mAheadAt = 0; }
+    else if (mAheadPhase == kAheadRehearse) {
+        mAheadPhase = mAheadThen;
+        mAheadThen = kAheadIcons;
+        mAheadAt = 0;
+        return mAheadPhase >= 0;
+    } else { mAheadPhase++; mAheadAt = 0; }
     return true;
 }
 
@@ -2281,9 +2344,17 @@ bool NanoMenu::aheadSlice() {
 void NanoMenu::overlayAheadTick() {
     const nanoseam::overlaylayer::AppBehind app = nanoseam::overlaylayer::appBehind();
     if (app == nanoseam::overlaylayer::AppBehind::NotAsked || !mOverlayGpuParked || !mOverlayGpuKept) return;
+    overlayMemoryTick(app == nanoseam::overlaylayer::AppBehind::Up);
+    const bool small = aheadSmall();
     const auto due = mAhead.next(uptimeMillis(), app == nanoseam::overlaylayer::AppBehind::Up,
-                                 mAheadPhase >= 0, overlayFreeRamMb);
+                                 mAheadPhase >= 0, overlayRaiseRamMb, small);
     if (due == overlayraise::Ahead::Do::Nothing) return;
+    if (due == overlayraise::Ahead::Do::Drop && mSmallSet) {
+        ALOGW("overlay: under %ld MB of RAM free behind the app: the menu gives back all but its small set",
+              overlayraise::Ahead::kDropMb);
+        overlayGpuDropRest();
+        return;
+    }
     if (due == overlayraise::Ahead::Do::Drop) {
         ALOGW("overlay: under %ld MB of RAM free behind the app: the menu's working set is given back",
               overlayraise::Ahead::kDropMb);
@@ -2304,6 +2375,10 @@ void NanoMenu::overlayAheadTick() {
     const bool left = aheadSlice();
     if (lower && setpriority(PRIO_PROCESS, tid, nice) != 0)
         ALOGW("overlay: render thread priority not restored: %s", strerror(errno));
+    if (small && !aheadSmall())
+        ALOGI("overlay: the menu's small set built behind the app: %d parts in %lld ms, RAM free %ld MB before, "
+              "%ld MB now", mAheadParts, (long long)(uptimeMillis() - mAheadStartMs), mAheadFreeMb, overlayFreeRamMb());
+    if (!left && mSmallSet) property_set("sys.gammaos.nano.raise_rest", "built");
     if (!left)
         ALOGI("overlay: menu built behind the app: %d parts in %lld ms (work %lld ms, longest part %lld ms, "
               "waits for the GPU %lld ms), RAM free %ld MB before, %ld MB now",
@@ -2312,9 +2387,129 @@ void NanoMenu::overlayAheadTick() {
     if (!left) overlayMemoryNote("with the menu built behind the app");
 }
 
+// --- what the menu draws from, in RAM ---------------------------------------------------------------
+// NanoMenuMemory.h. Every step but the drawing is a thread's own; this one hands them out and takes the answers.
+
+int NanoMenu::overlayLockCapMb() {
+    const std::string mem = menumemory::readAll("/proc/meminfo");
+    return menumemory::lockCapMb(property_get_int32("persist.gammaos.nano.raise.lock_mb", menumemory::kLockSetMb),
+                                 menumemory::kbOf(mem, "MemTotal"), menumemory::kbOf(mem, "SwapTotal"));
+}
+
+static void overlayQuietThread() {
+    nanoThreadNormalPriority();   // not the render thread's class
+    setpriority(PRIO_PROCESS, (pid_t)syscall(SYS_gettid), 19);
+}
+
+void NanoMenu::overlayMemoryTick(bool up) {
+    sParkedOverApp.store(true, std::memory_order_relaxed);
+    if (mLockCapMb <= 0) return;
+    using Do = menumemory::KeepSteps::Do;
+    if (!mKeep) mKeep = std::make_shared<OverlayKeep>();
+    switch (const int said = mKeep->answer.exchange(OverlayKeep::kNone)) {
+        case OverlayKeep::kNone: break;
+        case OverlayKeep::kPrepared: mKeepSteps.prepared(true, false); break;
+        case OverlayKeep::kStopped: mKeepSteps.prepared(true, true); break;
+        case OverlayKeep::kRefused:
+            mKeepSteps.prepared(false, false);
+            ALOGW("overlay: the Quick Menu's memory is not kept in RAM: %s", strerror(mKeep->keeper.why()));
+            property_set("sys.gammaos.nano.raise_lock", "refused");
+            break;
+        case OverlayKeep::kFits:
+        case OverlayKeep::kOver:
+            mKeepSteps.checked(said == OverlayKeep::kFits);
+            if (said == OverlayKeep::kFits)
+                ALOGI("overlay: the Quick Menu's memory is kept in RAM: %ld MB locked, %d allowed",
+                      mKeep->lockedMb.load(), mLockCapMb);
+            else
+                ALOGW("overlay: the Quick Menu's memory takes more than %d MB: nothing is locked", mLockCapMb);
+            property_set("sys.gammaos.nano.raise_lock", said == OverlayKeep::kFits ? "kept" : "over");
+            break;
+    }
+    // Once the build rests, so that its text and icons, which no first picture needs, are paged out with the rest.
+    const bool ready = up && mPs3MenuBuilt && !mLookSeen.empty() && !mAhead.busy(mAheadPhase >= 0, aheadSmall());
+    switch (mKeepSteps.next(ready)) {
+        case Do::Nothing: break;
+        case Do::Prepare:
+            mKeep->stop = false;
+            std::thread([keep = mKeep] {
+                overlayQuietThread();
+                const bool ok = keep->keeper.prepare(keep->stop);
+                keep->answer = !ok ? OverlayKeep::kRefused : keep->stop ? OverlayKeep::kStopped : OverlayKeep::kPrepared;
+            }).detach();
+            break;
+        case Do::Draw:
+            if (!overlayMayRehearse()) break;
+            mAheadThen = mAheadPhase;
+            mAheadPhase = kAheadRehearse;
+            mAheadAt = mAheadParts = 0;
+            mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+            break;
+        case Do::Check:
+            std::thread([keep = mKeep, cap = mLockCapMb] {
+                overlayQuietThread();
+                const long mb = keep->keeper.check(cap);
+                keep->lockedMb = mb;
+                keep->answer = mb >= 0 ? OverlayKeep::kFits : OverlayKeep::kOver;
+            }).detach();
+            break;
+    }
+}
+
+// The function button goes down over an app: what the menu draws from and is not in RAM is read in meanwhile,
+// by two threads, as the menu opens when the button is let go. Nothing of the menu itself is touched here.
+void NanoMenu::overlayPressWatch() {
+    static bool sStarted = false;
+    const nanoseam::overlaylayer::PressKeys keys = nanoseam::overlaylayer::pressKeys();
+    if (sStarted || !keys.down || !property_get_bool("persist.gammaos.nano.raise.press", true)) return;
+    sStarted = true;
+    std::thread([keys] {
+        nanoThreadNormalPriority();
+        const auto down = [&] { return property_get_int32(keys.down, 0) == 1; };
+        const auto clean = [&] { return keys.clean && property_get_int64(keys.clean, 0) > 0; };
+        const prop_info* pi = nullptr;
+        uint32_t serial = 0, all = 0;
+        bool was = false;
+        menumemory::Press press;
+        for (;;) {
+            if (!pi) pi = __system_property_find(keys.down);
+            if (!__system_property_wait(pi, pi ? serial : all, pi ? &serial : &all, nullptr)) {
+                usleep(250000);
+                continue;
+            }
+            const bool is = down();
+            if (is == was) continue;
+            was = is;
+            if (!is) continue;
+            const int saidKb = property_get_int32("sys.gammaos.nano.raise_swap", -1);   // a host scenario
+            const long swapKb = saidKb >= 0 ? saidKb : menumemory::kbOf(menumemory::readAll("/proc/self/status"), "VmSwap");
+            if (!press.begin(uptimeMillis(), sParkedOverApp.load(std::memory_order_relaxed), swapKb)) continue;
+            const std::vector<menumemory::Range> ranges = menumemory::choose(menumemory::readAll("/proc/self/maps"));
+            std::atomic<bool> go{true};
+            std::atomic<int> left{2};
+            std::thread readers[2];
+            for (int i = 0; i < 2; i++)
+                readers[i] = std::thread([&, i] {
+                    menumemory::touch(ranges, i, 2, [&] { return go.load(std::memory_order_relaxed); });
+                    left--;
+                });
+            const int64_t fromMs = uptimeMillis();
+            while (left > 0) {
+                was = down();
+                if (!press.goOn(was, clean())) go = false;
+                usleep(4000);
+            }
+            for (std::thread& t : readers) t.join();
+            ALOGI("overlay: the function button is down: %ld MB of the menu was out of RAM, %s after %lld ms",
+                  swapKb / 1024, go ? "read in" : "another hotkey: left", (long long)(uptimeMillis() - fromMs));
+            property_set("sys.gammaos.nano.raise_press", go ? "read" : "left");
+        }
+    }).detach();
+}
+
 int64_t NanoMenu::overlayAheadWaitMs(int64_t idleMs) const {
     if (!mOverlayGpuParked || !mOverlayGpuKept) return idleMs;
-    return mAhead.waitMs(uptimeMillis(), mAheadPhase >= 0, idleMs);
+    return mAhead.waitMs(uptimeMillis(), mAheadPhase >= 0, idleMs, aheadSmall());
 }
 
 // --- the same at an ES-DE home ---------------------------------------------------------------------
@@ -2524,21 +2719,40 @@ void NanoMenu::overlayGpuPark() {
     // Where the menu is built ahead behind the app (overlayAheadTick; Linux, whose overlay is a new
     // process at every launch), it is the free RAM that decides, not the device's size, and it is looked
     // at again while the app runs. The RG ARC-D (2 GB) rebuilt everything at every raise: 2.25 s.
+    // With the small set on (persist.gammaos.nano.raise.small_set; Android too, under 3 GB as well) a park
+    // with little RAM free gives back all but that set, and the rest is built again when there is room.
     mAhead.parked();
-    if (nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked) {
-        const long freeMb = overlayFreeRamMb();
-        if (overlayRoomy() || overlayraise::Ahead::keep(freeMb)) {
+    mIconLater.letGo();
+    const bool ahead = nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked;
+    mSmallSet = ahead && overlaySmallSetOn();
+    mLockCapMb = ahead ? overlayLockCapMb() : 0;
+    mKeepSteps.parked();
+    if (ahead) overlayPressWatch();
+    if (ahead) {
+        const long freeMb = overlayRaiseRamMb();
+        const bool keepAll = overlayRoomy() || overlayraise::Ahead::keep(freeMb);
+        if (keepAll || mSmallSet) {
             mOverlayGpuKept = true;
             esdeArtCancelAll();
+            if (!keepAll) {
+                overlayGpuDropRest();
+                overlayPageOutSelf();   // as a whole drop does: the app that starts needs the RAM now
+            }
             // Built, but no picture of it in the look it has now (another theme, language or size since).
-            if (mAheadPhase < 0 && overlayRehearsalOn() &&
+            if ((mAheadPhase < 0 || mAheadPhase >= kAheadIcons) && overlayRehearsalOn() &&
                 overlayraise::rehearseAgain(mPs3MenuBuilt, true, mLookSeen, overlayLook())) {
                 mAheadPhase = kAheadRehearse;
+                mAheadThen = kAheadIcons;
+                mAheadAt = mAheadParts = 0;
+                mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+            } else if (mAheadPhase < 0 && mIconLater.any()) {   // icons given back, and not drawn since
+                mAheadPhase = kAheadIcons;
                 mAheadAt = mAheadParts = 0;
                 mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
             }
             glFlush();
-            ALOGI("overlay: parked, XMB GPU working set kept (%ld MB of RAM free)", freeMb);
+            ALOGI("overlay: parked, XMB GPU working set kept (%ld MB of RAM free)%s", freeMb,
+                  keepAll ? "" : ": its small set");
             return;
         }
     } else if (overlayRoomy()) {
@@ -2551,8 +2765,9 @@ void NanoMenu::overlayGpuPark() {
     overlayGpuDrop();
 }
 
-// Frees the menu's icons and normal maps: the lazy caches, but for what an open level shows.
-void NanoMenu::menuIconsFree() {
+// Frees the menu's icons and normal maps: the lazy caches, but for what an open level shows (keepSmall: and
+// the small set's). The columns' rows hold freed names then, until the raise makes them again.
+void NanoMenu::menuIconsFree(bool keepSmall) {
     // The open submenu levels (mPs3Stack) are NOT rebuilt on the raise: their items keep the
     // icon and normal-map handles they were built with, by value. Freeing those left every icon
     // of the open level black after returning from an app, and once GL handed the freed ids to
@@ -2566,6 +2781,7 @@ void NanoMenu::menuIconsFree() {
                 if (it.iconTex) live.insert(it.iconTex);
                 if (it.nmapTex) live.insert(it.nmapTex);
             }
+    if (keepSmall) ps3SmallSetTextures(&live);
     auto keep = [&live](GLuint t) { return t == 0 || live.count(t) != 0; };
     auto dropMap = [this, &keep](auto& m) {
         for (auto it = m.begin(); it != m.end();) {
@@ -2597,9 +2813,24 @@ void NanoMenu::menuIconsFree() {
             iconTexDelete(mPs3CatTex[i]);
             mPs3CatTex[i] = 0;
         }
+        if (keepSmall) continue;
         mParkedCatTex[i] = mPs3CatTex[i];   // non-zero only when an open level holds it
         mPs3CatNmap[i] = 0;   // owned by mPs3NmapByIcon, handled above
     }
+}
+
+// What is not the small set goes back: overlayGpuDrop's list, but for the wave's picture without its keyframes
+// (render() shows the frozen one), the glass, and the Quick Menu's icons. The menu stays built.
+void NanoMenu::overlayGpuDropRest() {
+    overlayGpuFree(/*keepSmall=*/true);
+    glFlush();
+    mRestGone = mPs3MenuBuilt;
+    if (mAheadPhase < 0 || mAheadPhase > kAheadIcons) {   // built again when there is room (after a park)
+        mAheadPhase = kAheadIcons;
+        mAheadAt = mAheadParts = 0;
+        mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+    }
+    property_set("sys.gammaos.nano.raise_rest", "given back");
 }
 
 void NanoMenu::overlayGpuDrop() {
@@ -2607,10 +2838,20 @@ void NanoMenu::overlayGpuDrop() {
     // What was built ahead goes too: from the start again behind a later park, unless the menu itself
     // is built (then the next raise brings the rest back, as on every raise after a drop).
     mAheadPhase = mPs3MenuBuilt ? -1 : 0;
+    mAheadThen = kAheadIcons;
     mAheadAt = mAheadParts = 0;   // and the log line's counts
     mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
     mLookSeen.clear();
-    ps3bg::freeWaveSeq();
+    overlayGpuFree(/*keepSmall=*/false);
+    glFlush();
+    ALOGI("overlay: parked, XMB GPU working set dropped");
+    overlayPageOutSelf();
+}
+
+// The GPU's share of a drop.
+void NanoMenu::overlayGpuFree(bool keepSmall) {
+    // The keyframes only once the picture they make is there: it is what the small set's glass shows.
+    if (!keepSmall || ps3bg::workTex() != 0) ps3bg::freeWaveSeq();
     if (mOverlayBgTex) { glDeleteTextures(1, &mOverlayBgTex); mOverlayBgTex = 0; }
     freeGlassScratch();
     glassScratchFree();
@@ -2619,7 +2860,7 @@ void NanoMenu::overlayGpuDrop() {
     photoFreeCovers();
     for (const GLuint t : mVidPosters.clear()) glDeleteTextures(1, &t);
     iconGridResetCache();
-    menuIconsFree();
+    menuIconsFree(keepSmall);
     esdeArtCancelAll();
     for (auto& kv : mEsdeTexCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mEsdeTexCache.clear();
@@ -2645,14 +2886,11 @@ void NanoMenu::overlayGpuDrop() {
     // The wave scene (shaders, gradient/work/half FBOs, geometry): a freshly started
     // overlay behind an app never initialises it either, so the parked Control Center
     // already renders without it in the common case; overlayGpuUnpark re-inits it.
-    ps3bg::shutdown();
+    if (!keepSmall) ps3bg::shutdown();
     // The 21 console icons stay: every built item (the root columns AND any open list
     // level) holds their texture handles by value, so freeing and reloading them here
     // left the open level's system and box art tiles blank until the user re-entered
     // the category (2026-09-26). Not worth the 7 MB.
-    glFlush();
-    ALOGI("overlay: parked, XMB GPU working set dropped");
-    overlayPageOutSelf();
 }
 
 // Rebuild what overlayGpuPark dropped, before the overlay draws again. The XMB
@@ -2670,13 +2908,19 @@ void NanoMenu::overlayGpuUnpark() {
         // build cap applies, not the 800 ms).
         nanorescue::BuildScope build(mHb, overlayNowNs);
         // Where the menu is built ahead, a raise that comes before it is done leaves the text pre-warm
-        // to the next park (overlayAheadPart): what this raise draws is made as it is drawn.
+        // to the next park (overlayAheadPart): what this raise draws is made as it is drawn. With the
+        // small set the icons too, but for the ones that are there.
+        mIconsLater = mSmallSet;
         initPs3Menu(nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked);
+        mIconsLater = false;
     } else if (mOverlayGpuParked && mOverlayGpuKept) {
         // The textures were kept: the icon caches answer, so only the categories are rebuilt, for
         // the Game column's entries the launch may have added (Recently Played, Favorites, Pinned
-        // Apps, Collections), by label as below.
+        // Apps, Collections), by label as below. Icons given back meanwhile (overlayGpuDropRest) come as
+        // they are drawn.
+        mIconsLater = mSmallSet;
         rebuildPs3CatsPreserveSel();
+        mIconsLater = mRestGone = false;
     } else if (mOverlayGpuParked) {
         // The parked GPU working set comes back: texture uploads behind whatever the app queued, the
         // first GL work of a raise over a game that may hold the GPU. A GPU section, so a wedged GPU
@@ -2705,7 +2949,9 @@ void NanoMenu::overlayGpuUnpark() {
         rebuildPs3CatsPreserveSel();
     }
     const int64_t menuMs = uptimeMillis();
-    if (mOverlayMode && !ps3bg::ready()) {
+    // Not where the look covers it: a screen that needs it after all loads it then (render's scrim branch).
+    const bool noWave = !mOverlayWallpaper && overlaySmallSetOn() && overlayNoWave();
+    if (mOverlayMode && !noWave && !ps3bg::ready()) {
         nanorescue::BuildScope build(mHb, overlayNowNs);
         ps3bg::init();
         ps3bg::setScrimWaveFreeze(true);   // as the boot warm-up does (see overlayInitLayer)
@@ -2817,7 +3063,7 @@ void NanoMenu::overlayGoToLauncher() {
     if (esdeHome) esdeReturnHome();
     // An overlay that ends with its game (Linux): a new home takes over from this picture (CU-ARCD-19), so it
     // stands where that one will. The DSi and ES-DE homes find their own place.
-    if (nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked && !mPs3Cats.empty() &&
+    if (nanoseam::overlaylayer::endsWithApp() && !mPs3Cats.empty() &&
         !mNdsTheme && !mEsdeTheme) {
         mPs3Stack.clear();
         ps3HomeLanding();

@@ -767,10 +767,12 @@ void NanoMenu::ps3LoadCatIcon(int i) {
 
 // The icons buildPs3Cats asks for, one at a time (512x512 PNGs, 10 to 30 ms each on an A55): the
 // overlay's build ahead fills the icon caches with them, and the build itself then finds them there.
-// An icon missing here is only loaded by the build instead.
-bool NanoMenu::ps3MenuIconAhead(int at) {
+// An icon missing here is only loaded by the build instead. rowsOnly: the Quick Menu's alone.
+static constexpr int kQuickRowIcons[] = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+bool NanoMenu::ps3MenuIconAhead(int at, bool rowsOnly) {
+    if (rowsOnly && at >= (int)std::size(kQuickRowIcons)) return false;
     static const std::vector<int> icons = [] {
-        std::vector<int> v = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+        std::vector<int> v(std::begin(kQuickRowIcons), std::end(kQuickRowIcons));
         for (int c = 0; c < kPs3DataCatCount; c++)
             for (int i = 0; i < kPs3DataCats[c].itemCount; i++) {
                 const int icon = kPs3DataCats[c].items[i].icon >= 0 ? kPs3DataCats[c].items[i].icon : 5;
@@ -795,6 +797,23 @@ bool NanoMenu::ps3MenuIconAhead(int at) {
     const XmbSystem& sys = mXmbSystems[at];
     if (sys.enabled && !(sys.roms.empty() && sys.builtin)) resolveSystemIcon(sys.iconRef, nullptr, nullptr);
     return true;
+}
+
+// The textures of the small set (overlayAheadPart): the categories' icons and the Quick Menu rows', with their
+// normal maps. Only those that are there: nothing is loaded.
+void NanoMenu::ps3SmallSetTextures(std::set<GLuint>* out) const {
+    const auto add = [&](const auto& cache, int icon) {
+        const auto it = cache.find(icon);
+        if (it != cache.end() && it->second) out->insert(it->second);
+    };
+    for (int i = 0; i < 7; i++) {
+        if (mPs3CatTex[i]) out->insert(mPs3CatTex[i]);
+        if (mPs3CatNmap[i]) out->insert(mPs3CatNmap[i]);
+    }
+    for (const int icon : kQuickRowIcons) {
+        add(mPs3IconTexByIndex, icon);
+        add(mPs3NmapByIcon, icon);
+    }
 }
 
 void NanoMenu::initPs3Menu(bool warmText) {
@@ -825,7 +844,7 @@ void NanoMenu::initPs3Menu(bool warmText) {
     // overlay that ends with its game (Linux): the home that starts then is the one to return there, and
     // the menu built behind the game would have taken the place away from it at every launch.
     if (!mOverlayMode || mOverlayWallpaper ||
-        nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked)
+        !nanoseam::overlaylayer::endsWithApp())
         ndsRestoreReturnPath();
     returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
 }

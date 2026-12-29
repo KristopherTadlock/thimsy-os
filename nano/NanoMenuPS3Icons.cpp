@@ -304,7 +304,7 @@ bool NanoMenu::iconTexMake(iconlater::Make make, GLuint* first, GLuint* second) 
     *first = uploadRGBA(kClear, 1, 1);
     if (second) *second = uploadRGBA(kClear, 1, 1);
     mIconLater.add(*first, second ? *second : 0, std::move(make));
-    mIconLater.start();
+    if (!mOverlayMode) mIconLater.start();   // behind an app they are made one by one (overlayAheadPart)
     return true;
 }
 

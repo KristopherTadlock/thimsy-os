@@ -7424,6 +7424,7 @@ void NanoMenu::render() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     if (mOverlayMode) {
+        const bool waveWasThere = ps3bg::ready();
         if (ovWallpaper) {
             // Launcher / no-app state: render the user's CHOSEN wallpaper exactly
             // like the home XMB instead of a hardcoded wave. renderEffect() honours
@@ -7451,12 +7452,22 @@ void NanoMenu::render() {
             static int sOvWave = -1;
             if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
             bool mpWavesVis = (mMpActive && mMpVis == 0);
-            if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
+            // Minima has no glass and leaves the scrim alone: the wave (21 MB, a third of a second to load)
+            // is for a screen that is drawn in the XMB's look over it, as at the home below.
+            const bool covered = property_get_bool("persist.gammaos.nano.raise.small_set", true) &&
+                    waverules::minimaCovers(overlayNoWave(), ndsPlayerActive(),
+                                            mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
+                                            minimaXmbModal(/*oskOnSecondary=*/false),
+                                            mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+            if (covered) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+            else if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                 ps3::layoutComputeNative(mWidth, mHeight);
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                               nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
             }
         }
+        // Loaded just now, for one of those screens: frozen from here on, as overlayGpuUnpark does it.
+        if (!waveWasThere && ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
         // reaches framebuffer alpha 1 and the live app cannot bleed through it).
         setUiBlend();

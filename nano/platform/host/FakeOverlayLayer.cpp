@@ -87,6 +87,13 @@ AppBehind appBehind() {
     return property_get_bool("sys.thimsy.host.overlay_app_up", false) ? AppBehind::Up : AppBehind::NotAsked;
 }
 
+// With that, as Linux; sys.thimsy.host.overlay_stays 1: as Android, whose overlay lives across launches.
+bool endsWithApp() {
+    return appBehind() != AppBehind::NotAsked && !property_get_bool("sys.thimsy.host.overlay_stays", false);
+}
+
+PressKeys pressKeys() { return {"sys.thimsy.padd.fn", "sys.thimsy.padd.fn_hold"}; }   // as Linux
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

@@ -1231,7 +1231,7 @@ void NanoMenu::returnPlaceReadProp() {
     property_get("sys.gammaos.nano.return_game", v, "");
     if (!v[0]) return;
     if (nanoreturnplace::takesProperty(
-                mOverlayMode, nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked))
+                mOverlayMode, nanoseam::overlaylayer::endsWithApp()))
         property_set("sys.gammaos.nano.return_game", "");
     if (mEsdeTheme || mNdsTheme) return;
     mReturnWant = v;

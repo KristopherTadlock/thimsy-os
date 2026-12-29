@@ -1,0 +1,8 @@
+# CU-QUICK-RAISE-4 as on Android under 3 GB: the overlay outlives the app (overlay_stays). With little RAM free the
+# device built the whole menu at every raise; now its first picture is there before the first one.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_app_up": "1", "sys.thimsy.host.overlay_stays": "1", "sys.gammaos.nano.raise_ram": "160"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}, "none": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 120000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"quit": true}

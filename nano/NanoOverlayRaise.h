@@ -178,6 +178,10 @@ inline bool rehearseAgain(bool built, bool kept, const std::string& lookSeen, co
 // is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
 // size: the set is about 60 to 100 MB), and given back when it runs short.
 //
+// The small set comes first and always stays (persist.gammaos.nano.raise.small_set; CU-QUICK-RAISE-4): what the
+// Quick Menu's own first picture needs, a few MB beside the wave. It is built with less RAM free than the rest
+// (the other rows' icons, the wave's keyframes, the submenus' text), and only the rest is given back.
+//
 // Nano's home on an ES-DE theme builds the same menu the same way (kHomePace): it draws none of it, and
 // on Linux it is a new process after every game, so its first Quick Menu took over a second (RG ARC-D,
 // 2026-12-28). There the "app" is the home standing still, and only until the menu is built.
@@ -192,6 +196,7 @@ class Ahead {
     static constexpr long kBuildMb = 300;        // free RAM to start building
     static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
     static constexpr long kDropMb = 120;         // below this the set is given back
+    static constexpr long kSmallMb = 150;        // free RAM to start the small set, which is finished then
 
     // What differs at the home. It has settled already when it may build (homeReadyMs).
     struct Pace {
@@ -223,16 +228,24 @@ class Ahead {
     }
 
     // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
-    // built. freeMb() is asked only when a look is due.
+    // built. freeMb() is asked only when a look is due. small: what is to be built next is of the small set;
+    // a Drop is then never meant for it (the caller keeps it).
     template <typename FreeMb>
-    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb) {
-        if (gone_) return Do::Nothing;
+    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb, bool small = false) {
+        if (gone_ && !small) return Do::Nothing;
         if (!appUp) {
             readyMs_ = -1;
             return Do::Nothing;
         }
         if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
         if (nowMs < readyMs_) return Do::Nothing;
+        if (small) {
+            if (!smallBegun_ && nowMs >= ramMs_) {
+                smallBegun_ = freeMb() >= kSmallMb;
+                ramMs_ = smallBegun_ ? 0 : nowMs + kRamCheckKeptMs;   // 0: the rest looks for itself
+            }
+            return smallBegun_ && nowMs >= partMs_ ? Do::Part : Do::Nothing;
+        }
         if (nowMs >= ramMs_) {
             const long mb = freeMb();
             ramMs_ = nowMs + (left && begun_ ? kRamCheckMs : kRamCheckKeptMs);
@@ -259,12 +272,15 @@ class Ahead {
 
     int sliceMs() const { return pace_.sliceMs; }
 
+    // The rest is being built (small: what is next is of the small set).
+    bool busy(bool left, bool small) const { return left && (small || (begun_ && !gone_)); }
+
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
-    long long waitMs(long long nowMs, bool left, long long idleMs) const {
+    long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false) const {
         // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
-        if (gone_ || !left || readyMs_ < 0) return idleMs;
+        if ((gone_ && !small) || !left || readyMs_ < 0) return idleMs;
         // Not begun: up in time for the end of the settling, but not again and again while RAM is short.
-        if (!begun_ && nowMs >= readyMs_) return idleMs;
+        if (!(small ? smallBegun_ : begun_) && nowMs >= readyMs_) return idleMs;
         const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
         return w < 1 ? 1 : w < idleMs ? w : idleMs;
     }
@@ -276,7 +292,32 @@ class Ahead {
     long long partMs_ = 0;     // the next slice
     bool begun_ = false;       // there was RAM to build
     bool gone_ = false;        // given back: nothing more until the next park
+    bool smallBegun_ = false;  // there was RAM for the small set
 };
+
+// Whether the app behind a parked overlay has its picture up, where no one tells (Android): it has had focus,
+// the same app all along, for kPictureMs. Focus comes before the first picture, by 1 to 3 s in a big game; the
+// build ahead settles for another kSettleMs after this.
+class FocusedFor {
+ public:
+    static constexpr int kPictureMs = 4000;
+    // app: the package with focus, "" none.
+    bool up(long long nowMs, const std::string& app) {
+        if (app != app_) {
+            app_ = app;
+            sinceMs_ = nowMs;
+        }
+        return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
+    }
+
+ private:
+    std::string app_;
+    long long sinceMs_ = 0;
+};
+
+// The look draws the Quick Menu over an app without the wave: Minima leaves the picture under it alone and has
+// no glass (an ES-DE home lends its Quick Menu to Minima). The DSi look is not asked about: it stays as it was.
+inline bool lookHasNoWave(bool minima, bool esde, bool lent, bool dsi) { return (minima || esde || lent) && !dsi; }
 
 // When an ES-DE home has stood still long enough to build the menu: a second after its first frame, and
 // 400 ms after the last key or touch, or 3 s where the theme moves by itself (pictures that slide in, a

@@ -1018,11 +1018,14 @@ void setClockWaveSurge(float reveal) { sClockReveal = reveal; }
 // manual colour (strength target -> 1); clearThemeColor reverts to the per-month
 // hue (strength target -> 0); setDayNightBlend forces the lighting (<0 = auto).
 void setThemeColor(float r, float g, float b) {
+    if (r == sThemeTgtR && g == sThemeTgtG && b == sThemeTgtB && sThemeStrTgt == 1.0f) return;
     sThemeTgtR = r; sThemeTgtG = g; sThemeTgtB = b; sThemeStrTgt = 1.0f;
     sScrimEpoch++;
 }
-void clearThemeColor() { sThemeStrTgt = 0.0f; sScrimEpoch++; }
-void setDayNightBlend(float b) { sDayNightTgt = b; sScrimEpoch++; }
+// Every raise of the overlay sets these again. The same as before is no change, or each raise would draw the
+// frozen picture anew, and load the keyframes for it where they were given back (freeWaveSeq).
+void clearThemeColor() { if (sThemeStrTgt != 0.0f) { sThemeStrTgt = 0.0f; sScrimEpoch++; } }
+void setDayNightBlend(float b) { if (b != sDayNightTgt) { sDayNightTgt = b; sScrimEpoch++; } }
 
 void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
 void setWaveEnabled(bool e) { if (e != sWaveEnabled) { sWaveEnabled = e; sScrimEpoch++; } }

@@ -113,6 +113,60 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
 }
 
+// The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
+TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
+    Ahead a;
+    long mb = Ahead::kSmallMb - 1;
+    int asked = 0;
+    const auto ram = [&] { asked++; return mb; };
+    a.next(0, true, true, ram, true);
+    EXPECT_EQ(a.next(2000, true, true, ram, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(2000, true, 250, true), 250);                          // not kept awake for it
+    mb = Ahead::kSmallMb;
+    EXPECT_EQ(a.next(3000, true, true, ram, true), Ahead::Do::Nothing);       // looked at every 5 s
+    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
+    EXPECT_EQ(asked, 2);
+    a.ran(7000, 7008);
+    EXPECT_EQ(a.waitMs(7008, true, 250, true), Ahead::kRestMs);
+    mb = 20;                                                                  // the game takes the RAM meanwhile
+    EXPECT_EQ(a.next(20000, true, true, ram, true), Ahead::Do::Part);
+    // Built: the rest waits for more, and too little gives the rest back, once.
+    mb = Ahead::kSmallMb;
+    EXPECT_EQ(a.next(21000, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_FALSE(a.busy(true, false));
+    mb = Ahead::kBuildMb;
+    EXPECT_EQ(a.next(21000 + Ahead::kRamCheckKeptMs, true, true, ram), Ahead::Do::Part);
+    EXPECT_TRUE(a.busy(true, false));
+    mb = Ahead::kDropMb - 1;
+    EXPECT_EQ(a.next(40000, true, true, ram), Ahead::Do::Drop);
+    EXPECT_FALSE(a.busy(true, false));
+    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);
+    // The picture is drawn again (another look, the memory kept): that is the small set's, after a Drop too.
+    EXPECT_EQ(a.next(60001, true, true, ram, true), Ahead::Do::Part);
+}
+
+TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
+    android::overlayraise::FocusedFor f;
+    const int k = android::overlayraise::FocusedFor::kPictureMs;
+    EXPECT_FALSE(f.up(1000, ""));
+    EXPECT_FALSE(f.up(1000 + k, ""));                    // the home, however long
+    EXPECT_FALSE(f.up(20000, "org.a"));
+    EXPECT_FALSE(f.up(20000 + k - 1, "org.a"));
+    EXPECT_TRUE(f.up(20000 + k, "org.a"));
+    EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
+    EXPECT_FALSE(f.up(20002 + k, "org.a"));
+    EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
+}
+
+TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {
+    using android::overlayraise::lookHasNoWave;
+    EXPECT_FALSE(lookHasNoWave(false, false, false, false));   // the XMB
+    EXPECT_TRUE(lookHasNoWave(true, false, false, false));
+    EXPECT_TRUE(lookHasNoWave(false, true, false, false));     // ES-DE, whose Quick Menu is Minima's
+    EXPECT_TRUE(lookHasNoWave(false, false, true, false));
+    EXPECT_FALSE(lookHasNoWave(true, false, false, true));     // the DSi look
+}
+
 // The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay), which it
 // does from homeReadyMs on.
 TEST(HomeAhead, BuildsAsSoonAsTheHomeHasStoodStill) {

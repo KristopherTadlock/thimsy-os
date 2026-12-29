@@ -52,6 +52,7 @@ NanoListMove_test	-	-
 NanoLocaleCode_test	-	-
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
+NanoMenuMemory_test	-	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
 NanoMonitorPolicy_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
