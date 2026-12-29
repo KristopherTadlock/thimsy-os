@@ -116,7 +116,7 @@ class Images(util.TestCase):
         self.assertOk(proc)
         self.assertIn("image-android: every test passed", proc.stdout)
         self.assertEqual(util.slurp(self.path("ran"), text=True).splitlines(),
-                         [mode + " " for mode in ("cxx", "quick", "slow", "nano", "linux", "scenarios")])
+                         [mode + " " for mode in ("cxx", "rust", "quick", "slow", "nano", "linux", "scenarios")])
 
     def test_each_checkout_builds_in_its_own_folders(self):
         """make goes by time alone: in a folder that two checkouts share, one's tests would run the other's programs."""

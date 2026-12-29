@@ -32,6 +32,12 @@ case $BUILD in
 esac
 exit 7
 """
+# rust/nano-ffi.sh: the library is what RUST says.
+RUST = """#!/bin/bash
+[ "$1" = aarch64-linux-android ] && [ -n "$RUST" ] || exit 3
+mkdir -p "$2" && printf '%s\\n' "$RUST" >"$2/libnano_ffi.a"
+"""
+LIB = "frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi.a"
 PATCH = """diff --git a/a.txt b/a.txt
 --- a/a.txt
 +++ b/a.txt
@@ -67,6 +73,10 @@ class System(util.TestCase):
         shutil.copytree(os.path.join(util.ROOT, "tools", "nano-tree", "nanotree"),
                         self.path("repo/tools/nano-tree/nanotree"), ignore=shutil.ignore_patterns("__pycache__"))
         self.patch("one")
+        self.write("repo/rust/nano-ffi.sh", RUST)
+        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "crates/nano-ffi/Cargo.toml", "crates/nano-ffi/src/lib.rs"):
+            self.write("repo/rust/" + name, "")
+        self.rust = "library one"
         self.write("bin/git-lfs", "#!/bin/sh\nexit 0\n", 0o755)
         self.write("bin/id", "#!/bin/sh\necho 1000\n", 0o755)   # root in the build's container
         if os.name == "nt":
@@ -85,6 +95,7 @@ class System(util.TestCase):
 
     def env(self, build, ninja_only):
         return {"PATH": self.path("bin") + os.pathsep + os.environ["PATH"], "RAN": self.sh("ran"), "BUILD": build,
+                "RUST": self.rust,
                 "THIMSY_AOSP_NINJA_ONLY": "1" if ninja_only else "", "THIMSY_AOSP_JOBS": ""}
 
     def cmd(self, tree):
@@ -125,6 +136,25 @@ class System(util.TestCase):
         self.git(self.tmp, "init", "-q", self.path("tree"))
         self.git(self.path("tree"), "remote", "add", "origin", self.sh("upstream"))
         self.assertFails(self.system(), "the build failed (exit 7)")
+
+    def test_nanos_rust_is_put_into_the_tree(self):
+        """The library that Nano's Android.bp names, from this checkout; the sync, which removes what is not in the
+        patch, leaves it, and one that is the same keeps its time (else Nano would be linked again every time)."""
+        self.assertFails(self.system(), "the build failed (exit 7)")
+        lib = self.path("tree", LIB)
+        self.assertEqual(util.slurp(lib), b"library one\n")
+        os.utime(lib, (1000, 1000))
+        proc = self.system()
+        self.assertIn("wrote 0 file(s), removed 0", proc.stdout)
+        self.assertEqual(os.stat(lib).st_mtime, 1000)
+        self.rust = "library two"
+        self.assertIn("wrote 0 file(s), removed 0", self.system().stdout)
+        self.assertEqual(util.slurp(lib), b"library two\n")
+        # Rust that does not compile stops the build before Android's.
+        ran = self.ran()
+        self.rust = ""
+        self.assertEqual(self.system().returncode, 3)
+        self.assertEqual(self.ran(), ran)
 
     def test_a_killed_compile_resumes_when_its_analysis_had_finished(self):
         """The PC restarts while ninja runs: the script never came to write PLAN_MARK."""

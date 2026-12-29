@@ -16,15 +16,22 @@ cd "$(dirname "$0")/.."
 what="${1:-all}"
 jobs="${THIMSY_CXX_JOBS:-1}"
 
+# Nano's Rust, which its Linux program links: the image has it from Buildroot's package thimsy-nano-ffi.
+nano_ffi() { bash rust/nano-ffi.sh x86_64-unknown-linux-gnu work/cmake/rust; }
+
 program() {
+  nano_ffi
   cmake -S nano -B work/cmake/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
+    -DCMAKE_LIBRARY_PATH="$PWD/work/cmake/rust" \
     -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
     -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=OFF
   cmake --build work/cmake/nano -j"$jobs" -- -k
 }
 
 units() {
+  nano_ffi
   cmake -S nano -B work/cmake/nano-units -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
+    -DCMAKE_LIBRARY_PATH="$PWD/work/cmake/rust" \
     -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
     -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed" \
     -DNANO_TEST_FONTS="$PWD/work/test-fonts"
@@ -42,6 +49,8 @@ projects() {
   cmake -S libthimsy -B work/cmake/image/libthimsy -DCMAKE_INSTALL_PREFIX="$stage" -DTHIMSY_BUILD_TESTS=OFF
   cmake --build work/cmake/image/libthimsy -j"$jobs"
   cmake --install work/cmake/image/libthimsy
+  nano_ffi
+  cp work/cmake/rust/libnano_ffi.a "$stage/lib/"
   mkdir -p "$stage/pkgconfig"
   for lib in ziparchive lzma-sdk; do
     printf 'Name: %s\nDescription: stand-in\nVersion: 0\nCflags: -I%s/include\n' "$lib" "$stage" \

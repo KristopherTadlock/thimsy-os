@@ -92,6 +92,11 @@ if ((pac)); then
     echo "out/aosp/system.img was built from another version of the Thimsy patch; compile it again" >&2
     exit 1
   }
+  want=$(thimsy_rust_sha "$ROOT")
+  grep -qx "rust $want" "$OUT/manifest.txt" || {
+    echo "out/aosp/system.img was built from another version of Nano's Rust (rust/); compile it again" >&2
+    exit 1
+  }
   env_args=()
   for v in THIMSY_RELEASE THIMSY_COMMIT DOCK_FIX CHARGE_FIX COMPOSER_FIX REFRESH_MODES EDID_1440 PR_SWAP SKIP_TESTS THIMSY_TESTS_HERE NEW_KEYSTORE REFRESH_CORES ALLOW_BUNDLED_CORES ALLOW_STALE; do
     [[ -n ${!v+x} ]] && env_args+=(-e "$v")

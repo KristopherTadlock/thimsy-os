@@ -75,7 +75,7 @@ class Builds(util.TestCase):
 
     EXPORT = ('. tools/nano-tree/patch_series.sh\nmkdir -p out/aosp/bin\n'
               'touch out/aosp/system.img out/aosp/bin/nano-bootlogo out/aosp/thimsy.svg out/aosp/Roboto-Regular.ttf\n'
-              'echo "patch $(thimsy_patch_sha "$PWD")" >out/aosp/manifest.txt\n')
+              '{ echo "patch $(thimsy_patch_sha "$PWD")"; echo "rust $(thimsy_rust_sha "$PWD")"; } >out/aosp/manifest.txt\n')
 
     @classmethod
     def replace(cls, name, text):

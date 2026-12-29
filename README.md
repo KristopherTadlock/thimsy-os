@@ -2480,16 +2480,18 @@ stops when one fails.
    Every run makes the tree's files exactly the base with the patch, so an
    edit made in the tree by hand and not yet in the patch is undone rather
    than built; it rewrites only the files that differ, so a build after a
-   small patch change is incremental. A folder that holds anything else and is
+   small patch change is incremental. Nano's Rust (`rust/README.md`) is not in the
+   patch: it is compiled first, with a compiler downloaded once (about 210 MB)
+   into `~/.cache/thimsy/rust`, and put into the tree as a library. A folder that holds anything else and is
    no git checkout is refused and left as it is, and only one compile at a time
    uses the tree: a second one stops at once. It
    then exports the system image, the host tools `nano-bootlogo` and
    `nano-fontpack` (with their libraries) and the logo's SVG and font, with a `manifest.txt` of the base
-   commit and the patch's and image's sha256s.
+   commit and the patch's, the Rust's and the image's sha256s.
 2. The export is copied to `out/aosp/`.
 3. `scripts/build.sh` runs in Docker with `SYSTEM_IMG` and those files, as
    any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
-   refuses an `out/aosp/` built from another version of the patch.
+   refuses an `out/aosp/` built from another version of the patch or of the Rust.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
    `COMPOSER_FIX`, `REFRESH_MODES`, `EDID_1440`, `PR_SWAP`, `SKIP_TESTS`,
    `THIMSY_TESTS_HERE`, `NEW_KEYSTORE`, `REFRESH_CORES`, `ALLOW_BUNDLED_CORES` and `ALLOW_STALE`
@@ -2811,6 +2813,7 @@ tests/run.sh          # quick
 tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache,
                       # the heavy padmerge56 builds and parses, the per-event benchmark)
 tests/run.sh all      # run this once before publishing a build that changes player slots
+tests/run.sh rust     # Thimsy's own Rust (rust/README.md)
 THIMSY_TEST_CACHE=work/cache tests/run.sh slow   # adds the mods that need downloads, from a copy of the cache
 
 tests/run.sh image-android   # every test the Android image needs, none that is only the Linux image's

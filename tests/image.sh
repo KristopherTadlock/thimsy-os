@@ -73,6 +73,7 @@ if [ -z "$list" ] && grep -E '^SKIP |: skipped: no |test is skipped$|the program
   failed="$failed
   tests/run.sh cxx (skipped what the lines above say)"
 fi
+run tests/run.sh rust || true
 run "${logs[@]}" tests/run.sh quick || true
 run "${logs[@]}" tests/run.sh slow -k padmerge56 || true
 if [ ${#logs[@]} -gt 0 ]; then run THIMSY_NANO_HOST=0 tests/run.sh nano || true; else run tests/run.sh nano || true; fi

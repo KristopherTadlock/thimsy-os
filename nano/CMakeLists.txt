@@ -34,7 +34,8 @@
 #   nano_shellgate       static   platform/linux/ShellGate.cpp (the --wrap targets, B.5)        (G9)
 #   nano_platform_host   static   [host] minus main_headless.cpp                                (G5)
 #   nano_glstub          static   test/host/glstub/glue.c (the hand-written part)               (G5)
-#   thimsy-nano          exe      main_linux.cpp, the generated [dropped-linux] stubs           (G9)
+#   thimsy-nano          exe      main_linux.cpp, the generated [dropped-linux] stubs, and Nano's Rust
+#                                 (libnano_ffi, NanoFfi.h)                                      (G9)
 #   nano_rescue          static   [rescue] (nano-rescue's shared core)                    (W40-D13a)
 #   thimsy-rescue        exe      platform/linux/rescue/rescue_main.cpp                   (W40-D13a)
 #   thimsy-pad-shell     exe      platform/linux/padshell/ (system() through the gate)     (W40-D5c)
@@ -473,6 +474,8 @@ if(NANO_BUILD_LINUX)
     nano_dep(glesv2 REQUIRED PKG glesv2 LIBS GLESv2 HEADER GLES2/gl2.h)
     nano_dep(drm REQUIRED PKG libdrm LIBS drm HEADER xf86drm.h)
     nano_dep_standard(alsa REQUIRED)
+    # Nano's Rust (NanoFfi.h): the package thimsy-nano-ffi in the image, rust/nano-ffi.sh in tests/cmake.sh.
+    nano_dep(ffi REQUIRED LIBS nano_ffi)
 
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
     list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}"
@@ -491,7 +494,7 @@ if(NANO_BUILD_LINUX)
         PRIVATE nano_flags)
 
     add_library(nano_linux_main STATIC "${NANO_DIR}/${NANO_LINUX_MAIN}")
-    target_link_libraries(nano_linux_main PRIVATE nano_platform_linux nano_flags)
+    target_link_libraries(nano_linux_main PRIVATE nano_platform_linux nano::ffi nano_flags)
 
     nano_dropped_stubs(_linux_stubs linux
         ARCHIVES nano_linux_main nano_platform_linux nano_shellgate nano_core nano_stubs nano_compat

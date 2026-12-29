@@ -216,6 +216,7 @@ cc_binary {
         // the menu is written exactly as the daemon expects to read it: platform/firmware/
         // ShareSecrets.cpp calls it (the storage itself is NanoShareConfig.cpp since SHARES).
         "libgammaos_sharecfg",
+        "libnano_ffi",       // Nano's Rust (NanoFfi.h)
     ],
 
     header_libs: [
@@ -301,6 +302,22 @@ cc_binary {
         "nano_xmb_controllers",
         "nano_xmb_controllers_svg",
     ],
+}
+
+// All of Nano's Rust, one static library, called through NanoFfi.h. Its source is rust/ in Thimsy's
+// repository, not in this tree: scripts/aosp/system.sh builds it with Cargo and puts it here before
+// each build, with the compiler version that the Linux image has too (this tree's own is older).
+// No "stl": the library has no C++ in it.
+cc_prebuilt_library_static {
+    name: "libnano_ffi",
+    enabled: false,
+    arch: {
+        arm64: {
+            enabled: true,
+            srcs: ["prebuilt/libnano_ffi.a"],
+        },
+    },
+    stl: "none",
 }
 
 // The background scrape service (NanoScrapeWorker.cpp, started by gammaos-nano.rc): only the

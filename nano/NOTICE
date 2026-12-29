@@ -37,3 +37,9 @@ This directory also holds parts under other licenses:
   https://github.com/nothings/stb at commit
   1da9ade1e66195252114f5da497f244704a6c58d, unchanged (sha256
   dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020).
+
+- libnano_ffi (NanoFfi.h; the repository's rust/crates/nano-ffi, Apache-2.0),
+  which a Nano binary contains, holds the parts of the Rust standard library
+  that it uses, by the Rust project's contributors
+  (https://github.com/rust-lang/rust), under the MIT license or the Apache
+  License, Version 2.0, at the user's option.

@@ -49,7 +49,7 @@
 # these files), and a failure stops the build before it makes or empties
 # anything (--fetch, and make targets that make no image, run none;
 # THIMSY_TEST_IMAGE=both runs Android's too, for scripts/build_both.sh); then git archive
-# tarballs of libthimsy/ and nano/ at HEAD and the exported Nano assets (with
+# tarballs of libthimsy/, nano/ and rust/ at HEAD and the exported Nano assets (with
 # the Colorful theme prepared as Android prepares it, OA-1), with hash files,
 # into the download directory (E.1: the recipes build from them, so legal-info
 # saves them and nothing untracked reaches an image); then Buildroot
@@ -127,7 +127,7 @@ SS_DIR="thimsy-secrets"
 SS_HEADER="NanoScraperDevCreds.gen.h"
 SS_CREDS_H=""
 # What the archives below take from HEAD, not from the files.
-FROM_HEAD="libthimsy nano mods scripts tools/yabasanshiro2"
+FROM_HEAD="libthimsy nano rust mods scripts tools/yabasanshiro2"
 TEST_IMAGE="${THIMSY_TEST_IMAGE:-linux}"
 
 say() { printf 'build.sh: %s\n' "$*" >&2; }
@@ -468,6 +468,8 @@ if [ -n "$DEVICES" ]; then
 else
 archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
+# Nano's Rust, which package thimsy-nano-ffi builds (rust/README.md).
+archive thimsy-nano-ffi rust rust
 # The shipped emulator definitions (CU-EMU-DEFS), package thimsy-emulators.
 archive thimsy-emulators emulators mods/emulators
 # The universal hotkey profiles, package thimsy-hotkeys (CU-W40-D2-1).

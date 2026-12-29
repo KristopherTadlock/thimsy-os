@@ -514,10 +514,10 @@ index bcfa6dce8ab..902d1788a95 100644
      state->halfrate = halfrate[buf[5] >> 3];
      state->acmod = acmod = buf[6] >> 5;
 diff --git a/frameworks/base/cmds/gammaos-nano/main.cpp b/frameworks/base/cmds/gammaos-nano/main.cpp
-index 8e387db4282..9cc53fbbee8 100644
+index 8e387db4282..93eef913fdc 100644
 --- a/frameworks/base/cmds/gammaos-nano/main.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/main.cpp
-@@ -21,35 +21,25 @@
+@@ -21,35 +21,26 @@
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
@@ -548,6 +548,7 @@ index 8e387db4282..9cc53fbbee8 100644
 -#include "DrasticRunner.h"
 -#include "FakeJNI.h"
 +#include "NanoBootSequence.h"
++#include "NanoFfi.h"
  #include "NanoMenu.h"
  #include "NanoMenuDrm.h"
  #include "NanoMenuUtils.h"
@@ -557,7 +558,7 @@ index 8e387db4282..9cc53fbbee8 100644
  
  using namespace android;
  
-@@ -57,897 +47,28 @@ using namespace android;
+@@ -57,897 +48,29 @@ using namespace android;
  // HWC starts. On Qualcomm, this stays -1 (grab deferred to readyToRun).
  int gEarlyDrmFd = -1;
  
@@ -1454,6 +1455,7 @@ index 8e387db4282..9cc53fbbee8 100644
 +    // The platform first (docs/linux/IMPLEMENTATION.md B.6): before any thread and before
 +    // either NanoMenu (the overlay's too). The firmware platform never fails to start.
 +    nanoplat::install(nanoplat::createPlatform(nanoplat::PlatformArgs{argc, argv}));
++    ALOGI("GammaOS Nano: %s", nanoffi::version().c_str());
 +
      // Overlay XMB mode: invoked as `gammaos-nano --overlay` by the
      // gammaos-nano-overlay init service. This instance runs in the
@@ -1466,7 +1468,7 @@ index 8e387db4282..9cc53fbbee8 100644
      // kill_pkg (that would tear down the running app). See NanoMenuOverlay.cpp.
      bool overlayMode = false;
      for (int i = 1; i < argc; i++) {
-@@ -977,12 +98,29 @@ int main(int argc, char** argv) {
+@@ -977,12 +100,29 @@ int main(int argc, char** argv) {
          // nor show_overlay is set, the DRM home is still the home and this overlay start
          // is premature/stray - exit (mirrors the stray-home guard on the non-overlay
          // branch below). Do NOT key on drm_active: the overlay never writes it.
@@ -1497,7 +1499,7 @@ index 8e387db4282..9cc53fbbee8 100644
          // The overlay is the in-game power-hold XMB. It is summoned only while
          // an app is running (i.e. the home nano has already exited and
          // SurfaceFlinger + the app own the display), so it never fights the
-@@ -992,8 +130,8 @@ int main(int argc, char** argv) {
+@@ -992,8 +132,8 @@ int main(int argc, char** argv) {
          setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_DISPLAY);
          // Do NOT write sys.gammaos.nano.drm_active here. It is a global,
          // single-writer signal for "a nano DRM-direct renderer owns the
@@ -1508,7 +1510,7 @@ index 8e387db4282..9cc53fbbee8 100644
          // AFTER the DRM home and would clobber the home's 1 back to 0,
          // which (among other things) defeats the volume/brightness
          // indicator suppression that keys on this prop. The overlay never
-@@ -1004,38 +142,18 @@ int main(int argc, char** argv) {
+@@ -1004,38 +144,18 @@ int main(int argc, char** argv) {
  
          sp<NanoMenu> nano = new NanoMenu();
          nano->setOverlayMode(true);
@@ -1553,7 +1555,7 @@ index 8e387db4282..9cc53fbbee8 100644
      // GammaOS: single-instance handover. In overlay_home mode the SF overlay
      // becomes the home the moment anything is launched after cold boot, and the
      // DRM-home service is oneshot+disabled - so if this non-overlay instance
-@@ -1047,12 +165,9 @@ int main(int argc, char** argv) {
+@@ -1047,12 +167,9 @@ int main(int argc, char** argv) {
      // sys.gammaos.nano.drop_input, breaking the overlay's app isolation. Exit
      // before any setup; oneshot keeps us down so only the overlay remains. The
      // cold-boot home (app_launched=0, show_overlay=0) and the in-process
@@ -1568,7 +1570,7 @@ index 8e387db4282..9cc53fbbee8 100644
          !property_get_bool("persist.gammaos.nano.qr_prepared", false) &&
          (property_get_bool("sys.gammaos.nano.app_launched", false) ||
           property_get_bool("sys.gammaos.nano.show_overlay", false))) {
-@@ -1060,8 +175,8 @@ int main(int argc, char** argv) {
+@@ -1060,8 +177,8 @@ int main(int argc, char** argv) {
          // (or has run this boot, so the rc respawn rule brings it back). After a
          // DRM-direct session the overlay never ran: nothing else will ever paint
          // the panel, so exiting here leaves the user on the last game frame with
@@ -1579,7 +1581,7 @@ index 8e387db4282..9cc53fbbee8 100644
          // carry on as the DRM home.
          const bool appUp = property_get_bool("sys.gammaos.nano.app_launched", false);
          char svc[PROPERTY_VALUE_MAX] = {};
-@@ -1078,10 +193,11 @@ int main(int argc, char** argv) {
+@@ -1078,10 +195,11 @@ int main(int argc, char** argv) {
                "is up - stale flag, clearing it and running as the DRM home", svc);
          property_set("sys.gammaos.nano.show_overlay", "0");
          property_set("sys.gammaos.nano.overlay_wallpaper", "0");
@@ -1592,7 +1594,7 @@ index 8e387db4282..9cc53fbbee8 100644
      // disrupts the backlight controller even without modeset, so we
      // defer the grab to readyToRun() (after skip_nano check). On
      // other SoCs (Rockchip, MediaTek), SET_MASTER is safe and we
-@@ -1089,6 +205,8 @@ int main(int argc, char** argv) {
+@@ -1089,6 +207,8 @@ int main(int argc, char** argv) {
      {
          char platform[PROPERTY_VALUE_MAX] = {};
          property_get("ro.board.platform", platform, "");
@@ -1601,7 +1603,7 @@ index 8e387db4282..9cc53fbbee8 100644
          // GammaOS Nano: force-SurfaceFlinger home. On SoCs whose HWComposer relies on
          // IMPLICIT DRM master and never calls drmSetMaster (Unisoc/Spreadtrum
          // ums*/sc9*/sharkl*), a DRM-direct nano home that grabs card0 master starves
-@@ -1099,18 +217,9 @@ int main(int argc, char** argv) {
+@@ -1099,18 +219,9 @@ int main(int argc, char** argv) {
          // persist.gammaos.nano.force_sf=1 is an explicit override; the SoC match is the
          // default-on. (persist props are not loaded this early, so main() keys on the
          // SoC string; the persist override is also honored later in readyToRun.)
@@ -1623,7 +1625,7 @@ index 8e387db4282..9cc53fbbee8 100644
          if (forceSf) {
              ALOGI("GammaOS Nano: force-SF home (platform='%s'), NOT grabbing DRM "
                    "master; SurfaceFlinger/HWComposer own the panel, nano composites "
-@@ -1166,48 +275,7 @@ int main(int argc, char** argv) {
+@@ -1166,48 +277,7 @@ int main(int argc, char** argv) {
          }
      }
  

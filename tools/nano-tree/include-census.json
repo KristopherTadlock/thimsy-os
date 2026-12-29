@@ -2848,6 +2848,7 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
     "nano:NanoBootSequence.h",
+    "nano:NanoFfi.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuUtils.h",
@@ -4921,6 +4922,7 @@
    "includes": [
     "nano:NanoBootSequence.h",
     "nano:NanoDsLayoutApply.h",
+    "nano:NanoFfi.h",
     "nano:NanoHotkeys.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",

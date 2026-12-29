@@ -7,6 +7,9 @@
 #                            where that is all there is (nano-144)
 #   thimsy_patch_sha ROOT    sha256 of the logical patch (the value the
 #                            single file's sha256 used to be)
+#   thimsy_rust_sha ROOT     sha256 of what Android's libnano_ffi.a is made
+#                            from (rust/), the other half of Thimsy's Nano in
+#                            a system image, which the patch does not hold
 #
 # The series is read exactly as nanotree/series.py's parse_manifest reads
 # it: blank lines and #-comments are skipped, surrounding whitespace is
@@ -85,4 +88,22 @@ thimsy_patch_cat() {
 
 thimsy_patch_sha() {
   thimsy_patch_cat "$1" | sha256sum | cut -d' ' -f1
+}
+
+# What of rust/ the library is made from. A crate that nano-ffi comes to use
+# is added here (tests/unit/test_rust.py), one only the Linux image has is not.
+THIMSY_RUST_ANDROID="Cargo.toml Cargo.lock toolchain.sh nano-ffi.sh crates/nano-ffi/Cargo.toml crates/nano-ffi/src"
+
+thimsy_rust_sha() {
+  # In a subshell for its cd, and with the paths in the sum: a moved file is another source.
+  _tr_sums=$(
+    cd "$1/rust" || exit 1
+    # shellcheck disable=SC2086 # one path a word
+    find $THIMSY_RUST_ANDROID -type f >/dev/null || exit 1
+    # shellcheck disable=SC2086
+    find $THIMSY_RUST_ANDROID -type f | LC_ALL=C sort | while IFS= read -r _tr_file; do
+      sha256sum <"$_tr_file" | sed "s|-\$|$_tr_file|"
+    done
+  ) || { echo "no complete rust/ in $1" >&2; return 1; }
+  printf '%s\n' "$_tr_sums" | sha256sum | cut -d' ' -f1
 }
