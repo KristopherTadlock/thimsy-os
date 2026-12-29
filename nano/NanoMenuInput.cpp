@@ -55,6 +55,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
 
+#include "NanoBackHold.h"   // how long Back is held for the way home
 #include "NanoBacklight.h"
 #include "NanoDeviceKeys.h"
 #include "NanoIdlePolicy.h"
@@ -1896,6 +1897,7 @@ void NanoMenu::touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease
 bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     mKeyReplaying = !mKeyReplay.empty();
     mKeyReplayTouch = mKeyReplaying && mKeyReplay.front().touch;
+    mKeyReplayHeld = mKeyReplaying && mKeyReplay.front().held;
     mMenuFeedRuleCode = -1;
     if (!mKeyReplaying && fd >= 0 && fd == mMenuFeedFd) {
         if (mMenuFeed.empty()) return false;
@@ -2087,7 +2089,8 @@ bool NanoMenu::pairButtonKey(uint16_t code, int32_t value) {
 // another key pressed meanwhile it does nothing. Pressed while the Anbernic button is held it is a
 // chord, and neither acts. Another player's Back (Controller Enable off, fdHotkeys) is no hotkey and no
 // part of player 1's hold: it goes back as it is pressed, as their other buttons act. A release goes by
-// its press. Returns true when the event is taken.
+// its press. Nano's own home has no go_home (the overlay's, which drops this Back): there a Back let go after
+// the way home's 3 s is marked held, and the home's top level stays. Returns true when the event is taken.
 bool NanoMenu::backKey(int32_t value) {
     if (value == 2) return true;
     if (!fdHotkeys(mCurrentInputFd) && !(value == 0 && mBackHeld && mBackFd == mCurrentInputFd)) return false;
@@ -2102,9 +2105,10 @@ bool NanoMenu::backKey(int32_t value) {
     }
     if (!mBackHeld) return true;   // its press was taken elsewhere, or before nano showed
     mBackHeld = false;
-    switch (devkeys::backRelease(devkeys::current().sharedBack, mBackUsed, (long)(now - mBackDownMs))) {
+    const long heldMs = (long)(now - mBackDownMs);
+    switch (devkeys::backRelease(devkeys::current().sharedBack, mBackUsed, heldMs)) {
     case devkeys::BackRelease::Back:
-        mKeyReplay.push_back({KEY_BACK, 1, false});
+        mKeyReplay.push_back({KEY_BACK, 1, false, heldMs >= backhold::kHoldMs});
         mKeyReplay.push_back({KEY_BACK, 0, false});
         break;
     case devkeys::BackRelease::QuickMenu:
@@ -4384,7 +4388,9 @@ void NanoMenu::pollInput() {
                     }
                 } else if (ev.value == 1) {
                     if (ev.code == BTN_RIGHT) {
-                        if (mSetupWizardActive) handleSetupBack(); else handleBack();
+                        // Not to a menu under the slide clock, as the Back key below.
+                        if (mSetupWizardActive) handleSetupBack();
+                        else if (mPspClockRaisedOverlay || !(mPspClockOn || mPspClockReveal > 0.0f)) handleBack();
                     } else if (mPs3Xmb && !mOskActive && !mSetupWizardActive && !mBiosDlgActive
                                && !mEsdeViewerActive && !mEsdeInfoActive && !bmapActive()
                                && !(mPspClockOn || mPspClockReveal > 0.0f)) {

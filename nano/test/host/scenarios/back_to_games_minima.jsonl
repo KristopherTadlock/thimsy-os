@@ -5,6 +5,8 @@
 {"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
 {"press": "DPAD_DOWN", "note": "the categories: from Game to Network"}
 {"wait_ms": 500}
+{"press": "BACK", "hold_ms": 3500, "note": "nothing: held as long as the way home takes"}
+{"wait_ms": 500}
 {"press": "B", "note": "the systems"}
 {"wait_ms": 500}
 {"press": "B", "note": "the categories, on Game"}

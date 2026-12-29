@@ -727,8 +727,13 @@ device tests we need and we can do them later"). New ones are added here as the 
   Menu:* the same, by a swipe down too; D-pad Up at the categories does nothing. *Thimsy XMB:* from Settings the bar slides to
   Game in one go; Back on Game does nothing.
 - [ ] **Back at the top level, what stays (CU-BACK-GAMES).** Over a game, Back at the categories returns to the game in each theme.
-  With Game hidden in Home Categories (Minima, DSi Menu, XMB), Back at the top does nothing and Minima's pill reads "Back". Back held
-  3 s and one function button held 2 s still end on Nano's home.
+  With Game hidden in Home Categories (Minima, DSi Menu, XMB), Back at the top does nothing and Minima's pill reads "Back". One
+  function button held 2 s still ends on Nano's home. Thimsy XMB: in the Quick Menu opened by the function button, and by holding
+  Power, Back at its top does nothing. With a USB mouse, a right click while the slide clock covers the home changes nothing.
+- [ ] **Back held 3 s at the top level (CU-BACK-GAMES-8), on a device with a Back key.** At the categories of Minima and the DSi Menu,
+  on Settings in the XMB's bar, at the ES-DE platforms list and in its root menu, hold Back 4 s and let go. *Nano's own home (Linux,
+  and Android before the first game):* nothing changes. *Android after a game has run:* the same, but the ES-DE root menu closes to
+  the ES-DE home.
 - [ ] **The root menu, Back held 3 s and one function button held 2 s (CU-ESDE-ROOT).** In the root menu, in a setting three levels
   down and in Applications: the ES-DE home shows, not the root menu. The same in a photo folder and in a playing video. While a
   system update downloads (on Android also after a game has run), Back held leaves the update and its screen alone.

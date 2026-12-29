@@ -35,6 +35,7 @@ enum class Act {
     ShowGame,   // the bar moves to Game, on the row it was left on
     OpenGame,   // Game is entered, as choosing it does
     Platforms,  // the root menu closes: ES-DE's platforms list
+    Stay,       // Back held as long as the way home takes: the home is on the screen already
 };
 
 struct State {
@@ -42,11 +43,13 @@ struct State {
     bool home = false;           // Nano is the home, not a menu over an app
     int game = -1;               // Game's place among the categories; -1: hidden in Home Categories, or none yet
     int category = 0;            // the category the cursor is on
-    bool quickByButton = false;  // the XMB's Quick Menu, opened by the function button, which closes it
+    bool quickSummoned = false;  // the XMB's Quick Menu, opened by the function button or a power hold
+    bool held = false;           // the Back key was held as long as the way home takes (NanoBackHold.h)
 };
 
 inline Act atTop(const State& s) {
-    if (s.top == Top::None || !s.home || s.quickByButton) return Act::AsBefore;
+    if (s.top == Top::None || !s.home || s.quickSummoned) return Act::AsBefore;
+    if (s.held) return Act::Stay;
     if (s.top == Top::EsdeCategories) return Act::Platforms;
     if (s.game < 0) return Act::AsBefore;
     if (s.top == Top::Categories) return Act::OpenGame;

@@ -7196,7 +7196,7 @@ void NanoMenu::render() {
     }
     refreshUserFontScale();   // publish the live user Font Size to ps3::gFontScale before any text draws
     esdeSettingsThemeTick();
-    if (mQsReturn.valid && !quickMenuOpen())
+    if ((mQsReturn.valid || mQsReturn.byPower) && !quickMenuOpen())
         mQsReturn = QsReturn();   // left some other way: the Anbernic button's return point is stale
     // Render-thread watchdog heartbeat: bumped every frame so a background thread
     // can detect a hang (e.g. an infinite loop or a stuck GL call inside a render

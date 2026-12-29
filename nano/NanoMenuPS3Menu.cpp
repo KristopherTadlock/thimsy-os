@@ -3033,6 +3033,7 @@ void NanoMenu::openQuickPowerMenu() {
     mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
     mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
     mNdsAtRoot = false;   // DSi/Minima: drilled into the Quick Menu category, not the root list
+    mQsReturn.byPower = true;
     // Push the Power submenu on top and sync the DSi/Minima camera to it.
     Ps3Level lvl; buildQuickPowerSubmenu(lvl); mPs3Stack.push_back(lvl);
     mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
@@ -8605,7 +8606,8 @@ nanobackgames::Act NanoMenu::backToGamesAct() const {
     s.home = !mOverlayMode || (mOverlayWallpaper && property_get_bool("persist.gammaos.nano.overlay_home", false));
     s.game = nanobackgames::gameCategory(mPs3Cats);
     s.category = mPs3CatIdx;
-    s.quickByButton = s.top == Top::Bar && mQsReturn.valid && quickMenuOpen();
+    s.quickSummoned = s.top == Top::Bar && (mQsReturn.valid || mQsReturn.byPower) && quickMenuOpen();
+    s.held = mKeyReplayHeld;
     return nanobackgames::atTop(s);
 }
 
@@ -8613,6 +8615,8 @@ bool NanoMenu::backToGames() {
     switch (backToGamesAct()) {
     case nanobackgames::Act::AsBefore:
         return false;
+    case nanobackgames::Act::Stay:
+        return true;
     case nanobackgames::Act::Platforms:
         esdeCloseRootMenu(/*back=*/true);
         return true;

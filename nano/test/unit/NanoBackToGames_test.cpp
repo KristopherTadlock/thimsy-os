@@ -53,10 +53,25 @@ TEST(NanoBackToGames, AHiddenGameIsNotOpened) {
     EXPECT_EQ(Act::AsBefore, atTop(at(Top::Categories, -1, 1)));
 }
 
-TEST(NanoBackToGames, TheQuickMenuTheButtonOpenedKeepsItsBack) {
+TEST(NanoBackToGames, ASummonedQuickMenuKeepsItsBack) {
     State s = at(Top::Bar, 5, 0);
-    s.quickByButton = true;
+    s.quickSummoned = true;
     EXPECT_EQ(Act::AsBefore, atTop(s));
+    s.held = true;
+    EXPECT_EQ(Act::AsBefore, atTop(s));
+}
+
+TEST(NanoBackToGames, BackHeldForTheWayHomeLeavesTheHomeWhereItIs) {
+    for (Top top : {Top::Bar, Top::Categories, Top::EsdeCategories}) {
+        State s = at(top, 5, 1);
+        s.held = true;
+        EXPECT_EQ(Act::Stay, atTop(s));
+        s.home = false;   // over an app it is no hold of the home's
+        EXPECT_EQ(Act::AsBefore, atTop(s));
+    }
+    State below = at(Top::None, 5, 1);
+    below.held = true;
+    EXPECT_EQ(Act::AsBefore, atTop(below));   // a level goes up, as before
 }
 
 TEST(NanoBackToGames, ThePromptNamesWhereBackLeads) {

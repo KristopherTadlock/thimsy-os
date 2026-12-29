@@ -1165,6 +1165,7 @@
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAbxy.h",
+    "nano:NanoBackHold.h",
     "nano:NanoBacklight.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoHotkeys.h",

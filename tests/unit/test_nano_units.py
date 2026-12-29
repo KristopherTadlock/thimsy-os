@@ -1824,7 +1824,8 @@ class HostTests(util.TestCase):
         for name in ("TheXmbMovesToGameAndStaysThere", "DsiAndMinimaEnterGameFromEveryCategory",
                      "TheEsdeRootMenuLeadsToThePlatforms", "BelowTheTopLevelBackIsUntouched",
                      "OverAnAppBackStillReturnsToIt", "AHiddenGameIsNotOpened",
-                     "TheQuickMenuTheButtonOpenedKeepsItsBack", "ThePromptNamesWhereBackLeads", "GameIsFoundByItsName"):
+                     "ASummonedQuickMenuKeepsItsBack", "BackHeldForTheWayHomeLeavesTheHomeWhereItIs",
+                     "ThePromptNamesWhereBackLeads", "GameIsFoundByItsName"):
             self.assertIn("[       OK ] NanoBackToGames." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
@@ -3492,6 +3493,30 @@ class BackToGamesWiring(util.TestCase):
         # Up walks up a level as Back does, but it is no Back.
         up = self.body("NanoMenuInput.cpp", "void NanoMenu::handleUp()")
         self.assertIn("else ndsNavBack(/*key=*/false);", up)
+
+    def test_a_back_held_for_the_way_home_moves_no_home(self):
+        # What backKey marks as held is run by test_player_one_hold.
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertIn("s.held = mKeyReplayHeld;", act)
+        self.assertIn("mKeyReplayHeld = mKeyReplaying && mKeyReplay.front().held;",
+                      self.body("NanoMenuInput.cpp", "bool NanoMenu::nextInputEvent(int fd, struct input_event& ev)"))
+        # The ES-DE platforms list stays too: the way home never ends at the root menu (CU-ESDE-ROOT-4).
+        opened = self.body("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeOpenRootMenu(int sfx)")
+        self.assertLess(opened.index("if (mKeyReplayHeld) return;"), opened.index("esdeSfx(sfx);"))
+
+    def test_the_quick_menu_of_a_power_hold_counts_as_the_buttons(self):
+        self.assertIn("mQsReturn.byPower = true;",
+                      self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::openQuickPowerMenu()"))
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertIn("(mQsReturn.valid || mQsReturn.byPower) && quickMenuOpen();", act)
+        # Left with Left or Right it is a category as any other.
+        self.assertIn("if ((mQsReturn.valid || mQsReturn.byPower) && !quickMenuOpen())\n        mQsReturn = QsReturn();",
+                      nano_side(self.patch, "NanoMenuRender.cpp"))
+
+    def test_a_right_click_reaches_no_menu_under_the_slide_clock(self):
+        text = nano_side(self.patch, "NanoMenuInput.cpp")
+        click = text[text.index("if (ev.code == BTN_RIGHT) {"):text.index("openXmbOpt();   // middle = options")]
+        self.assertIn("else if (mPspClockRaisedOverlay || !(mPspClockOn || mPspClockReveal > 0.0f)) handleBack();", click)
 
     def test_over_an_app_it_is_never_the_home(self):
         act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")

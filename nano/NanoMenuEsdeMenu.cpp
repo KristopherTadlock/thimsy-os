@@ -423,6 +423,7 @@ void NanoMenu::esdeMenuReopen() {
 // THIMSY SETTINGS row. SFX: the ES-DE sound it opens with (the home's sounds are silent once Minima is lent).
 void NanoMenu::esdeOpenRootMenu(int sfx) {
     if (kioskMode()) return;   // the ES-DE home's menus stay closed
+    if (mKeyReplayHeld) return;   // Back held as long as the way home takes: this is the home (CU-BACK-GAMES-8)
     esdeSfx(sfx);
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
     mEsdeMenuReturn = false;

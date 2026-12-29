@@ -1,0 +1,32 @@
+# CU-BACK-GAMES in the XMB, what does not lead to Game: Back in the Quick Menu a power hold opened (CU-BACK-GAMES-6),
+# and the Back key held as long as the way home takes (CU-BACK-GAMES-8). Had one of them moved the bar to Game, the
+# steps to the right would end past it and A would start nothing.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "0", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "sys.thimsy.key.power_long": "7"}, "files": {"/storage/1234-ABCD/ROMs/snes/A Game.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "DPAD_LEFT", "note": "Video"}
+{"wait_ms": 500}
+{"set_prop": {"sys.thimsy.key.power_long": "8"}, "note": "a power hold: the Quick Menu's Power submenu"}
+{"wait_ms": 2000}
+{"press": "B", "note": "the Quick Menu"}
+{"wait_ms": 500}
+{"press": "B", "note": "nothing"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "Settings"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "Photo"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "Music"}
+{"wait_ms": 500}
+{"press": "BACK", "hold_ms": 3500, "note": "nothing"}
+{"wait_ms": 1000}
+{"press": "DPAD_RIGHT", "note": "Video"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "Game, on Applications"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "the system"}
+{"wait_ms": 500}
+{"press": "A", "note": "its games"}
+{"wait_ms": 1000}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/A Game.sfc"}, "within_ms": 15000}

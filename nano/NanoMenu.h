@@ -2811,10 +2811,12 @@ private:
     // "thumbstickclick") drawn at r: tapping it presses that button.
     void touchHelpPrompt(const std::string& id, const TouchRect& r);
     void touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease = false);   // any on-screen button hint (BTN_* code); onRelease: a tap
-    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; };   // touch: a tapped prompt
+    // touch: a tapped prompt; held: Back, let go after as long as the way home takes (backhold::kHoldMs)
+    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; bool held = false; };
     std::deque<ReplayKey> mKeyReplay;   // held-back key events to handle now
     bool mKeyReplaying = false;
     bool mKeyReplayTouch = false;   // the event being handled is a tapped prompt's button
+    bool mKeyReplayHeld = false;    // the event being handled is a Back held that long: no Back at the home's top level
     bool pairButtonKey(uint16_t code, int32_t value);
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
@@ -4318,6 +4320,7 @@ private:
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {
         bool valid = false;
+        bool byPower = false;      // the Quick Menu a power hold opened: it has no such place
         std::vector<Ps3Level> stack;
         int cat = 0, item = 0;
         int itemKind = 0;          // the row at item, to find it again if the category changed
