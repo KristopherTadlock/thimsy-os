@@ -122,6 +122,22 @@ TEST(Catalog, EachPlatformIsMadeFromItsFolders) {
     }
 }
 
+// The system made of a platform is found again by the platform's folder, so importing a ROMs folder twice
+// makes no second one, and it scans that folder when added by hand.
+TEST(Catalog, EachPlatformsSystemIsFoundAgainByItsFolder) {
+    std::vector<android::nanosys::SysCore> systems;
+    for (const auto& p : catalog()) {
+        android::nanosys::SysCore s;
+        s.id = s.romDir = android::nanosys::catalogSystemId(p.uid);
+        systems.push_back(s);
+    }
+    for (size_t i = 0; i < systems.size(); i++) {
+        const std::string& uid = catalog()[i].uid;
+        EXPECT_EQ(uid, systems[i].romDir);
+        EXPECT_EQ((int)i, android::nanosys::autoAddExisting(systems, "/data/media/0/ROMs/" + uid, uid)) << uid;
+    }
+}
+
 // The short and variant names only the auto-add knows, over the catalogue itself.
 TEST(Catalog, TheAutoAddKnowsShortFolderNames) {
     const std::vector<std::string> ids = platformIds();

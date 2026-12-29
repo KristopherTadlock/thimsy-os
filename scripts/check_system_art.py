@@ -65,7 +65,7 @@ FOLDER_ALIASES = {
 CATALOG_IDS = {
     "coleco": "colecovision", "3ds": "n3ds", "tgcd": "tg-cd", "master": "mastersystem", "vita": "psvita",
     "cpc": "amstradcpc", "appleii": "apple2", "jaguar": "atarijaguar", "jaguarcd": "atarijaguarcd",
-    "cdi": "cdimono1", "rpgmaker": "easyrpg", "astrocade": "astrocde",
+    "cdi": "cdimono1", "rpgmaker": "easyrpg", "astrocade": "astrocde", "trs_80": "trs-80",
 }
 THEME_RENAMES = {"astrocde": "astrocade"}
 GAMES_FOR = {

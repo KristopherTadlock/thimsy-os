@@ -50,6 +50,7 @@ TEST(EsdeSystemName, EmulatorCatalogAliases) {
     EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
     EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
     EXPECT_EQ("mame", emuCatalogAlias("arcade"));
+    EXPECT_EQ("trs-80", emuCatalogAlias("trs_80"));
     EXPECT_EQ("", emuCatalogAlias("saturn"));
     EXPECT_EQ("", emuCatalogAlias(""));
     EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
@@ -141,6 +142,19 @@ TEST(EsdeSystemName, CatalogPlatformIdsDrawAsTheirEsdeSystem) {
     // gamelists/ and downloaded_media/ keep the folders they always used.
     EXPECT_EQ("coleco", esdeCanonSystemName("coleco", ""));
     EXPECT_EQ("my_games", esdeThemeSystemName("my_games", "MG"));
+}
+
+// Nano once stored the catalog's trs-80 as trs_80: such a system has the TRS-80's art and name, a second one
+// (trs_80_2) its art, and both keep the gamelist and media folders they have.
+TEST(EsdeSystemName, ATrs80StoredWithAnUnderscoreIsTheTrs80) {
+    EXPECT_EQ("trs-80", esdeThemeSystemName("trs_80", "Tandy TRS-"));
+    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80", "Tandy TRS-"));
+    EXPECT_EQ("trs-80", esdePlayedSystemName("trs_80", "Tandy TRS-"));
+    EXPECT_EQ("Tandy TRS-80", esdeSystemFullName(esdeThemeSystemName("trs_80", "Tandy TRS-")));
+    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80_2", "Tandy TRS-"));
+    EXPECT_EQ("trs-80", esdeArtSystemName("trs-80_2", "Tandy TRS-"));
+    EXPECT_EQ("trs_80", esdeCanonSystemName("trs_80", "Tandy TRS-"));
+    EXPECT_EQ("trs_80_2", esdeCanonSystemName("trs_80_2", "Tandy TRS-"));
 }
 
 // WiiWare draws with the Wii's art, though it is not the Wii system.

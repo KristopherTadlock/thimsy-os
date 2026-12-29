@@ -79,7 +79,7 @@ std::string emuCatalogAlias(const std::string& name) {
         {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
         {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
         {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
-        {"arcade", "mame"},
+        {"arcade", "mame"}, {"trs_80", "trs-80"},
     };
     const std::string low = lower(name);
     for (const auto& a : kAlias)
@@ -114,6 +114,8 @@ std::string esdePlatformSystemName(const std::string& romDir, const std::string&
         {"vita", "psvita"}, {"cpc", "amstradcpc"}, {"appleii", "apple2"}, {"jaguar", "atarijaguar"},
         {"jaguarcd", "atarijaguarcd"}, {"cdi", "cdimono1"}, {"rpgmaker", "easyrpg"},
         {"astrocade", "astrocde"},
+        // How Nano once stored the catalog's trs-80 (nanosys::catalogSystemId keeps the '-').
+        {"trs_80", "trs-80"},
     };
     return mapCatalogId(canon, kCatalog, sizeof(kCatalog) / sizeof(kCatalog[0]));
 }
