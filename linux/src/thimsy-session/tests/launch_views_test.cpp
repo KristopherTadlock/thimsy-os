@@ -23,6 +23,7 @@
 #include "core/Accounts.h"
 #include "gtest/gtest.h"
 #include "io/LaunchViews.h"
+#include "io/UsbIo.h"
 
 using namespace thimsy::session;
 
@@ -727,6 +728,18 @@ TEST(LaunchViewBind, ASlotHasTheDrivesMountsAndFollowsThem) {
     EXPECT_NE(b.t.calls[2].find(" follow"), std::string::npos);
     EXPECT_EQ(b.t.calls[3], "attach " + drive + " /run/slot");
     EXPECT_TRUE(b.t.open.empty());
+}
+
+// The slot of an ext4 card or an NTFS drive follows no link; a launch's copy does, its saves are links.
+TEST(LaunchViewBind, ASlotFollowsNoLinkAndALaunchDoes) {
+    const uint64_t noLinks = 0x00200000;   // MOUNT_ATTR_NOSYMFOLLOW
+    uint64_t set = 0, clear = 0;
+    viewMarks(slotMountFlags(true), &set, &clear);
+    EXPECT_EQ(set, noLinks | 0xF);         // read-only, nosuid, nodev, noexec
+    EXPECT_EQ(clear, 0u);
+    viewMarks(MS_NOSUID | MS_NODEV, &set, &clear);
+    EXPECT_EQ(set, 0x6u);
+    EXPECT_EQ(clear, noLinks);
 }
 
 TEST(LaunchViewBind, AFailedStepLeavesNothingOpen) {

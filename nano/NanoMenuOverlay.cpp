@@ -2363,9 +2363,27 @@ bool NanoMenu::aheadSlice() {
 // One pass of the parked loop: a slice of the build when one is due, or the built set given back when
 // RAM runs short. Once all is built this is a clock read, and a look at the free RAM every 5 s.
 void NanoMenu::overlayAheadTick() {
+    // render() does not run behind an app: the letters its texts wait for are taken over here, for the unseen
+    // picture, a banner and the Control Center.
+    const uint32_t fontNews = mFontNews;
+    fontsTick();
+    const bool letters = mFontNews != fontNews;
+    if (letters) {   // a banner on the parked layer is drawn again, with its text
+        mBannerDrawnGen = 0;
+        mHudPark.redraw();
+        mTouchVizPending = true;
+    }
     const nanoseam::overlaylayer::AppBehind app = nanoseam::overlaylayer::appBehind();
     if (app == nanoseam::overlaylayer::AppBehind::NotAsked || !mOverlayGpuParked || !mOverlayGpuKept) return;
     overlayMemoryTick(app == nanoseam::overlaylayer::AppBehind::Up);
+    if (letters && mAheadPhase == kAheadRehearse) {
+        mAheadAt = 0;   // from the start: the parts before left those texts out
+    } else if (letters && !mLookSeen.empty() && overlayMayRehearse()) {
+        mAheadThen = mAheadPhase;
+        mAheadPhase = kAheadRehearse;
+        mAheadAt = mAheadParts = 0;
+        mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+    }
     const bool small = aheadSmall();
     const auto due = mAhead.next(uptimeMillis(), app == nanoseam::overlaylayer::AppBehind::Up,
                                  mAheadPhase >= 0, overlayRaiseRamMb, small);

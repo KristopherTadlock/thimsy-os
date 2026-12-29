@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "core/Accounts.h"
+#include "io/Mounter.h"
 
 // The new mount API's numbers and constants, as io/Idmap.cpp has them (the reasons are there).
 #ifndef __NR_open_tree
@@ -138,11 +139,7 @@ class RealViewSys : public ViewSys {
 
     int setTree(int treeFd, int nsFd, unsigned long flags, bool follow) override {
         ViewAttr a = {};
-        if (flags & MS_RDONLY) a.attrSet |= kAttrRdonly;
-        if (flags & MS_NOSUID) a.attrSet |= kAttrNosuid;
-        if (flags & MS_NODEV) a.attrSet |= kAttrNodev;
-        if (flags & MS_NOEXEC) a.attrSet |= kAttrNoexec;
-        a.attrClr = kAttrNosymfollow;
+        viewMarks(flags, &a.attrSet, &a.attrClr);
         a.propagation = follow ? MS_SLAVE : MS_PRIVATE;
         if (nsFd >= 0) {
             a.attrSet |= kAttrIdmap;
@@ -340,6 +337,15 @@ bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const Lau
 ViewSys& realViewSys() {
     static RealViewSys sys;
     return sys;
+}
+
+void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear) {
+    *set = *clear = 0;
+    if (flags & MS_RDONLY) *set |= kAttrRdonly;
+    if (flags & MS_NOSUID) *set |= kAttrNosuid;
+    if (flags & MS_NODEV) *set |= kAttrNodev;
+    if (flags & MS_NOEXEC) *set |= kAttrNoexec;
+    *(flags & kNoSymFollow ? set : clear) |= kAttrNosymfollow;
 }
 
 int bindFollowing(ViewSys& sys, const std::string& from, const std::string& to, unsigned long flags) {

@@ -78,6 +78,11 @@ class ViewSys {
 
 ViewSys& realViewSys();
 
+// What mount_setattr puts on a copied view and takes off it for these mount flags. A copy has the marks of the
+// mount it is made of, and its drive's nosymfollow has to go for a launch, whose saves are links; a USB slot's
+// flags ask for it (ROOT-ORDERS-2).
+void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear);
+
 // Mounts the folder's file system at `to` as well, with these flags and what is mounted on it now and
 // later (a drive with the swap folder's cover, for a USB slot). What is unmounted at `to` leaves the
 // original alone. 0 or an errno value.

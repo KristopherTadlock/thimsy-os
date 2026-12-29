@@ -256,7 +256,7 @@ class Pack(util.TestCase):
         """An image's own fonts, where they are named: the size the image grows by, and every translated letter."""
         fonts, xmb = os.environ.get("THIMSY_FONTS"), os.environ.get("THIMSY_NANO_XMB")
         if not fonts or not xmb:
-            self.skipTest("THIMSY_FONTS and THIMSY_NANO_XMB name no image's fonts")
+            self.skipTest("set THIMSY_FONTS and THIMSY_NANO_XMB to an image's fonts")
         proc = self.make("real", fonts=fonts, xmb=xmb)
         self.assertOk(proc)
         print(proc.stdout)

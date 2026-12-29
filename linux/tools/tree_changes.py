@@ -49,6 +49,8 @@ UPSTREAM = {
               "board/*/linux.d", "board/*/linux-dev.fragment", "generated/*/linux-firmware.fragment"],
     "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot", "board/*/uboot"],
     "busybox": ["gpl/patches/busybox", "board/common/busybox.fragment"],
+    # Its options are ours (WEP), and nothing else says that they changed.
+    "wpa_supplicant": ["configs/fragments/userland.fragment"],
 }
 
 
