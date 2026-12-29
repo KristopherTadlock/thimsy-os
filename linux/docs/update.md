@@ -268,6 +268,7 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
   `mmc write` works on the SD slot.
 - **U2, the script.** The real U-Boot does with `boot.cmd`'s record lines what `test_update_trial.py`
   does: `crc32` to memory, `setexpr.l`, `mw.l`, and `part start mmc 1 boot_next` for entry 8.
+  A U-Boot on a computer does (`test_update_uboot.py`); the ARC's own, with its card driver, is open.
 - **U3, the start system.** The kernel mounts an EROFS whose superblock is at byte 1024 of entry 2 on
   the ARC, `/dev/fb0` is there within 5 s, and the panel lights up.
 - **U4, writing the boot card.** `thimsy-update` may write the whole-disk node while the card's
@@ -291,6 +292,10 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
   that are wrong.
 - `linux/tests/test_update_trial.py`: the real `boot.cmd`, line by line, with the record's sectors from
   `tests/fixtures/trial.txt`, which `updater_test.cpp` reads too.
+- `linux/tests/test_update_uboot.py` (`THIMSY_UBOOT_SANDBOX=<program>`): `boot.cmd` in a real U-Boot that
+  runs on a computer, on a card's file: every state of the record, one copy damaged, half written or older,
+  and a broken partition table. It starts the same and writes the same bytes as the line above assumes. Not
+  part of a normal test run, as that U-Boot has to be built first; it passed with 2026.10 on 2026-12-29.
 - `linux/src/thimsy-update/tests/updater_test.cpp`: each refusal, each way through, the files the real
   `mkupdate.py` wrote; `test_mkupdate.py`: the archive. `make -C linux/src/thimsy-update check`.
 - `linux/tests/qemu/test_qemu_update.py` (`THIMSY_QEMU_UPDATE=1`): the real programs under a real kernel
