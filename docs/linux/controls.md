@@ -905,7 +905,7 @@ SeedlessDS's Linux program draws a pointer on the DS's touch screen, so a DS gam
 - **A real touch screen** works beside it, and a finger goes first.
 - **It is off when a game starts,** and stays as it is through the program's menus until the game is closed.
 - **Mouse Mode** (the Control Center's Mouse tile, or Select + R1 held 2 s) moves the same pointer and presses it with its left button, in the game and in SeedlessDS's own menus. That is the way on Android, where SeedlessDS has no pointer of its own.
-- **SeedlessDS's menus** need the D-pad and two buttons: the right one confirms (their "A"), the bottom one goes back (their "B"). Without the Dual Screen plane's keyboard a text is typed on a keyboard in the dialog: the D-pad and the right button type, the top button deletes, the left one is Shift, Start is OK.
+- **SeedlessDS's menus** need the D-pad and two buttons: an Xbox pad's A confirms and B goes back (on the RG ARC the printed A and B, CU-ARCD-LABELS-1). Without the Dual Screen plane's keyboard a text is typed on a keyboard in the dialog: the D-pad and the right button type, the top button deletes, the left one is Shift, Start is OK.
 
 ## 12. Sources
 
