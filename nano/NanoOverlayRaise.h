@@ -272,8 +272,9 @@ class Ahead {
 
     int sliceMs() const { return pace_.sliceMs; }
 
-    // The rest is being built (small: what is next is of the small set).
-    bool busy(bool left, bool small) const { return left && (small || (begun_ && !gone_)); }
+    // Something is being built, or is about to be: the RAM was not looked at for the rest yet (small: what is
+    // next is of the small set).
+    bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
 
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
     long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false) const {

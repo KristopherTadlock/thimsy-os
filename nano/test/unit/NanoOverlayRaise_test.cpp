@@ -131,6 +131,8 @@ TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
     mb = 20;                                                                  // the game takes the RAM meanwhile
     EXPECT_EQ(a.next(20000, true, true, ram, true), Ahead::Do::Part);
     // Built: the rest waits for more, and too little gives the rest back, once.
+    EXPECT_TRUE(a.busy(true, false));                                         // not asked yet whether there is room
+    EXPECT_FALSE(a.busy(false, false));
     mb = Ahead::kSmallMb;
     EXPECT_EQ(a.next(21000, true, true, ram), Ahead::Do::Nothing);
     EXPECT_FALSE(a.busy(true, false));
