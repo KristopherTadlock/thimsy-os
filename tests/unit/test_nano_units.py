@@ -3742,6 +3742,9 @@ class SearchHomeWiring(util.TestCase):
         self.assertLess(fire.index("ndsNavSelect(true);"), fire.index("else handleSelect();"))
         toast = SdAdoptWiring.body(self.side("NanoMenuSystem.cpp"), "void NanoMenu::showLaunchBusyToast()")
         self.assertLess(toast.index("mLaunchFocus = launchFocus();"), toast.index("mBios->running"))
+        # DSi's bottom panel: the card a flick coasts over then is not chosen either; only a button settles it.
+        select = SdAdoptWiring.body(self.side("NanoMenuRender.cpp"), "void NanoMenu::ndsNavSelect(bool allowLaunch)")
+        self.assertEqual(select.count("ndsSettleGlide();"), select.count("if (!allowLaunch) ndsSettleGlide();"))
 
 
 def section_new_side(patch, rel):

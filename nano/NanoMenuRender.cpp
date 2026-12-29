@@ -1208,7 +1208,7 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     if (ndsInModal()) { ps3XmbSelect(); return; }
     // Minima Applications grid: the search bar (or a search with no matches) opens the keyboard.
     if (minimaAppGridActive() && !minimaAppGridOnTile()) { minimaAppGridOpenSearch(); return; }
-    ndsSettleGlide();
+    if (!allowLaunch) ndsSettleGlide();   // a button; a launch that waited (NanoMenu.cpp) starts what was chosen
     if (mNdsAtRoot) {
         if (mPs3CatIdx < 0 || mPs3CatIdx >= (int)mPs3Cats.size()) return;
         if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }
