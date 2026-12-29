@@ -1807,6 +1807,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
         if (!mkvtext::unpack(want.packing, txt, (size_t)vidbox::kMaxCueRaw)) return;
         txt = mkvtext::cueOf(want.codec, txt);
         std::string disp = mkvSubToText(txt, isAss);
+        if (mkvtext::kindOf(want.codec) == mkvtext::Kind::Vtt) disp = mkvtext::vttText(disp);
         if (disp.empty() && !isAss) return;              // ASS: keep (may be pure tags/positioned)
         vidbox::cutCueText(disp);
         const int64_t startNs = vidbox::ticksToNs(clusterTC, rel, tcScale);
@@ -2415,6 +2416,7 @@ void NanoMenu::vidBuildTracks(const std::string& file, bool demuxed) {
             VidSubTrk t; t.external = true; t.file = sp;
             t.name = std::string(trDyn("Sidecar")) + " (" + (e + 1) + ")";
             t.cues = vidParseSrt(content);
+            if (!strcmp(e, ".vtt")) for (VidCue& c : t.cues) c.text = mkvtext::vttText(c.text);
             if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
         }
     }

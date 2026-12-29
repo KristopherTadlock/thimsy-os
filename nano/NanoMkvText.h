@@ -152,4 +152,31 @@ inline std::string cueOf(const std::string& codec, const std::string& block) {
     return block.substr(at);
 }
 
+// WebVTT text with its character references read, each once: "&amp;lt;" is the text "&lt;". SubRip has none.
+inline std::string vttText(const std::string& s) {
+    static const struct { const char* ref; const char* text; } kRefs[] = {
+        {"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"},
+        {"&nbsp;", "\xC2\xA0"}, {"&lrm;", "\xE2\x80\x8E"}, {"&rlm;", "\xE2\x80\x8F"}};
+    std::string out;
+    out.reserve(s.size());
+    for (size_t at = 0; at < s.size();) {
+        size_t len = 0;
+        if (s[at] == '&') {
+            for (const auto& r : kRefs) {
+                const size_t n = strlen(r.ref);
+                if (s.compare(at, n, r.ref) != 0) continue;
+                out += r.text;
+                len = n;
+                break;
+            }
+        }
+        if (len == 0) {
+            out += s[at];
+            len = 1;
+        }
+        at += len;
+    }
+    return out;
+}
+
 }  // namespace mkvtext

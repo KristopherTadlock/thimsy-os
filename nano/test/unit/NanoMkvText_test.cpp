@@ -136,3 +136,11 @@ TEST(NanoMkvText, WebVttTextFollowsItsNameAndSettings) {
     EXPECT_EQ("One\nTwo\nThree", cueOf("S_TEXT/WEBVTT", "One\nTwo\nThree"));
     EXPECT_EQ("One\nTwo\nThree", cueOf("S_TEXT/UTF8", "One\nTwo\nThree"));
 }
+
+TEST(NanoMkvText, WebVttReferencesAreRead) {
+    EXPECT_EQ(">> Rock & Roll", vttText("&gt;&gt; Rock &amp; Roll"));
+    EXPECT_EQ("a <b>\xC2\xA0" "c", vttText("a &lt;b&gt;&nbsp;c"));
+    EXPECT_EQ("\xE2\x80\x8E" "1\xE2\x80\x8F", vttText("&lrm;1&rlm;"));
+    EXPECT_EQ("&lt;", vttText("&amp;lt;"));                   // read once
+    EXPECT_EQ("R&B & &copy; &am", vttText("R&B & &copy; &am"));
+}
