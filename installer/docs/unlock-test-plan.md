@@ -115,6 +115,16 @@ force alternative entry combos hunting for it.
   run: that its partitions carry Anbernic's signatures, and that a
   locked unit actually accepts it.** No published checksum exists,
   so record the SHA-256 of the copy used, its source and path.
+  Copy verified read-only 2026-12-28: 3,688,502,338 bytes, SHA-256
+  `250ead15df8a7538c84f844ab01dbf123f3e141e6443edc23ca6f245cd7d2e0b`;
+  PAC header product `ums9620_2h10`, version `1.10`, name
+  `ums9620_2h10_rg_cube`; `vbmeta_a` AVB signature verifies against
+  its embedded RSA-4096 key (algorithm SHA256_RSA4096, rollback
+  index 0, flags 0), fingerprint
+  `UNISOC/ums9620_2h10_native/ums9620_2h10:13/TP1A.220624.014/dell05302211:user/release-keys`,
+  security patch 2023-08-05. That proves internal signing
+  consistency, not that the embedded key is Anbernic's, and not
+  locked-unit acceptance.
   Record the unit's current firmware version first (§1.1): a Cube
   on newer firmware (Anbernic ships up to 1.16) may refuse or fail
   to boot the older 1.10 image (inferred rollback risk). If the
