@@ -9,8 +9,8 @@ LineageOS 21 with TrebleDroid's device support and GammaOS's own additions, all 
 and it stopped following LineageOS in August 2025. This document says how we get the same system from
 LineageOS itself, without losing a feature.
 
-State: design. Nothing here has been compiled or started on a device. **The version (section 1) is
-open and is the owner's to decide**; sections 2 to 8 hold for every version unless they say otherwise.
+State: design. Nothing here has been compiled or started on a device. **The
+version is decided: LineageOS 21.0 first, then 23.2** (owner, 2026-12-29; section 1 says why).
 Evidence was read on 2026-12-29 from the projects' public repositories.
 
 1. [Which LineageOS](#1-which-lineageos)
@@ -58,7 +58,7 @@ repeat the work each quarter, because Android itself no longer supports kernels 
 **The devices.** The Cube has 5.4. Consoles with 4.9 or 4.19 kernels stop at 23.2's check too; 22.2
 warns, and only 21.0 has no such check. One version for all devices is therefore 21.0 today.
 
-**Recommendation: LineageOS 21.0 first**, prepared so that 23.2 can follow.
+**Decided by the owner on 2026-12-29: LineageOS 21.0 first, then 23.2.** The reasons:
 
 - It is a current LineageOS: it gets the same monthly security fixes as 24.0. What we run now stopped
   at June 2025.
@@ -75,7 +75,7 @@ warns, and only 21.0 has no such check. One version for all devices is therefore
 
 Against it: LineageOS says nowhere how long it goes on with 21.0, TrebleDroid's and Andy Yan's
 Android 14 changes are finished work that we would look after, and it is not the newest, which is what
-the owner asked for. That is why it is a question.
+the owner first asked for. So 21.0 is a step on the way: 23.2 follows once it runs.
 
 ## 2. What there is to carry over
 
@@ -189,7 +189,7 @@ Four layers, each pinned, none taken from GammaOS:
 
 | Layer | Where from | Pinned by |
 |---|---|---|
-| LineageOS | `repo` with LineageOS's manifest, branch of the chosen version, only the newest commit of each project | `base/lineage.xml`: LineageOS's list with every project at a full commit id (`repo manifest -r`) |
+| LineageOS | `repo` with LineageOS's manifest, branch `lineage-21.0`, only the newest commit of each project | `base/lineage.xml`: LineageOS's list with every project at a full commit id (`repo manifest -r`) |
 | Device support | TrebleDroid's `device_phh_treble`, `vendor_interfaces`, `treble_app`, `vendor_hardware_overlay` | `base/local.xml`, full commit ids |
 | Changes to Android for many devices | the 260 patches of Andy Yan's `lineage_patches_unified`, branch `lineage-21-td`, commit `b0d95291662e6707af8bcc24458d98f6a6aa33da` | copied into `base/patches/<maker>/<project>/`, authors and licence kept, with the commit they came from. Copied because they are finished work that may disappear |
 | Ours | `patches/thimsy/` | this repository |
@@ -213,7 +213,7 @@ Four layers, each pinned, none taken from GammaOS:
 
 Each step ends in something that can be tested alone, and the next one starts from a system that works.
 
-**A. On today's build.** Useful whatever version is chosen; ordinary updates for users.
+**A. On today's build.** Useful for either version; ordinary updates for users.
 
 1. *Done:* our patch split by topic, checked by a test (section 3), and `fit.py`, which tries it on any LineageOS.
 2. *Done:* Flycast, PPSSPP and Aurora Store start with our own or their makers' settings.
