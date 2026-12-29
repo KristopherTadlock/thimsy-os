@@ -1007,7 +1007,8 @@ partition named `games` there.
 `rcD stop`; every other process TERM, up to 5 s, KILL (FlipBase's lesson:
 a frontend needs time to exit cleanly, and zombies keep files busy); `sync`;
 drives under `/storage` (and the new games drive on
-`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there) then
+`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there), every
+other mount of the data partition (`/root`, which `S00base` binds) and then
 `/storage` unmounted, a mount that will not go remounted read-only. BusyBox init then signals what is left, syncs and
 reboots.
 

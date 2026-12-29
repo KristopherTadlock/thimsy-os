@@ -3588,6 +3588,16 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], [seed], ["/storage"]])
 
+    def test_roots_home_goes_before_the_data_partition(self) -> None:
+        # CU-ARCD-24: S00base binds /root to a folder of /storage. While that mount was left, the file
+        # system was never closed, and every start replayed its journal.
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p4 /root ext4 rw 0 0\n"
+                     "/dev/mmcblk1p6 /storage/1234-ABCD exfat rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n")
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/storage/1234-ABCD"], ["/root"], ["/storage"]])
+
     def test_the_ports_image_goes_before_its_drive(self) -> None:
         # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
         fill = "/run/thimsy-ports/image"
