@@ -42,21 +42,30 @@ public:
         int bytes;
     };
     const std::vector<Gap>& gaps() const { return mGaps; }
-    // How many bytes the last frame that sounded had; 0 before the first one.
-    int frameBytes() const { return mFrameBytes; }
+    // How many bytes a frame of this sound has; 0 while that is not known. A header can stand in damaged bytes
+    // by chance, so it takes two frames of one length, one right after the other.
+    int frameBytes() const { return mSoundBytes; }
 
 private:
     void addGap(size_t at, int bytes) {
         if (mGaps.empty() || mGaps.back().at != at) mGaps.push_back({at, 0});
         mGaps.back().bytes += bytes;
+        mLastBytes = 0;
+    }
+    // A frame of so many bytes gave sound. At 44.1 kHz the frames of one sound differ by two bytes.
+    void addFrame(int bytes) {
+        if (mLastBytes > 0 && bytes >= mLastBytes - 2 && bytes <= mLastBytes + 2) mSoundBytes = bytes;
+        mLastBytes = bytes;
     }
     std::vector<Gap> mGaps;
-    int mFrameBytes = 0;            // see frameBytes()
+    int mLastBytes = 0;             // the last frame's; 0 after a gap
+    int mSoundBytes = 0;            // see frameBytes()
     a52_state_s* mState = nullptr;
     int mRate = 48000;
     std::atomic<bool> mResetWanted{false};
     // liba52 only (NanoAc3.cpp):
     std::vector<uint32_t> mFrame;   // the frame being decoded, with zeros after it
+    int mFrameBytes = 0;            // how long the last frame in it was
     bool mCrcSeen = false;          // a frame of this stream had a right checksum
     int mBadCrcs = 0;               // frames in a row whose checksum was wrong since
 };

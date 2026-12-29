@@ -204,7 +204,7 @@ public:
     // The sound starts anew somewhere in the same track.
     void begin() { mWaiting = 0; mInGap = false; }
     // One decode(): its gaps, the samples it gave (two to a frame of sound) and NanoAc3::frameBytes() after it.
-    // `guess`: frames of sound to a byte by the file's times, for a gap before the first good AC-3 frame.
+    // `guess`: frames of sound to a byte by the file's times, for a gap before a frame's length is known.
     std::vector<Part> place(const std::vector<android::NanoAc3::Gap>& gaps, size_t samples, int frameBytes,
                             double guess);
 

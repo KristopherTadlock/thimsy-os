@@ -605,11 +605,11 @@ TEST(NanoAviSoundGapsTest, LessThanAFrameIsNoDamage) {
     EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
 }
 
-TEST(NanoAviSoundGapsTest, BeforeTheFirstGoodFrameTheFilesTimesCount) {
+TEST(NanoAviSoundGapsTest, WhileAFramesLengthIsUnknownTheFilesTimesCount) {
     NanoAviSoundGaps g;
     EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "");            // less than the longest frame
     EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "s3000 ");
-    // With a frame its length counts: in some films the times are only an average.
+    // Once it is known it counts: in some films the times are only an average.
     EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples, kAc3Bytes, 0.5), "s1536 0-1536 ");
 }
 

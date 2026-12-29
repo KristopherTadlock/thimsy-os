@@ -186,6 +186,18 @@ Frame loudFrame(int acmod = 2, unsigned sounds = 31, unsigned shorts = 0) {
     return finish(w);
 }
 
+// The same sound in a longer frame. `code`: the header's byte for the sample and bit rate; `bytes`: what it means.
+Frame longFrame(unsigned code, int bytes) {
+    Frame f = loudFrame();
+    f[4] = (uint8_t)code;
+    f.resize((size_t)(kBytes - 2));
+    f.resize((size_t)(bytes - 2), 0);
+    const unsigned crc = crc16(f.data() + 2, bytes - 4);
+    f.push_back((uint8_t)(crc >> 8));
+    f.push_back((uint8_t)crc);
+    return f;
+}
+
 // Every block reuses what no block of this frame sent.
 Frame emptyFrame(int acmod = 2, unsigned shorts = 0) {
     Bits w = header(acmod);
@@ -240,13 +252,15 @@ struct AviSound {
     NanoAviSoundGaps gaps;
     Frame rest;
     int64_t sound = 0, silence = 0;   // frames of sound
-    AviSound(const Frame& film, size_t piece, size_t from = 0) {
+    // `guess`: as for NanoAviSoundGaps::place.
+    AviSound(const Frame& film, size_t piece, size_t from = 0, double guess = 1536.0 / kBytes) {
         for (size_t at = from; at < film.size(); at += piece) {
             const size_t end = std::min(at + piece, film.size());
             rest.insert(rest.end(), film.data() + at, film.data() + end);
             const int used = d.decode(rest);
             rest.erase(rest.begin(), rest.begin() + used);
-            for (const NanoAviSoundGaps::Part& p : gaps.place(d.ac3.gaps(), d.pcm.size(), d.ac3.frameBytes(), 12.0)) {
+            for (const NanoAviSoundGaps::Part& p :
+                 gaps.place(d.ac3.gaps(), d.pcm.size(), d.ac3.frameBytes(), guess)) {
                 silence += p.silence;
                 sound += (int64_t)(p.to - p.from) / 2;
             }
@@ -323,6 +337,48 @@ TEST(Ac3DecoderTest, ASeekIntoAHoleKeepsItsTime) {
     const AviSound s(film, 300, from);
     EXPECT_EQ(s.sound, (kFilmFrames - 2) * 1536);
     EXPECT_NEAR((double)(s.sound + s.silence), (double)(film.size() - from) * 12.0, 1.0);
+}
+
+// A film at 448 kbit/s whose hole holds other data instead of zeros, and in it a frame of 128 bytes by chance.
+TEST(Ac3DecoderTest, AChanceFrameInAHoleDoesNotSetItsLength) {
+    constexpr size_t kLong = 1792;
+    constexpr size_t kBefore = 4, kHole = 30, kAll = 40;           // in frames
+    Frame film;
+    for (size_t i = 0; i < kAll; i++) {
+        const Frame f = longFrame(30, (int)kLong);
+        film.insert(film.end(), f.begin(), f.end());
+    }
+    std::fill_n(film.begin() + (std::ptrdiff_t)(kBefore * kLong), kHole * kLong, (uint8_t)0x55);
+    Frame chance = loudFrame();
+    chance.back() ^= 1;                                            // its checksum is not right
+    std::copy(chance.begin(), chance.end(), film.begin() + (std::ptrdiff_t)(kBefore * kLong + 10000));
+    // From the beginning, and from the hole's first byte (Resume): there no checksum was right yet.
+    for (size_t from : {(size_t)0, kBefore * kLong}) {
+        const AviSound s(film, 1500, from, 1536.0 / kLong);
+        // The chance frame itself sounds longer than its 128 bytes stand for, but by less than a frame.
+        EXPECT_NEAR((double)(s.sound + s.silence), (double)((kAll - from / kLong) * 1536), 1536.0) << from;
+        EXPECT_EQ(s.d.ac3.frameBytes(), (int)kLong) << from;
+    }
+}
+
+TEST(Ac3DecoderTest, AFramesLengthIsKnownFromTwoInARow) {
+    const Frame a = longFrame(30, 1792), b = loudFrame();
+    Decoder d;
+    d.decode(a);
+    EXPECT_EQ(d.ac3.frameBytes(), 0);
+    d.decode(a);                                                   // in a call of its own
+    EXPECT_EQ(d.ac3.frameBytes(), 1792);
+    d.ac3.reset();                                                 // a seek: still the same sound
+    const Frame other(50, 0x55);
+    d.decode(join({other, b, other, b, other}));
+    EXPECT_EQ(d.ac3.frameBytes(), 1792);                           // not one right after the other
+    d.decode(join({b, b}));
+    EXPECT_EQ(d.ac3.frameBytes(), kBytes);
+
+    // 44.1 kHz: two lengths in turn.
+    Decoder cd;
+    cd.decode(join({longFrame(0x40 | 30, 1950), longFrame(0x40 | 31, 1952)}));
+    EXPECT_EQ(cd.ac3.frameBytes(), 1952);
 }
 
 TEST(Ac3DecoderTest, WholeFramesSoundAndAPartialOneWaits) {

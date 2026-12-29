@@ -126,6 +126,7 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         memcpy(frame, buf, (size_t)flen);
         if (flen < mFrameBytes) memset(frame + flen, 0, (size_t)(mFrameBytes - flen));
         mFrameBytes = flen;
+        addFrame(flen);
         consumed += flen;
 
         // Downmix to stereo, normalize level, no bias.

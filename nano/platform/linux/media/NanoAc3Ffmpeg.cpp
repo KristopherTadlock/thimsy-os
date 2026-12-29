@@ -220,7 +220,7 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         const size_t before = out.size();
         decodeFrames(mState, buf, total, out);
         if (out.size() == before) addGap(before, total);
-        else mFrameBytes = total;
+        else addFrame(total);
         consumed += total;
     }
     return consumed;
