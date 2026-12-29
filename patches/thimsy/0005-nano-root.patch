@@ -25554,10 +25554,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..721ad6da8fe
+index 00000000000..a46722f74c9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1277 @@
+@@ -0,0 +1,1285 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26298,8 +26298,16 @@ index 00000000000..721ad6da8fe
 +    // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
 +    // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
 +    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
-+    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
++    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android. A ROM on
++    // a network share is Nano's own check on both (nanoshare::pathShare): without its share it is not
++    // launched, and the home shows.
 +    virtual bool quickResumeReady(const std::string& rom) = 0;
++    // quickResumeStaysArmed: whether the prime may stay armed while the home shows, so that a game whose
++    // share did not come is resumed at a later start. Linux: yes, the saved record stays with it until
++    // the next launch, and sys.gammaos.nano.qr_share_missing keeps this boot from trying again. The
++    // firmware: no, a stray home request starts RetroArch while qr_prepared is 1
++    // (OWNER_DECISIONS_43.md fix-review2-5); the save state stays, as after a cancel with Back.
++    virtual bool quickResumeStaysArmed() = 0;
 +    // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
 +    // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
 +    // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
@@ -47947,10 +47955,10 @@ index 00000000000..44a1a3d353a
 +}  // namespace nanoshade
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
 new file mode 100644
-index 00000000000..89eb01f0a1a
+index 00000000000..50c65e2f76e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,425 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -48235,16 +48243,39 @@ index 00000000000..89eb01f0a1a
 +    return nanoseam::sharesecrets::mountRoot() + "/" + name;
 +}
 +
-+bool isShareMounted(const std::string& name) {
-+    if (name.empty()) return false;
-+    FILE* f = fopen("/proc/self/mountinfo", "re");
-+    if (!f) return false;
++// The kernel's mount table ("" when unreadable).
++static std::string readMountInfo() {
 +    std::string text;
++    FILE* f = fopen("/proc/self/mountinfo", "re");
++    if (!f) return text;
 +    char buf[4096];
 +    size_t n;
 +    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
 +    fclose(f);
-+    return mountInfoHasMountPoint(text, shareMountPoint(name));
++    return text;
++}
++
++bool isShareMounted(const std::string& name) {
++    if (name.empty()) return false;
++    return mountInfoHasMountPoint(readMountInfo(), shareMountPoint(name));
++}
++
++// The name of the share `path` lies on, "" when it is on none.
++static std::string shareNameOf(const std::string& path) {
++    const std::string root = shareMountPoint("");   // with its slash
++    if (path.compare(0, root.size(), root) != 0) return std::string();
++    return path.substr(root.size(), path.find('/', root.size()) - root.size());
++}
++
++PathShare pathShareIn(const std::string& path, const std::string& mountinfo) {
++    const std::string name = shareNameOf(path);
++    if (name.empty() || mountInfoHasMountPoint(mountinfo, shareMountPoint(name))) return PathShare::kReady;
++    return otherShareNamed(name, 0, true) != 0 ? PathShare::kAwaited : PathShare::kOff;
++}
++
++PathShare pathShare(const std::string& path) {
++    if (shareNameOf(path).empty()) return PathShare::kReady;   // no file is read for these
++    return pathShareIn(path, readMountInfo());
 +}
 +
 +std::string shareProblem(const ShareConfig& cfg) {
@@ -48355,10 +48386,10 @@ index 00000000000..89eb01f0a1a
 +}  // namespace nanoshare
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
 new file mode 100644
-index 00000000000..3c8c4e51aff
+index 00000000000..081339c400b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,206 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -48523,6 +48554,18 @@ index 00000000000..3c8c4e51aff
 +
 +// The same check on mountinfo text; the kernel writes a space in a path as \040.
 +bool mountInfoHasMountPoint(const std::string& mountinfo, const std::string& mountPoint);
++
++// Whether the share a file lies on is there (Quick Resume at boot, before the network is up). From the
++// kernel's mount table and the shares' keys only: never the file or its server.
++enum class PathShare {
++    kReady,     // on no share, or its share is mounted
++    kAwaited,   // its share is switched on and not mounted yet
++    kOff,       // its share is switched off or deleted: it does not come by itself
++};
++PathShare pathShare(const std::string& path);
++
++// The same on mountinfo text.
++PathShare pathShareIn(const std::string& path, const std::string& mountinfo);
 +
 +// Everything wrong with this share that would stop it mounting, as a short sentence, or "" when it
 +// looks complete. Used to explain a greyed-out Enable rather than letting the mount fail silently.
