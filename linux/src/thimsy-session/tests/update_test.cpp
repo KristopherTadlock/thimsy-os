@@ -185,6 +185,10 @@ class UpdateModuleTest : public testing::Test {
         menuShown();
         host->tick();
     }
+    void drivesChange() {
+        services.store().set(update::kVolumesKey, std::to_string(++serial_));
+        host->keyChanged(update::kVolumesKey);
+    }
     std::vector<std::string> steps() const {
         std::vector<std::string> out;
         for (const SpawnSpec& s : services.spawned) out.push_back(s.argv[1]);
@@ -193,6 +197,7 @@ class UpdateModuleTest : public testing::Test {
 
     FakeServices services;
     std::unique_ptr<ModuleHost> host;
+    int serial_ = 0;
     const std::string file = "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar";
 };
 
@@ -323,6 +328,45 @@ TEST_F(UpdateModuleTest, AChildThatDiesWithoutItsStateLeavesFailed) {
     services.store().set(update::kStateKey, "failed:device");
     services.finish(701, 1);
     EXPECT_EQ("failed:device", services.store().get(update::kStateKey));
+}
+
+// The games drive is mounted at about the menu's first frame: a settle that comes too early for it runs again.
+TEST_F(UpdateModuleTest, FilesLeftAreClearedOnceTheGamesDriveIsThere) {
+    startHost();
+    drivesChange();
+    EXPECT_TRUE(services.spawned.empty());   // the menu first
+    menuShown();
+    services.finish(700, update::kFilesLeft);
+    EXPECT_EQ(1u, services.spawned.size());
+    drivesChange();   // another drive
+    ASSERT_EQ(2u, services.spawned.size());
+    drivesChange();   // the games drive, while that one looks
+    EXPECT_EQ(2u, services.spawned.size());
+    services.finish(701, update::kFilesLeft);
+    ASSERT_EQ(3u, services.spawned.size());
+    services.finish(702, 0);
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle", "settle", "settle"}), steps());
+}
+
+TEST_F(UpdateModuleTest, AStartWithNoUpdateBehindItSettlesOnceWhateverTheDrivesDo) {
+    startHost();
+    menuShown();
+    drivesChange();
+    services.finish(700, 0);
+    drivesChange();
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle"}), steps());
+}
+
+// An apply clears what an earlier update left by itself, and its own files must stay.
+TEST_F(UpdateModuleTest, FilesLeftWaitWhileAnUpdateIsWritten) {
+    startHost();
+    menuShown();
+    services.finish(700, update::kFilesLeft);
+    ASSERT_EQ("ok", request("31:update:" + file));
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle", "apply"}), steps());
 }
 
 TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {

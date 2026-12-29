@@ -80,7 +80,7 @@ class UpdateModule : public Module {
     const char* name() const override { return "Update"; }
 
     void declare(Declarations& d) override {
-        d.verb(update::kVerb).watch(update::kMenuShownKey).watch(update::kNanoCrashesKey);
+        d.verb(update::kVerb).watch(update::kMenuShownKey).watch(update::kNanoCrashesKey).watch(update::kVolumesKey);
     }
 
     bool start(Context& ctx) override {
@@ -93,6 +93,10 @@ class UpdateModule : public Module {
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
         if (key == update::kMenuShownKey && value == "1") bootStep(ctx);
+        if (key == update::kVolumesKey) {
+            drivesChanged_ = true;
+            clearFiles(ctx);
+        }
         if (key == update::kNanoCrashesKey && trial_ && !keeping_) nanoCrashed(ctx, atoi(value.c_str()));
     }
 
@@ -235,10 +239,21 @@ class UpdateModule : public Module {
         runStep(ctx, "commit");
     }
 
+    // The last step left the update's files on the games drive, and the drives have changed since it began.
+    void clearFiles(Context& ctx) {
+        if (filesLeft_ && drivesChanged_ && bootPid_ == 0 && applyPid_ == 0) runStep(ctx, "settle");
+    }
+
     void runStep(Context& ctx, const char* step) {
+        filesLeft_ = drivesChanged_ = false;
         const pid_t pid = run(ctx, {step}, [this, step](Context& c, int code) {
             bootPid_ = 0;
             c.dozeReasonChanged();
+            if (code == update::kFilesLeft) {
+                filesLeft_ = true;
+                clearFiles(c);
+                return;
+            }
             if (code != 0) c.log(std::string("thimsy-update ") + step + " exited " + std::to_string(code));
         });
         if (pid < 0) {
@@ -255,6 +270,8 @@ class UpdateModule : public Module {
     bool bootDone_ = false;
     int looks_ = 0;            // for the services' marks, without finding them
     bool trialOpen_ = false;   // a trial boot whose menu has shown and whose commit has not begun
+    bool filesLeft_ = false;       // the update's files are still on the games drive
+    bool drivesChanged_ = false;   // since the last step began
     pid_t applyPid_ = 0;
     pid_t bootPid_ = 0;
 };

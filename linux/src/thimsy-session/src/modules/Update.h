@@ -20,6 +20,9 @@
 //     once its first flip has landed), once per session: on a boot that is no trial "thimsy-update
 //     settle" ends an update that is over (its files on the games drive, the spare boot entry) and says
 //     how it went in sys.thimsy.update.result.
+//     The drives are checked and mounted at about that time, so the games drive may not be there yet:
+//     thimsy-update then exits with kFilesLeft, and "settle" runs once more at each change of the drives
+//     until the files are gone. A boot with no update behind it runs it once, whatever the drives do.
 //   - On a trial boot (thimsy.slot=next on the command line, which boot.cmd adds) "thimsy-update
 //     commit" makes the new system the card's, but not at the menu: drivers and services start after
 //     it (rcD), and one that brings the system down there must leave a trial that falls back. The
@@ -60,6 +63,8 @@ constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";
 constexpr const char* kNoBackupKey = "sys.thimsy.update.nobackup";
 constexpr const char* kNanoCrashesKey = "sys.thimsy.nano.crashes";   // the session's, since the boot
 constexpr int kCrashesMost = 3;   // on a trial boot
+constexpr const char* kVolumesKey = "sys.thimsy.volumes.serial";   // the session's: the list of drives changed
+constexpr int kFilesLeft = 3;   // the exit status of a settle or commit that did not find the games drive
 // How long the system runs on after the last of them before a trial is kept, how often their marks are
 // looked for until then (on a trial boot only), and how long a shutdown waits for a commit.
 constexpr Ms kQuietMs = 10000;
