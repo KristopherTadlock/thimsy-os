@@ -52615,6 +52615,162 @@ index 00000000000..6d985a4c6cd
 +
 +}  // namespace nanosoc
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h b/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h
+new file mode 100644
+index 00000000000..cebf02ec82b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoStartupWork.h
+@@ -0,0 +1,150 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Startup work that Nano's worker does before the render thread asks for it (NanoMenuRender.cpp's
++// StartupPreload): the menu icons shrunk to the panel, and files parsed by whichever thread is free. The
++// results are the ones the render thread would make itself, by the same code; only the thread differs.
++// No Android or NanoMenu dependencies, so host tests can use it.
++#pragma once
++
++#include <atomic>
++#include <condition_variable>
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <mutex>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace startupwork {
++
++// Box-average downscale of an RGBA image to (dw x dh). Used to right-size icon
++// textures to the panel before upload (the source art is 256/512 but is drawn
++// far smaller on a 1024x768 panel).
++inline void boxDownscaleRGBA(const uint8_t* src, int sw, int sh, int dw, int dh, std::vector<uint8_t>& dst) {
++    dst.resize((size_t)dw * dh * 4);
++    for (int y = 0; y < dh; y++) {
++        int sy0 = y * sh / dh, sy1 = (y + 1) * sh / dh; if (sy1 <= sy0) sy1 = sy0 + 1;
++        for (int x = 0; x < dw; x++) {
++            int sx0 = x * sw / dw, sx1 = (x + 1) * sw / dw; if (sx1 <= sx0) sx1 = sx0 + 1;
++            uint32_t r = 0, g = 0, b = 0, a = 0, cnt = 0;
++            for (int yy = sy0; yy < sy1 && yy < sh; yy++)
++                for (int xx = sx0; xx < sx1 && xx < sw; xx++) {
++                    const uint8_t* p = src + ((size_t)yy * sw + xx) * 4;
++                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; cnt++;
++                }
++            uint8_t* d = dst.data() + ((size_t)y * dw + x) * 4;
++            if (cnt) { d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt; d[3] = a / cnt; }
++            else     { d[0] = d[1] = d[2] = 0; d[3] = 255; }
++        }
++    }
++}
++
++// The image shrunk so that its longer side is maxSize, and its new size; false, and nothing made, when it
++// fits already or maxSize is 0 (no limit).
++inline bool shrinkIcon(const uint8_t* pixels, int width, int height, int maxSize, std::vector<uint8_t>* out,
++                       int* outW, int* outH) {
++    if (maxSize <= 0 || (width <= maxSize && height <= maxSize)) return false;
++    int dw = width, dh = height;
++    if (width >= height) { dw = maxSize; dh = (int)((long)height * maxSize / width); }
++    else                 { dh = maxSize; dw = (int)((long)width * maxSize / height); }
++    if (dw < 1) dw = 1;
++    if (dh < 1) dh = 1;
++    boxDownscaleRGBA(pixels, width, height, dw, dh, *out);
++    *outW = dw;
++    *outH = dh;
++    return true;
++}
++
++// A number the worker needs and the render thread learns later (the icons' size, known with the screen's).
++// wait() returns it, or 0 once giveUp() has said that it is not coming in time.
++class Later {
++public:
++    void set(int v) { put(v); }
++    void giveUp() { put(0); }
++    int wait() {
++        std::unique_lock<std::mutex> l(m_);
++        cv_.wait(l, [this] { return known_; });
++        return v_;
++    }
++
++private:
++    void put(int v) {
++        {
++            std::lock_guard<std::mutex> l(m_);
++            if (known_) return;   // the first word counts
++            known_ = true;
++            v_ = v;
++        }
++        cv_.notify_all();
++    }
++    std::mutex m_;
++    std::condition_variable cv_;
++    bool known_ = false;
++    int v_ = 0;
++};
++
++// Files to read and parse, shared by the threads that call help(): each file is done once, by the thread
++// that comes to it first. take() does what is left on its own thread, waits at most for the file another
++// one is at, and gives the results in the files' order. So taking them is never slower than parsing them
++// all there, whether the worker has finished, is halfway or never ran.
++template <class Result>
++class SharedFiles {
++public:
++    using List = std::function<std::vector<std::string>()>;
++    using Parse = std::function<Result(const std::string& path)>;
++    SharedFiles(List list, Parse parse) : list_(std::move(list)), parse_(std::move(parse)) {}
++
++    void help() {
++        {
++            std::lock_guard<std::mutex> l(m_);
++            if (!listed_) {
++                files_ = list_();
++                results_.resize(files_.size());
++                listed_ = true;
++            }
++        }
++        for (size_t i; (i = next_.fetch_add(1)) < files_.size();) {
++            results_[i] = parse_(files_[i]);
++            std::lock_guard<std::mutex> l(m_);
++            if (++done_ == files_.size()) cv_.notify_all();
++        }
++    }
++
++    std::vector<Result> take(std::vector<std::string>* files = nullptr) {
++        help();
++        std::unique_lock<std::mutex> l(m_);
++        cv_.wait(l, [this] { return done_ == files_.size(); });
++        if (files) *files = files_;
++        return std::move(results_);
++    }
++
++private:
++    List list_;
++    Parse parse_;
++    std::mutex m_;
++    std::condition_variable cv_;
++    bool listed_ = false;
++    std::vector<std::string> files_;
++    std::vector<Result> results_;
++    std::atomic<size_t> next_{0};
++    size_t done_ = 0;
++};
++
++}  // namespace startupwork
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
 new file mode 100644
 index 00000000000..3f3ed3325a9
@@ -54634,10 +54790,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..0ae9b266555
+index 00000000000..a5b6a34cee4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,953 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55201,7 +55357,65 @@ index 00000000000..0ae9b266555
 +    return names.empty() ? names : "^(.*)\\.(?:" + names + ")$";
 +}
 +
++// Whitespace-normalize an am string to single spaces (newlines/tabs -> space).
++std::string normalizeWs(const std::string& in) {
++    std::string s; bool sp = false;
++    for (char c : in) {
++        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { sp = true; }
++        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
++    }
++    return s;
++}
++
 +}  // namespace
++
++void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out) {
++    njson::Value root;
++    if (!njson::parse(text, &root) || !root.isObject()) return;
++    const njson::Value* plat = root.find("platform");
++    std::string platName = plat ? plat->getString("name") : "";
++    std::string platRegex = plat ? plat->getString("acceptedFilenameRegex") : "";
++    std::string platId = plat ? plat->getString("uniqueId") : "";
++    const njson::Value* players = root.find("playerList");
++    if (!players || !players->isArray()) return;
++    for (const auto& pv : players->arr) {
++        if (!pv.isObject()) continue;
++        CatalogEntry e;
++        e.platform = platName;
++        e.platformId = platId;
++        e.player = pv.getString("name");
++        e.amArgs = normalizeWs(pv.getString("amStartArguments"));
++        e.playerRegex = pv.getString("acceptedFilenameRegex");
++        e.platformRegex = platRegex;
++        if (e.player.empty() || e.amArgs.empty()) continue;
++        // The catalog lists every libretro core up to three times (the
++        // RetroArch / RetroArch 32 / RetroArch 64 player variants). Keep
++        // ONLY the 64-bit build (com.retroarch.aarch64): nano's native
++        // LibretroRunner dlopen()s aarch64 cores, so the universal and the
++        // 32-bit variants are pure duplicates here (the single 32-bit-only
++        // core in the whole set could never load anyway).
++        {
++            std::string pkg;
++            size_t np = e.amArgs.find("-n ");
++            if (np != std::string::npos) {
++                size_t s = np + 3;
++                size_t epos = e.amArgs.find_first_of(" /", s);
++                pkg = e.amArgs.substr(s, epos == std::string::npos
++                                             ? std::string::npos : epos - s);
++            }
++            if (pkg.rfind("com.retroarch", 0) == 0
++                && pkg != "com.retroarch.aarch64") continue;
++        }
++        // Players are named "<uid> - <player>" in the catalog; the picker
++        // label already leads with the platform display name, so drop the
++        // redundant uid prefix ("ps2 - Aethersx2" -> "Aethersx2").
++        if (!platId.empty() && e.player.size() > platId.size() + 3
++            && strncasecmp(e.player.c_str(), platId.c_str(), platId.size()) == 0
++            && e.player.compare(platId.size(), 3, " - ") == 0)
++            e.player = e.player.substr(platId.size() + 3);
++        out->push_back(std::move(e));
++    }
++}
 +
 +void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
 +                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts) {
@@ -55535,10 +55749,10 @@ index 00000000000..0ae9b266555
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..2b3d0f8fcb6
+index 00000000000..0c6c5061f1b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,437 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55781,6 +55995,11 @@ index 00000000000..2b3d0f8fcb6
 +    std::string playerRegex;    // player acceptedFilenameRegex
 +    std::string platformRegex;  // platform acceptedFilenameRegex
 +};
++
++// Adds the players of one of the catalog's files (a Daijishou platform's JSON), in its order. The platform's
++// name is "" where the file has none: the caller has the words for it. No state of its own, so several
++// threads may read files at a time. A file that is no such JSON adds nothing.
++void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out);
 +
 +// Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
 +// own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
