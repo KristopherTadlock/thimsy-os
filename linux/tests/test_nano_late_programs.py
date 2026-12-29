@@ -39,6 +39,19 @@ def missing(text, late):
     return out
 
 
+def unguarded(text, late):
+    """The lines of the lists of programs with a late one in, whose loop binds each without a look at
+    whether it is made: glUseProgram(0) and a uniform for no program, a GL error for each of them."""
+    out = []
+    for m in re.finditer(r"progs\[\] = \{([^}]*)\}", text):
+        if not any("m" + name in m.group(1) for name in late):
+            continue
+        bind = text.find("glUseProgram(progs[i])", m.end())
+        if not re.search(r"if \(!?progs\[i\]\)", text[m.end():bind]):
+            out.append(text.count("\n", 0, m.start()) + 1)
+    return out
+
+
 class LatePrograms(unittest.TestCase):
     def setUp(self):
         head = (NANO / "NanoMenu.h").read_text(encoding="utf-8")
@@ -51,9 +64,25 @@ class LatePrograms(unittest.TestCase):
                          [(n, n) for n in self.late])
 
     def test_every_draw_asks_first(self):
-        for f in sorted(NANO.glob("NanoMenu*.cpp")):
+        # Not only NanoMenu*.cpp: NanoMenu's functions are in a dozen other files too.
+        for f in sorted(NANO.glob("*.cpp")):
             with self.subTest(f.name):
                 self.assertEqual(missing(f.read_text(encoding="utf-8"), self.late), [])
+
+    def test_a_loop_over_the_programs_leaves_out_those_not_made(self):
+        found = 0
+        for f in sorted(NANO.glob("*.cpp")):
+            text = f.read_text(encoding="utf-8")
+            with self.subTest(f.name):
+                self.assertEqual(unguarded(text, self.late), [])
+            found += text.count("mFxProgram, mXmbProgram}")
+        self.assertGreater(found, 0)
+
+    def test_a_loop_that_does_not_is_found(self):
+        loop = "    const GLuint progs[] = {mShaderProgram, %s};\n    for (;;) {\n%s        glUseProgram(progs[i]);\n    }\n"
+        self.assertEqual(unguarded(loop % ("mFxProgram", ""), self.late), [1])
+        self.assertEqual(unguarded(loop % ("mFxProgram", "        if (!progs[i]) continue;\n"), self.late), [])
+        self.assertEqual(unguarded(loop % ("mTextProgram", ""), self.late), [])
 
     def test_a_draw_that_does_not_ask_is_found(self):
         draw = "void NanoMenu::a() {\n%s    glUseProgram(mFxProgram);\n%s}\n"
