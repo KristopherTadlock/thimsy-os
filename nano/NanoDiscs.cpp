@@ -579,11 +579,14 @@ int readLdci(const std::string& path, long long* time) {
 
 // ---- Nano's own record ----
 
+// A card as apps see it, and as root reaches it.
+constexpr char kCards[] = "/storage/", kRawCards[] = "/mnt/media_rw/";
+
 std::string recordKey(const std::string& m3uPath) {
     std::string p = m3uPath;
     if (startsWith(p, "/sdcard/")) p = "/data/media/0/" + p.substr(8);
     else if (startsWith(p, "/storage/emulated/0/")) p = "/data/media/0/" + p.substr(20);
-    else if (startsWith(p, "/mnt/media_rw/")) p = "/storage/" + p.substr(14);
+    else if (startsWith(p, kRawCards)) p = kCards + p.substr(sizeof(kRawCards) - 1);
     return folded(p);
 }
 
@@ -660,8 +663,8 @@ std::string withDisc(const std::string& recordText, const std::string& m3uPath, 
             Recorded r = recordedEntry(recordText, other);
             LdciWrite o;
             o.sorted = true;
-            o.statePath = startsWith(other, "/storage/") && startsWith(w->statePath, "/mnt/media_rw/")
-                                  ? "/mnt/media_rw/" + other.substr(9) : other;   // recordKey's, undone
+            o.statePath = startsWith(other, kCards) && startsWith(w->statePath, kRawCards)
+                                  ? kRawCards + other.substr(sizeof(kCards) - 1) : other;   // recordKey's, undone
             o.savedDisc = r.stateDisc = r.disc;
             o.savedTime = r.stateTime;
             const int on = w->ldciTime > 0
