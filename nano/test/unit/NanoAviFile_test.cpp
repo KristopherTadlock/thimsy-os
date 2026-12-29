@@ -540,6 +540,79 @@ TEST_F(NanoAviFileTest, SoundAfterADamagedPieceKeepsItsTime) {
     EXPECT_EQ(avi.soundStart(0, 1.5, 7).first, -1);               // the last piece was the damaged one
 }
 
+// Up to the track's next piece, whatever lies between; for one that cannot be read.
+TEST_F(NanoAviFileTest, HowLongAPieceOfSoundIs) {
+    Movi m;
+    m.add("01wb", Bytes(8000, 1), true);
+    m.add("02wb", Bytes(8000, 2), true);
+    m.add("00dc", key(), true);
+    m.add("01wb", Bytes(4000, 1), true);
+    m.add("01wb", Bytes(8000, 1), true);
+    ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3(), mp3()}, m)));
+    ASSERT_EQ(tracks(), "01v00");
+    EXPECT_NEAR(avi.soundSec(0), 0.5, 1e-9);
+    EXPECT_NEAR(avi.soundSec(3), 0.25, 1e-9);
+    EXPECT_EQ(avi.soundSec(1), 0.0);                              // nothing comes after it
+    EXPECT_EQ(avi.soundSec(4), 0.0);
+}
+
+// ---- damaged AC-3 sound (with the real decoder: platform/linux/tests/ac3decoder_test.cpp) ----
+
+using Gaps = std::vector<android::NanoAc3::Gap>;
+constexpr int kAc3Bytes = 1792;                                   // a frame at 448 kbit/s
+constexpr size_t kAc3Samples = 1536 * 2;
+
+// The parts as text: "s<frames of silence>" and "<from>-<to>" in frames of sound.
+std::string partsOf(NanoAviSoundGaps& g, const Gaps& gaps, size_t samples, int frameBytes = kAc3Bytes,
+                    double guess = 0.0) {
+    std::string s;
+    for (const NanoAviSoundGaps::Part& p : g.place(gaps, samples, frameBytes, guess)) {
+        if (p.silence > 0) s += "s" + std::to_string(p.silence) + " ";
+        if (p.to > p.from) s += std::to_string(p.from / 2) + "-" + std::to_string(p.to / 2) + " ";
+    }
+    return s;
+}
+
+TEST(NanoAviSoundGapsTest, WithoutDamageThereIsNoSilence) {
+    NanoAviSoundGaps g;
+    EXPECT_EQ(partsOf(g, {}, 2 * kAc3Samples), "0-3072 ");
+    EXPECT_EQ(partsOf(g, {}, 0), "");                             // the piece only goes on with a frame
+    EXPECT_EQ(partsOf(g, {}, kAc3Samples, kAc3Bytes / 2), "0-1536 ");   // another bit rate
+}
+
+TEST(NanoAviSoundGapsTest, AHoleInsideOnePieceIsSilentInItsPlace) {
+    NanoAviSoundGaps g;
+    EXPECT_EQ(partsOf(g, {{kAc3Samples, 2 * kAc3Bytes}}, 3 * kAc3Samples), "0-1536 s3072 1536-4608 ");
+}
+
+TEST(NanoAviSoundGapsTest, AHoleOverSeveralPieces) {
+    // It begins and ends inside a piece, and the pieces are not whole frames: three and a half in all.
+    NanoAviSoundGaps g;
+    EXPECT_EQ(partsOf(g, {{kAc3Samples, kAc3Bytes / 2}}, kAc3Samples), "0-1536 ");   // perhaps a frame's rest
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s2304 ");
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s1536 ");
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples), "s1536 0-1536 ");
+    EXPECT_EQ(partsOf(g, {}, kAc3Samples), "0-1536 ");
+}
+
+TEST(NanoAviSoundGapsTest, LessThanAFrameIsNoDamage) {
+    // A seek or a cut in the film that lands inside a frame, and bytes between frames: they do not add up.
+    NanoAviSoundGaps g;
+    for (int i = 0; i < 5; i++) EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, kAc3Samples), "0-1536 ");
+    // What waited before a seek does not count after it.
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
+    g.begin();
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
+}
+
+TEST(NanoAviSoundGapsTest, BeforeTheFirstGoodFrameTheFilesTimesCount) {
+    NanoAviSoundGaps g;
+    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "");            // less than the longest frame
+    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "s3000 ");
+    // With a frame its length counts: in some films the times are only an average.
+    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples, kAc3Bytes, 0.5), "s1536 0-1536 ");
+}
+
 // ---- time ----
 
 TEST_F(NanoAviFileTest, SoundWithAChangingBitRateKeepsItsTime) {

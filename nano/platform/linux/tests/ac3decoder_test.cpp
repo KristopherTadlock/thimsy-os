@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <initializer_list>
 #include <thread>
 #include <vector>
@@ -30,6 +31,7 @@
 #include <gtest/gtest.h>
 
 #include "NanoAc3.h"
+#include "NanoAviFile.h"
 
 namespace {
 
@@ -232,7 +234,96 @@ struct Decoder {
     }
 };
 
+// The sound of an .avi film as NanoAviDemux plays it: in pieces that do not know of frames.
+struct AviSound {
+    Decoder d;
+    NanoAviSoundGaps gaps;
+    Frame rest;
+    int64_t sound = 0, silence = 0;   // frames of sound
+    AviSound(const Frame& film, size_t piece, size_t from = 0) {
+        for (size_t at = from; at < film.size(); at += piece) {
+            const size_t end = std::min(at + piece, film.size());
+            rest.insert(rest.end(), film.data() + at, film.data() + end);
+            const int used = d.decode(rest);
+            rest.erase(rest.begin(), rest.begin() + used);
+            for (const NanoAviSoundGaps::Part& p : gaps.place(d.ac3.gaps(), d.pcm.size(), d.ac3.frameBytes(), 12.0)) {
+                silence += p.silence;
+                sound += (int64_t)(p.to - p.from) / 2;
+            }
+        }
+    }
+};
+
+Frame filmOf(int frames) {
+    Frame all;
+    for (int i = 0; i < frames; i++) {
+        const Frame f = loudFrame();
+        all.insert(all.end(), f.begin(), f.end());
+    }
+    return all;
+}
+
+constexpr int kFilmFrames = 24;
+constexpr int64_t kFilmTime = kFilmFrames * 1536;
+const size_t kPieces[] = {50, 100, 128, 300, 1000, 5000};   // less than a frame up to the whole film
+
 }  // namespace
+
+TEST(Ac3DecoderTest, AnUndamagedFilmGetsNoSilence) {
+    const Frame film = filmOf(kFilmFrames);
+    for (size_t piece : kPieces) {
+        const AviSound whole(film, piece);
+        EXPECT_EQ(whole.sound, kFilmTime) << piece;
+        EXPECT_EQ(whole.silence, 0) << piece;
+        // Nor after a seek, which mostly lands inside a frame.
+        for (size_t from = piece; from < film.size(); from += piece)
+            EXPECT_EQ(AviSound(film, piece, from).silence, 0) << piece << " from " << from;
+    }
+}
+
+TEST(Ac3DecoderTest, AFilmWithAHoleKeepsItsTime) {
+    // Holes that begin and end anywhere in a frame, inside one piece and over several.
+    for (size_t piece : kPieces) {
+        for (size_t at = 2 * kBytes; at < 3 * kBytes; at += 9) {
+            for (size_t size : {20, 128, 200, 700, 1500}) {
+                Frame film = filmOf(kFilmFrames);
+                std::fill_n(film.begin() + (std::ptrdiff_t)at, size, (uint8_t)0);
+                const AviSound s(film, piece);
+                // A few bytes can be counted twice where a piece ends in the frame the hole begins in.
+                EXPECT_NEAR((double)(s.sound + s.silence), (double)kFilmTime, 100.0)
+                    << piece << ": " << size << " at " << at;
+            }
+        }
+    }
+}
+
+TEST(Ac3DecoderTest, ADamagedFrameIsNotMadeUpForTwice) {
+    // The decoder already made it silent, and passes over most of its bytes one by one.
+    Frame film = filmOf(kFilmFrames);
+    std::fill_n(film.begin() + 2 * kBytes + 20, kBytes - 20 + 4, (uint8_t)0);   // and the next one's header
+    const AviSound s(film, 1000);
+    EXPECT_EQ(s.sound, kFilmTime - 1536);
+    EXPECT_EQ(s.silence, 1536);
+}
+
+TEST(Ac3DecoderTest, AHoleToTheEndOfTheFilmIsSilent) {
+    Frame film = filmOf(kFilmFrames);
+    std::fill(film.begin() + 5 * kBytes, film.end(), (uint8_t)0);
+    const AviSound s(film, 300);
+    EXPECT_EQ(s.sound, 5 * 1536);
+    EXPECT_NEAR((double)s.silence, (double)(kFilmTime - s.sound), 100.0);   // the last six bytes wait for more
+}
+
+TEST(Ac3DecoderTest, ASeekIntoAHoleKeepsItsTime) {
+    // Longer than the longest frame: no good one was heard, so nothing else tells it from a frame's rest.
+    constexpr int kHole = 40;
+    Frame film = filmOf(kFilmFrames + kHole);
+    std::fill_n(film.begin() + 2 * kBytes, kHole * kBytes, (uint8_t)0);
+    const size_t from = 3 * 300;
+    const AviSound s(film, 300, from);
+    EXPECT_EQ(s.sound, (kFilmFrames - 2) * 1536);
+    EXPECT_NEAR((double)(s.sound + s.silence), (double)(film.size() - from) * 12.0, 1.0);
+}
 
 TEST(Ac3DecoderTest, WholeFramesSoundAndAPartialOneWaits) {
     Decoder d;

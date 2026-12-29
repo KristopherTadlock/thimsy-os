@@ -179,6 +179,7 @@ void NanoAc3::free() {
 }
 
 int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate) {
+    mGaps.clear();
     if (!mState || !data || len < 7) return 0;
     if (mResetWanted.exchange(false)) avcodec_flush_buffers(mState->ctx);
     int consumed = 0;
@@ -187,6 +188,7 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         const int left = len - consumed;
         nanolinux::media::Ac3Header h;
         if (!nanolinux::media::parseAc3Header(buf, left, &h) || h.dependent) {
+            addGap(out.size(), 1);
             consumed++;   // not a frame boundary: resync one byte on, as the liba52 one does
             continue;
         }
@@ -215,7 +217,10 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         if (partial) break;
         mRate = h.sampleRate;
         outRate = h.sampleRate;
+        const size_t before = out.size();
         decodeFrames(mState, buf, total, out);
+        if (out.size() == before) addGap(before, total);
+        else mFrameBytes = total;
         consumed += total;
     }
     return consumed;

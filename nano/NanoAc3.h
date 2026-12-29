@@ -7,6 +7,7 @@
 #define GAMMAOS_NANO_AC3_H
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -34,13 +35,28 @@ public:
     // liba52; on Linux FFmpeg conceals what it can).
     int decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate);
 
+    // Bytes the last decode() took and gave no sound for, not even silence: they belong to no frame, or to one
+    // the decoder refused. `at`: the place in `out` where their sound is missing.
+    struct Gap {
+        size_t at;
+        int bytes;
+    };
+    const std::vector<Gap>& gaps() const { return mGaps; }
+    // How many bytes the last frame that sounded had; 0 before the first one.
+    int frameBytes() const { return mFrameBytes; }
+
 private:
+    void addGap(size_t at, int bytes) {
+        if (mGaps.empty() || mGaps.back().at != at) mGaps.push_back({at, 0});
+        mGaps.back().bytes += bytes;
+    }
+    std::vector<Gap> mGaps;
+    int mFrameBytes = 0;            // see frameBytes()
     a52_state_s* mState = nullptr;
     int mRate = 48000;
     std::atomic<bool> mResetWanted{false};
     // liba52 only (NanoAc3.cpp):
     std::vector<uint32_t> mFrame;   // the frame being decoded, with zeros after it
-    int mFrameBytes = 0;            // how long the last frame in it was
     bool mCrcSeen = false;          // a frame of this stream had a right checksum
     int mBadCrcs = 0;               // frames in a row whose checksum was wrong since
 };
