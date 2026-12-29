@@ -25,6 +25,8 @@ const std::vector<std::string>& drivers() {
         "rtl8187", "rtl8192cu", "rtl8192du", "rtl8xxxu",
         "rtw88_8723du", "rtw88_8812au", "rtw88_8814au", "rtw88_8821au", "rtw88_8821cu",
         "rtw88_8822bu", "rtw88_8822cu",
+        // Realtek, Wi-Fi 6 and 7 (CU-DRIVERS-3): their firmware is in the images whose kernel has them
+        "rtw89_8851bu", "rtw89_8852au", "rtw89_8852bu", "rtw89_8852cu", "rtw89_8922au",
     };
     return kDrivers;
 }
