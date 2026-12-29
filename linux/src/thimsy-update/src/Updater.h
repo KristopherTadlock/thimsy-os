@@ -14,7 +14,7 @@
 //   (boot)  boot.cmd finds the trial in the record, takes one of its boots and boots boot_next with
 //           root=PARTUUID of root_next and thimsy.slot=next; after three it marks the record failed
 //           and boots entries 1 to 3 as before.
-//   commit  at Nano's first frame on a trial boot (the session's Update module): entries 2 and 3
+//   commit  once a trial boot has proved itself (the session's Update module): entries 2 and 3
 //           (and 1, see below) take the new halves' ranges, entries 7 to 9 go, the record is
 //           cleared. From then on the new system is the card's.
 //   settle  at Nano's first frame on any other boot: a failed or abandoned trial is cleared, and

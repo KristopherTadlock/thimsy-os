@@ -37,8 +37,8 @@ done
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"
 
 # THIMSY_PANEL_CONSOLE=1 (linux/build.sh hands it in): a test card for a start
-# that stops before init, such as a root the kernel does not find ("rootwait"
-# waits for it for ever, with a black panel and no log on the card). It shows
+# that stops before init, such as a root the kernel does not find ("rootwait=15"
+# ends in a restart, with a black panel and no log on the card). It shows
 # the kernel's text on the panel: tty0 as well, and fbcon takes the panel at
 # once instead of at the first text (linux.d/bootscreen.fragment). The serial
 # port stays last, so /dev/console and the login stay there. Release cards

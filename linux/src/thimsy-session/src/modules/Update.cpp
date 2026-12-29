@@ -13,6 +13,7 @@
 
 #include "io/Proc.h"
 #include "io/RunPaths.h"
+#include "thimsy/boot_marks.h"
 
 namespace thimsy {
 namespace session {
@@ -88,6 +89,26 @@ class UpdateModule : public Module {
         if (key == update::kMenuShownKey && value == "1") bootStep(ctx);
     }
 
+    void onTimer(Context& ctx, int id) override {
+        if (id == kQuietTimer) commit(ctx);
+        if (id != kMarksTimer) return;
+        if (!servicesDone(ctx)) {
+            if (++looks_ == 60) ctx.log("this boot is an update's trial and its services have not finished yet: it is not kept");
+            ctx.setTimerIn(kMarksTimer, update::kMarksPollMs);
+            return;
+        }
+        ctx.log("this boot is an update's trial: the services have started, it is kept in 10 s");
+        ctx.setTimerIn(kQuietTimer, update::kQuietMs);
+    }
+
+    // A clean switch-off once the services have started keeps the update too: a user who only looks at
+    // the new system for a moment did see it work. One before that costs a try.
+    Ms beforeShutdown(Context& ctx) override {
+        if (trialOpen_ && servicesDone(ctx)) commit(ctx);
+        return bootPid_ > 0 ? update::kCommitWaitMs : 0;
+    }
+    bool holdsShutdown(Context&) override { return bootPid_ > 0; }
+
     std::string onRequest(Context& ctx, const Request& r) override {
         // The running apply keeps writing the state; a second request leaves it alone.
         if (applyPid_ > 0) return "error:an update is being written";
@@ -145,6 +166,8 @@ class UpdateModule : public Module {
     }
 
  private:
+    static constexpr int kMarksTimer = 1;
+    static constexpr int kQuietTimer = 2;
     using Done = std::function<void(Context&, int code)>;
 
     pid_t run(Context& ctx, std::vector<std::string> args, Done done) {
@@ -156,12 +179,37 @@ class UpdateModule : public Module {
         return ctx.spawn(s, [c, done](pid_t, int status) { done(*c, exitCodeOf(status)); });
     }
 
-    // Once per session, once the menu shows: commit a trial boot, else settle.
+    // rcD has run its last script, and the drivers it left to the background have loaded. The marks
+    // themselves, not the session's sys.thimsy.boot.deferred_done: that key is also set when rcD
+    // could not start or did not end, so that nothing waits for it for ever.
+    static bool servicesDone(Context& ctx) {
+        const Sysfs& fs = ctx.sysfs();
+        if (!fs.exists(std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredDone)) return false;
+        return !fs.exists(update::kLateModules) || fs.exists(update::kLateModulesDone);
+    }
+
+    // Once per session, once the menu shows: settle, or begin a trial boot's wait for its commit.
     void bootStep(Context& ctx) {
         if (bootDone_) return;
         bootDone_ = true;
-        const bool trial = update::trialBoot(readSmall(ctx.path("/proc/cmdline")));
-        const char* step = trial ? "commit" : "settle";
+        if (update::trialBoot(readSmall(ctx.path("/proc/cmdline")))) {
+            trialOpen_ = true;
+            ctx.setTimerIn(kMarksTimer, 0);
+            return;
+        }
+        runStep(ctx, "settle");
+    }
+
+    void commit(Context& ctx) {
+        if (!trialOpen_) return;
+        trialOpen_ = false;
+        ctx.cancelTimer(kMarksTimer);
+        ctx.cancelTimer(kQuietTimer);
+        ctx.log("this boot is an update's trial: committing it");
+        runStep(ctx, "commit");
+    }
+
+    void runStep(Context& ctx, const char* step) {
         const pid_t pid = run(ctx, {step}, [this, step](Context& c, int code) {
             bootPid_ = 0;
             if (code != 0) c.log(std::string("thimsy-update ") + step + " exited " + std::to_string(code));
@@ -171,10 +219,11 @@ class UpdateModule : public Module {
             return;
         }
         bootPid_ = pid;
-        if (trial) ctx.log("this boot is an update's trial: committing it");
     }
 
     bool bootDone_ = false;
+    int looks_ = 0;            // for the services' marks, without finding them
+    bool trialOpen_ = false;   // a trial boot whose menu has shown and whose commit has not begun
     pid_t applyPid_ = 0;
     pid_t bootPid_ = 0;
 };

@@ -3746,6 +3746,26 @@ class SystemUpdate(SessionCase):
         self.assertEqual(len(self.ran("thimsy-update settle")), 1)
 
 
+class UpdateTrialSwitchOff(SessionCase):
+    """BOOT-1S 1.8: a trial boot switched off once its services have started, before the ten seconds
+    are over: the power-off waits until thimsy-update has kept the update."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n")
+        r.write("/run/thimsy/boot/deferred-done", "3.00\n")
+        r.tool("thimsy-update", TOOL + 'sleep 1\necho "thimsy-update over" >> "$THIMSY_ROOT/commands.log"\n')
+
+    def test_the_power_off_waits_for_the_commit(self):
+        self.set_prop("sys.thimsy.nano.menu_shown", "1")
+        self.logs("the services have started, it is kept in 10 s")
+        self.assertEqual(self.ran("thimsy-update"), [])
+        self.set_prop("sys.thimsy.session.request", "1:poweroff")
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        order = [c.strip() for c in self.commands() if c.startswith(("thimsy-update", "poweroff"))]
+        self.assertEqual(order, ["thimsy-update commit", "thimsy-update over", "poweroff"])
+
+
 # CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test
 # writes to /charge.exit (0: Power held, 3: the charger out 10 s).
 CHARGE = TOOL + ('while [ ! -e "$THIMSY_ROOT/charge.exit" ]; do sleep 0.05; done\n'

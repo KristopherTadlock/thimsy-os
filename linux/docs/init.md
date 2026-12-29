@@ -64,9 +64,10 @@ kernel (mounts devtmpfs) -> /init, a link to busybox init
                session runs "rcD start" in the background:
                D05family, D10cards, D20sound
                ... Nano sets sys.thimsy.nano.menu_shown=1 (its menu is on the panel) ...
-               the boot screen ends; the session ends the full CPU clock and commits an update;
+               the boot screen ends; the session ends the full CPU clock;
                rcD goes on half a second later: D15swap, D30net, D35bluetooth, D40time, D50ssh,
                D60firstboot, D62fwcheck
+               ... 10 s after the last of them the session commits an update on trial ...
   ::shutdown:  rcK
 ```
 
@@ -220,7 +221,8 @@ whole log is still there: `dmesg`, the serial port, and on a test card the recor
 `0106-drm-fbdev-client-commit-at-bind.patch`).
 
 A card that stops before `init` therefore shows a black panel and leaves no log on the card: a root
-the kernel does not find is one, as `rootwait` waits for it for ever. Without a serial cable, make a
+the kernel does not find is one: `rootwait=15` ends its wait in a panic and a restart, again and again
+(an update on trial goes back to the old system after three). Without a serial cable, make a
 test card that shows the text:
 
     THIMSY_PANEL_CONSOLE=1 linux/build.sh card --dev anbernic-rg-arc-d

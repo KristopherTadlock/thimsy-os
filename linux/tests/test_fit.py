@@ -227,6 +227,17 @@ class GoldenTest(unittest.TestCase):
             self.assertLess(mask, 0)
             self.assertEqual([c for c in cards if mask >> c & 1], [])
 
+    def test_a_root_that_is_never_found_ends_in_a_restart(self):
+        """BOOT-1S 1.8: the wait for the root has a limit (an update's trial then falls back), and the
+        kernel restarts after the panic that follows."""
+        words = fit.FAMILIES["rk3566"]["bootargs"].split()
+        waits = [w for w in words if w.startswith("rootwait")]
+        self.assertEqual(waits, ["rootwait=15"])   # seconds; a bare rootwait waits for ever
+        self.assertFalse([w for w in words if w.startswith("panic=")])   # boot.cmd's, on a trial
+        frag = os.path.join(HERE, os.pardir, "board", "rk3566", "linux.d", "00-base.fragment")
+        with open(frag, encoding="utf-8") as f:
+            self.assertIn("\nCONFIG_PANIC_TIMEOUT=1\n", f.read())
+
     def test_only_the_touchscreen_probes_beside_the_others(self):
         """BOOT-1500: the drivers whose numbers our files name (card0, mmcblk1, sound cards) keep their
         order, so the list holds the touchscreen's driver alone, once."""

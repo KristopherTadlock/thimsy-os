@@ -2115,8 +2115,9 @@ std::string Session::setBrightness(int percent) {
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
 // kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
-// Running; at the home too, where no game is in front), then sync and BusyBox poweroff or reboot (init
-// then runs rcK). Nothing is started again from the first step on.
+// Running; at the home too, where no game is in front), and what a module has to finish waited for
+// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK).
+// Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
@@ -2125,12 +2126,16 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
+    Ms wait = modules_.beforeShutdown();
+    if (wait > 0) log(std::string("a module has something to finish before the ") + what);
     // A launch with no game in front counts too: apps parked behind the home save as they close, and
     // a stage between two games ends its launch.
     if ((pg > 0 || modules_.launchOpen()) && closeGame_) {
         log(pg > 0 ? "closing the game (group " + std::to_string(pg) + ") before the " + what
                    : std::string("closing the open launches before the ") + what);
-        const Ms wait = closeGame_(pg);
+        wait = std::max(wait, closeGame_(pg));
+    }
+    if (wait > 0) {
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -2815,11 +2820,11 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !modules_.launchOpen()) {
-            log("the game has ended: going on with the shutdown");
+        if (gamePgid() <= 0 && !modules_.launchOpen() && !modules_.holdsShutdown()) {
+            log("nothing is open any more: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
-            log("the game did not end in time: going on with the shutdown");
+            log("not everything ended in time: going on with the shutdown");
             finishShutdown();
         } else {
             shutdownPollAt_ = now + 100;
