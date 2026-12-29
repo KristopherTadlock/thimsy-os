@@ -187,7 +187,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] At each PortMaster or list update in `thimsy-portmaster`: pin newer `ports.json` files too. `seed.py` replaces older lists on devices.
 - [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
 - [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
-- [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.
+- [ ] PortMaster, minor: `stat`, `timeout`, `split`, `find -delete` and `zip` are in the image since 2026-12-29 (CU-W40-D10-7), `taskset` is not. Individual ports may call other commands the image lacks; check when a port fails, its last lines are now in the log.
 - [ ] At the next PortMaster release: check that read-timeout.py's two lines still apply, or drop them if upstream's fetch() catches a read timeout and its load_info() heeds force_load.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Press F, choose SeedlessDS Menu, then Touch pointer. The game goes on, an arrow appears on the DS's lower screen, with a hint for 5 seconds. The same again: it goes.

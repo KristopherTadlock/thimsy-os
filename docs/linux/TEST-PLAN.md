@@ -1050,6 +1050,7 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] 1. RG ARC-D and ARC-S start; sound from the speaker, the headphones and over HDMI; Wi-Fi, Bluetooth and the battery level as before. `dmesg` names no missing driver that the last build had.
 - [ ] 2. A phone's USB tethering, a USB network adapter, a USB headset, a keyboard: each works.
 - [ ] 3. A USB Wi-Fi stick of the new ones (AR9271, MT7610U, MT7612U, RTL8192CU, RTL8832BU or RTL8852BU): the Wi-Fi rows come and it connects. `lsusb` first: one that shows up as a CD drive (0bda:1a2b) does nothing yet.
+- [ ] 3a. A USB stick with exFAT or FAT32: `/dev/sda` is there, the stick is in the lists, a game on it starts, and it goes when it is removed (CU-DRIVERS-6: no version before had a disk driver for it).
 - [ ] 4. A USB drive formatted NTFS on Windows and ejected there, with a label in odd letters and a `ROMs` folder: it is in the lists as an exFAT one, a game on it starts and its save is there after a restart. Safely remove it: Windows opens it with no question. The time to write 1 GB beside exFAT's.
 - [ ] 5. The same drive pulled out of Windows while it copies: Nano says it was not removed safely, games start, nothing can be written. After Windows checked and ejected it, it can be written again.
 - [ ] 6. The drive a Windows runs from, shut down with Fast Startup on: Nano says Windows is only asleep. The files on it are as they were.
