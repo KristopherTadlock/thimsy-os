@@ -1534,7 +1534,13 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     UserCreds creds = nanoCredsLogged("Nano");
                     std::string corePattern;
                     if (readFile(P("/proc/sys/kernel/core_pattern"), &corePattern)) {
-                        creds.limits.coreBytes = nanoCoreBytes(corePattern);
+                        struct statvfs disk;
+                        struct stat old;
+                        long long room = 0;
+                        if (statvfs(P(kStorageDir).c_str(), &disk) == 0)
+                            room = static_cast<long long>(disk.f_bavail) * static_cast<long long>(disk.f_frsize);
+                        if (stat(P(nanoCoreFile(s.argv[0])).c_str(), &old) == 0) room += old.st_blocks * 512LL;
+                        creds.limits.coreBytes = nanoCoreBytes(corePattern, room);
                     }
                     s.preExec = [plan, dirs, asNano, creds](std::string* err) {
                         return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));

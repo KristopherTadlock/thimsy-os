@@ -79,12 +79,17 @@ constexpr UserLimits kNanoLimits{80, 40, kNoLimit};
 // the registers the kernel logs. Development images only: their S00devlog sets core_pattern to this,
 // in a folder of nano's on the data partition. %E is the program's path: what Nano starts itself (the
 // PDF helper, a hook) inherits the limit, and a crash of it must not replace Nano's file. What the
-// kernel's core_pattern allows Nano's RLIMIT_CORE to be: kNanoCoreBytes where it is this one, else -1
-// (as inherited: none).
+// kernel's core_pattern allows Nano's RLIMIT_CORE to be: where it is this one, kNanoCoreBytes or as much
+// as leaves kNanoCoreKeeps of room (what /storage can give, the core that will be replaced included);
+// else, and with too little room for a useful one, -1 (as inherited: none).
 constexpr const char* kNanoCorePattern = "/storage/.nano-core/core.%E";
 constexpr const char* kNanoCoreDir = "/storage/.nano-core";
 constexpr long long kNanoCoreBytes = 512LL << 20;   // the heaps come first in it, the libraries last
-long long nanoCoreBytes(std::string_view corePattern);
+constexpr long long kNanoCoreKeeps = 32LL << 20;    // for settings and logs: the partition has 128 MiB
+constexpr long long kNanoCoreLeast = 16LL << 20;
+long long nanoCoreBytes(std::string_view corePattern, long long room);
+// Nano's core as the kernel names it, for a program at this path.
+std::string nanoCoreFile(std::string programPath);
 
 // The supplementary groups of Nano's user: the GPU (video, render), input, sound and the library
 // group. Never uinput (padd owns /dev/uinput's pads).

@@ -154,13 +154,25 @@ TEST(NanoCreds, AMissingGroupIsLeftOutAndNamed) {
 }
 
 TEST(NanoCreds, ACrashIsKeptOnlyWhereTheImageHasAPlaceForIt) {
-    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core.%E\n"), kNanoCoreBytes);   // a development image's S00devlog
-    EXPECT_EQ(nanoCoreBytes("core\n"), -1);                                   // the kernel's own: a release image
-    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core\n"), -1);   // one name for all: a helper's would replace Nano's
-    EXPECT_EQ(nanoCoreBytes("|/sbin/usermode-helper"), -1);
-    EXPECT_EQ(nanoCoreBytes(""), -1);
+    const long long room = 1LL << 30;
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core.%E\n", room), kNanoCoreBytes);   // a development image's S00devlog
+    EXPECT_EQ(nanoCoreBytes("core\n", room), -1);                                   // the kernel's own: a release image
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core\n", room), -1);   // one name for all: a helper's would replace Nano's
+    EXPECT_EQ(nanoCoreBytes("|/sbin/usermode-helper", room), -1);
+    EXPECT_EQ(nanoCoreBytes("", room), -1);
     EXPECT_EQ(kNanoLimits.coreBytes, -1);
     EXPECT_EQ(launch::stageLimits().coreBytes, -1);   // never a launch's: a game's memory is the game's
+}
+
+// A new card's /storage has about 91 MiB free of 128: a core must not take what settings and logs need.
+TEST(NanoCreds, ACrashLeavesRoomForTheSettings) {
+    const long long mib = 1LL << 20;
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 91 * mib), 59 * mib);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 48 * mib), 16 * mib);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 47 * mib), -1);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 0), -1);
+    // The one there is gives its room to the next.
+    EXPECT_EQ(nanoCoreFile("/usr/bin/thimsy-nano"), "/storage/.nano-core/core.!usr!bin!thimsy-nano");
 }
 
 namespace {
