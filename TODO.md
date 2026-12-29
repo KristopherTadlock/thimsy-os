@@ -2281,6 +2281,30 @@ The DeviceInfo seam (`nano/platform/seams/DeviceInfo.h`; IMPLEMENTATION.md B.13;
 - [x] Seam header, firmware, Linux and host files; `buildSysInfoBody` and the Control Center use them; `device.d/gpu.schema.json` filled; written, uncompiled.
 - [ ] DUAL-PANEL: the Control Center on Linux (RG DS bottom panel) uses these readouts as they are; its volume, brightness and screenshot paths are still Android's commands (that package and AUDIO's). *Status 2026-12-13: hidden by `Cap::ControlCenter` until DUAL-PANEL-b (CU-DUAL-PANEL-3). DUAL-PANEL-b2: volume and brightness work through the `ControlCenter` seam and the session; the Screenshot tile hides until Linux has a capture (CU-DUAL-PANEL-6). DUAL-PANEL-b3: the overlay draws it on the bottom panel over a game (CU-DUAL-PANEL-7); the screenshot is what is left.*
 
+### The programs on the games drive (2026-12-29; DECISIONS.md CU-PROGRAMS, `linux/docs/programs.md`): the contract is written, on no device
+
+On the RG ARC-D, with the first card of layout `rk3566-1`:
+
+- [ ] a. A new card: the menu comes as fast as before, the setup page shows the copying, and Settings > Programs lists everything. Note how long the copying takes.
+- [ ] b. Power held until it is off during the copying, twice: the next start copies again and ends well.
+- [ ] c. The first and second start of PPSSPP, ScummVM, Joey64, the browser, RetroArch with one core and RetroArch's own menu, against an image with the programs inside. **Clearly slower: stop and make the mounts while Nano closes.**
+- [ ] d. The browser's sandbox and Joey64's Java on the layer over `/usr`; a PortMaster game that needs Python.
+- [ ] e. A program's file changed or deleted on a computer: the right sentence, and Get Back repairs it.
+- [ ] f. An update between two such images: only changed programs are in the step, the old files are gone afterwards, and after a way back the new ones are.
+- [ ] g. A used card whose games the installer kept: nothing is formatted, the hint shows, Get All Back works.
+
+Not in this step:
+
+- [ ] Growing files (`GrowFile`), and PortMaster's image as one of them (PF-7).
+- [ ] An image file for what the browser stores (PF-8).
+- [ ] The programs' settings and saves in `Linux/home`, one program at a time; then Restore Default Settings clears the settings there (PF-11).
+- [ ] The user's own programs in `Linux/usr/local` (PF-12). Until then: a user's own emulator that is not in the image finds no library that left the system with a program (OpenAL, Vorbis, xkbcommon, Wayland).
+- [ ] The PC installer copies the programs onto a kept library (part of PF-9).
+- [ ] Syncthing as a program, off the settings partition.
+- [ ] libpsl and libxml2 without ICU, about 32 MiB unpacked less in the system. Needs a clean build of what depends on them.
+- [ ] An update of programs alone, without a restart.
+- [ ] Unchanged programs keep their bytes only in an output tree that was not cleaned. For clean builds: take the last release's file when nothing the program is made of has changed.
+
 ### One copy of the system (2026-12-29; DECISIONS.md CU-ONE-COPY, `linux/docs/update.md`): on image files and in QEMU, on no device
 
 The card has one system of 512 MB. An update is prepared on the games drive and installed between two starts by a small start system in the boot image. **A card written with an earlier image must be written again, and its games are lost then: the games drive starts at another place.**
