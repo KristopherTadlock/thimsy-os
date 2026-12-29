@@ -2956,8 +2956,11 @@ class GamelistWriterWiring(util.TestCase):
         reload = body(esde, "void NanoMenu::esdeStoreReload(bool rescan)")
         self.assertLess(reload.index("mEsdeReloadDeferred = std::max("), reload.index("loadFavorites();"))
         overlay = nano_side(patch, "NanoMenuOverlay.cpp")
-        self.assertIn("    if (esdeGamelistBusy()) mEsdeFlagsReloadDeferred = true;\n    else overlayReloadFlags();\n",
-                      overlay)
+        # A raise reads the flags before its picture, or after it (LateLists): both wait for the writer.
+        waits = re.findall(r"if \(esdeGamelistBusy\(\)\) mEsdeFlagsReloadDeferred = true;\n +else overlayReloadFlags\(\);\n",
+                           overlay)
+        self.assertEqual(len(waits), 2)
+        self.assertEqual(overlay.count("overlayReloadFlags();"), 2)
         self.assertIn("    esdeGamelistFlush(true);\n", overlay)   # parked, it does not tick
         menu = nano_side(patch, "NanoMenu.cpp")
         self.assertIn("if (!mBgScanThreadRunning && !esdeGamelistBusy()\n", menu)   # nano_systems.json reload
@@ -3739,6 +3742,9 @@ class SearchHomeWiring(util.TestCase):
         self.assertLess(fire.index("ndsNavSelect(true);"), fire.index("else handleSelect();"))
         toast = SdAdoptWiring.body(self.side("NanoMenuSystem.cpp"), "void NanoMenu::showLaunchBusyToast()")
         self.assertLess(toast.index("mLaunchFocus = launchFocus();"), toast.index("mBios->running"))
+        # DSi's bottom panel: the card a flick coasts over then is not chosen either; only a button settles it.
+        select = SdAdoptWiring.body(self.side("NanoMenuRender.cpp"), "void NanoMenu::ndsNavSelect(bool allowLaunch)")
+        self.assertEqual(select.count("ndsSettleGlide();"), select.count("if (!allowLaunch) ndsSettleGlide();"))
 
 
 def section_new_side(patch, rel):

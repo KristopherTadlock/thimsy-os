@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,11 +19,13 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "NanoButtonMap.h"
 #include "NanoButtonMapArt.h"
 #include "NanoButtonMapNav.h"
+#include "NanoFontSet.h"
 
 using namespace android;
 using namespace android::bmap;
@@ -1529,4 +1532,70 @@ TEST(ButtonMapLayout, StickLabelThatFitsIsWhole) {
     }
     EXPECT_EQ(2, sticks) << dump(L);
     EXPECT_EQ(0, L.stripRows) << dump(L);
+}
+
+// In Nano a font beyond the Latin ones is lent by Nano's own set, which reads the storage in the background: the
+// panel is drawn at once without the texts whose letters are not here, and laid out again it is as ever.
+TEST(ButtonMapLayout, TextsWaitForTheFontsNanoReads) {
+    ASSERT_FALSE(assets().fallbackFonts.empty()) << "no Hebrew font";
+    struct Card : nanofont::FileReader {
+        std::atomic<bool> held{true};
+        bool read(const std::string& path, uint32_t off, void* dst, uint32_t n) override {
+            while (held) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return FileReader::read(path, off, dst, n);
+        }
+    };
+    const auto card = std::make_shared<Card>();
+    nanofont::FontWorker::Setup setup;
+    setup.reader = card;
+    setup.open = nanofont::fontOpener(nullptr, "");
+    setup.wake = [] {};
+    setup.nowMs = [] { return (int64_t)1000; };
+    Assets lent = assets();
+    lent.fonts = std::make_shared<nanofont::FontSet>(setup);
+    lent.nowMs = 1000;
+    ASSERT_GE(lent.fonts->add(lent.fallbackFonts[0], nanofont::FontSet::Script::Hebrew), 0);
+
+    Scene s = scenes().at(0).second, latin = s;
+    s.subtitle = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";
+    latin.subtitle.clear();
+    const auto picture = [](const Scene& scene, const Assets& a) {
+        Layout L;
+        std::vector<uint8_t> rgba;
+        EXPECT_TRUE(layout(scene, a, 720, 720, &L));
+        EXPECT_TRUE(render(scene, a, L, 0.0f, &rgba));
+        return rgba;
+    };
+    const auto whole = picture(s, assets());
+    const auto waiting = picture(s, lent);
+    EXPECT_FALSE(waiting == whole);
+    card->held = false;
+    for (int i = 0; i < 5000 && !lent.fonts->idle(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(lent.fonts->take(1000).redraw);
+    EXPECT_TRUE(picture(s, lent) == whole);
+}
+
+// Files that are in memory are not read again: the panel is the same with paths that lead nowhere.
+TEST(ButtonMapLayout, FontsThatAreInMemory) {
+    ASSERT_FALSE(assets().fallbackFonts.empty()) << "no Hebrew font";
+    Assets held = assets();
+    nanofont::FileReader reader;
+    const auto move = [&](std::string* path, const char* to) {
+        auto bytes = std::make_shared<std::vector<uint8_t>>();
+        ASSERT_TRUE(nanofont::readAll(reader, *path, 32 * 1024 * 1024, bytes.get()));
+        *path = to;
+        held.held.emplace_back(*path, std::move(bytes));
+    };
+    move(&held.fontPath, "/nowhere/latin.ttf");
+    move(&held.fallbackFonts[0], "/nowhere/hebrew.ttf");
+    Scene s = scenes().at(0).second;
+    s.subtitle = "Zelda \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";
+    const auto picture = [&](const Assets& a) {
+        Layout L;
+        std::vector<uint8_t> rgba;
+        EXPECT_TRUE(layout(s, a, 720, 720, &L));
+        EXPECT_TRUE(render(s, a, L, 0.0f, &rgba));
+        return rgba;
+    };
+    EXPECT_TRUE(picture(held) == picture(assets()));
 }

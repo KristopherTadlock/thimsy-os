@@ -854,6 +854,7 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
     struct tm lt;
     if (localtime_r(&t, &lt)) { s.wday = lt.tm_wday % 7; s.mday = lt.tm_mday; }
     s.locale = (int)nanoGetLocale();
+    s.fontNews = mFontNews;
     return s;
 }
 

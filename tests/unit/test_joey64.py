@@ -330,6 +330,24 @@ class FirstRun(util.TestCase):
             b.add_card(card)
         return b
 
+    def test_a_grant_never_outnumbers_nanos_next_command(self):
+        """The bridge takes a command only when its number is above the last one's, and Nano counts in milliseconds
+        since the boot: a grant numbered by the clock made it drop Nano's Wi-Fi, Bluetooth and folder commands
+        until the next restart."""
+        for last, first in (("", 1), ("123456|wifi_connect|home|1", 123457), ("3000123456|bt_scan", 3000123457)):
+            with self.subTest(last=last):
+                box = self.box()
+                prop = f"{box.root}/net_cmd"
+                with open(prop, "w") as f:
+                    f.write(last)
+                # No answer, as Nano sends one of its own while the first try waits; the second is above that too.
+                box.run(extra=(
+                    f'getprop() {{ case "$1" in sys.gammaos.nano.net_generation) echo 1;; '
+                    f'sys.gammaos.nano.net_cmd) cat "{prop}";; esac; }}\n'
+                    f'setprop() {{ [ "$1" != sys.gammaos.nano.net_cmd ] || {{ echo "setprop $*" >>"{box.log}"; '
+                    f'echo "${{2%%|*}}0|wifi_scan" >"{prop}"; }}; }}\n'))
+                self.assertEqual([int(c.split()[2].split("|")[0]) for c in box.commands()], [first, first * 10 + 1])
+
     def test_controls_are_by_position(self):
         box = self.box()
         box.run()
@@ -642,7 +660,8 @@ public class PbCheck {
                     f.write(b"\x0a\x00")
             box.run()
             def norm(s):
-                # The run's own numbers: the root, the command's sequence, and a long card id's file token
+                # The run's own numbers: the root, the command's sequence (changed on purpose since the split:
+                # test_a_grant_never_outnumbers_nanos_next_command), and a long card id's file token
                 # ("$(date +%s)$$$n", in the file's name and in the command's "<package>|@<token>").
                 s = s.replace(box.root, "<root>")
                 s = re.sub(r"net_cmd [0-9]+\|", "net_cmd N|", s)

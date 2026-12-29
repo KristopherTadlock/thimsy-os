@@ -854,11 +854,9 @@ class TestS00Base(WorldCase):
         for d, mode in (("run/thimsy/net", 0o755), ("tmp/dbus", 0o755), ("run/thimsy/ssh", 0o700)):
             self.assertTrue((self.w.root / d).is_dir(), d)
             self.assertEqual((self.w.root / d).stat().st_mode & 0o7777, mode, d)
-        # D15swap's and D50ssh's locks, which they open with O_CREAT as root
-        for f in ("swap.lock", "ssh.lock"):
-            self.assertTrue((self.w.root / "run/thimsy" / f).is_file(), f)
-            self.assertIn("LOCK=$R/run/thimsy/" + f,
-                          (self.w.root / INITD / "deferred" / ("D15swap" if f[1] == "w" else "D50ssh")).read_text())
+        # D50ssh's lock, which it opens with O_CREAT as root
+        self.assertTrue((self.w.root / "run/thimsy/ssh.lock").is_file())
+        self.assertIn("LOCK=$R/run/thimsy/ssh.lock", (self.w.root / INITD / "deferred/D50ssh").read_text())
         self.assertIn("RUN_DIR=$R/run/thimsy/ssh\n", (self.w.root / INITD / "deferred/D50ssh").read_text())
         # /etc/resolv.conf's file (30-permissions.sh's link), which wpa-action writes through
         self.assertEqual(self.w.read("run/resolv.conf"), "")
@@ -866,12 +864,12 @@ class TestS00Base(WorldCase):
         for c in chown:
             for a in c[1:]:
                 self.assertFalse(a.startswith(("/run/thimsy/net", "/run/thimsy/ssh", "/tmp"))
-                                 or a in ("/run/thimsy/swap.lock", "/run/thimsy/ssh.lock"), c)
+                                 or a == "/run/thimsy/ssh.lock", c)
 
     # CU-REVIEW-48 (what CU-REVIEW-2 left): root's names in the config folder are made before Nano
     # runs, as wifi/, bluetooth/, root/ and ssh/ (0700) and firmware-check (0644, empty until
     # D62fwcheck writes it; Nano reads it there). The names root makes again beside Nano
-    # (swapfile, asound.state, firmware-check.tmp/.key) live in root/, where nano can make no
+    # (asound.state, firmware-check.tmp/.key) live in root/, where nano can make no
     # name, so they are not made here. A name that is not root's own folder or file (a link, a
     # FIFO, a file where a folder belongs) is removed and made again, and what a link named is
     # not touched; root contents are kept, with modes set again. A folder or file of nano's own
@@ -948,7 +946,7 @@ class TestS00Base(WorldCase):
                           self.w.read("dev/kmsg"), name)
         # The names root's scripts used in the config folder before root/ (old_names) are
         # removed before Nano runs, whatever is under them: a folder with a file in it (which
-        # D15swap, running beside Nano, only warns about), a hard link nano planted to the last
+        # a script running beside Nano would only warn about), a hard link nano planted to the last
         # boot's persist.lock (root:nano 0660; persist_files makes the lock new, so only the
         # planted name and the victim's keep that inode) and a FIFO. The planted names go, the
         # inode they named keeps its contents, and the new lock is untouched. The network list
@@ -4474,6 +4472,58 @@ class TestD20Sound(WorldCase):
                           ["-q", "-M", "-c", "1", "sset", "Master", "playback", "60%"]])
         self.assertEqual(self.kmsg(), "")
 
+    # Multi-Volume on (the session's "own"): the volume at power-off may be another output's, so the
+    # card's is restored at its lowest, every other control as it was, and the session is told.
+    STATE = (
+        "state.rk817ext {\n"
+        "\tcontrol.1 {\n\t\tiface MIXER\n\t\tname 'Master Playback Volume'\n\t\tvalue.0 %(l)s\n"
+        "\t\tvalue.1 %(l)s\n\t\tcomment {\n\t\t\taccess 'read write'\n\t\t\ttype INTEGER\n"
+        "\t\t\tcount 2\n\t\t\trange '0 - 255'\n\t\t\tdbmin -9500\n\t\t\tdbvalue.0 -700\n\t\t}\n\t}\n"
+        "\tcontrol.2 {\n\t\tiface MIXER\n\t\tname 'Master Capture Volume'\n\t\tvalue.0 255\n"
+        "\t\tvalue.1 255\n\t}\n"
+        "\tcontrol.3 {\n\t\tiface MIXER\n\t\tname 'Playback Mux'\n\t\tvalue HP\n\t}\n}\n")
+
+    def props_set(self) -> List[List[str]]:
+        return [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
+
+    def test_a_level_per_output_is_restored_at_its_lowest(self) -> None:
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        (self.w.root / "run/thimsy/boot").mkdir(parents=True, exist_ok=True)
+        self.w.write("run/thimsy/props/sys.thimsy.audio.restore", "own")
+        self.w.write("storage/.config/thimsy/root/asound.state", self.STATE % {"l": "236"})
+        self.w.run(self.D20, "start")
+        self.assertEqual(self.alsactl(), [["-f", "/run/thimsy/boot/asound.lowest", "restore"]])
+        restored = [ln.strip() for ln in self.w.read("run/thimsy/boot/asound.lowest").splitlines()]
+        self.assertEqual(restored, [ln.strip() for ln in (self.STATE % {"l": "0"}).splitlines()])
+        self.assertEqual(self.w.read("storage/.config/thimsy/root/asound.state"), self.STATE % {"l": "236"})
+        self.assertEqual(self.props_set(), [["set", "sys.thimsy.audio.restore", "lowest"]])
+        self.assertEqual(self.kmsg(), "")
+
+    def test_a_level_per_output_with_no_saved_state(self) -> None:
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        self.w.write("run/thimsy/family", "rk3566\n")
+        self.w.write("run/thimsy/props/sys.thimsy.audio.restore", "own")
+        self.w.run(self.D20, "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "amixer"][1],
+                         ["-q", "-M", "-c", "1", "sset", "Master", "playback", "0%"])
+        self.assertEqual(self.props_set(), [["set", "sys.thimsy.audio.restore", "lowest"]])
+
+    def test_one_level_is_restored_as_it_was(self) -> None:
+        # Multi-Volume off (no key), and the session has set the level already (an empty one).
+        self.device("1", "rk817_ext")
+        self.cards("hdmisound", "rk817ext")
+        self.w.write("storage/.config/thimsy/root/asound.state", self.STATE % {"l": "236"})
+        for key in (None, ""):
+            with self.subTest(key=key):
+                self.w.clear_calls()
+                if key is not None:
+                    self.w.write("run/thimsy/props/sys.thimsy.audio.restore", key)
+                self.w.run(self.D20, "start")
+                self.assertEqual(self.alsactl(), [["-f", "/storage/.config/thimsy/root/asound.state", "restore"]])
+                self.assertEqual(self.props_set(), [])
+
     def test_a_bad_index_falls_back_to_card_zero(self) -> None:
         self.device("one", None)
         self.cards("rk817ext")
@@ -5061,6 +5111,47 @@ class TestInitGlue(WorldCase):
         self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
                          [("sync", []), ("umount", ["/storage/AAAA-0001/sub"]),
                           ("umount", ["/storage/AAAA-0001"]), ("umount", ["/storage"]), ("sync", [])])
+
+    # CU-MEMORY: the swap area ends once every program has, and before its drive is unmounted.
+    def swap(self, body: str) -> None:
+        tool = self.w.root / "usr/libexec/thimsy/swap"
+        write_lf(tool, "#!/bin/sh\nprintf 'thimsy-swap\\t\\t%s\\n' \"$*\" >> \"$THIMSY_FAKE_LOG\"\n" + body)
+        os.chmod(str(tool), 0o755)
+        (self.w.root / "run/thimsy-swap").mkdir(parents=True)
+
+    def test_rck_ends_the_swap_area_before_the_drives(self) -> None:
+        self.w.write("proc/mounts", "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p6 /storage/AAAA-0001 exfat rw 0 0\n")
+        self.swap("[ \"$(tail -n 1 \"$THIMSY_ROOT/ran\")\" = 'D05family stop' ] || exit 1\n")
+        self.w.run(INITD + "/rcK")
+        self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
+                         [("thimsy-swap", ["off"]), ("sync", []), ("umount", ["/storage/AAAA-0001"]),
+                          ("umount", ["/storage"]), ("sync", [])])
+        self.assertNotIn("thimsy-swap off:", self.w.boot_log())
+
+    def test_rck_without_a_swap_area_asks_nothing(self) -> None:
+        self.swap("")
+        (self.w.root / "run/thimsy-swap").rmdir()
+        self.w.run(INITD + "/rcK")
+        self.assertNotIn("thimsy-swap", [c["tool"] for c in self.w.calls()])
+
+    def test_rck_goes_on_when_the_swap_area_does_not_end(self) -> None:
+        self.w.write("dev/kmsg", "")
+        self.swap("echo 'error state=card why=swapoff: no memory'\nexit 1\n")
+        self.w.run(INITD + "/rcK")
+        self.assertIn("umount", [c["tool"] for c in self.w.calls()])
+        self.assertIn("why=swapoff: no memory", self.w.read("dev/kmsg"))
+
+    def test_rck_waits_for_the_swap_area_only_so_long(self) -> None:
+        self.w.write("dev/kmsg", "")
+        self.swap("exec sleep 8 > /dev/null 2>&1\n")
+        began = time.monotonic()
+        self.w.write("etc/thimsy/init.conf", "THIMSY_SWAP_OFF_TENTHS=5\n")
+        p = self.w.popen(INITD + "/rcK")
+        while "umount" not in [c["tool"] for c in self.w.calls()] and time.monotonic() < began + 60:
+            time.sleep(0.05)
+        self.assertLess(time.monotonic() - began, 7)
+        p.communicate(timeout=60)
+        self.assertIn("the swap area does not end", self.w.read("dev/kmsg"))
 
     def test_rck_makes_a_busy_mount_read_only(self) -> None:
         self.w.run(INITD + "/rcK", env={"THIMSY_FAKE_FAIL": "umount"})

@@ -172,7 +172,7 @@ nano_logs() {
 #   /run/thimsy/ssh   D50ssh: the shadow file it binds over /etc/shadow (in a
 #                     folder of nano's, nano could put its own file there);
 #   /tmp/dbus         D35bluetooth: the bus's machine id;
-#   swap.lock, ssh.lock   D15swap's and D50ssh's locks, opened with O_CREAT;
+#   ssh.lock        D50ssh's lock, opened with O_CREAT;
 #   the file /etc/resolv.conf links to, which wpa-action and udhcpc.script
 #   write the name servers through: /run/resolv.conf, in root's own folder
 #   (30-permissions.sh). Buildroot's skeleton has it in /tmp, which a game or
@@ -182,10 +182,8 @@ nano_logs() {
 # removed as it runs, they could not be made here and kept.
 root_names() {
 	chmod 0700 "$R/run/thimsy/ssh"
-	for _f in swap.lock ssh.lock; do
-		{ :; } 2>/dev/null >> "$R/run/thimsy/$_f" ||
-			thimsy_warn $TAG "/run/thimsy/$_f was not made"
-	done
+	{ :; } 2>/dev/null >> "$R/run/thimsy/ssh.lock" ||
+		thimsy_warn $TAG "/run/thimsy/ssh.lock was not made"
 	[ -L "$R/etc/resolv.conf" ] || return 0
 	[ -e "$R/etc/resolv.conf" ] && return 0
 	{ :; } 2>/dev/null >> "$R/etc/resolv.conf" ||
@@ -640,8 +638,8 @@ retroarch_config() {
 # scripts that use it refused it or had not run. A root file that is
 # there keeps its contents (the last firmware check); an empty one is
 # a first boot, which D62fwcheck reads as none yet.
-# The names root deletes and makes again while Nano runs -- D15swap's
-# swapfile and swapfile.mb, D20sound's asound.state (alsactl writes
+# The names root deletes and makes again while Nano runs -- D20sound's
+# asound.state (alsactl writes
 # asound.state.new beside it), D62fwcheck's firmware-check.tmp and
 # firmware-check.key -- are not here but in root/, where nano can make
 # no name at all: in the config folder itself a link to a FIFO planted
@@ -685,17 +683,16 @@ config_names() {
 }
 
 # old_names: the config-folder names root's scripts used before root/
-# (CU-REVIEW-48) -- D15swap's swapfile and swapfile.mb, D20sound's
+# (CU-REVIEW-48) -- the swapfile and swapfile.mb of the time, D20sound's
 # asound.state and asound.state.new, D62fwcheck's firmware-check.tmp and
 # firmware-check.key -- removed at every boot, whatever is under them. No
 # script reads them any more (a file there is never adopted: a hard link
-# nano planted to persist.lock would pass thimsy_own_file), and D15swap
-# and D62fwcheck, which run while Nano is up, remove them only without
+# nano planted to persist.lock would pass thimsy_own_file), and
+# D62fwcheck, which runs while Nano is up, removes its own only without
 # recursing, so a folder nano planted there with files in it is left to
 # this. Recursively here, as config_names does: nothing runs as nano yet,
 # so no path component can be swapped for a link while rm walks the
-# tree, and rm -rf removes a link itself, never what it names. An old
-# swap file's space is free again before D15swap measures its room. An
+# tree, and rm -rf removes a link itself, never what it names. An
 # earlier image's network list, wpa_supplicant.conf, is not among them:
 # D30net does not adopt it either (it seeds a new list in wifi/), but it
 # is left in place, unused, so the saved networks are not deleted with it.

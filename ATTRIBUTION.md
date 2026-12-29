@@ -85,7 +85,7 @@ license. They are either drawn or captured for Thimsy OS (above) or downloaded f
 the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 `mods/pack-in-media.txt` give the source and license of each picture, and
 `mods/rom-licenses` has each game's license file. The Linux image has them in
-`/usr/share/thimsy/pack-ins/`, without the games that come from GammaOS's ROM pack.
+`/usr/share/thimsy/pack-ins/`.
 
 | system | game and authors | license | source |
 |---|---|---|---|
@@ -142,6 +142,12 @@ The fonts Nano uses on Linux (`/usr/share/fonts/thimsy/`, `linux/package/thimsy-
 | Noto Sans Thai 2.002 | `NotoSansThai-Regular.ttf` | the Noto project | https://github.com/notofonts/thai | SIL Open Font License 1.1 |
 | Noto Sans Hebrew 3.001 | `NotoSansHebrew-Regular.ttf` | the Noto project | https://github.com/notofonts/hebrew | SIL Open Font License 1.1 |
 | Noto Emoji 2.047 | `NotoColorEmoji.ttf` | the Noto project | https://github.com/googlefonts/noto-emoji | SIL Open Font License 1.1 |
+
+On both images `/system/etc/nano_xmb/fontpack/nano-fonts.pack` holds the common Japanese, Korean and Chinese
+characters of the image's own `NotoSansCJK-Regular.ttc` (Noto Sans CJK, Copyright 2014-2021 Adobe) and a few
+symbols of it and of `dsvecnum.ttf` (Rounded M+ 1c Medium, Copyright 2016 The Rounded M+ Project Authors),
+copied out of the fonts unchanged when the image is built (`nano/fontpack`). It is under the SIL Open Font
+License 1.1 as they are, with its text beside it (`OFL.txt`); neither font declares a Reserved Font Name.
 
 These programs come with pictures, fonts or sounds of their own, by their projects and
 those they took them from. The table has the license each package states

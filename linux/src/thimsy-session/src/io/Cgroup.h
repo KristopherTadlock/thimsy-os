@@ -7,7 +7,9 @@
 //                                       stage/   thimsy-stage and the overlay it starts
 //                                       game/    the game and every helper it starts
 //
-// on the cgroup v2 hierarchy. No controller is enabled: the files used (cgroup.procs, cgroup.kill,
+// on the cgroup v2 hierarchy. Where the kernel has the memory controller, stage/'s memory.swap.max is 0
+// (DECISIONS.md CU-MEMORY): the stage and the Quick Menu are not put into compressed memory nor on the
+// card, the game is. That file stays root's. The other files used (cgroup.procs, cgroup.kill,
 // cgroup.freeze, cgroup.events) are core files of every non-root cgroup. cgroup.kill needs Linux
 // 5.14; the v2 freezer (cgroup.freeze) 5.2. The kernel side is CONFIG_CGROUPS (the v2 freezer and
 // cgroup.kill have no option of their own): board/<family>/linux.d/cgroup.fragment.
@@ -24,8 +26,7 @@
 //
 // A helper's own cgroup (SHADER-CUSTOM, modules/ShaderCompile.h): <mount>/thimsy/<name>, beside the
 // launches, made for one run with memory.max when the kernel has the memory controller. That needs
-// "+memory" in the root's and thimsy/'s cgroup.subtree_control, which the session writes then (the
-// launches get the controller too, unused). memory.swap.max is set to 0 with it, so swap does not
+// "+memory" in the root's and thimsy/'s cgroup.subtree_control, which the session writes then. memory.swap.max is set to 0 with it, so swap does not
 // stretch the limit. Without the controller the helper's caller watches the process's RSS instead.
 //
 // Not per frame: every call here runs at a launch's start or end, at a sleep or a wake, or on the
@@ -71,7 +72,7 @@ class CgroupTree {
     std::string gameDir(int n) const { return launchDir(n) + "/game"; }
 
     // Makes launch-<n>/{stage,game}. With delegate, gives game/ and its interface files to
-    // uid:gid (not under fake). False (with *err) when a directory exists already or cannot be made;
+    // uid:gid (not under fake). stage/ keeps out of the swap area. False (with *err) when a directory exists already or cannot be made;
     // what was made is removed again.
     bool makeLaunch(int n, bool delegate, uid_t uid, gid_t gid, std::string* err);
 
@@ -110,6 +111,9 @@ class CgroupTree {
     static bool moveIn(const std::string& dir, pid_t pid);
 
  private:
+    // Turns the memory controller on for base()'s children; false when there is none.
+    bool memoryBelowBase() const;
+
     std::string mount_;
     bool fake_;
 };

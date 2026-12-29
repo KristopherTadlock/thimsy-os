@@ -126,7 +126,7 @@ done < <(git -C "$SRC" config -f .gitmodules --get-regexp '^submodule\..*\.path$
 git -C "$SRC" submodule sync -q
 git -C "$SRC" submodule update -q --init --force --recursive --depth 1 --jobs 8 -- "${subs[@]}"
 git -C "$SRC" submodule foreach -q --recursive 'git clean -qffdx'
-while read -r file _; do
+while read -r file _ || [[ -n "$file" ]]; do
   [[ -z "$file" || "$file" == \#* ]] && continue
   # A series entry names a patch in this folder, never a path out of it.
   case "$file" in

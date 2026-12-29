@@ -152,6 +152,8 @@ TEST(EmuSync, LeftoversAreNotSynced) {
 TEST(EmuSync, VolumeIds) {
     EXPECT_TRUE(emusync::isVolumeId("1A2B-3C4D"));
     EXPECT_TRUE(emusync::isVolumeId("0123456789abcdef0123456789ABCDEF"));
+    EXPECT_TRUE(emusync::isVolumeId("01D7A5B2C3E4F506"));   // NTFS
+    EXPECT_FALSE(emusync::isVolumeId("01D7A5B2C3E4F50G"));
     EXPECT_FALSE(emusync::isVolumeId("emulated"));
     EXPECT_FALSE(emusync::isVolumeId("primary"));
     EXPECT_FALSE(emusync::isVolumeId("1A2B3C4D"));

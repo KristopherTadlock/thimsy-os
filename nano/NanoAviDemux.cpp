@@ -97,6 +97,15 @@ void NanoAviDemux::feedPcmBlocking(const int16_t* pcm, size_t nSamples) {
     }
 }
 
+void NanoAviDemux::feedSilence(int64_t frames) {
+    static const int16_t kZero[2048] = {0};
+    while (frames > 0 && !mStop.load() && mPendSeek.load() < 0.0) {
+        const int64_t n = std::min<int64_t>(frames, 1024);
+        feedPcmBlocking(kZero, (size_t) n * 2);
+        frames -= n;
+    }
+}
+
 // The fed ring is always opened stereo (matching the .ts path); up-mix mono here.
 void NanoAviDemux::audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn) {
     if (nSamples == 0) return;
@@ -133,7 +142,13 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
         std::vector<int16_t> pcm; int rate = 48000;
         int consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
-        if (!pcm.empty()) audioFeedStereo(pcm.data(), pcm.size(), 2);  // liba52 emits interleaved stereo
+        const int piece = mSound - 1;                 // mSound is already the one after it
+        const double guess = mAc3->gaps().empty() ? 0.0 : soundSec(piece) * audioFedRate() / sample(piece).size;
+        for (const NanoAviSoundGaps::Part& p :
+             mAc3Gaps.place(mAc3->gaps(), pcm.size(), mAc3->frameBytes(), guess)) {
+            feedSilence(p.silence);
+            audioFeedStereo(pcm.data() + p.from, p.to - p.from, 2);    // liba52 emits interleaved stereo
+        }
     } else if (tag == 0x0055) {                       // MP3 via AMediaCodec
         if (!mMp3Codec) return;
         size_t inOff = 0;
@@ -184,6 +199,7 @@ void NanoAviDemux::audioBegin(double sec, int from) {
     mSkipFrames = s.skipFrames;
     mSilenceFrames = (int64_t) std::llround(s.silenceSec * audioFedRate());
     mFedAt = sec; mFedSamples = 0;
+    mAc3Gaps.begin();
 }
 
 // The new track goes on where the last one was fed to, so the picture is not touched; what the ring still
@@ -208,9 +224,8 @@ void NanoAviDemux::audioSwitch(int track) {
 bool NanoAviDemux::feedSound() {
     if (!mAudioSink || mAudioEnded) return false;
     if (mSilenceFrames > 0) {
-        static const int16_t kZero[2048] = {0};
         const int64_t n = std::min<int64_t>(mSilenceFrames, 1024);
-        feedPcmBlocking(kZero, (size_t) n * 2);
+        feedSilence(n);
         mSilenceFrames -= n;
         return true;
     }
@@ -220,8 +235,23 @@ bool NanoAviDemux::feedSound() {
         mAudioEnded = true;
         return false;
     }
-    if (readSample(mSound++, mSoundData) && !mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
+    const int i = mSound++;
+    if (!readSample(i, mSoundData)) audioLost(i);
+    else if (!mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
     return true;
+}
+
+// A bad spot on the card or the disc. Without the silence the rest of the sound would run ahead of the picture.
+void NanoAviDemux::audioLost(int i) {
+    const uint32_t size = sample(i).size;
+    if (size > kMaxSampleBytes) return;                       // its length is not true either
+    const AudioInfo& a = audioTrack(mTrack);
+    if (a.formatTag == 0x0055) {
+        feedSilence((int64_t) std::llround(soundSec(i) * audioFedRate()));
+        return;
+    }
+    mSoundData.assign(size, a.formatTag == 0x0001 && a.bitsPerSample == 8 ? 0x80 : 0);   // 8 bits have no sign
+    audioDecodeSample(mSoundData.data(), mSoundData.size());
 }
 
 void NanoAviDemux::feedPictures() {

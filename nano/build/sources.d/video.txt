@@ -1,5 +1,6 @@
 # The video library's container bounds and the log's stream addresses: header-only (NanoVidContainer.h,
-# NanoLogUrl.h), reached from NanoMenuVideo.cpp, NanoVideo.cpp, NanoHls.cpp and NanoAudio.cpp in [core].
+# NanoMkvText.h, NanoLogUrl.h), reached from NanoMenuVideo.cpp, NanoVideo.cpp, NanoHls.cpp and NanoAudio.cpp
+# in [core].
 # NanoVideo's own rules, header-only too: its input queue (NanoFedQueue.h) and when a decoder is built
 # again, counts as stalled, what a picture's memory holds, and its colours (NanoVideoGuard.h).
 # NanoDvbSub.cpp ([core]) is plain C++: its test reads small recordings it makes. NanoTsRead.h, header-only,
@@ -14,6 +15,7 @@ test/unit/NanoCea608_test.cpp
 test/unit/NanoDvbSub_test.cpp
 test/unit/NanoFedQueue_test.cpp
 test/unit/NanoLogUrl_test.cpp
+test/unit/NanoMkvText_test.cpp
 test/unit/NanoTsRead_test.cpp
 test/unit/NanoVidContainer_test.cpp
 test/unit/NanoVideoGuard_test.cpp

@@ -10,5 +10,6 @@ option with the same value; another value is an error.
 Each option must also be stated by the families' kernel fragments, in the
 package's own `board/<family>/linux.d/<name>.fragment`. An `[all]` option needs
 one for every family, the QEMU test disk's (`board/qemu-aarch64-virt/linux.d/`)
-included; `linux/tests/test_defconfig.py` checks both. CU-REG-BUILD,
+included, or one in `board/common/linux.d/`, which every board's kernel takes
+before its own; `linux/tests/test_defconfig.py` checks both. CU-REG-BUILD,
 docs/linux/DECISIONS.md.

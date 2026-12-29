@@ -342,6 +342,32 @@ TEST(AudioRoute, MultiVolumeKeepsALevelPerOutput) {
     EXPECT_EQ(volumeLevelFrom("", "", 140), 100);
 }
 
+TEST(AudioRoute, TurningMultiVolumeOnOrOffKeepsTheLevelThatPlays) {
+    // Off: headphones at 20 do not jump to the shared 60. On: the speaker's older level stays away.
+    EXPECT_TRUE(volumeLevelStays(kKeyVolumeHeadphones, kKeySharedVolume, false));
+    EXPECT_TRUE(volumeLevelStays(kKeySharedVolume, kKeyVolumeSpeaker, false));
+    // Another output while it is on: that output's own level.
+    EXPECT_FALSE(volumeLevelStays(kKeyVolumeSpeaker, kKeyVolumeHeadphones, false));
+    EXPECT_FALSE(volumeLevelStays(kKeyVolumeSpeaker, kKeyVolumeA2dp, true));
+    // Another output while it is off: the shared level, whose key stays.
+    EXPECT_FALSE(volumeLevelStays(kKeySharedVolume, kKeySharedVolume, false));
+    EXPECT_FALSE(volumeLevelStays(kKeySharedVolume, kKeySharedVolume, true));
+    // Bluetooth headphones come or go as the switch changes: the level is for another device.
+    EXPECT_FALSE(volumeLevelStays(kKeySharedVolume, kKeyVolumeA2dp, true));
+    EXPECT_FALSE(volumeLevelStays(kKeyVolumeA2dp, kKeySharedVolume, true));
+}
+
+TEST(AudioRoute, TheLevelIsSetOnceAfterTheMixerIsRestored) {
+    // Multi-Volume off, or set already: what plays is not touched, at the end of the deferred services too.
+    EXPECT_FALSE(volumeDueAfterRestore("", false));
+    EXPECT_FALSE(volumeDueAfterRestore("", true));
+    // D20sound has yet to restore the mixer: a level set now would be lost.
+    EXPECT_FALSE(volumeDueAfterRestore(kRestoreOwn, false));
+    EXPECT_TRUE(volumeDueAfterRestore(kRestoreLowest, false));
+    // D20sound could not say so: at the end of the deferred services all the same.
+    EXPECT_TRUE(volumeDueAfterRestore(kRestoreOwn, true));
+}
+
 TEST(AudioRoute, EachOutputsMixer) {
     const AudioCards c = arcBt();
     for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi}) {

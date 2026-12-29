@@ -299,6 +299,8 @@ class Context {
     // gone. "" when held, else why not. Then cancelLaunch (it will not start after all) or, after
     // onLaunchReady, launchEnded (Nano comes back). One module holds Nano at a time.
     std::string holdNanoForLaunch();
+    // Whether any module has a launch open (Module::launchOpen): running, parked or being cleaned up.
+    bool launchOpen();
     void cancelLaunch();
     bool killNano();   // Services::killNano, for the Nano this module holds
     void launchEnded();

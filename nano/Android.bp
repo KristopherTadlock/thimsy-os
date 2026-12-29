@@ -170,6 +170,10 @@ cc_binary {
         "NanoWriteBuffer.cpp",   // the kernel's write buffer sized for the storage being written (host-tested)
         "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
         "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
+        "NanoFontIndex.cpp",     // which font file has which character, and the fonts' pack (host-tested)
+        "NanoFontSet.cpp",       // the menu's fonts beyond the Latin ones: what a text waits for (host-tested)
+        "NanoFontStream.cpp",    // FreeType over the parts of a font that are in memory (host-tested)
+        "NanoFontWorker.cpp",    // reads the fonts from the storage in the background (host-tested)
         "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
         "NanoMenuPrompt.cpp",    // Nano mode's pop-ups: shown over the home, the menus and apps
         "NanoMenuNdsBanner.cpp",
@@ -255,7 +259,10 @@ cc_binary {
     ],
 
     init_rc: ["gammaos-nano.rc"],
-    host_required: ["nano-bootlogo"],   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
+    host_required: [
+        "nano-bootlogo",   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
+        "nano-fontpack",   // the fonts' pack (mods/50-nano.sh)
+    ],
     required: [
         "gammaos-nano-scrape",
         "nano_bootscreen",
@@ -335,6 +342,19 @@ cc_binary_host {
     ],
     cflags: ["-Wall", "-Werror"],
     static_libs: ["libnanosvg_nano", "libft2.nodep"],
+}
+
+// The fonts' pack (fontpack/nano_fontpack_tool.cpp): mods/50-nano.sh in thimsy-os runs it on the system image's
+// own fonts, so that the menu reads the letters it needs instead of whole files.
+cc_binary_host {
+    name: "nano-fontpack",
+    srcs: [
+        "NanoFontIndex.cpp",
+        "NanoFontStream.cpp",
+        "fontpack/nano_fontpack_tool.cpp",
+    ],
+    cflags: ["-Wall", "-Werror"],
+    static_libs: ["libft2.nodep"],
 }
 
 // The boot screen's logo (NanoBootScreen.cpp; the bootloader picture is drawn from it too).
@@ -436,6 +456,8 @@ cc_binary {
         "rescue/nano_rescue.cpp",
         "NanoRescueCore.cpp",
         "NanoRescueText.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontStream.cpp",
         "NanoCpuRaster.cpp",
         "NanoTextWrap.cpp",
         "NanoAppSuspendClient.cpp",
@@ -835,6 +857,12 @@ cc_test_host {
         "NanoEmuSync.cpp",
         "NanoManual.cpp",
         "NanoTextWrap.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
+        "bootscreen/NanoBootArt.cpp",
+        "test/unit/nano_test_svgimpl.cpp",
         "NanoSdAdopt.cpp",
         "NanoPrompt.cpp",
         "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
@@ -860,7 +888,7 @@ cc_test_host {
     ],
     static_libs: [
         "libtinyxml2",
-        "libft2.nodep",   // NanoRescueText.cpp
+        "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp, NanoBootArt.cpp
     ],
     shared_libs: [
         "libbase",
@@ -1009,6 +1037,10 @@ cc_test_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
         "NanoTextWrap.cpp",
         "NanoBidi.cpp",
         "NanoJson.cpp",
@@ -1051,6 +1083,10 @@ cc_binary_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
         "NanoTextWrap.cpp",
         "NanoI18n.cpp",   // --i18n: the panel in another language
         "NanoBidi.cpp",

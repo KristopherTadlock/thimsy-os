@@ -96,6 +96,20 @@ if [[ -n "${replaced_akrobat:-}" ]]; then
   echo "replaced Nano's Akrobat with Barlow Semi Condensed"
 fi
 
+# The fonts' index and pack (nano/fontpack), from the fonts of this image, Barlow's among them: Nano then reads the
+# letters a text needs instead of whole files. The tool comes with the AOSP export (scripts/aosp/system.sh); an
+# export from before it has a Nano that reads whole files too.
+if command -v nano-fontpack >/dev/null; then
+  sh "$MODS/../nano/fontpack/make_pack.sh" nano-fontpack "$SYSTEM/fonts" "$ETC/nano_xmb" "$work/fontpack"
+  sudo install -d -m 755 -o root -g root "$ETC/nano_xmb/fontpack"
+  sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$ETC/nano_xmb/fontpack"
+  for f in nano-fonts.idx nano-fonts.pack OFL.txt; do
+    install_system_file "$work/fontpack/$f" "$ETC/nano_xmb/fontpack/$f"
+  done
+else
+  echo "no nano-fontpack: this image has no fonts' pack, and Nano reads whole font files" >&2
+fi
+
 # The notices and license texts of Nano and the assets it draws, from this repository: Nano holds parts
 # under the GPL (liba52, SKK's word list), and the image had none of these texts.
 lic_dir="$ETC/thimsy-licenses"

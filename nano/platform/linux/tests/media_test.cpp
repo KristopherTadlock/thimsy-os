@@ -94,6 +94,9 @@ struct Muxer {
     AVFormatContext* oc = nullptr;
     AVCodecContext* enc = nullptr;
     AVStream* st = nullptr;
+    enum AVCodecID subtitle = AV_CODEC_ID_NONE;   // when set, a subtitle stream ahead of the encoded one
+    AVStream* text = nullptr;
+    int fromSec = 0;                              // the file's own time of its first sample
 
     ~Muxer() {
         avcodec_free_context(&enc);
@@ -117,6 +120,13 @@ struct Muxer {
             av_dict_set(&oc->metadata, "title", title, 0);
             av_dict_set(&oc->metadata, "artist", "Thimsy", 0);
         }
+        if (subtitle != AV_CODEC_ID_NONE) {
+            text = avformat_new_stream(oc, nullptr);
+            if (!text) return false;
+            text->codecpar->codec_type = AVMEDIA_TYPE_SUBTITLE;
+            text->codecpar->codec_id = subtitle;
+            text->time_base = AVRational{1, 1000};
+        }
         st = avformat_new_stream(oc, nullptr);
         enc = avcodec_alloc_context3(codec);
         if (!st || !enc) return false;
@@ -138,7 +148,23 @@ struct Muxer {
         }
         st->time_base = enc->time_base;
         if (avio_open(&oc->pb, oc->url, AVIO_FLAG_WRITE) < 0) return false;
-        return avformat_write_header(oc, nullptr) >= 0;
+        return avformat_write_header(oc, nullptr) >= 0 && (!text || writeCue("Hello"));
+    }
+
+    // A cue in the file's first half second.
+    bool writeCue(const std::string& line) {
+        AVPacket* pkt = av_packet_alloc();
+        bool ok = pkt && av_new_packet(pkt, (int)line.size()) >= 0;
+        if (ok) {
+            memcpy(pkt->data, line.data(), line.size());
+            pkt->pts = pkt->dts = av_rescale_q(fromSec, AVRational{1, 1}, text->time_base);
+            pkt->duration = av_rescale_q(500, AVRational{1, 1000}, text->time_base);
+            pkt->stream_index = text->index;
+            pkt->flags |= AV_PKT_FLAG_KEY;
+            ok = av_interleaved_write_frame(oc, pkt) >= 0;
+        }
+        av_packet_free(&pkt);
+        return ok;
     }
 
     bool finish() {
@@ -202,7 +228,7 @@ bool encodeTone(Muxer& m, const std::string& path, const std::vector<const char*
                 }
             }
         }
-        f->pts = pos;
+        f->pts = (int64_t)m.fromSec * rate + pos;
         if (ok) ok = encodeAndWrite(m.enc, m.oc, m.st, f);
     }
     av_frame_free(&f);
@@ -437,6 +463,56 @@ TEST_F(MediaTest, AacInAdts) {
     AMediaExtractor_delete(ex);
 }
 
+// A film's .mkv with SubRip subtitles: they are Nano's own reader's. Each came twice, and the film opened only
+// once all of it was read. The sound behind the subtitle stream still plays by its track number.
+TEST_F(MediaTest, AnMkvsSubtitlesAreNoTracks) {
+    const std::string path = dir_ / "film.mkv";
+    Muxer m;
+    m.subtitle = AV_CODEC_ID_SUBRIP;
+    const bool ok = encodeTone(m, path, {"aac"}, 44100, 2, nullptr, AV_PROFILE_UNKNOWN);
+    if (!made(m, ok, path)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 1u);
+    std::string mime;
+    EXPECT_EQ(findTrack(ex, "audio/", &mime), 0);
+    EXPECT_EQ(findTrack(ex, "application/", nullptr), -1);
+    AMediaExtractor_delete(ex);
+    checkTone(path, "audio/mp4a-latm", 44100, 2);
+}
+
+// A later part of a split film, whose own times go on from the part before. The samples count from 0, so Nano,
+// which reads the subtitles' and chapters' own times, is told where the file begins.
+TEST_F(MediaTest, AnMkvThatStartsLateSaysWhere) {
+    const std::string path = dir_ / "part2.mkv";
+    Muxer m;
+    m.subtitle = AV_CODEC_ID_SUBRIP;
+    m.fromSec = 5;
+    const bool ok = encodeTone(m, path, {"aac"}, 44100, 2, nullptr, AV_PROFILE_UNKNOWN);
+    if (!made(m, ok, path)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
+    ASSERT_TRUE(file != nullptr);
+    int64_t start = 0;
+    EXPECT_TRUE(AMediaFormat_getInt64(file, "thimsy-start-us", &start));   // as vidBuildTracks reads it
+    EXPECT_NEAR((double)start, 5e6, 1e5);
+    AMediaFormat_delete(file);
+    ASSERT_TRUE(AMediaExtractor_selectTrack(ex, 0) == AMEDIA_OK);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 0.0, 1e5);
+    AMediaExtractor_delete(ex);
+}
+
+// The names thimsy-ffmpeg.mk enables for an old phone's .3gp: FFmpeg's configure only warns of a wrong one.
+TEST(MediaDecoderNames, AmrIsBuiltByTheseNames) {
+    const AVCodec* nb = avcodec_find_decoder_by_name("amrnb");
+    const AVCodec* wb = avcodec_find_decoder_by_name("amrwb");
+    ASSERT_TRUE(nb != nullptr);
+    ASSERT_TRUE(wb != nullptr);
+    EXPECT_EQ(nb->id, AV_CODEC_ID_AMR_NB);
+    EXPECT_EQ(wb->id, AV_CODEC_ID_AMR_WB);
+}
+
 TEST_F(MediaTest, HeAacInAdts) {
     // HE-AAC in ADTS: the config names the 22.05 kHz core and leaves SBR implicit, so the decoder
     // gives 44.1 kHz (with the output rate taken as the core rate it would give 88.2 kHz).
@@ -547,6 +623,61 @@ TEST_F(MediaTest, NanoAc3TakesATvStreamInPieces) {
         ASSERT_GE((double)inPieces.size() / 2, 48000 * kSeconds * 0.9) << name;
         EXPECT_GT(*std::max_element(inPieces.begin(), inPieces.end()), 3000) << name;   // the tone, not silence
         EXPECT_TRUE(inPieces == atOnce) << name;
+    }
+}
+
+TEST_F(MediaTest, NanoAc3SaysWhatGaveNoSound) {
+    // An .avi film's sound stays with the picture by it: each frame of a damaged stretch is sound (what FFmpeg
+    // conceals) or a gap.
+    const std::string path = dir_ / "hole.ac3";
+    if (!writeTone(path, {"ac3"}, 48000, 2)) GTEST_SKIP();
+    std::vector<uint8_t> data = readAll(path);
+    nanolinux::media::Ac3Header h;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(data.data(), (int)data.size(), &h));
+    const size_t frame = (size_t)h.frameBytes;
+    ASSERT_GT(data.size(), 12 * frame);
+    const auto bytesOf = [&](size_t* gapBytes) {
+        android::NanoAc3 ac3;
+        EXPECT_TRUE(ac3.init());
+        std::vector<int16_t> pcm;
+        int rate = 0;
+        EXPECT_GT(ac3.decode(data.data(), (int)data.size(), pcm, rate), 0);
+        EXPECT_EQ(ac3.frameBytes(), h.frameBytes);
+        *gapBytes = 0;
+        for (const android::NanoAc3::Gap& g : ac3.gaps()) *gapBytes += (size_t)g.bytes;
+        return pcm.size() / 2 / 1536 * frame + *gapBytes;
+    };
+    size_t gapBytes = 0;
+    EXPECT_EQ(bytesOf(&gapBytes), data.size());
+    EXPECT_EQ(gapBytes, 0u);
+    std::fill_n(data.begin() + (std::ptrdiff_t)(3 * frame + frame / 2), 4 * frame, (uint8_t)0);
+    EXPECT_EQ(bytesOf(&gapBytes), data.size());
+    EXPECT_GE(gapBytes, 4 * frame);                               // these have no header left
+}
+
+TEST_F(MediaTest, NanoAc3TakesNoLengthFromAChanceFrame) {
+    // One frame of another length in the middle of damaged bytes sounds, but says nothing about the film's.
+    const std::string filmPath = dir_ / "film.ac3", otherPath = dir_ / "other.ac3";
+    if (!writeTone(filmPath, {"ac3"}, 48000, 6) || !writeTone(otherPath, {"ac3"}, 48000, 2)) GTEST_SKIP();
+    std::vector<uint8_t> film = readAll(filmPath);
+    const std::vector<uint8_t> other = readAll(otherPath);
+    nanolinux::media::Ac3Header h, o;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(film.data(), (int)film.size(), &h));
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(other.data(), (int)other.size(), &o));
+    ASSERT_LT(o.frameBytes, h.frameBytes);                         // 128 and 384 kbit/s
+    const size_t frame = (size_t)h.frameBytes, hole = 4 * frame, end = 12 * frame;
+    ASSERT_GE(film.size(), end);
+    std::fill(film.begin() + (std::ptrdiff_t)hole, film.begin() + (std::ptrdiff_t)end, (uint8_t)0x55);
+    std::copy_n(other.begin(), o.frameBytes, film.begin() + (std::ptrdiff_t)(hole + frame));
+    // From the film's beginning, and from the hole's (Resume).
+    for (size_t from : {(size_t)0, hole}) {
+        android::NanoAc3 ac3;
+        ASSERT_TRUE(ac3.init());
+        std::vector<int16_t> pcm;
+        int rate = 0;
+        ac3.decode(film.data() + from, (int)(end - from), pcm, rate);
+        EXPECT_FALSE(pcm.empty()) << from;
+        EXPECT_EQ(ac3.frameBytes(), from == 0 ? h.frameBytes : 0) << from;
     }
 }
 

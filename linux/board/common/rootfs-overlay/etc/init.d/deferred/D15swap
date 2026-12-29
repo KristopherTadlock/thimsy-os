@@ -1,81 +1,23 @@
 #!/bin/sh
-# D15swap: Toolbox > Virtual Memory (FEATURE-GAPS S-14): a swap file on the
-# data partition, persist.gammaos.swap.size_mb MB (Android's key; 0 is off).
+# D15swap: compressed memory, on every device (DECISIONS.md CU-MEMORY).
 # SPDX-License-Identifier: MIT
 #
-# start   (rcD at boot, and thimsy-session's Swap module when the key
-#         changes) makes the swap file the key asks for and turns it on, or
-#         turns it off and deletes it for 0. The file is
-#         /storage/.config/thimsy/root/swapfile, on ext4 (a swap file needs a
-#         filesystem the kernel can swap to without holes: fallocate on
-#         ext4). Its size is the key's, or what the data partition can spare:
-#         a quarter of the partition, at least THIMSY_SWAP_RESERVE_MIB (64),
-#         stays free for the settings, in steps of 64 MiB; under 64 MiB is no
-#         swap. The size made is kept beside it (swapfile.mb), so an unchanged
-#         size is only turned on again.
-# stop    (rcK, before /storage is unmounted) turns it off; the file stays.
+# start   (rcD, after the menu) loads the modules and has thimsy-swap
+#         (/usr/libexec/thimsy/swap) make the swap area: as large as the
+#         memory, compressed in it, encrypted on its way to a card. Nothing
+#         is on a card yet: thimsy-session's Swap module sees to that when
+#         memory runs short and Toolbox > Virtual Memory allows it.
+# stop    does nothing: programs still run then. rcK ends the area once they
+#         have gone.
 #
-# Publishes sys.thimsy.swap.size_mb (the size in use, 0 for none) and
-# sys.thimsy.swap.state (on, off, or error:<why>). One start or stop at a
-# time (flock on /run/thimsy/swap.lock), so rcD's and the session's runs do
-# not interleave. A kernel without swap (no /proc/swaps) is reported, not an
-# error of the boot. zram is not used: a device.json option could add it.
-#
-# The swap file and its size are in root/, root's own folder in the
-# config folder (0700; CU-REVIEW-48, what CU-REVIEW-2 left), which this
-# script deletes and makes them again in while Nano runs (the session
-# reruns it when the key changes), so S00base cannot make them before
-# Nano and keep them. In the config folder itself, which Nano's user
-# may write (1770), a name nano made first would be written through:
-# fallocate, chmod and mkswap on a link write a swap header over
-# whatever it names, a swap file of nano's own, turned on, is memory
-# nano can write, and a link to a FIFO planted between the removal and
-# a noclobber create blocks that create for good (ash stats through
-# the link; protected_fifos does not refuse root in root's own sticky
-# folder), holding swap.lock and, at boot, every deferred service
-# after this one. In root/ nano can make no name. The kept file is
-# still used again only while both names are root's own regular files
-# (thimsy_own_file), and a new one is made by removing the old name and
-# creating the file with noclobber, 0600.
-# A file an earlier image left in the config folder itself is not moved
-# in: thimsy_own_file cannot tell root's own file from a hard link nano
-# planted to a root file it may read and write (persist.lock, root:nano
-# 0660 in the same folder), and adopting that inode would hand root a
-# file nano still holds. The old name is left unused (S00base's old_names
-# removes it before Nano at every boot): a swap file is made again in
-# root/ instead. When the old names are removed
-# (remove below) it is never recursively: this script runs again while
-# Nano is up (the session reruns it when the key changes), and a folder
-# nano planted in the config folder, with a path component swapped for a
-# link while a recursive removal walks it, could take root's rm outside
-# the folder. A plain file, a link or a FIFO is unlinked (rm -f removes
-# the name itself, never what a link names), an empty folder is rmdir'd,
-# and a folder with anything in it is left with a warning; S00base's
-# old_names, which runs before Nano at the next boot, removes it then. A swap between the
-# test and the removal can only turn the removal into a failure: rm -f
-# will not remove a folder, and rmdir will not remove a link or a folder
-# with anything in it.
+# Publishes sys.thimsy.swap.state (memory, or error:<why>),
+# sys.thimsy.swap.size_mb (0, no file) and, when the area is there,
+# sys.thimsy.swap.ready=1 for the Swap module. A kernel without zram is
+# reported and is no error of the boot.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D15swap
-SWAPFILE=$THIMSY_CONFIG_ROOT/swapfile
-SIZEFILE=$THIMSY_CONFIG_ROOT/swapfile.mb
-OLD_SWAPFILE=$THIMSY_CONFIG/swapfile
-OLD_SIZEFILE=$THIMSY_CONFIG/swapfile.mb
-LOCK=$R/run/thimsy/swap.lock
-: "${THIMSY_SWAP_RESERVE_MIB:=64}"
-thimsy_tool MKSWAP mkswap
-thimsy_tool SWAPON swapon
-thimsy_tool SWAPOFF swapoff
-thimsy_tool FALLOCATE fallocate
-thimsy_tool DF df
-
-# take_lock: hold $LOCK (fd 9) until this script exits.
-take_lock() {
-	[ -d "$R/run/thimsy" ] || return 0
-	exec 9>> "$LOCK"
-	"$FLOCK" 9 || thimsy_warn $TAG "flock $LOCK failed ($?); going on without it"
-}
+SWAP=$R/usr/libexec/thimsy/swap
 
 # set_run_key KEY VALUE: a run key, published by thimsy-prop, whose store
 # replaces it atomically. Not by a temporary name here: the props folder
@@ -87,228 +29,53 @@ set_run_key() {
 	"$PROP" set "$1" "$2" > /dev/null 2>&1 || :
 }
 
-publish() {
-	set_run_key sys.thimsy.swap.state "$1"
-	set_run_key sys.thimsy.swap.size_mb "$2"
-}
-
-# active: true while /proc/swaps lists the swap file, at its place in
-# root/ or where an earlier image kept it; ACTIVE_SWAP is that name.
-active() {
-	ACTIVE_SWAP=
-	[ -r "$R/proc/swaps" ] || return 1
-	while read -r _name _rest; do
-		case $_name in
-		"$SWAPFILE" | "$OLD_SWAPFILE")
-			ACTIVE_SWAP=$_name
-			return 0
-			;;
-		esac
-	done < "$R/proc/swaps"
-	return 1
-}
-
-swap_off() {
-	active || return 0
-	"$SWAPOFF" "$ACTIVE_SWAP"
-}
-
-# root_dir: root/, root's own folder (see the header), made and checked.
-# Made with umask 077: it inherits setgid and group nano from the config
-# folder, so under a group-writable umask nano could make a name in it
-# before the chmod (S00base's config_names makes it first, the same way).
-root_dir() {
-	(umask 077 && mkdir -p "$THIMSY_CONFIG_ROOT") 2>/dev/null
-	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
-		chmod g-s "$THIMSY_CONFIG_ROOT"
-}
-
-# remove_old NAME: an old config-folder name, removed without ever
-# recursing (see the header). A folder with anything in it stays, with a
-# warning; everything else is unlinked.
-remove_old() {
-	if [ -d "$1" ] && [ ! -L "$1" ]; then
-		rmdir "$1" 2>/dev/null ||
-			thimsy_warn $TAG "${1#"$R"} is a folder with files in it: left where it is"
-	else
-		rm -f "$1"
-	fi
-}
-
-remove() {
-	# In root/ nano can make no name, so a folder or FIFO under either
-	# name there is root's own leavings and -rf is safe -- but only while
-	# root/ is root's own folder: remove also runs for 0 and for a failure
-	# before root_dir (or for root_dir's own failure), and an rm -rf
-	# through a root/ that is a link, or a folder of nano's, would follow
-	# it or walk a tree nano controls. The old config-folder names go
-	# through remove_old.
-	if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
-		rm -rf "$SWAPFILE" "$SIZEFILE"
-	fi
-	remove_old "$OLD_SWAPFILE"
-	remove_old "$OLD_SIZEFILE"
-}
-
-# make_new FILE: FILE as a new empty file of root's, 0600, whatever was
-# under the name before. In root/ nano can plant nothing between the
-# removal and the noclobber create; the retries are for a name another
-# root program left there.
-make_new() {
-	_i=0
-	while [ "$_i" -lt 3 ]; do
-		rm -rf "$1" || return 1
-		if (umask 077 && set -C && : > "$1") 2>/dev/null; then
-			thimsy_own_file "$1" && return 0
-		fi
-		_i=$((_i + 1))
-	done
-	return 1
-}
-
-# fail WHY: no swap, the reason published.
-fail() {
-	thimsy_warn $TAG "$1"
-	swap_off || :
-	remove
-	publish "error:$1" 0
-	exit 0
-}
-
-# number TEXT: NUMBER_OUT is TEXT as a whole number without leading zeros
-# (so arithmetic never reads it as octal), else 0.
-number() {
-	NUMBER_OUT=$1
-	case $NUMBER_OUT in
-	'' | *[!0-9]*)
-		NUMBER_OUT=0
-		return 0
-		;;
-	esac
-	while :; do
-		case $NUMBER_OUT in
-		0[0-9]*) NUMBER_OUT=${NUMBER_OUT#0} ;;
-		*) break ;;
-		esac
-	done
-}
-
-storage_type() {
-	STORAGE_TYPE=
-	[ -r "$R/proc/mounts" ] || return 0
-	while read -r _dev _mnt _type _rest; do
-		[ "$_mnt" = /storage ] && STORAGE_TYPE=$_type
-	done < "$R/proc/mounts"
-}
-
 start() {
-	take_lock
-	thimsy_persist persist.gammaos.swap.size_mb 0
-	number "$PERSIST_OUT"
-	want=$NUMBER_OUT
-	# Ten million MB or more is no size: off. Not in number: df's KiB have as
-	# many digits on a partition of 10 GB.
-	[ "${#want}" -le 7 ] || want=0
-	if [ ! -r "$R/proc/swaps" ]; then
-		if [ "$want" -gt 0 ]; then
-			thimsy_warn $TAG "the kernel has no swap: Virtual Memory stays off"
-			publish "error:the kernel has no swap" 0
-		else
-			publish off 0
-		fi
-		return 0
+	# The swap file of an image before CU-MEMORY, on the data partition.
+	# Only in root/, root's own folder; S00base removes the older names
+	# beside it, before Nano.
+	if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+		rm -rf "$THIMSY_CONFIG_ROOT/swapfile" "$THIMSY_CONFIG_ROOT/swapfile.mb"
 	fi
-	if [ "$want" = 0 ]; then
-		if ! swap_off; then
-			# A page in use that does not fit in memory any more: try at the next change or boot.
-			thimsy_warn $TAG "swapoff failed: the swap file stays on"
-			publish "error:swapoff failed" 0
-			return 0
-		fi
-		remove
-		publish off 0
-		return 0
-	fi
-	storage_type
-	[ "$STORAGE_TYPE" = ext4 ] || fail "the data partition is not mounted"
-	root_dir || fail "the swap folder is not root's own"
-	for _t in "$MKSWAP" "$SWAPON" "$SWAPOFF" "$FALLOCATE" "$DF"; do
-		command -v "$_t" > /dev/null 2>&1 || fail "${_t##*/} is missing"
+
+	# What is built in or not there at all says so here; thimsy-swap then
+	# tells what is missing. AES is built in; a CPU without its instructions
+	# gets Adiantum (thimsy-swap's cpuHasAes), and that and what it is made
+	# of are loaded by name: the kernel cannot ask for a module itself, as
+	# ROCKNIX's configs send such calls to a helper that no image has
+	# (STATIC_USERMODEHELPER).
+	_mods="zram dm_mod dm_crypt"
+	_cpu=$(cat "$R/proc/cpuinfo" 2>/dev/null) || :
+	case "$_cpu " in
+	*[[:space:]]aes[[:space:]]*) ;;
+	*) _mods="$_mods crypto-aes crypto-xchacha12 adiantum" ;;
+	esac
+	for _m in $_mods; do
+		"$MODPROBE" "$_m" > /dev/null 2>&1 || :
 	done
-
-	have=0
-	if thimsy_own_file "$SWAPFILE" && thimsy_own_file "$SIZEFILE"; then
-		_h=
-		read -r _h < "$SIZEFILE" || :
-		number "$_h"
-		have=$NUMBER_OUT
-	fi
-
-	# The room: the free space, the old file's included, less the reserve.
-	_df=$("$DF" -P -k "$R/storage" 2> /dev/null) || fail "df failed"
-	set -f
-	# shellcheck disable=SC2086
-	set -- $_df
-	set +f
-	[ "$#" -ge 13 ] || fail "df gave nothing to read"
-	shift 7
-	number "$2"
-	total_kb=$NUMBER_OUT
-	number "$4"
-	avail_kb=$NUMBER_OUT
-	reserve_kb=$((THIMSY_SWAP_RESERVE_MIB * 1024))
-	[ $((total_kb / 4)) -gt "$reserve_kb" ] && reserve_kb=$((total_kb / 4))
-	room_mb=$(((avail_kb + have * 1024 - reserve_kb) / 1024))
-	[ "$room_mb" -gt 0 ] || room_mb=0
-	grant=$want
-	if [ "$grant" -gt "$room_mb" ]; then
-		grant=$((room_mb / 64 * 64))
-		thimsy_log $TAG "asked for $want MB, room for $room_mb MB: $grant MB"
-	fi
-	[ "$grant" -ge 64 ] || fail "not enough space"
-
-	if [ "$have" = "$grant" ]; then
-		# Root's own file (above), in root/, so nano cannot have put
-		# another under the name since; 0600 again, in case an earlier
-		# image left it readable or writable.
-		chmod 600 "$SWAPFILE" || fail "chmod failed"
-		if active; then
-			publish on "$grant"
-			return 0
-		fi
-		if "$SWAPON" "$SWAPFILE"; then
-			thimsy_log $TAG "swap on: $grant MB"
-			publish on "$grant"
-			return 0
-		fi
-		thimsy_log $TAG "swapon of the kept file failed; making it again"
-	fi
-
-	if ! swap_off; then
-		thimsy_warn $TAG "swapoff failed: the old swap file stays on"
-		publish "error:swapoff failed" "$have"
+	if [ ! -x "$SWAP" ]; then
+		thimsy_warn $TAG "no $SWAP: no compressed memory"
+		set_run_key sys.thimsy.swap.state "error:thimsy-swap is missing"
 		return 0
 	fi
-	remove
-	make_new "$SWAPFILE" || fail "the swap file's name is taken"
-	"$FALLOCATE" -l $((grant * 1048576)) "$SWAPFILE" || fail "fallocate failed"
-	chmod 600 "$SWAPFILE" || fail "chmod failed"
-	"$MKSWAP" "$SWAPFILE" > /dev/null 2>&1 || fail "mkswap failed"
-	make_new "$SIZEFILE" || fail "the swap size's name is taken"
-	printf '%s\n' "$grant" > "$SIZEFILE" || fail "cannot write ${SIZEFILE#"$R"}"
-	"$SWAPON" "$SWAPFILE" || fail "swapon failed"
-	thimsy_log $TAG "swap on: $grant MB (a new file)"
-	publish on "$grant"
+	_said=$("$SWAP" start 2>&1) && _ok=1 || _ok=0
+	_why=
+	case $_said in
+	*" why="*) _why=${_said#* why=} ;;
+	esac
+	set_run_key sys.thimsy.swap.size_mb 0
+	if [ "$_ok" = 1 ]; then
+		thimsy_log $TAG "compressed memory is on${_why:+; no card: $_why}"
+		set_run_key sys.thimsy.swap.state memory
+		set_run_key sys.thimsy.swap.ready 1
+	else
+		thimsy_warn $TAG "${_why:-$_said}"
+		set_run_key sys.thimsy.swap.state "error:${_why:-thimsy-swap failed}"
+	fi
 }
 
 case ${1:-start} in
 start) start ;;
-stop)
-	take_lock
-	if ! swap_off; then
-		thimsy_warn $TAG "swapoff failed at stop"
-	fi
-	;;
+stop) ;;
 *)
 	echo "usage: $0 start|stop" >&2
 	exit 2

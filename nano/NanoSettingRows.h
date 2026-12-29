@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "NanoSwapPlan.h"
+
 namespace android {
 namespace settingrows {
 
@@ -97,14 +99,30 @@ struct ListCaps {
     bool dualScreen = true;   // nanoplat::Cap::DualScreen
     bool mirrorMode = true;   // nanoplat::Cap::MirrorMode
     bool accelerometer = true;  // nanoplat::Cap::Accelerometer
+    bool automaticSwap = false;  // nanoplat::Cap::SwapAutomatic
 };
+
+// Virtual Memory where the system finds the swap file's size itself (CU-MEMORY): its choices, its
+// text, and the choice a stored value stands for. Unset and an older size in MB are Automatic.
+inline constexpr const char* kAutomaticSwapChoices = "auto:Automatic,0:Off";
+inline constexpr const char* kAutomaticSwapHelp =
+    "Uses free space on the games card when memory runs short. Automatic takes only what is needed, "
+    "never more than the device's memory, and leaves room for your files. Off keeps everything in memory.";
+inline bool automaticSwapRow(const char* key, const ListCaps& caps) {
+    return caps.automaticSwap && key != nullptr && std::string(key) == swapplan::kSettingKey;
+}
+inline const char* automaticSwapChoice(const std::string& stored) {
+    return swapplan::settingOn(stored.c_str()) ? swapplan::kSettingAuto : "0";
+}
 
 // A list row's choices ("value:Label,..." as parseListOptions reads them) without those the
 // platform cannot do: External Display > Mode offers Dual Screen and Mirror only where the platform
 // does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows; Screen Orientation offers
 // Auto only with an accelerometer to turn the home by (ORIENT W40-D4b: Linux's fixed orientations).
+// Virtual Memory's sizes give way to Automatic and Off where the system finds the size itself.
 // Every other row is unchanged.
 inline std::string listOptionsShown(const std::string& key, const std::string& options, const ListCaps& caps) {
+    if (automaticSwapRow(key.c_str(), caps)) return kAutomaticSwapChoices;
     const bool displayMode = key == kDisplayModeKey;
     const bool orientation = key == kScreenOrientationKey;
     if (!displayMode && !orientation) return options;

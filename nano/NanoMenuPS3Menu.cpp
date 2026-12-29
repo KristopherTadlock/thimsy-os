@@ -52,6 +52,7 @@
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
+#include "NanoFontScripts.h"     // the scripts of a game list's names, read ahead
 #include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
@@ -254,6 +255,8 @@ void NanoMenu::drawIconStroke(unsigned int tex, float x, float y, float w, float
     // A 5% dark silhouette under a fading icon is invisible against the wave;
     // skipping it culls four textured quads per icon during reveals/edge fades.
     if (a <= 0.05f || tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     float r = ps3::devS(2.0f);
     // Batch the 4 offset shadow copies into ONE draw (same texture + colour)
@@ -382,6 +385,8 @@ void NanoMenu::drawIconTex(GLuint tex, float x, float y, float w, float h,
                            float r, float g, float b, float a, float rot, bool flipV,
                            float sharpUpW, float sharpUpH, float uMaxU, float uMaxV, bool flipH) {
     if (tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     GLfloat verts[12];
     if (rot == 0.0f) {
@@ -450,6 +455,8 @@ void NanoMenu::drawIconTexFx(GLuint tex, float x, float y, float w, float h,
                              float saturation, float brightness, float cornerRadius,
                              const float* gradEnd, bool gradHoriz, bool flipH, bool flipV) {
     if (tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     needProgram(kEsdeFxProgram);
     if (mEsdeFxProgram == 0) {
@@ -683,6 +690,13 @@ void NanoMenu::ndsRestoreReturnPath() {
     mNdsScrubbing = false; mNdsFlingVel = 0.0f; mNdsFastScroll = false;
 }
 
+// Virtual Memory's row where the system finds the swap file's size itself (CU-MEMORY; Linux).
+static bool ps3AutomaticSwap(const Ps3SettingBinding* b) {
+    settingrows::ListCaps caps;
+    caps.automaticSwap = nanoplat::get().has(nanoplat::Cap::SwapAutomatic);
+    return b != nullptr && settingrows::automaticSwapRow(b->key, caps);
+}
+
 NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string& hidePrefix) {
     Ps3Item it;
     it.label = d->name;
@@ -699,6 +713,7 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
     if (d->desc)  it.desc  = strstr(d->desc, "%s") ? fnText(d->desc) : std::string(d->desc);
     // Linux's debugging rows are SSH, not adb: their own help text (parity-14).
     if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
+    if (ps3AutomaticSwap(it.binding)) it.desc = settingrows::kAutomaticSwapHelp;
     if (d->value) it.value = d->value;   // static informational default from the DATA tree
     // For a settings-bound row, store the LIVE current value: the DSi list and the Minima
     // selected-row preview draw it.value directly (the XMB path resolves live on its own), so
@@ -761,10 +776,12 @@ void NanoMenu::ps3LoadCatIcon(int i) {
 
 // The icons buildPs3Cats asks for, one at a time (512x512 PNGs, 10 to 30 ms each on an A55): the
 // overlay's build ahead fills the icon caches with them, and the build itself then finds them there.
-// An icon missing here is only loaded by the build instead.
-bool NanoMenu::ps3MenuIconAhead(int at) {
+// An icon missing here is only loaded by the build instead. rowsOnly: the Quick Menu's alone.
+static constexpr int kQuickRowIcons[] = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+bool NanoMenu::ps3MenuIconAhead(int at, bool rowsOnly) {
+    if (rowsOnly && at >= (int)std::size(kQuickRowIcons)) return false;
     static const std::vector<int> icons = [] {
-        std::vector<int> v = {83, 5, 54, 3, 16, 71, 85, 86, 73, 81};   // buildQuickMenuItems' rows
+        std::vector<int> v(std::begin(kQuickRowIcons), std::end(kQuickRowIcons));
         for (int c = 0; c < kPs3DataCatCount; c++)
             for (int i = 0; i < kPs3DataCats[c].itemCount; i++) {
                 const int icon = kPs3DataCats[c].items[i].icon >= 0 ? kPs3DataCats[c].items[i].icon : 5;
@@ -789,6 +806,23 @@ bool NanoMenu::ps3MenuIconAhead(int at) {
     const XmbSystem& sys = mXmbSystems[at];
     if (sys.enabled && !(sys.roms.empty() && sys.builtin)) resolveSystemIcon(sys.iconRef, nullptr, nullptr);
     return true;
+}
+
+// The textures of the small set (overlayAheadPart): the categories' icons and the Quick Menu rows', with their
+// normal maps. Only those that are there: nothing is loaded.
+void NanoMenu::ps3SmallSetTextures(std::set<GLuint>* out) const {
+    const auto add = [&](const auto& cache, int icon) {
+        const auto it = cache.find(icon);
+        if (it != cache.end() && it->second) out->insert(it->second);
+    };
+    for (int i = 0; i < 7; i++) {
+        if (mPs3CatTex[i]) out->insert(mPs3CatTex[i]);
+        if (mPs3CatNmap[i]) out->insert(mPs3CatNmap[i]);
+    }
+    for (const int icon : kQuickRowIcons) {
+        add(mPs3IconTexByIndex, icon);
+        add(mPs3NmapByIcon, icon);
+    }
 }
 
 void NanoMenu::initPs3Menu(bool warmText) {
@@ -819,7 +853,7 @@ void NanoMenu::initPs3Menu(bool warmText) {
     // overlay that ends with its game (Linux): the home that starts then is the one to return there, and
     // the menu built behind the game would have taken the place away from it at every launch.
     if (!mOverlayMode || mOverlayWallpaper ||
-        nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked)
+        !nanoseam::overlaylayer::endsWithApp())
         ndsRestoreReturnPath();
     returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
 }
@@ -1151,6 +1185,7 @@ void NanoMenu::buildRomSubmenu(int sysIdx, Ps3Level& out) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     const XmbSystem& sys = mXmbSystems[sysIdx];
     out.title = sys.name;
+    foreseeText(nanofont::scriptsIn(sys.displayNames));
     // A ROM with no scraped boxart inherits the PARENT SYSTEM's console icon (resolved
     // once here, same as Recently Played does per game) instead of a generic cartridge.
     // Scraped boxart, when present, still replaces this in the column (drawList).
@@ -3028,6 +3063,26 @@ bool NanoMenu::quickMenuBackResumes() const {
     return (mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu ? mPs3Stack.size() == 1 : mPs3Stack.empty();
 }
 
+// The menu set to the Quick Menu's own level, its cursor where it opens: the category itself, or on the ES-DE
+// home a pushed copy of it.
+void NanoMenu::quickMenuLand(int quickIdx) {
+    mPs3Stack.clear();
+    mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
+    mMenuState = MENU_MAIN;
+    mPs3CatIdx  = quickIdx;
+    mPs3ItemIdx = quickMenuLandingRow();   // after Close Game / Close App (D11)
+    mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+    mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
+    mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
+    mNdsAtRoot = false;
+    if ((mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu) {
+        Ps3Level lvl; lvl.title = mPs3Cats[quickIdx].name; lvl.items = mPs3Cats[quickIdx].items;
+        mPs3Stack.push_back(lvl);
+    }
+    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    esdeApplySettingsTheme();
+}
+
 // The Anbernic button: open the Quick Menu, or close it again when it, or a screen opened from it,
 // is open - over a running app, by resuming the app.
 void NanoMenu::toggleQuickMenu() {
@@ -3080,21 +3135,7 @@ void NanoMenu::toggleQuickMenu() {
     mQsReturn.stack = mPs3Stack;
     mQsReturn.cat = mPs3CatIdx; mQsReturn.item = mPs3ItemIdx;
     mQsReturn.atRoot = mNdsAtRoot; mQsReturn.camera = mNdsCamera;
-    mPs3Stack.clear();
-    mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
-    mMenuState = MENU_MAIN;
-    mPs3CatIdx  = quickIdx;
-    mPs3ItemIdx = quickMenuLandingRow();   // after Close Game / Close App (D11)
-    mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
-    mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
-    mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
-    mNdsAtRoot = false;
-    if ((mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu) {
-        Ps3Level lvl; lvl.title = mPs3Cats[quickIdx].name; lvl.items = mPs3Cats[quickIdx].items;
-        mPs3Stack.push_back(lvl);
-    }
-    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
-    esdeApplySettingsTheme();
+    quickMenuLand(quickIdx);
     ps3Sfx(PS3_SFX_OK);
     mDisplayDirty = true;
 }
@@ -7361,6 +7402,14 @@ void NanoMenu::ps3XmbSelect() {
         // parameter slider); on a plain message dialog it just dismisses.
         closePs3Dialog(mPs3DlgThemeKey > 0 || mPs3DlgBinding != nullptr || mShaderParamEdit >= 0); return;
     }
+    // A row that leads to games, right after a raise: their lists first (the rows can be other ones then).
+    if (mLateLists.pending()) {
+        const std::vector<Ps3Item>& rows = ps3CurItems();
+        const int at = ps3CurSel();
+        if (at >= 0 && at < (int)rows.size() && rows[at].kind != PS3_QUICK && rows[at].kind != PS3_APP_LIST &&
+            rows[at].kind != PS3_APP)
+            overlayListsNow("a row chosen");
+    }
     std::vector<Ps3Item>& items = ps3CurItems();
     int sel = ps3CurSel();
     if (sel < 0 || sel >= (int)items.size()) return;
@@ -8643,18 +8692,20 @@ void NanoMenu::ps3XmbBack() {
 // ---------------------------------------------------------------------------
 void NanoMenu::renderPs3Xmb() {
     if (!mPs3MenuBuilt) initPs3Menu();
-    eqPreviewTick();   // retry the GammaEQ preview open if the audio HAL was not ready
-    musicTick();       // music player: auto-advance to the next track at end-of-stream
-    fbTick();          // folder browser: adopt a directory listing the worker finished
-    gsAutoAddTick();   // ES-DE bulk auto-add: apply the matched folders once the worker finishes
-    photoTick();       // photo viewer: enter-fade easing + slideshow timers
-    feTick();          // File Explorer: reap a finished copy/move/delete worker, refresh + report
-    nsTick();          // Network Shares: follow a mount coming up or going away while the screen is open
-    stTick();          // Syncthing: run the refresh worker while a Syncthing screen is open
-    appInfoTick();     // App Information: async-refresh the level from the framework
-    extPadsTick();     // External Controllers: the list again while it is shown
-    shaderMetaTick();  // GammaShader: pick up custom shader params once SF publishes them
-    vidReapDying();    // free any async-released video decoders every frame (also after the player closes)
+    if (!mRehearsal.on()) {   // these are a frame's, not a drawing's
+        eqPreviewTick();   // retry the GammaEQ preview open if the audio HAL was not ready
+        musicTick();       // music player: auto-advance to the next track at end-of-stream
+        fbTick();          // folder browser: adopt a directory listing the worker finished
+        gsAutoAddTick();   // ES-DE bulk auto-add: apply the matched folders once the worker finishes
+        photoTick();       // photo viewer: enter-fade easing + slideshow timers
+        feTick();          // File Explorer: reap a finished copy/move/delete worker, refresh + report
+        nsTick();          // Network Shares: follow a mount coming up or going away while the screen is open
+        stTick();          // Syncthing: run the refresh worker while a Syncthing screen is open
+        appInfoTick();     // App Information: async-refresh the level from the framework
+        extPadsTick();     // External Controllers: the list again while it is shown
+        shaderMetaTick();  // GammaShader: pick up custom shader params once SF publishes them
+        vidReapDying();    // free any async-released video decoders every frame (also after the player closes)
+    }
     if (renderVideoPlayer()) return;   // full-screen video player owns the screen while up/fading
     // Arm the once-per-frame glass-icon uniform upload (drawGlassIcon sends the
     // frame-invariant uniforms on the first icon, skips them on the rest).
@@ -8695,7 +8746,8 @@ void NanoMenu::renderPs3Xmb() {
 
     // Overlay entrance: when the in-game overlay is raised, the blurred backdrop
     // is already there; the XMB chrome (category labels/icons, item list, clock)
-    // fades + pops in, through the chrome reveal multipliers, eased over ~520ms. Wrap-safe against mEffectTime's fmod-500.
+    // fades + pops in, through the chrome reveal multipliers, eased over 150 ms over an app and ~520ms as the
+    // home (NanoOverlayRaise.h fadeMs). Wrap-safe against mEffectTime's fmod-500.
     // Pending sentinel (-2): stamp the real start on this first rendered frame
     // (after the blocking capture in overlayShow) so the entrance plays.
     // Advance the entrance by accumulated CLAMPED per-frame dt rather than wall-clock
@@ -8721,12 +8773,15 @@ void NanoMenu::renderPs3Xmb() {
         // First rendered frame after the raise: begin the entrance, fully faded out.
         mOverlayEnterStart = 0.0f;       // active (>=0); see ps3Settled / 60fps gate
         mOverlayEnterElapsed = 0.0f;
+        // Over an app a short one; as the home its own (NanoOverlayRaise.h). Read once for each raise.
+        mOverlayFadeSec = overlayraise::fadeMs(!mOverlayWallpaper, !mOverlayWallpaper
+                ? property_get_int32("persist.gammaos.nano.overlay.fade_ms", -1) : -1) / 1000.0f;
         mPs3ChromeIconReveal = 0.0f;
         mPs3ChromeLabelReveal = 0.0f;
     } else if (mOverlayMode && mOverlayEnterStart >= 0.0f) {
         float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.033f) dt = 0.033f;
         mOverlayEnterElapsed += dt;
-        const float dur = 0.52f;
+        const float dur = mOverlayFadeSec;
         if (mOverlayEnterElapsed >= dur) {
             mPs3ChromeIconReveal = 1.0f;
             mPs3ChromeLabelReveal = 1.0f;
@@ -8832,7 +8887,7 @@ void NanoMenu::renderPs3Xmb() {
 
     // Boxart cache toggle + free-on-leave-Game + async art upload. Shared with the DSi
     // theme (which never calls renderPs3Xmb) so its card/top-screen previews decode too.
-    scraperArtTick();
+    if (!mRehearsal.on()) scraperArtTick();
 
     // Content-info hover background is drawn further down, AFTER the submenu frost
     // backdrop, so a scraped ROM's fanart in a submenu is not hidden by the frost.
@@ -11197,7 +11252,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Ultra Low Power Saving", SettingSource::kProp, "persist.gammaos.ultra_low_power_saving_mode", "0", "0:Off,1:On"},
     // Virtual memory / swap. Stores the swap file size in MB (0 = off); gammaos-swap.sh
     // (init service) reads persist.gammaos.swap.size_mb and applies it. Presets here; the
-    // Settings / TV Settings toolbox also allow a custom typed size.
+    // Settings / TV Settings toolbox also allow a custom typed size. Linux offers Automatic and
+    // Off instead (ps3AutomaticSwap).
     {"Virtual Memory", SettingSource::kProp, "persist.gammaos.swap.size_mb", "0",
      "0:Off,256:256 MB,512:512 MB,1024:1 GB,2048:2 GB,3072:3 GB,4096:4 GB,6144:6 GB,8192:8 GB"},
     {"RetroArch Back Button Override", SettingSource::kProp, "persist.gammaos.retroarchoverride.backbutton", "0", "0:Off,1:On"},
@@ -11328,6 +11384,7 @@ static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
         caps.accelerometer = nanoplat::get().has(nanoplat::Cap::Accelerometer);
         return settingrows::listOptionsShown(b->key, b->options, caps);
     }
+    if (ps3AutomaticSwap(b)) return settingrows::kAutomaticSwapChoices;
     return b->options;
 }
 
@@ -11629,7 +11686,9 @@ void NanoMenu::eqPreviewTick() {
 std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
     auto it = mPs3BindCache.find(b->label);
     if (it != mPs3BindCache.end()) return it->second;
-    std::string v = readSettingValue(b->source, b->key, b->def);
+    std::string v = ps3AutomaticSwap(b)
+        ? settingrows::automaticSwapChoice(readSettingValue(b->source, b->key, swapplan::kSettingAuto))
+        : readSettingValue(b->source, b->key, b->def);
     mPs3BindCache[b->label] = v;
     return v;
 }

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..071ab981fdd 100644
+index b7a812e4485..4b4a499cbf9 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
 @@ -1,13 +1,209 @@
@@ -218,7 +218,7 @@ index b7a812e4485..071ab981fdd 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +218,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +218,13 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -247,7 +247,9 @@ index b7a812e4485..071ab981fdd 100644
 -`NanoEsdeTheme.cpp`; it does not exercise the GLES2 renderer (`NanoThemeEngine.cpp`), which
 -is verified on-device against the control unit.
 +`themeDir` holds `capabilities.xml` and `theme.xml`. `screenAspect` is width/height; `aspect`
-+can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. Pointed at Art Book
++can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. The defaults are Art Book
++Next's names: a `NOTE` line says when the theme lacks the variant or colour scheme asked for and which
++one was loaded, and the aspect ratio used is printed. Pointed at Art Book
 +Next it checks the theme's own documented numbers: per-system `${systemCoverSize}` include
 +substitution and comma-listed aspect matching (`snes` at 4:3 gives grid `itemSize 0.33125 x
 +0.33125`), the default cover size for an unknown system (`0.2476562 x 0.3302083`), aspect
@@ -1831,10 +1833,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..9bb2576cee3
+index 00000000000..ebe55c463f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1532 @@
+@@ -0,0 +1,1601 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -1847,6 +1849,7 @@ index 00000000000..9bb2576cee3
 +#include <unistd.h>
 +
 +#include <algorithm>
++#include <atomic>
 +#include <cmath>
 +#include <cstdio>
 +#include <cstring>
@@ -1855,11 +1858,13 @@ index 00000000000..9bb2576cee3
 +#include <set>
 +#include <sstream>
 +#include <string>
++#include <thread>
 +#include <vector>
 +
 +#include "NanoButtonMap.h"
 +#include "NanoButtonMapArt.h"
 +#include "NanoButtonMapNav.h"
++#include "NanoFontSet.h"
 +
 +using namespace android;
 +using namespace android::bmap;
@@ -3366,6 +3371,72 @@ index 00000000000..9bb2576cee3
 +    }
 +    EXPECT_EQ(2, sticks) << dump(L);
 +    EXPECT_EQ(0, L.stripRows) << dump(L);
++}
++
++// In Nano a font beyond the Latin ones is lent by Nano's own set, which reads the storage in the background: the
++// panel is drawn at once without the texts whose letters are not here, and laid out again it is as ever.
++TEST(ButtonMapLayout, TextsWaitForTheFontsNanoReads) {
++    ASSERT_FALSE(assets().fallbackFonts.empty()) << "no Hebrew font";
++    struct Card : nanofont::FileReader {
++        std::atomic<bool> held{true};
++        bool read(const std::string& path, uint32_t off, void* dst, uint32_t n) override {
++            while (held) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            return FileReader::read(path, off, dst, n);
++        }
++    };
++    const auto card = std::make_shared<Card>();
++    nanofont::FontWorker::Setup setup;
++    setup.reader = card;
++    setup.open = nanofont::fontOpener(nullptr, "");
++    setup.wake = [] {};
++    setup.nowMs = [] { return (int64_t)1000; };
++    Assets lent = assets();
++    lent.fonts = std::make_shared<nanofont::FontSet>(setup);
++    lent.nowMs = 1000;
++    ASSERT_GE(lent.fonts->add(lent.fallbackFonts[0], nanofont::FontSet::Script::Hebrew), 0);
++
++    Scene s = scenes().at(0).second, latin = s;
++    s.subtitle = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";
++    latin.subtitle.clear();
++    const auto picture = [](const Scene& scene, const Assets& a) {
++        Layout L;
++        std::vector<uint8_t> rgba;
++        EXPECT_TRUE(layout(scene, a, 720, 720, &L));
++        EXPECT_TRUE(render(scene, a, L, 0.0f, &rgba));
++        return rgba;
++    };
++    const auto whole = picture(s, assets());
++    const auto waiting = picture(s, lent);
++    EXPECT_FALSE(waiting == whole);
++    card->held = false;
++    for (int i = 0; i < 5000 && !lent.fonts->idle(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    EXPECT_TRUE(lent.fonts->take(1000).redraw);
++    EXPECT_TRUE(picture(s, lent) == whole);
++}
++
++// Files that are in memory are not read again: the panel is the same with paths that lead nowhere.
++TEST(ButtonMapLayout, FontsThatAreInMemory) {
++    ASSERT_FALSE(assets().fallbackFonts.empty()) << "no Hebrew font";
++    Assets held = assets();
++    nanofont::FileReader reader;
++    const auto move = [&](std::string* path, const char* to) {
++        auto bytes = std::make_shared<std::vector<uint8_t>>();
++        ASSERT_TRUE(nanofont::readAll(reader, *path, 32 * 1024 * 1024, bytes.get()));
++        *path = to;
++        held.held.emplace_back(*path, std::move(bytes));
++    };
++    move(&held.fontPath, "/nowhere/latin.ttf");
++    move(&held.fallbackFonts[0], "/nowhere/hebrew.ttf");
++    Scene s = scenes().at(0).second;
++    s.subtitle = "Zelda \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";
++    const auto picture = [&](const Assets& a) {
++        Layout L;
++        std::vector<uint8_t> rgba;
++        EXPECT_TRUE(layout(s, a, 720, 720, &L));
++        EXPECT_TRUE(render(s, a, L, 0.0f, &rgba));
++        return rgba;
++    };
++    EXPECT_TRUE(picture(held) == picture(assets()));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh b/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh
 new file mode 100755
@@ -6199,10 +6270,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..517dfe40879
+index 00000000000..8b543e9bb01
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1991 @@
+@@ -0,0 +1,2016 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -7833,6 +7904,31 @@ index 00000000000..517dfe40879
 +  p = install();
 +  EXPECT_TRUE(exists(root + extra + "/MT32_CONTROL.ROM")) << allLines(p);
 +  EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
++}
++
++// Linux, once ScummVM's folder is on the card (CU-CARD-FILES): the files go through the link, and the setting
++// has the folder's fixed name, not that card's. With the card out nothing is made in its place.
++TEST_F(BiosE2e, ScummVmsFolderOnTheCardIsFilledThroughItsLink) {
++  const std::string extra = "/storage/.local/share/scummvm/extra";
++  const std::string card = "/storage/1234-ABCD", there = card + "/emulator_config/scummvm/extra";
++  mkdirs(root + "/storage/.config/thimsy");
++  mkdirs(root + "/storage/.local/share/scummvm");
++  ASSERT_EQ(0, symlink(there.c_str(), (root + extra).c_str()));
++  env.layout.packagesList = "";
++  env.layout.installed = [](const std::string& pkg) { return pkg == "org.scummvm.scummvm"; };
++  env.layout.allowedRoots = {"/storage"};
++  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
++  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
++  env.layout.scummvmExtraDefault = extra;
++  InstallProgress p = install();
++  EXPECT_FALSE(exists(root + card)) << allLines(p);
++  EXPECT_FALSE(exists(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
++  mkdirs(root + there);
++  mkdirs(root + "/mnt/media_rw");   // the session's alias of a mounted card
++  ASSERT_EQ(0, symlink((root + card).c_str(), (root + "/mnt/media_rw/1234-ABCD").c_str()));
++  p = install();
++  EXPECT_TRUE(exists(root + there + "/MT32_CONTROL.ROM")) << allLines(p);
++  EXPECT_EQ("[scummvm]\nextrapath=" + extra + "\n", get(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
 +}
 +
 +// Setup installs before any emulator was started: no retroarch.cfg, no app settings, no folders of theirs.
@@ -13191,6 +13287,47 @@ index 00000000000..0b60e986206
 +    EXPECT_TRUE(pace.due(7450, true, false));
 +    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
+index b80bb0f3b56..f07e91a7ef8 100644
+--- a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
++++ b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
+@@ -28,6 +28,7 @@
+ #include <cstring>
+ #include <map>
+ #include <string>
++#include <vector>
+ 
+ using namespace nanoesde;
+ 
+@@ -190,6 +191,18 @@ static void runAbnAssertions(const char* dir) {
+     }
+ }
+ 
++// The parser goes on with the first one a theme declares when it lacks the one asked for. Said here, or the
++// values below would be taken for the ones of the name in the first line.
++static void reportReplaced(const char* what, const std::string& wanted, const std::vector<Capability>& declared) {
++    if (declared.empty()) return;   // the name is kept as given
++    for (const Capability& c : declared)
++        if (c.name == wanted) return;
++    printf("NOTE: the theme has no %s \"%s\". Loaded instead: \"%s\". It has:", what, wanted.c_str(),
++           declared.front().name.c_str());
++    for (const Capability& c : declared) printf(" %s", c.name.c_str());
++    printf("\n");
++}
++
+ int main(int argc, char** argv) {
+     if (argc < 2) {
+         printf("usage: %s <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]\n",
+@@ -216,6 +229,9 @@ int main(int argc, char** argv) {
+     const Capabilities& c = t.capabilities();
+     printf("capabilities: %zu variants, %zu colorSchemes, %zu aspectRatios, %zu fontSizes\n",
+            c.variants.size(), c.colorSchemes.size(), c.aspectRatios.size(), c.fontSizes.size());
++    reportReplaced("variant", variant, c.variants);
++    reportReplaced("colorScheme", scheme, c.colorSchemes);
++    printf("aspect ratio used: %s\n", t.selectedAspect().c_str());
+     dumpElement("gamelist grid", firstOfType(t, "gamelist", "grid"));
+     dumpElement("gamelist textlist", firstOfType(t, "gamelist", "textlist"));
+     dumpElement("system carousel", firstOfType(t, "system", "carousel"));
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z
 new file mode 100644
 index 0000000000000000000000000000000000000000..eb952629372640d83089a4ec540a875efd21b3ef
@@ -38560,10 +38697,10 @@ index 00000000000..74bfe28c4e8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp
 new file mode 100644
-index 00000000000..3c152ca1a37
+index 00000000000..d8dcad457fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,815 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39104,6 +39241,79 @@ index 00000000000..3c152ca1a37
 +    EXPECT_EQ(s.skipFrames, 0);
 +    EXPECT_NEAR(s.silenceSec, 0.5, 1e-9);
 +    EXPECT_EQ(avi.soundStart(0, 1.5, 7).first, -1);               // the last piece was the damaged one
++}
++
++// Up to the track's next piece, whatever lies between; for one that cannot be read.
++TEST_F(NanoAviFileTest, HowLongAPieceOfSoundIs) {
++    Movi m;
++    m.add("01wb", Bytes(8000, 1), true);
++    m.add("02wb", Bytes(8000, 2), true);
++    m.add("00dc", key(), true);
++    m.add("01wb", Bytes(4000, 1), true);
++    m.add("01wb", Bytes(8000, 1), true);
++    ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3(), mp3()}, m)));
++    ASSERT_EQ(tracks(), "01v00");
++    EXPECT_NEAR(avi.soundSec(0), 0.5, 1e-9);
++    EXPECT_NEAR(avi.soundSec(3), 0.25, 1e-9);
++    EXPECT_EQ(avi.soundSec(1), 0.0);                              // nothing comes after it
++    EXPECT_EQ(avi.soundSec(4), 0.0);
++}
++
++// ---- damaged AC-3 sound (with the real decoder: platform/linux/tests/ac3decoder_test.cpp) ----
++
++using Gaps = std::vector<android::NanoAc3::Gap>;
++constexpr int kAc3Bytes = 1792;                                   // a frame at 448 kbit/s
++constexpr size_t kAc3Samples = 1536 * 2;
++
++// The parts as text: "s<frames of silence>" and "<from>-<to>" in frames of sound.
++std::string partsOf(NanoAviSoundGaps& g, const Gaps& gaps, size_t samples, int frameBytes = kAc3Bytes,
++                    double guess = 0.0) {
++    std::string s;
++    for (const NanoAviSoundGaps::Part& p : g.place(gaps, samples, frameBytes, guess)) {
++        if (p.silence > 0) s += "s" + std::to_string(p.silence) + " ";
++        if (p.to > p.from) s += std::to_string(p.from / 2) + "-" + std::to_string(p.to / 2) + " ";
++    }
++    return s;
++}
++
++TEST(NanoAviSoundGapsTest, WithoutDamageThereIsNoSilence) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {}, 2 * kAc3Samples), "0-3072 ");
++    EXPECT_EQ(partsOf(g, {}, 0), "");                             // the piece only goes on with a frame
++    EXPECT_EQ(partsOf(g, {}, kAc3Samples, kAc3Bytes / 2), "0-1536 ");   // another bit rate
++}
++
++TEST(NanoAviSoundGapsTest, AHoleInsideOnePieceIsSilentInItsPlace) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{kAc3Samples, 2 * kAc3Bytes}}, 3 * kAc3Samples), "0-1536 s3072 1536-4608 ");
++}
++
++TEST(NanoAviSoundGapsTest, AHoleOverSeveralPieces) {
++    // It begins and ends inside a piece, and the pieces are not whole frames: three and a half in all.
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{kAc3Samples, kAc3Bytes / 2}}, kAc3Samples), "0-1536 ");   // perhaps a frame's rest
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s2304 ");
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s1536 ");
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples), "s1536 0-1536 ");
++    EXPECT_EQ(partsOf(g, {}, kAc3Samples), "0-1536 ");
++}
++
++TEST(NanoAviSoundGapsTest, LessThanAFrameIsNoDamage) {
++    // A seek or a cut in the film that lands inside a frame, and bytes between frames: they do not add up.
++    NanoAviSoundGaps g;
++    for (int i = 0; i < 5; i++) EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, kAc3Samples), "0-1536 ");
++    // What waited before a seek does not count after it.
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
++    g.begin();
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
++}
++
++TEST(NanoAviSoundGapsTest, WhileAFramesLengthIsUnknownTheFilesTimesCount) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "");            // less than the longest frame
++    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "s3000 ");
++    // Once it is known it counts: in some films the times are only an average.
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples, kAc3Bytes, 0.5), "s1536 0-1536 ");
 +}
 +
 +// ---- time ----
@@ -41177,6 +41387,174 @@ index 00000000000..edcf3b8223d
 +  // Another app's folder: refused.
 +  EXPECT_EQ(EPERM, writeNew("x", root + "/data/data/com.other/files/a", "com.rfandango.haku_x", pk, nullptr, &top, root));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBootArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBootArt_test.cpp
+new file mode 100644
+index 00000000000..cb7f70e8aa9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBootArt_test.cpp
+@@ -0,0 +1,162 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The boot screen's status line (bootscreen/NanoBootArt.h) with fonts that Nano lends: it reads no storage for a
++// letter, is left out while one is on its way, and is the very line it is with the files once they are here.
++
++#include <gtest/gtest.h>
++
++#include <stdlib.h>
++#include <unistd.h>
++
++#include <ft2build.h>
++#include FT_FREETYPE_H
++
++#include <fstream>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "bootscreen/NanoBootArt.h"
++#include "nano_test_font.h"
++#include "nano_test_svgimpl.h"   // for NanoBootArt.cpp
++
++namespace tf = nanotestfont;
++using nanoboot::FontLender;
++
++namespace {
++
++const char kStatus[] = "Boot \xE4\xB8\x80\xE4\xB8\x82 up";   // 一 丂
++
++// Nano's fonts, of which one has the letters.
++struct Lender : FontLender {
++    explicit Lender(const tf::Bytes& file) : bytes(file) {
++        FT_Init_FreeType(&lib);
++        FT_New_Memory_Face(lib, bytes.data(), (FT_Long)bytes.size(), 0, &face);
++    }
++    ~Lender() override {
++        FT_Done_Face(face);
++        FT_Done_FreeType(lib);
++    }
++    Lent borrow(const std::string& path, uint32_t cp, FT_FaceRec_** out) override {
++        if (path != "/nowhere/cjk.ttc") return Lent::No;
++        asked.insert(cp);
++        *out = face;
++        return FT_Get_Char_Index(face, cp) ? now : Lent::No;
++    }
++    Lent missing(const std::string&, uint32_t) override { return Lent::No; }
++    void drawn(uint32_t cp) override { done.insert(cp); }
++
++    const tf::Bytes bytes;
++    FT_Library lib = nullptr;
++    FT_Face face = nullptr;
++    Lent now = Lent::Here;
++    std::set<uint32_t> asked, done;
++};
++
++struct Boot {
++    Boot() {
++        char name[] = "/tmp/nanoboot-XXXXXX";
++        dir = mkdtemp(name);
++        std::ofstream(dir + "/logo.svg") << "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\">"
++                                            "<rect x=\"2\" y=\"2\" width=\"6\" height=\"6\" fill=\"#fff\"/></svg>";
++        write("/latin.ttf", latin);
++        write("/cjk.ttf", cjk);
++        art.svgPath = dir + "/logo.svg";
++        art.fontPath = dir + "/latin.ttf";
++    }
++    ~Boot() {
++        for (const char* f : {"/logo.svg", "/latin.ttf", "/cjk.ttf"}) unlink((dir + f).c_str());
++        rmdir(dir.c_str());
++    }
++    void write(const std::string& name, const tf::Bytes& b) {
++        std::ofstream(dir + name, std::ios::binary).write((const char*)b.data(), (std::streamsize)b.size());
++    }
++    nanoboot::Line line(const nanoboot::Art& a) const { return nanoboot::renderStatus(a, 640, 480, kStatus); }
++    // As the host tools draw it: from the files.
++    nanoboot::Line fromFiles() const {
++        nanoboot::Art a = art;
++        a.fallbackFonts = {dir + "/cjk.ttf"};
++        return line(a);
++    }
++    nanoboot::Art lent(Lender* l) const {
++        nanoboot::Art a = art;
++        a.fallbackFonts = {"/nowhere/other.ttf", "/nowhere/cjk.ttc"};
++        a.lender = l;
++        return a;
++    }
++
++    std::string dir;
++    const tf::Bytes latin = tf::makeFont({}), cjk = tf::makeFont({{{{0x4E00, 0x4E10, 3}}}, 50, false, 0});
++    nanoboot::Art art;
++};
++
++}  // namespace
++
++TEST(NanoBootArt, LentLettersMakeTheLineTheFilesMake) {
++    Boot b;
++    const nanoboot::Line files = b.fromFiles();
++    ASSERT_FALSE(files.rgba.empty());
++    Lender l(b.cjk);
++    const nanoboot::Line lent = b.line(b.lent(&l));
++    EXPECT_FALSE(lent.unfinished);
++    EXPECT_TRUE(lent.rgba == files.rgba);
++    EXPECT_EQ(lent.x, files.x);
++    EXPECT_EQ(lent.y, files.y);
++    EXPECT_EQ(l.asked, (std::set<uint32_t>{0x4E00, 0x4E02}));
++    EXPECT_EQ(l.done, l.asked);
++}
++
++TEST(NanoBootArt, ALineWaitsForItsLettersAndIsLeftOutWhole) {
++    Boot b;
++    Lender l(b.cjk);
++    l.now = FontLender::Lent::Waits;
++    nanoboot::Line line = b.line(b.lent(&l));
++    EXPECT_TRUE(line.unfinished);
++    EXPECT_TRUE(line.rgba.empty());
++    EXPECT_TRUE(l.done.empty());
++    l.now = FontLender::Lent::Here;
++    line = b.line(b.lent(&l));
++    EXPECT_FALSE(line.unfinished);
++    EXPECT_TRUE(line.rgba == b.fromFiles().rgba);
++}
++
++TEST(NanoBootArt, ALineThatWaitedLongEnoughHasGapsAndIsMadeAgain) {
++    Boot b;
++    Lender l(b.cjk);
++    l.now = FontLender::Lent::Gap;
++    const nanoboot::Line line = b.line(b.lent(&l));
++    EXPECT_TRUE(line.unfinished);
++    EXPECT_FALSE(line.rgba.empty());
++    EXPECT_FALSE(line.rgba == b.fromFiles().rgba);
++}
++
++TEST(NanoBootArt, TheLatinFontFromMemory) {
++    Boot b;
++    std::vector<uint8_t> file, memory;
++    ASSERT_TRUE(nanoboot::renderBase(b.art, 640, 480, &file));
++    nanoboot::Art a = b.art;
++    a.fontPath = "/nowhere/latin.ttf";
++    a.fontBytes = std::make_shared<std::vector<uint8_t>>(b.latin);
++    ASSERT_TRUE(nanoboot::renderBase(a, 640, 480, &memory));
++    EXPECT_TRUE(file == memory);
++    const nanoboot::Line line = nanoboot::renderStatus(a, 640, 480, "Starting up");
++    EXPECT_FALSE(line.unfinished);
++    EXPECT_TRUE(line.rgba == nanoboot::renderStatus(b.art, 640, 480, "Starting up").rgba);
++    EXPECT_FALSE(line.rgba.empty());
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBtRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBtRows_test.cpp
 new file mode 100644
 index 00000000000..137e11ee880
@@ -41379,10 +41757,10 @@ index 00000000000..5c129eb8c1e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
 new file mode 100644
-index 00000000000..bfd9d453790
+index 00000000000..5a935d93c15
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
-@@ -0,0 +1,759 @@
+@@ -0,0 +1,760 @@
 +// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
 +// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
 +// the user's and Thimsy's labels, and where the file is.
@@ -41627,6 +42005,7 @@ index 00000000000..bfd9d453790
 +        {"snes:other", "/sdcard/ROMs/snes/Game.7z#folder/other.sfc", "snes:game"},
 +        {"hacks:game.zip#game", "/sdcard/ROMs/snes/Hacks/Game.zip#Game.sfc", "snes:game"},
 +        {"crazy taxi:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi", "dreamcast:crazy taxi"},
++        {"trs_80:asylum", "/storage/ABCD-1234/ROMs/trs-80/Asylum.cmd", "trs-80:asylum"},   // the id Nano once gave it
 +    };
 +    for (const Case& c : cases) {
 +        const std::string old = std::string("{\"version\":1,\"items\":[{\"game\":\"") + c.game + "\",\"rom\":\"" + c.rom +
@@ -52870,10 +53249,10 @@ index 00000000000..9841f0e76c1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
-index 00000000000..d3ef6b66497
+index 00000000000..c95e07269e5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,409 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52995,6 +53374,22 @@ index 00000000000..d3ef6b66497
 +        const std::string esde = android::esdesys::esdePlatformSystemName(ids[i], "");
 +        if (esde == ids[i] || !android::esdesys::esdeKnownSystem(esde) || esdeUsers[esde] > 1) continue;
 +        EXPECT_EQ((int)i, android::nanosys::platformForFolder(esde, ids)) << "ES-DE folder " << esde;
++    }
++}
++
++// The system made of a platform is found again by the platform's folder, so importing a ROMs folder twice
++// makes no second one, and it scans that folder when added by hand.
++TEST(Catalog, EachPlatformsSystemIsFoundAgainByItsFolder) {
++    std::vector<android::nanosys::SysCore> systems;
++    for (const auto& p : catalog()) {
++        android::nanosys::SysCore s;
++        s.id = s.romDir = android::nanosys::catalogSystemId(p.uid);
++        systems.push_back(s);
++    }
++    for (size_t i = 0; i < systems.size(); i++) {
++        const std::string& uid = catalog()[i].uid;
++        EXPECT_EQ(uid, systems[i].romDir);
++        EXPECT_EQ((int)i, android::nanosys::autoAddExisting(systems, "/data/media/0/ROMs/" + uid, uid)) << uid;
 +    }
 +}
 +

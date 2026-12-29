@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..238931ff8f0 100644
+index 0f747c9a45c..ebda08ceb9b 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -67,7 +67,7 @@ index 0f747c9a45c..238931ff8f0 100644
          "NanoMenuVideo.cpp",
          "NanoMenuIptv.cpp",
          "NanoMenuRadio.cpp",
-@@ -111,18 +134,69 @@ cc_binary {
+@@ -111,18 +134,73 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -107,6 +107,10 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoWriteBuffer.cpp",   // the kernel's write buffer sized for the storage being written (host-tested)
 +        "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
 +        "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
++        "NanoFontIndex.cpp",     // which font file has which character, and the fonts' pack (host-tested)
++        "NanoFontSet.cpp",       // the menu's fonts beyond the Latin ones: what a text waits for (host-tested)
++        "NanoFontStream.cpp",    // FreeType over the parts of a font that are in memory (host-tested)
++        "NanoFontWorker.cpp",    // reads the fonts from the storage in the background (host-tested)
 +        "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
 +        "NanoMenuPrompt.cpp",    // Nano mode's pop-ups: shown over the home, the menus and apps
          "NanoMenuNdsBanner.cpp",
@@ -141,7 +145,7 @@ index 0f747c9a45c..238931ff8f0 100644
      ],
  
      // Vendored liba52 public header (a52.h) for NanoAc3.cpp; nanosvg headers for the
-@@ -133,8 +207,10 @@ cc_binary {
+@@ -133,8 +211,10 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -154,7 +158,7 @@ index 0f747c9a45c..238931ff8f0 100644
          "libgammaos_sharecfg",
      ],
  
-@@ -143,14 +219,13 @@ cc_binary {
+@@ -143,14 +223,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -171,7 +175,7 @@ index 0f747c9a45c..238931ff8f0 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +247,29 @@ cc_binary {
+@@ -172,21 +251,32 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -186,7 +190,10 @@ index 0f747c9a45c..238931ff8f0 100644
      ],
  
      init_rc: ["gammaos-nano.rc"],
-+    host_required: ["nano-bootlogo"],   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
++    host_required: [
++        "nano-bootlogo",   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
++        "nano-fontpack",   // the fonts' pack (mods/50-nano.sh)
++    ],
      required: [
 +        "gammaos-nano-scrape",
 +        "nano_bootscreen",
@@ -205,7 +212,7 @@ index 0f747c9a45c..238931ff8f0 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,17 +287,68 @@ cc_binary {
+@@ -204,17 +294,81 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -260,6 +267,19 @@ index 0f747c9a45c..238931ff8f0 100644
 +    static_libs: ["libnanosvg_nano", "libft2.nodep"],
 +}
 +
++// The fonts' pack (fontpack/nano_fontpack_tool.cpp): mods/50-nano.sh in thimsy-os runs it on the system image's
++// own fonts, so that the menu reads the letters it needs instead of whole files.
++cc_binary_host {
++    name: "nano-fontpack",
++    srcs: [
++        "NanoFontIndex.cpp",
++        "NanoFontStream.cpp",
++        "fontpack/nano_fontpack_tool.cpp",
++    ],
++    cflags: ["-Wall", "-Werror"],
++    static_libs: ["libft2.nodep"],
++}
++
 +// The boot screen's logo (NanoBootScreen.cpp; the bootloader picture is drawn from it too).
 +prebuilt_etc {
 +    name: "nano_bootscreen",
@@ -277,7 +297,7 @@ index 0f747c9a45c..238931ff8f0 100644
  cc_library_static {
      name: "liba52_nano",
      srcs: [
-@@ -245,10 +379,11 @@ cc_library_static {
+@@ -245,10 +399,11 @@ cc_library_static {
  
  // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
  // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
@@ -290,7 +310,7 @@ index 0f747c9a45c..238931ff8f0 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -266,53 +401,6 @@ cc_library_static {
+@@ -266,53 +421,6 @@ cc_library_static {
      ],
  }
  
@@ -344,7 +364,7 @@ index 0f747c9a45c..238931ff8f0 100644
  sh_binary {
      name: "nano-ce-unlock.sh",
      src: "nano-ce-unlock.sh",
-@@ -323,35 +411,92 @@ sh_binary {
+@@ -323,35 +431,94 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -373,6 +393,8 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "rescue/nano_rescue.cpp",
 +        "NanoRescueCore.cpp",
 +        "NanoRescueText.cpp",
++        "NanoFontIndex.cpp",
++        "NanoFontStream.cpp",
 +        "NanoCpuRaster.cpp",
 +        "NanoTextWrap.cpp",
 +        "NanoAppSuspendClient.cpp",
@@ -451,7 +473,7 @@ index 0f747c9a45c..238931ff8f0 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -376,9 +521,13 @@ prebuilt_etc {
+@@ -376,9 +543,13 @@ prebuilt_etc {
      sub_dir: "nano_esde_assets/badges",
  }
  
@@ -466,7 +488,7 @@ index 0f747c9a45c..238931ff8f0 100644
      sub_dir: "nano_xmb/wave",
  }
  
-@@ -388,12 +537,6 @@ prebuilt_etc {
+@@ -388,12 +559,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -479,7 +501,7 @@ index 0f747c9a45c..238931ff8f0 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +566,27 @@ prebuilt_etc {
+@@ -423,7 +588,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -508,7 +530,7 @@ index 0f747c9a45c..238931ff8f0 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +673,13 @@ prebuilt_etc {
+@@ -510,6 +695,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -522,7 +544,7 @@ index 0f747c9a45c..238931ff8f0 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +713,12 @@ prebuilt_etc {
+@@ -543,7 +735,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -536,7 +558,7 @@ index 0f747c9a45c..238931ff8f0 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +733,442 @@ prebuilt_etc {
+@@ -558,20 +755,456 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -608,8 +630,8 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoTouch.cpp",
 +        "NanoBidi.cpp",
 +        "NanoUtf8Case.cpp",
-+        "NanoJson.cpp",
-+        "NanoI18n.cpp",
+         "NanoJson.cpp",
+         "NanoI18n.cpp",
 +        "NanoNdsBanner.cpp",
 +        "NanoBiosCatalog.cpp",
 +        "NanoEsdeTheme.cpp",
@@ -654,6 +676,12 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoEmuSync.cpp",
 +        "NanoManual.cpp",
 +        "NanoTextWrap.cpp",
++        "NanoFontIndex.cpp",
++        "NanoFontSet.cpp",
++        "NanoFontStream.cpp",
++        "NanoFontWorker.cpp",
++        "bootscreen/NanoBootArt.cpp",
++        "test/unit/nano_test_svgimpl.cpp",
 +        "NanoSdAdopt.cpp",
 +        "NanoPrompt.cpp",
 +        "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
@@ -679,7 +707,7 @@ index 0f747c9a45c..238931ff8f0 100644
 +    ],
 +    static_libs: [
 +        "libtinyxml2",
-+        "libft2.nodep",   // NanoRescueText.cpp
++        "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp, NanoBootArt.cpp
 +    ],
 +    shared_libs: [
 +        "libbase",
@@ -697,7 +725,7 @@ index 0f747c9a45c..238931ff8f0 100644
 +    srcs: [
 +        "test/unit/NanoFastMath_test.cpp",
 +        "test/unit/NanoJson_test.cpp",
-         "NanoJson.cpp",
++        "NanoJson.cpp",
 +        "NanoMonitorPolicy.cpp",
 +    ],
 +    cflags: [
@@ -738,7 +766,7 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoAppFiles.cpp",
 +        "NanoBiosUtil.cpp",
 +        "NanoBiosCatalog.cpp",
-         "NanoI18n.cpp",
++        "NanoI18n.cpp",
 +        "NanoJson.cpp",
 +    ],
 +    local_include_dirs: ["test/unit"],
@@ -828,6 +856,10 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoFontIndex.cpp",
++        "NanoFontSet.cpp",
++        "NanoFontStream.cpp",
++        "NanoFontWorker.cpp",
 +        "NanoTextWrap.cpp",
 +        "NanoBidi.cpp",
 +        "NanoJson.cpp",
@@ -870,6 +902,10 @@ index 0f747c9a45c..238931ff8f0 100644
 +        "NanoButtonLabels.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
++        "NanoFontIndex.cpp",
++        "NanoFontSet.cpp",
++        "NanoFontStream.cpp",
++        "NanoFontWorker.cpp",
 +        "NanoTextWrap.cpp",
 +        "NanoI18n.cpp",   // --i18n: the panel in another language
 +        "NanoBidi.cpp",
@@ -22309,7 +22345,7 @@ index 00000000000..c6be4da9b0a
 +
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp b/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
-index 75e1305d629..eba162c2024 100644
+index 75e1305d629..215e4c03013 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
 @@ -4,6 +4,8 @@
@@ -22363,7 +22399,7 @@ index 75e1305d629..eba162c2024 100644
  NanoAc3::~NanoAc3() {
      if (mState) { a52_free(mState); mState = nullptr; }
  }
-@@ -21,16 +58,30 @@ NanoAc3::~NanoAc3() {
+@@ -21,16 +58,31 @@ NanoAc3::~NanoAc3() {
  bool NanoAc3::init() {
      if (mState) return true;
      mState = a52_init(0);   // mm_accel 0 = generic C paths
@@ -22385,6 +22421,7 @@ index 75e1305d629..eba162c2024 100644
 +}
  
  int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate) {
++    mGaps.clear();
      if (!mState || !data || len < 7) return 0;
 +    // A frame carries nothing over to the next but the samples its first block overlaps with.
 +    const auto dropOverlap = [this] { std::fill_n(a52_samples(mState), kA52Samples, (sample_t)0); };
@@ -22398,7 +22435,12 @@ index 75e1305d629..eba162c2024 100644
      while (len - consumed >= 7) {
          const uint8_t* buf = data + consumed;
          int flags = 0, rate = 0, bitrate = 0;
-@@ -42,28 +93,59 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
+@@ -38,32 +90,65 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
+         if (flen <= 0 || flen > kA52FrameMax) {
+             // Not a frame boundary: advance one byte to resync. (Extractor access
+             // units are normally frame-aligned, so this rarely triggers.)
++            if (consumed >= silentTo) addGap(out.size(), 1);
+             consumed++;
              continue;
          }
          if (len - consumed < flen) break;   // partial trailing frame: wait for more
@@ -22433,6 +22475,7 @@ index 75e1305d629..eba162c2024 100644
 +        memcpy(frame, buf, (size_t)flen);
 +        if (flen < mFrameBytes) memset(frame + flen, 0, (size_t)(mFrameBytes - flen));
 +        mFrameBytes = flen;
++        addFrame(flen);
 +        consumed += flen;
 +
          // Downmix to stereo, normalize level, no bias.
@@ -22470,18 +22513,19 @@ index 75e1305d629..eba162c2024 100644
      return consumed;
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAc3.h b/frameworks/base/cmds/gammaos-nano/NanoAc3.h
-index 9afc67ac773..fe2eef30cef 100644
+index 9afc67ac773..a80c4e2a3b2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAc3.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAc3.h
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  #ifndef GAMMAOS_NANO_AC3_H
  #define GAMMAOS_NANO_AC3_H
  
 +#include <atomic>
++#include <cstddef>
  #include <cstdint>
  #include <vector>
  
-@@ -21,17 +22,27 @@ public:
+@@ -21,17 +23,51 @@ public:
      bool init();              // allocate the liba52 state (idempotent)
      bool ready() const { return mState != nullptr; }
      void free();              // release the liba52 state (full teardown when audio stops)
@@ -22498,7 +22542,31 @@ index 9afc67ac773..fe2eef30cef 100644
 +    // liba52; on Linux FFmpeg conceals what it can).
      int decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate);
  
++    // Bytes the last decode() took and gave no sound for, not even silence: they belong to no frame, or to one
++    // the decoder refused. `at`: the place in `out` where their sound is missing.
++    struct Gap {
++        size_t at;
++        int bytes;
++    };
++    const std::vector<Gap>& gaps() const { return mGaps; }
++    // How many bytes a frame of this sound has; 0 while that is not known. A header can stand in damaged bytes
++    // by chance, so it takes two frames of one length, one right after the other.
++    int frameBytes() const { return mSoundBytes; }
++
  private:
++    void addGap(size_t at, int bytes) {
++        if (mGaps.empty() || mGaps.back().at != at) mGaps.push_back({at, 0});
++        mGaps.back().bytes += bytes;
++        mLastBytes = 0;
++    }
++    // A frame of so many bytes gave sound. At 44.1 kHz the frames of one sound differ by two bytes.
++    void addFrame(int bytes) {
++        if (mLastBytes > 0 && bytes >= mLastBytes - 2 && bytes <= mLastBytes + 2) mSoundBytes = bytes;
++        mLastBytes = bytes;
++    }
++    std::vector<Gap> mGaps;
++    int mLastBytes = 0;             // the last frame's; 0 after a gap
++    int mSoundBytes = 0;            // see frameBytes()
      a52_state_s* mState = nullptr;
      int mRate = 48000;
 +    std::atomic<bool> mResetWanted{false};
@@ -29024,7 +29092,7 @@ index 00000000000..ffe1b939016
 +}  // namespace nanoautostate
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
-index 34eff78d405..72a9afd2e2f 100644
+index 34eff78d405..1500abf737a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
 @@ -1,351 +1,17 @@
@@ -29452,7 +29520,7 @@ index 34eff78d405..72a9afd2e2f 100644
          mAc3 = new android::NanoAc3();
          if (!mAc3->init()) { delete mAc3; mAc3 = nullptr; }
      }
-@@ -408,13 +66,34 @@ void NanoAviDemux::audioCloseDecoder() {
+@@ -408,13 +66,43 @@ void NanoAviDemux::audioCloseDecoder() {
      mAc3Buf.clear();
  }
  
@@ -29485,10 +29553,19 @@ index 34eff78d405..72a9afd2e2f 100644
 +        // the decoder may need pictures that come after these seconds of audio.
 +        feedPictures();
 +        usleep(2000);
++    }
++}
++
++void NanoAviDemux::feedSilence(int64_t frames) {
++    static const int16_t kZero[2048] = {0};
++    while (frames > 0 && !mStop.load() && mPendSeek.load() < 0.0) {
++        const int64_t n = std::min<int64_t>(frames, 1024);
++        feedPcmBlocking(kZero, (size_t) n * 2);
++        frames -= n;
      }
  }
  
-@@ -437,9 +116,17 @@ void NanoAviDemux::audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn
+@@ -437,16 +125,30 @@ void NanoAviDemux::audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn
  
  void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
      if (!mAudioSink || len == 0) return;
@@ -29509,7 +29586,21 @@ index 34eff78d405..72a9afd2e2f 100644
      } else if (tag == 0x2000) {                       // AC-3 via liba52
          if (!mAc3) return;
          mAc3Buf.insert(mAc3Buf.end(), data, data + len);
-@@ -459,10 +146,16 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
+         std::vector<int16_t> pcm; int rate = 48000;
+         int consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
+-        if (!pcm.empty()) audioFeedStereo(pcm.data(), pcm.size(), 2);  // liba52 emits interleaved stereo
++        const int piece = mSound - 1;                 // mSound is already the one after it
++        const double guess = mAc3->gaps().empty() ? 0.0 : soundSec(piece) * audioFedRate() / sample(piece).size;
++        for (const NanoAviSoundGaps::Part& p :
++             mAc3Gaps.place(mAc3->gaps(), pcm.size(), mAc3->frameBytes(), guess)) {
++            feedSilence(p.silence);
++            audioFeedStereo(pcm.data() + p.from, p.to - p.from, 2);    // liba52 emits interleaved stereo
++        }
+     } else if (tag == 0x0055) {                       // MP3 via AMediaCodec
+         if (!mMp3Codec) return;
+         size_t inOff = 0;
+@@ -459,10 +161,16 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
                  if (ib && put) memcpy(ib, data + inOff, put);
                  inOff += put;
                  AMediaCodec_queueInputBuffer(mMp3Codec, ii, 0, put, 0, 0);
@@ -29526,7 +29617,7 @@ index 34eff78d405..72a9afd2e2f 100644
                      size_t osz = 0; uint8_t* ob = AMediaCodec_getOutputBuffer(mMp3Codec, oi, &osz);
                      if (ob) audioFeedStereo((const int16_t*)(ob + info.offset), info.size / 2, mMp3Ch);
                  }
-@@ -477,64 +170,111 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
+@@ -477,64 +185,126 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
      }
  }
  
@@ -29560,6 +29651,7 @@ index 34eff78d405..72a9afd2e2f 100644
 +    mSkipFrames = s.skipFrames;
 +    mSilenceFrames = (int64_t) std::llround(s.silenceSec * audioFedRate());
 +    mFedAt = sec; mFedSamples = 0;
++    mAc3Gaps.begin();
 +}
 +
 +// The new track goes on where the last one was fed to, so the picture is not touched; what the ring still
@@ -29584,9 +29676,8 @@ index 34eff78d405..72a9afd2e2f 100644
 +bool NanoAviDemux::feedSound() {
 +    if (!mAudioSink || mAudioEnded) return false;
 +    if (mSilenceFrames > 0) {
-+        static const int16_t kZero[2048] = {0};
 +        const int64_t n = std::min<int64_t>(mSilenceFrames, 1024);
-+        feedPcmBlocking(kZero, (size_t) n * 2);
++        feedSilence(n);
 +        mSilenceFrames -= n;
 +        return true;
 +    }
@@ -29596,8 +29687,23 @@ index 34eff78d405..72a9afd2e2f 100644
 +        mAudioEnded = true;
 +        return false;
 +    }
-+    if (readSample(mSound++, mSoundData) && !mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
++    const int i = mSound++;
++    if (!readSample(i, mSoundData)) audioLost(i);
++    else if (!mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
 +    return true;
++}
++
++// A bad spot on the card or the disc. Without the silence the rest of the sound would run ahead of the picture.
++void NanoAviDemux::audioLost(int i) {
++    const uint32_t size = sample(i).size;
++    if (size > kMaxSampleBytes) return;                       // its length is not true either
++    const AudioInfo& a = audioTrack(mTrack);
++    if (a.formatTag == 0x0055) {
++        feedSilence((int64_t) std::llround(soundSec(i) * audioFedRate()));
++        return;
++    }
++    mSoundData.assign(size, a.formatTag == 0x0001 && a.bitsPerSample == 8 ? 0x80 : 0);   // 8 bits have no sign
++    audioDecodeSample(mSoundData.data(), mSoundData.size());
 +}
 +
 +void NanoAviDemux::feedPictures() {
@@ -29693,7 +29799,7 @@ index 34eff78d405..72a9afd2e2f 100644
  }
 -#endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
-index 40247f02ac5..f757e07753e 100644
+index 40247f02ac5..2208435d5ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
 @@ -1,21 +1,21 @@
@@ -29732,7 +29838,7 @@ index 40247f02ac5..f757e07753e 100644
  #include <atomic>
  #include <cstdint>
  #include <string>
-@@ -26,138 +26,77 @@ class NanoVideo;        // global scope (NanoVideo.h is outside any namespace),
+@@ -26,138 +26,80 @@ class NanoVideo;        // global scope (NanoVideo.h is outside any namespace),
  struct AMediaCodec;     // NDK MP3 decoder (opaque, C type)
  namespace android {
  class NanoAudioPlayer;  // fed-mode PCM sink for the audio track (android namespace)
@@ -29894,6 +30000,8 @@ index 40247f02ac5..f757e07753e 100644
      void audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn);  // up-mix mono, then feed
 -    void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure
 +    void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure; the pictures go on
++    void feedSilence(int64_t frames);                          // the same
++    void audioLost(int i);                                     // sample i cannot be read: silence in its place
 +    void audioBegin(double sec, int from);                     // the audio starts at sec; `from`: see soundStart
 +    void audioSwitch(int track);
 +    void audioNewDecoder(int from);                            // in place of an MP3 decoder that died
@@ -29901,6 +30009,7 @@ index 40247f02ac5..f757e07753e 100644
      android::NanoAudioPlayer* mAudioSink = nullptr;
      android::NanoAc3* mAc3 = nullptr;    // AC-3 path (heap, lazy)
      std::vector<uint8_t> mAc3Buf;        // AC-3 ES accumulator across chunks
++    NanoAviSoundGaps mAc3Gaps;           // the silence for what is damaged
      AMediaCodec* mMp3Codec = nullptr;    // MP3 path
 +    int mDeadDecoders = 0;               // MP3 decoders that died one after the other, without any audio
      int mMp3Ch = 0;                      // MP3 output channels (from OUTPUT_FORMAT_CHANGED, else strf)
@@ -29917,10 +30026,10 @@ index 40247f02ac5..f757e07753e 100644
  #endif // GAMMAOS_NANO_AVI_DEMUX_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp
 new file mode 100644
-index 00000000000..5696201ce26
+index 00000000000..861622ac88d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,631 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30430,6 +30539,46 @@ index 00000000000..5696201ce26
 +    return s;
 +}
 +
++double NanoAviFile::soundSec(int i) const {
++    const Sample& s = mSamples[i];
++    for (size_t n = (size_t)i + 1; n < mSamples.size(); n++)
++        if (mSamples[n].track == s.track) return std::max(0.0, mSamples[n].ptsSec - s.ptsSec);
++    return 0.0;
++}
++
++int64_t NanoAviSoundGaps::silenceFor(int64_t bytes, int frameBytes, double guess) {
++    constexpr double kFrame = 1536.0;              // what an AC-3 frame decodes to
++    constexpr int kLongestFrame = 3840;            // in bytes
++    mWaiting += bytes;
++    if (!mInGap && mWaiting < (frameBytes > 0 ? frameBytes : kLongestFrame)) return 0;
++    const double perByte = frameBytes > 0 ? kFrame / frameBytes : guess;
++    const int64_t frames = (int64_t)llround((double)mWaiting * perByte);
++    mInGap = true;
++    mWaiting = 0;
++    return frames;
++}
++
++std::vector<NanoAviSoundGaps::Part> NanoAviSoundGaps::place(const std::vector<android::NanoAc3::Gap>& gaps,
++                                                            size_t samples, int frameBytes, double guess) {
++    std::vector<Part> parts;
++    size_t done = 0;
++    int64_t silence = 0;
++    const auto soundUpTo = [&](size_t to) {
++        if (to <= done) return;
++        parts.push_back({silence, done, to});
++        silence = 0;
++        done = to;
++        begin();
++    };
++    for (const android::NanoAc3::Gap& g : gaps) {
++        soundUpTo(std::min(g.at, samples));
++        silence += silenceFor(g.bytes, frameBytes, guess);
++    }
++    soundUpTo(samples);
++    if (silence > 0) parts.push_back({silence, done, done});
++    return parts;
++}
++
 +NanoAviFile::Place NanoAviFile::seekPlace(double sec, int track, const std::atomic<bool>* cancel) {
 +    Place at;
 +    int before = -1;                                                   // the last picture that comes too early
@@ -30514,10 +30663,10 @@ index 00000000000..5696201ce26
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviFile.h b/frameworks/base/cmds/gammaos-nano/NanoAviFile.h
 new file mode 100644
-index 00000000000..d6a5d3339f1
+index 00000000000..73d5b7f1153
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviFile.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,216 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30549,6 +30698,8 @@ index 00000000000..d6a5d3339f1
 +#include <atomic>
 +#include <string>
 +#include <vector>
++
++#include "NanoAc3.h"
 +
 +class NanoAviFile {
 +public:
@@ -30630,6 +30781,8 @@ index 00000000000..d6a5d3339f1
 +        double silenceSec = 0.0;     // it begins so much later
 +    };
 +    SoundStart soundStart(int track, double sec, int from) const;
++    // How long sample `i`, a piece of sound, is: up to the next of its track. 0 for the last one.
++    double soundSec(int i) const;
 +    // The time a lead-in picture is given, `left` of them to come, this one included: just before `sec`, a
 +    // millisecond apart, so that they pass as fast as they decode and a paused seek does not stop at one.
 +    static double leadPts(double sec, int left);
@@ -30702,6 +30855,33 @@ index 00000000000..d6a5d3339f1
 +    AudioInfo mNoAudio;
 +    double mDurationSec = 0.0;
 +    std::vector<Sample> mSamples;
++};
++
++// AC-3 sound that is damaged in the file: the bytes no frame was found in become silence of their length, or
++// all sound after them would run ahead of the picture. Counted in the bytes the decoder reports (NanoAc3::gaps)
++// and not in the file's times, which in some films are only an average. What the decoder itself made silent is
++// in its PCM and is not counted again.
++//
++// Less than a frame before the next good one is no damage: a seek and a cut in the film land inside a frame.
++class NanoAviSoundGaps {
++public:
++    // What to play: `silence` frames, then the samples [from, to) of the PCM.
++    struct Part {
++        int64_t silence;
++        size_t from, to;
++    };
++    // The sound starts anew somewhere in the same track.
++    void begin() { mWaiting = 0; mInGap = false; }
++    // One decode(): its gaps, the samples it gave (two to a frame of sound) and NanoAc3::frameBytes() after it.
++    // `guess`: frames of sound to a byte by the file's times, for a gap before a frame's length is known.
++    std::vector<Part> place(const std::vector<android::NanoAc3::Gap>& gaps, size_t samples, int frameBytes,
++                            double guess);
++
++private:
++    int64_t silenceFor(int64_t bytes, int frameBytes, double guess);
++
++    int64_t mWaiting = 0;            // bytes of a gap that is not a frame long so far
++    bool mInGap = false;             // it was, and no frame has come since
 +};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackHold.h b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
 new file mode 100644
@@ -31608,7 +31788,7 @@ index 00000000000..f5d6805b892
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..807ede34b6e
+index 00000000000..44ecb36a034
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1329 @@
@@ -32537,10 +32717,10 @@ index 00000000000..807ede34b6e
 +        case SLOT_AZAHAR: return "Azahar's folder (only when one has been chosen in Azahar)";
 +        case SLOT_HAKUX: return "hakuX's app folder, files/console";
 +        case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
-+        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
++        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (Android: its app folder, files/SeedlessDS/system; Linux: emulator_config/seedlessds/system on the card, with no card /storage/.config/seedlessds/system)";
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
-+        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting";
++        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: emulator_config/yabasanshiro2/bios on the card, with no card /storage/.config/yabasanshiro2/bios) and its BIOS setting";
 +        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
 +        default: return "";
 +    }
@@ -33430,10 +33610,10 @@ index 00000000000..aeb9fabec1c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..0ed71a6b011
+index 00000000000..0490bd8e8c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1354 @@
+@@ -0,0 +1,1357 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33473,6 +33653,7 @@ index 00000000000..0ed71a6b011
 +#include "NanoMenuPS3.h"
 +#include "NanoMenuShaders.h"
 +#include "NanoMenuStrings.h"
++#include "NanoPlatform.h"
 +#include "NanoSetupRules.h"   // when the moves can be cancelled
 +
 +#include <cutils/properties.h>
@@ -34548,7 +34729,9 @@ index 00000000000..0ed71a6b011
 +    const float hlX = fr.XC(180.0f), hlW = fr.XC(VW - 180.0f) - hlX;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    y += step * 0.4f;
-+    for (int i = 0; i < 2; i++) {
++    // Linux has the emulators' files on the card by themselves (CU-CARD-FILES): ES-DE's row alone.
++    const int rows = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) ? 2 : 1;
++    for (int i = 0; i < rows; i++) {
 +        const float cy = y + step * 0.5f;   // the row's middle
 +        const bool sel = i == mSetupSdSel;
 +        const TouchRect rr{hlX, y, hlW, step};
@@ -35618,10 +35801,10 @@ index 00000000000..b8c271e0088
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..520194d82bf
+index 00000000000..b5375b6a538
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1608 @@
+@@ -0,0 +1,1610 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36883,7 +37066,9 @@ index 00000000000..520194d82bf
 +        forceStop("org.scummvm.scummvm");
 +        std::string ini;
 +        if (settingsForEdit(R + L.scummvmIni, false, &ini, R) && iniMainGet(ini, "extrapath").empty()
-+            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
++            // Linux: the folder by its fixed name, a link when it is on the card: another card has another path.
++            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", L.packagesList.empty() ? L.scummvmExtraDefault : shown(scummExtra)),
++                             env.run, R))
 +            ALOGW("bios: ScummVM's extra path could not be written");
 +    }
 +
@@ -41452,10 +41637,10 @@ index e7eb3c14744..ad9f9f227ce 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..ad0f2fdf13b
+index 00000000000..d0497273210
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,223 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41481,6 +41666,7 @@ index 00000000000..ad0f2fdf13b
 +
 +#include "NanoMenu.h"
 +#include "NanoCjkFace.h"
++#include "NanoFontSet.h"
 +#include "NanoI18n.h"
 +#include "NanoMenuStrings.h"
 +#include "NanoOsk.h"
@@ -41498,6 +41684,31 @@ index 00000000000..ad0f2fdf13b
 +static const char* const kBootLogo = "nano_xmb/boot/logo.svg";
 +static const char* const kBootFont = "/system/fonts/Roboto-Regular.ttf";
 +static constexpr int kBootScreenSettleFrames = 8;   // frames the ES-DE home draws under it before it goes
++
++// Nano's fonts for the status line. A Japanese one would else map the whole CJK file, 19 MB, into memory that is
++// locked: on this thread, and once for each line.
++struct NanoMenu::BootLender : nanoboot::FontLender {
++    using Set = nanofont::FontSet;
++    static constexpr uint64_t kAwaited = 1ull << 62;   // FontSet's keys for these letters, apart from the menu's
++    explicit BootLender(Set* s) : set(s), now((int64_t)uptimeMillis()) {}
++    Set* const set;
++    const int64_t now;
++
++    Lent wait(int font, uint32_t cp) {
++        if (!set->wait(font, kAwaited | cp, cp, now)) return Lent::No;
++        return set->held(kAwaited | cp, now) ? Lent::Waits : Lent::Gap;
++    }
++    Lent borrow(const std::string& path, uint32_t cp, FT_FaceRec_** face) override {
++        const int font = set->find(path);
++        if (font < 0 || set->has(font, cp) == Set::Has::No) return Lent::No;
++        *face = set->face(font);
++        if (!*face) return wait(font, cp);
++        set->use(font, now);
++        return Lent::Here;
++    }
++    Lent missing(const std::string& path, uint32_t cp) override { return wait(set->find(path), cp); }
++    void drawn(uint32_t cp) override { set->drawn(kAwaited | cp); }
++};
 +
 +static nanoboot::Art bootArt() {
 +    nanoboot::Art art;
@@ -41593,7 +41804,9 @@ index 00000000000..ad0f2fdf13b
 +    if (!mBootScreenActive) return;
 +    if (mBootScreenFrames == 0) {
 +        std::vector<uint8_t> px;
-+        if (!nanoboot::renderBase(bootArt(), mWidth, mHeight, &px)) {
++        nanoboot::Art art = bootArt();
++        art.fontBytes = fontFileInMemory(art.fontPath);
++        if (!nanoboot::renderBase(art, mWidth, mHeight, &px)) {
 +            ALOGW("bootscreen: the logo or font could not be read");
 +            bootScreenClose();
 +            return;
@@ -41621,11 +41834,18 @@ index 00000000000..ad0f2fdf13b
 +    }
 +
 +    const std::string status = bootScreenStatus();
-+    if (status != mBootScreenStatus) {
++    if (status != mBootScreenStatus || (mBootScreenUnfinished && mBootScreenFontNews != mFontNews)) {
 +        if (mBootScreenStatusTex) glDeleteTextures(1, &mBootScreenStatusTex);
 +        mBootScreenStatusTex = 0;
 +        mBootScreenStatus = status;
-+        const nanoboot::Line line = nanoboot::renderStatus(bootArt(), mWidth, mHeight, nanoBidiVisual(status));
++        nanoboot::Art art = bootArt();
++        art.fontBytes = fontFileInMemory(art.fontPath);
++        std::unique_ptr<BootLender> lender;
++        if (mFonts) lender = std::make_unique<BootLender>(mFonts.get());
++        art.lender = lender.get();
++        const nanoboot::Line line = nanoboot::renderStatus(art, mWidth, mHeight, nanoBidiVisual(status));
++        mBootScreenUnfinished = line.unfinished;
++        mBootScreenFontNews = mFontNews;
 +        if (!line.rgba.empty()) {
 +            mBootScreenStatusTex = bootUpload(line.rgba.data(), line.w, line.h);
 +            mBootScreenStatusRect[0] = line.x; mBootScreenStatusRect[1] = line.y;
@@ -46940,10 +47160,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..b5cf51ab4ac
+index 00000000000..249b804494c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1726 @@
+@@ -0,0 +1,1794 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46974,6 +47194,7 @@ index 00000000000..b5cf51ab4ac
 +
 +#include "NanoBidi.h"
 +#include "NanoCjkFace.h"
++#include "NanoFontSet.h"
 +#include "NanoJson.h"
 +#include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 +#include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
@@ -47207,36 +47428,91 @@ index 00000000000..b5cf51ab4ac
 +
 +namespace {
 +
++// The fonts in their order. One of Nano's own set (Assets::fonts) is lent by it, and lacks what has not been read
++// yet; any other is opened when a letter needs it, as Nano's memory is locked and an open file is in it whole.
 +struct Font {
++    struct One {
++        std::string path;
++        int number = 0;        // the face in a collection
++        const std::vector<uint8_t>* held = nullptr;   // the file, where the caller has it (Assets::held)
++        int inSet = -1;        // lent: its number in the set
++        FT_Face face = nullptr;
++        bool tried = false;
++        int px = 0;            // the size the face was last given here
++    };
 +    FT_Library lib = nullptr;
-+    std::vector<FT_Face> faces;   // the first, then fallbacks
-+    Font(const std::string& path, const std::vector<std::string>& more, int cjkFace) {
++    std::vector<One> fonts;
++    One* base = nullptr;   // the first that opens: its lines, and the mark for what no font has
++    nanofont::FontSet* set;
++    int64_t nowMs;
++    int px = 16;
++
++    explicit Font(const Assets& as) : set(as.fonts.get()), nowMs(as.nowMs) {
 +        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
-+        open(path);   // a theme's font that does not read leaves the others
-+        for (const auto& m : more) open(m, nanocjk::faceIn(m, cjkFace));
++        const auto add = [&](const std::string& path, int number, int inSet) {
++            One o{path, number};
++            o.inSet = inSet;
++            for (const auto& [name, bytes] : as.held)
++                if (name == path) o.held = bytes.get();
++            fonts.push_back(std::move(o));
++        };
++        add(as.fontPath, 0, -1);
++        for (const auto& m : as.fallbackFonts) add(m, nanocjk::faceIn(m, as.cjkFace), set ? set->find(m) : -1);
++        for (One& o : fonts)
++            if (o.inSet < 0 && open(&o)) { base = &o; break; }   // a theme's font that does not read leaves the others
 +    }
-+    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
-+    void open(const std::string& path, int face = 0) {
-+        FT_Face f = nullptr;
-+        if (!nanocjk::openFace(face, [&](int i) { return FT_New_Face(lib, path.c_str(), i, &f) == 0; })) return;
-+        if (FT_IS_SCALABLE(f)) faces.push_back(f);
-+        else FT_Done_Face(f);
-+    }
++    Font(const Font&) = delete;
++    Font& operator=(const Font&) = delete;
 +    ~Font() {
-+        for (FT_Face f : faces) FT_Done_Face(f);
++        for (One& o : fonts)
++            if (o.inSet < 0 && o.face) FT_Done_Face(o.face);
 +        if (lib) FT_Done_FreeType(lib);
 +    }
-+    bool ok() const { return !faces.empty(); }
-+    void size(int px) {
-+        for (FT_Face f : faces) FT_Set_Char_Size(f, 0, (FT_F26Dot6)px * 64, 72, 72);
++    bool ok() const { return base != nullptr; }
++    void size(int to) { px = to; }
++
++    // Its face at the size wanted. nullptr: it does not open, or not yet. Outlines only: a font of bitmaps has the
++    // sizes it has, in formats shapeLine does not draw.
++    FT_Face open(One* o) {
++        if (o->inSet >= 0) {
++            o->face = set->face(o->inSet);
++            if (o->face) set->use(o->inSet, nowMs);
++        } else if (!o->tried) {
++            o->tried = true;
++            if (!nanocjk::openFace(o->number, [&](int i) {
++                    return (o->held ? FT_New_Memory_Face(lib, o->held->data(), (FT_Long)o->held->size(), i, &o->face)
++                                    : FT_New_Face(lib, o->path.c_str(), i, &o->face)) == 0;
++                }))
++                o->face = nullptr;
++            else if (!FT_IS_SCALABLE(o->face)) {
++                FT_Done_Face(o->face);
++                o->face = nullptr;
++            }
++        }
++        if (o->face && o->px != px) {
++            FT_Set_Char_Size(o->face, 0, (FT_F26Dot6)px * 64, 72, 72);
++            o->px = px;
++        }
++        return o->face;
 +    }
-+    int ascent(int px) {
-+        size(px);
-+        return (int)((faces[0]->size->metrics.ascender + 63) >> 6);
++    // The first font with the letter, open or lent and not here yet (face nullptr); the first one's mark if none has it.
++    One* fontFor(uint32_t cp, FT_UInt* glyph) {
++        *glyph = 0;
++        for (One& o : fonts) {
++            if (o.inSet >= 0 && set->has(o.inSet, cp) == nanofont::FontSet::Has::No) continue;
++            const FT_Face f = open(&o);
++            if (f ? (*glyph = FT_Get_Char_Index(f, cp)) != 0 : o.inSet >= 0) return &o;
++        }
++        open(base);
++        return base;
 +    }
-+    int descent(int px) {
-+        size(px);
-+        return (int)((-faces[0]->size->metrics.descender + 63) >> 6);
++    int ascent(int to) {
++        size(to);
++        return (int)((open(base)->size->metrics.ascender + 63) >> 6);
++    }
++    int descent(int to) {
++        size(to);
++        return (int)((-open(base)->size->metrics.descender + 63) >> 6);
 +    }
 +};
 +
@@ -47252,6 +47528,8 @@ index 00000000000..b5cf51ab4ac
 +struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool moved = false; };   // moved: a Thai mark
 +struct Shaped { std::vector<Glyph> g; int advance = 0; };
 +
++constexpr uint64_t kAwaited = 1ull << 63;   // FontSet's keys for this panel's letters, apart from the menu's own
++
 +// One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
 +Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) {
 +    Shaped out;
@@ -47262,14 +47540,22 @@ index 00000000000..b5cf51ab4ac
 +    FT_UInt prev = 0;
 +    FT_Face prevFace = nullptr;
 +    nanothai::Marks thai;
++    bool waits = false;
 +    for (size_t i = 0; i < text.size();) {
 +        const uint32_t cp = nextCp(text, &i);
-+        FT_Face face = f.faces[0];
-+        FT_UInt gi = FT_Get_Char_Index(face, cp);
-+        for (size_t k = 1; !gi && k < f.faces.size(); k++) {
-+            const FT_UInt g2 = FT_Get_Char_Index(f.faces[k], cp);
-+            if (g2) { face = f.faces[k]; gi = g2; }
-+        }
++        FT_UInt gi = 0;
++        const Font::One* const one = f.fontFor(cp, &gi);
++        const FT_Face face = one->face;
++        // A letter Nano's fonts have not read yet: asked for, and its place kept. The text is drawn once it is
++        // whole, or has waited long enough (NanoFontSet.h); Nano then lays the panel out again.
++        const uint64_t key = kAwaited | cp;
++        const auto missing = [&] {
++            if (one->inSet < 0 || !f.set->wait(one->inSet, key, cp, f.nowMs)) return;
++            waits = waits || f.set->held(key, f.nowMs);
++            const int w = f.set->width(one->inSet, cp, px * 64);
++            pen += (w >= 0 ? w : cp >= 0x1100 ? px : px / 2) * 64;
++        };
++        if (!face) { missing(); prev = 0; continue; }
 +        if (prev && gi && face == prevFace && FT_HAS_KERNING(face)) {
 +            FT_Vector k;
 +            if (FT_Get_Kerning(face, prev, gi, FT_KERNING_UNFITTED, &k) == 0) pen += k.x;
@@ -47281,7 +47567,8 @@ index 00000000000..b5cf51ab4ac
 +        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0;
 +        const bool drawn = loaded && !measureOnly && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
 +        FT_Set_Transform(face, nullptr, nullptr);
-+        if (!loaded) continue;
++        if (!loaded) { missing(); continue; }
++        if (one->inSet >= 0) f.set->drawn(key);
 +        const FT_GlyphSlot s = face->glyph;
 +        if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
 +            Glyph g;
@@ -47302,6 +47589,7 @@ index 00000000000..b5cf51ab4ac
 +        }
 +        pen += s->advance.x;
 +    }
++    if (waits) out.g.clear();
 +    out.advance = (int)((pen + 63) >> 6);
 +    return out;
 +}
@@ -48413,7 +48701,7 @@ index 00000000000..b5cf51ab4ac
 +
 +bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
 +    if (w <= 0 || h <= 0) return false;
-+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
++    Font f(as);
 +    if (!f.ok()) return false;
 +    const int base = bodyPxFor(w, h, sc.fontScale);
 +    // Shrink in 8 % steps while some body text needs a second line, never below 14 px. The header
@@ -48543,7 +48831,7 @@ index 00000000000..b5cf51ab4ac
 +}  // namespace
 +
 +bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, std::vector<uint8_t>* rgba, bool moving) {
-+    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
++    Font f(as);
 +    if (!f.ok() || L.w <= 0 || L.h <= 0) return false;
 +    rgba->assign((size_t)L.w * L.h * 4, 0);
 +    for (size_t i = 0; i < rgba->size(); i += 4) {
@@ -48672,10 +48960,10 @@ index 00000000000..b5cf51ab4ac
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..19ea8fd0449
+index 00000000000..5a34e35c591
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,207 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48701,13 +48989,16 @@ index 00000000000..19ea8fd0449
 +#pragma once
 +
 +#include <cstdint>
++#include <memory>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +#include "NanoButtonMap.h"
 +#include "NanoButtonMapNav.h"
 +
 +namespace android {
++namespace nanofont { class FontSet; }   // NanoFontSet.h
 +namespace bmart {
 +
 +struct Rgba { uint8_t r = 0, g = 0, b = 0, a = 255; };
@@ -48803,6 +49094,11 @@ index 00000000000..19ea8fd0449
 +    std::string fontPath;
 +    std::vector<std::string> fallbackFonts;
 +    int cjkFace = 0;                   // the face of the .ttc among them, for the language (NanoCjkFace.h)
++    // Nano's own fonts, those of them that are read in the background, and the time for them; may be null.
++    std::shared_ptr<nanofont::FontSet> fonts;
++    int64_t nowMs = 0;
++    // Font files that are in memory already, by their path: those need not be read again.
++    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> held;
 +    std::string artDir;                // controllers.json and svg/
 +    const bmap::Catalog* catalog = nullptr;
 +};
@@ -55001,7 +55297,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..6e2ac88339d 100644
+index 4e5b500403f..0e5dcb42f29 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -2,22 +2,38 @@
@@ -55581,7 +55877,7 @@ index 4e5b500403f..6e2ac88339d 100644
          }
      }
  
-@@ -786,18 +845,38 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
+@@ -786,18 +845,39 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
      s.h = mHeight;
      for (int i = 0; i < 8; i++)
          s.tile[i] = (uint8_t)ccActState(CC_TILE[i].act, mCcSleeping);
@@ -55594,6 +55890,7 @@ index 4e5b500403f..6e2ac88339d 100644
      struct tm lt;
      if (localtime_r(&t, &lt)) { s.wday = lt.tm_wday % 7; s.mday = lt.tm_mday; }
 +    s.locale = (int)nanoGetLocale();
++    s.fontNews = mFontNews;
      return s;
  }
  
@@ -55620,7 +55917,7 @@ index 4e5b500403f..6e2ac88339d 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -857,13 +936,19 @@ void NanoMenu::ccEnsureAppList() {
+@@ -857,13 +937,19 @@ void NanoMenu::ccEnsureAppList() {
      if (!mAppsLoaded || gen != sLastGen) {
          loadInstalledApps();     // fills mAppEntries (pkg + label) from /data/system/packages.list + labels.txt
          sLastGen = gen;
@@ -55644,7 +55941,7 @@ index 4e5b500403f..6e2ac88339d 100644
  void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      const float DW = 640.0f, DH = 480.0f;
      const float u  = fminf((float)mWidth / DW, (float)mHeight / DH);
-@@ -881,12 +966,15 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,12 +967,15 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -55664,7 +55961,7 @@ index 4e5b500403f..6e2ac88339d 100644
      const float cellW = 128.0f, rowH = 104.0f, iconSz = 56.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -898,28 +986,37 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -898,28 +987,37 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
          drawRoundedRect(X(cellX + 8), Y(cellY + 2), S(cellW - 16), S(rowH - 12), S(12.0f), 0.075f, 0.082f, 0.11f, 0.9f);
          // real APK icon (lazy-loaded + cached)
          const std::string& pkg = mAppEntries[i].packageName;
@@ -55709,7 +56006,7 @@ index 4e5b500403f..6e2ac88339d 100644
      const float cellW = 128.0f, rowH = 104.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -938,9 +1035,8 @@ int NanoMenu::ccAppAt(float px, float py) {
+@@ -938,9 +1036,8 @@ int NanoMenu::ccAppAt(float px, float py) {
  //   persist.gammaos.nano.cc.doubletapwake (bool)   - require TWO taps to wake the
  //       bottom screen, so brushing it while using the top-screen app does not wake it.
  //   persist.gammaos.nano.cc.sleeptimeout  (int ms) - idle auto-sleep delay, 0 = Never.
@@ -55721,7 +56018,7 @@ index 4e5b500403f..6e2ac88339d 100644
  static const int   kCcSettingsRows = 2;
  
  // Row rect in the 640x480 design space, shared by the render and the hit-test so
-@@ -963,9 +1059,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1060,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -55732,7 +56029,7 @@ index 4e5b500403f..6e2ac88339d 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1070,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1071,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -55754,7 +56051,7 @@ index 4e5b500403f..6e2ac88339d 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1095,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1096,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -55763,7 +56060,7 @@ index 4e5b500403f..6e2ac88339d 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1016,51 +1110,95 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1016,51 +1111,95 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
              property_set("persist.gammaos.nano.cc.doubletapwake", dtw ? "0" : "1");
          } else {
              int tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
@@ -55883,7 +56180,7 @@ index 4e5b500403f..6e2ac88339d 100644
          return;
      }
      // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
-@@ -1086,36 +1224,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,36 +1225,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -55923,7 +56220,7 @@ index 4e5b500403f..6e2ac88339d 100644
              return;
          }
      }
-@@ -1123,9 +1241,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1123,9 +1242,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcForceVisible = false;   // launching an app dismisses the KEY_ALL_APPLICATIONS overlay (app owns bottom)
      std::string prev = mCcBottomApp;
      mCcBottomApp = pkg;
@@ -55939,7 +56236,7 @@ index 4e5b500403f..6e2ac88339d 100644
      mCcBottomWatchMs = nowMs() + 2500;   // grace: first poll lands ~1s later (launch+3.5s), after the app is up
      property_set("sys.gammaos.nano.cc.bottomapp", pkg.c_str());
      // Let InputDispatcher deliver motion to the apps again: with the CC hidden, the bottom digitizer
-@@ -1136,14 +1257,13 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1136,14 +1258,13 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
@@ -55961,7 +56258,7 @@ index 4e5b500403f..6e2ac88339d 100644
  }
  
  // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
-@@ -1161,6 +1281,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1161,6 +1282,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
  void NanoMenu::ccPollBottomAppExit() {
      if (mCcBottomApp.empty()) return;
      int64_t t = nowMs();
@@ -55969,7 +56266,7 @@ index 4e5b500403f..6e2ac88339d 100644
      if (t - mCcBottomWatchMs < 1000) return;
      // Serialize: never run two poll threads at once. dumpsys can take >1s under a foreground game, so
      // without this the 1Hz throttle would still let polls overlap - concurrent fetch_add's break the
-@@ -1173,21 +1294,18 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1173,21 +1295,18 @@ void NanoMenu::ccPollBottomAppExit() {
      uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
      NanoMenu* self = this;
      std::thread([self, pkg, gen]{
@@ -56001,7 +56298,7 @@ index 4e5b500403f..6e2ac88339d 100644
              }
          }
          self->mCcBottomPollBusy.store(false, std::memory_order_release);
-@@ -1201,24 +1319,31 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1201,24 +1320,31 @@ void NanoMenu::ccPollBottomAppExit() {
  // without this the app would run orphaned and drop_input would stay stuck at 0, killing CC touch for the
  // next session). Render-thread only.
  void NanoMenu::ccEndBottomApp(bool stopApp) {
@@ -56042,7 +56339,7 @@ index 4e5b500403f..6e2ac88339d 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1226,30 +1351,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1226,30 +1352,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
  // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
  // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
  bool NanoMenu::ccDrainBottomTouch() {
@@ -56095,7 +56392,7 @@ index 4e5b500403f..6e2ac88339d 100644
      if (tfd < 0) return false;
      bool down = false;
      struct input_event ev;
-@@ -1257,10 +1394,12 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,10 +1395,12 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -56109,7 +56406,7 @@ index 4e5b500403f..6e2ac88339d 100644
  // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
  // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
  // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
-@@ -1268,14 +1407,25 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1268,14 +1408,25 @@ bool NanoMenu::ccPollTopTapDown() {
  // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
  bool NanoMenu::ccPollAllAppsKey() {
      char dev[PROPERTY_VALUE_MAX] = {};
@@ -56136,7 +56433,7 @@ index 4e5b500403f..6e2ac88339d 100644
          if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
      }
      return pressed;
-@@ -1362,20 +1512,14 @@ void NanoMenu::drawFocusRing(float t01) {
+@@ -1362,20 +1513,14 @@ void NanoMenu::drawFocusRing(float t01) {
  // ---------------------------------------------------------------------------
  namespace {
  // writeSysfsInt is an existing NanoMenu member (NanoMenuSystem.cpp) - reused for backlight writes.
@@ -56161,7 +56458,7 @@ index 4e5b500403f..6e2ac88339d 100644
      if (bfd < 0) return;
      // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
      // read it from the device once instead of assuming the RG DS range.
-@@ -1385,22 +1529,44 @@ void NanoMenu::ccPollTouch() {
+@@ -1385,22 +1530,44 @@ void NanoMenu::ccPollTouch() {
          bool oky = ioctl(bfd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum;
          if (!okx) okx = ioctl(bfd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum;
          if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
@@ -56214,7 +56511,7 @@ index 4e5b500403f..6e2ac88339d 100644
          }
      }
  }
-@@ -1448,34 +1614,39 @@ void NanoMenu::ccTouchFrame() {
+@@ -1448,34 +1615,39 @@ void NanoMenu::ccTouchFrame() {
              if (wake) { mCcSleeping = false; mCcSleepDir = +1; }
          } else {
              sWokeThisTouch = false;
@@ -56263,7 +56560,7 @@ index 4e5b500403f..6e2ac88339d 100644
          }
          // Flush the final volume the finger ended on (the drag debounced the intermediate writes).
          // Sliders: 2 = Master, 3 = Top screen, 4 = Bottom screen. When multi-volume is on, all volume
-@@ -1489,30 +1660,28 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1661,28 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -56305,7 +56602,7 @@ index 4e5b500403f..6e2ac88339d 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1694,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1695,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -56313,7 +56610,7 @@ index 4e5b500403f..6e2ac88339d 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1545,12 +1715,13 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1545,12 +1716,13 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SPLITBRI: {
@@ -56329,7 +56626,7 @@ index 4e5b500403f..6e2ac88339d 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1751,35 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1752,35 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -56377,7 +56674,7 @@ index 4e5b500403f..6e2ac88339d 100644
              }
              return;
          }
-@@ -1607,7 +1792,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1607,7 +1793,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
      // Brightness sliders (LEFT card): 0 = top screen, 1 = bottom screen.
      { const float sy = 66, sh = 120; const float sx[2] = { 50, 100 };
        for (int i = 0; i < 2; i++)
@@ -56386,7 +56683,7 @@ index 4e5b500403f..6e2ac88339d 100644
      // Volume sliders (VOLUME card): 2 = master, 3 = top screen, 4 = bottom screen. Top/bottom are only
      // grabbable when multi-volume is enabled (otherwise there is one system volume, driven by master).
      { const float sy = 282, sh = 100; const float sx[3] = { 48, 113, 178 };
-@@ -1618,28 +1803,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1804,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -56423,7 +56720,7 @@ index 4e5b500403f..6e2ac88339d 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1652,10 +1833,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1652,10 +1834,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
          const float sy = 66, sh = 120;
          float frac = 1.0f - (py - sy) / sh; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
          if (i == 0) {
@@ -56436,7 +56733,7 @@ index 4e5b500403f..6e2ac88339d 100644
              if (v != sCc.briBot) { writeSysfsInt(ccBlBri(true), v); sCc.briBot = v; mCcSleepFromBri = v; }
          }
          return;
-@@ -1686,8 +1867,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1686,8 +1868,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
  // to restore on wake (never a value that is already effectively off).
  void NanoMenu::ccBeginSleep() {
      if (mCcSleeping || mCcSleepDir < 0) return;        // already sleeping / dimming
@@ -56448,7 +56745,7 @@ index 4e5b500403f..6e2ac88339d 100644
      mCcSleeping = true; mCcSleepDir = -1;              // graceful fade to off
  }
  
-@@ -1700,7 +1882,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
+@@ -1700,7 +1883,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
      // "awake, nothing to restore" or teardown during the 0.6s wake would leave the panel dimmed.
      if (!mCcSleeping && mCcSleepDir == 0 && mCcSleepRamp >= 1.0f) return;
      int restore = mCcSleepFromBri;
@@ -56457,7 +56754,7 @@ index 4e5b500403f..6e2ac88339d 100644
      writeSysfsInt(ccBlBri(true), restore);
      mCcSleeping = false; mCcSleepDir = 0; mCcSleepRamp = 1.0f;
  }
-@@ -1716,6 +1898,33 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1716,6 +1899,33 @@ void NanoMenu::ccUpdateSleep() {
      writeSysfsInt(ccBlBri(true), target);
  }
  
@@ -56491,7 +56788,7 @@ index 4e5b500403f..6e2ac88339d 100644
  // The control center shows while: the feature prop is on, this is the resident overlay instance,
  // the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
  // dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
-@@ -1723,11 +1932,15 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1723,11 +1933,15 @@ void NanoMenu::ccUpdateSleep() {
  // the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {

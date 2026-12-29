@@ -67,16 +67,17 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 |---|---|
 | `version` | `1`. A reader refuses a larger version it does not know. |
 | `volumes` | One entry per partition (or partitionless disk) that is a drive by the policy below, sorted by kernel name. Partitions that are not drives (the eMMC, the boot card's system partitions, a half-made games partition) never appear. |
-| `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX` (upper case, as vold and blkid print it), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
-| `state` | `checking` (the filesystem check runs), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT or ext4 filesystem), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
+| `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX`, the NTFS serial as 16 hex digits (both upper case, as vold and blkid print them), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
+| `state` | `checking` (the filesystem check runs, or an NTFS drive's mount), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT, NTFS or ext4 filesystem, or one locked with BitLocker: `error` says so), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
 | `path` | The mount point, `/storage/<id>`. It is a permanent directory on the data partition, made immutable (`chattr +i`) so nothing can be created in it while the drive is out: check `state`, and before writing compare the `st_dev` of `path` with `/storage`'s (plan 7.3). |
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
-| `fs` | `vfat`, `exfat` or `ext4` (ext2 and ext3 show as `ext4`). |
+| `fs` | `vfat`, `exfat`, `ntfs` or `ext4` (ext2 and ext3 show as `ext4`). |
 | `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). Bytes that are no UTF-8 (an ext4 label cut at 16 bytes) are U+FFFD. |
 | `kind` | `sd`, `usb`, `virtio` or `other`. |
 | `boot_disk` | On the card Thimsy booted from. The boot card's `games` partition is the default library drive (decision I44). |
-| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash). |
+| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash), and for an NTFS drive that Windows left unclean. |
+| `read_only_why` | Only for an NTFS drive that is read-only although the device could be written (CU-DRIVERS-4): `unclean` (it was not removed safely, or Windows still has work to do on it) or `hibernated` (the Windows on it is hibernated). `CardNotice` tells the player, once for each time the drive is put in. |
 | `size_bytes` | The partition's size. |
 | `ownership` | Only for a mounted ext2/3/4 drive that is not read-only (OA-29, below): `nano` (its top folder belongs to `nano`, uid and gid 1000: as it was made, or after `take-ownership`), `idmapped` (an idmapped mount shows the drive's owner as `nano`; the drive itself is unchanged), `needs_decision` (no idmapped mount could be made: the drive is mounted read-only until the user agrees to `take-ownership`; Nano should ask, and send `keep-read-only` if the user declines), `declined` (read-only: the user declined, and the session keeps that per drive id, so Nano does not ask again at each insert; `take-ownership` still works when the user asks for it), `fs_error` (the filesystem went read-only by itself, as ext4's `errors=remount-ro` does: read-only, nothing to ask; `error` says so). |
 | `error` | Present when there is something to say: why a check or mount failed, which drive a duplicate is a clone of, that an eject failed because the drive is busy. |
@@ -217,6 +218,7 @@ listed under System modules.
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
 | `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
 | `sys.thimsy.audio.a2dp` | `thimsy-btaudio` (AUDIO-BT) | `1` while a Bluetooth sink is connected and the forwarder copies the Bluetooth card to it; removed otherwise. The `AudioCard` module watches it (Sound card, below). |
+| `sys.thimsy.audio.restore` | session, `D20sound` | Only at a start with Multi-Volume on: `own` (session: leave the card's volume at its lowest), `lowest` (`D20sound`: it is), then empty once the session has set the level (Volume per output, below). |
 | `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
 | `sys.thimsy.display.docked` | session (`DisplayRoute`, Docked output below) | `1` while Nano's output is the monitor (also while Nano is on the panel for a dock notice), `0` otherwise; held while a game runs. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `sys.thimsy.display.output` | session (`DisplayRoute`) | The DRM connector Nano shows on, `HDMI-A-1`, or `panel`; held while a game runs. Nano reads it at each start. |
@@ -455,12 +457,25 @@ else `speaker` (`core/AudioRoute.h`, `volumeOutputFor`).
   output, `persist.thimsy.audio.volume`, as before.
 - Multi-Volume on: each output keeps its own, `persist.thimsy.audio.volume.<output>`; one with none
   starts from the shared level. EQ's `Jack` module follows the jack while it is on.
+- Turning Multi-Volume on or off changes nothing that is heard: the level that plays stays, and the
+  key it is kept in from then on (the shared one, or the output's own) takes it, in place of an older
+  level (`level kept in <key>` in the log). So the next volume key steps from what is heard, and only
+  a volume key makes the sound louder. The session looks when the persist file is replaced, once the
+  `Jack` module has read the jack for the switch: headphones put in while nothing read the jack count
+  as having played all along.
 - At each change of output (the card or the jack key changes) the old output keeps a level not yet
   saved, the new output's level is taken, and it is set on the new output's mixer when the mixer or
   the level differs (`volume: output <a> -> <b>` in the log). So a Bluetooth sink never plays at
   bluealsa's starting level, and nothing runs when only the jack changes with Multi-Volume off. A
   second Bluetooth sink taking over, or one of two going, changes no card: `thimsy-btaudio` writes
   `sys.thimsy.audio.a2dp` again, and the level is set on the control of the sink that plays then.
+- At the start of the device with Multi-Volume on, the mixer's level at power-off may be another
+  output's (headphones put in, or pulled out, while it was off). So the session writes `own` to
+  `sys.thimsy.audio.restore` before Nano starts; `D20sound` restores the card's volume at its lowest
+  and writes `lowest`; the session sets the level of the output that plays, on the built-in card, and
+  empties the key. If `D20sound` never says so, the level is set when `rcD` ends. A session started
+  again in the same boot finds the key empty and leaves the level that plays alone. With Multi-Volume
+  off, `D20sound` restores the level as it was.
 - The mixers: the built-in card's control (`ro.thimsy.audio.volume_control`, `Master`) for the
   speaker, the headphones and HDMI; `amixer -D bluealsa:DEV=00:00:00:00:00:00 sset A2DP` for a
   Bluetooth sink.
@@ -1163,11 +1178,25 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 |---|---|---|
 | vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
 | exfat | `fsck.exfat -p`, only when the boot sector's VolumeDirty flag is set (OA-13) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| ntfs | none: there is no repair program for it here | `errors=remount-ro,windows_names,nocase,iocharset=utf8,dirsync,noatime,nodev,nosuid,noexec,nosymfollow,uid=1000,gid=1003,fmask=0002,dmask=0002`; `ro,` before them for a volume that was left unclean |
 | ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec,nosymfollow` |
 
 FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`
 (ROOT-ORDERS-2), which the games and the apps are in: files and folders 0775.
 Nothing on the card changes, so Android sees the same card.
+
+NTFS (CU-DRIVERS-4) is treated as exFAT is, with the same owner. The kernel's driver is a module; the
+session runs `modprobe ntfs` for the first such drive. The probe (`io/Blkid.cpp`) reads the volume's flags
+and its journal, and calls a volume unclean unless both say it is not: the driver itself does not look
+whether the journal is open, and empties it. A journal over 256 MB (Windows makes 64 at most) counts as
+unclean too. Nothing is ever forced. The boot card's games drive is exFAT.
+
+The driver writes the whole journal before `mount(2)` returns, and a slow or damaged drive makes that long.
+So a child mounts an NTFS drive (`startNtfsMount`): the drive is `checking` until the child ends, and the
+session goes on with everything else. A mount that ends after its drive was pulled is undone; the same drive
+put in again waits for that. What exFAT has and this driver has not: `dirsync` does nothing, and the mark
+that the volume is in use reaches the drive with the ordinary writeback, up to about 30 s after the first
+write. A drive pulled before that looks clean the next time, and there is no check for it here.
 
 `nosymfollow`: Nano, File Transfer, Syncthing and root follow no symbolic link on a card, so none leads
 them off it (ROOT-ORDERS-2). A launched game or app does follow them, in its own view.
@@ -1490,7 +1519,9 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 |---|---|---|
 | `persist.thimsy.power.saver` | Perf | Battery Saver (Android's global `low_power`, SEAM-SYS's alias): `1` runs `perf-powersave` whatever the mode; `0` gives the mode back. Refused (written back to `0`) while a charger is online, as Android's PowerManagerService refuses it while powered. |
 | `persist.thimsy.time.ntp` | Clock | Set via Internet (Android's `auto_time`): `0` runs `D40time stop`, anything else `D40time start`. One run at a time; the newest switch wins. |
-| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: runs `D15swap start`, once more if the key changed during a run. |
+| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: `0` is Off, no file on the card; anything else, also unset or a size from before, is Automatic. |
+| `persist.thimsy.swap.card` | Swap | `1`: the card may be used without the image's marker, for a test. |
+| `sys.thimsy.swap.ready` | Swap | `1` from `D15swap`: compressed memory is there. |
 | `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
 | `persist.gammaos.nano.system_name` | SystemName | System Name (W40-C9, below): the host name and the Bluetooth name. |
 | `persist.thimsy.bluetooth.enabled`, `sys.thimsy.btagent.ready` | SystemName | Turned to `1`: the Bluetooth name is asked for again. |
@@ -1506,7 +1537,7 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 | `persist.thimsy.power.saver` | Perf | `0` when a charger comes online, or when the saver is turned on while one is. |
 | `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
 | `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
-| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
+| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap`, then Swap | The file's size (MB, 0 for none) and `memory`, `card`, `off` or `error:<why>`. |
 | `sys.thimsy.system.name` | SystemName | The name the device goes by: System Name, else `ro.product.model`, else `Thimsy`. |
 | `sys.thimsy.wbuf.applied` | WriteBuffer | The size last written to both files, or `error:<size>` when a write failed. |
 
@@ -1531,12 +1562,7 @@ mode are left as they are (CU-ARCD-JOEY64-4).
 is on, the RTC is written from the system clock when the session stops (at power-off), so the time
 ntpd kept survives a power cycle.
 
-**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/root/swapfile` on the data
-partition (ext4, `fallocate`, `mkswap`, `swapon`) at the size the key asks, or at what the partition
-can spare: a quarter of it (at least 64 MiB) stays free, in steps of 64 MiB, and under 64 MiB is no
-swap. An unchanged size is only turned on again. `0` turns it off and deletes it; `rcK`'s
-`D15swap stop` turns it off before `/storage` is unmounted. One run at a time (`flock` on
-`/run/thimsy/swap.lock`). A kernel without swap reports `error:the kernel has no swap`.
+**Swap.** Compressed memory and the swap file on the games drive: the section of that name, below.
 
 **Fan Speed (Fan).** Only on a device whose `device.json` has a `fan` block
 (`linux/schema/device.d/fan.schema.json`; `Cap::Fan` is `ro.thimsy.device.fan`). `off` sets the PWM
@@ -1622,6 +1648,75 @@ Formatting the partition alone does not cure such a card, as the old GPT stays a
 new partition table (GParted: Create Partition Table; Windows: `diskpart`, `clean`), after its files are
 copied off. A drive that is damaged, unsupported or held has no notice; `volumes.json` has its `error`.
 Written, uncompiled.
+
+### Compressed memory and the swap file
+
+DECISIONS.md CU-MEMORY has the reasons. The parts:
+
+| Part | Does |
+|---|---|
+| `nano/NanoSwapPlan.h` | the arithmetic: sizes, marks, ages, times; no system calls, for both systems |
+| `/usr/libexec/thimsy/swap` (thimsy-swap, `src/swap/`) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
+| `D15swap` | after the menu: the modules, `swap start`, then `sys.thimsy.swap.ready=1` |
+| the Swap module | when: the looks at the free memory, the drive, the setting, sleep, eject |
+| `rcK` | `swap off` after the last program has gone, 20 s at most |
+
+What is on what:
+
+```
+/dev/zram0                    the swap area, as large as the memory; lz4
+  -> thimsy-swap              dm-crypt, a key nobody keeps
+    -> thimsy-swap-room       the file's part, then "error"
+      -> /dev/loopN           direct I/O, blocks of 4 KiB, goes with its last user
+        -> .thimsy-swap/pages on the games drive
+```
+
+thimsy-swap's verbs: `start`; `place DRIVE` (the folder and its cover, no file yet); `write BUDGET URGENT AGES`
+(old pages to the card until there is enough free memory, 60 s at most; it makes the file and lets it grow);
+`trim` and `trim short` (cut off what is not in use); `fold` (read everything back, start again without a file
+and with a new key); `release` (as `fold`, then take the cover and the folder away, for an eject); `off`;
+`status`. Each prints one line, which is also in `/run/thimsy-swap/result`:
+
+```
+ok|error state=off|memory|card backing=0|1 size= file= used= stored= mem= wrote= [why=<text to the end>]
+```
+
+`backing=0` is compressed memory alone: the kernel lacks what the card needs, and `why` says what. Bytes:
+`size` the area, `file` the file, `used` its blocks with a page, `stored` all that is swapped, `mem` what
+compressed memory takes, `wrote` this run's.
+
+*Growing* is: blocks for the file, the loop device's new size, a new table for `thimsy-swap-room`, one
+suspend and resume of that device. *Shrinking* is the table first. `/run/thimsy-swap/state` has the highest
+block that may be in use, noted before each write, so a run that was killed anywhere leaves something the
+next one can mend. The kernel takes the lowest free block, so what was not reached need not be asked for.
+On a kernel before 6.16, or one that keeps no ages, thimsy-swap uses what there is (`idle` marks); it finds
+that out by trying.
+
+*The cover.* An empty tmpfs (0555 to nobody) lies over the folder, mounted once in the main system. Every
+launch's, Syncthing's and USB slot's view of a drive is a copy with the mounts on it, and follows the drive
+(`io/LaunchViews.h`): the cover is on it whenever it comes, and leaves with it, so a drive can be ejected
+under a program. Before thimsy-swap makes a file it reads every mount namespace's `mountinfo` and every
+process's working folder, root and open files; one way to the folder without the cover, and there is no file.
+
+*An eject.* The Swap module's part runs before the Usb module's (they run by name). `release` needs the
+memory for what is on the card; with a program open and a file there the answer is an error, and the drive
+stays.
+
+*When a job goes wrong.* Its reason is in `sys.thimsy.swap.state` and it is tried again after 5 minutes. A job
+that ended without a line is followed by `status`, and an area that is not in use any more (`state=off`: the
+read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
+ended is no failure.
+
+*Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
+
+*The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
+`persist.thimsy.swap.card` is `1`; the image has no marker yet (TODO.md, "CU-MEMORY").
+
+*In memory for good:* the session and `thimsy-padd` lock theirs as it is used (`mlockall`, `MCL_ONFAULT`).
+After a wake the session unlocks and locks again, so what was read in for the sleep, a few MB, stays too.
+A launch's `stage` group, with the overlays, has `memory.swap.max=0`.
+
+*Test in a virtual machine:* `linux/tests/qemu/swap_guest.py` (its head says how).
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 
@@ -2240,7 +2335,8 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
-| `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
+| `/run/thimsy-swap/` (0700) | thimsy-swap's: `lock`, `state` (the drive, the file, the highest block), `result` (its last line) |
+| `<games drive>/.thimsy-swap/pages` | the swap file, encrypted; hidden, under a cover, deleted at every start and shutdown |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
@@ -2275,7 +2371,7 @@ as libthimsy's Makefile, and runs:
   partitions with and without the games name, a second card with a `data` partition, the eMMC, two
   cards with one serial, an ext4 drive's ownership, the `take-ownership` and `keep-read-only`
   requests, mountinfo's superblock options), the supervisor's
-  back-off, the request parser, the jail plan, Blkid on exFAT, FAT16, FAT32, ext4, GPT and MBR images
+  back-off, the request parser, the jail plan, Blkid on exFAT, FAT16, FAT32, NTFS, BitLocker, ext4, GPT and MBR images
   built in the test, and the ext2/3/4 mount sequences for Nano (`idmap_test.cpp`: staging, the owner
   check, the idmapped mount and each failure's read-only fallback, a superblock gone read-only,
   taking the top folder, `nosuid` and `nodev` on every mount, the staging point made only before
@@ -2307,7 +2403,7 @@ as libthimsy's Makefile, and runs:
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
   a uevent of a subsystem nobody declared dropped. `SystemModules` and `SafeModeBoot` run
   SESSION-SYS's verbs and keys on the real binary (a hook that logs its actions, stand-ins for
-  `D40time` and `D15swap`, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
+  `D40time` and thimsy-swap, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
   start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
   before `poweroff` (it holds the key 7 s). `AudioCardFollows` checks that
   `sys.thimsy.audio.card` follows Audio Output, the dock and a drm uevent with no Nano restart, and

@@ -16,6 +16,10 @@
 // the ports' image, stay at their own mount points, so an eject in the session's namespace still reaches
 // the launch.
 //
+// A drive's copy also has what is mounted on the drive, and follows it: the cover over the swap file's
+// folder (core/SwapCover.h) is on it whether it was mounted before the launch or comes during it, and is
+// off it before an eject. A cover the launch did not follow would keep the drive in use for good.
+//
 // A drive that cannot be mapped keeps the mount it has (FAT is open to group library, an ext drive is
 // readable), and the launch goes on. Anything else that fails refuses the launch: it never runs with
 // the config folder in sight, nor as Nano.
@@ -49,11 +53,12 @@ class ViewSys {
     // never what it names; nothing on another file system, and no file that has a second name, which may
     // be anywhere. The folder comes last, so one that was cut short is still not theirs and is done again.
     virtual int giveFolder(const std::string& path, unsigned uid, unsigned gid) = 0;
-    // A detached copy of the mount at the folder, without the mounts below it.
-    virtual int cloneTree(int folderFd, int* treeFd) = 0;
-    // The copy's settings, in one call: a private mount, these MS_NOSUID, MS_NODEV, MS_NOEXEC and
+    // A detached copy of the mount at the folder; withMounts: and of the mounts below it.
+    virtual int cloneTree(int folderFd, bool withMounts, int* treeFd) = 0;
+    // The copy's settings, in one call: a private mount, or with follow one that gets what is mounted on
+    // and unmounted from the original later (a slave), these MS_NOSUID, MS_NODEV, MS_NOEXEC and
     // MS_RDONLY, links followed again, and the ids mapped by the user namespace (nsFd < 0: not mapped).
-    virtual int setTree(int treeFd, int nsFd, unsigned long flags) = 0;
+    virtual int setTree(int treeFd, int nsFd, unsigned long flags, bool follow) = 0;
     // A link's target.
     virtual int readLink(const std::string& path, std::string* target) = 0;
     virtual void closeFd(int fd) = 0;
@@ -72,6 +77,16 @@ class ViewSys {
 };
 
 ViewSys& realViewSys();
+
+// What mount_setattr puts on a copied view and takes off it for these mount flags. A copy has the marks of the
+// mount it is made of, and its drive's nosymfollow has to go for a launch, whose saves are links; a USB slot's
+// flags ask for it (ROOT-ORDERS-2).
+void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear);
+
+// Mounts the folder's file system at `to` as well, with these flags and what is mounted on it now and
+// later (a drive with the swap folder's cover, for a USB slot). What is unmounted at `to` leaves the
+// original alone. 0 or an errno value.
+int bindFollowing(ViewSys& sys, const std::string& from, const std::string& to, unsigned long flags);
 
 // The user namespaces the views map ids with. The one for nano's files is made at a user's first launch
 // and kept, so later launches cost no fork; the one for another owner's drive is made for each launch.

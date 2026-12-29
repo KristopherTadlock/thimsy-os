@@ -15,6 +15,10 @@
 // The cards that are in at boot are found about when the home comes up. The notice is therefore one of
 // those the home also shows when it finds them at its first look (nanoprompt::startNotice). One that no
 // Nano has shown by the time its card is out is taken back, so no home says it later with no card in.
+//
+// The same for an NTFS drive that is mounted read-only for what Windows left on it (CU-DRIVERS-4;
+// volumes.json "read_only_why"): games save nothing on it, and the player can only guess why. One notice
+// for each reason. With a wrong_table one to say as well, it comes when that one's time is over.
 #pragma once
 
 #include <memory>
@@ -26,6 +30,9 @@ namespace session {
 namespace cardnotice {
 
 constexpr const char* kNotice = "wrong_table";   // Nano's kWrongTableKey (nano/NanoPrompt.h)
+constexpr const char* kUncleanNotice = "drive_unclean";         // Nano's kDriveUncleanKey
+constexpr const char* kHibernatedNotice = "drive_hibernated";   // Nano's kDriveHibernatedKey
+constexpr const char* kReadOnlyToldFile = "/run/thimsy/session/read-only-told";   // "<device> <why>", a line each
 constexpr const char* kToldFile = "/run/thimsy/session/wrong-table-told";   // the disks told of, a line each
 constexpr const char* kShownKey = "sys.gammaos.prompt.toast_start";   // the last such notice Nano showed
 constexpr Ms kStillMs = 2000;

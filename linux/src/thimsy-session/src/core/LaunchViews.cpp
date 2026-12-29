@@ -14,7 +14,8 @@ namespace {
 bool startsWith(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
 
 bool isDriveFs(const std::string& fs) {
-    return fs == "ext4" || fs == "ext3" || fs == "ext2" || fs == "vfat" || fs == "exfat";
+    return fs == "ext4" || fs == "ext3" || fs == "ext2" || fs == "vfat" || fs == "exfat" ||
+           fs == "ntfs";
 }
 
 }  // namespace

@@ -13,6 +13,8 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
+#include "NanoFontScripts.h"
+#include "NanoThemeFonts.h"
 #include "NanoEsdeFiles.h"     // folderHolds, FolderNames
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
@@ -384,6 +386,8 @@ struct NanoMenu::EsdeThemeBuilder {
     uint64_t floor = 1;
     bool stop = false;
     std::vector<std::thread> threads;
+    nanofont::ThemeFonts fonts;   // the files the themes write with, for esdeFontFace on the render thread
+    std::atomic<bool> readDefaultFont{false};   // ES-DE's own typeface too: the menu came up in another home
 
     ~EsdeThemeBuilder() {
         {
@@ -392,6 +396,7 @@ struct NanoMenu::EsdeThemeBuilder {
             queue.clear();
             for (auto& j : running) j.cancel->store(true, std::memory_order_relaxed);
         }
+        fonts.stop();
         cv.notify_all();
         for (auto& t : threads) if (t.joinable()) t.join();
     }
@@ -425,6 +430,17 @@ struct NanoMenu::EsdeThemeBuilder {
         queue.clear();
         done.clear();
         for (auto& j : running) j.cancel->store(true, std::memory_order_relaxed);
+    }
+    // With the theme, so that the render thread finds them in memory.
+    void readFonts(const nanoesde::Theme& doc) {
+        std::set<std::string> paths;
+        if (readDefaultFont.load(std::memory_order_relaxed)) paths.insert(NanoMenu::esdeDefaultFontPath());
+        for (const char* v : {"system", "gamelist"})
+            if (const nanoesde::View* view = doc.view(v))
+                for (const auto& [name, e] : view->elements)
+                    if (!e.getPath("fontPath").empty()) paths.insert(e.getPath("fontPath"));
+        nanofont::FileReader reader;
+        fonts.read(reader, paths);
     }
     // The build of k: one already finished or under way (prebuilt), else a new one. Waits for it.
     std::unique_ptr<nanoesde::Theme> obtain(const EsdeBuildKey& k, bool* prebuilt, int64_t* buildMs) {
@@ -493,6 +509,7 @@ struct NanoMenu::EsdeThemeBuilder {
                       /*aspect=*/job.key.aspectRatio, job.key.fontSize, job.key.aspect,
                       esdeSysVars(job.key.sysTheme, job.key.sysName));
             doc->setCancel(nullptr);
+            if (doc->valid() && !job.cancel->load(std::memory_order_relaxed)) readFonts(*doc);
             const int64_t ms = (int64_t)uptimeMillis() - t0;
             {
                 std::lock_guard<std::mutex> lk(mu);
@@ -516,6 +533,13 @@ struct NanoMenu::EsdeThemeBuilder {
         }
     }
 };
+
+bool NanoMenu::esdeTakeFont(const std::string& path, FontBytes* bytes) {
+    return mEsdeBuilder && mEsdeBuilder->fonts.take(path, bytes);
+}
+void NanoMenu::esdeForgetFonts() {
+    if (mEsdeBuilder) mEsdeBuilder->fonts.forget();
+}
 
 // Startup (readyToRun, before EGL): start the builds the last boot used, if the persisted theme
 // choice still matches them. Needs only persist props and the theme files in /data or /system.
@@ -590,6 +614,7 @@ void NanoMenu::esdePrebuildStart() {
 bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
     if (!mEsdeBuilder) mEsdeBuilder = std::make_shared<EsdeThemeBuilder>();
     if (!mEsdePrebuildOpen) mEsdeBuilder->invalidate();   // nothing built before this request is used
+    mEsdeBuilder->readDefaultFont = mEsdeDefaultFace >= 0 && !mFtFaces[mEsdeDefaultFace];
     const int64_t t0 = (int64_t)uptimeMillis();
     bool prebuilt = false;
     int64_t buildMs = 0;
@@ -959,6 +984,8 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
     if (ok) {
         mEsdeRepSysTheme = sysTheme;
         mEsdeLoadedSysIdx = sysIdx;
+        // The carousel rests on it: the names of its games, before the list opens.
+        if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) foreseeText(nanofont::scriptsIn(mXmbSystems[sysIdx].displayNames));
     }
 }
 
@@ -2115,6 +2142,10 @@ bool NanoMenu::esdeMediaLayout(const std::string& romPath, int sysIdx, std::vect
     std::string esn;
     if (si >= 0 && si < (int)mXmbSystems.size()) {
         esn = esdeThemeSystemName(mXmbSystems[si].romDir, mXmbSystems[si].shortname);
+        // A system still stored as trs_80 had that name here before it was ES-DE's trs-80: its media stays found.
+        if (mXmbSystems[si].romDir == "trs_80" &&
+            std::find(sysDirs->begin(), sysDirs->end(), "trs_80") == sysDirs->end())
+            sysDirs->push_back("trs_80");
         if (!esn.empty() && std::find(sysDirs->begin(), sysDirs->end(), esn) == sysDirs->end())
             sysDirs->push_back(esn);
     }
@@ -6454,10 +6485,18 @@ void NanoMenu::esdeStepSystem(int dir) {
     mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
 }
 
+// A button press takes over from a fling: the monitor's zones and, beside it, the panel's own list. A
+// step a drag or fling takes itself (mEsdeTouchStepping) leaves its own fling alone.
+void NanoMenu::esdeStopFlings() {
+    if (mEsdeTouchStepping) return;
+    mTouch.stopFling();
+    mTouchPanel.stopFling();
+}
+
 // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
 // self-contained; launching reuses the shared launchXmbGame() path.
 void NanoMenu::esdeNav(int dx, int dy) {
-    if (!mEsdeTouchStepping) mTouch.stopFling();   // a button press takes over from a fling
+    esdeStopFlings();
     if (mEsdeXsActive) return;                 // ignore navigation while a view transition plays
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return;
@@ -6518,6 +6557,7 @@ void NanoMenu::esdeNav(int dx, int dy) {
 }
 
 bool NanoMenu::esdeSelect() {
+    esdeStopFlings();                          // the list must not run on behind what this opens
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return true;
@@ -6546,6 +6586,7 @@ bool NanoMenu::esdeSelect() {
 }
 
 bool NanoMenu::esdeBack() {
+    esdeStopFlings();
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     if (esdeSplit()) return false;             // dual screen: the platforms list is on the monitor all the while
     if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(3); return true; }
@@ -6652,6 +6693,7 @@ bool NanoMenu::esdeFocusedGame(int& sysIdx, int& gameIdx) {
 // star, favourite badge and favourite counts read. Switching off a favourite imported from ES-DE's
 // metadata is remembered in mEsdeUnfavorites.
 void NanoMenu::esdeToggleFavorite() {
+    esdeStopFlings();
     int s, g;
     if (!esdeFocusedGame(s, g)) return;
     esdeToggleFavoriteRom(std::string(mXmbSystems[s].roms[g]), s);   // a copy: the toggle re-sorts the list
@@ -6685,6 +6727,7 @@ void NanoMenu::esdeToggleFavoriteRom(const std::string& rom, int sysIdx) {
 
 // The gamelist's X VIEW MEDIA help prompt: the focused game's media viewer.
 void NanoMenu::esdeOpenGameInfo() {
+    esdeStopFlings();
     int s, g;
     if (esdeFocusedGame(s, g)) esdeViewerOpen(s, g);
 }
@@ -6692,6 +6735,7 @@ void NanoMenu::esdeOpenGameInfo() {
 // The gamelist's BACK OPTIONS help prompt (Select): the focused game's Game Options - its own
 // emulator, title, box art and scraping, as ES-DE's gamelist options menu edits them.
 bool NanoMenu::esdeOpenGameOptions() {
+    esdeStopFlings();
     int s, g;
     if (!esdeFocusedGame(s, g)) return false;
     openGameOptions(s, g);
@@ -6701,6 +6745,7 @@ bool NanoMenu::esdeOpenGameOptions() {
 // The gamelist's L/R SYSTEM help prompt (QuickSystemSelect=leftrightshoulders): the shoulders
 // switch to the previous or next system and stay in the gamelist, whatever its primary.
 void NanoMenu::esdeQuickSystemSelect(int dir) {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     esdeStepSystem(dir);
     esdeSfx(1);                                // quicksysselect
@@ -6709,6 +6754,7 @@ void NanoMenu::esdeQuickSystemSelect(int dir) {
 
 // The triggers jump to the first or last game, as in ES-DE's gamelists.
 void NanoMenu::esdeJumpToEdge(int dir) {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n <= 0) return;
@@ -6719,6 +6765,7 @@ void NanoMenu::esdeJumpToEdge(int dir) {
 
 // The gamelist's thumbstick-click RANDOM help prompt: focus a random game, without launching it.
 void NanoMenu::esdeRandomGame() {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n < 2) return;

@@ -608,8 +608,7 @@ fi
 # The pack-in games (FEATURE-GAPS E-25, CU-W40-D9b-1), package thimsy-packins:
 # Android's scripts/bundled_roms.py at HEAD on HEAD's mods/bundled-roms.txt and
 # pack-in-media.txt, as mods/30-bundled-roms.sh runs it on the Nano base, but
-# with no GammaOS pack ("-": the "upstream" games, whose only source is that
-# pack, are left out), ROMs/ and ES-DE/ at the top, and Nano's index naming
+# with no GammaOS pack ("-": the list takes no game from it), ROMs/ and ES-DE/ at the top, and Nano's index naming
 # @GAMES@, the games drive's folder, which D60firstboot fills in. Downloads are
 # checked by their sha256 and cached in dl/pack-ins.
 step packins "scripts/bundled_roms.py (HEAD's, no pack, --root= --device-root=@GAMES@/, nano; downloads in dl/pack-ins) -> dl/thimsy-src/pack-ins-$SHA.tar.gz (package thimsy-packins)"
@@ -771,15 +770,14 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
       { echo "--fetch: BR2_DOWNLOAD_FORCE_CHECK_HASHES is still on in $O/.config" >&2; exit 1; }
     # The placeholders of the packages this .config enables: their downloads are
     # taken without a hash, and a package with a licence file whose hash waits is
-    # extracted, so pin_hashes.py finds the file in the tree.
+    # extracted, so pin_hashes.py finds the file in the tree. A name that may be
+    # either (a .json, COPYING) gets both.
     python3 /thimsy/tools/pin_hashes.py --placeholders --config "$O/.config" >/tmp/placeholders
     nocheck="" extract=""
     while read -r pkg kind f; do
-      if [ "$kind" = download ]; then
-        nocheck="$nocheck $f"
-      else
+      [ "$kind" = file ] || nocheck="$nocheck $f"
+      [ "$kind" = download ] ||
         case " $extract " in *" $pkg-extract "*) ;; *) extract="$extract $pkg-extract" ;; esac
-      fi
     done </tmp/placeholders
     # shellcheck disable=SC2086
     make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \

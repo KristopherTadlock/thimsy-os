@@ -30,8 +30,8 @@ SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIBTHIMSY ?= $(abspath $(SRC)/../../../libthimsy)
 # Nano's shared shader-compile contract (nano/shade/ShadeCompile.h and the headers it includes;
 # modules/ShaderCompile.h), included as "shade/ShadeCompile.h", the write buffer's rules
-# (nano/NanoWriteBufferCap.h; modules/WriteBuffer.h) and the Wi-Fi proxy's (nano/NanoProxyKey.h;
-# Session.cpp).
+# (nano/NanoWriteBufferCap.h; modules/WriteBuffer.h), the Wi-Fi proxy's (nano/NanoProxyKey.h;
+# Session.cpp) and the swap file's (nano/NanoSwapPlan.h; modules/Swap.h, swap/SwapStack.h).
 NANO ?= $(abspath $(SRC)/../../../nano)
 CXX ?= g++
 
@@ -69,9 +69,15 @@ CORE_NAMES += core/InputNodes
 CORE_NAMES += core/InputRepeater
 # The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
 CORE_NAMES += core/UsbWifi
+# CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
+CORE_NAMES += core/SwapCover
+# CU-MEMORY: thimsy-swap, a program of its own (src/swap/main.cpp); the tests take its parts.
+SWAP_NAMES := swap/SwapStack swap/RealSwapSys
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
+SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o
+SWAP_TEST_OBJS := $(SWAP_NAMES:%=$(O)/asan/%.o)
 ASAN_APP_OBJS := $(APP_NAMES:%=$(O)/asan/%.o)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
 
@@ -86,7 +92,7 @@ TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/thimsy-session
+all: guard $(O)/rel/thimsy-session $(O)/rel/thimsy-swap
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -127,13 +133,23 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 $(O)/rel/thimsy-session: $(REL_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
 
+$(O)/rel/thimsy-swap: $(SWAP_OBJS)
+	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
+
+# For linux/tests/qemu/swap_guest.py, with CXX and O for aarch64: thimsy-swap and the test's own program.
+$(O)/rel/swap-guest: $(SRC)/../../tests/qemu/swap/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
+
 $(O)/asan/thimsy-session: $(ASAN_LIB_OBJS) $(ASAN_APP_OBJS)
 	$(CC_RUN) $(CXX) $(ASAN_FLAGS) $^ $(LIBS) -o $@
+
+$(O)/test/swap_stack_test: $(SWAP_TEST_OBJS)
+$(O)/test/swap_stack_test: MORE_OBJS = $(SWAP_TEST_OBJS)
 
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_LIB_OBJS) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(LIBTHIMSY)/testing -I$(SRC)/tests -MMD -MP \
-		$< $(ASAN_LIB_OBJS) $(LIBS) -o $@
+		$< $(MORE_OBJS) $(ASAN_LIB_OBJS) $(LIBS) -o $@
 
 # Runs every test program, prints its output and a total; fails if any program fails.
 unit: guard $(TEST_BINS)

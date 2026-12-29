@@ -14,8 +14,8 @@
 //     responder's namespace (a slave, as Nano's). Nothing is bound to the UDC here.
 //   - bind and unbind write the gadget's UDC file: the UDC's name, or "" (an empty write unbinds).
 //     The kernel answers EBUSY while umtprd has not written its descriptors yet.
-//   - The slots: a slot's drive is bind-mounted from its /storage path onto the slot's folder
-//     (slotMountFlags; read-only for a read-only drive) and detached lazily (MNT_DETACH: the drive may
+//   - The slots: a slot's drive is mounted from its /storage path onto the slot's folder as well
+//     (io/LaunchViews.h bindFollowing; slotMountFlags, read-only for a read-only drive) and detached lazily (MNT_DETACH: the drive may
 //     already be gone). Binds exist only while a connection does (CU-W40-D8-3).
 //   - The responder: umtprd.conf written, any old /umtprd queue removed (mq_unlink: a queue left by
 //     a crashed responder would replay its messages, and one made by root before the responder

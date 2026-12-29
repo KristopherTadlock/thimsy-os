@@ -114,6 +114,14 @@ TEST(MediaMimeTest, ContainerTypes) {
     EXPECT_EQ(str(media::containerMime(nullptr)), "");
 }
 
+// Nano reads a Matroska file's subtitles itself; an MP4's come from the extractor.
+TEST(MediaMimeTest, AnMkvsSubtitlesAreNotListed) {
+    EXPECT_FALSE(media::listsSubtitles("matroska,webm"));
+    EXPECT_TRUE(media::listsSubtitles("mov,mp4,m4a,3gp,3g2,mj2"));
+    EXPECT_TRUE(media::listsSubtitles("mpegts"));
+    EXPECT_TRUE(media::listsSubtitles(nullptr));
+}
+
 // The matrices phones write into an MP4's track header, 16.16 fixed point with the last column 2.30.
 TEST(MediaMimeTest, RotationOfAPhonesVideo) {
     const int32_t one = 1 << 16, w = 1 << 30;

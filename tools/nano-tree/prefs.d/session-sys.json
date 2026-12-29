@@ -16,10 +16,19 @@
     {
       "match": "persist.gammaos.swap.size_mb",
       "class": "D",
-      "type": "int",
+      "type": "string",
+      "default": "auto",
+      "owner": "thimsy-session (Swap)",
+      "note": "Android component and device tuning: swap (plan \u00a71.4 and \u00a71.8). Android: a size in MB, 0 off. Linux: auto (unset and an older size mean the same) or 0; the session's Swap module lets the swap file on the games drive grow and shrink by it (Cap::Swap and Cap::SwapAutomatic, settings.d/session-sys.inc; S-14, CU-MEMORY)."
+    },
+    {
+      "match": "persist.thimsy.swap.card",
+      "class": "D",
+      "type": "bool",
       "default": "0",
-      "owner": "init (D15swap), thimsy-session (Swap)",
-      "note": "Android component and device tuning: swap (plan \u00a71.4 and \u00a71.8). On Linux D15swap makes the swap file on the data partition, at most the room the partition can spare, and the session's Swap module runs it again on a change (Cap::Swap, settings.d/session-sys.inc; S-14)."
+      "encoding": "1/0",
+      "owner": "thimsy-session (Swap)",
+      "note": "For a test on a device: 1 lets the swap file onto the games drive in an image without the marker swap (CU-MEMORY-13)."
     },
     {
       "match": "persist.thimsy.safe_mode_next",

@@ -83,6 +83,13 @@ CONFIG_FEATURE_TAR_CREATE=y
 # gptokeyb with "pkill -9 -f". Neither is in Buildroot's default.
 CONFIG_PGREP=y
 CONFIG_PKILL=y
+# What ports call themselves (CU-W40-D10-7). No taskset: PortMaster's tasksetter would then start ports with
+# "taskset -c", which today run without.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+CONFIG_TIMEOUT=y
+CONFIG_FEATURE_FIND_DELETE=y
+CONFIG_SPLIT=y
 
 # D60firstboot reads the old library's exFAT boot sector and root directory
 # ("dd if=DISK bs=512 skip=N count=M", "od -A n -t u1 -v -j OFF -N LEN";
@@ -91,11 +98,9 @@ CONFIG_DD=y
 CONFIG_OD=y
 CONFIG_DESKTOP=y
 
-# D15swap (Toolbox > Virtual Memory, SESSION-SYS): the swap file ("df -P -k",
-# "fallocate -l"; rm, chmod and mv as above; "mkswap", "swapon" and "swapoff" are
-# util-linux's).
+# D15swap removes an older image's swap file; thimsy-swap makes the swap area itself (DECISIONS.md CU-MEMORY).
+# df is for a look at a device; "mkswap", "swapon" and "swapoff" are util-linux's.
 CONFIG_DF=y
-CONFIG_FALLOCATE=y
 CONFIG_RM=y
 
 # Other packages' (util-linux, e2fsprogs, xz, bzip2), as they were before too: their programs replaced

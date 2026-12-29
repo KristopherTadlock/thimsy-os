@@ -16,12 +16,12 @@ THIMSY_NANO_SOURCE = nano-$(THIMSY_NANO_VERSION).tar.gz
 # GPL-compatible combination, published with its full source (decision I41;
 # plan 3.3's question stays open for the owner). liba52 (GPL-2.0) is built only
 # with NANO_WITH_AC3=ON, which Linux leaves off.
-THIMSY_NANO_LICENSE = Apache-2.0, GPL-2.0+ (NanoOskKanji.h, from SKK-JISYO), Zlib (nanosvg)
+THIMSY_NANO_LICENSE = Apache-2.0, GPL-2.0+ (NanoOskKanji.h, from SKK-JISYO), Zlib (nanosvg), OFL-1.1 (the pack of the fonts, from Noto Sans CJK and Rounded M+)
 # nano/LICENSE is the Apache-2.0 text, and nano/NOTICE lists the parts under
 # other licences (NanoOskKanji.h, liba52/ with NanoAc3.*, nanosvg/);
 # both are fork-only (tools/nano-tree/upstream.json), so the Android patch does
 # not carry them.
-THIMSY_NANO_LICENSE_FILES = LICENSE NOTICE NanoOskKanji.h nanosvg/nanosvg.h
+THIMSY_NANO_LICENSE_FILES = LICENSE NOTICE NanoOskKanji.h nanosvg/nanosvg.h fontpack/OFL.txt
 THIMSY_NANO_DEPENDENCIES = \
 	host-pkgconf \
 	libthimsy \
@@ -192,6 +192,24 @@ define THIMSY_NANO_INSTALL_BOOTPACK
 	ln -sf $(THIMSY_NANO_BOOT_DEFAULT).pack $(TARGET_DIR)/usr/share/thimsy/boot/default.pack
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_BOOTPACK
+endif
+
+# The fonts' index and pack (nano/fontpack): what Nano reads of the fonts that English does not need, in place of
+# whole files. Made for the image from the fonts that are in it (deps.d/fonts.mk: thimsy-fonts and thimsy-data
+# have installed them by now), by a program built for the build machine; nothing of that program is in the image.
+# Without them, or with a font the index does not know, Nano reads the font's own file.
+ifeq ($(BR2_PACKAGE_THIMSY_FONTS)$(BR2_PACKAGE_THIMSY_DATA),yy)
+define THIMSY_NANO_INSTALL_FONTPACK
+	$(MAKE) -f $(@D)/fontpack/fontpack.mk O=$(@D)/fontpack-host \
+		CXX="$(HOSTCXX)" CXXFLAGS="$(HOST_CXXFLAGS)" LDFLAGS="$(HOST_LDFLAGS)" \
+		FREETYPE_CFLAGS="-I$(HOST_DIR)/include/freetype2" FREETYPE_LIBS="-lfreetype"
+	sh $(@D)/fontpack/make_pack.sh $(@D)/fontpack-host/nano-fontpack \
+		$(TARGET_DIR)/usr/share/fonts/thimsy $(TARGET_DIR)/usr/share/thimsy/system/etc/nano_xmb \
+		$(@D)/fontpack-host/out
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/system/etc/nano_xmb/fontpack
+	$(INSTALL) -m 0644 $(@D)/fontpack-host/out/* $(TARGET_DIR)/usr/share/thimsy/system/etc/nano_xmb/fontpack/
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_FONTPACK
 endif
 
 $(eval $(cmake-package))

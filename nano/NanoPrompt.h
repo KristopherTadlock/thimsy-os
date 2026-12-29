@@ -87,13 +87,17 @@ struct Banner {
 // thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
 // started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
 // wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
-// found about when the home first looks. storage_low and storage_full (internal storage has little or no
+// found about when the home first looks. drive_unclean and drive_hibernated, about an NTFS drive that
+// is read-only, are the same. storage_low and storage_full (internal storage has little or no
 // room left) may be found before the boot's first Nano, or as a game has just ended. deep_sleep_failed is
 // written before the boot's first Nano when the last start ended in a deep sleep that did not wake (Linux).
 // kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
 constexpr const char* kStorageVolatileKey = "storage_volatile";
 constexpr const char* kWrongTableKey = "wrong_table";
+// Linux only (CU-DRIVERS-4; thimsy-session's CardNotice).
+constexpr const char* kDriveUncleanKey = "drive_unclean";
+constexpr const char* kDriveHibernatedKey = "drive_hibernated";
 // Linux's launcher writes these as it starts an emulator whose saves belong on the memory card
 // (platform/linux/CardFiles.h; CU-CARD-FILES), so the home says it when it is back.
 constexpr const char* kFilesOnDeviceKey = "files_on_device";
@@ -113,6 +117,7 @@ inline const char* cardFilesText(const Banner& b) {
 }
 inline bool startNotice(const Banner& b) {
     return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey ||
+                        b.key == kDriveUncleanKey || b.key == kDriveHibernatedKey ||
                         b.key == kStorageLowKey || b.key == kStorageFullKey || b.key == kDeepSleepFailedKey ||
                         cardFilesText(b));
 }

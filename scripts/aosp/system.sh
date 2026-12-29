@@ -5,8 +5,9 @@
 #   scripts/aosp/system.sh AOSP_DIR EXPORT_DIR
 #
 # AOSP_DIR is GammaOS's source (TheGammaSqueeze/GammaOSNextDistribution-14):
-# fetched there at the 1.4.4 base commit if it isn't there yet, about 20 GB
-# downloaded and 120 GB checked out, plus about 150 GB of build output. It must
+# its git checkout, or an empty or new folder, where it is fetched at the 1.4.4
+# base commit (about 20 GB downloaded and 120 GB checked out, plus about 150 GB
+# of build output). One run at a time uses it. It must
 # be on a case-sensitive Linux filesystem (on Windows: a WSL distro's own disk,
 # never /mnt/c). The host needs the packages scripts/aosp/setup_host.sh
 # installs.
@@ -24,7 +25,8 @@
 # EXPORT_DIR gets:
 #   system.img             the system image (SYSTEM_IMG for scripts/build.sh)
 #   bin/nano-bootlogo      the boot picture's host tool (a wrapper; on PATH)
-#   lib64/                 the host libraries nano-bootlogo needs
+#   bin/nano-fontpack      makes the fonts' pack (mods/50-nano.sh; a wrapper too)
+#   lib64/                 the host libraries both need
 #   thimsy.svg             BOOT_LOGO_SVG
 #   Roboto-Regular.ttf     BOOT_LOGO_FONT
 #   manifest.txt           base commit, patch and image sha256s
@@ -77,11 +79,33 @@ fi
 rm -f "$probe"
 
 cd "$AOSP"
+# One run at a time: every checkout of this project compiles in the same tree by
+# default, and a second run's sync would change the sources under the first one's
+# compile. The lock is on the folder itself, so no file of it is in the tree; the
+# programs of a run that was itself killed hold it until they have ended.
+exec 9<"$AOSP"
+flock -n 9 || { echo "another compile is using $AOSP (or what it started still runs)" >&2; exit 1; }
 if [[ ! -d .git ]]; then
+  # The checkout and the sync below overwrite and delete what isn't GammaOS's.
+  other=$(find . -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)
+  [[ -z $other ]] || {
+    echo "$AOSP isn't a git checkout of GammaOS's source and isn't empty (it has ${other#./}): give an empty or new folder; nothing was changed" >&2
+    exit 1; }
   log "fetching GammaOS's source at ${BASE:0:9} into $AOSP"
   git init -q .
   git config core.autocrlf false
   git remote add origin "$REPO"
+fi
+plan=out/combined-lineage_${TARGET}.ninja
+# Things newer than this were made by the last run; it holds the sha256 of the last
+# full build's patch.
+started=out/.thimsy-build-started
+# A run that was itself killed (the PC restarted, WSL shut down) after the analysis
+# had finished left the plan and no PLAN_MARK (written below, once the build tool
+# returns). Before the sync, which removes the mark again when the tree changed.
+if [[ ! -f $PLAN_MARK && -s $MARK && -s $plan && -s $started && $plan -nt $started &&
+      $(cat "$started") == "$(cat "$MARK")" ]]; then
+  cp "$MARK" "$PLAN_MARK"
 fi
 if [[ $(git rev-parse -q --verify HEAD 2>/dev/null) != "$BASE" ]]; then
   if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
@@ -106,7 +130,7 @@ sync_out=$(python3 -I "$ROOT/scripts/aosp/sync_patch.py" "$AOSP" "$BASE" "$PATCH
 printf '%s\n' "$sync_out"
 if [[ $had != "$want" || $(head -1 <<<"$sync_out") != "wrote 0 file(s), removed 0" ]]; then
   # The tree changed, so the last build's plan may not match it any more.
-  rm -f "$PLAN_MARK"
+  rm -f "$PLAN_MARK" "$started"
   [[ $had != "$want" ]] || log "the tree differed from the patch (edits not in it); those were undone"
 fi
 echo "$want" > "$MARK"
@@ -116,9 +140,11 @@ git lfs pull --exclude="$LFS_EXCLUDE"
 
 log "building lineage_${TARGET} (this takes hours the first time)"
 mkdir -p out/home/build-output
-# Things newer than this were made by this build.
-started=out/.thimsy-build-started
-touch "$started"
+if [[ ${THIMSY_AOSP_NINJA_ONLY:-} == 1 ]]; then
+  touch "$started"   # what it holds stays: the plan is still that build's
+else
+  echo "$want" > "$started"
+fi
 export OVERRIDE_PRODUCT_COMPRESSED_APEX=false
 if [[ -n ${THIMSY_AOSP_JOBS:-} ]]; then
   # buildbot_unified.sh counts physical cores with lscpu; put a stand-in first.
@@ -127,7 +153,6 @@ if [[ -n ${THIMSY_AOSP_JOBS:-} ]]; then
   chmod +x "$shim/lscpu"
   export PATH="$shim:$PATH"
 fi
-plan=out/combined-lineage_${TARGET}.ninja
 if [[ ${THIMSY_AOSP_NINJA_ONLY:-} == 1 ]]; then
   # Soong's and Kati's build plan from the last build, used as it is: no
   # analysis (2 h and 30 GB of memory on a 16 GB host). Only for resuming a
@@ -143,8 +168,8 @@ if [[ ${THIMSY_AOSP_NINJA_ONLY:-} == 1 ]]; then
   [[ -f $plan && -f out/soong/build.lineage_${TARGET}.ninja && -f $ninja_env ]] || {
     echo "THIMSY_AOSP_NINJA_ONLY: no build plan in out/ yet; build without it first" >&2; exit 1; }
   log "running ninja on the existing build plan (no Soong or Kati)"
-  # nano-bootlogo (a host tool the export needs) is named too, in case
-  # systemimage doesn't pull it in.
+  # nano-bootlogo and nano-fontpack (host tools the export needs) are named
+  # too, in case systemimage doesn't pull them in.
   (
     set +eu
     source build/envsetup.sh >/dev/null
@@ -161,7 +186,7 @@ for e in json.load(open(sys.argv[1])):
     mkdir -p out/soong/.temp
     env -i "${env_vars[@]}" \
       prebuilts/build-tools/linux-x86/bin/ninja -f "$plan" -j "$jobs" \
-      -o usesphonyoutputs=yes -w dupbuild=err -w missingdepfile=err systemimage nano-bootlogo
+      -o usesphonyoutputs=yes -w dupbuild=err -w missingdepfile=err systemimage nano-bootlogo nano-fontpack
     # Where buildbot_unified.sh puts it.
     cp "$OUT/system.img" "out/home/build-output/lineage-21.0-$(date -u +%Y%m%d)-UNOFFICIAL-${TARGET}.img"
   )
@@ -189,36 +214,39 @@ img=$(ls -t out/home/build-output/lineage-21.0-*-UNOFFICIAL-"$TARGET".img 2>/dev
 
 log "exporting to $EXPORT"
 host=out/host/linux-x86
-tool=$host/bin/nano-bootlogo
 svg=frameworks/base/cmds/gammaos-nano/bootscreen/thimsy.svg
 font=external/roboto-fonts/Roboto-Regular.ttf
-for f in "$tool" "$svg" "$font"; do
+for f in "$host/bin/nano-bootlogo" "$host/bin/nano-fontpack" "$svg" "$font"; do
   [[ -f $f ]] || { echo "missing $AOSP/$f after the build" >&2; exit 1; }
 done
 rm -rf "$EXPORT"
 mkdir -p "$EXPORT/bin" "$EXPORT/lib64"
 cp "$img" "$EXPORT/system.img"
-cp "$tool" "$EXPORT/bin/nano-bootlogo.real"
-# The host libraries it loads from the tree (libc++ and the like).
-ldd "$tool" | awk '$3 ~ /^\// {print $3}' | while read -r lib; do
-  case $lib in "$AOSP"/*|out/*) cp -L "$lib" "$EXPORT/lib64/" ;; esac
-done
-for lib in $(ldd "$tool" | awk '$2 == "=>" && $3 == "not" {print $1}'); do
-  [[ -f $host/lib64/$lib ]] && cp -L "$host/lib64/$lib" "$EXPORT/lib64/"
-done
-cat > "$EXPORT/bin/nano-bootlogo" <<'EOF'
+for name in nano-bootlogo nano-fontpack; do
+  tool=$host/bin/$name
+  cp "$tool" "$EXPORT/bin/$name.real"
+  # The host libraries it loads from the tree (libc++ and the like).
+  ldd "$tool" | awk '$3 ~ /^\// {print $3}' | while read -r lib; do
+    case $lib in "$AOSP"/*|out/*) cp -L "$lib" "$EXPORT/lib64/" ;; esac
+  done
+  for lib in $(ldd "$tool" | awk '$2 == "=>" && $3 == "not" {print $1}'); do
+    [[ -f $host/lib64/$lib ]] && cp -L "$host/lib64/$lib" "$EXPORT/lib64/"
+  done
+  cat > "$EXPORT/bin/$name" <<EOF
 #!/bin/sh
-# nano-bootlogo from the AOSP host build, with the libraries exported beside it.
-here=$(cd "$(dirname "$0")" && pwd)
-LD_LIBRARY_PATH="$here/../lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$here/nano-bootlogo.real" "$@"
+# $name from the AOSP host build, with the libraries exported beside it.
+here=\$(cd "\$(dirname "\$0")" && pwd)
+LD_LIBRARY_PATH="\$here/../lib64\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" exec "\$here/$name.real" "\$@"
 EOF
-chmod +x "$EXPORT/bin/nano-bootlogo" "$EXPORT/bin/nano-bootlogo.real"
+  chmod +x "$EXPORT/bin/$name" "$EXPORT/bin/$name.real"
+done
 cp "$svg" "$EXPORT/thimsy.svg"
 cp "$font" "$EXPORT/Roboto-Regular.ttf"
-# It must run outside the tree (as it will in Docker).
+# They must run outside the tree (as they will in Docker).
 "$EXPORT/bin/nano-bootlogo" "$EXPORT/thimsy.svg" "$EXPORT/Roboto-Regular.ttf" 64 64 "$EXPORT/.probe.rgba"
 [[ $(stat -c %s "$EXPORT/.probe.rgba") -eq $((64 * 64 * 4)) ]] || { echo "nano-bootlogo's output is the wrong size" >&2; exit 1; }
 rm -f "$EXPORT/.probe.rgba"
+"$EXPORT/bin/nano-fontpack" --help >/dev/null || { echo "nano-fontpack doesn't run" >&2; exit 1; }
 {
   echo "base $BASE"
   echo "patch $want"

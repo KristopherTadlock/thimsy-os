@@ -53,9 +53,10 @@ HOME_HEX = "486f6d65"  # "Home"
 
 
 def log_line(name: str) -> str:
-    """The shell line that logs a fake tool's call as test_rcs.World.calls reads it."""
-    return ("{ printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }"
-            " >> \"$THIMSY_FAKE_LOG\"\n")
+    """The shell lines that log a fake tool's call as test_rcs.World.calls reads it. In one write: a test
+    that waits for a tool in the background read half a line, its last arguments missing."""
+    return ("call=$(printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done)\n"
+            "printf '%s\\n' \"$call\" >> \"$THIMSY_FAKE_LOG\"\n")
 
 
 def fake_tool(w: World, name: str, body: Optional[str] = None) -> None:

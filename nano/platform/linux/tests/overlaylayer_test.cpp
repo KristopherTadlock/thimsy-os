@@ -57,6 +57,15 @@ TEST(LinuxOverlayLayer, NoAppBehindWithoutAPlane) {
     EXPECT_EQ(ol::appBehind(), ol::AppBehind::Starting);
 }
 
+// The home that starts after the game takes over from it, with a plane or without.
+TEST(LinuxOverlayLayer, EndsWithItsGame) { EXPECT_TRUE(ol::endsWithApp()); }
+
+// thimsy-padd writes both at the button's press (core/Router.cpp), before the release that opens the menu.
+TEST(LinuxOverlayLayer, TheButtonIsPaddsToTell) {
+    EXPECT_STREQ(ol::pressKeys().down, "sys.thimsy.padd.fn");
+    EXPECT_STREQ(ol::pressKeys().clean, "sys.thimsy.padd.fn_hold");
+}
+
 TEST(LinuxOverlayLayer, CreateRefusesAndClearsItsAnswer) {
     ol::Spec spec;
     spec.width = 1280;

@@ -30,6 +30,8 @@
 #include <string>
 #include <vector>
 
+#include "NanoAc3.h"
+
 class NanoAviFile {
 public:
     static constexpr int kVideo = -1;                          // Sample::track of a picture
@@ -110,6 +112,8 @@ public:
         double silenceSec = 0.0;     // it begins so much later
     };
     SoundStart soundStart(int track, double sec, int from) const;
+    // How long sample `i`, a piece of sound, is: up to the next of its track. 0 for the last one.
+    double soundSec(int i) const;
     // The time a lead-in picture is given, `left` of them to come, this one included: just before `sec`, a
     // millisecond apart, so that they pass as fast as they decode and a paused seek does not stop at one.
     static double leadPts(double sec, int left);
@@ -182,4 +186,31 @@ private:
     AudioInfo mNoAudio;
     double mDurationSec = 0.0;
     std::vector<Sample> mSamples;
+};
+
+// AC-3 sound that is damaged in the file: the bytes no frame was found in become silence of their length, or
+// all sound after them would run ahead of the picture. Counted in the bytes the decoder reports (NanoAc3::gaps)
+// and not in the file's times, which in some films are only an average. What the decoder itself made silent is
+// in its PCM and is not counted again.
+//
+// Less than a frame before the next good one is no damage: a seek and a cut in the film land inside a frame.
+class NanoAviSoundGaps {
+public:
+    // What to play: `silence` frames, then the samples [from, to) of the PCM.
+    struct Part {
+        int64_t silence;
+        size_t from, to;
+    };
+    // The sound starts anew somewhere in the same track.
+    void begin() { mWaiting = 0; mInGap = false; }
+    // One decode(): its gaps, the samples it gave (two to a frame of sound) and NanoAc3::frameBytes() after it.
+    // `guess`: frames of sound to a byte by the file's times, for a gap before a frame's length is known.
+    std::vector<Part> place(const std::vector<android::NanoAc3::Gap>& gaps, size_t samples, int frameBytes,
+                            double guess);
+
+private:
+    int64_t silenceFor(int64_t bytes, int frameBytes, double guess);
+
+    int64_t mWaiting = 0;            // bytes of a gap that is not a frame long so far
+    bool mInGap = false;             // it was, and no frame has come since
 };

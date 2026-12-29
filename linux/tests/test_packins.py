@@ -52,11 +52,16 @@ class RealLists(unittest.TestCase):
     """The committed lists with every download left out: the local games, the folder lines
     and the drawn art (pack-in-art/) only, as the Linux build lays them out."""
 
+    def test_no_game_comes_from_gammaos(self):
+        lines = (REPO / "mods" / "bundled-roms.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line for line in lines if line.startswith("upstream")], [])
+
     def test_local_lines_and_art(self):
         tmp = Path(tempfile.mkdtemp(prefix="packins-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(str(tmp), ignore_errors=True))
         lines = [line for line in (REPO / "mods" / "bundled-roms.txt").read_text(encoding="utf-8").splitlines()
-                 if line.split("  ")[0] in ("local", "folder", "upstream")]
+                 if line.split("  ")[0] in ("local", "folder")]
+        lines.append("upstream  gb/Only In A Pack.gb  license=CC0")
         lst = tmp / "bundled-roms.txt"
         lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
         local_games = {line.split("  ")[1] for line in lines if line.startswith("local")}
@@ -77,7 +82,7 @@ class RealLists(unittest.TestCase):
              str(REPO / "mods" / "rom-files"), str(tmp / "pack-in-media.txt"), "nano"],
             capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("left out gbc/Tobu Tobu Girl Deluxe.gbc", proc.stdout)
+        self.assertIn("left out gb/Only In A Pack.gb", proc.stdout)
         with tarfile.open(str(out)) as t:
             names = {m.name: m for m in t}
             data = {m.name: t.extractfile(m).read() for m in t if m.isfile()}

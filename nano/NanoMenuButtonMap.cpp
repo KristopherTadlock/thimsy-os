@@ -57,6 +57,7 @@
 #include "NanoCjkFace.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDolphinWii.h"
+#include "NanoFontReader.h"
 #include "NanoHotkeys.h"
 #include "NanoI18n.h"
 #include "NanoMenuStrings.h"
@@ -223,6 +224,7 @@ struct NanoBmapUi {
     bmap::MapResult result;
     bmart::Scene scene;
     bmart::Assets assets;
+    uint32_t fontNews = 0;   // NanoMenu::mFontNews when it was last laid out
     bmart::Layout layout;
     bool table = false;              // Y: the table instead of the drawing
     // Y goes through the drawing, the result's other views (Dolphin's GameCube pad in a Wii game that
@@ -458,6 +460,7 @@ static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
     bmapPrepareScene(ui);
     const bmart::Scene shown = bmapTranslated(ui->scene);
     ui->assets.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
+    ui->assets.nowMs = android::uptimeMillis();
     if (!bmart::layout(shown, ui->assets, w, h, &ui->layout)) return false;
     bmap::NavModel m = ui->layout.nav();
     const float unit = (float)std::min(w, h);
@@ -486,7 +489,9 @@ static void bmapLoadAssets(NanoBmapUi* ui) {
     for (const char* f : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf", "/system/fonts/NotoSansCJK-Regular.ttc",
                           "/system/fonts/NotoNaskhArabic-Regular.ttf", "/system/fonts/NotoSansThai-Regular.ttf",
                           "/system/fonts/NotoSansHebrew-Regular.ttf"}) {
-        if (ui->assets.fontPath != f && access(f, R_OK) == 0) ui->assets.fallbackFonts.push_back(f);
+        if (ui->assets.fontPath == f || access(f, R_OK) != 0) continue;
+        std::vector<std::string>& more = ui->assets.fallbackFonts;
+        if (more.empty() || !nanofont::sameFile(more[0], f)) more.push_back(f);   // DroidSans is a link to Roboto
     }
     ui->catLoaded = true;
 }
@@ -571,6 +576,8 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
+    ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
@@ -745,6 +752,8 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
     // (its release too, bmapChordKey); the user closes that overlay first.
     if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;
     bmapLoadAssets(ui);
+    ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in;
@@ -841,6 +850,8 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
+    ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     bmap::MenuFocus f;
     const XmbSystem& sys = mXmbSystems[sysIdx];
     f.item = bmap::MenuFocus::kGame;
@@ -1590,7 +1601,9 @@ void NanoMenu::renderButtonMap() {
     NanoBmapUi* ui = mBmap.get();
     bmapTick();
     if (!ui->open) return;
-    if (ui->layout.w != mWidth || ui->layout.h != mHeight) {   // rotated, resized
+    const bool letters = ui->fontNews != mFontNews;   // the panel's texts may have waited for them
+    ui->fontNews = mFontNews;
+    if (letters || ui->layout.w != mWidth || ui->layout.h != mHeight) {   // rotated, resized
         if (ui->editing) bmapEditShow(ui, mWidth, mHeight);    // the selected row stays in view
         else bmapLayout(ui, mWidth, mHeight);
     }
@@ -1598,6 +1611,7 @@ void NanoMenu::renderButtonMap() {
     const float scroll = ui->nav.scroll();
     if (ui->dirty || !ui->tex || fabsf(scroll - ui->drawnScroll) > 0.25f || moving != ui->drawnMoving) {
         const bmart::Scene shown = bmapTranslated(ui->scene);
+        ui->assets.nowMs = android::uptimeMillis();
         if (bmart::render(shown, ui->assets, ui->layout, scroll, &ui->rgba, moving)) {
             if (!ui->tex) {
                 glGenTextures(1, &ui->tex);

@@ -162,6 +162,7 @@ bool CgroupTree::makeLaunch(int n, bool delegate, uid_t uid, gid_t gid, std::str
         if (err) *err = launchDir(n) + " exists already";
         return false;
     }
+    const bool memory = memoryBelowBase();
     const std::string dirs[] = {launchDir(n), stageDir(n), gameDir(n)};
     for (const std::string& d : dirs) {
         if (mkdir(d.c_str(), 0755) != 0) {
@@ -175,6 +176,14 @@ bool CgroupTree::makeLaunch(int n, bool delegate, uid_t uid, gid_t gid, std::str
             removeLaunch(n, &ignored);
             return false;
         }
+    }
+    // The Quick Menu answers at once, however long it was not opened: it stays in memory (CU-MEMORY).
+    if (memory && fake_) {
+        AtomicWriteOptions o;
+        o.durable = false;
+        writeFileAtomic(stageDir(n) + "/memory.swap.max", "0", o);
+    } else if (memory && writeText(launchDir(n) + "/cgroup.subtree_control", "+memory", nullptr)) {
+        writeText(stageDir(n) + "/memory.swap.max", "0", nullptr);   // absent without swap
     }
     if (delegate && !fake_) {
         // Documentation/admin-guide/cgroup-v2.rst, "Delegation": the directory and these files.
@@ -261,6 +270,18 @@ std::vector<int> CgroupTree::launches() const {
     return out;
 }
 
+bool CgroupTree::memoryBelowBase() const {
+    std::string controllers;
+    readFile(mount_ + "/cgroup.controllers", &controllers);
+    std::istringstream words(controllers);
+    std::string w;
+    bool memory = false;
+    while (words >> w) memory = memory || w == "memory";
+    // Either may hold +memory already; a second write of it is accepted.
+    return memory && (fake_ || (writeText(mount_ + "/cgroup.subtree_control", "+memory", nullptr) &&
+                                writeText(base() + "/cgroup.subtree_control", "+memory", nullptr)));
+}
+
 bool CgroupTree::makeHelper(const std::string& name, unsigned long long memoryMax, bool* limited,
                             std::string* err) {
     *limited = false;
@@ -278,17 +299,7 @@ bool CgroupTree::makeHelper(const std::string& name, unsigned long long memoryMa
             return false;
         }
     }
-    std::string controllers;
-    readFile(mount_ + "/cgroup.controllers", &controllers);
-    std::istringstream words(controllers);
-    std::string w;
-    bool memory = false;
-    while (words >> w) memory = memory || w == "memory";
-    if (memory && !fake_) {
-        // Either may hold +memory already; a second write of it is accepted.
-        memory = writeText(mount_ + "/cgroup.subtree_control", "+memory", nullptr) &&
-                 writeText(base() + "/cgroup.subtree_control", "+memory", nullptr);
-    }
+    const bool memory = memoryBelowBase();
     if (mkdir(dir.c_str(), 0755) != 0) {
         if (err) *err = errnoText(("mkdir " + dir).c_str());
         return false;

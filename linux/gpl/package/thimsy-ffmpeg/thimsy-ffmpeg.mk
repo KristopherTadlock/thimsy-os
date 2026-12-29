@@ -56,10 +56,11 @@ THIMSY_FFMPEG_DEPENDENCIES = host-pkgconf dav1d libdrm libudev
 # over HTTP itself (curl, NanoHls), so the only protocol is file. Each name
 # becomes its own --enable-<kind>=<name> option. ac3 and eac3 are Linux's AC-3
 # decoder (NanoAc3Ffmpeg.cpp, CU-MEDIA-CORE), where Android uses liba52; mp2 is
-# MPEG-TS and MPEG-PS broadcast audio.
+# MPEG-TS and MPEG-PS broadcast audio. amrnb and amrwb are FFmpeg's own (LGPL),
+# not the opencore libraries: the sound of old phones' .3gp clips.
 THIMSY_FFMPEG_DECODERS = \
 	h264 hevc vp8 vp9 libdav1d mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mjpeg \
-	aac ac3 eac3 mp3 mp3float mp2 mp2float flac vorbis opus \
+	aac ac3 eac3 mp3 mp3float mp2 mp2float flac vorbis opus amrnb amrwb \
 	pcm_s16le pcm_s16be pcm_s24le pcm_s32le pcm_f32le pcm_u8 pcm_alaw pcm_mulaw
 THIMSY_FFMPEG_DEMUXERS = mov matroska avi mpegts mpegps ogg flac mp3 aac wav
 THIMSY_FFMPEG_PARSERS = \

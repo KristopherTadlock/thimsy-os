@@ -12,12 +12,14 @@ each such file and writes its line as "sha256  <hex>  <file>":
 - a download (a name with no "/" in it): <DL_DIR>/<package>/<file>, Buildroot's
   download folder layout, or <DL_DIR>/<file>;
 - a licence file (a path inside the source): <BUILD_DIR>/<package>-<version>/<file>,
-  Buildroot's output/build after the package's extract step. A package folder's
-  hash file takes the one <package>-* folder there is, not counting the folders
-  of a package whose name starts with "<package>-" (retroarch-assets-<version>
-  is not retroarch's); a version folder's hash file takes <package>-<that
-  version>.
-A file not found stays a placeholder. When a hash file has none left, its
+  Buildroot's output/build after the package's extract step. A version folder's
+  hash file takes <package>-<that version>, a package folder's the version its
+  recipe sets, as an earlier fetch leaves the old version's folder there. Where
+  the recipe has no one plain version, it takes the one <package>-* folder there
+  is, not counting the folders of a package whose name starts with "<package>-"
+  (retroarch-assets-<version> is not retroarch's).
+A file not found stays a placeholder, and the tool names it, and the folders
+when it could not choose between several. When a hash file has none left, its
 "TODO(G10)" comment paragraph, which says the hashes wait for a download, gives
 way to a line that says when they were hashed; a file with some left keeps it,
 and the tool says so (its wording is then the editor's to fix).
@@ -28,12 +30,14 @@ about their hashes. -n prints what would change and writes nothing.
 
 --placeholders prints every placeholder as "<package> <kind> <file>", kind
 "download" for a file name with an archive's suffix and no "/" (a file
-Buildroot downloads), "file" for the rest (a licence file, found after the
-package's extract step). With --config (a Buildroot .config) only packages
-whose BR2_PACKAGE_<NAME> or BR2_PACKAGE_HOST_<NAME> is y. linux/build.sh
---fetch reads it (BUILD-4): the downloads go into BR_NO_CHECK_HASH_FOR, so the
-fetch run takes them while their hashes wait, and the packages with a "file"
-are extracted, so this tool finds their licence files.
+Buildroot downloads), "file" for a path inside the source (a licence file,
+found after the package's extract step), "either" for any other name: a
+download that is no archive (a .json, .bin, .ttf or .patch) or a licence file
+at the source's top. With --config (a Buildroot .config) only packages whose
+BR2_PACKAGE_<NAME> or BR2_PACKAGE_HOST_<NAME> is y. linux/build.sh --fetch
+reads it (BUILD-4): all but a "file" go into BR_NO_CHECK_HASH_FOR, so the
+fetch run takes them while their hashes wait, and the packages with anything
+but a "download" are extracted, so this tool finds their licence files.
 
 Exit status: 0 done, 1 a mismatch (--check), 2 usage.
 Standard library only; Python 3.8 and later.
@@ -55,6 +59,7 @@ import lint_packages as lp  # noqa: E402
 
 PINNED_RE = re.compile(r"^sha256\s+([0-9a-f]{64})\s+(\S+)\s*$")
 ARCHIVE_RE = re.compile(r"\.(?:tar(?:\.(?:gz|xz|bz2|lz|zst))?|tgz|tbz2|txz|zip|gz|xz|bz2)$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9._+~-]+$")   # nothing for make to expand or Buildroot to replace
 CONFIG_Y_RE = re.compile(r"^(BR2_PACKAGE_[A-Za-z0-9_]+)=y$")
 
 
@@ -73,6 +78,29 @@ def build_dirs(name: str, build: Path, names: Iterable[str] = ()) -> List[Path]:
     longer = tuple(n + "-" for n in names if n.startswith(name + "-"))
     return sorted(p for p in build.glob(name + "-*")
                   if p.is_dir() and not (longer and p.name.startswith(longer)))
+
+
+def recipe_version(d: Path) -> Optional[str]:
+    """The version package folder D's recipe sets, or None when it sets none, several (an ifeq) or
+    one that make has to work out."""
+    mk = d / (d.name + ".mk")
+    if not mk.is_file():
+        return None
+    values = lp.Recipe(mk).values.get(lp.prefix_of(d.name) + "_VERSION", [])
+    return values[0] if len(values) == 1 and VERSION_RE.match(values[0]) else None
+
+
+def undecided(name: str, version: Optional[str], files: Iterable[str], build: Optional[Path],
+              names: Iterable[str] = ()) -> str:
+    """Why FILES were not looked up, when that is because the package has several build folders;
+    else ""."""
+    if version is not None or build is None or all(ARCHIVE_RE.search(f) for f in files):
+        return ""
+    dirs = build_dirs(name, build, names)
+    if len(dirs) < 2:
+        return ""
+    return " (several build folders, %s: linux/build.sh --fetch --clean leaves one)" % \
+        ", ".join(p.name for p in dirs)
 
 
 def locate(name: str, version: Optional[str], fname: str,
@@ -161,8 +189,9 @@ def enabled_packages(config: Path) -> set:
 
 
 def placeholders(linux: Path, config: Optional[Path] = None) -> List[Tuple[str, str, str]]:
-    """(package, kind, file) for every placeholder line, sorted; kind "download" or "file".
-    With CONFIG, only the packages it enables (as target or host packages)."""
+    """(package, kind, file) for every placeholder line, sorted; kind "download", "file" or
+    "either" (the name does not tell a download from a licence file). With CONFIG, only the
+    packages it enables (as target or host packages)."""
     enabled = enabled_packages(config) if config is not None else None
     out = set()
     for d in lp.package_dirs(linux):
@@ -173,7 +202,7 @@ def placeholders(linux: Path, config: Optional[Path] = None) -> List[Tuple[str, 
                 continue
         for path in lp.hash_files(d, name):
             for fname in lp.PLACEHOLDER_RE.findall(path.read_text(encoding="utf-8")):
-                kind = "download" if "/" not in fname and ARCHIVE_RE.search(fname) else "file"
+                kind = "file" if "/" in fname else "download" if ARCHIVE_RE.search(fname) else "either"
                 out.add((name, kind, fname))
     return sorted(out)
 
@@ -182,7 +211,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dl", type=Path, help="Buildroot's download folder (DL_DIR)")
     ap.add_argument("--placeholders", action="store_true",
-                    help="print the placeholders (package, download or file, name) and stop")
+                    help="print the placeholders (package, kind, name) and stop")
     ap.add_argument("--config", type=Path, help="with --placeholders: only packages this .config enables")
     ap.add_argument("--build", type=Path, help="Buildroot's output/build, for licence files")
     ap.add_argument("--package", action="append", default=[], help="only this package (repeatable)")
@@ -217,7 +246,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.package and name not in args.package:
             continue
         for path in lp.hash_files(d, name):
-            version = None if path.parent == d else path.parent.name
+            version = recipe_version(d) if path.parent == d else path.parent.name
             pinned, left, bad, absent, new = pin_file(path, name, version, args.dl, args.build,
                                                       args.check, today, names)
             rel = path.relative_to(args.linux).as_posix()
@@ -225,10 +254,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("%s: %s does not match its pinned hash" % (rel, f), file=sys.stderr)
                 status = 1
             if absent:
-                print("%s: not checked, no file here: %s" % (rel, ", ".join(absent)))
+                print("%s: not checked, no file here: %s%s"
+                      % (rel, ", ".join(absent), undecided(name, version, absent, args.build, names)))
+            waiting = "still waiting: %s%s" % (", ".join(left), undecided(name, version, left, args.build, names))
+            if left and not pinned:
+                print("%s: %s" % (rel, waiting))
             if pinned:
-                print("%s: pinned %s%s" % (rel, ", ".join(pinned),
-                                          "; still waiting: " + ", ".join(left) if left else ""))
+                print("%s: pinned %s%s" % (rel, ", ".join(pinned), "; " + waiting if left else ""))
                 if left and "TODO(G10)" in new:
                     print("%s: some files still wait, so its TODO(G10) comment stays: "
                           "check its wording" % rel)

@@ -1,0 +1,55 @@
+# review 766: a flick down Minima's list of 18 games, and a button before it has run out. The press ends the flick, so
+# the list stays where the press put it and A starts that game: Left (six rows up, stopping at the first) three times,
+# and, after the game, L1 (the first game of the letter) twice. More than one press, as a slow machine can read the first
+# before the lift. On a machine too slow for the flick the test shows nothing; it does not fail for that.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "2", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "devices": [{"node": "event0", "name": "Thimsy Gamepad", "keys": ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "A", "B", "X", "Y", "L", "R", "L2", "R2", "SELECT", "START", "MODE"], "abs": [{"code": "HAT0X", "min": -1, "max": 1}, {"code": "HAT0Y", "min": -1, "max": 1}]}, {"node": "event1", "name": "Thimsy Touchscreen", "bus": 24, "keys": ["BTN_TOUCH"], "props": [1], "abs": [{"code": "MT_SLOT", "min": 0, "max": 9}, {"code": "MT_POSITION_X", "min": 0, "max": 1279}, {"code": "MT_POSITION_Y", "min": 0, "max": 719}, {"code": "MT_TRACKING_ID", "min": 0, "max": 65535}]}], "files": {"/storage/1234-ABCD/ROMs/snes/Game 01.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 02.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 03.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 04.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 05.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 06.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 07.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 08.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 09.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 10.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 11.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 12.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 13.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 14.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 15.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 16.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 17.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 18.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "A", "note": "the root list, on Game"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "from Applications to the system"}
+{"wait_ms": 300}
+{"press": "A", "note": "its games, on the first"}
+{"wait_ms": 1000}
+{"events": [["ABS", "MT_SLOT", 0], ["ABS", "MT_TRACKING_ID", 1], ["ABS", "MT_POSITION_X", 640], ["ABS", "MT_POSITION_Y", 500], ["KEY", "BTN_TOUCH", 1], ["SYN", "REPORT", 0]], "device": "event1", "note": "a flick up the list"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 440], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 380], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 320], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 10}
+{"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1", "note": "let go: the list runs on"}
+{"wait_ms": 100}
+{"press": "DPAD_LEFT"}
+{"press": "DPAD_LEFT"}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 01.sfc"}, "within_ms": 15000}
+{"child_exit": {"status": 0, "after_ms": 500}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "A", "note": "the root list, on Game"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "from Recently Played to Applications"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "the system"}
+{"wait_ms": 300}
+{"press": "A", "note": "its games, on the first"}
+{"wait_ms": 1000}
+{"events": [["ABS", "MT_SLOT", 0], ["ABS", "MT_TRACKING_ID", 2], ["ABS", "MT_POSITION_X", 640], ["ABS", "MT_POSITION_Y", 500], ["KEY", "BTN_TOUCH", 1], ["SYN", "REPORT", 0]], "device": "event1", "note": "a flick up the list"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 440], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 380], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 320], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 10}
+{"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1", "note": "let go: the list runs on"}
+{"wait_ms": 100}
+{"press": "L"}
+{"press": "L"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 01.sfc"}, "within_ms": 15000}

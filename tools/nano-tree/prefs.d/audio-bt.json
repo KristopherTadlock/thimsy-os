@@ -10,7 +10,7 @@
       "default": "false",
       "encoding": "true/false",
       "owner": "thimsy-session",
-      "note": "Multi-Volume (Thimsy Toolbox; FEATURE-GAPS S-25e). Android's vendor audio reads it (a media volume per display). On Linux thimsy-session reads it at each volume key and each change of output: while on, the speaker, the headphones, HDMI and a Bluetooth sink each keep a level in persist.thimsy.audio.volume.<output> (core/AudioRoute.h). The row shows where Cap::MultiVolume (settings.d/multivolume.inc). Device state like the volumes, not a pref."
+      "note": "Multi-Volume (Thimsy Toolbox; FEATURE-GAPS S-25e). Android's vendor audio reads it (a media volume per display). On Linux thimsy-session reads it at each volume key, each change of output and each write of the persist file (turning it on or off keeps the level that plays): while on, the speaker, the headphones, HDMI and a Bluetooth sink each keep a level in persist.thimsy.audio.volume.<output> (core/AudioRoute.h). The row shows where Cap::MultiVolume (settings.d/multivolume.inc). Device state like the volumes, not a pref."
     },
     {
       "match": "persist.thimsy.audio.volume.speaker",
