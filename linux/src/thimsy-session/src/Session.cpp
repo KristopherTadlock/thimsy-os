@@ -132,6 +132,7 @@ constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // running scrape from one that died and to wait for the last scraper to exit before it starts the
 // next. The session is the scraper's init on Linux, so it keeps the key: "running" from the spawn,
 // "stopped" from the exit (and at start, so a respawned session leaves no stale "running").
+constexpr const char* kKeyNanoCrashes = "sys.thimsy.nano.crashes";   // since the boot, for the Update module
 constexpr const char* kKeyScrapeSvc = "init.svc.gammaos-nano-scrape";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // Nano's "an app is in front" state: Android's framework sets and clears these; on Linux Nano's
@@ -2764,6 +2765,11 @@ void Session::drainStore() {
     if (persist) modules_.persistChanged();
 }
 
+// A program that broke, not one that was told to end.
+static bool isFault(int sig) {
+    return sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGSYS || sig == SIGTRAP;
+}
+
 void Session::reap() {
     for (;;) {
         siginfo_t si;
@@ -2796,6 +2802,9 @@ void Session::reap() {
                 kmsg("nano exited (" + how + ")" +
                      (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
+                if (WIFSIGNALED(st) && game == 0 && isFault(WTERMSIG(st))) {
+                    store_->set(kKeyNanoCrashes, std::to_string(atoi(store_->get(kKeyNanoCrashes).c_str()) + 1));
+                }
                 notePendingLaunch(pid, WIFSIGNALED(st) && game == 0, WIFSIGNALED(st) && WCOREDUMP(st));
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));

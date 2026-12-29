@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -78,9 +79,13 @@ class UpdateModule : public Module {
  public:
     const char* name() const override { return "Update"; }
 
-    void declare(Declarations& d) override { d.verb(update::kVerb).watch(update::kMenuShownKey); }
+    void declare(Declarations& d) override { 
+        d.verb(update::kVerb).watch(update::kMenuShownKey).watch(update::kNanoCrashesKey);
+    }
 
     bool start(Context& ctx) override {
+        trial_ = update::trialBoot(readSmall(ctx.path("/proc/cmdline")));
+        crashes_ = atoi(ctx.store().get(update::kNanoCrashesKey).c_str());
         // A session that starts again after the menu showed still settles or commits once.
         if (ctx.store().get(update::kMenuShownKey) == "1") bootStep(ctx);
         return true;
@@ -88,6 +93,7 @@ class UpdateModule : public Module {
 
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
         if (key == update::kMenuShownKey && value == "1") bootStep(ctx);
+        if (key == update::kNanoCrashesKey && trial_ && !keeping_) nanoCrashed(ctx, atoi(value.c_str()));
     }
 
     void onTimer(Context& ctx, int id) override {
@@ -103,9 +109,10 @@ class UpdateModule : public Module {
     }
 
     // A clean switch-off once the services have started keeps the update too: a user who only looks at
-    // the new system for a moment did see it work. One before that costs a try.
+    // the new system for a moment did see it work. One before that, or after a crash
+    // of the menu, costs a try.
     Ms beforeShutdown(Context& ctx) override {
-        if (trialOpen_ && servicesDone(ctx)) commit(ctx);
+        if (trialOpen_ && crashes_ == 0 && servicesDone(ctx)) commit(ctx);
         return bootPid_ > 0 ? update::kCommitWaitMs : 0;
     }
     bool holdsShutdown(Context&) override { return bootPid_ > 0; }
@@ -141,12 +148,15 @@ class UpdateModule : public Module {
         }
         ctx.store().set(update::kStateKey, "checking");
         ctx.store().set(update::kProgressKey, "0");
-        const pid_t pid = run(ctx, {"apply", ctx.path(path)}, [this](Context& c, int code) {
+        std::vector<std::string> args = {"apply", ctx.path(path)};
+        if (ctx.store().get(update::kNoBackupKey) == "1") args.insert(args.begin() + 1, "--without-backup");
+        ctx.store().set(update::kNoBackupKey, "");   // the answer was for this one
+        const pid_t pid = run(ctx, args, [this](Context& c, int code) {
             applyPid_ = 0;
             c.dozeReasonChanged();
             const std::string state = c.store().get(update::kStateKey);
             if (code == 0 && state == "ready") {
-                c.log("update written; it is tried at the next boot");
+                c.log("update written; it is installed at the next start");
                 return;
             }
             if (state.compare(0, 7, "failed:") != 0) c.store().set(update::kStateKey, "failed:crashed");
@@ -193,7 +203,7 @@ class UpdateModule : public Module {
     void bootStep(Context& ctx) {
         if (bootDone_) return;
         bootDone_ = true;
-        if (update::trialBoot(readSmall(ctx.path("/proc/cmdline")))) {
+        if (trial_) {
             trialOpen_ = true;
             ctx.setTimerIn(kMarksTimer, 0);
             return;
@@ -201,9 +211,24 @@ class UpdateModule : public Module {
         runStep(ctx, "settle");
     }
 
+    void nanoCrashed(Context& ctx, int crashes) {
+        if (crashes <= crashes_) return;
+        crashes_ = crashes;
+        if (crashes == update::kCrashesMost) {
+            ctx.log("this boot is an update's trial and the menu has crashed " + std::to_string(crashes) + " times: restarting");
+            ctx.request("reboot");
+            return;
+        }
+        if (!trialOpen_) return;
+        ctx.log("this boot is an update's trial and the menu has crashed: the wait starts again");
+        ctx.cancelTimer(kQuietTimer);
+        ctx.setTimerIn(kMarksTimer, update::kMarksPollMs);
+    }
+
     void commit(Context& ctx) {
         if (!trialOpen_) return;
         trialOpen_ = false;
+        keeping_ = true;
         ctx.cancelTimer(kMarksTimer);
         ctx.cancelTimer(kQuietTimer);
         ctx.log("this boot is an update's trial: committing it");
@@ -224,6 +249,9 @@ class UpdateModule : public Module {
         ctx.dozeReasonChanged();
     }
 
+    bool trial_ = false;
+    bool keeping_ = false;     // a trial's commit has begun
+    int crashes_ = 0;          // of Nano, on this boot
     bool bootDone_ = false;
     int looks_ = 0;            // for the services' marks, without finding them
     bool trialOpen_ = false;   // a trial boot whose menu has shown and whose commit has not begun
