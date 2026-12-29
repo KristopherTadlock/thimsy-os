@@ -1009,9 +1009,9 @@ It also changes Nano:
     theme's look; the game menus keep ES-DE's.
   - Back (or a swipe down) at the platforms list opens the root menu of the
     Minima theme: Quick Menu, Settings, the media categories and Game, which
-    leads back to the platforms list, as Back there does. **Thimsy Settings**, the last row of the
-    Start menu, opens it too. Over a running game Back at the platforms list
-    returns to the game.
+    leads back to the platforms list, as Back there does. **Thimsy Settings**,
+    the last row of the Start menu, opens it too. Over a running game Back at
+    the platforms list returns to the game.
   - **Applications** and **Recently Played** are platforms after the game
     systems. Applications opens the grid of installed apps; Recently Played
     lists the games played last, which start with their own system's emulator.

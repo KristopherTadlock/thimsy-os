@@ -442,11 +442,11 @@ void NanoMenu::esdeOpenRootMenu(int sfx) {
 }
 
 // Game in the root menu, and Back at its top, is the ES-DE platforms list, on the system it was left on.
-void NanoMenu::esdeCloseRootMenu(int sfx) {
+void NanoMenu::esdeCloseRootMenu(bool back) {
     mEsdeRootMenu = false;
     if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
     esdeApplySettingsTheme();
-    esdeSfx(sfx);
+    esdeSfx(back ? 3 : 2);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own

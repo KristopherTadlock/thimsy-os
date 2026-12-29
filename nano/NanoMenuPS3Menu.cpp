@@ -8614,7 +8614,7 @@ bool NanoMenu::backToGames() {
     case nanobackgames::Act::AsBefore:
         return false;
     case nanobackgames::Act::Platforms:
-        esdeCloseRootMenu(/*sfx=*/3);
+        esdeCloseRootMenu(/*back=*/true);
         return true;
     case nanobackgames::Act::OpenGame:
         mPs3CatIdx = nanobackgames::gameCategory(mPs3Cats);

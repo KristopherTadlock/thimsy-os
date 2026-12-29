@@ -3405,7 +3405,7 @@ class EsdeRootMenuWiring(util.TestCase):
     def test_every_way_home_closes_it(self):
         for rel, signature in (("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeReturnHome()"),
                                ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeMenuExitAll()"),
-                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu(int sfx)")):
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu(bool back)")):
             body = self.body(rel, signature)
             self.assertLess(body.index("mEsdeRootMenu = false;"), body.index("esdeApplySettingsTheme();"), signature)
         # The menu raised over a game starts clean, before the Quick Menu opens on it.
@@ -3500,7 +3500,7 @@ class BackToGamesWiring(util.TestCase):
 
     def test_the_es_de_home_goes_to_its_platforms_never_to_minimas_list(self):
         go = self.body("NanoMenuPS3Menu.cpp", "bool NanoMenu::backToGames()")
-        self.assertRegex(go, r"Act::Platforms:\s+esdeCloseRootMenu\(/\*sfx=\*/3\);\s+return true;")
+        self.assertRegex(go, r"Act::Platforms:\s+esdeCloseRootMenu\(/\*back=\*/true\);\s+return true;")
         act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
         self.assertLess(act.index("if (mEsdeRootMenu)"), act.index("mMinimaTheme"))
 

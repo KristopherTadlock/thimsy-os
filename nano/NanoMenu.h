@@ -2883,7 +2883,7 @@ private:
     // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
     bool         mEsdeRootMenu = false;
     void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
-    void         esdeCloseRootMenu(int sfx = 2);  // its Game entry, and Back at its top: the ES-DE platforms list
+    void         esdeCloseRootMenu(bool back = false);  // its Game entry, and Back at its top: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
