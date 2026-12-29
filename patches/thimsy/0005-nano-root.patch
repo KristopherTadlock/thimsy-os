@@ -4514,7 +4514,7 @@ index f9a33380b54..d1dcd72bce9 100644
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
-index 978adceb21e..5126bc49096 100644
+index 978adceb21e..30f291b3882 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 @@ -15,15 +15,23 @@
@@ -4580,7 +4580,21 @@ index 978adceb21e..5126bc49096 100644
      if (visibleRows < 3) visibleRows = 3;
  
      int numItems = (int)mSettingsTreeVisible.size();
-@@ -87,16 +118,40 @@ void NanoMenu::renderSettingsTree() {
+@@ -70,6 +101,7 @@ void NanoMenu::renderSettingsTree() {
+         int end = mSettingsTreeScrollTop + visibleRows;
+         if (end > numItems) end = numItems;
+ 
++        float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
+         for (int i = mSettingsTreeScrollTop; i < end; i++) {
+             float y = listTop + (float)(i - mSettingsTreeScrollTop) * rowH;
+             bool sel = (i == mSettingsTreeSelected);
+@@ -82,21 +114,45 @@ void NanoMenu::renderSettingsTree() {
+                 drawQuad(pad - 6.0f * sf, y - 2.0f * sf,
+                          mWidth - pad * 2.0f + 12.0f * sf,
+                          rowH - 4.0f * sf,
+-                         0.15f, 0.30f, 0.65f, 0.60f);
++                         ar, ag, ab, 0.60f);
+             }
  
              float textX = pad + 8.0f * sf;
              float textY = y + rowH * 0.15f;
@@ -4594,7 +4608,7 @@ index 978adceb21e..5126bc49096 100644
 +                if (lit > 0.0f) {
 +                    if (!sel)
 +                        drawQuad(pad - 6.0f * sf, y - 2.0f * sf, mWidth - pad * 2.0f + 12.0f * sf,
-+                                 rowH - 4.0f * sf, 0.15f, 0.30f, 0.65f, 0.30f * lit);
++                                 rowH - 4.0f * sf, ar, ag, ab, 0.30f * lit);
 +                    drawRoundedRect(textX, y + (rowH - dot) * 0.5f - 2.0f * sf, dot, dot, dot * 0.5f,
 +                                    1.0f, 0.85f, 0.30f, lit);
 +                }
@@ -4622,7 +4636,7 @@ index 978adceb21e..5126bc49096 100644
              switch (node.type) {
              case SettingNodeType::kCategory:
              case SettingNodeType::kScreen: {
-@@ -108,7 +163,7 @@ void NanoMenu::renderSettingsTree() {
+@@ -108,7 +164,7 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kToggle: {
                  std::string val = getSettingsCachedValue(nodeIdx);
@@ -4631,7 +4645,7 @@ index 978adceb21e..5126bc49096 100644
                  std::string pillStr = std::string("[ ") + (isOn ? trDyn("On") : trDyn("Off")) + " ]";
                  const char* pill = pillStr.c_str();
                  float pScale = rowScale * 0.85f;
-@@ -121,8 +176,11 @@ void NanoMenu::renderSettingsTree() {
+@@ -121,8 +177,11 @@ void NanoMenu::renderSettingsTree() {
                  break;
              }
              case SettingNodeType::kText:
@@ -4645,7 +4659,7 @@ index 978adceb21e..5126bc49096 100644
                  if (val.empty()) val = "-";
                  if (val.size() > 30) val = val.substr(0, 27) + "...";
                  float vw = measureText(val.c_str(), valueScale);
-@@ -142,12 +200,16 @@ void NanoMenu::renderSettingsTree() {
+@@ -142,12 +201,16 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kList: {
                  std::string val = getSettingsCachedValue(nodeIdx);
@@ -4667,7 +4681,7 @@ index 978adceb21e..5126bc49096 100644
                  std::string listStr = "< " + display + " >";
                  float lw = measureText(listStr.c_str(), valueScale);
                  drawText(listStr.c_str(), rightEdge - lw, y + rowH * 0.22f,
-@@ -161,11 +223,23 @@ void NanoMenu::renderSettingsTree() {
+@@ -161,11 +224,23 @@ void NanoMenu::renderSettingsTree() {
                           0.90f, 0.55f, 0.35f, 0.8f);
                  break;
              }
@@ -4692,7 +4706,7 @@ index 978adceb21e..5126bc49096 100644
              float thumbH = scrollBarH * ((float)visibleRows / (float)numItems);
              if (thumbH < 10.0f * sf) thumbH = 10.0f * sf;
              float scrollRange = scrollBarH - thumbH;
-@@ -180,12 +254,72 @@ void NanoMenu::renderSettingsTree() {
+@@ -180,12 +255,73 @@ void NanoMenu::renderSettingsTree() {
      }
  
      std::string footer = themeButtonText(trDyn("Cross: Select | Circle: Back | L/R: Adjust"));
@@ -4755,11 +4769,12 @@ index 978adceb21e..5126bc49096 100644
 +    }
 +    y += inner;
 +    const bool yes = mSettingsConfirm.selection() == nanoconfirm::Choice::Yes;
++    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
 +    for (int i = 0; i < 2; i++) {
 +        const bool sel = (i == 1) == yes;
 +        const char* answer = i == 1 ? trDyn("Yes") : trDyn("No");
 +        const float x = boxX + inner + (float)i * textW / 2.0f;
-+        if (sel) drawQuad(x, y, textW / 2.0f, answerH, 0.15f, 0.30f, 0.65f, 1.0f);
++        if (sel) drawQuad(x, y, textW / 2.0f, answerH, ar, ag, ab, 1.0f);
 +        const float c = sel ? 1.0f : 0.60f;
 +        drawText(answer, x + (textW / 2.0f - measureText(answer, titleScale)) / 2.0f, y + 6.0f * sf, titleScale,
 +                 c, c, c, 1.0f);
@@ -11039,7 +11054,7 @@ index 971fea80a7a..5d7d84d6093 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..102e703d67f 100644
+index 0fa4e98c671..59f88b2541b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,20 +4,34 @@
@@ -13865,7 +13880,7 @@ index 0fa4e98c671..102e703d67f 100644
      MediaOptDlg g = mediaOptDlgGeom(title, opts, sel);
      float A = alpha; if (A <= 0.0f) return;
      float base = (mWidth < mHeight ? mWidth : mHeight);
-@@ -4150,11 +4629,18 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4150,13 +4629,21 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      // Rows.
      float rowsTop = y + g.pad + g.titleH;
      float emp = ps3::emPx(g.rowFs);
@@ -13875,6 +13890,7 @@ index 0fa4e98c671..102e703d67f 100644
 +        if (step && g.vis < g.n)
 +            mTouch.scroll({x, rowsTop, g.w, g.rowH * (float)g.vis}, TouchZones::kUpDown, g.rowH, step);
 +    }
++    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
      for (int vi = 0; vi < g.vis; vi++) {
          int i = g.first + vi;
          float ry = rowsTop + (float)vi * g.rowH;         // row top
@@ -13882,9 +13898,12 @@ index 0fa4e98c671..102e703d67f 100644
          bool s = (i == sel);
 +        if (pick) mTouch.tap({x, ry, g.w, g.rowH}, [pick, i]() { pick(i); });
          if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
-                                g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
+-                               g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
++                               g.rowH * 0.76f, rad * 0.45f, ar, ag, ab, 0.90f * A);
          float ow = measureText(opts[i].c_str(), g.rowFs);
-@@ -4181,7 +4667,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+         float c = s ? 1.0f : 0.82f;
+         float texty = ps3::baselineToTopY(rmid + emp * 0.35f, g.rowFs);
+@@ -4181,7 +4668,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
                  mDisplayDirty = true;                    // keep the marquee animating
              }
              glEnable(GL_SCISSOR_TEST);
@@ -13893,7 +13912,7 @@ index 0fa4e98c671..102e703d67f 100644
              drawText(opts[i].c_str(), x0 - off, texty, g.rowFs, c, c, c, (s ? 1.0f : 0.85f) * A);
              glDisable(GL_SCISSOR_TEST);
          }
-@@ -4198,19 +4684,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4198,19 +4685,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      }
  }
  
@@ -13935,7 +13954,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  static const char* kVidScreenModes[] = {"Normal", "Full Screen", "Original", "Zoom", "Double Scale"};
  static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat", "A-B Repeat", "Folder Repeat"};
-@@ -4218,7 +4713,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
+@@ -4218,7 +4714,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
  void NanoMenu::vidPanelToggle() { if (mVidCpOpen) vidPanelClose(); else vidPanelOpen(); }
  
  void NanoMenu::vidPanelOpen(bool byTouch) {
@@ -13944,7 +13963,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidPanelTouch = byTouch;
      mVidCpOpen = true; mVidCpClosing = false; mVidSubOpen = false;
      mVidCpSel = vidCpDefault(); mVidCpSelPrev = mVidCpSel;
-@@ -4262,10 +4757,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
+@@ -4262,10 +4758,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
      for (int i = 0; i < kVidCpCount; i++) {
          if (i == mVidCpSel) continue;
          const VidCp& b = kVidCp[i];
@@ -13958,7 +13977,7 @@ index 0fa4e98c671..102e703d67f 100644
          float along = dx ? adx : ady, perp = dx ? ady : adx;
          float d = along + perp * 3.0f;
          if (d < bestd) { bestd = d; best = i; }
-@@ -4288,15 +4784,15 @@ void NanoMenu::vidSubBuild(int kind) {
+@@ -4288,15 +4785,15 @@ void NanoMenu::vidSubBuild(int kind) {
              for (const auto& a : mVidAudTracks) mVidSubOpts.push_back(a.name);
              mVidSubSel = (mVidAudCur >= 0 && mVidAudCur < (int)mVidAudTracks.size()) ? mVidAudCur : 0; break;
          case 6: mVidSubLabel = "Global Shaders";  // system-wide display shader (persist.gammaos.shader.*)
@@ -13979,7 +13998,7 @@ index 0fa4e98c671..102e703d67f 100644
                  mVidSubSel = idx;
              }
              break;
-@@ -4351,7 +4847,7 @@ void NanoMenu::vidSubConfirm() {
+@@ -4351,7 +4848,7 @@ void NanoMenu::vidSubConfirm() {
              mVidSubCur = sel - 1;
              if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size()) {
                  const VidSubTrk& t = mVidSubTracks[mVidSubCur];
@@ -13988,7 +14007,7 @@ index 0fa4e98c671..102e703d67f 100644
                  else vidDvbFree();                            // leaving a DVB track
                  // Live line-21 captions: turn the demuxer's CEA-608 decode on for this channel
                  // (off for any non-CC track so it stops scanning user_data).
-@@ -4369,9 +4865,9 @@ void NanoMenu::vidSubConfirm() {
+@@ -4369,9 +4866,9 @@ void NanoMenu::vidSubConfirm() {
          case 6:   // global display shader
              if (sel >= 0 && sel < kVidShaderCount) {
                  if (sel == 0) property_set("persist.gammaos.shader.enable", "0");
@@ -14000,7 +14019,7 @@ index 0fa4e98c671..102e703d67f 100644
                  mVidDispModeUntil = mEffectTime + 1.8f;
              }
              mVidSubOpen = false; break;
-@@ -4404,154 +4900,28 @@ void NanoMenu::vidPanelActivate() {
+@@ -4404,154 +4901,28 @@ void NanoMenu::vidPanelActivate() {
      else if (!strcmp(a, "goto"))       vidGoToOpen();
      else if (!strcmp(a, "scene"))      vidSceneOpen();
      else if (!strcmp(a, "audio")) {
@@ -14160,7 +14179,7 @@ index 0fa4e98c671..102e703d67f 100644
  // UI-scale mirror of pvUiScale/mpUiScale (file-static in NanoMenuPhotos/Music, not
  // visible here): small panels (shorter side <= 768) get 2x so the control glyphs stay
  // legible, matching the audio and photo control panels.
-@@ -4576,11 +4946,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4576,11 +4947,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
      float y0 = vl.y0;
      float colW = vl.colW, rowH = vl.rowH, sz = vl.sz;
      float pulse = 0.5f + 0.5f * sinf(mEffectTime * 2.0f * 3.14159265f / 1.5f);
@@ -14180,7 +14199,7 @@ index 0fa4e98c671..102e703d67f 100644
          // Focus grow matches audio/photo (1.18x, not 1.5x) so the focused glyph stays
          // inside the row pitch instead of overrunning its neighbours.
          float baseScale = focus ? 1.18f : 1.0f;
-@@ -4634,13 +5012,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4634,13 +5013,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
      // dropped per user request - meaningless on a touch panel.)
      if (mVidCpSel >= 0 && mVidCpSel < kVidCpCount) {
          const VidCp& b = kVidCp[mVidCpSel];
@@ -14198,7 +14217,7 @@ index 0fa4e98c671..102e703d67f 100644
          }
          float ls = (sz * 0.42f) / 16.0f, lw = measureText(lab.c_str(), ls);
          drawText(lab.c_str(), vl.cx - lw * 0.5f, ps3::baselineToTopY(vl.labBaseY, ls), ls, 0.96f, 0.96f, 0.96f, A);
-@@ -4652,8 +5030,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4652,8 +5031,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float ih = sz, cx = vl.cx, ty = vl.labBaseY + rowH * 0.75f;
          float fs = (ih * 0.42f) / 16.0f;
          int lvl = mVidVolLevel;
@@ -14209,7 +14228,7 @@ index 0fa4e98c671..102e703d67f 100644
          else if (lvl > 0)  snprintf(nm, sizeof(nm), "+%d", lvl);
          else               snprintf(nm, sizeof(nm), "%d", lvl);
          drawText(nm, cx - measureText(nm, fs) * 0.5f, ps3::baselineToTopY(ty, fs), fs, 1, 1, 1, A);
-@@ -4661,6 +5039,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4661,6 +5040,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float my = ty + ih * 0.25f;
          float totalW = 9 * segW + 8 * gp, x0s = cx - totalW * 0.5f;
          int filled = lvl + 5;                                  // -4 -> 1 seg, 0 -> 5, +4 -> 9
@@ -14241,7 +14260,7 @@ index 0fa4e98c671..102e703d67f 100644
          for (int i = 0; i < 9; i++) {
              float fx = x0s + i * (segW + gp);
              if (i < filled) drawQuad(fx, my, segW, hh, 0.470f, 0.882f, 1.0f, 0.95f * A);   // rgba(120,225,255)
-@@ -4672,10 +5075,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4672,10 +5076,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
      }
  
      // Option list -> the shared XMB-style modal dialog (Screen Mode / Repeat / Audio /
@@ -14273,7 +14292,7 @@ index 0fa4e98c671..102e703d67f 100644
      }
  }
  
-@@ -4702,10 +5124,14 @@ void NanoMenu::vidGoToActivate() {
+@@ -4702,10 +5125,14 @@ void NanoMenu::vidGoToActivate() {
      double target = mVidGoToH * 3600.0 + mVidGoToM * 60.0 + mVidGoToS;
      double dur = mVideoTest ? vidDuration() : 0.0;
      if (dur > 0.0 && target > dur) {
@@ -14290,7 +14309,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
  }
  void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
-@@ -4713,8 +5139,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
+@@ -4713,8 +5140,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
  void NanoMenu::drawVideoGoTo() {
      int W = mWidth, H = mHeight; float et = mVidEnterT;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * et);
@@ -14302,7 +14321,7 @@ index 0fa4e98c671..102e703d67f 100644
      drawText(title, (W - tw) * 0.5f, ps3::baselineToTopY(H * 0.36f, ts), ts, 1, 1, 1, 0.95f * et);
  
      char hb[8], mb[8], sb[8];
-@@ -4730,14 +5158,56 @@ void NanoMenu::drawVideoGoTo() {
+@@ -4730,14 +5159,56 @@ void NanoMenu::drawVideoGoTo() {
          float w = measureText(seg[i], fh);
          bool foc = (segField[i] == mVidGoToField);
          if (foc) { float pad = fh * 0.1f; drawQuad(x - pad, by - fh * 0.6f, w + pad * 2.0f, fh * 1.2f, 1, 1, 1, 0.18f * et); }
@@ -14360,7 +14379,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  
  // Resume / Play-from-beginning prompt shown on opening a partly-watched video.
-@@ -4751,6 +5221,8 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4751,6 +5222,8 @@ void NanoMenu::drawVideoResume(float et) {
      // Darken the just-opened (paused) video frame behind the dialog so it reads,
      // exactly like the fullscreen XMB dialogs darken the blurred menu behind them.
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);
@@ -14369,7 +14388,7 @@ index 0fa4e98c671..102e703d67f 100644
  
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
-@@ -4775,20 +5247,30 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4775,20 +5248,30 @@ void NanoMenu::drawVideoResume(float et) {
      drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1.0f, 1.0f, 1.0f, 0.55f * A);
  
      // Body: where playback was last stopped, centred like the confirm dialogs.
@@ -14405,7 +14424,7 @@ index 0fa4e98c671..102e703d67f 100644
  }
  
  // Video-player modal dialog (info / confirm / busy), drawn in the same XMB message-dialog
-@@ -4816,7 +5298,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
+@@ -4816,7 +5299,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
                  if (vi >= 0 && vi < (int)mVideos.size()) f = mVideos[vi].file;
              }
              mVidDlgActive = false;
@@ -14414,7 +14433,7 @@ index 0fa4e98c671..102e703d67f 100644
          }
          else if (mVidDlgYesAct == 2) {              // Change Icon: grab the live frame, then busy -> result
              // The actual frame grab needs the GL context current, so defer it to the next
-@@ -4826,7 +5308,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
+@@ -4826,7 +5309,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
              int vi = (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) ? mVidList[mVidIdx] : -1;
              mVidIconGrabPath = (vi >= 0 && vi < (int)mVideos.size()) ? mVideos[vi].file : std::string();
              mVidIconGrabPending = !mVidIconGrabPath.empty();
@@ -14423,7 +14442,7 @@ index 0fa4e98c671..102e703d67f 100644
              mVidDlgBusyUntil = mEffectTime + 0.65f;
          } else mVidDlgActive = false;
      } else mVidDlgActive = false;                   // confirm -> No
-@@ -4841,6 +5323,8 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4841,6 +5324,8 @@ void NanoMenu::drawVideoDialog(float et) {
      int W = mWidth, H = mHeight;
      float A = (et > 0.0f) ? et : 1.0f;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);   // darken behind the modal
@@ -14432,7 +14451,7 @@ index 0fa4e98c671..102e703d67f 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
      mTextOutlineRatio = 0.5f;
-@@ -4872,16 +5356,26 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4872,16 +5357,26 @@ void NanoMenu::drawVideoDialog(float et) {
      if (mVidDlgKind == 1) {                          // confirm: Yes / No (glowing selected)
          const char* opt[2] = { "Yes", "No" };
          float bxc = XC(VW * 0.5f) - DS(110.0f), byv = Y(innerTop + 470.0f);
@@ -14463,7 +14482,7 @@ index 0fa4e98c671..102e703d67f 100644
      }
      // busy (kind 2): no button hint (web busy dialogs)
  }
-@@ -4972,6 +5466,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
+@@ -4972,6 +5467,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
      mVidPlaying = false;                        // hold real playback until previews are cached (or timeout)
  }
  
@@ -14478,7 +14497,7 @@ index 0fa4e98c671..102e703d67f 100644
  // Render thread: drive the pre-cache seek sweep one step per frame. Seeks the player to each un-cached
  // chapter, lets the decoder settle briefly, grabs the frame into that chapter's texture, and moves on.
  // On the overall timeout (or once all chapters are done) it seeks back to the resume position and starts
-@@ -4983,7 +5485,7 @@ void NanoMenu::vidChapterPrecacheTick() {
+@@ -4983,7 +5486,7 @@ void NanoMenu::vidChapterPrecacheTick() {
          if (mVideoTest) {
              mVidRate = 1.0;
              mVideoTest->seek(mVidChapPreResumeAt);
@@ -14487,7 +14506,7 @@ index 0fa4e98c671..102e703d67f 100644
              mVidPlaying = true;
              mVideoTest->play();
          }
-@@ -5031,7 +5533,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
+@@ -5031,7 +5534,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
      double t = mVidChapters[idx].t;
      mVidRate = 1.0;
      mVideoTest->seek(t);
@@ -14496,7 +14515,7 @@ index 0fa4e98c671..102e703d67f 100644
      if (mVidPlaying) mVideoTest->play();
  }
  
-@@ -5040,7 +5542,7 @@ void NanoMenu::vidSceneOpen() {
+@@ -5040,7 +5543,7 @@ void NanoMenu::vidSceneOpen() {
      double cur = mVideoTest ? mVideoTest->position() : 0.0;
      int sel = 0;
      for (size_t i = 0; i < mVidChapters.size(); i++) if (cur >= mVidChapters[i].t) sel = (int)i;
@@ -14505,7 +14524,7 @@ index 0fa4e98c671..102e703d67f 100644
      mVidSceneOpen = true; mVidSceneClosing = false;
      mVidSceneAnimStart = mEffectTime; mVidSceneFocusStart = mEffectTime;
      vidPanelClose();                          // web: v.panel = false
-@@ -5069,7 +5571,7 @@ void NanoMenu::vidSceneActivate() {
+@@ -5069,7 +5572,7 @@ void NanoMenu::vidSceneActivate() {
      if (mVideoTest) {
          mVidRate = 1.0;
          mVideoTest->seek(t);
@@ -14514,7 +14533,7 @@ index 0fa4e98c671..102e703d67f 100644
          if (mVidPlaying) mVideoTest->play();
      }
      mVidSceneOpen = false; mVidSceneClosing = true; mVidSceneCloseStart = mEffectTime;
-@@ -5088,6 +5590,8 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5088,6 +5591,8 @@ void NanoMenu::drawVideoScene(float closeT) {
  
      // Dim backdrop (web rgba(0,0,0,0.72)).
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * A);
@@ -14523,7 +14542,7 @@ index 0fa4e98c671..102e703d67f 100644
  
      // Title (web round(CH*0.034) at CW*0.10, CH*0.16, left, dark shadow).
      {
-@@ -5108,10 +5612,46 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5108,10 +5613,46 @@ void NanoMenu::drawVideoScene(float closeT) {
      float rowH = th + H * 0.10f;                     // cell + label + spacing
      float lblFs = ps3::fontScale(22.0f);             // web round(CH*0.022)
  
@@ -14572,7 +14591,7 @@ index 0fa4e98c671..102e703d67f 100644
  
          // Cell contents: the captured chapter preview frame if we have one (grabbed live from the player
          // as the chapter was watched/jumped to), else the web's gray placeholder. The thumb texture is a
-@@ -5146,11 +5686,18 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5146,11 +5687,18 @@ void NanoMenu::drawVideoScene(float closeT) {
          drawText(lbl, cx, ps3::baselineToTopY(cy + th + H * 0.034f, lblFs), lblFs, lc, lc, lc, (sel ? 1.0f : 0.85f) * A);   // web cy+th+CH*0.034
      }
  
