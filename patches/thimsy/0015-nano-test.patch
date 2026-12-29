@@ -54832,10 +54832,10 @@ index 00000000000..e05d0ec2d40
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
 new file mode 100644
-index 00000000000..74018009853
+index 00000000000..03df3d1800f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
-@@ -0,0 +1,1192 @@
+@@ -0,0 +1,1193 @@
 +// NanoDiscs: an .m3u playlist's discs, RetroArch's disc index file (.ldci) and Nano's own record of
 +// the disc each playlist last started on.
 +
@@ -56025,8 +56025,9 @@ index 00000000000..74018009853
 +    g.play("A", 0, "on 1");
 +    g.sort(true, false);
 +    EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
-+    EXPECT_EQ(g.text("G.nano-prev.state.auto"), "on 2");
-+    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "on 1");
++    // Both in free places, as nothing is known of either.
++    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "on 2");
++    EXPECT_EQ(g.text("G.nano-prev3.state.auto"), "on 1");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp
 new file mode 100644
