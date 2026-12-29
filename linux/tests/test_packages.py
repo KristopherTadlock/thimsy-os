@@ -607,16 +607,19 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
-    def test_ffmpeg_decodes_every_video_type_nano_knows(self):
-        """AV1 had a MIME type and no decoder, so an AV1 video did not play."""
+    def test_ffmpeg_decodes_every_type_nano_knows(self):
+        """AV1 had a MIME type and no decoder, so an AV1 video did not play; AMR sound neither, so an old
+        phone's .3gp was silent."""
         d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
         recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
         table = (LINUX.parent / "nano/platform/linux/media/MediaMime.cpp").read_text(encoding="utf-8")
-        codecs = re.findall(r'\{"(\w+)", "video/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
+        codecs = re.findall(r'\{"(\w+)", "(?:video|audio)/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
         self.assertIn("av1", codecs)
+        self.assertIn("amr_nb", codecs)
+        codecs.remove("mp1")  # MPEG audio layer I: no Android decoder either
         decoders = recipe.vars["THIMSY_FFMPEG_DECODERS"].split()
         # FFmpeg's configure: mpeg4_decoder selects h263_decoder. Its av1 decoder is for hardware only.
-        by = {"h263": "mpeg4", "av1": "libdav1d"}
+        by = {"h263": "mpeg4", "av1": "libdav1d", "amr_nb": "amrnb", "amr_wb": "amrwb"}
         self.assertEqual([c for c in codecs if by.get(c, c) not in decoders], [])
         self.assertIn("--enable-libdav1d", recipe.vars["THIMSY_FFMPEG_CONF_OPTS"].split())
         self.assertIn("dav1d", recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
