@@ -1,0 +1,49 @@
+# CU-ESDE-PLATFORMS: the ES-DE menu's platform row on Applications opens Game Systems on its switch. A turns it off,
+# X (BTN_NORTH) turns Recently Played off below it; the home is then on the last system. Both stay off: at the next
+# home the platform after the last system is the first one again.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/gb/First Game.gb": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/gb/First Game.gb\tgambatte_libretro_android.so\t\t\tFirst Game\tGB\tgb\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tbsnes_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n", "/data/system/packages.list": "org.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\n", "/data/system/nano_app_labels.txt": "org.test.bapp|Bapp\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so", "bsnes_libretro_android.so", "gambatte_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}, {"system": "gb", "core": "gambatte_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "DPAD_LEFT", "note": "Recently Played"}
+{"wait_ms": 500}
+{"press": "DPAD_LEFT", "note": "Applications"}
+{"wait_ms": 500}
+{"press": "START", "note": "the ES-DE menu, on its first row"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "wraps to Thimsy Settings, the last row"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Applications"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Boxart Scraper"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Game Systems"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Applications Settings"}
+{"wait_ms": 200}
+{"press": "A", "note": "Game Systems, on Applications"}
+{"wait_ms": 500}
+{"press": "A", "note": "off"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "Recently Played"}
+{"wait_ms": 300}
+{"press": "Y", "note": "off"}
+{"wait_ms": 500}
+{"expect_persist": {"key": "persist.gammaos.nano.esde.apps", "equals": "0"}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.gammaos.nano.esde.recent", "equals": "0"}, "within_ms": 5000}
+{"press": "B", "note": "the platforms list, on the last system"}
+{"wait_ms": 500}
+{"press": "A", "note": "its games"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Second Game.sfc"}, "within_ms": 15000}
+{"child_exit": {"status": 0, "after_ms": 500}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "B", "note": "the platforms list, on the last system"}
+{"wait_ms": 1500}
+{"press": "DPAD_RIGHT", "note": "the first system"}
+{"wait_ms": 500}
+{"press": "A", "note": "its games"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "gambatte", "rom_endswith": "/ROMs/gb/First Game.gb"}, "within_ms": 15000}

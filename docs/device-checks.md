@@ -690,6 +690,18 @@ device tests we need and we can do them later"). New ones are added here as the 
   resumes the game over a game. Game shows the platforms list and the game list again. The same on an RG DS's second screen.
 - [ ] **The root menu in Kiosk Mode (CU-ESDE-ROOT).** Back and a swipe down at the platforms list do nothing. Kiosk Mode turned on from
   inside the root menu: backing out ends at the platforms list.
+- [ ] **Applications and Recently Played as platforms (CU-ESDE-PLATFORMS, Android and Linux).** In the default theme: after the last
+  system come Applications (this project's drawing of a handheld) and Recently Played, with their names in the chosen language, also
+  after the language is changed. By the D-pad, the shoulder buttons and touch. The time from power-on to the platforms list is as before.
+- [ ] **Recently Played (CU-ESDE-PLATFORMS).** The games of the XMB's Recently Played, newest first. One starts in its own emulator; after
+  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, L1 and R1
+  go from the last system to Recently Played, past Applications.
+- [ ] **Applications (CU-ESDE-PLATFORMS).** A opens the grid, Back returns to the platforms list on Applications. An app started there and
+  left again: the home comes back.
+- [ ] **Their switches (CU-ESDE-PLATFORMS).** Start on each, then its settings row: Game Systems opens on its row. A and X turn it off; it leaves the
+  platforms list, and is still off after a restart. On again, it comes back.
+- [ ] **Applications and Recently Played with Dual Screen (CU-ESDE-PLATFORMS).** Beside a monitor and on an RG DS: the panel lists the recent
+  games, and says Applications for that platform; A there opens the grid.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

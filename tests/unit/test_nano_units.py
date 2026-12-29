@@ -152,6 +152,8 @@ BROWSER_MODE = "frameworks/native/services/gammapad/BrowserMode.cpp"
 PLAIN = {
     # The Quick Menu Bluetooth list's rows (NanoBtRows, test 57: a disconnected controller's row was gone).
     "btrows": (("NanoBtRows.h",), (), "test/unit/NanoBtRows_test.cpp"),
+    # Applications and Recently Played in the ES-DE platforms list (CU-ESDE-PLATFORMS).
+    "esdeplatforms": (("NanoEsdePlatforms.h", "NanoReturnPlace.h"), (), "test/unit/NanoEsdePlatforms_test.cpp"),
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
     # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
     "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
@@ -1792,6 +1794,16 @@ class HostTests(util.TestCase):
                      "TwoPadsOfOneModelShowTheirAddressEnd", "AnUnnamedDeviceShowsItsAddressAndNoDeviceNoRow"):
             self.assertIn("[       OK ] NanoBtRows." + name + "\n", proc.stdout)
 
+    def test_esde_platforms(self):
+        """Applications and Recently Played in the ES-DE platforms list (CU-ESDE-PLATFORMS): their place, the step
+        from one game list to the next, and the games of Recently Played in the library."""
+        proc = self.build_and_run_plain("esdeplatforms")
+        for name in ("ApplicationsThenRecentlyPlayedAfterTheSystems", "NeverWithoutASystemOfTheLibrary",
+                     "AnOpenGameListPassesOverApplicationsBothWays", "RecentGamesNewestFirstEachInItsOwnSystem",
+                     "AFileInTwoSystemsIsTheOneItWasPlayedIn", "ARowIsNeverAnotherGame", "NothingChangedNothingRead",
+                     "AListSortedAgainOrAMovedSystemIsRead"):
+            self.assertIn("[       OK ] EsdePlatforms." + name + "\n", proc.stdout)
+
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -3372,6 +3384,60 @@ class EsdeRootMenuWiring(util.TestCase):
             self.assertIn("THIMSY", words["THIMSY SETTINGS"], name)
             for gone in ("NANO SETTINGS", "Nano Settings", "Full Settings"):
                 self.assertNotIn(gone, words, name)
+
+
+class EsdePlatformsWiring(util.TestCase):
+    """CU-ESDE-PLATFORMS: Applications and Recently Played in the ES-DE platforms list (source pins; the scenarios
+    esde_recent_platform, esde_apps_platform, esde_platform_switches and esde_recent_empty play it)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def side(self, rel):
+        return nano_side(self.patch, rel)
+
+    def body(self, rel, signature):
+        return SdAdoptWiring.body(self.side(rel), signature)
+
+    def test_an_entry_of_the_platforms_list_is_never_a_raw_place_in_the_library(self):
+        # Applications' and Recently Played's ids are far past the end of mXmbSystems: a read there crashes.
+        raw = re.compile(r"mXmbSystems\[\s*(?:mEsdeSysList|esdeFocused\(\)|esdeFocSys|focSys|cellSys)\b")
+        for rel in ("NanoThemeEngine.cpp", "NanoMenuEsdeMenu.cpp", "NanoMenuButtonMap.cpp", "NanoMenuSystem.cpp",
+                    "NanoMenuPS3Menu.cpp", "NanoMenuSearch.cpp", "NanoEsdeStore.cpp", "NanoMenuInput.cpp", "NanoMenu.h"):
+            self.assertIsNone(raw.search(self.side(rel)), rel)
+
+    def test_a_game_is_launched_by_its_place_in_the_library(self):
+        # As from its own system: its emulator, settings, saves and Quick Resume. -1 is the XMB's Recently Played.
+        select = self.body("NanoThemeEngine.cpp", "bool NanoMenu::esdeSelect()")
+        self.assertIn("if (esdeRowGame(mEsdeGameSel, &s, &g)) {", select)
+        self.assertLess(select.index("mXmbSystemIndex = s;"), select.index("launchXmbGame();"))
+
+    def test_applications_opens_the_grid_before_any_game_list(self):
+        # Dual Screen's panel is always in the game list view: asked first, A opens the grid there too.
+        select = self.body("NanoThemeEngine.cpp", "bool NanoMenu::esdeSelect()")
+        self.assertLess(select.index("openApplicationsView();"), select.index("if (!mEsdeInGamelist) {"))
+
+    def test_every_change_of_game_list_takes_the_same_step(self):
+        engine = self.side("NanoThemeEngine.cpp")
+        for signature, calls in (("void NanoMenu::esdeNav(int dx, int dy)", 2),
+                                 ("void NanoMenu::esdeTouchSwipe(int axis, int dir)", 1),
+                                 ("void NanoMenu::esdeQuickSystemSelect(int dir)", 1)):
+            self.assertEqual(SdAdoptWiring.body(engine, signature).count("esdeStepSystem("), calls, signature)
+
+    def test_the_games_stand_still_under_a_launch(self):
+        # The return place is saved at the end of the fade, from the rows the game was started from.
+        refresh = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeRefreshRecent(bool open)")
+        first = refresh.split("{", 1)[1].strip()
+        self.assertRegex(first, r"^if \(mWaitForRelease \|\| mLaunchFadeStart != 0 \|\| "
+                                r"\(mOverlayMode && mOverlayLaunchPending\)\) return;")
+
+    def test_the_switches_are_only_in_the_es_de_homes_game_systems(self):
+        built = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::buildGameSystemsList(Ps3Level& out)")
+        self.assertLess(built.index("PS3_GS_SYSTEM_ROW"), built.index("if (mEsdeTheme || mEsdeSettingsMinima)"))
+        self.assertLess(built.index("PS3_GS_ESDE_ROW"), built.index("PS3_GS_ADD;"))
+        # A and X; Y, L1 and R1 ask for a system's row.
+        self.assertIn("case PS3_GS_ESDE_ROW:  { gsToggleEsdePlatform(it.a); return; }", self.side("NanoMenuPS3Menu.cpp"))
+        self.assertEqual(self.side("NanoMenuInput.cpp").count("gsToggleEsdePlatform("), 2)
 
 
 class SearchHomeWiring(util.TestCase):

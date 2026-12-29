@@ -3731,6 +3731,9 @@ void NanoMenu::pollInput() {
                         if (!strcmp(navbuf, "l1"))      gsReorderSystem(its[sel].a, -1);
                         else if (!strcmp(navbuf, "r1")) gsReorderSystem(its[sel].a, +1);
                         else                            gsToggleSystem(its[sel].a);
+                    } else if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_ESDE_ROW
+                               && !strcmp(navbuf, "x")) {
+                        gsToggleEsdePlatform(its[sel].a);
                     }
                 }
                 // Home Categories editor: same interaction as the Game Systems list
@@ -5028,6 +5031,8 @@ void NanoMenu::pollInput() {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                             if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW)
                                 gsToggleSystem(its[sel].a);
+                            else if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_ESDE_ROW)
+                                gsToggleEsdePlatform(its[sel].a);
                             break;
                         }
                         // Home Categories editor: X toggles the selected category Shown/Hidden.

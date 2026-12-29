@@ -190,6 +190,7 @@ persist.gammaos.nano.emu_sd
 persist.gammaos.nano.emu_sd_appwins
 persist.gammaos.nano.emu_sd_card
 persist.gammaos.nano.eq_bands
+persist.gammaos.nano.esde.apps
 persist.gammaos.nano.esde.aspectratio
 persist.gammaos.nano.esde.clock
 persist.gammaos.nano.esde.colorscheme
@@ -199,6 +200,7 @@ persist.gammaos.nano.esde.gotosys
 persist.gammaos.nano.esde.mediadir
 persist.gammaos.nano.esde.menublur
 persist.gammaos.nano.esde.menucolorscheme
+persist.gammaos.nano.esde.recent
 persist.gammaos.nano.esde.themes_url
 persist.gammaos.nano.esde.themeset
 persist.gammaos.nano.esde.transition

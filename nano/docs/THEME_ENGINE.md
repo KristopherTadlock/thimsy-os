@@ -374,6 +374,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
   ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view
   (CU-ESDE-ROOT).
 
+**Applications and Recently Played** (CU-ESDE-PLATFORMS) are entries of the system view after the
+library's systems (`NanoEsdePlatforms.h`). `mEsdeSysList` holds places in `mXmbSystems` and, for these
+two, the reserved ids `kApps` and `kRecent`: read an entry with `esdeSys(id)`, never as a raw index, and
+the game of a gamelist row with `esdeRowGame`. Their `${system.theme}` names are ES-DE's `androidapps`
+and `auto-lastplayed`; `${system.fullName}` is Nano's text in its own language. Applications has no
+gamelist: `esdeSelect` opens the Applications grid.
+
 The root rows are addressed by name (`esdeRowApps` / `esdeRowThimsySettings` / `esdeRootRows`)
 rather than raw `kEsdeMenuRowCount + N` offsets, so inserting a row updates one table and the
 renderer, cycler and input handler stay in agreement.

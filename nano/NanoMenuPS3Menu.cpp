@@ -3263,10 +3263,11 @@ void NanoMenu::closeApplicationsView() {
 }
 
 // ES-DE start menu: one of the game settings screens over the ES-DE home - the focused platform's
-// Game Systems editor (page 0), the Game Systems list (1) or the Boxart Scraper settings (2).
+// Game Systems editor (page 0; for Applications and Recently Played their row in the list), the Game
+// Systems list (1) or the Boxart Scraper settings (2).
 void NanoMenu::esdeOpenGameSettings(int page) {
     esdeRebuildSysList();
-    const int sysIdx = (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()) ? mEsdeSysList[mEsdeSysSel] : -1;
+    const int sysIdx = esdeFocused();
     if (page == 0 && sysIdx < 0) return;
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
     if (!mPs3MenuBuilt) initPs3Menu();
@@ -3277,7 +3278,11 @@ void NanoMenu::esdeOpenGameSettings(int page) {
     mPs3ItemIdx = 0;
     mNdsAtRoot = false;
     Ps3Level lvl;
-    if (page == 0) {
+    if (page == 0 && nanoesdeplatforms::isExtra(sysIdx)) {
+        buildGameSystemsList(lvl);
+        for (int i = 0; i < (int)lvl.items.size(); i++)
+            if (lvl.items[i].kind == PS3_GS_ESDE_ROW && lvl.items[i].a == sysIdx) lvl.sel = i;
+    } else if (page == 0) {
         mGsEditIdx = sysIdx;
         buildGameSystemEditor(sysIdx, lvl);
     } else if (page == 1) {
@@ -6208,7 +6213,8 @@ void NanoMenu::buildNotificationsLevel(Ps3Level& out) {
 
 // The systems-list screen: every configured system (enabled AND disabled) with
 // an On/Off value and the system's glass icon (dimmed when disabled). A = open
-// the per-system editor; X = toggle enabled; L1/R1 = reorder.
+// the per-system editor; X = toggle enabled; L1/R1 = reorder. Under the ES-DE home its own two
+// platforms follow, where A toggles too.
 void NanoMenu::buildGameSystemsList(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Game Systems";
     out.screenKind = GS_LIST;
@@ -6224,6 +6230,22 @@ void NanoMenu::buildGameSystemsList(Ps3Level& out) {
         it.iconR = sys.iconR * m; it.iconG = sys.iconG * m; it.iconB = sys.iconB * m;
         out.items.push_back(it);
     }
+    // The two platforms the ES-DE home adds (CU-ESDE-PLATFORMS): on or off as a system, with nothing to edit
+    // and no place in the order.
+    if (mEsdeTheme || mEsdeSettingsMinima)
+        for (const int id : {nanoesdeplatforms::kApps, nanoesdeplatforms::kRecent}) {
+            const bool apps = id == nanoesdeplatforms::kApps;
+            if (apps && !ps3FeatureRowAvailable("Applications")) continue;
+            const bool on = esdePlatformShown(id);
+            const int icon = apps ? 19 : 15;   // as their rows in the Game column
+            Ps3Item it;
+            it.label = esdeSys(id).name;
+            it.kind = PS3_GS_ESDE_ROW; it.a = id;
+            it.value = on ? "On" : "Off";
+            it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon);
+            it.iconR = it.iconG = it.iconB = on ? 1.0f : 0.45f;
+            out.items.push_back(it);
+        }
     // Add New System (from the Daijishou catalog or blank). Y removes a custom row.
     { Ps3Item it; it.label = "Add New System..."; it.kind = PS3_GS_ADD;
       it.iconTex = iconTexForIcon(51); it.nmapTex = nmapForIcon(51);   // add glyph (colour tex so DSi/Minima flat card is not blank)
@@ -6259,6 +6281,11 @@ void NanoMenu::gsToggleSystem(int sysIdx) {
     saveSystemsConfig();
     gsRefreshStackLevels();
     buildPs3Cats();
+}
+
+void NanoMenu::gsToggleEsdePlatform(int id) {
+    property_set(esdePlatformSwitch(id), esdePlatformShown(id) ? "0" : "1");
+    gsRefreshStackLevels();
 }
 
 // Move a system up (dir -1) or down (dir +1) within the config order. Renumbers
@@ -7480,6 +7507,7 @@ void NanoMenu::ps3XmbSelect() {
         }
         case PS3_ITEMHIDE_ROW:  itemHideToggle(it.payloadStr); return;   // A toggles Shown/Hidden (X also works)
         case PS3_GS_SYSTEM_ROW: { mGsEditIdx = it.a; Ps3Level lvl; buildGameSystemEditor(it.a, lvl); mPs3Stack.push_back(lvl); break; }
+        case PS3_GS_ESDE_ROW:  { gsToggleEsdePlatform(it.a); return; }
         case PS3_GS_FIELD:     { gsEditField(it.a); return; }   // open OSK / chooser / toggle
         case PS3_GS_EMUROW: {   // pick a catalog emulator/core -> apply to the system
             int ci = it.a;

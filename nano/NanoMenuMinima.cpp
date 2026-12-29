@@ -285,7 +285,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     auto pushItem = [&](const Ps3Item& it) {
         rows.push_back(trDyn(it.label.c_str()));
         checks.push_back(it.checkState);
-        if (it.kind == PS3_GS_SYSTEM_ROW || it.kind == PS3_GS_FIELD || it.kind == PS3_CATORDER_ROW
+        if (it.kind == PS3_GS_SYSTEM_ROW || it.kind == PS3_GS_ESDE_ROW || it.kind == PS3_GS_FIELD || it.kind == PS3_CATORDER_ROW
             || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW || ps3FolderRowKind(it.kind)
             || it.padValue)
             vals.push_back(trDyn(it.value.c_str()));
@@ -759,7 +759,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
     }
     // game-system rows: echo the On/Off (or field value) in the accent colour under the label,
     // so the enable state is visible on the bottom screen too.
-    if (selItem && (selItem->kind == PS3_GS_SYSTEM_ROW || selItem->kind == PS3_GS_FIELD
+    if (selItem && (selItem->kind == PS3_GS_SYSTEM_ROW || selItem->kind == PS3_GS_ESDE_ROW || selItem->kind == PS3_GS_FIELD
                     || selItem->kind == PS3_CATORDER_ROW || selItem->kind == PS3_ITEMHIDE_ROW
                     || selItem->kind == PS3_ST_ROW || ps3FolderRowKind(selItem->kind))
         && !selItem->value.empty()) {

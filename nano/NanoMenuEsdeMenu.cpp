@@ -449,9 +449,10 @@ void NanoMenu::esdeCloseRootMenu() {
 std::string NanoMenu::esdeMenuPlatformLabel() {
     esdeRebuildSysList();
     std::string name = trDyn("PLATFORM");
-    if (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()) {
-        const XmbSystem& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-        name = sys.shortname.empty() ? sys.name : sys.shortname;
+    if (const int id = esdeFocused(); id >= 0) {
+        const XmbSystem& sys = esdeSys(id);
+        name = nanoesdeplatforms::isExtra(id) ? trDyn(sys.name.c_str())
+               : sys.shortname.empty() ? sys.name : sys.shortname;
     }
     name = nanoUtf8Upper(name);
     char buf[160];

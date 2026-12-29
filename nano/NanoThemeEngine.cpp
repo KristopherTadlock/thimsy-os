@@ -147,6 +147,7 @@ std::string android::NanoMenu::esdeSystemFolder(int sysIdx) {
 // non-standard system. A second system of a platform ("psx_2") is one: it has the first's art
 // (esdeArtSystemName), and its own name tells the two apart.
 static std::string esdeShownName(const android::NanoMenu::XmbSystem& s) {
+    if (s.id[0] == '*') return android::trDyn(s.name.c_str());   // Applications, Recently Played
     const std::string full = esdeSystemFullName(esdeThemeSystemName(s.romDir, s.shortname));
     return full.empty() ? s.name : full;
 }
@@ -235,7 +236,7 @@ static const char* esdeMediaSubdir(const std::string& imageType);
 // fan". Mirrors ES-DE's ViewController scan (any one matching file cancels the trigger). Fails
 // open (true) on a bad index or empty type list so a system is never wrongly stripped of art.
 bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& mediaTypes) {
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return true;
+    if (!esdeHasSys(sysIdx) || sysIdx == nanoesdeplatforms::kApps) return true;
     if (mediaTypes.empty()) return true;
     bool wantBox = false, wantFan = false;
     for (const auto& t : mediaTypes) {
@@ -243,7 +244,7 @@ bool NanoMenu::esdeSystemHasMedia(int sysIdx, const std::vector<std::string>& me
         else wantBox = true;   // cover / screenshot / miximage / video / ... -> nano's box
     }
     scraperEnsureLoaded();
-    const XmbSystem& s = mXmbSystems[sysIdx];
+    const XmbSystem& s = esdeSys(sysIdx);
     // The media folders for a game's folder that hold anything of these types, each looked at once.
     std::unordered_map<std::string, bool> holds;
     auto mediaDirs = [&](const std::string& rom) {
@@ -819,6 +820,7 @@ void NanoMenu::ensureEsdeTheme() {
 // System Language changed: a theme with texts in several languages is loaded again in the new one, by
 // the next ensureEsdeTheme. One without them has nothing to change.
 void NanoMenu::esdeLanguageChanged() {
+    if (nanoesdeplatforms::isExtra(mEsdeLoadedSysIdx)) mEsdeLoadedSysIdx = -1;   // their names are Nano's texts
     if (!mEsdeLoaded || mEsdeDoc.capabilities().languages.empty()) return;
     char loc[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.sys.locale", loc, "");
@@ -913,7 +915,7 @@ void NanoMenu::esdeSdcardThemesTick() {
 void NanoMenu::esdeReloadForSystem(int sysIdx) {
     esdeForgetMediaMisses();   // art added since (the Android Games helper) shows on re-entry
     if (!mEsdeLoaded || mEsdeSetName.empty()) return;
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
+    if (!esdeHasSys(sysIdx)) return;
     // The chosen set failed to load, or is missing (OA-37), and the default stands in for it
     // (ensureEsdeTheme): the stand-in's key is used below.
     const bool standIn = mEsdeDocKey.set == kEsdeDefaultSet && mEsdeSetName != kEsdeDefaultSet;
@@ -922,7 +924,7 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
         if (mEsdeMissingSet.empty()) esdeMissingSetRecheck("focused system reparse");
         return;
     }
-    const auto& s = mXmbSystems[sysIdx];
+    const auto& s = esdeSys(sysIdx);
     std::string sysTheme = esdeArtSystemName(s.romDir, s.shortname);
     std::string sysName = esdeShownName(s);
     char fs[PROPERTY_VALUE_MAX] = {0}, cs[PROPERTY_VALUE_MAX] = {0}, va[PROPERTY_VALUE_MAX] = {0};
@@ -960,8 +962,50 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
     }
 }
 
-// The list of enabled systems (system-view items), rebuilt into a reused member vector
-// so there is no per-frame allocation after warmup.
+// Whether the ES-DE home shows Applications or Recently Played: its switch in Game Systems, on by default.
+bool NanoMenu::esdePlatformShown(int id) const {
+    if (id == nanoesdeplatforms::kApps && !nanoplat::get().has(nanoplat::Cap::Applications)) return false;
+    return property_get_bool(esdePlatformSwitch(id), true);
+}
+
+const char* NanoMenu::esdePlatformSwitch(int id) {
+    return id == nanoesdeplatforms::kApps ? "persist.gammaos.nano.esde.apps" : "persist.gammaos.nano.esde.recent";
+}
+
+// The games of Recently Played, read again only when the list played, the library or a game's place in it
+// changed, and not under a launch, whose game and return place are the rows on the screen. OPEN: its game list is
+// open, and the highlight stays on its game.
+void NanoMenu::esdeRefreshRecent(bool open) {
+    if (mWaitForRelease || mLaunchFadeStart != 0 || (mOverlayMode && mOverlayLaunchPending)) return;
+    std::vector<std::string>& roms = mEsdeExtra[nanoesdeplatforms::kRecent - nanoesdeplatforms::kApps].roms;
+    if (!mEsdeRecent.stale(mXmbSystems, mXmbRecent, roms)) return;
+    const std::vector<std::string> before = roms;
+    mEsdeRecent.update(mXmbSystems, mXmbRecent, [this](const XmbRecentEntry& re) { return recentSystemIndex(re); },
+                       [](const std::string& a, const std::string& b) { return sameFile(a, b); }, &roms);
+    if (roms == before) return;
+    if (open) mEsdeGameSel = listmove::Moved(before, roms).highlight(mEsdeGameSel);
+    // Another game has the art the theme's variant is chosen by.
+    if (mEsdeLoadedSysIdx == nanoesdeplatforms::kRecent) mEsdeLoadedSysIdx = -1;
+}
+
+bool NanoMenu::esdeRowGame(int row, int* sysIdx, int* gameIdx) const {
+    const int id = esdeFocused();
+    if (id == nanoesdeplatforms::kRecent) return mEsdeRecent.at(mXmbSystems, esdeSys(id).roms, row, sysIdx, gameIdx);
+    if (id < 0 || row < 0 || row >= (int)esdeSys(id).roms.size()) return false;
+    *sysIdx = id;
+    *gameIdx = row;
+    return true;
+}
+
+int NanoMenu::esdeFocusedLibrarySystem() const {
+    const int id = esdeFocused();
+    if (!nanoesdeplatforms::isExtra(id)) return id;
+    int s = -1, g = -1;
+    return esdeRowGame(mEsdeGameSel, &s, &g) ? s : -1;
+}
+
+// The platforms list: the library's systems that are on and have games, then Applications and Recently
+// Played. Rebuilt into a reused member vector so there is no per-frame allocation after warmup.
 void NanoMenu::esdeRebuildSysList() {
     // Remember the selected SYSTEM (not its index) so it survives the reorder below.
     int selSys = (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size())
@@ -986,14 +1030,25 @@ void NanoMenu::esdeRebuildSysList() {
                      });
     mEsdeSysList.clear();
     for (auto& kv : keyed) mEsdeSysList.push_back(kv.second);
+    esdeRefreshRecent(selSys == nanoesdeplatforms::kRecent && mEsdeInGamelist);
+    nanoesdeplatforms::append(&mEsdeSysList, esdePlatformShown(nanoesdeplatforms::kApps),
+                              esdePlatformShown(nanoesdeplatforms::kRecent)
+                                  && !esdeSys(nanoesdeplatforms::kRecent).roms.empty());
     // Re-point the cursor at the same system after the reorder.
     if (selSys >= 0)
         for (int i = 0; i < (int)mEsdeSysList.size(); i++)
             if (mEsdeSysList[i] == selSys) { mEsdeSysSel = i; break; }
+    if (nanoesdeplatforms::isExtra(selSys) && esdeFocused() != selSys) {   // switched off, or its last game left
+        mEsdeSysSel = std::max(0, (int)mEsdeSysList.size() - 1);
+        mEsdeGameSel = 0;
+        if (!esdeSplit()) mEsdeInGamelist = false;   // its list was open: back to the platforms
+    }
     if (mEsdeSysSel >= (int)mEsdeSysList.size() || mEsdeSysSel < 0) mEsdeSysSel = 0;
+    // Applications has no game list; only the panel beside a monitor's platforms list stays on it.
+    if (esdeFocused() == nanoesdeplatforms::kApps && !esdeSplit()) mEsdeInGamelist = false;
     // Clamp the game cursor too: a rescan can shrink the selected system's rom list.
     if (!mEsdeSysList.empty()) {
-        int gn = (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size();
+        int gn = (int)esdeSys(esdeFocused()).roms.size();
         if (mEsdeGameSel >= gn) mEsdeGameSel = gn > 0 ? gn - 1 : 0;
         if (mEsdeGameSel < 0) mEsdeGameSel = 0;
     }
@@ -1006,7 +1061,7 @@ void NanoMenu::esdeRebuildSysList() {
         if (go[0]) {
             std::string want = go;
             for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
-                const auto& s = mXmbSystems[mEsdeSysList[i]];
+                const auto& s = esdeSys(mEsdeSysList[i]);
                 std::string sn = esdeThemeSystemName(s.romDir, s.shortname);
                 if (sn == want) {
                     mEsdeSysSel = i; mEsdeInGamelist = true; mEsdeGameSel = 0;
@@ -1034,8 +1089,8 @@ void NanoMenu::esdeRebuildSysList() {
 }
 
 void NanoMenu::esdeSaveReturnPath() {
-    if (mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return;
-    const XmbSystem& s = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+    if (esdeFocused() < 0) return;
+    const XmbSystem& s = esdeSys(esdeFocused());
     std::string v = s.id + "|" + (mEsdeInGamelist ? "1" : "0") + "|";
     if (mEsdeInGamelist && mEsdeGameSel >= 0 && mEsdeGameSel < (int)s.roms.size())
         v += nanoscraper::cacheKey(s.roms[mEsdeGameSel]);
@@ -1050,7 +1105,7 @@ bool NanoMenu::esdeApplyReturn() {
     const bool gamelist = mEsdeReturn.compare(a + 1, b - a - 1, "1") == 0;
     const std::string rom = mEsdeReturn.substr(b + 1);
     for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
-        const XmbSystem& s = mXmbSystems[mEsdeSysList[i]];
+        const XmbSystem& s = esdeSys(mEsdeSysList[i]);
         if (s.id != id) continue;
         int sel = 0;
         bool found = rom.empty();
@@ -1697,8 +1752,8 @@ NanoMenu::EsdeSvg NanoMenu::esdeRasterSvg(const std::string& path, int boxW, int
 // Substitute the ${system.*} placeholders (left raw by the parser) with a system's values.
 std::string NanoMenu::esdeResolveSystemPath(const std::string& raw, int sysIdx) {
     if (raw.find("${system.") == std::string::npos) return raw;
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return raw;
-    const auto& s = mXmbSystems[sysIdx];
+    if (!esdeHasSys(sysIdx)) return raw;
+    const auto& s = esdeSys(sysIdx);
     std::string theme = esdeArtSystemName(s.romDir, s.shortname);
     std::string out = raw;
     // Resumes after each replacement: a folder named "${system.theme}" must not loop forever.
@@ -2044,7 +2099,7 @@ bool NanoMenu::esdeMediaLayout(const std::string& romPath, int sysIdx, std::vect
     for (auto& c : low) c = (char)tolower((unsigned char)c);
     if (low != sys) sysDirs->push_back(low);
     int si = romSys >= 0 ? romSys : sysIdx;
-    if (si < 0 && mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()) si = mEsdeSysList[mEsdeSysSel];
+    if (si < 0) si = esdeFocusedLibrarySystem();
     std::string esn;
     if (si >= 0 && si < (int)mXmbSystems.size()) {
         esn = esdeThemeSystemName(mXmbSystems[si].romDir, mXmbSystems[si].shortname);
@@ -3181,7 +3236,7 @@ void NanoMenu::renderEsde() {
     const std::string curRom =
         (gamelist && mEsdeSysSel < (int)mEsdeSysList.size())
             ? [&] {
-                  const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+                  const auto& sys = esdeSys(esdeFocused());
                   return (mEsdeGameSel >= 0 && mEsdeGameSel < (int)sys.roms.size())
                              ? sys.roms[mEsdeGameSel] : std::string();
               }()
@@ -3214,22 +3269,24 @@ void NanoMenu::renderEsde() {
         }
         int count = gamelist
                         ? (mEsdeSysSel < (int)mEsdeSysList.size()
-                               ? (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size() : 0)
+                               ? (int)esdeSys(esdeFocused()).roms.size() : 0)
                         : (int)mEsdeSysList.size();
         int sel = gamelist ? mEsdeGameSel : mEsdeSysSel;
         const bool touchRec = esdeHomeTouchLive();   // its drag and entries take touch
         const TouchRect touchArea{x, y, w, h};
         auto label = [&](int i) -> std::string {
             if (gamelist) {
-                const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+                const auto& sys = esdeSys(esdeFocused());
                 bool haveRom = (i >= 0 && i < (int)sys.roms.size());
                 // ES-DE labels each game by its <name> metadata (gamelist.xml), not the filename-
                 // derived display name, so a game named "Dangan" whose file is "Dangan GB.gb" reads
                 // "Dangan" like the control. Fall back to nano's display name when no metadata name.
                 const ScrapeEntry* se = haveRom ? esdeMetaFor(sys.roms[i]) : nullptr;
                 std::string nm;
+                int gs = -1, gi = -1;
                 if (se && !se->title.empty()) nm = se->title;
-                else if (i >= 0 && i < (int)sys.displayNames.size()) nm = sys.displayNames[i];
+                else if (esdeRowGame(i, &gs, &gi) && gi < (int)mXmbSystems[gs].displayNames.size())
+                    nm = mXmbSystems[gs].displayNames[gi];
                 // ES-DE's TextListComponent prepends a favourite indicator (the Font Awesome star
                 // U+F005, or "* " in ascii mode) before a favourited game, gated by the textlist's
                 // <indicators> (default "symbols"; "none" disables it). Only the textlist primary
@@ -3247,14 +3304,12 @@ void NanoMenu::renderEsde() {
             // es_systems.xml), not the short id, so map nano's system to its ES-DE full name and
             // fall back to nano's own name for a non-standard system.
             if (i < 0 || i >= (int)mEsdeSysList.size()) return std::string();
-            const auto& s = mXmbSystems[mEsdeSysList[i]];
-            std::string full = esdeSystemFullName(esdeThemeSystemName(s.romDir, s.shortname));
-            return full.empty() ? s.name : full;
+            return esdeShownName(esdeSys(mEsdeSysList[i]));
         };
         // Per-cell rom path for the grid's cover art (reuses the sys.roms indexing).
         auto gameRom = [&](int i) -> std::string {
             if (!gamelist || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
-            const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+            const auto& sys = esdeSys(esdeFocused());
             return (i >= 0 && i < (int)sys.roms.size()) ? sys.roms[i] : std::string();
         };
 
@@ -3264,7 +3319,8 @@ void NanoMenu::renderEsde() {
             // element (of the screen, on an axis the theme gives no size), as
             // high as the text of a menu, and never wider than the element: a theme's header may cover
             // the element's top.
-            const char* msg = gamelist ? trDyn("No games")
+            // Applications has no game list: the panel beside a monitor names what A opens there.
+            const char* msg = gamelist ? trDyn(esdeFocused() == nanoesdeplatforms::kApps ? "Applications" : "No games")
                               : mLibraryRead.known() ? trDyn("No systems") : trDyn("Scanning for games...");
             const float bw = w > 0 ? w : (float)mWidth, bh = h > 0 ? h : (float)mHeight;
             const float bx = w > 0 ? x : 0.0f, by = h > 0 ? y : 0.0f;
@@ -4049,11 +4105,7 @@ void NanoMenu::renderEsde() {
                         // the short id ("psx") so a system-name grid (X-Grid) matches the control; fall
                         // back to nano's own name for a non-standard system.
                         std::string s;
-                        if (cellSys >= 0 && cellSys < (int)mXmbSystems.size()) {
-                            const auto& gsys = mXmbSystems[cellSys];
-                            s = esdeSystemFullName(esdeThemeSystemName(gsys.romDir, gsys.shortname));
-                            if (s.empty()) s = gsys.name;
-                        }
+                        if (cellSys >= 0) s = esdeShownName(esdeSys(cellSys));
                         esdeLetterCase(s, glc);
                         int gFace = faceOf(primary);
                         float glyphH = fsc * FONT_CHAR_H, tw = measureText(s.c_str(), fsc, gFace);
@@ -4415,23 +4467,24 @@ void NanoMenu::renderEsde() {
                            ? mEsdeSysList[mEsdeSysSel] : -1;
     // Pull the focused system's ES-DE gamelist.xml metadata (once) so the metadata elements below
     // read the same description/rating/date/etc as real ES-DE rather than nano's own scrape store.
-    if (esdeFocSys >= 0) {
-        esdeEnsureGamelistLoaded(esdeFocSys);
+    if (const int s = esdeFocusedLibrarySystem(); s >= 0) {
+        esdeEnsureGamelistLoaded(s);
         // Draw the list again as soon as its gamelist arrives.
-        if (mEsdeGlReading.count(mXmbSystems[esdeFocSys].id)) mEsdeWantsFastFrame = true;
+        if (mEsdeGlReading.count(mXmbSystems[s].id)) mEsdeWantsFastFrame = true;
     }
     auto esdeGsRom = [&](const std::string& selName, const std::string& imageType) -> std::string {
-        if (esdeGsSel.empty() || esdeFocSys < 0 || esdeFocSys >= (int)mXmbSystems.size()) return std::string();
-        const auto& roms = mXmbSystems[esdeFocSys].roms;
+        if (esdeGsSel.empty() || esdeFocSys < 0) return std::string();
+        const XmbSystem& gsSys = esdeSys(esdeFocSys);
+        const auto& roms = gsSys.roms;
         if (roms.empty()) return std::string();
         // Stable starting pick (hashed so it does not flicker per frame). Prefer a game that actually
         // has the requested media so a background screenshot renders even on a sparsely-scraped
         // library: scan from the pick, returning the first rom whose media exists; else the raw pick.
-        const std::string pickOf = mXmbSystems[esdeFocSys].shortname + ":" + selName;
+        const std::string pickOf = gsSys.shortname + ":" + selName;
         size_t h = std::hash<std::string>{}(pickOf);
         size_t startIdx = h % roms.size();
         // The search goes through the whole list when no game has that media: once, not every frame.
-        EsdeGsPick& pick = mEsdeGsPick[mXmbSystems[esdeFocSys].id + "\x1f" + pickOf + "\x1f" + imageType];
+        EsdeGsPick& pick = mEsdeGsPick[gsSys.id + "\x1f" + pickOf + "\x1f" + imageType];
         if (pick.count == roms.size() && roms[pick.idx] == pick.rom) return pick.rom;
         size_t idx = startIdx;
         for (size_t i = 0; i < roms.size(); ++i) {
@@ -4439,7 +4492,7 @@ void NanoMenu::renderEsde() {
             if (!esdeGameMediaPath(roms[at], imageType).empty()) { idx = at; break; }
         }
         // By key again: the search can forget the picks with the media paths.
-        mEsdeGsPick[mXmbSystems[esdeFocSys].id + "\x1f" + pickOf + "\x1f" + imageType] = {idx, roms.size(), roms[idx]};
+        mEsdeGsPick[gsSys.id + "\x1f" + pickOf + "\x1f" + imageType] = {idx, roms.size(), roms[idx]};
         return roms[idx];
     };
     // The focused system's favourites, counted at most once per frame however many elements show them.
@@ -4447,7 +4500,7 @@ void NanoMenu::renderEsde() {
     auto favCount = [&]() {
         if (esdeFocFavs < 0) {
             esdeFocFavs = 0;
-            for (const auto& r : mXmbSystems[esdeFocSys].roms)
+            for (const auto& r : esdeSys(esdeFocSys).roms)
                 if (esdeIsFavorite(r, esdeMetaFor(r))) esdeFocFavs++;
         }
         return esdeFocFavs;
@@ -4857,8 +4910,9 @@ void NanoMenu::renderEsde() {
             // system's game count and favorite count, each preceded by a FontAwesome glyph (controller
             // U+F11B, star U+F005), rendered through the FA fallback face. nano does not model per-folder
             // entry or search filters here, so the folder/filter string variants are not emitted.
-            if (t == "gamelistinfo" && !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()) {
-                const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+            if (t == "gamelistinfo" && !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()
+                && esdeFocused() != nanoesdeplatforms::kApps) {
+                const auto& sys = esdeSys(esdeFocused());
                 // Count a game as a favourite from either nano's own store or the ES-DE <favorite>
                 // metadata, so the counter matches the control and the textlist star indicator.
                 int total = (int)sys.roms.size(), favs = favCount();
@@ -4905,25 +4959,21 @@ void NanoMenu::renderEsde() {
                     }
                 }
                 // The game's system name (Analogue's gamelist-carousel subtitle "game-system-name",
-                // adroit's systemFullname). System-level, so independent of the scrape entry; a
-                // non-collection gamelist's games all belong to the focused system, so systemName ==
-                // sourceSystemName here (ES-DE only differs for collection views, which nano lacks).
+                // adroit's systemFullname). System-level, so independent of the scrape entry. As in
+                // ES-DE's collections, the source of a game of Recently Played is its own system.
                 if (s.empty() && !curRom.empty() &&
                     (md == "sourceSystemName" || md == "sourceSystemFullname" ||
                      md == "systemName" || md == "systemFullname") &&
                     !mEsdeSysList.empty() && mEsdeSysSel < (int)mEsdeSysList.size()) {
-                    const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-                    if (md == "sourceSystemName" || md == "systemName") s = sys.name;
-                    else {
-                        std::string full =
-                            esdeSystemFullName(esdeThemeSystemName(sys.romDir, sys.shortname));
-                        s = full.empty() ? sys.name : full;
-                    }
+                    const int own = md.rfind("source", 0) == 0 ? esdeFocusedLibrarySystem() : -1;
+                    const int id = own >= 0 ? own : esdeFocused();
+                    const bool longName = md == "sourceSystemFullname" || md == "systemFullname";
+                    s = longName || nanoesdeplatforms::isExtra(id) ? esdeShownName(esdeSys(id)) : esdeSys(id).name;
                 }
             }
             if (s.empty() && e->has("systemdata") && !mEsdeSysList.empty() &&
                 mEsdeSysSel < (int)mEsdeSysList.size()) {
-                const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
+                const auto& sys = esdeSys(esdeFocused());
                 const std::string& sd = e->getS("systemdata", std::string());
                 // ES-DE systemdata (SystemView.cpp): "name" is the internal es_systems.xml name
                 // (SystemData::getName, e.g. "nes") and "fullname" the display full name
@@ -4934,8 +4984,8 @@ void NanoMenu::renderEsde() {
                 // "fullname" through nano's ES-DE full-name table (the same lookup the carousel uses).
                 std::string sysKey = esdeThemeSystemName(sys.romDir, sys.shortname);
                 if (sd == "name") s = !sysKey.empty() ? sysKey : sys.name;
-                else if (sd == "fullname") { s = esdeSystemFullName(sysKey); if (s.empty()) s = sys.name; }
-                else if (sd.rfind("gamecount", 0) == 0) {
+                else if (sd == "fullname") s = esdeShownName(sys);
+                else if (sd.rfind("gamecount", 0) == 0 && esdeFocused() != nanoesdeplatforms::kApps) {
                     // ES-DE SystemView::updateGameCount: the bare "gamecount" renders
                     // "N games (M favorites)" with singular/plural on both counts; the
                     // *Games / *Favorites variants keep just one half; the *NoText variants
@@ -6341,6 +6391,15 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
     return t == "horizontal" || t == "horizontalWheel";
 }
 
+// The platform DIR away, on its first game, with a game list open. Applications has none and is passed over;
+// the panel beside a monitor's platforms list is all that chooses there, and stops on it.
+void NanoMenu::esdeStepSystem(int dir) {
+    mEsdeSysSel = nanoesdeplatforms::step(mEsdeSysList, mEsdeSysSel, dir, esdeSplit());
+    mEsdeGameSel = 0;
+    // snap the grid to the new system instead of animating from the old cursor/scroll
+    mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
+}
+
 // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
 // self-contained; launching reuses the shared launchXmbGame() path.
 void NanoMenu::esdeNav(int dx, int dy) {
@@ -6367,24 +6426,20 @@ void NanoMenu::esdeNav(int dx, int dy) {
             // Switching systems from a grid is via BACK to the system view. A horizontal carousel
             // scrolls its games with L/R the same way (it used to flip systems instead, so its games
             // could not be reached at all); there U/D switches systems (below).
-            int n = (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].displayNames.size();
+            int n = (int)esdeSys(esdeFocused()).roms.size();
             if (n > 0) { mEsdeGameSel = wrap(mEsdeGameSel + dx, n); esdeSfx(4); }  // scroll
         } else {
             // A list flips systems while staying in the gamelist (a nano convenience).
-            mEsdeSysSel = wrap(mEsdeSysSel + dx, nSys);
-            mEsdeGameSel = 0;
-            // snap the grid to the new system instead of animating from the old cursor/scroll
-            mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
+            esdeStepSystem(dx);
             esdeSfx(0);                         // systembrowse: system flip
         }
     } else if (dy && esdeGamelistIsHorizontal()) {
         // Horizontal game carousel: U/D is the free axis, so it switches systems in place, the
         // way L/R does over a vertical list.
-        mEsdeSysSel = wrap(mEsdeSysSel + dy, nSys);
-        mEsdeGameSel = 0;
+        esdeStepSystem(dy);
         esdeSfx(0);                             // systembrowse: system flip
     } else if (dy) {                           // gamelist: U/D scrolls games (grid = whole-row jump)
-        int n = (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].displayNames.size();
+        int n = (int)esdeSys(esdeFocused()).roms.size();
         if (n > 0) {
             int prevSel = mEsdeGameSel;
             if (esdeGamelistIsGrid()) {
@@ -6412,19 +6467,25 @@ bool NanoMenu::esdeSelect() {
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return true;
+    if (esdeFocused() == nanoesdeplatforms::kApps) {
+        esdeSfx(2);
+        openApplicationsView();                // Back there returns to this entry
+        return true;
+    }
     if (!mEsdeInGamelist) {
         esdeBeginTransition(true);             // system -> gamelist (cut / slide / fade per the theme)
         esdeSfx(2);                            // select: system -> gamelist
         return true;
     }
-    const auto& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-    if (mEsdeGameSel >= 0 && mEsdeGameSel < (int)sys.roms.size()) {
-        mXmbSystemIndex = mEsdeSysList[mEsdeSysSel];
-        mXmbGameIndex = mEsdeGameSel;
+    int s = -1, g = -1;
+    if (esdeRowGame(mEsdeGameSel, &s, &g)) {   // from Recently Played too: as from the game's own system
+        mXmbSystemIndex = s;
+        mXmbGameIndex = g;
         mSearchActive = false;                 // as the XMB's launches: a stale search would launch from its results
         esdeSfx(6);                            // launch
         launchXmbGame();
     } else {
+        const XmbSystem& sys = esdeSys(esdeFocused());
         ALOGW("esde: select on game %d of %zu in %s", mEsdeGameSel, sys.roms.size(), sys.name.c_str());
     }
     return true;
@@ -6474,7 +6535,7 @@ void NanoMenu::esdeTouchEntry(bool games, int idx) {
     } else if (idx == mEsdeGameSel) {
         esdeSelect();
     } else {
-        if (idx < 0 || idx >= (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size()) return;
+        if (idx < 0 || idx >= (int)esdeSys(esdeFocused()).roms.size()) return;
         mEsdeGameSel = idx;
         esdeSfx(4);
     }
@@ -6493,7 +6554,7 @@ bool NanoMenu::esdeTouchStep(bool games, int axis, int dir) {
     if (!games) {
         esdeNav(dx, dy);
     } else {
-        const int n = (int)mXmbSystems[mEsdeSysList[mEsdeSysSel]].roms.size();
+        const int n = (int)esdeSys(esdeFocused()).roms.size();
         const int before = mEsdeGameSel;
         if (esdeGamelistIsGrid() && dy) esdeNav(0, dy);   // a whole row, stopping at the first and last
         else if (mEsdeGameSel + dir >= 0 && mEsdeGameSel + dir < n) esdeNav(dx, dy);
@@ -6513,35 +6574,33 @@ void NanoMenu::esdeTouchSwipe(int axis, int dir) {
     if (axis == TouchZones::kAcross) {
         const int step = -dir;   // a swipe left brings the next system
         if (!mEsdeInGamelist) { esdeNav(step, 0); return; }
-        const int n = (int)mEsdeSysList.size();
-        mEsdeSysSel = ((mEsdeSysSel + step) % n + n) % n;
-        mEsdeGameSel = 0;
-        mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
+        esdeStepSystem(step);
         esdeSfx(0);
         mDisplayDirty = true;
-    } else if (!mEsdeInGamelist) {
+    } else if (!mEsdeInGamelist || esdeFocused() == nanoesdeplatforms::kApps) {
         esdeSelect();
     }
 }
 
-// The gamelist's focused system: false outside a gamelist or during a view transition.
-bool NanoMenu::esdeFocusedSystem(int& sysIdx) {
+// Whether a gamelist is in front: false outside one or during a view transition.
+bool NanoMenu::esdeGamelistFront() {
     if (mEsdeXsActive || !mEsdeInGamelist) return false;
     esdeRebuildSysList();
-    if (mEsdeSysList.empty()) return false;
-    sysIdx = mEsdeSysList[mEsdeSysSel];
-    return true;
+    return !mEsdeSysList.empty();
+}
+
+// The gamelist's focused game, by its place in the library.
+bool NanoMenu::esdeFocusedGame(int& sysIdx, int& gameIdx) {
+    return esdeGamelistFront() && esdeRowGame(mEsdeGameSel, &sysIdx, &gameIdx);
 }
 
 // The gamelist's Y FAVORITES help prompt: toggle the focused game's favourite, which the gamelist's
 // star, favourite badge and favourite counts read. Switching off a favourite imported from ES-DE's
 // metadata is remembered in mEsdeUnfavorites.
 void NanoMenu::esdeToggleFavorite() {
-    int s;
-    if (!esdeFocusedSystem(s)) return;
-    const auto& sys = mXmbSystems[s];
-    if (mEsdeGameSel < 0 || mEsdeGameSel >= (int)sys.roms.size()) return;
-    esdeToggleFavoriteRom(std::string(sys.roms[mEsdeGameSel]), s);   // a copy: the toggle re-sorts the list
+    int s, g;
+    if (!esdeFocusedGame(s, g)) return;
+    esdeToggleFavoriteRom(std::string(mXmbSystems[s].roms[g]), s);   // a copy: the toggle re-sorts the list
 }
 
 // sysIdx: the system it is listed under (the first system holding it when -1).
@@ -6572,39 +6631,32 @@ void NanoMenu::esdeToggleFavoriteRom(const std::string& rom, int sysIdx) {
 
 // The gamelist's X VIEW MEDIA help prompt: the focused game's media viewer.
 void NanoMenu::esdeOpenGameInfo() {
-    int s;
-    if (!esdeFocusedSystem(s)) return;
-    esdeViewerOpen(s, mEsdeGameSel);
+    int s, g;
+    if (esdeFocusedGame(s, g)) esdeViewerOpen(s, g);
 }
 
 // The gamelist's BACK OPTIONS help prompt (Select): the focused game's Game Options - its own
 // emulator, title, box art and scraping, as ES-DE's gamelist options menu edits them.
 bool NanoMenu::esdeOpenGameOptions() {
-    int s;
-    if (!esdeFocusedSystem(s)) return false;
-    if (mEsdeGameSel < 0 || mEsdeGameSel >= (int)mXmbSystems[s].roms.size()) return false;
-    openGameOptions(s, mEsdeGameSel);
+    int s, g;
+    if (!esdeFocusedGame(s, g)) return false;
+    openGameOptions(s, g);
     return true;
 }
 
 // The gamelist's L/R SYSTEM help prompt (QuickSystemSelect=leftrightshoulders): the shoulders
 // switch to the previous or next system and stay in the gamelist, whatever its primary.
 void NanoMenu::esdeQuickSystemSelect(int dir) {
-    int s;
-    if (!esdeFocusedSystem(s)) return;
-    const int nSys = (int)mEsdeSysList.size();
-    mEsdeSysSel = ((mEsdeSysSel + dir) % nSys + nSys) % nSys;
-    mEsdeGameSel = 0;
-    mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
+    if (!esdeGamelistFront()) return;
+    esdeStepSystem(dir);
     esdeSfx(1);                                // quicksysselect
     mDisplayDirty = true;
 }
 
 // The triggers jump to the first or last game, as in ES-DE's gamelists.
 void NanoMenu::esdeJumpToEdge(int dir) {
-    int s;
-    if (!esdeFocusedSystem(s)) return;
-    const int n = (int)mXmbSystems[s].roms.size();
+    if (!esdeGamelistFront()) return;
+    const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n <= 0) return;
     const int sel = dir < 0 ? 0 : n - 1;
     if (sel != mEsdeGameSel) { mEsdeGameSel = sel; esdeSfx(4); }   // scroll
@@ -6613,9 +6665,8 @@ void NanoMenu::esdeJumpToEdge(int dir) {
 
 // The gamelist's thumbstick-click RANDOM help prompt: focus a random game, without launching it.
 void NanoMenu::esdeRandomGame() {
-    int s;
-    if (!esdeFocusedSystem(s)) return;
-    const int n = (int)mXmbSystems[s].roms.size();
+    if (!esdeGamelistFront()) return;
+    const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n < 2) return;
     int sel = rand() % (n - 1);
     if (sel >= mEsdeGameSel) sel++;            // never the game already focused

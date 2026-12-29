@@ -998,6 +998,10 @@ It also changes Nano:
     leads back to the platforms list. **Thimsy Settings**, the last row of the
     Start menu, opens it too. Over a running game Back at the platforms list
     returns to the game.
+  - **Applications** and **Recently Played** are platforms after the game
+    systems. Applications opens the grid of installed apps; Recently Played
+    lists the games played last, which start with their own system's emulator.
+    Each has a switch in Game Systems, after the systems (A or X).
   - **ES-DE Media Folder** (Theme Settings) is ES-DE's game media directory, so
     covers, screenshots and manuals can live on the SD card. Nano's own scraped
     art already can (Boxart Scraper → Boxart Folder).
@@ -1766,7 +1770,8 @@ its own launcher, Trebuchet), and **Boot Nano** back. `mods/50-nano.sh` sets it 
   in Nano, by [Barlow](https://github.com/jpt/barlow) Semi Condensed, both
   under the SIL Open Font License and downloaded at build time with their
   licenses. Its Quake picture, a Quake Champions render, is replaced by a
-  Thimsy OS console picture, and console pictures are added for the catalog
+  Thimsy OS console picture, its pictures for Ports and Applications by
+  drawings, and console pictures are added for the catalog
   systems the theme has no art for, all made from freely licensed photos
   (`mods/console-pictures`; [ATTRIBUTION.md](ATTRIBUTION.md) credits each
   photo). These changes are noted in the theme's README;
