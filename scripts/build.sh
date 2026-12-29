@@ -474,6 +474,10 @@ stamp="$WORK/mnt/mods.stamp"
 touch "$stamp"
 before="$WORK/mnt/files-before.list"
 (cd "$mnt" && sudo find . -xdev -type f -print0) >"$before"
+# mods/*.sh tell the bases apart by this list (modlib.sh, is_nano_base): without it, those for Nano
+# would skip and the others take the 1.2 release's files, and the build would end well.
+[[ -z "${SYSTEM_IMG:-}" || -f "$mnt/system/etc/gammaos/apps.list" ]] ||
+  { echo "$SYSTEM_IMG has no /system/etc/gammaos/apps.list: it is no system the mods know" >&2; exit 1; }
 for mod in "$ROOT"/mods/*.sh; do
   echo "== $(basename "$mod")"
   bash "$mod" "$mnt/system" "$WORK/cache"
