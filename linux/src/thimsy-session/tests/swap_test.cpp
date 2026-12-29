@@ -140,6 +140,11 @@ struct SwapRig {
 
 }  // namespace
 
+// The setting has one name, in the module and in the plan that Nano's row uses.
+TEST(Swap, TheSettingIsThePlansSetting) {
+    EXPECT_STREQ(swapfile::kSettingKey, android::swapplan::kSettingKey);
+}
+
 TEST(Swap, NothingRunsBeforeCompressedMemoryIsThere) {
     SwapRig r;
     r.memory(50);

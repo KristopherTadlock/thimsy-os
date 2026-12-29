@@ -5,6 +5,8 @@
 // It starts and supervises Nano, owns drives and volumes, the power, volume and lid keys, sleep,
 // the quit hotkey, the deferred services and Nano's requests. linux/docs/session.md has the
 // details; Session.cpp the loop.
+#include <sys/mman.h>
+
 #include <cstdio>
 #include <cstring>
 #include <string>

@@ -88,7 +88,7 @@ class SwapModule : public Module {
     const char* name() const override { return "Swap"; }
 
     void declare(Declarations& d) override {
-        d.watch(plan::kSettingKey)
+        d.watch(kSettingKey)
             .watch(kTestKey)
             .watch(kReadyKey)
             .watch(usb::kVolumesSerialKey)
@@ -108,7 +108,7 @@ class SwapModule : public Module {
             if (value == "1" && !ready_) begin(ctx);
             return;
         }
-        if (key == plan::kSettingKey) ctx.log(std::string("Virtual Memory ") + (plan::settingOn(value.c_str()) ? "Automatic" : "Off"));
+        if (key == kSettingKey) ctx.log(std::string("Virtual Memory ") + (plan::settingOn(value.c_str()) ? "Automatic" : "Off"));
         waitUntil_ = 0;
         if (key == usb::kVolumesSerialKey) readDrive(ctx);
         if (ready_) look(ctx);
@@ -202,7 +202,7 @@ class SwapModule : public Module {
     }
 
     bool cardAllowed(Context& ctx) const {
-        return plan::settingOn(ctx.store().get(plan::kSettingKey).c_str()) &&
+        return plan::settingOn(ctx.store().get(kSettingKey).c_str()) &&
                (ctx.sysfs().exists(kMarker) || ctx.store().get(kTestKey) == "1");
     }
 

@@ -32,6 +32,7 @@ namespace session {
 namespace swapfile {
 
 constexpr const char* kTool = "/usr/libexec/thimsy/swap";
+constexpr const char* kSettingKey = "persist.gammaos.swap.size_mb";   // the plan's name for it, too
 constexpr const char* kReadyKey = "sys.thimsy.swap.ready";     // D15swap: compressed memory is there
 constexpr const char* kStateKey = "sys.thimsy.swap.state";
 constexpr const char* kInUseKey = "sys.thimsy.swap.size_mb";
