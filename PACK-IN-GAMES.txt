@@ -25,8 +25,7 @@ Game Boy Color
   An arcade high-score game: bounce upward by dashing into enemies.
   License: code MIT; art, text, sound and music CC BY 4.0.
   Source: https://github.com/SimonLarsen/tobutobugirl-dx
-  Note: already in GammaOS Next 1.2. The bundled file matches the
-  official release exactly.
+  Note: the file is the author's own download, unchanged.
 
 Game Boy Advance
   The Hat Chooses the Wizard, by Corwin Kuiper and Gwilym Inzani
@@ -122,8 +121,7 @@ Genesis / Mega Drive
   A platformer across tiny 3D planets: jump obstacles and collect keys.
   License: zlib.
   Source: https://github.com/sikthehedgehog/miniplanets
-  Note: already in GammaOS Next 1.2. The bundled file matches the
-  official release exactly.
+  Note: the file is the author's own download, unchanged.
 
 Sega 32X
   Dungeons of Noudar 3D, 32X port by Haroldo O. Pinheiro of Daniel

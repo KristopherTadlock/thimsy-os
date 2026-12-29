@@ -85,7 +85,7 @@ license. They are either drawn or captured for Thimsy OS (above) or downloaded f
 the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 `mods/pack-in-media.txt` give the source and license of each picture, and
 `mods/rom-licenses` has each game's license file. The Linux image has them in
-`/usr/share/thimsy/pack-ins/`, without the games that come from GammaOS's ROM pack.
+`/usr/share/thimsy/pack-ins/`.
 
 | system | game and authors | license | source |
 |---|---|---|---|

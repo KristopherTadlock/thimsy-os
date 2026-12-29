@@ -99,6 +99,8 @@ CONFIG_DRM_DW_HDMI_I2S_AUDIO=y
 CONFIG_NTFS_FS=m
 # CONFIG_NTFS3_FS is not set
 CONFIG_NLS_UTF8=y
+# USB drives: USB_STORAGE and UAS alone make no /dev/sdX (CU-DRIVERS-6). Built in: nothing loads sd_mod by name.
+CONFIG_BLK_DEV_SD=y
 
 # --- USB Wi-Fi ---------------------------------------------------------------
 # Every driver thimsy-session may load for a stick (core/UsbWifi.cpp). The

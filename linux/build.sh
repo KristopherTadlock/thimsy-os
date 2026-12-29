@@ -608,8 +608,7 @@ fi
 # The pack-in games (FEATURE-GAPS E-25, CU-W40-D9b-1), package thimsy-packins:
 # Android's scripts/bundled_roms.py at HEAD on HEAD's mods/bundled-roms.txt and
 # pack-in-media.txt, as mods/30-bundled-roms.sh runs it on the Nano base, but
-# with no GammaOS pack ("-": the "upstream" games, whose only source is that
-# pack, are left out), ROMs/ and ES-DE/ at the top, and Nano's index naming
+# with no GammaOS pack ("-": the list takes no game from it), ROMs/ and ES-DE/ at the top, and Nano's index naming
 # @GAMES@, the games drive's folder, which D60firstboot fills in. Downloads are
 # checked by their sha256 and cached in dl/pack-ins.
 step packins "scripts/bundled_roms.py (HEAD's, no pack, --root= --device-root=@GAMES@/, nano; downloads in dl/pack-ins) -> dl/thimsy-src/pack-ins-$SHA.tar.gz (package thimsy-packins)"

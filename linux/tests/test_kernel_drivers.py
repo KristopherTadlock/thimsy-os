@@ -76,7 +76,7 @@ KEPT = {
     "the family's sound and power chips": ["SND_SOC_RK817", "CHARGER_RK817", "BATTERY_CW2015", "REGULATOR_FAN53555"],
     "a VPN's own end": ["TUN", "WIREGUARD"],
     "network shares": ["NFS_FS", "CIFS"],
-    "drives": ["EXFAT_FS", "VFAT_FS", "EXT4_FS", "NTFS_FS"],
+    "drives": ["EXFAT_FS", "VFAT_FS", "EXT4_FS", "NTFS_FS", "USB_STORAGE", "BLK_DEV_SD"],
 }
 
 # The compatible strings the removed chips' drivers answer to.

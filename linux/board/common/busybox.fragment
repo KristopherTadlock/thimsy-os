@@ -83,6 +83,13 @@ CONFIG_FEATURE_TAR_CREATE=y
 # gptokeyb with "pkill -9 -f". Neither is in Buildroot's default.
 CONFIG_PGREP=y
 CONFIG_PKILL=y
+# What ports call themselves (CU-W40-D10-7). No taskset: PortMaster's tasksetter would then start ports with
+# "taskset -c", which today run without.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+CONFIG_TIMEOUT=y
+CONFIG_FEATURE_FIND_DELETE=y
+CONFIG_SPLIT=y
 
 # D60firstboot reads the old library's exFAT boot sector and root directory
 # ("dd if=DISK bs=512 skip=N count=M", "od -A n -t u1 -v -j OFF -N LEN";
