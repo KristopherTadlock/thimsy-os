@@ -36,10 +36,16 @@ if(NOT TARGET thimsy::thimsy)
 endif()
 
 set(_core_sources
-    src/Hash.cpp
+    src/BlockMap.cpp
+    src/Card.cpp
     src/Disk.cpp
+    src/Folder.cpp
     src/Gpt.cpp
+    src/Hash.cpp
+    src/Power.cpp
     src/Record.cpp
+    src/Starter.cpp
+    src/Text.cpp
     src/UpdateFile.cpp
     src/Updater.cpp
 )

@@ -4,10 +4,10 @@
 // The card's GPT, read and written whole (UEFI 2.10, section 5.3): the primary header at LBA 1 and
 // its entry array, the backup entry array and the backup header in the disk's last sectors, each
 // with its CRC-32. load() takes the primary when its header and array check out, else the backup
-// (as U-Boot does, and the kernel with the `gpt` argument that fit.py gives it); save() writes the
-// primary array, the primary header, the backup array and the backup header, in that order, flushing
-// after each copy, so a power cut leaves at least one valid copy that is either the old table or the
-// new one (both readers prefer the primary).
+// (as U-Boot does, and the kernel with the `gpt` argument that fit.py gives it). save() writes first the
+// copy that is not in use, flushes, reads it back, and then the other one: the backup first when load()
+// took the primary, the primary first when it took the backup. So a power cut always leaves one good
+// copy, and both readers then see the old table or the new one.
 #pragma once
 
 #include <array>
@@ -45,6 +45,9 @@ class Gpt {
     bool load(const Disk& disk, std::string* err);
     // Writes both copies (see above). The header fields are kept; the CRCs are computed.
     bool save(Disk& disk, std::string* err) const;
+    // Whether the copy load() did not take is good and holds the same entries (settle() writes both
+    // again if not). Ask it before anything is changed.
+    bool otherCopySame(const Disk& disk) const;
 
     // Entries by number, from 1 (as U-Boot's "mmc 1:3" and the kernel's p3 count).
     size_t count() const { return entries_.size(); }
@@ -81,6 +84,7 @@ class Gpt {
     uint64_t firstUsable_ = 0, lastUsable_ = 0;
     uint64_t primaryEntriesLba_ = 2, backupEntriesLba_ = 0;
     uint32_t entrySize_ = 128;
+    uint32_t loadedCrc_ = 0;
     Guid disk_{};
     bool fromBackup_ = false;
 };

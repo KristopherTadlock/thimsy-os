@@ -2,11 +2,10 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "UpdateFile.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
+
+#include <map>
+#include <utility>
 
 #include "Hash.h"
 
@@ -16,20 +15,7 @@ namespace {
 
 constexpr size_t kBlock = 512;
 constexpr size_t kMaxManifest = 64 * 1024;
-const char* const kImageNames[] = {"uboot", "boot", "root"};
-
-bool preadAll(int fd, void* buf, size_t len, uint64_t off) {
-    char* p = static_cast<char*>(buf);
-    while (len > 0) {
-        const ssize_t n = pread(fd, p, len, (off_t)off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        p += n;
-        len -= (size_t)n;
-        off += (uint64_t)n;
-    }
-    return true;
-}
+constexpr uint64_t kMaxMap = 4u << 20;
 
 // An octal field (NUL or space terminated, leading spaces allowed). False when malformed.
 bool octal(const uint8_t* p, size_t len, uint64_t* out) {
@@ -72,13 +58,14 @@ bool fail(std::string* err, const std::string& why) {
 
 }  // namespace
 
-bool readTar(int fd, uint64_t fileSize, std::vector<TarMember>* out, std::string* err) {
+bool readTar(const Disk& file, std::vector<TarMember>* out, std::string* err) {
     out->clear();
+    const uint64_t fileSize = file.size();
     uint64_t off = 0;
     uint8_t h[kBlock];
     for (;;) {
         if (off + kBlock > fileSize) return fail(err, "damaged: the archive ends without its end block");
-        if (!preadAll(fd, h, kBlock, off)) return fail(err, "damaged: cannot read the archive");
+        if (!file.read(off, h, kBlock, nullptr)) return fail(err, "damaged: cannot read the archive");
         bool zero = true;
         for (uint8_t b : h) {
             if (b) {
@@ -111,13 +98,6 @@ bool readTar(int fd, uint64_t fileSize, std::vector<TarMember>* out, std::string
     }
 }
 
-const ImageSpec* Manifest::image(const std::string& name) const {
-    for (const ImageSpec& i : images) {
-        if (i.name == name) return &i;
-    }
-    return nullptr;
-}
-
 bool parseManifest(const std::string& text, Manifest* out, std::string* err) {
     std::map<std::string, std::string> kv;
     size_t pos = 0;
@@ -133,75 +113,89 @@ bool parseManifest(const std::string& text, Manifest* out, std::string* err) {
         if (kv.count(key)) return fail(err, "format: manifest key " + key + " twice");
         kv[key] = trim(line.substr(eq + 1));
     }
+    if (kv["format"] == "1") return fail(err, "layout: an update for cards with two copies of the system");
+    if (kv["format"] != "2") return fail(err, "format: manifest format " + kv["format"] + " is not 2");
+    if (!kv["needs"].empty()) return fail(err, "needs: the update needs " + kv["needs"] + ", which this updater does not know");
     Manifest m;
-    if (kv["format"] != "1") return fail(err, "format: manifest format " + kv["format"] + " is not 1");
-    m.format = 1;
+    if (kv["kind"] != "step" && kv["kind"] != "whole") return fail(err, "format: a kind that is neither step nor whole");
+    m.whole = kv["kind"] == "whole";
+    m.layout = kv["layout"];
     m.device = kv["device"];
     m.family = kv["family"];
     m.version = kv["version"];
     m.release = kv["release"];
     m.commit = kv["commit"];
     m.signature = kv.count("signature") ? kv["signature"] : "none";
-    if (m.device.empty() || m.family.empty() || m.version.empty()) {
-        return fail(err, "format: the manifest names no device, family or version");
+    if (m.layout.empty() || m.device.empty() || m.family.empty() || m.version.empty()) {
+        return fail(err, "format: the manifest names no layout, device, family or version");
     }
-    for (const char* name : kImageNames) {
-        const std::string pre = std::string("image.") + name + ".";
-        const bool any = kv.count(pre + "file") || kv.count(pre + "size") || kv.count(pre + "sha256");
-        if (!any) {
-            if (strcmp(name, "uboot") == 0) continue;
-            return fail(err, std::string("format: the manifest has no ") + name + " image");
-        }
-        ImageSpec s;
-        s.name = name;
-        s.member = kv[pre + "file"];
-        s.sha256 = kv[pre + "sha256"];
-        if (s.member.empty() || !parseSize(kv[pre + "size"], &s.size) || s.size == 0 || !isSha256Hex(s.sha256)) {
-            return fail(err, std::string("format: the ") + name + " image's file, size or sha256");
-        }
-        m.images.push_back(s);
+    uint64_t loader = 0;
+    if (kv.count("loader") && (!parseSize(kv["loader"], &loader) || loader > 0xffff)) return fail(err, "format: the loader's number");
+    m.loader = (uint32_t)loader;
+    auto image = [&](const std::string& name, uint64_t* size, std::string* sha) {
+        *sha = kv[name + ".sha256"];
+        if (parseSize(kv[name + ".size"], size) && *size > 0 && isSha256Hex(*sha)) return true;
+        return fail(err, "format: " + name + "'s size or sha256");
+    };
+    if (!image("root", &m.rootSize, &m.rootSha) || !image("boot", &m.bootSize, &m.bootSha)) return false;
+    m.mapSha = kv["root.map.sha256"];
+    m.blocksSha = kv["root.blocks.sha256"];
+    if (!isSha256Hex(m.mapSha) || !isSha256Hex(m.blocksSha)) return fail(err, "format: the block map's or the blocks' sha256");
+    if (!m.whole) {
+        m.fromVersion = kv["from.version"];
+        if (m.fromVersion.empty()) return fail(err, "format: a step that names no version it starts from");
+        if (!image("from.root", &m.fromSize, &m.fromSha)) return false;
+    }
+    constexpr uint64_t kMostBytes = 1ull << 40;
+    if (m.rootSize % kBlockBytes || m.fromSize % kBlockBytes || m.rootSize > kMostBytes || m.fromSize > kMostBytes) {
+        return fail(err, "format: a system that is no whole number of blocks");
     }
     *out = m;
     return true;
 }
 
-bool openUpdateFile(const std::string& path, Manifest* out, std::string* err) {
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return fail(err, std::string("nofile: ") + strerror(errno));
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        close(fd);
-        return fail(err, "nofile: not a plain file");
-    }
+bool openUpdateFile(const std::string& path, UpdateFile* out, std::string* err) {
+    std::unique_ptr<Disk> file(new Disk);
+    std::string why;
+    if (!file->open(path, false, &why)) return fail(err, "nofile: " + why);
+    return openUpdateFile(std::move(file), out, err);
+}
+
+bool openUpdateFile(std::unique_ptr<Disk> file, UpdateFile* out, std::string* err) {
+    UpdateFile u;
+    u.path = file->path();
     std::vector<TarMember> members;
-    bool ok = readTar(fd, (uint64_t)st.st_size, &members, err);
-    std::string text;
-    if (ok) {
-        if (members.empty() || members[0].name != "manifest") {
-            ok = fail(err, "format: the first member is not the manifest");
-        } else if (members[0].size > kMaxManifest) {
-            ok = fail(err, "format: the manifest is too large");
-        } else {
-            text.resize((size_t)members[0].size);
-            if (!text.empty() && !preadAll(fd, &text[0], text.size(), members[0].offset)) {
-                ok = fail(err, "damaged: cannot read the manifest");
-            }
+    if (!readTar(*file, &members, err)) return false;
+    auto whole = [&](const TarMember& t, std::vector<uint8_t>* bytes) {
+        bytes->resize((size_t)t.size);
+        return bytes->empty() || file->read(t.offset, bytes->data(), bytes->size(), nullptr);
+    };
+    if (members[0].name != "manifest") return fail(err, "format: the first member is not the manifest");
+    if (members[0].size > kMaxManifest) return fail(err, "format: the manifest is too large");
+    std::vector<uint8_t> text;
+    if (!whole(members[0], &text)) return fail(err, "damaged: cannot read the manifest");
+    if (!parseManifest(std::string(text.begin(), text.end()), &u.m, err)) return false;
+    const TarMember *map = nullptr, *blocks = nullptr;
+    for (const TarMember& t : members) {
+        if (t.name == "root.map") map = &t;
+        if (t.name == "root.blocks") blocks = &t;
+        if (t.name == "boot.img") {
+            u.hasBoot = true;
+            u.bootOffset = t.offset;
+            if (t.size != u.m.bootSize) return fail(err, "damaged: boot.img is not the manifest's size");
         }
     }
-    close(fd);
-    if (!ok) return false;
-    Manifest m;
-    if (!parseManifest(text, &m, err)) return false;
-    for (ImageSpec& s : m.images) {
-        const TarMember* found = nullptr;
-        for (const TarMember& t : members) {
-            if (t.name == s.member) found = &t;
-        }
-        if (!found) return fail(err, "damaged: no member " + s.member);
-        if (found->size != s.size) return fail(err, "damaged: " + s.member + " is not the manifest's size");
-        s.offset = found->offset;
+    if (!map || !blocks || (u.m.whole && !u.hasBoot)) return fail(err, "damaged: a member is missing");
+    if (map->size > kMaxMap || blocks->size % kBlockBytes || blocks->size > u.m.rootSize) return fail(err, "damaged: a member's size");
+    std::vector<uint8_t> bytes;
+    if (!whole(*map, &bytes) || sha256Hex(bytes.data(), bytes.size()) != u.m.mapSha) {
+        return fail(err, "damaged: the block map does not match its SHA-256");
     }
-    *out = m;
+    u.blocksOffset = blocks->offset;
+    u.blocksBytes = blocks->size;
+    if (!decodeMap(bytes, blocksOf(u.m.rootSize), blocksOf(u.m.fromSize), blocksOf(blocks->size), &u.map, err)) return false;
+    u.file = std::move(file);
+    *out = std::move(u);
     return true;
 }
 

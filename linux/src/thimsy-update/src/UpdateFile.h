@@ -1,37 +1,45 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The update file (linux/docs/update.md, "The update file"): a POSIX ustar archive,
-// thimsy-linux-<version>-<device>.update.tar, written by tools/mkupdate.py from the release build
-// (board/<family>/post-image.d/50-update-file.sh). Its members, in this order:
+// The update file, format 2 (linux/docs/update.md, "The update file"): a POSIX ustar archive written by
+// tools/mkupdate.py. One of two kinds:
+//
+//   thimsy-linux-<from>-to-<to>-<device>.update.tar    a step: the blocks that changed since <from>
+//   thimsy-linux-<version>-full-<device>.update.tar    whole: every block, from any version
+//
+// Its members, in this order:
 //
 //   manifest     key=value lines (below), UTF-8, '#' comments
-//   uboot.itb    optional: the U-Boot the uboot entry holds
-//   boot.img     the boot entry's contents (fit.py's header and FIT)
-//   root.erofs   the root entry's EROFS
+//   root.map     what the new system is made of (BlockMap.h)
+//   boot.img     the boot half: the start system and the kernel (tools/fit.py). A step whose boot half
+//                did not change leaves it out: the running one is copied
+//   root.blocks  the update's own blocks of the system, 4 KiB each
 //
 // The manifest:
 //
-//   format=1
-//   device=<device id>          ro.thimsy.device.id of the units it installs on
-//   family=<family>             ro.thimsy.family
-//   version=<version>           ro.thimsy.version it installs
-//   release=<release name>      optional ("test 48")
-//   commit=<7 hex>              optional
+//   format=2
+//   kind=step | whole
+//   layout=<name>               the card layout it is for (/usr/share/thimsy/card-layout)
+//   device=, family=, version=  as ro.thimsy.*; release= and commit= optional
+//   needs=<words>               what the updater must know to install it. None is known yet, so any
+//                               word is refused; "programs" is kept for the programs' own files
+//   loader=<number>             the lowest U-Boot (thimsy.loader=N) it runs with; optional
 //   signature=none              the slot the security audit fills; any other value is refused
-//                               until thimsy-update knows that scheme
-//   image.<name>.file=<member>  for name in uboot, boot, root (uboot optional)
-//   image.<name>.size=<bytes>
-//   image.<name>.sha256=<64 hex>
+//   from.version=, from.root.size=, from.root.sha256=     a step's: the system it starts from
+//   root.size=, root.sha256=    the new system
+//   root.map.sha256=, root.blocks.sha256=
+//   boot.size=, boot.sha256=    the new boot half's image, whether boot.img is there or not
 //
-// Unknown keys are ignored, so a later format can add some. Nothing is unpacked: thimsy-update
-// streams each image from the archive straight into its spare half, hashing it on the way.
+// Other keys are ignored. Format 1 (two whole images, for cards with two systems) is refused.
 #pragma once
 
 #include <cstdint>
-#include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "BlockMap.h"
+#include "Disk.h"
 
 namespace thimsy {
 namespace update {
@@ -45,31 +53,37 @@ struct TarMember {
 
 // Reads the archive's member list (ustar headers with their checksums; regular files only; stops at
 // the end-of-archive block). False with *err for anything else.
-bool readTar(int fd, uint64_t fileSize, std::vector<TarMember>* out, std::string* err);
-
-struct ImageSpec {
-    std::string name;     // uboot, boot, root: the GPT entry it replaces
-    std::string member;   // its archive member
-    uint64_t size = 0;
-    std::string sha256;
-    uint64_t offset = 0;  // in the update file, from the archive
-};
+bool readTar(const Disk& file, std::vector<TarMember>* out, std::string* err);
 
 struct Manifest {
-    int format = 0;
-    std::string device, family, version, release, commit, signature;
-    std::vector<ImageSpec> images;   // in the order uboot, boot, root (those present)
-
-    const ImageSpec* image(const std::string& name) const;
+    bool whole = false;
+    std::string layout, device, family, version, release, commit, signature;
+    uint32_t loader = 0;
+    std::string fromVersion, fromSha;
+    uint64_t fromSize = 0;
+    uint64_t rootSize = 0, bootSize = 0;
+    std::string rootSha, mapSha, blocksSha, bootSha;
 };
 
-// The manifest's text into *out. Checks the format, the required keys and every image's fields;
-// false with *err (a short reason the docs list) otherwise.
+// The manifest's text into *out. False with *err, whose first word is the reason (docs/update.md,
+// "Reasons"): format, layout (format 1), needs.
 bool parseManifest(const std::string& text, Manifest* out, std::string* err);
 
-// The whole file: the member list, the manifest (the first member), and each image's member found
-// with its size equal to the manifest's. The largest manifest read is 64 KiB.
-bool openUpdateFile(const std::string& path, Manifest* out, std::string* err);
+struct UpdateFile {
+    std::string path;
+    Manifest m;
+    std::unique_ptr<Disk> file;
+    BlockMap map;
+    uint64_t blocksOffset = 0, blocksBytes = 0;
+    bool hasBoot = false;
+    uint64_t bootOffset = 0;
+};
+
+// Opens the file and checks its shape: the member list, the manifest, the block map and every size.
+// The blocks and boot.img are not read. False with *err as above, or nofile, or damaged.
+bool openUpdateFile(const std::string& path, UpdateFile* out, std::string* err);
+// The same for a file that is open already.
+bool openUpdateFile(std::unique_ptr<Disk> file, UpdateFile* out, std::string* err);
 
 }  // namespace update
 }  // namespace thimsy

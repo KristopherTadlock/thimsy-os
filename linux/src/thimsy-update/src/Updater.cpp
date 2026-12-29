@@ -2,65 +2,46 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "Updater.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <map>
 #include <memory>
 #include <sstream>
+#include <utility>
 
+#include "BlockMap.h"
 #include "Disk.h"
+#include "Folder.h"
 #include "Hash.h"
+#include "Power.h"
+#include "Text.h"
 
 namespace thimsy {
 namespace update {
-
-const char* const kRegions[3] = {"uboot", "boot", "root"};
-
 namespace {
 
-const char* const kNextNames[3] = {"uboot_next", "boot_next", "root_next"};
-const size_t kNextEntries[3] = {kUbootNextEntry, kBootNextEntry, kRootNextEntry};
-const uint32_t kRegionFlags[3] = {kFlagUboot, kFlagBoot, kFlagRoot};
+constexpr size_t kChunk = 1u << 20;
 
+Outcome outcome(bool ok, const std::string& reason, const std::string& detail, const std::string& version) {
+    Outcome o;
+    o.ok = ok;
+    o.reason = reason;
+    o.detail = detail;
+    o.version = version;
+    return o;
+}
 Outcome failed(const std::string& reason, const std::string& detail, const std::string& version = "") {
-    Outcome o;
-    o.ok = false;
-    o.reason = reason;
-    o.detail = detail;
-    o.version = version;
-    return o;
+    return outcome(false, reason, detail, version);
 }
-
 Outcome done(const std::string& reason, const std::string& detail, const std::string& version = "") {
-    Outcome o;
-    o.ok = true;
-    o.reason = reason;
-    o.detail = detail;
-    o.version = version;
-    return o;
-}
-
-std::string readSmall(const std::string& path) {
-    std::string out;
-    FILE* f = fopen(path.c_str(), "re");
-    if (!f) return out;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() < 65536) out.append(buf, n);
-    fclose(f);
-    return out;
-}
-
-std::string firstLine(const std::string& s) {
-    std::string l = s.substr(0, s.find('\n'));
-    while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
-    return l;
+    return outcome(true, reason, detail, version);
 }
 
 void say(const Options& o, const std::string& line) {
@@ -72,16 +53,7 @@ void report(const Options& o, const std::string& state, int pct) {
 }
 
 // /run/thimsy/bootdisk (S00base, lib.sh's thimsy_save_bootdisk): KEY=VALUE lines.
-std::map<std::string, std::string> bootdisk(const Options& o) {
-    std::map<std::string, std::string> kv;
-    std::istringstream in(readSmall(o.root + "/run/thimsy/bootdisk"));
-    std::string line;
-    while (std::getline(in, line)) {
-        const size_t eq = line.find('=');
-        if (eq != std::string::npos) kv[line.substr(0, eq)] = firstLine(line.substr(eq + 1));
-    }
-    return kv;
-}
+std::string bootdisk(const Options& o, const char* key) { return valueOf(readSmall(o.root + "/run/thimsy/bootdisk"), key); }
 
 bool safeName(const std::string& s) {
     if (s.empty() || s.size() > 32) return false;
@@ -98,555 +70,505 @@ Outcome diskPath(const Options& o, std::string* path) {
         *path = o.disk;
         return done("", "");
     }
-    std::map<std::string, std::string> kv = bootdisk(o);
-    if (kv["BOOT_EMMC"] == "1") return failed("emmc", "this system runs from internal storage, which Thimsy never writes");
-    if (!safeName(kv["BOOT_DISK"])) return failed("nodisk", "no boot disk in /run/thimsy/bootdisk");
-    *path = o.root + "/dev/" + kv["BOOT_DISK"];
+    if (bootdisk(o, "BOOT_EMMC") == "1") return failed("emmc", "this system runs from internal storage, which Thimsy never writes");
+    const std::string disk = bootdisk(o, "BOOT_DISK");
+    if (!safeName(disk)) return failed("nodisk", "no boot disk in /run/thimsy/bootdisk");
+    *path = o.root + "/dev/" + disk;
     return done("", "");
 }
 
-// Where the running root starts, in 512-byte sectors (sysfs's unit); false when unknown.
-bool runningRootStart(const Options& o, uint64_t* start) {
-    std::map<std::string, std::string> kv = bootdisk(o);
-    const std::string part = kv["ROOT_PART"];
+// The boot card, open and locked, with its table. An apply whose session ended goes on writing, and the
+// new session knows nothing of it: the lock says so.
+struct OpenCard {
+    Disk disk;
+    Gpt gpt;
+    Shape shape;
+};
+
+Outcome openCard(const Options& o, OpenCard* c) {
+    std::string path, err;
+    Outcome dp = diskPath(o, &path);
+    if (!dp.ok) return dp;
+    if (!c->disk.open(path, true, &err)) return failed("io", err);
+    if (!c->disk.lock()) return failed("busy", "another thimsy-update is writing the card");
+    if (!c->gpt.load(c->disk, &err) || !readShape(c->gpt, &c->shape, &err)) return failed("layout", err);
+    return done("", "");
+}
+
+// Whether the running system is the card's system entry (sysfs counts in 512-byte sectors).
+bool runningRootIs(const Options& o, const Shape& s) {
+    const std::string part = bootdisk(o, "ROOT_PART");
     if (!safeName(part)) return false;
     const std::string text = firstLine(readSmall(o.root + "/sys/class/block/" + part + "/start"));
-    if (text.empty()) return false;
-    char* end = nullptr;
-    errno = 0;
-    const unsigned long long v = strtoull(text.c_str(), &end, 10);
-    if (errno || !end || *end) return false;
-    *start = v;
-    return true;
+    return text == std::to_string(s.root * (s.sectorSize / 512));
 }
 
-std::string bootId(const Options& o) {
-    return firstLine(readSmall(o.root + "/proc/sys/kernel/random/boot_id"));
+std::string bootId(const Options& o) { return firstLine(readSmall(o.root + "/proc/sys/kernel/random/boot_id")); }
+
+std::string cmdline(const Options& o) { return firstLine(readSmall(o.root + "/proc/cmdline")); }
+
+// A folder of /proc/self/mountinfo, whose spaces and such are \040.
+std::string unescaped(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\\' && i + 3 < s.size()) {
+            out.push_back((char)strtol(s.substr(i + 1, 3).c_str(), nullptr, 8));
+            i += 3;
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
 }
 
-bool readRecord(const Disk& d, Record* r, std::string* err) {
-    std::vector<uint8_t> sec(kRecordBytes);
-    if (!d.read(kRecordOffset, sec.data(), sec.size(), err)) return false;
-    if (!Record::decode(sec.data(), sec.size(), r)) *r = Record();
-    return true;
+// The boot card's games drive: where its partition is mounted, writable and with a filesystem the start
+// system can read. "" when it is not. Several mounts of it (the launch views): the first of the whole drive.
+std::string gamesFolder(const Options& o) {
+    if (!o.games.empty()) return o.games;
+    const std::string disk = bootdisk(o, "BOOT_DISK");
+    if (!safeName(disk)) return "";
+    const bool digit = disk.back() >= '0' && disk.back() <= '9';
+    const std::string part = disk + (digit ? "p" : "") + std::to_string(kGamesEntry);
+    const std::string dev = firstLine(readSmall(o.root + "/sys/class/block/" + part + "/dev"));
+    if (dev.empty()) return "";
+    std::istringstream in(readSmall(o.root + "/proc/self/mountinfo"));
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream f(line);
+        std::string id, parent, majmin, from, at, opts, word, type;
+        f >> id >> parent >> majmin >> from >> at >> opts;
+        if (majmin != dev || from != "/") continue;
+        while (f >> word && word != "-") {
+        }
+        f >> type;
+        const bool readable = type == "exfat" || type == "vfat" || type == "ext4";
+        if (readable && ("," + opts + ",").find(",rw,") != std::string::npos) return o.root + unescaped(at);
+    }
+    return "";
 }
 
-bool writeRecord(Disk& d, const Record& r, std::string* err) {
-    const std::vector<uint8_t> sec = r.encode();
-    return d.write(kRecordOffset, sec.data(), sec.size(), err) && d.flush(err);
-}
-
-// A random (version 4) GUID for a new entry.
-Guid randomGuid() {
-    uint8_t b[16] = {};
+uint32_t randomWord() {
+    uint32_t v = 0;
     const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
-        size_t got = 0;
-        while (got < sizeof b) {
-            const ssize_t n = read(fd, b + got, sizeof b - got);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break;
-            got += (size_t)n;
-        }
+        if (read(fd, &v, sizeof v) != (ssize_t)sizeof v) v = 0;
         close(fd);
     }
-    b[6] = (uint8_t)((b[6] & 0x0f) | 0x40);
-    b[8] = (uint8_t)((b[8] & 0x3f) | 0x80);
-    static const char kHex[] = "0123456789ABCDEF";
-    std::string t;
-    for (int i = 0; i < 16; i++) {
-        if (i == 4 || i == 6 || i == 8 || i == 10) t.push_back('-');
-        t.push_back(kHex[b[i] >> 4]);
-        t.push_back(kHex[b[i] & 0xf]);
-    }
+    return v ? v : 1;   // 0 is what an idle record has
+}
+
+// A random (version 4) GUID for boot_next.
+Guid randomGuid() {
     Guid g{};
-    guidFromText(t, &g);
+    for (int i = 0; i < 4; i++) {
+        const uint32_t w = randomWord();
+        memcpy(&g[4 * i], &w, 4);
+    }
+    g[7] = (uint8_t)((g[7] & 0x0f) | 0x40);   // the version is in the third field, low byte first
+    g[8] = (uint8_t)((g[8] & 0x3f) | 0x80);
     return g;
 }
 
-// The SHA-256 of len bytes of the disk from offset.
-bool hashDisk(const Disk& d, uint64_t offset, uint64_t len, size_t chunk, std::string* hex,
-              const std::function<void(uint64_t)>& step, std::string* err) {
-    Sha256 sha;
-    std::vector<uint8_t> buf(chunk);
-    uint64_t doneBytes = 0;
-    while (doneBytes < len) {
-        const size_t n = (size_t)std::min<uint64_t>(chunk, len - doneBytes);
-        if (!d.read(offset + doneBytes, buf.data(), n, err)) return false;
-        sha.update(buf.data(), n);
-        doneBytes += n;
-        if (step) step(n);
+// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files.
+// keep: the notice a later settle still has to give.
+Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have, const Record& want) {
+    std::string err;
+    if (!have.same || have.value.encode() != want.encode()) {
+        if (!writeRecords(c->disk, want, &err)) return failed("io", err);
     }
-    *hex = sha.hex();
-    return true;
+    if (hasBootNext(c->gpt) || c->gpt.fromBackup() || !c->gpt.otherCopySame(c->disk)) {
+        if (!rereadTable(c->disk, &c->gpt, &err)) return failed("layout", err);
+        clearBootNext(&c->gpt);
+        if (!c->gpt.save(c->disk, &err)) return failed("io", err);
+    }
+    Folder folder;
+    const std::string games = gamesFolder(o);
+    if (!games.empty() && folder.open(games, false, nullptr)) {
+        folder.remove(kBackupName);
+        folder.remove(kNewName);
+    }
+    return done("", "");
 }
 
-bool hasOurName(const GptEntry& e, size_t i) { return e.used() && e.name == kNextNames[i]; }
-
-// Entries 7 to 9 may be used only by an earlier apply.
-bool nextEntriesFree(const Gpt& g, std::string* err) {
-    if (g.count() < kRootNextEntry) {
-        if (err) *err = "layout: the GPT has fewer than 9 entries";
-        return false;
-    }
-    for (size_t i = 0; i < 3; i++) {
-        const GptEntry& e = g.entry(kNextEntries[i]);
-        if (e.used() && !hasOurName(e, i)) {
-            if (err) *err = "layout: entry " + std::to_string(kNextEntries[i]) + " is in use (" + e.name + ")";
-            return false;
-        }
-    }
-    return true;
-}
-
-bool anyNextEntry(const Gpt& g) {
-    if (g.count() < kRootNextEntry) return false;
-    for (size_t i = 0; i < 3; i++) {
-        if (hasOurName(g.entry(kNextEntries[i]), i)) return true;
-    }
-    return false;
-}
-
-void clearNextEntries(Gpt& g) {
-    for (size_t i = 0; i < 3; i++) {
-        if (g.count() >= kNextEntries[i] && hasOurName(g.entry(kNextEntries[i]), i)) {
-            g.entry(kNextEntries[i]) = GptEntry();
-        }
-    }
-}
-
-// The table as it is now, read again just before it is changed and written back whole. D60firstboot
-// writes it too (the games entry made, then typed basic data once it has its filesystem): an older
-// copy written over that would undo it, and D60firstboot formats a games entry that is not typed
-// basic data. False when an entry the update rests on (1 to 3, 7 to 9) is no longer what *gpt says.
-bool rereadTable(const Disk& d, Gpt* gpt, std::string* err) {
-    Gpt now;
-    if (!now.load(d, err)) return false;
-    bool same = now.count() == gpt->count();
-    for (size_t n = 1; same && n <= kRootNextEntry; n++) {
-        if (n > 3 && n < kUbootNextEntry) continue;
-        const GptEntry& a = gpt->entry(n);
-        const GptEntry& b = now.entry(n);
-        if (!a.used() && !b.used()) continue;
-        same = a.type == b.type && a.firstLba == b.firstLba && a.lastLba == b.lastLba && a.name == b.name;
-    }
-    if (!same) {
-        *err = "layout: the system's entries changed meanwhile";
-        return false;
-    }
-    *gpt = now;
-    return true;
-}
-
-// Copies the new U-Boot over the running one. A copy left unfinished is a card that does not start,
-// so the source is read whole before the first write, only what differs is written (nothing, when a
-// power cut came after an earlier copy), and what does not read back right from the card is written
-// again, three times at most.
-bool copyUboot(Disk& disk, uint64_t from, uint64_t to, uint64_t bytes, size_t chunk, std::string* err) {
-    std::vector<uint8_t> want((size_t)bytes), have(chunk);
-    // False: what is read may be the kernel's copy of a write the card never got, here at first one
-    // of an earlier commit in this boot that was cut short.
-    bool flushed = disk.flush(err);
-    if (!disk.read(from, want.data(), want.size(), err)) return false;
-    for (int pass = 0; pass <= 3; pass++) {
-        bool same = true;
-        for (uint64_t off = 0; off < bytes; off += chunk) {
-            const size_t n = (size_t)std::min<uint64_t>(chunk, bytes - off);
-            if (flushed && disk.read(to + off, have.data(), n, err) && memcmp(have.data(), want.data() + off, n) == 0) {
-                continue;
+// The files that lead from the running system to `last`, the first one first: last itself when it is
+// whole or starts from the running system, else the steps in between that lie beside it.
+bool chainTo(const std::string& runningSha, const Options& o, std::unique_ptr<UpdateFile> last,
+             std::vector<std::unique_ptr<UpdateFile>>* chain) {
+    chain->clear();
+    const std::string dir = last->path.substr(0, last->path.rfind('/') + 1);
+    chain->push_back(std::move(last));
+    std::vector<std::unique_ptr<UpdateFile>> beside;
+    bool listed = false;
+    while (!chain->front()->m.whole && chain->front()->m.fromSha != runningSha) {
+        if (!listed) {
+            listed = true;
+            const std::string suffix = ".update.tar";
+            if (DIR* d = opendir(dir.c_str())) {
+                while (const struct dirent* e = readdir(d)) {
+                    const std::string n = e->d_name;
+                    if (n[0] == '.' || n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+                    std::unique_ptr<UpdateFile> u(new UpdateFile);
+                    if (openUpdateFile(dir + n, u.get(), nullptr) && !u->m.whole && u->m.device == o.device &&
+                        u->m.layout == chain->back()->m.layout) {
+                        beside.push_back(std::move(u));
+                    }
+                }
+                closedir(d);
             }
-            same = false;
-            if (pass < 3) (void)disk.write(to + off, want.data() + off, n, err);
         }
-        if (same) return true;
-        if (pass < 3) flushed = disk.flush(err);
+        const Manifest& want = chain->front()->m;
+        auto it = std::find_if(beside.begin(), beside.end(), [&](const std::unique_ptr<UpdateFile>& u) {
+            return u && u->m.rootSha == want.fromSha && u->m.rootSize == want.fromSize;
+        });
+        if (it == beside.end()) return false;
+        std::unique_ptr<UpdateFile> u = std::move(*it);   // each at most once, so this ends
+        chain->insert(chain->begin(), std::move(u));
     }
-    return false;
+    return true;
 }
-
-uint64_t toSysfs(uint64_t lba, uint32_t ss) { return lba * (ss / 512); }
 
 }  // namespace
 
-bool bootedTrial(const std::string& cmdline) {
-    std::istringstream in(cmdline);
-    std::string word;
-    while (in >> word) {
-        if (word == "thimsy.slot=next") return true;
-    }
-    return false;
-}
+bool bootedTrial(const std::string& cmdline) { return wordOf(cmdline, "thimsy.slot") == "next"; }
 
-bool computeSlots(const Gpt& gpt, std::vector<Slot>* out, std::string* err) {
-    out->clear();
-    const uint32_t ss = gpt.sectorSize();
-    uint64_t pair = kLayoutBaseBytes / ss;
-    for (const char* name : kRegions) {
-        const size_t n = gpt.find(name);
-        if (n == 0 || n > 3) {
-            if (err) *err = std::string("layout: no entry ") + name + " among entries 1 to 3";
-            return false;
-        }
-        const GptEntry& e = gpt.entry(n);
-        Slot s;
-        s.name = name;
-        s.entry = n;
-        s.pairFirst = pair;
-        s.sectors = e.sectors();
-        s.activeFirst = e.firstLba;
-        if (s.sectors == 0 || (e.firstLba != pair && e.firstLba != pair + s.sectors)) {
-            if (err) *err = std::string("layout: ") + name + " is in neither half of its pair at LBA " + std::to_string(pair);
-            return false;
-        }
-        s.spareFirst = e.firstLba == pair ? pair + s.sectors : pair;
-        out->push_back(s);
-        pair += 2 * s.sectors;
-    }
-    // Nothing else may sit in a pair (data starts right behind root's).
-    for (size_t i = 1; i <= gpt.count(); i++) {
-        const GptEntry& e = gpt.entry(i);
-        if (!e.used() || i <= 3) continue;
-        bool ours = false;
-        for (size_t k = 0; k < 3; k++) ours = ours || (i == kNextEntries[k] && hasOurName(e, k));
-        if (ours) continue;
-        if (e.firstLba < pair && e.lastLba >= (*out)[0].pairFirst) {
-            if (err) *err = "layout: entry " + std::to_string(i) + " (" + e.name + ") lies inside the A/B halves";
-            return false;
-        }
-    }
-    return true;
-}
-
-Outcome check(const Options& o, const std::string& file, bool hashImages, Manifest* manifest) {
-    Manifest m;
+Outcome check(const Options& o, const std::string& file, bool hashImages, UpdateFile* out) {
+    UpdateFile u;
     std::string err;
-    if (!openUpdateFile(file, &m, &err)) {
+    if (!openUpdateFile(file, &u, &err)) {
         const std::string reason = err.substr(0, err.find(':'));
         return failed(reason.empty() ? "format" : reason, err);
     }
+    const Manifest& m = u.m;
     if (o.device.empty() || m.device != o.device) {
         return failed("device", "the file is for " + m.device + ", this unit is " + (o.device.empty() ? "unknown" : o.device), m.version);
     }
     if (m.family != o.family) return failed("family", "the file is for family " + m.family, m.version);
     // The security audit's slot (TODO.md, "signed updates"): no scheme is known yet.
     if (m.signature != "none") return failed("signature", "signature scheme " + m.signature + " is not known here", m.version);
-    if (hashImages) {
-        const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return failed("nofile", std::string("cannot open the file: ") + strerror(errno), m.version);
-        std::vector<uint8_t> buf(o.chunk);
-        for (const ImageSpec& s : m.images) {
-            Sha256 sha;
-            uint64_t got = 0;
-            while (got < s.size) {
-                const size_t want = (size_t)std::min<uint64_t>(o.chunk, s.size - got);
-                const ssize_t n = pread(fd, buf.data(), want, (off_t)(s.offset + got));
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) {
-                    close(fd);
-                    return failed("damaged", "cannot read " + s.member, m.version);
-                }
-                sha.update(buf.data(), (size_t)n);
-                got += (uint64_t)n;
-            }
-            if (sha.hex() != s.sha256) {
-                close(fd);
-                return failed("damaged", s.member + " does not match its SHA-256", m.version);
-            }
-        }
-        close(fd);
+    const std::string layout = valueOf(readSmall(o.root + "/usr/share/thimsy/card-layout"), "layout");
+    if (layout.empty() || m.layout != layout) {
+        return failed("layout", "the file is for the card layout " + m.layout + ", this card has " + (layout.empty() ? "an unknown one" : layout), m.version);
     }
-    if (manifest) *manifest = m;
-    return done("", "the file is for this unit", m.version);
+    const std::string loader = wordOf(cmdline(o), "thimsy.loader");
+    if (m.loader > 0 && (uint32_t)atoi(loader.c_str()) < m.loader) {
+        return failed("loader", "the update needs loader " + std::to_string(m.loader) + ", this card has " + (loader.empty() ? "an unknown one" : loader), m.version);
+    }
+    if (hashImages) {
+        std::string sha;
+        if (!hashRange(*u.file, u.blocksOffset, u.blocksBytes, &sha, nullptr, &err) || sha != m.blocksSha) {
+            return failed("damaged", "the blocks do not match their SHA-256", m.version);
+        }
+        if (u.hasBoot && (!hashRange(*u.file, u.bootOffset, m.bootSize, &sha, nullptr, &err) || sha != m.bootSha)) {
+            return failed("damaged", "boot.img does not match its SHA-256", m.version);
+        }
+    }
+    const std::string version = m.version;
+    if (out) *out = std::move(u);
+    return done("", "the file is for this unit", version);
 }
 
 Outcome apply(const Options& o, const std::string& file) {
     report(o, "checking", 0);
-    Manifest m;
-    Outcome c = check(o, file, false, &m);
+    std::unique_ptr<UpdateFile> last(new UpdateFile);
+    const Outcome c = check(o, file, false, last.get());
     if (!c.ok) return c;
-    if (bootedTrial(readSmall(o.root + "/proc/cmdline"))) {
-        return failed("busy", "this boot is the trial of an update that is not yet the card's", m.version);
-    }
-    std::string path;
-    Outcome dp = diskPath(o, &path);
-    if (!dp.ok) return failed(dp.reason, dp.detail, m.version);
-    Disk disk;
+    const std::string v = c.version;
     std::string err;
-    if (!disk.open(path, true, &err)) return failed("io", err, m.version);
-    // An apply whose session ended goes on writing, and the new session knows nothing of it.
-    if (!disk.lock()) return failed("busy", "another thimsy-update is writing the card", m.version);
-    Gpt gpt;
-    if (!gpt.load(disk, &err)) return failed("layout", err, m.version);
-    std::vector<Slot> slots;
-    if (!computeSlots(gpt, &slots, &err) || !nextEntriesFree(gpt, &err)) return failed("layout", err, m.version);
-    const uint32_t ss = gpt.sectorSize();
+    OpenCard card;
+    const Outcome oc = openCard(o, &card);
+    if (!oc.ok) return failed(oc.reason, oc.detail, v);
+    const Shape& s = card.shape;
+    if (!runningRootIs(o, s)) return failed("layout", "the running system is not the card's system entry", v);
+    if (last->m.rootSize > s.rootBytes() || last->m.bootSize > s.halfBytes()) return failed("layout", "the update is larger than the card's entries", v);
 
-    // Never write the halves the running root is in.
-    uint64_t rootStart = 0;
-    if (!runningRootStart(o, &rootStart)) return failed("layout", "cannot tell where the running root starts", m.version);
-    for (const Slot& s : slots) {
-        const uint64_t a = toSysfs(s.spareFirst, ss), b = toSysfs(s.spareFirst + s.sectors, ss);
-        if (rootStart >= a && rootStart < b) {
-            return failed("busy", "the running root is in " + s.name + "'s spare half", m.version);
-        }
-    }
+    // An update that is still open, by the card's own word: this start may well not be its trial.
+    RecordPair records;
+    if (!readRecords(card.disk, &records, &err)) return failed("io", err, v);
+    if (records.value.step == Step::Trial && bootedTrial(cmdline(o))) return failed("busy", "this start is the trial of an update", v);
+    if (records.value.step == Step::Writing || records.value.step == Step::Restoring) return failed("busy", "an update is being written", v);
+    struct stat st;
+    if (lstat((o.root + "/storage/.factory-reset").c_str(), &st) == 0) return failed("reset", "a reset waits for the next start", v);
+    if (readPower(o.root).tooLow(kApplyBattery)) return failed("battery", "the battery is under 30 % and no charger is there", v);
+    const std::string games = gamesFolder(o);
+    if (games.empty()) return failed("nodrive", "the card's games drive is not there to write to", v);
 
-    // What to write: each image into its region's spare; U-Boot only when it changed.
-    struct Job {
-        const ImageSpec* spec;
-        const Slot* slot;
-        size_t index;
-    };
-    std::vector<Job> jobs;
-    for (size_t i = 0; i < 3; i++) {
-        const ImageSpec* spec = m.image(kRegions[i]);
-        if (!spec) continue;
-        const Slot& s = slots[i];
-        if (spec->size > s.sectors * ss) {
-            return failed("space", spec->member + " is larger than the " + s.name + " entry", m.version);
-        }
-        if (i == 0) {
-            std::string have;
-            if (!hashDisk(disk, s.activeFirst * ss, spec->size, o.chunk, &have, nullptr, &err)) {
-                return failed("io", err, m.version);
-            }
-            if (have == spec->sha256) {
-                say(o, "U-Boot is unchanged; not written");
-                continue;
-            }
-        }
-        jobs.push_back(Job{spec, &s, i});
-    }
-    uint64_t total = 0;
-    for (const Job& j : jobs) total += 2 * j.spec->size;
+    // The running system: its length is the EROFS's own (the card's record of it), and its SHA-256.
+    const Disk& disk = card.disk;
+    const uint64_t rootAt = s.root * s.sectorSize;
+    uint8_t super[128];
+    if (!disk.read(rootAt + 1024, super, sizeof super, &err)) return failed("io", err, v);
+    const auto le32 = [&](size_t at) { return (uint32_t)super[at] | (uint32_t)super[at + 1] << 8 | (uint32_t)super[at + 2] << 16 | (uint32_t)super[at + 3] << 24; };
+    if (le32(0) != 0xe0f5e1e2u || super[12] != 12) return failed("layout", "the system entry holds no EROFS with 4 KiB blocks", v);
+    const uint64_t oldSize = (uint64_t)le32(36) * kBlockBytes;
+    if (oldSize == 0 || oldSize > s.rootBytes()) return failed("layout", "the system's length", v);
 
-    // Before the first write: a file that went away with its drive costs no waiting trial.
-    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return failed("nofile", std::string("cannot open the file: ") + strerror(errno), m.version);
-    std::unique_ptr<int, void (*)(int*)> closer(new int(fd), [](int* p) {
-        close(*p);
-        delete p;
-    });
-
-    // An earlier trial that never booted goes first, so a power cut from here on leaves a card that
-    // boots its current system: the record, then the entries.
-    Record old;
-    if (!readRecord(disk, &old, &err)) return failed("io", err, m.version);
-    if (old.state != RecordState::None || anyNextEntry(gpt)) {
-        Record none;
-        none.version = old.version;
-        if (!writeRecord(disk, none, &err)) return failed("io", err, m.version);
-        if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, m.version);
-        clearNextEntries(gpt);
-        if (!gpt.save(disk, &err)) return failed("io", err, m.version);
-        say(o, "an earlier update that had not been started was dropped");
-    }
-
-    uint64_t progressed = 0;
+    uint64_t total = oldSize, moved = 0;
     int lastPct = -1;
-    auto step = [&](uint64_t n, const char* state) {
-        progressed += n;
-        const int pct = total ? (int)std::min<uint64_t>(99, progressed * 100 / total) : 99;
-        if (pct != lastPct) {
-            lastPct = pct;
-            report(o, state, pct);
-        }
+    const auto step = [&](const char* state) {
+        return [&, state](uint64_t n) {
+            moved += n;
+            const int pct = (int)std::min<uint64_t>(99, moved * 100 / total);
+            if (pct != lastPct) {
+                lastPct = pct;
+                report(o, state, pct);
+            }
+        };
     };
-    std::vector<uint8_t> buf(o.chunk);
-    for (const Job& j : jobs) {
-        say(o, "writing " + j.spec->member + " into " + j.slot->name + "'s spare half at LBA " + std::to_string(j.slot->spareFirst));
-        Sha256 sha;
-        uint64_t got = 0;
-        while (got < j.spec->size) {
-            const size_t want = (size_t)std::min<uint64_t>(o.chunk, j.spec->size - got);
-            const ssize_t n = pread(fd, buf.data(), want, (off_t)(j.spec->offset + got));
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) return failed("damaged", "cannot read " + j.spec->member, m.version);
-            sha.update(buf.data(), (size_t)n);
-            if (!disk.write(j.slot->spareFirst * ss + got, buf.data(), (size_t)n, &err)) return failed("io", err, m.version);
-            got += (uint64_t)n;
-            step((uint64_t)n, "writing");
-        }
-        if (sha.hex() != j.spec->sha256) {
-            return failed("damaged", j.spec->member + " does not match its SHA-256", m.version);
-        }
+    // What the files say of themselves before anything is made: the bar's length needs it.
+    total = 3 * oldSize + 2 * last->m.rootSize + 2 * last->m.bootSize;
+    std::string oldSha;
+    if (!hashRange(disk, rootAt, oldSize, &oldSha, step("checking"), &err)) return failed("io", err, v);
+    const std::string newest = last->m.fromVersion;
+    std::vector<std::unique_ptr<UpdateFile>> chain;
+    if (!chainTo(oldSha, o, std::move(last), &chain)) {
+        return failed("start:" + newest, "no way from the running system (" + oldSha + ") to the update", v);
     }
-    if (!disk.flush(&err)) return failed("io", err, m.version);
-    for (const Job& j : jobs) {
-        std::string back;
-        if (!hashDisk(disk, j.slot->spareFirst * ss, j.spec->size, o.chunk, &back,
-                      [&](uint64_t n) { step(n, "verifying"); }, &err)) {
-            return failed("io", err, m.version);
+    const Manifest& to = chain.back()->m;
+    const bool whole = chain.front()->m.whole;
+    if (!whole && chain.front()->m.fromSize != oldSize) return failed("start:" + newest, "the running system has another length", v);
+    if (to.rootSha == oldSha) say(o, "the update is the running version: its files are written again");
+    for (size_t i = 0; i < chain.size(); i++) {
+        const UpdateFile& u = *chain[i];
+        std::string sha;
+        if (!hashRange(*u.file, u.blocksOffset, u.blocksBytes, &sha, nullptr, &err) || sha != u.m.blocksSha) {
+            return failed("damaged", u.path + ": the blocks do not match their SHA-256", v);
         }
-        if (back != j.spec->sha256) return failed("readback", j.slot->name + "'s spare half reads back different", m.version);
     }
 
-    // Name the new halves in the table as it is after these minutes, then start the trial.
-    if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, m.version);
-    uint32_t flags = 0;
-    for (const Job& j : jobs) {
-        const GptEntry& active = gpt.entry(j.slot->entry);
-        GptEntry e;
-        e.type = active.type;
-        e.unique = randomGuid();
-        e.firstLba = j.slot->spareFirst;
-        e.lastLba = j.slot->spareFirst + j.slot->sectors - 1;
-        e.name = kNextNames[j.index];
-        gpt.entry(kNextEntries[j.index]) = e;
-        flags |= kRegionFlags[j.index];
+    // The boot half: the newest file that has one, else the running one, which then must be the one meant.
+    const UpdateFile* boot = nullptr;
+    for (const auto& u : chain) {
+        if (u->hasBoot) boot = u.get();
     }
-    if (!(flags & kFlagBoot) || !(flags & kFlagRoot)) return failed("format", "boot and root were not both written", m.version);
-    if (!gpt.save(disk, &err)) return failed("io", err, m.version);
+    const Disk& bootFrom = boot ? *boot->file : disk;
+    const uint64_t bootAt = boot ? boot->bootOffset : s.runningHalf * s.sectorSize;
+    std::string bootSha;
+    if (!boot && bootImageBytes(disk, s.runningHalf, s.halfBytes(), s.sectorSize) != to.bootSize) {
+        return failed("start:" + newest, "the running boot half is not the one the update starts from", v);
+    }
+    if (!hashRange(bootFrom, bootAt, to.bootSize, &bootSha, nullptr, &err) || bootSha != to.bootSha) {
+        return boot ? failed("damaged", "boot.img does not match its SHA-256", v)
+                    : failed("start:" + newest, "the running boot half is not the one the update starts from", v);
+    }
+
+    // The new system's map over the old one and the blocks of every file, renumbered.
+    std::vector<BlockMap> maps;
+    for (const auto& u : chain) maps.push_back(u->map);
+    const std::vector<Origin> origins = mergeMaps(maps);
+    BlockMap map;
+    uint32_t own = 0;
+    for (const Origin& at : origins) {
+        const bool isOwn = at.file >= 0;
+        const uint32_t block = isOwn ? own++ : at.block;
+        if (!map.empty() && map.back().own == isOwn && map.back().first + map.back().count == block) map.back().count++;
+        else map.push_back(Run{block, 1, isOwn});
+    }
+    const std::vector<uint8_t> head = newFileHead(map, own, to.rootSize);
+    const uint64_t newSize = head.size() + (uint64_t)own * kBlockBytes;
+    const bool backup = !o.withoutBackup;
+    if (!backup && !whole) return failed("start:" + newest, "without a backup only a whole update can be installed", v);
+
+    // From here on the card is written. What an earlier update left goes first, so a power cut leaves a
+    // card that starts its system, with nothing waiting.
+    Record idle;
+    const Outcome t = tidy(o, &card, records, idle);
+    if (!t.ok) return failed(t.reason, t.detail, v);
+    Folder folder;
+    uint64_t room = 0;
+    if (!folder.open(games, true, &err) || !folder.freeBytes(&room)) return failed("nodrive", err, v);
+    const uint64_t need = newSize + (backup ? oldSize : 0) + kDriveSpare;
+    if (room < need) {
+        const auto mb = [](uint64_t n) { return std::to_string((n + 999999) / 1000000); };
+        // Room for the update alone: the user may do without the way back.
+        if (whole && backup && room >= newSize + kDriveSpare) return failed("nobackup", "room for the update and not for the old system", v);
+        return failed("space:" + mb(need) + ":" + mb(need - room), "the games drive is too full", v);
+    }
+
     Record r;
-    r.state = RecordState::Trial;
-    r.tries = kTrialBoots;
-    r.flags = flags;
-    r.version = m.version;
+    std::vector<uint8_t> buf(kChunk);
+    if (backup) {
+        const std::unique_ptr<Disk> bak = folder.make(kBackupName, &err);
+        if (!bak) return failed("io", err, v);
+        for (uint64_t at = 0; at < oldSize;) {
+            const size_t n = (size_t)std::min<uint64_t>(kChunk, oldSize - at);
+            if (!disk.read(rootAt + at, buf.data(), n, &err) || !bak->write(at, buf.data(), n, &err)) return failed("io", err, v);
+            at += n;
+            step("writing")(n);
+        }
+        if (!bak->flush(&err)) return failed("io", err, v);
+        r.flags |= kFlagBackup;
+    }
+    const std::unique_ptr<Disk> made = folder.make(kNewName, &err);
+    if (!made || !made->write(0, head.data(), head.size(), &err)) return failed("io", err, v);
+    Sha256 newSha;
+    newSha.update(head.data(), head.size());
+    uint64_t at = head.size();
+    for (size_t i = 0; i < origins.size();) {
+        if (origins[i].file < 0) {
+            i++;
+            continue;
+        }
+        size_t n = 1;
+        while (i + n < origins.size() && n < kChunk / kBlockBytes && origins[i + n].file == origins[i].file &&
+               origins[i + n].block == origins[i].block + n) {
+            n++;
+        }
+        const UpdateFile& u = *chain[(size_t)origins[i].file];
+        if (!u.file->read(u.blocksOffset + (uint64_t)origins[i].block * kBlockBytes, buf.data(), n * kBlockBytes, &err)) {
+            return failed("damaged", err, v);
+        }
+        if (!made->write(at, buf.data(), n * kBlockBytes, &err)) return failed("io", err, v);
+        newSha.update(buf.data(), n * kBlockBytes);
+        at += n * kBlockBytes;
+        i += n;
+        step("writing")(n * kBlockBytes);
+    }
+    if (!made->flush(&err) || !folder.sync(&err)) return failed("io", err, v);
+
+    // Read both back from the card, and build the new system once without writing it.
+    std::string sha;
+    std::unique_ptr<Disk> bakBack, newBack;
+    if (backup) {
+        bakBack = folder.read(kBackupName, &err);
+        if (!bakBack || !hashRange(*bakBack, 0, oldSize, &sha, step("verifying"), &err)) return failed("io", err, v);
+        if (sha != oldSha) return failed("readback", "system.bak reads back different", v);
+    }
+    newBack = folder.read(kNewName, &err);
+    if (!newBack) return failed("io", err, v);
+    const std::string newHex = newSha.hex();
+    if (!hashRange(*newBack, 0, newSize, &sha, nullptr, &err)) return failed("io", err, v);
+    if (sha != newHex) return failed("readback", "system.new reads back different", v);
+    const SystemReader built(map, bakBack.get(), newBack.get(), head.size(), to.rootSize);
+    Sha256 all;
+    for (uint64_t off = 0; off < to.rootSize;) {
+        const size_t n = (size_t)std::min<uint64_t>(kChunk, to.rootSize - off);
+        if (!built.read(off, buf.data(), n, &err)) return failed("io", err, v);
+        all.update(buf.data(), n);
+        off += n;
+        step("verifying")(n);
+    }
+    if (all.hex() != to.rootSha) return failed("damaged", "the new system is not the manifest's", v);
+
+    // The boot half that is not in use, and its name in the table as it is after these minutes.
+    if (!copyToCard(card.disk, s.otherHalf * s.sectorSize, bootFrom, bootAt, to.bootSize, to.bootSha, step("verifying"), &err)) {
+        return failed("readback", err, v);
+    }
+    if (!rereadTable(card.disk, &card.gpt, &err)) return failed("layout", err, v);
+    GptEntry next;
+    next.type = card.gpt.entry(kBootEntry).type;
+    next.unique = randomGuid();
+    next.firstLba = s.otherHalf;
+    next.lastLba = s.otherHalf + s.halfSectors - 1;
+    next.name = kBootNextName;
+    card.gpt.entry(kBootNextEntry) = next;
+    if (!card.gpt.save(card.disk, &err)) return failed("io", err, v);
+
+    r.enter(Step::Ready);
+    r.nonce = randomWord();
+    if (whole) r.flags |= kFlagWhole;
+    r.oldHalf = (uint32_t)s.runningHalf;
+    r.newHalf = (uint32_t)s.otherHalf;
+    r.bakSize = oldSize;
+    r.bakSha = oldSha;
+    r.newSize = newSize;
+    r.newSha = newHex;
+    r.rootSize = to.rootSize;
+    r.rootSha = to.rootSha;
+    r.bootSize = to.bootSize;
+    r.bootSha = to.bootSha;
+    r.fromVersion = o.version;
+    r.version = v;
+    r.language = o.language;
     r.bootId = bootId(o);
-    if (!writeRecord(disk, r, &err)) return failed("io", err, m.version);
-    say(o, "update " + m.version + " is ready: the next boot tries it");
+    if (!writeRecords(card.disk, r, &err)) return failed("io", err, v);
+    say(o, "update " + v + " is prepared: the next start installs it");
     report(o, "ready", 100);
-    return done("ready", "written and read back", m.version);
+    return done("ready", "prepared and read back", v);
 }
 
 Outcome commit(const Options& o) {
-    if (!bootedTrial(readSmall(o.root + "/proc/cmdline"))) return done("none", "not a trial boot");
-    std::string path;
-    Outcome dp = diskPath(o, &path);
-    if (!dp.ok) return dp;
-    Disk disk;
+    if (!bootedTrial(cmdline(o))) return done("none", "not a start on trial");
+    OpenCard c;
+    const Outcome oc = openCard(o, &c);
+    if (!oc.ok) return oc;
     std::string err;
-    if (!disk.open(path, true, &err)) return failed("io", err);
-    if (!disk.lock()) return done("none", "another thimsy-update is at work");
-    Gpt gpt;
-    if (!gpt.load(disk, &err)) return failed("layout", err);
-    std::vector<Slot> slots;
-    if (!computeSlots(gpt, &slots, &err)) return failed("layout", err);
-    if (gpt.count() < kRootNextEntry || !hasOurName(gpt.entry(kBootNextEntry), 1) ||
-        !hasOurName(gpt.entry(kRootNextEntry), 2)) {
-        return done("none", "no boot_next and root_next: already committed");
-    }
-    const uint32_t ss = gpt.sectorSize();
-    uint64_t rootStart = 0;
-    if (!runningRootStart(o, &rootStart) || rootStart != toSysfs(gpt.entry(kRootNextEntry).firstLba, ss)) {
-        return failed("busy", "the running root is not root_next");
-    }
-    Record r;
-    if (!readRecord(disk, &r, &err)) return failed("io", err);
+    RecordPair records;
+    if (!readRecords(c.disk, &records, &err)) return failed("io", err);
+    Record r = records.value;
+    if (r.step != Step::Trial) return done("none", "no update on trial: already kept");
+    if (!runningRootIs(o, c.shape)) return failed("busy", "the running system is not the card's");
     report(o, "committing", 0);
-
-    // U-Boot's entry moves only where the SPL follows it (linux/docs/update.md, check U1).
-    // Otherwise a changed U-Boot is copied over the running one first, before the table changes,
-    // the one step with no way back: a copy that fails leaves the trial and uboot_next in place, so
-    // the next trial boot's first frame tries it again; a power cut after the copy and before the
-    // table is saved gives another trial boot, whose commit finds nothing left to copy.
-    const bool newUboot = hasOurName(gpt.entry(kUbootNextEntry), 0);
-    const GptEntry ubootNext = gpt.entry(kUbootNextEntry);
-    const Slot& ub = slots[0];
-    if (newUboot && !o.splFollowsUbootEntry) {
-        say(o, "copying the new U-Boot over the running one");
-        err.clear();
-        if (!copyUboot(disk, ubootNext.firstLba * ss, ub.activeFirst * ss, ub.sectors * ss, o.chunk, &err)) {
-            if (!err.empty()) return failed("io", err, r.version);
-            return failed("readback", "the copied U-Boot reads back different", r.version);
-        }
+    if (++r.good < kGoodStarts) {
+        r.tries = kTrialBoots;
+        if (!writeRecords(c.disk, r, &err)) return failed("io", err, r.version);
+        return done("none", "one more good start is needed", r.version);
     }
-
-    // Then the table: from now on the card boots the new system by its plain names.
-    if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, r.version);
-    for (size_t i = 1; i < 3; i++) {
-        GptEntry& active = gpt.entry(slots[i].entry);
-        const GptEntry& next = gpt.entry(kNextEntries[i]);
-        active.firstLba = next.firstLba;
-        active.lastLba = next.lastLba;
+    // The table first: with boot_next gone the loader starts the card's system whatever the record says.
+    if (hasBootNext(c.gpt)) {
+        if (!rereadTable(c.disk, &c.gpt, &err)) return failed("layout", err, r.version);
+        const GptEntry next = c.gpt.entry(kBootNextEntry);
+        c.gpt.entry(kBootEntry).firstLba = next.firstLba;
+        c.gpt.entry(kBootEntry).lastLba = next.lastLba;
+        clearBootNext(&c.gpt);
+        if (!c.gpt.save(c.disk, &err)) return failed("io", err, r.version);
     }
-    if (newUboot && o.splFollowsUbootEntry) {
-        GptEntry& active = gpt.entry(ub.entry);
-        active.firstLba = ubootNext.firstLba;
-        active.lastLba = ubootNext.lastLba;
-    }
-    clearNextEntries(gpt);
-    if (!gpt.save(disk, &err)) return failed("io", err, r.version);
-    Record none;
-    none.version = r.version;
-    if (!writeRecord(disk, none, &err)) return failed("io", err, r.version);
+    const Outcome t = tidy(o, &c, records, Record());
+    if (!t.ok) return failed(t.reason, t.detail, r.version);
     say(o, "update " + r.version + " is now the card's system");
     report(o, "installed", 100);
-    return done("installed", "committed", r.version);
+    return done("installed", "kept", r.version);
 }
 
 Outcome settle(const Options& o) {
-    if (bootedTrial(readSmall(o.root + "/proc/cmdline"))) return done("none", "a trial boot: commit's work");
-    std::string path;
-    Outcome dp = diskPath(o, &path);
-    if (!dp.ok) return dp;
-    Disk disk;
+    if (bootedTrial(cmdline(o))) return done("none", "a start on trial: commit's work");
+    OpenCard c;
+    const Outcome oc = openCard(o, &c);
+    if (!oc.ok) return oc.reason == "busy" ? done("none", oc.detail) : oc;
     std::string err;
-    if (!disk.open(path, true, &err)) return failed("io", err);
-    if (!disk.lock()) return done("none", "another thimsy-update is at work");
-    Record r;
-    if (!readRecord(disk, &r, &err)) return failed("io", err);
-    Gpt gpt;
-    if (!gpt.load(disk, &err)) return failed("layout", err);
-    const bool entries = anyNextEntry(gpt);
-    if (r.state == RecordState::None && !entries) return done("none", "no update pending");
-    // A trial written in this boot is waiting for the reboot that starts it.
-    if (r.state == RecordState::Trial && !r.bootId.empty() && r.bootId == bootId(o)) {
-        return done("none", "an update waits for the next boot");
+    RecordPair records;
+    if (!readRecords(c.disk, &records, &err)) return failed("io", err);
+    const Record& r = records.value;
+    // An update prepared in this start waits for the restart that installs it.
+    if (r.step == Step::Ready && !r.bootId.empty() && r.bootId == bootId(o)) return done("none", "an update waits for the next start", r.version);
+    Result result = r.step == Step::Idle ? r.result : Result::None;
+    if (r.step == Step::Ready) result = Result::NotInstalled;   // its three starts went by without the start system
+    if (r.step == Step::Trial) result = hasBootNext(c.gpt) ? Result::RolledBack : Result::Installed;   // kept, and cut before the record
+    const std::string version = r.version;
+    const Outcome t = tidy(o, &c, records, Record());
+    if (!t.ok) return failed(t.reason, t.detail, version);
+    switch (result) {
+        case Result::Installed: return done("installed", "kept", version);
+        case Result::RolledBack: return done("rolled-back", "it did not start", version);
+        case Result::NotInstalled: return done("not-installed", "it was not installed", version);
+        case Result::None: break;
     }
-    const bool tried = r.state == RecordState::Failed || (r.state == RecordState::Trial && entries);
-    Record none;
-    none.version = r.version;
-    if (r.state != RecordState::None && !writeRecord(disk, none, &err)) return failed("io", err, r.version);
-    if (entries) {
-        if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, r.version);
-        clearNextEntries(gpt);
-        if (!gpt.save(disk, &err)) return failed("io", err, r.version);
-    }
-    if (!tried) return done("none", "a stale record or stale entries were cleared", r.version);
-    say(o, "update " + r.version + " did not start; the card keeps its system");
-    return done("rolled-back", r.state == RecordState::Failed ? "three boots failed" : "the trial was never booted", r.version);
+    return done("none", "nothing to say", version);
 }
 
 std::string status(const Options& o) {
     std::ostringstream out;
-    std::string path;
-    Outcome dp = diskPath(o, &path);
-    if (!dp.ok) {
-        out << "error=" << dp.reason << "\n";
-        return out.str();
-    }
+    std::string path, err;
+    const Outcome dp = diskPath(o, &path);
+    if (!dp.ok) return "error=" + dp.reason + "\n";
     Disk disk;
-    std::string err;
     Gpt gpt;
-    if (!disk.open(path, false, &err) || !gpt.load(disk, &err)) {
-        out << "error=" << err << "\n";
-        return out.str();
-    }
+    if (!disk.open(path, false, &err) || !gpt.load(disk, &err)) return "error=" + err + "\n";
     out << "disk=" << path << "\n";
-    std::vector<Slot> slots;
-    if (computeSlots(gpt, &slots, &err)) {
-        for (const Slot& s : slots) {
-            out << s.name << ".half=" << (s.activeIsSecond() ? "b" : "a") << "\n";
-            out << s.name << ".active_lba=" << s.activeFirst << "\n";
-            out << s.name << ".spare_lba=" << s.spareFirst << "\n";
-        }
+    Shape s;
+    if (readShape(gpt, &s, &err)) {
+        out << "boot.half=" << (s.runningHalf < s.otherHalf ? "a" : "b") << "\nboot.lba=" << s.runningHalf << "\nroot.lba=" << s.root
+            << "\nroot.mib=" << (s.rootBytes() >> 20) << "\n";
     } else {
         out << "layout=" << err << "\n";
     }
-    for (size_t i = 0; i < 3; i++) {
-        if (gpt.count() >= kNextEntries[i] && hasOurName(gpt.entry(kNextEntries[i]), i)) {
-            out << kNextNames[i] << "_lba=" << gpt.entry(kNextEntries[i]).firstLba << "\n";
-        }
+    out << "boot_next=" << (hasBootNext(gpt) ? 1 : 0) << "\ntables=" << (gpt.otherCopySame(disk) ? "same" : "differ") << "\n";
+    RecordPair p;
+    if (readRecords(disk, &p, &err)) {
+        out << "record.copies=" << (p.same ? "same" : p.goodA && p.goodB ? "differ" : p.any() ? "one" : "none") << "\n"
+            << "record.step=" << stepName(p.value.step) << "\nrecord.go=" << p.value.go << "\nrecord.tries=" << p.value.tries
+            << "\nrecord.version=" << p.value.version << "\n";
     }
-    Record r;
-    if (readRecord(disk, &r, &err)) {
-        static const char* const kStates[] = {"none", "trial", "failed"};
-        out << "record.state=" << kStates[(int)r.state] << "\n";
-        out << "record.tries=" << r.tries << "\n";
-        out << "record.version=" << r.version << "\n";
-    }
-    out << "trial_boot=" << (bootedTrial(readSmall(o.root + "/proc/cmdline")) ? 1 : 0) << "\n";
+    out << "trial_boot=" << (bootedTrial(cmdline(o)) ? 1 : 0) << "\n";
     return out.str();
 }
 

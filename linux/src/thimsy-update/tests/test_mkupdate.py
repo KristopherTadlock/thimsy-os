@@ -1,118 +1,133 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Thimsy OS contributors
-"""tools/mkupdate.py: the update file thimsy-update reads (linux/docs/update.md).
+"""tools/mkupdate.py: the update file it writes is the one docs/update.md describes, a step makes the
+new system from the old one, and a rebuild gives the same bytes. updater_test.cpp installs a file it
+wrote."""
 
-Checks the archive at the byte level the C++ reader relies on (src/UpdateFile.cpp: ustar magic,
-the header checksum, octal sizes, data on 512-byte boundaries, "manifest" first), the manifest's
-keys, a rebuild giving the same bytes, the size limits from genimage.cfg, and --read finding a
-damaged image. Run: py -3.12 -B -m unittest discover -s linux/src/thimsy-update/tests -p "test_*.py"
-"""
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+import random
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import List
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
 
 import mkupdate  # noqa: E402
 
+B = mkupdate.BLOCK
+
 
 def octal(field: bytes) -> int:
-    digits = field.split(b"\0", 1)[0].strip()
-    return int(digits, 8)
+    return int(field.split(b"\0", 1)[0].strip(), 8)
 
 
 class MkUpdateTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
-        self.files = {}
-        for name, size in (("uboot", 3000), ("boot", 70000), ("root", 200001)):
-            p = self.dir / (name + ".bin")
-            p.write_bytes(bytes((i * 7 + len(name)) & 0xFF for i in range(size)))
-            self.files[name] = str(p)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        rnd = random.Random(7)
+        self.blocks = [bytes(rnd.getrandbits(8) for _ in range(64)) * (B // 64) for _ in range(60)]
 
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
+    def file(self, name: str, data: bytes) -> str:
+        (self.dir / name).write_bytes(data)
+        return str(self.dir / name)
 
-    def make(self, out: str, **kw) -> int:
-        args = ["--device", "anbernic-rg-arc-d", "--family", "rk3566", "--version", "0.2.0",
-                "--release", "test 49", "--commit", "abcdef1",
-                "--boot", self.files["boot"], "--root", self.files["root"], "-o", out]
-        if kw.get("uboot", True):
-            args += ["--uboot", self.files["uboot"]]
-        args += kw.get("extra", [])
-        return mkupdate.main(args)
+    def whole(self, version: str, blocks: List[bytes], boot: bytes = b"boot" * 900, extra: List[str] = []) -> str:
+        out = str(self.dir / (version + ".update.tar"))
+        self.assertEqual(0, mkupdate.main(
+            ["whole", "--device", "anbernic-rg-arc-d", "--family", "rk3566", "--layout", "rk3566-1", "--version", version,
+             "--release", "test 49", "--commit", "abcdef1", "--boot", self.file("boot", boot),
+             "--root", self.file("root", b"".join(blocks)), "-o", out] + extra))
+        return out
+
+    def step(self, old: str, new: str) -> str:
+        out = str(self.dir / "step.update.tar")
+        self.assertEqual(0, mkupdate.main(["step", "--from", old, "--to", new, "-o", out]))
+        return out
 
     def test_layout_the_reader_relies_on(self) -> None:
-        out = str(self.dir / "u.update.tar")
-        self.assertEqual(0, self.make(out))
-        data = Path(out).read_bytes()
+        boot = b"boot" * 900
+        data = Path(self.whole("0.2.0", self.blocks, boot)).read_bytes()
         off = 0
-        names = []
-        while True:
+        members = []
+        while data[off:off + 512] != bytes(512):
             h = data[off:off + 512]
-            if h == bytes(512):
-                break
             self.assertEqual(b"ustar", h[257:262])
-            want = octal(h[148:156])
-            self.assertEqual(want, sum(h[:148]) + 8 * 32 + sum(h[156:]))
+            self.assertEqual(octal(h[148:156]), sum(h[:148]) + 8 * 32 + sum(h[156:]))
             self.assertIn(h[156:157], (b"0", b"\0"))
             size = octal(h[124:136])
-            name = h[:100].split(b"\0", 1)[0].decode()
-            names.append((name, off + 512, size))
+            members.append((h[:100].split(b"\0", 1)[0].decode(), data[off + 512:off + 512 + size]))
             off += 512 + (size + 511) // 512 * 512
-        self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], [n for n, _, _ in names])
-        manifest = data[names[0][1]:names[0][1] + names[0][2]].decode()
-        kv = mkupdate.parse_manifest(manifest)
-        self.assertEqual("1", kv["format"])
-        self.assertEqual("anbernic-rg-arc-d", kv["device"])
-        self.assertEqual("rk3566", kv["family"])
-        self.assertEqual("none", kv["signature"])
-        self.assertEqual("test 49", kv["release"])
-        for (name, member), (mname, start, size) in zip(mkupdate.IMAGES, names[1:]):
-            self.assertEqual(member, mname)
-            self.assertEqual(0, start % 512)
-            body = data[start:start + size]
-            self.assertEqual(str(size), kv["image.%s.size" % name])
-            self.assertEqual(hashlib.sha256(body).hexdigest(), kv["image.%s.sha256" % name])
-            self.assertEqual(Path(self.files[name]).read_bytes(), body)
+        self.assertEqual(list(mkupdate.MEMBERS), [n for n, _ in members])
+        kv = mkupdate.parse_manifest(members[0][1].decode())
+        root = b"".join(self.blocks)
+        self.assertEqual({"format": "2", "kind": "whole", "layout": "rk3566-1", "signature": "none", "release": "test 49",
+                          "root.size": str(len(root)), "boot.size": str(len(boot))},
+                         {k: kv.get(k) for k in ("format", "kind", "layout", "signature", "release", "root.size", "boot.size")})
+        self.assertEqual((boot, root), (members[2][1], members[3][1]))
+        self.assertEqual(bytes([0, 0, 0, 0, 60, 0, 0, 0x80]), members[1][1])
+        for key, body in (("root", root), ("boot", boot), ("root.map", members[1][1]), ("root.blocks", root)):
+            self.assertEqual(hashlib.sha256(body).hexdigest(), kv[key + ".sha256"])
 
-    def test_rebuild_is_byte_identical_and_read_checks_it(self) -> None:
-        a, b = str(self.dir / "a.tar"), str(self.dir / "b.tar")
-        os.environ["SOURCE_DATE_EPOCH"] = "1764547200"
-        try:
-            self.assertEqual(0, self.make(a, uboot=False))
-            self.assertEqual(0, self.make(b, uboot=False))
-        finally:
-            del os.environ["SOURCE_DATE_EPOCH"]
-        self.assertEqual(Path(a).read_bytes(), Path(b).read_bytes())
-        kv, problems = mkupdate.read(a)
+    def test_a_step_holds_only_what_is_new_and_makes_the_new_system(self) -> None:
+        old = self.blocks[:50]
+        new = self.blocks[50:53] + old[:20] + [self.blocks[51]] + old[30:] + old[5:8]     # moved, repeated, dropped
+        a, b = self.whole("0.1.0", old), self.whole("0.2.0", new)
+        step = self.step(a, b)
+        kv, problems = mkupdate.read(step)
         self.assertEqual([], problems)
-        self.assertNotIn("image.uboot.file", kv)
-        # One byte of root changed: --read finds it.
-        data = bytearray(Path(a).read_bytes())
-        idx = bytes(data).rfind(b"root.erofs")
-        self.assertGreater(idx, 0)
-        root_start = idx + 512
-        data[root_start + 10] ^= 0xFF
-        Path(a).write_bytes(bytes(data))
-        _, problems = mkupdate.read(a)
-        self.assertTrue(any("root.erofs" in p for p in problems), problems)
+        self.assertEqual("thimsy-linux-0.1.0-to-0.2.0-anbernic-rg-arc-d.update.tar", mkupdate.file_name(kv))
+        tar, _kv, members = mkupdate._open(step, False)
+        tar.close()
+        self.assertEqual(3 * B, members["root.blocks"].size)
+        self.assertNotIn("boot.img", members)      # it did not change
+        out = io.BytesIO()
+        self.assertEqual(kv["root.sha256"], mkupdate.rebuild(step, self.file("old", b"".join(old)), out))
+        self.assertEqual(b"".join(new), out.getvalue())
+
+    def test_a_changed_boot_half_goes_with_the_step(self) -> None:
+        step = self.step(self.whole("0.1.0", self.blocks), self.whole("0.2.0", self.blocks, b"other" * 700))
+        tar, _kv, members = mkupdate._open(step, False)
+        with tar:
+            self.assertEqual(b"other" * 700, tar.extractfile(members["boot.img"]).read())
+            self.assertEqual(0, members["root.blocks"].size)
+
+    def test_rebuild_is_byte_identical_and_read_finds_a_changed_byte(self) -> None:
+        old = self.blocks[:50]
+        os.environ["SOURCE_DATE_EPOCH"] = "1764547200"
+        self.addCleanup(os.environ.pop, "SOURCE_DATE_EPOCH")
+        first = {}
+        for _ in range(2):
+            a, b = self.whole("0.1.0", old), self.whole("0.2.0", self.blocks)
+            for name, path in (("whole", a), ("step", self.step(a, b))):
+                self.assertEqual(first.setdefault(name, Path(path).read_bytes()), Path(path).read_bytes())
+        for name, data in first.items():
+            damaged = bytearray(data)
+            damaged[bytes(data).rfind(b"root.blocks\0") + 512 + 10] ^= 0xFF
+            _, problems = mkupdate.read(self.file("damaged", bytes(damaged)))
+            self.assertTrue(any("root.blocks" in p for p in problems), (name, problems))
 
     def test_refusals(self) -> None:
-        out = str(self.dir / "c.tar")
-        self.assertEqual(1, self.make(out, extra=["--max-boot", "1024"]))
-        self.assertFalse(os.path.exists(out))
-        self.assertEqual(1, mkupdate.main(["--device", "x", "--family", "rk3566", "--version", "1",
-                                           "--root", self.files["root"], "-o", out]))
-        self.assertEqual(1, mkupdate.main(["--device", "Bad Id", "--family", "rk3566", "--version", "1",
-                                           "--boot", self.files["boot"], "--root", self.files["root"], "-o", out]))
+        good = ["whole", "--device", "x", "--family", "rk3566", "--layout", "rk3566-1", "--version", "1",
+                "--boot", self.file("boot", b"boot"), "--root", self.file("root", self.blocks[0]), "-o", str(self.dir / "c.tar")]
+        for change in (["--max-boot", "3"], ["--max-root", "4095"], ["--device", "Bad Id"], ["--layout", ""],
+                       ["--root", self.file("odd", b"no block")], ["--release", "two\nlines"], ["--boot", self.file("empty", b"")]):
+            with self.subTest(change):
+                self.assertEqual(1, mkupdate.main(good + change))
+                self.assertFalse((self.dir / "c.tar").exists())
+        self.assertEqual(0, mkupdate.main(good))
+        other = str(self.dir / "d.tar")
+        self.assertEqual(0, mkupdate.main(good[:-1] + [other, "--layout", "rk3566-test1g"]))
+        self.assertEqual(1, mkupdate.main(["step", "--from", str(self.dir / "c.tar"), "--to", other, "-o", str(self.dir / "e.tar")]))
 
 
 if __name__ == "__main__":

@@ -1013,24 +1013,27 @@ class BootCmdTest(unittest.TestCase):
         w0, w1 = fit.magic_words(self.fam["magic"])
         self.assertIn('test "${thimsy_m0}" = "%s"' % w0, self.code)
         self.assertIn('test "${thimsy_m1}" = "%s"' % w1, self.code)
-        # The header: magic words at +0 and +4, the sector count at +8, and
-        # the FIT from the sector after the header.
+        # The header: magic words at +0 and +4, the FIT's sector count at +8 and
+        # its first sector in the boot half at +12, behind the start system.
         self.assertIn("setexpr.l thimsy_m0 *${thimsy_hdr}", self.lines)
         self.assertIn("setexpr thimsy_a ${thimsy_hdr} + 4", self.lines)
         self.assertIn("setexpr thimsy_a ${thimsy_hdr} + 8", self.lines)
         self.assertIn("setexpr.l thimsy_n *${thimsy_a}", self.lines)
-        self.assertIn("setexpr thimsy_fs ${thimsy_bs} + 1", self.lines)
+        self.assertIn("setexpr thimsy_a ${thimsy_hdr} + c", self.lines)
+        self.assertIn("setexpr.l thimsy_fs *${thimsy_a}", self.lines)
+        self.assertIn("setexpr thimsy_fs ${thimsy_bs} + ${thimsy_fs}", self.lines)
         self.assertIn("mmc read ${thimsy_fit} ${thimsy_fs} ${thimsy_n}", self.code)
-        # fit.py's header agrees: the count is u32 LE at +8.
-        hdr = fit.make_header(1500, self.fam["magic"])
-        self.assertEqual(struct.unpack_from("<I", hdr, 8)[0], 3)
+        # fit.py's header agrees: u32 LE at +8 and +12.
+        hdr = fit.make_header(1500, self.fam["magic"], 8192, 70000)
+        self.assertEqual(struct.unpack_from("<II", hdr, 8), (3, 8192))
 
     def test_bootargs_from_the_fit_and_root_partuuid(self) -> None:
         self.assertIn("fdt get value thimsy_conf /configurations default", self.lines)
         self.assertIn("fdt get value thimsy_args /configurations/${thimsy_conf} bootargs",
                       self.lines)
         self.assertIn("part uuid mmc ${thimsy_dev}:3 thimsy_root", self.code)
-        self.assertIn('setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root}"', self.lines)
+        self.assertIn('setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root} '
+                      'thimsy.loader=${thimsy_loader}"', self.lines)
         self.assertEqual(self.lines[-1], "bootm ${thimsy_fit}")
         # The FIT's configuration really carries the bootargs the script reads.
         its = fit.write_its(fit.resolve("rk3566", "anbernic-rg-arc-d",
@@ -1106,7 +1109,7 @@ class BootCmdTest(unittest.TestCase):
             self.assertNotIn("#", re.sub(r"\$\{[^}]*\}", "", line), line)
         joined = "; ".join(self.lines)
         self.assertNotIn("\n", joined)
-        self.assertLess(len(joined), 4096)
+        self.assertLess(len(joined), 8192)   # the environment it goes into holds 126 KiB
 
     def test_uboot_runs_this_script_as_its_bootcmd(self) -> None:
         """uboot.fragment's CONFIG_BOOTCOMMAND is this script joined (tools/uboot_bootcmd.py)."""
@@ -1120,7 +1123,7 @@ class BootCmdTest(unittest.TestCase):
         self.assertIn("CONFIG_USE_BOOTCOMMAND=y", frag.split("\n"))
         # The commands the script runs, on whatever mainline's defconfig says.
         for opt in ("CMD_MMC", "CMD_PART", "PARTITION_UUIDS", "CMD_SETEXPR", "CMD_FDT", "FIT",
-                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER", "CMD_BLOCK_CACHE"):
+                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "CMD_CRC32", "HUSH_PARSER", "CMD_BLOCK_CACHE"):
             self.assertIn("CONFIG_%s=y" % opt, frag.split("\n"), opt)
 
     def test_uboot_notes_its_boot_times(self) -> None:

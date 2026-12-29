@@ -19,6 +19,17 @@
 namespace thimsy {
 namespace update {
 
+// For the tests: told of every write before it is done and of every flush after it, so that a test can
+// cut the power between any two (by throwing) and put back what was not flushed. None on a device.
+struct IoWatch {
+    virtual ~IoWatch() = default;
+    virtual void beforeWrite(const std::string& path, int fd, uint64_t offset, const void* data, size_t len) = 0;
+    virtual void flushed(const std::string& path) = 0;
+    // A file on the drive is about to be removed.
+    virtual void beforeRemove(const std::string& path) = 0;
+};
+extern IoWatch* gIoWatch;
+
 class Disk {
  public:
     Disk() = default;
@@ -28,6 +39,9 @@ class Disk {
 
     // Opens path for reading, or reading and writing. False with *err.
     bool open(const std::string& path, bool writable, std::string* err);
+    // Takes over fd, already open, as path (the drive's files, which are opened below a folder that is
+    // held open). growing: write() may go on past the end. fd is closed when this fails, too.
+    bool adopt(int fd, const std::string& path, bool growing, std::string* err);
     void close();
     bool isOpen() const { return fd_ >= 0; }
     // Takes the disk for this program until close(). False when another program holds it so.
@@ -46,6 +60,7 @@ class Disk {
 
  private:
     int fd_ = -1;
+    bool growing_ = false;
     bool block_ = false;
     uint32_t sectorSize_ = 512;
     uint64_t size_ = 0;

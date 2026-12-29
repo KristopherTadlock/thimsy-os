@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The power is cut everywhere. Each scenario installs an update on a fake device (fake_card.h) with the
+// real apply, start system, commit and settle and boot.cmd's rule between them; the cut comes at every
+// write and every flush of it in turn, in the loader's writes too. What was written and not flushed is
+// then partly there and partly not, sector by sector, and one sector of it is neither. The device is
+// switched on again until it stands still, and every start on the way is judged from the card's bytes: a
+// system that is started is whole and has its own kernel, and at the end one of the two versions runs with
+// nothing of the update left. A second part cuts the power again and again at random.
+#include <algorithm>
+#include <map>
+#include <random>
+#include <set>
+
+#include "fake_card.h"
+
+using namespace fake;
+
+namespace {
+
+struct PowerCut {};
+
+// Undoes, at a cut, what was not flushed.
+class Cutter : public IoWatch {
+ public:
+    explicit Cutter(uint32_t seed) : rnd(seed) { gIoWatch = this; }
+    ~Cutter() override { gIoWatch = nullptr; }
+
+    void beforeWrite(const std::string& path, int fd, uint64_t offset, const void*, size_t len) override {
+        event();
+        Undo u;
+        u.offset = offset;
+        struct stat st;
+        u.oldSize = fstat(fd, &st) == 0 ? st.st_size : 0;
+        u.old.resize(len);
+        const ssize_t n = pread(fd, u.old.data(), len, (off_t)offset);
+        u.old.resize(n > 0 ? (size_t)n : 0);
+        u.len = len;
+        open_[path].push_back(std::move(u));
+    }
+    void flushed(const std::string& path) override {
+        event();
+        for (auto it = open_.begin(); it != open_.end();) it = under(it->first, path) ? open_.erase(it) : std::next(it);
+        for (auto it = removed_.begin(); it != removed_.end();) it = under(it->first, path) ? removed_.erase(it) : std::next(it);
+    }
+    void beforeRemove(const std::string& path) override {
+        event();
+        removed_[path] = readFile(path);
+        open_.erase(path);
+    }
+
+    // The power is gone: called after everything that had files open has let go of them.
+    void loseUnflushed(const std::string& card) {
+        gIoWatch = nullptr;
+        for (const auto& r : removed_) {
+            if (rnd() % 2 && access(r.first.c_str(), F_OK) != 0) writeFile(r.first, r.second.data(), r.second.size());
+        }
+        for (auto& f : open_) {
+            if (f.first == card) {
+                undoSectors(f.first, f.second);
+            } else if (rnd() % 4 == 0) {
+                unlink(f.first.c_str());
+            } else if (rnd() % 3 == 0) {
+                if (truncate(f.first.c_str(), (off_t)(rnd() % (readFile(f.first).size() + 1))) != 0) FAIL();
+            } else {
+                undoSectors(f.first, f.second);
+            }
+        }
+        open_.clear();
+        removed_.clear();
+        events = 0;
+        cutAt = 0;
+        gIoWatch = this;
+    }
+
+    int events = 0;
+    int cutAt = 0;   // the event at which the power goes; 0: never
+    std::mt19937 rnd;
+
+ private:
+    struct Undo {
+        uint64_t offset = 0;
+        off_t oldSize = 0;
+        size_t len = 0;
+        Bytes old;
+    };
+
+    void event() {
+        if (++events == cutAt) throw PowerCut();
+    }
+    static bool under(const std::string& path, const std::string& folder) {
+        return path == folder || path.compare(0, folder.size() + 1, folder + "/") == 0;
+    }
+    void undoSectors(const std::string& path, const std::vector<Undo>& undos) {
+        const int fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
+        if (fd < 0) return;
+        for (size_t i = undos.size(); i-- > 0;) {
+            const Undo& u = undos[i];
+            for (size_t at = 0; at < u.old.size(); at += 512) {
+                if (rnd() % 2) continue;
+                const size_t n = std::min<size_t>(512, u.old.size() - at);
+                if (pwrite(fd, &u.old[at], n, (off_t)(u.offset + at)) != (ssize_t)n) FAIL();
+            }
+        }
+        const Undo& u = undos[rnd() % undos.size()];
+        const Bytes junk = pattern(512, rnd());
+        const uint64_t at = u.offset + rnd() % ((u.len + 511) / 512) * 512;
+        if (rnd() % 4 && pwrite(fd, junk.data(), 512, (off_t)at) != 512) FAIL();
+        close(fd);
+    }
+
+    std::map<std::string, std::vector<Undo>> open_;
+    std::map<std::string, Bytes> removed_;
+};
+
+struct Scenario {
+    const char* name;
+    bool step;         // a step file, else a whole one
+    bool backup;
+    bool newWorks;     // the new system reaches the menu
+};
+
+const Scenario kScenarios[] = {
+    {"a step that works", true, true, true},
+    {"a step that does not start", true, true, false},
+    {"a whole file that works", false, true, true},
+    {"a whole file that does not start", false, true, false},
+    {"a whole file without a way back", false, false, true},
+};
+
+class PowerCuts : public testing::Test {
+ protected:
+    PowerCuts() : old_(makeVersion("0.1.0", 1, 40)), new_(makeVersion("0.2.0", 2, 44)) {}
+
+    // Switches the device on until a normal start has settled. Cuts at rnd events when again > 0.
+    // Returns the version that runs then; -1 with a failure.
+    int runToTheEnd(Device& d, Cutter& cut, const Scenario& s, int again) {
+        for (int start = 0; start < 60; start++) {
+            if (again > 0 && cut.rnd() % 3) {
+                again--;
+                cut.cutAt = cut.events + 1 + (int)(cut.rnd() % 60);
+            } else {
+                cut.cutAt = 0;
+            }
+            try {
+                const Boot kind = d.loader();
+                d.booted(kind);
+                if (kind == Boot::Start) {
+                    const StartEnd e = startSystem(d.startOptions());
+                    if (e.what != StartEnd::Restart) {
+                        ADD_FAILURE() << "the start system gave up: " << e.file;
+                        return -1;
+                    }
+                    continue;
+                }
+                const int v = d.runs(kind, {&old_, &new_});
+                if (v < 0) {
+                    ADD_FAILURE() << (kind == Boot::Trial ? "a trial" : "a normal") << " start with no whole system";
+                    return -1;
+                }
+                if (kind == Boot::Trial) {
+                    if (v != 1) ADD_FAILURE() << "a trial of the old system";
+                    if (s.newWorks && !commit(d.opt).ok) ADD_FAILURE() << "commit";
+                    continue;
+                }
+                d.opt.version = v ? "0.2.0" : "0.1.0";
+                const Outcome o = settle(d.opt);
+                if (!o.ok) {
+                    ADD_FAILURE() << "settle: " << o.reason << " " << o.detail;
+                    return -1;
+                }
+                result_ = o.reason;
+                if (!d.clean()) {
+                    ADD_FAILURE() << "something of the update is left";
+                    return -1;
+                }
+                return v;
+            } catch (const PowerCut&) {
+                cut.loseUnflushed(d.disk);
+            }
+        }
+        ADD_FAILURE() << "it never stands still";
+        return -1;
+    }
+
+    // One update with the power cut at event `at` (0: not at all). The events there were.
+    int once(const Scenario& s, int at, uint32_t seed, int again, std::set<std::string>* ends) {
+        Device d(old_);
+        const std::string file = d.put(s.step ? stepOf(old_, new_) : wholeOf(new_), new_);
+        d.opt.withoutBackup = !s.backup;
+        Cutter cut(seed);
+        cut.cutAt = at;
+        bool prepared = false;
+        int events = 0;
+        bool wasCut = false;
+        try {
+            const Outcome o = thimsy::update::apply(d.opt, file);
+            EXPECT_TRUE(o.ok) << o.reason << ": " << o.detail;
+            prepared = true;
+            // The restart, and all that follows until the first cut.
+            for (int start = 0; at > 0 && start < 12; start++) {
+                const Boot kind = d.loader();
+                d.booted(kind);
+                if (kind == Boot::Start) {
+                    EXPECT_TRUE(startSystem(d.startOptions()).what == StartEnd::Restart);
+                } else if (kind == Boot::Trial) {
+                    EXPECT_TRUE(!s.newWorks || commit(d.opt).ok);
+                } else {
+                    EXPECT_TRUE(settle(d.opt).ok);
+                    break;
+                }
+            }
+        } catch (const PowerCut&) {
+            wasCut = true;
+            cut.loseUnflushed(d.disk);
+        }
+        if (at > 0 && !wasCut) return 0;   // the whole of it has fewer events than that
+        const int v = runToTheEnd(d, cut, s, again);
+        events = cut.events;
+        // An update that works, was prepared and had its files is installed; one that does not start is not.
+        EXPECT_TRUE(s.newWorks || v == 0) << v;
+        EXPECT_TRUE(at > 0 || !s.newWorks || v == 1) << v;
+        if (ends) ends->insert(std::string(v == 1 ? "new " : "old ") + (prepared ? result_ : "-"));
+        return at > 0 ? 1 : events;
+    }
+
+    Version old_, new_;
+    std::string result_;
+};
+
+}  // namespace
+
+TEST_F(PowerCuts, WithoutOneEveryScenarioEndsAsItShould) {
+    for (const Scenario& s : kScenarios) {
+        SCOPED_TRACE(s.name);
+        std::set<std::string> ends;
+        EXPECT_GT(once(s, 0, 1, 0, &ends), 0);
+        EXPECT_EQ(1u, ends.count(s.newWorks ? "new none" : "old rolled-back"));
+    }
+}
+
+TEST_F(PowerCuts, AtEveryWriteAndEveryFlush) {
+    for (const Scenario& s : kScenarios) {
+        SCOPED_TRACE(s.name);
+        std::set<std::string> ends;
+        int cuts = 0;
+        for (int at = 1;; at++) {
+            SCOPED_TRACE("event " + std::to_string(at));
+            bool any = false;
+            for (uint32_t seed = 1; seed <= 3; seed++) any = once(s, at, seed * 7919 + (uint32_t)at, 0, &ends) > 0 || any;
+            if (HasFailure()) return;
+            if (!any) break;
+            cuts = at;
+        }
+        printf("%s: %d places to cut the power at, three times each;", s.name, cuts);
+        for (const std::string& e : ends) printf(" [%s]", e.c_str());
+        printf("\n");
+        EXPECT_GT(cuts, 40);
+    }
+}
+
+TEST_F(PowerCuts, AgainAndAgainAtRandom) {
+    std::mt19937 rnd(2026);
+    for (int i = 0; i < 400; i++) {
+        const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
+        SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
+        once(s, 1 + (int)(rnd() % 90), rnd(), 6, nullptr);
+        if (HasFailure()) return;
+    }
+}
