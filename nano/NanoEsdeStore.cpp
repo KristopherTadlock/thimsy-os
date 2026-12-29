@@ -295,6 +295,7 @@ const std::vector<std::string>& NanoMenu::esdeSystemRoots(int sysIdx) {
     c.second.clear();
     std::vector<std::string> from = s.activePaths;
     if (guess) {
+        const nsecs_t lookFromNs = systemTime(SYSTEM_TIME_MONOTONIC);
         // All systems are asked for in one go, at the start and then each minute: the drives' folders are read
         // once for them (RomFolders), and again for a system asked for later than that.
         if (!mEsdeRootsLook || now - mEsdeRootsLookMs > 250) {
@@ -303,6 +304,8 @@ const std::vector<std::string>& NanoMenu::esdeSystemRoots(int sysIdx) {
         }
         for (const auto& p : buildScanCandidates(s, true, mEsdeRootsLook.get()))
             if (mEsdeRootsLook->isDir(p)) from.push_back(p);
+        mFolderLooks++;   // for the raise's log line
+        mFolderLookNs += systemTime(SYSTEM_TIME_MONOTONIC) - lookFromNs;
     }
     for (std::string r : from) {
         while (r.size() > 1 && r.back() == '/') r.pop_back();
@@ -572,6 +575,7 @@ bool NanoMenu::esdeGamelistBusy() const {
 }
 
 void NanoMenu::esdeGamelistTick() {
+    if (mLateLists.pending()) return;   // a raise over a game does this in steps (overlayListsPart)
     esdeGamelistAdoptWrites();   // under a move too: what the writer finished
     if (mFileJobKind != 0) return;   // a move may be switching Nano to the card
     if (mEsdeGlDueMs != 0 && (int64_t)uptimeMillis() >= mEsdeGlDueMs) esdeGamelistFlush();

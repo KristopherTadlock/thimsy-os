@@ -3907,7 +3907,9 @@ bool NanoMenu::threadLoop() {
         mMinimaWantsFrame = false;   // the Minima renderer re-arms it while anything animates
         mDrawnSeq = FrameFlag::seq();   // what was asked for before this frame is in it
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
+        if (mOverlayMode) overlayBeforeFrame();
         render();
+        if (mOverlayMode) overlayAfterFrame();
         if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
         if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);

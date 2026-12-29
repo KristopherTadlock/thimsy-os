@@ -7359,6 +7359,14 @@ void NanoMenu::ps3XmbSelect() {
         // parameter slider); on a plain message dialog it just dismisses.
         closePs3Dialog(mPs3DlgThemeKey > 0 || mPs3DlgBinding != nullptr || mShaderParamEdit >= 0); return;
     }
+    // A row that leads to games, right after a raise: their lists first (the rows can be other ones then).
+    if (mLateLists.pending()) {
+        const std::vector<Ps3Item>& rows = ps3CurItems();
+        const int at = ps3CurSel();
+        if (at >= 0 && at < (int)rows.size() && rows[at].kind != PS3_QUICK && rows[at].kind != PS3_APP_LIST &&
+            rows[at].kind != PS3_APP)
+            overlayListsNow("a row chosen");
+    }
     std::vector<Ps3Item>& items = ps3CurItems();
     int sel = ps3CurSel();
     if (sel < 0 || sel >= (int)items.size()) return;

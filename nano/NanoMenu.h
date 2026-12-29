@@ -1297,6 +1297,32 @@ private:
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
     OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
+    // What decides what a raise still waits for, noted as it goes: a log line after the first frame, and one
+    // once nothing of the raise is left to do.
+    struct RaiseNotes {
+        std::string parts;            // the lists read before the picture, each with its time
+        int frames = 0;               // frames of this raise that are out
+        int64_t drawFromNs = 0;       // this frame's start
+        int64_t longestNs = 0;        // the longest frame after the first
+        int cpu = -1, mhz = 0;        // this thread's, and its clock, as the raise began
+        int looks = 0;                // mFolderLooks and mFolderLookNs then
+        int64_t lookNs = 0;
+        int lateSteps = 0;            // the lists read after the picture
+        int64_t lateNs = 0, lateLongestNs = 0;
+        const char* lateLongest = "";
+        bool over = true;
+    } mRaiseNotes;
+    int mFolderLooks = 0;             // times esdeSystemRoots looked for a system's folders on the drives
+    int64_t mFolderLookNs = 0;
+    void overlayBeforeFrame();        // around each frame of the raised overlay
+    void overlayAfterFrame();
+    static void overlayMemoryNote(const char* when);   // what this process holds, on a development image
+    // The lists of games, read after the picture of a raise over an app (NanoOverlayRaise.h's LateLists).
+    overlayraise::LateLists mLateLists;
+    int mLateAt = 0;                  // the system whose folders are looked for next
+    bool overlayListsPart(bool all);  // the step mLateLists is at; true: it has another part
+    void overlayListsStep(bool all);  // it, timed and noted
+    void overlayListsNow(const char* why);   // what is left of them, at once
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up

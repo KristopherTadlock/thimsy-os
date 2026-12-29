@@ -1404,6 +1404,7 @@ void NanoMenu::overlayStayAsLauncher(const char* why) {
     mRaiseFocusPid = 0;
     mRaiseFocusPidSeen = 0;
     if (!mOverlayWallpaper) {
+        overlayListsNow("the home");
         mOverlayWallpaper = true;
         overlayApplyPresentMode();
         esdeReturnHome();
@@ -1449,6 +1450,18 @@ nanofocus::Focus NanoMenu::overlayResolveFocus(bool launcherRaise) {
     // Without it the raise had no focus over a game: no Close Game, and the game not paused.
     in.runningPkg = nanoseam::launchwatch::runningPackage();
     return nanofocus::resolve(in);
+}
+
+// The clock of the CPU this thread runs on, in MHz; 0 where it cannot be read.
+static int overlayCpuMhz(int* cpu) {
+    *cpu = sched_getcpu();
+    char path[80], buf[24] = {};
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", *cpu < 0 ? 0 : *cpu);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 0 ? atoi(buf) / 1000 : 0;
 }
 
 void NanoMenu::overlayShow() {
@@ -1677,6 +1690,11 @@ void NanoMenu::overlayShow() {
     mRaiseFirstFrameLogged = false;
     mRaiseReadMs = mRaiseMenuMs = mRaiseWaveMs = mRaiseRowsMs = 0;
     mRaiseFound = "not asked for";   // the button map or a pop-up alone
+    mRaiseNotes = RaiseNotes();
+    mRaiseNotes.over = false;
+    mRaiseNotes.mhz = overlayCpuMhz(&mRaiseNotes.cpu);
+    mRaiseNotes.looks = mFolderLooks;
+    mRaiseNotes.lookNs = mFolderLookNs;
 
     // Prioritise this render thread (SCHED_FIFO) so the XMB stays smooth while it
     // GPU-composites over the LIVE app. The service has CAP_SYS_NICE + rtprio 99.
@@ -1780,6 +1798,149 @@ void NanoMenu::overlayReloadFlags() {
     }
 }
 
+// Before a frame of the raised overlay is drawn: a step of what this raise left for after its picture.
+void NanoMenu::overlayBeforeFrame() {
+    if (!mOverlayShown) return;
+    if (mLateLists.pending() && !mOverlayXmbDeferred) {
+        // The Quick Menu with its submenus and the Applications view show none of the games. Everything else
+        // does, or can: it gets them first, whichever way it came up.
+        const bool needed = mOverlayWallpaper || mGSearchActive || !(quickMenuOpen() || applicationsViewOpen());
+        switch (mLateLists.now(true, mRaiseNotes.frames, mOverlayEnterStart >= 0.0f, needed)) {
+            case overlayraise::LateLists::Do::All: overlayListsNow("another screen"); break;
+            case overlayraise::LateLists::Do::Step: overlayListsStep(false); break;
+            case overlayraise::LateLists::Do::Nothing: break;
+        }
+    }
+    mRaiseNotes.drawFromNs = systemTime(SYSTEM_TIME_MONOTONIC);
+}
+
+// After it. What the raise took is logged once, when its first frames are out and its lists are read; from
+// then on this is two compares.
+void NanoMenu::overlayAfterFrame() {
+    RaiseNotes& r = mRaiseNotes;
+    if (r.over || !mOverlayShown || !mRaiseFirstFrameLogged || r.drawFromNs == 0) return;
+    const int64_t tookNs = systemTime(SYSTEM_TIME_MONOTONIC) - r.drawFromNs;
+    const auto ms = [](int64_t ns) { return ns / 1e6; };
+    if (r.frames++ == 0) {
+        int cpu = -1;
+        const int mhz = overlayCpuMhz(&cpu);
+        ALOGI("overlay: raise: before the picture: %s; folders looked for: %d systems, %.1f ms; its first frame %.1f ms; "
+              "CPU %d at %d MHz as it began, CPU %d at %d MHz after the frame",
+              r.parts.empty() ? "no lists" : r.parts.c_str(), mFolderLooks - r.looks, ms(mFolderLookNs - r.lookNs),
+              ms(tookNs), r.cpu, r.mhz, cpu, mhz);
+        r.looks = mFolderLooks;
+        r.lookNs = mFolderLookNs;
+        return;
+    }
+    r.longestNs = std::max(r.longestNs, tookNs);
+    static constexpr int kFramesNoted = 12;
+    if (r.frames < kFramesNoted || mOverlayEnterStart >= 0.0f || mLateLists.pending()) return;
+    r.over = true;
+    ALOGI("overlay: raise: after the picture: lists in %d steps, %.1f ms, longest %.1f ms (%s); folders looked for: %d "
+          "systems, %.1f ms; the longest of the next %d frames %.1f ms; all done %lld ms after the raise began",
+          r.lateSteps, ms(r.lateNs), ms(r.lateLongestNs), r.lateSteps ? r.lateLongest : "none", mFolderLooks - r.looks,
+          ms(mFolderLookNs - r.lookNs), r.frames - 1, ms(r.longestNs), (long long)(uptimeMillis() - mRaiseStartMs));
+    overlayMemoryNote("after a raise");
+}
+
+// What this process holds of the RAM, for finding out what the menu costs. Walking the pages takes a few
+// milliseconds: on a development image only, on a thread of its own, below everything else.
+void NanoMenu::overlayMemoryNote(const char* when) {
+    static const bool kDev = property_get_bool("ro.debuggable", false) ||
+                             property_get_bool("persist.gammaos.nano.dev", false) ||
+                             android::base::GetProperty("ro.thimsy.build.type", "") == "dev";
+    if (!kDev) return;
+    std::thread([when]() {
+        struct sched_param sp = {};
+        sched_setscheduler(0, SCHED_OTHER, &sp);   // the raised render thread's class came with it
+        setpriority(PRIO_PROCESS, (pid_t)syscall(SYS_gettid), 19);
+        FILE* f = fopen("/proc/self/smaps_rollup", "re");
+        if (!f) return;
+        char line[160];
+        long rss = -1, anon = -1, swap = -1, locked = -1;
+        while (fgets(line, sizeof(line), f)) {
+            sscanf(line, "Rss: %ld", &rss);
+            sscanf(line, "Anonymous: %ld", &anon);
+            sscanf(line, "Swap: %ld", &swap);
+            sscanf(line, "Locked: %ld", &locked);
+        }
+        fclose(f);
+        ALOGI("overlay: memory %s: %ld MB in RAM, %ld MB of it its own, %ld MB swapped out, %ld MB locked", when,
+              rss / 1024, anon / 1024, swap / 1024, locked / 1024);
+    }).detach();
+}
+
+// The step the raise's late lists are at, in the order overlayPrepareXmb reads them without them (LateLists).
+bool NanoMenu::overlayListsPart(bool all) {
+    using Step = overlayraise::LateLists::Step;
+    switch (mLateLists.step()) {
+        case Step::Edits:
+            esdeGamelistAdoptWrites();
+            esdeGamelistFlush();
+            mEsdePlayedOrphansDue = true;
+            mLateAt = 0;
+            return false;
+        case Step::Folders: {
+            // What the steps after this one ask for system by system, and all at once when their minute is over
+            // (esdeSystemRoots): a few at a time. The drives' folders are read once for all of them.
+            if (!esdeStoreMode()) return false;
+            static constexpr int64_t kPartMs = 4;
+            if (mLateAt == 0) mEsdeRootsLook.reset();
+            const int64_t fromMs = uptimeMillis();
+            while (mLateAt < (int)mXmbSystems.size()) {
+                mEsdeRootsLookMs = uptimeMillis();   // still the same look
+                esdeSystemRoots(mLateAt++);
+                if (!all && uptimeMillis() - fromMs >= kPartMs) break;
+            }
+            return mLateAt < (int)mXmbSystems.size();
+        }
+        case Step::Store:
+            esdeStoreTick();
+            return false;
+        case Step::ThemeSet:
+            esdeMissingSetRecheck("home raised");
+            return false;
+        case Step::Collections: {
+            const std::vector<XmbCollection> before = mXmbCollections;
+            loadCollections();
+            const auto same = [](const XmbCollection& a, const XmbCollection& b) {
+                return a.name == b.name && a.roms == b.roms;
+            };
+            if (before.size() != mXmbCollections.size() ||
+                !std::equal(before.begin(), before.end(), mXmbCollections.begin(), same))
+                mPs3CatsStale = true;   // the Collections entry comes or goes
+            return false;
+        }
+        case Step::Flags:
+            if (esdeGamelistBusy()) mEsdeFlagsReloadDeferred = true;
+            else overlayReloadFlags();
+            return false;
+        case Step::Done: break;
+    }
+    return false;
+}
+
+void NanoMenu::overlayListsStep(bool all) {
+    static const char* const kNames[] = {"edits", "folders", "store", "theme set", "collections", "flags", ""};
+    const char* const name = kNames[(int)mLateLists.step()];
+    const nsecs_t fromNs = systemTime(SYSTEM_TIME_MONOTONIC);
+    mLateLists.ran(overlayListsPart(all));
+    const int64_t tookNs = systemTime(SYSTEM_TIME_MONOTONIC) - fromNs;
+    mRaiseNotes.lateSteps++;
+    mRaiseNotes.lateNs += tookNs;
+    if (tookNs >= mRaiseNotes.lateLongestNs) {
+        mRaiseNotes.lateLongestNs = tookNs;
+        mRaiseNotes.lateLongest = name;
+    }
+    if (!mLateLists.pending()) property_set("sys.gammaos.nano.raise_lists", all ? "at once" : "in steps");
+}
+
+void NanoMenu::overlayListsNow(const char* why) {
+    if (!mLateLists.pending()) return;
+    ALOGI("overlay: the lists of games are read at once: %s", why);
+    while (mLateLists.pending()) overlayListsStep(true);
+}
+
 OverlayFaults overlayThreadFaults() {
     struct rusage u = {};
     getrusage(RUSAGE_THREAD, &u);
@@ -1792,17 +1953,37 @@ void NanoMenu::overlayPrepareXmb(int summon) {
     mOverlayXmbDeferred = false;
     mRaiseFaults = overlayThreadFaults();
     const int64_t readFromMs = uptimeMillis();
-    esdeGamelistAdoptWrites();      // what the gamelist writer finished while the layer was parked
-    esdeGamelistFlush();            // to the writer; the lists below are read back once it is done
-    mEsdePlayedOrphansDue = true;   // the home that handed over to this process may have left plays
-    esdeStoreTick();
-    esdeMissingSetRecheck("home raised");   // OA-37: an ES-DE theme set missing at its load may be back
+    // The lists of games: over an app after the picture, in steps (overlayListsPart; the switch back is a
+    // property), as the Quick Menu shows none of them. The home shows them, so it reads them first.
+    const bool listsLate = !mOverlayWallpaper && property_get_bool("persist.gammaos.nano.raise.lists_late", true);
+    mLateLists = overlayraise::LateLists();
+    nsecs_t partFromNs = systemTime(SYSTEM_TIME_MONOTONIC);
+    const auto noted = [&](const char* what) {
+        const nsecs_t t = systemTime(SYSTEM_TIME_MONOTONIC);
+        char one[64];
+        snprintf(one, sizeof(one), "%s%s %.1f ms", mRaiseNotes.parts.empty() ? "" : ", ", what, (t - partFromNs) / 1e6);
+        mRaiseNotes.parts += one;
+        partFromNs = t;
+    };
+    if (listsLate) {
+        mLateLists.arm();
+    } else {
+        esdeGamelistAdoptWrites();      // what the gamelist writer finished while the layer was parked
+        esdeGamelistFlush();            // to the writer; the lists below are read back once it is done
+        mEsdePlayedOrphansDue = true;   // the home that handed over to this process may have left plays
+        noted("edits");
+        esdeStoreTick();
+        noted("store");
+        esdeMissingSetRecheck("home raised");   // OA-37: an ES-DE theme set missing at its load may be back
+        noted("theme set");
+    }
     // Re-apply the user's saved Theme Settings (wave colour, day/night, particles)
     // every time the overlay is raised, so the overlay wallpaper matches whatever
     // the user picked in the home XMB's Theme Settings - including changes made
     // AFTER this resident process started (persist props are only read once at
     // startup otherwise, leaving the overlay on the default wave).
     loadPs3ThemeSettings();
+    noted("theme settings");
 
     // Reload Recently Played from disk on every raise. This resident overlay loaded
     // mXmbRecent once at startup; each game launch (this process AND the home DRM
@@ -1810,12 +1991,17 @@ void NanoMenu::overlayPrepareXmb(int summon) {
     // in-memory list drifts and the submenu showed a stale top entry / wrong index.
     // Re-reading here makes the list always reflect the most recently launched game.
     loadXmbRecent();
-    loadCollections();
+    noted("recently played");
     // In store mode the favourites and hidden games are the gamelists': while this process's own edits
     // wait for them or are being written, the files are older than its lists (they would come back as
     // they were), so they are read once the writer is done (esdeStoreTick).
-    if (esdeGamelistBusy()) mEsdeFlagsReloadDeferred = true;
-    else overlayReloadFlags();
+    if (!listsLate) {
+        loadCollections();
+        noted("collections");
+        if (esdeGamelistBusy()) mEsdeFlagsReloadDeferred = true;
+        else overlayReloadFlags();
+        noted("flags");
+    }
 
     // Power-button raise over a running app: land on the Quick Menu (the GammaOS
     // legacy global actions) as the default category, mirroring the PS3 in-game XMB
@@ -2831,6 +3017,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         // behind it (ESC save-state for RetroArch, force-stop otherwise).
         // app_launched=0 + show_overlay=1 keeps the RWC overlay-launcher
         // short-circuit active so the real launcher never appears.
+        overlayListsNow("the home");
         mOverlayWallpaper = true;
         // The mode flips WITHOUT a hide+show cycle, so re-apply the wallpaper
         // presentation state here (opaque layer + vsync-locked swaps). Without
@@ -3093,6 +3280,7 @@ void NanoMenu::overlayCloseFocusedApp() {
         }).detach();
     }
     if (overlayHome) {
+        overlayListsNow("the home");   // the close has been asked for: it waits for none of them
         mOverlayWallpaper = true;
         overlayApplyPresentMode();
         property_set("sys.gammaos.nano.app_launched", "0");
@@ -3217,6 +3405,7 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
 // does for a clean quit -- then force-stop everything. NOTE: no pending_exit here; in
 // overlay-home mode that can spawn a DRM-home nano that fights the SF overlay launcher.
 void NanoMenu::overlayKillAll() {
+    overlayListsNow("the home");
     mOverlayWallpaper = true;
     overlayApplyPresentMode();   // mode flip without hide+show: opaque + vsync lock
     property_set("sys.gammaos.nano.app_launched", "0");

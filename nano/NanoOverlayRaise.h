@@ -52,6 +52,36 @@ inline int fadeMs(bool overApp, int setMs) {
     return !overApp ? kFadeHomeMs : setMs < 0 ? kFadeOverAppMs : setMs > kFadeMostMs ? kFadeMostMs : setMs;
 }
 
+// What a raise over an app reads after its picture is up (NanoMenu::overlayListsStep): the lists of games.
+// The Quick Menu shows none of them, and looking the game folders up again took 58 to 94 ms before the first
+// frame of each raise that came over a minute after the last look (RG ARC-D, 2026-12-28). One step in each
+// pass of the loop, once the fade-in is over; all of the rest at once where the lists are about to be used.
+// Recently Played and the app in front are read before the picture, as they were: Close Game needs them.
+class LateLists {
+ public:
+    enum class Step { Edits, Folders, Store, ThemeSet, Collections, Flags, Done };
+    enum class Do { Nothing, Step, All };
+
+    void arm() { step_ = Step::Edits; }   // a raise; also one after a menu closed before they were read
+    bool pending() const { return step_ != Step::Done; }
+    Step step() const { return step_; }
+    // The step ran. more: it has another part.
+    void ran(bool more) {
+        if (pending() && !more) step_ = static_cast<Step>(static_cast<int>(step_) + 1);
+    }
+
+    // What this pass does. framesUp: frames of this raise that are out. fading: the fade-in runs.
+    // needed: something other than the Quick Menu itself shows, or is about to.
+    Do now(bool shown, int framesUp, bool fading, bool needed) const {
+        if (!pending() || !shown) return Do::Nothing;
+        if (needed) return Do::All;
+        return framesUp > 0 && !fading ? Do::Step : Do::Nothing;
+    }
+
+ private:
+    Step step_ = Step::Done;
+};
+
 // The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
 // seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first
 // raise was the one that builds the menu: 1.6 to 1.9 s on the RG ARC-D, then 0.4 to 0.7 s until the GPU

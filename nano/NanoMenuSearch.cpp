@@ -67,6 +67,7 @@ inline int ndsFitRowsFor(int w, int h) { return (int)((kNdsListBot - kNdsListTop
 void NanoMenu::gsearchOpen() {
     if (minimaAppGridActive() && !ndsInModal()) { minimaAppGridOpenSearch(); return; }   // Minima Applications: its own search bar
     if (mLaunchPending) cancelPendingLaunch();   // a launch that waits would press A in the search
+    overlayListsNow("the search");   // its home shows the favourites
     mGSearchQuery.clear();
     mGSearchBuiltQuery.clear();
     mGSearchOnBar = true;

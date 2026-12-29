@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "NanoOverlayRaise.h"
 
 using namespace android::overlayraise;
@@ -239,4 +241,46 @@ TEST(OverlayFade, ShortOverAnApp) {
 TEST(OverlayFade, TheHomeKeepsItsEntrance) {
     EXPECT_EQ(fadeMs(false, -1), 520);
     EXPECT_EQ(fadeMs(false, 0), 520);        // the setting is for over an app
+}
+
+// The Quick Menu over a game waited for lists it does not show: after a minute the folders of every system
+// were looked for again before its first frame. They are read behind the picture, a step in each frame.
+TEST(LateLists, AStepInEachFrameOnceThePictureIsUpAndFadedIn) {
+    using S = LateLists::Step;
+    LateLists l;
+    EXPECT_FALSE(l.pending());                                               // never raised
+    EXPECT_EQ(l.now(true, 5, false, false), LateLists::Do::Nothing);
+    l.arm();
+    EXPECT_EQ(l.now(true, 0, false, false), LateLists::Do::Nothing);         // no picture yet
+    EXPECT_EQ(l.now(true, 1, true, false), LateLists::Do::Nothing);          // it fades in
+    std::vector<S> order;
+    for (int frame = 2; l.pending() && frame < 50; frame++) {
+        ASSERT_EQ(l.now(true, frame, false, false), LateLists::Do::Step);
+        order.push_back(l.step());
+        l.ran(l.step() == S::Folders && order.size() < 4);                   // the folders take three parts
+    }
+    EXPECT_EQ(order, (std::vector<S>{S::Edits, S::Folders, S::Folders, S::Folders, S::Store, S::ThemeSet,
+                                     S::Collections, S::Flags}));
+    l.ran(false);                                                            // nothing after the last
+    EXPECT_EQ(l.step(), S::Done);
+}
+
+TEST(LateLists, AllAtOnceWhereGamesAreShown) {
+    LateLists l;
+    l.arm();
+    EXPECT_EQ(l.now(true, 0, false, true), LateLists::Do::All);              // raised into a game list
+    EXPECT_EQ(l.now(true, 3, true, true), LateLists::Do::All);               // left the menu while it fades in
+    EXPECT_EQ(l.now(false, 3, false, true), LateLists::Do::Nothing);         // not up
+}
+
+TEST(LateLists, AMenuClosedEarlyStartsAgainAtTheNextRaise) {
+    LateLists l;
+    l.arm();
+    l.ran(false);
+    l.ran(false);
+    ASSERT_EQ(l.step(), LateLists::Step::Store);
+    EXPECT_EQ(l.now(false, 9, false, false), LateLists::Do::Nothing);        // hidden: nothing goes on behind the game
+    EXPECT_TRUE(l.pending());
+    l.arm();
+    EXPECT_EQ(l.step(), LateLists::Step::Edits);
 }

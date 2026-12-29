@@ -321,6 +321,7 @@ persist.gammaos.nano.quick_resume
 persist.gammaos.nano.radio
 persist.gammaos.nano.radio.agreed
 persist.gammaos.nano.radio.url
+persist.gammaos.nano.raise.lists_late
 persist.gammaos.nano.rescue.always
 persist.gammaos.nano.rescue.rotate
 persist.gammaos.nano.rom.m3u_group
@@ -562,6 +563,7 @@ ro.product.locale
 ro.product.model
 ro.product.vendor.model
 ro.surface_flinger.primary_display_orientation
+ro.thimsy.build.type
 ro.thimsy.commit
 ro.thimsy.device.function_label
 ro.thimsy.device.function_only
@@ -709,6 +711,7 @@ sys.gammaos.nano.pspclock.appsrc
 sys.gammaos.nano.pspclock_summon
 sys.gammaos.nano.qr_share_missing
 sys.gammaos.nano.qs_summon
+sys.gammaos.nano.raise_lists
 sys.gammaos.nano.rescue_active
 sys.gammaos.nano.restart
 sys.gammaos.nano.return_apps
