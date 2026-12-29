@@ -1531,6 +1531,47 @@ TEST(NanoSystemsAutoAdd, APlayersSystemKeepsItsFolder) {
     EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
     EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
     EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
+    EXPECT_EQ(autoAddExisting({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS", "psx"), 1);
+    EXPECT_EQ(autoAddExisting({psx, mine}, "/data/media/0/ROMs/PS", "psx"), 0);   // another PS folder: PlayStation's
+}
+
+// A folder goes to the platform's system, by its id, then by its folder's group; else a new one is made.
+TEST(NanoSystemsAutoAdd, AFolderGoesToThePlatformsSystem) {
+    const SysCore genesis = core("genesis", "genesis_plus_gx_libretro_android.so");
+    const SysCore coleco = catalogMade("coleco", "COLECO", "coleco");
+    EXPECT_EQ(autoAddExisting({coleco, genesis}, "/data/media/0/ROMs/megadrive", "genesis"), 1);
+    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/ColecoVision", "coleco"), 1);
+    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/nes", "nes"), -1);
+    EXPECT_EQ(autoAddExisting({}, "/data/media/0/ROMs/nes", "nes"), -1);
+}
+
+// Nano once stored the catalog's trs-80 as trs_80. That system is found by ROMs/trs-80, whether it lists the
+// folder or was added by hand, and scans it; the first of the copies made meanwhile is the one, and a copy
+// left alone keeps the folder it lists.
+TEST(NanoSystemsAutoAdd, ATrs80StoredWithAnUnderscoreIsFoundAgain) {
+    const std::string folder = "/mnt/media_rw/1234-ABCD/ROMs/trs-80";
+    SysCore imported = catalogMade("trs_80", "Tandy TRS-", "trs-80");
+    SysCore copy = catalogMade("trs_80_2", "Tandy TRS-", "trs-80");
+    imported.folders = {folder};
+    copy.folders = {folder};
+    SysCore byHand = imported;
+    byHand.folders.clear();
+    EXPECT_EQ(autoAddExisting({imported}, folder, "trs-80"), 0);
+    EXPECT_EQ(autoAddExisting({byHand}, folder, "trs-80"), 0);
+    EXPECT_EQ(autoAddExisting({copy, imported}, folder, "trs-80"), 1);
+    EXPECT_EQ(autoAddExisting({copy}, folder, "trs-80"), 0);
+    EXPECT_EQ(autoAddExisting({copy}, "/data/media/0/ROMs/trs-80", "trs-80"), -1);   // another folder
+    const auto scans = romFolderAliases("trs_80");
+    EXPECT_EQ(scans.front(), "trs_80");
+    EXPECT_NE(std::find(scans.begin(), scans.end(), "trs-80"), scans.end());
+}
+
+// The id becomes a folder's name and part of a property's: a player's own catalog may have any.
+TEST(NanoSystemsAutoAdd, ACatalogIdMakesAPlainSystemId) {
+    for (const auto& [uid, want] : std::vector<std::pair<const char*, const char*>>{
+             {"trs-80", "trs-80"}, {"ps2", "ps2"}, {"My-System", "my-system"}, {"my  system!", "my_system"},
+             {"../etc", "etc"}, {"a/b", "a_b"}, {"--", "system"}, {"", "system"}})
+        EXPECT_EQ(catalogSystemId(uid), want) << uid;
 }
 
 // The picker's order among cores and among apps is by name, and the first that runs is taken from it.

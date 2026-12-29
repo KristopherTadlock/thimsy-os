@@ -115,7 +115,7 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
     s.builtin = false; s.enabled = true;
     s.name = name.empty() ? "New System" : name;
     s.shortname = shortFromName(s.name);
-    std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
+    std::string id = preferredId.empty() ? slugify(s.name) : nanosys::catalogSystemId(preferredId);
     std::string uid = id; int k = 2;
     auto exists = [&](const std::string& q) {   // the id a system is stored under too (OA-56's view)
         for (auto& x : systems) if (x.id == q || x.storedId == q) return true; return false;

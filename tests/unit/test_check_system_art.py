@@ -73,6 +73,7 @@ class ThemeName(util.TestCase):
         for rom, want in (("nes", "nes"), ("PS", "psx"), ("coleco", "colecovision"), ("3ds", "n3ds"),
                           ("wiiware", "wii"), ("g7400", "videopac"), ("pico", "pico"), ("pico8", "pico8"),
                           ("astrocade", "astrocade"), ("astrocde", "astrocade"), ("lynx", "atarilynx"),
+                          ("trs_80", "trs-80"),
                           ("switch2", "switch2"), ("my_games", "my_games"), ("", "")):
             self.assertEqual(want, csa.theme_name(rom), rom)
         self.assertEqual("megadrive", csa.theme_name("", "MD"))

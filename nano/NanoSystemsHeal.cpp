@@ -99,7 +99,7 @@ static const char* const kGroups[] = {
         "adam,colecoadam", "apple2gs,appleiigs", "archimedes,acornarchimedes", "astrocde,astrocade",
         "atom,acornatom", "coco,tandycoco", "dragon32,dragon,dragon64,tanodragon", "electron,acornelectron",
         "fm7,fm77av", "fmtowns,fmtownsmarty,fmtmarty", "gamate", "gamecom", "gmaster,gamemaster", "oric,orica",
-        "pv1000", "samcoupe", "supracan,superacan", "ti99,ti994a,ti99_4a", "trs-80,trs80", "vsmile",
+        "pv1000", "samcoupe", "supracan,superacan", "ti99,ti994a,ti99_4a", "trs-80,trs80,trs_80", "vsmile",
         "studio2", "advision,adventurevision", "apf,apfm1000", "microvision,microvsn",
 };
 
@@ -447,6 +447,31 @@ int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path)
     for (size_t i = 0; i < systems.size(); i++)
         if (lowerAscii(systems[i].id) == name || lowerAscii(baseName(systems[i].romDir)) == name) return (int)i;
     return -1;
+}
+
+int autoAddExisting(const std::vector<SysCore>& systems, const std::string& path, const std::string& platformId) {
+    const std::string name = lowerAscii(baseName(path)), platform = lowerAscii(platformId);
+    const bool grouped = platformForFolder(name, {platform}) >= 0;
+    const int own = systemOfFolder(systems, path);
+    if (!grouped && own >= 0) return own;
+    for (size_t i = 0; i < systems.size(); i++)   // the platform's own before one with its alias
+        if (lowerAscii(systems[i].id) == platform) return (int)i;
+    for (size_t i = 0; i < systems.size(); i++)
+        for (const auto& a : romFolderAliases(systems[i].romDir)) {
+            const std::string alias = lowerAscii(a);
+            if (alias == name || alias == platform) return (int)i;
+        }
+    return own;
+}
+
+std::string catalogSystemId(const std::string& platformId) {
+    std::string id;
+    for (char c : lowerAscii(platformId)) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && !id.empty())) id += c;
+        else if (!id.empty() && id.back() != '_') id += '_';
+    }
+    while (!id.empty() && id.back() == '_') id.pop_back();
+    return id.empty() ? std::string("system") : id;
 }
 
 std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,

@@ -135,10 +135,21 @@ struct SysCore {
 bool sameSystem(const SysCore& a, const SysCore& b);
 
 // The system that has the ROM folder path already, as an index into systems: the one that chose it, else
-// the one named like it (its id or its own folder's name), any case; -1 when none. The auto-add asks it
-// of a folder only autoAddPlatform knows, so a system the player made for one keeps it. Paths are
-// compared as written.
+// the one named like it (its id or its own folder's name), any case; -1 when none. Paths are compared as
+// written.
 int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path);
+
+// The system the folder auto-add gives the ROM folder path of the catalog platform platformId to, as an
+// index into systems; -1 when a new one is to be made. The platform's own, else one whose folder group has
+// the folder or the platform, else one that lists this very folder (a second system, "psx_2", left alone
+// by its first). A folder only autoAddPlatform knows (PS) goes to systemOfFolder's first, so a system the
+// player made for one keeps it.
+int autoAddExisting(const std::vector<SysCore>& systems, const std::string& path, const std::string& platformId);
+
+// The id, and ROM folder, of the system made of a catalog platform: the platform's id in lowercase, '-'
+// kept ("trs-80" is the folder's name), anything else but letters and digits as '_' (a player's own catalog
+// may have any id, and this one is a folder's name and part of a property's). Never empty.
+std::string catalogSystemId(const std::string& platformId);
 
 struct CoreRepair {
     size_t index;         // into the systems given

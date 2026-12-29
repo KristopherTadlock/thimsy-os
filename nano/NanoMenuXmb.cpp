@@ -2085,19 +2085,6 @@ void NanoMenu::gsAutoAddTick() {
     next.swap(mBulkAddNextRoot);
     nextQuiet.swap(mBulkAddNextQuietRoot);
 
-    // Find an existing system that already represents a platform/folder (attach rather than duplicate).
-    auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-        for (int i = 0; i < (int)mXmbSystems.size(); i++)   // the platform's own before one with its alias
-            if (autoAddLower(mXmbSystems[i].id) == platformIdLower) return i;
-        for (int i = 0; i < (int)mXmbSystems.size(); i++) {
-            for (const auto& a : getRomFolderAliases(mXmbSystems[i].romDir)) {
-                std::string la = autoAddLower(a);
-                if (la == folderLower || la == platformIdLower) return i;
-            }
-        }
-        return -1;
-    };
-
     // A folder as it is stored, however it is spelled; one on a share is not looked at (its server may be gone).
     const std::vector<std::string> shares = mountedShareNames();
     auto norm = [&shares](const std::string& p) -> std::string {
@@ -2121,18 +2108,13 @@ void NanoMenu::gsAutoAddTick() {
         { size_t sl = nameLower.rfind('/'); if (sl != std::string::npos) nameLower = nameLower.substr(sl + 1); }
         nameLower = autoAddLower(nameLower);
         std::string platformId = mEmuCatalog[c.catIdx].platformId;
-        std::string platformIdLower = autoAddLower(platformId);
-        // A folder no alias group has (nanosys::autoAddPlatform) may have a system the player made for it.
-        int ex = -1;
-        if (nanosys::platformForFolder(nameLower, {platformIdLower}) < 0) {
-            std::vector<nanosys::SysCore> cur;
-            for (const auto& s : mXmbSystems) {
-                cur.push_back(systemCore(s));
-                for (auto& f : cur.back().folders) f = nanobios::rawView(f);
-            }
-            ex = nanosys::systemOfFolder(cur, nanobios::rawView(full));
+        // An existing system that already represents the platform or folder (attach rather than duplicate).
+        std::vector<nanosys::SysCore> cur;
+        for (const auto& s : mXmbSystems) {
+            cur.push_back(systemCore(s));
+            for (auto& f : cur.back().folders) f = nanobios::rawView(f);
         }
-        if (ex < 0) ex = findExisting(nameLower, platformIdLower);
+        const int ex = nanosys::autoAddExisting(cur, nanobios::rawView(full), platformId);
         if (ex >= 0 && scummvmListed(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
 
         if (ex >= 0) {
