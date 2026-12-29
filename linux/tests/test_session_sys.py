@@ -333,7 +333,11 @@ class TestD15Swap(WorldCase):
         super().setUp()
         for d in ("run/thimsy/props", "run/thimsy/log", "storage/.config/thimsy/root"):
             (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        self.cpu("fp asimd evtstrm aes pmull")
         self.swap("echo 'ok state=memory backing=1 size=1 file=0 used=0 stored=0 mem=0 wrote=0'\n")
+
+    def cpu(self, features: str) -> None:
+        self.w.write("proc/cpuinfo", "processor\t: 0\nFeatures\t: %s\nCPU part\t: 0xd05\n" % features)
 
     def swap(self, body: str) -> None:
         write_lf(self.w.root / self.TOOL,
@@ -357,6 +361,19 @@ class TestD15Swap(WorldCase):
                 self.assertEqual(order, [("modprobe", ["zram"]), ("modprobe", ["dm_mod"]), ("modprobe", ["dm_crypt"]),
                                          ("thimsy-swap", ["start"])])
                 self.assertEqual((self.key("state"), self.key("size_mb"), self.key("ready")), ("memory", "0", "1"))
+
+    def test_a_cpu_without_aes_gets_adiantums_modules(self) -> None:
+        # The kernel does not load them itself: ROCKNIX's config has STATIC_USERMODEHELPER, whose
+        # program is not in the image. crypto-* are the modules' aliases (MODULE_ALIAS_CRYPTO).
+        more = ["crypto-aes", "crypto-xchacha12", "adiantum"]
+        for features, want in (("fp asimd evtstrm aes", []), ("aes", []), ("fp asimd evtstrm crc32", more),
+                               ("fp paes aesx", more)):
+            with self.subTest(features=features):
+                self.cpu(features)
+                self.run_it()
+                self.assertEqual([c["args"][0] for c in self.w.calls() if c["tool"] == "modprobe"],
+                                 ["zram", "dm_mod", "dm_crypt"] + want)
+                self.assertEqual(self.w.calls()[-1]["tool"], "thimsy-prop")
 
     def test_without_a_card_the_reason_is_in_the_log(self) -> None:
         self.swap("echo 'ok state=memory backing=0 size=1 file=0 used=0 stored=0 mem=0 wrote=0 why=the key: x=y'\n")

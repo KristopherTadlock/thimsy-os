@@ -21,7 +21,9 @@ CONFIG_BLK_DEV_DM=m
 CONFIG_DM_CRYPT=m
 # The key is a "logon" key, which no program can read back.
 CONFIG_KEYS=y
-# aes-xts where the CPU has the AES instructions, Adiantum elsewhere.
+# aes-xts where the CPU has the AES instructions, Adiantum elsewhere, which
+# needs the plain AES cipher as well and does not select it.
+CONFIG_CRYPTO_AES=y
 CONFIG_CRYPTO_XTS=y
 CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
 CONFIG_CRYPTO_ADIANTUM=m

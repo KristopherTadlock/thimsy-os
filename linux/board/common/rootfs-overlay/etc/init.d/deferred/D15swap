@@ -38,8 +38,18 @@ start() {
 	fi
 
 	# What is built in or not there at all says so here; thimsy-swap then
-	# tells what is missing. The ciphers come when they are asked for.
-	for _m in zram dm_mod dm_crypt; do
+	# tells what is missing. AES is built in; a CPU without its instructions
+	# gets Adiantum (thimsy-swap's cpuHasAes), and that and what it is made
+	# of are loaded by name: the kernel cannot ask for a module itself, as
+	# ROCKNIX's configs send such calls to a helper that no image has
+	# (STATIC_USERMODEHELPER).
+	_mods="zram dm_mod dm_crypt"
+	_cpu=$(cat "$R/proc/cpuinfo" 2>/dev/null) || :
+	case "$_cpu " in
+	*[[:space:]]aes[[:space:]]*) ;;
+	*) _mods="$_mods crypto-aes crypto-xchacha12 adiantum" ;;
+	esac
+	for _m in $_mods; do
 		"$MODPROBE" "$_m" > /dev/null 2>&1 || :
 	done
 	if [ ! -x "$SWAP" ]; then
