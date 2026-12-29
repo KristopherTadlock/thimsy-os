@@ -244,6 +244,10 @@ TEST_F(PowerCuts, WithoutOneEveryScenarioEndsAsItShould) {
     }
 }
 
+// Every combination takes many minutes with the sanitizers, so without THIMSY_POWERCUT_ALL=1 the places are
+// all tried but not all the ways to lose what was not flushed, and of two cuts in a row every fourth pair.
+bool everything() { return getenv("THIMSY_POWERCUT_ALL") != nullptr; }
+
 TEST_F(PowerCuts, AtEveryWriteAndEveryFlush) {
     for (const Scenario& s : kScenarios) {
         SCOPED_TRACE(s.name);
@@ -252,12 +256,12 @@ TEST_F(PowerCuts, AtEveryWriteAndEveryFlush) {
         for (int at = 1;; at++) {
             SCOPED_TRACE("event " + std::to_string(at));
             bool any = false;
-            for (uint32_t seed = 1; seed <= 3; seed++) any = once(s, at, seed * 7919 + (uint32_t)at, 0, &ends) > 0 || any;
+            for (uint32_t seed = 1; seed <= (everything() ? 3 : 1); seed++) any = once(s, at, seed * 7919 + (uint32_t)at, 0, &ends) > 0 || any;
             if (HasFailure()) return;
             if (!any) break;
             cuts = at;
         }
-        printf("%s: %d places to cut the power at, three times each;", s.name, cuts);
+        printf("%s: %d places to cut the power at;", s.name, cuts);
         for (const std::string& e : ends) printf(" [%s]", e.c_str());
         printf("\n");
         EXPECT_GT(cuts, 40);
@@ -269,6 +273,7 @@ TEST_F(PowerCuts, TwiceInARow) {
         SCOPED_TRACE(s.name);
         for (int at = 1; at <= 84; at++) {
             for (int then = 1; then <= 12; then++) {
+                if (!everything() && (at + then) % 4 != 0) continue;
                 SCOPED_TRACE("event " + std::to_string(at) + ", then " + std::to_string(then));
                 once(s, at, (uint32_t)(at * 100 + then), -then, nullptr);
                 if (HasFailure()) return;
@@ -280,7 +285,8 @@ TEST_F(PowerCuts, TwiceInARow) {
 // The one way to lose both copies of the record while the system is half written, were they written in a
 // fixed order: a cut in the system, one in the record's second copy, and one in its first.
 TEST_F(PowerCuts, ThreeInARowWhileTheRecordIsSaved) {
-    for (const Scenario& s : {kScenarios[0], kScenarios[1]}) {
+    for (int n = 0; n < (everything() ? 2 : 1); n++) {
+        const Scenario& s = kScenarios[n];
         SCOPED_TRACE(s.name);
         for (int at = 1; at <= 84; at += 2) {
             for (int save = 1; save <= 16; save++) {
@@ -295,7 +301,7 @@ TEST_F(PowerCuts, ThreeInARowWhileTheRecordIsSaved) {
 
 TEST_F(PowerCuts, AgainAndAgainAtRandom) {
     std::mt19937 rnd(2026);
-    for (int i = 0; i < 1000; i++) {
+    for (int i = 0; i < (everything() ? 1000 : 250); i++) {
         const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
         SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
         once(s, 1 + (int)(rnd() % 90), rnd(), 6, nullptr);
