@@ -3438,8 +3438,7 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
     if (rom.rfind("content://", 0) != 0 && !(rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0))
         add("Delete Game", "romdelete", 25, "", "Delete this game's file, and its media if you choose.");
     add("Set Boxart", "setboxart", 62, "", "Pick any image as this game's cover.");
-    const ScrapeEntry* be = scrapeEntryFor(rom);
-    if (be && !be->box.empty() && be->box != rom) add("Reset Boxart", "resetboxart", 62, "", "Remove this game's cover.");
+    if (romBoxartResettable(rom)) add("Reset Boxart", "resetboxart", 62, "", "Remove this game's cover.");
     add("Scrape This Game", "romscrape", 8, "", "Download box art and information for this game again.");
     add("Scrape with Custom Name...", "romscrapecustom", 8, "", "Search for this game's box art under a name you type.");
     // In the ES-DE home a favourite can also come from ES-DE's own game lists, as for its Y button.
@@ -14983,8 +14982,7 @@ void NanoMenu::openXmbOpt() {
                 boxRom = mXmbRecent[it.a].romPath;
             if (!boxRom.empty()) {
                 add("Set Boxart", "setboxart", false);
-                const ScrapeEntry* be = scrapeEntryFor(boxRom);
-                if (be && !be->box.empty() && be->box != boxRom) add("Reset Boxart", "resetboxart", false);   // a PICO-8 cart's own image is not resettable
+                if (romBoxartResettable(boxRom)) add("Reset Boxart", "resetboxart", false);   // not a PICO-8 cart's or a port's own picture
             }
             // Favourites: one-button toggle on any game (label reflects the current state).
             if (!boxRom.empty())

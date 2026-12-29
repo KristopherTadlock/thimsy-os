@@ -4339,6 +4339,7 @@ bool NanoMenu::threadLoop() {
                             auto& res = mBgScanResults[i];
                             if (!sys.enabled) continue;   // disabled systems are never scanned
                             if (res.id != sys.id || res.scanInputsGen != sys.scanInputsGen) continue;   // see invalidateSystemScan
+                            if (!res.platformArt.empty()) platformArtAdopt(i, std::move(res.platformArt));   // the list the same or not
                             // Guard: don't replace with fewer ROMs when storage
                             // is partially mounted. Two checks:
                             // 1. Path count: if fewer source dirs, storage not ready

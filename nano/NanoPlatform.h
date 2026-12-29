@@ -983,6 +983,9 @@ struct PlatformSystem {
     // gameinfo.xml merged by gamelist-merge.py), read before ES-DE's own, so ES-DE's entries, read
     // after it, win (esdesys::gamelistsInReadOrder); "" for none. Its <path>s are relative to its own folder.
     std::string gamelist;
+    // The picture (a PNG) of a game that has none: a port's cover and screenshot come from its own folder,
+    // by the gamelist (NanoPlatformArt.h). "" for none (Nano's placeholder).
+    std::string icon = std::string();
 };
 
 // An emulator the user added, for one system it plays: a row of its own in Nano's emulator catalog

@@ -874,6 +874,7 @@
     "nano:NanoOverlayGate.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPlatformArt.h",
     "nano:NanoPosterCache.h",
     "nano:NanoPrompt.h",
     "nano:NanoRelaxed.h",
@@ -7228,6 +7229,14 @@
     "nano:NanoPhotoRules.h"
    ]
   },
+  "test/unit/NanoPlatformArt_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:NanoPlatformArt.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoPosterCache_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11559,6 +11568,12 @@
    "needs": {}
   },
   "test/unit/NanoPhotoRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPlatformArt_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
