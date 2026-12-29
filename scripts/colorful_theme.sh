@@ -10,10 +10,12 @@
 # licenses, and theme.xml names the new files. Its Quake picture, a Quake
 # Champions render (id Software), is replaced by one of this project's console
 # pictures (mods/console-pictures, made from freely licensed photos; its
-# LICENSE credits each). Its picture for Ports, an IBM PC, is replaced by a
-# drawing of this project's. The pictures also cover the catalog platforms the
+# LICENSE credits each). Its pictures for Ports, an IBM PC, and for the
+# Applications platform, two phones, are replaced by drawings of this
+# project's. The pictures also cover the catalog platforms the
 # theme has no picture for, with the theme's colours for those systems matched
-# to the new pictures (theme-colours.json). The README records the changes.
+# to the new pictures (theme-colours.json). The titles of Recently Played and
+# Applications are Nano's, in its language. The README records the changes.
 #
 # Usage: colorful_theme.sh fetch CACHE_DIR
 #          downloads the theme and the fonts into CACHE_DIR (kept between runs:
@@ -103,7 +105,8 @@ colorful_theme_build() {
   rm -f "$src/.gitignore"
 
   fonts="$src/_inc/fonts"
-  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports}.webp
+  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports,androidapps}.webp
+  rm "$src/_inc/systems/metadata-global/androidapps.xml"
   for weight in Light Regular SemiBold Bold; do
     unzip -q -j "$cache/fonts/Urbanist-fonts-1.330.zip" "Urbanist-fonts/fonts/ttf/Urbanist-$weight.ttf" -d "$fonts"
   done
@@ -120,6 +123,12 @@ for old, new in [("Gilroy-Light", "Urbanist-Light"), ("Gilroy-Regular", "Urbanis
     assert s.count(old) == 1, f"theme.xml: {old} not found once"
     s = s.replace(old, new)
 open(path, "w", encoding="utf-8").write(s)
+# The title of the ES-DE home's Recently Played is Nano's own, in Nano's language.
+path = os.path.join(src, "_inc", "systems", "metadata-global", "auto-lastplayed.xml")
+s = open(path, encoding="utf-8").read()
+title = "<systemName>Last Played</systemName>"
+assert s.count(title) == 1, "auto-lastplayed.xml: its title not found once"
+open(path, "w", encoding="utf-8").write(s.replace(title, "<systemName>${system.fullName}</systemName>"))
 # The 4:3 layout alone draws an arrow at each side of the system view. They are only pictures: nothing
 # answers a touch on them.
 path = os.path.join(src, "aspect-ratio-4-3.xml")
@@ -184,6 +193,12 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   is replaced by a Thimsy OS picture.
 - `_inc/systems/images/ports.webp`, an IBM PC, is replaced by a drawing by the
   Thimsy OS project (CC BY-NC 4.0).
+- `_inc/systems/images/androidapps.webp`, a photo of two phones, is replaced by
+  a drawing by the Thimsy OS project, and `_inc/systems/metadata-global/androidapps.xml`,
+  a text about Google Android, by one about the apps on the device (both CC
+  BY-NC 4.0): it is the platforms list's Applications entry.
+- `_inc/systems/metadata-global/auto-lastplayed.xml` takes its title from the
+  system, Recently Played in the interface's language, instead of Last Played.
 - Pictures, with their `metadata-global` and `metadata-custom` entries, are
   added for the systems the theme had no picture for (the Quake picture is
   one of them). They are not under this theme's license: they are made by the

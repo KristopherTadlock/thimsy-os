@@ -7,6 +7,7 @@ nano/. Fork-only; run with
 from __future__ import annotations
 
 import os
+import re
 import sys
 import unittest
 
@@ -26,6 +27,30 @@ NOT_HOST_TESTS = set()
 # (module, .cpp) for a header a hand-listed module only takes inline functions from.
 HEADER_ONLY = {("gammaos_nano_filejob_tests", "NanoScraper.cpp"),       # isVolumeRoot
                ("gammaos_nano_esde_theme_fuzzer", "NanoJson.cpp")}      # njson::nonFinite
+
+# A comment, or a string or character that may hold what looks like one.
+_COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*|/\*.*?\*/', re.S)
+_LOGS = re.compile(r"\b([AS]LOG[VDIWE](?:_IF)?|LOG_(?:ALWAYS_)?FATAL(?:_IF)?|ALOG_ASSERT)\s*\(")
+_DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(\w+)[ \t]*(\w*)", re.M)
+
+
+def logs_without_tag(text):
+    """Whether a source logs through liblog's macros with no tag of its own: it defines no LOG_TAG, or
+    only one in an #ifndef LOG_TAG after an #include, which the log header's NULL has made false. (An
+    unguarded one after that header is the compiler's to refuse: a macro redefined, with -Werror.)"""
+    code = _COMMENT.sub(lambda m: m.group() if m.group()[0] in "\"'" else " ", text)
+    directives = _DIRECTIVE.findall(code)
+    own = {name for kind, name in directives if kind == "define"}
+    if not any(m.group(1) not in own for m in _LOGS.finditer(re.sub(r"(?m)^[ \t]*#.*$", "", code))):
+        return False
+    included = False
+    for i, (kind, name) in enumerate(directives):
+        included = included or kind == "include"
+        if (kind, name) == ("define", "LOG_TAG"):
+            guarded = i > 0 and directives[i - 1] == ("ifndef", "LOG_TAG")
+            if not (included and guarded):
+                return False
+    return True
 
 
 def _nano_files():
@@ -76,6 +101,39 @@ class Scan(unittest.TestCase):
                  ("windows.h", "<"): ("foreign", ""), ("thimsy/config.h", "<"): ("libthimsy", "")}
         for (name, quote), want in cases.items():
             self.assertEqual(include_census.classify_outside(name, quote, sib), want, name)
+
+
+class LogTags(unittest.TestCase):
+    """A line without a tag is logged under the program's name on Android and under none on Linux, so
+    `logcat -s GammaOSNano` (TODO.md's device checks) shows nothing of it."""
+
+    def test_the_cases(self):
+        tag, inc, log = '#define LOG_TAG "T"\n', "#include <log/log.h>\n", 'void f() { ALOGI("x"); }\n'
+        guarded = "#ifndef LOG_TAG\n" + tag + "#endif\n"
+        cases = {"no tag": (inc + log, True),
+                 "a guarded tag after the header": (inc + guarded + log, True),
+                 "a tag in a comment": ("// " + tag + inc + log, True),
+                 "the tag first": (tag + inc + log, False),
+                 "a guarded tag first": (guarded + inc + log, False),
+                 "set again after the header": (inc + "#undef LOG_TAG\n" + tag + log, False),
+                 "macros of its own": ('#define ALOGI(...) print("T", __VA_ARGS__)\n' + log, False),
+                 "a log line in a comment": (inc + '// ALOGI("x");\n', False),
+                 "a path that looks like a comment": (inc + 'auto p = "/sys/*";\n' + log + "/* */\n", True)}
+        for name, (text, want) in cases.items():
+            self.assertEqual(logs_without_tag(text), want, name)
+
+    @unittest.skipUnless(HAVE, "no nano/build/sources.txt in this checkout")
+    def test_every_product_source_that_logs_has_a_tag(self):
+        checked, bad = 0, []
+        for rel in _nano_files():
+            if not rel.endswith((".cpp", ".cc", ".c")) or re.search(r"(^|/)(tests?|tools)/", rel):
+                continue
+            checked += 1
+            with open(os.path.join(NANO, *rel.split("/")), encoding="utf-8") as f:
+                if logs_without_tag(f.read()):
+                    bad.append(rel)
+        self.assertGreater(checked, 100)
+        self.assertEqual(bad, [], 'put #define LOG_TAG "GammaOSNano" above the first #include')
 
 
 @unittest.skipUnless(HAVE, "no nano/build/sources.txt in this checkout")

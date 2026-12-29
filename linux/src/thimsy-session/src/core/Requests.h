@@ -10,7 +10,8 @@
 //   taken    <seq>, the last request read; 0 when that one had no number
 //
 // The key may hold several requests, one a line, oldest first: Nano keeps those the session has not
-// read yet (by sys.thimsy.session.taken) in front of its next one (newRequests).
+// read yet (by sys.thimsy.session.taken) in front of its next one (newRequests). padd asks in a key of its
+// own, sys.thimsy.padd.request, in the same lines, and gets no answer (thimsy/padd_protocol.h).
 //
 // <seq> is a decimal number Nano increments per request. A request is acted on at every write of
 // the key (the session watches the file, not the value), except that a numbered request that
@@ -53,7 +54,7 @@ struct Request {
     // VerbTable, and arg is the text after the prefix (and after its ':' when the prefix has none).
     std::string name;
     int module = -1;
-    // False for a request nobody waits on: sys.powerctl, or one a module made (Context::request).
+    // False for a request nobody waits on: sys.powerctl, padd's, or one a module made (Context::request).
     // The session writes sys.thimsy.session.done only when it is true.
     bool wantsAnswer = true;
 };
@@ -117,7 +118,7 @@ bool wakeWaits(std::string_view value, std::string_view last);
 // and argument, which is one write of the key seen twice. Nano numbers a request from the key's
 // value as it finds it (ControlKeys.cpp nextRequest: that number plus one, or 1 when the value has
 // no number), so the remembered request counts only while the key still holds it. Anything else in
-// the key in between, an unnumbered request (padd's pad-shell, quit-game and dock-wake) or a value
+// the key in between, an unnumbered request (one written by hand) or a value
 // that is no request, starts Nano's numbers again at 1, and that 1 is a new request even when the
 // last one handled was a 1 too.
 class RequestFilter {

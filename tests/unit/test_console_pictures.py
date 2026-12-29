@@ -11,6 +11,8 @@ PICTURES = os.path.join(util.MODS, "console-pictures")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
 # Pictures made ahead of their catalog platform.
 PLANNED = {"switch2"}
+# The ES-DE home's own entry, no catalog platform: Applications (CU-ESDE-PLATFORMS).
+HOME = {"androidapps"}
 # The licences a source photo may have: free to redistribute and adapt, commercially too. A CC 2.0
 # or 3.0 licence may be a national port, such as "CC BY-SA 2.0 de".
 PHOTO_LICENCE = re.compile(r"^(Public domain|CC0|CC BY(-SA)? [1-4]\.\d( [a-z]{2})?)$")
@@ -57,20 +59,30 @@ class Pictures(util.TestCase):
         for f in os.listdir(f"{PICTURES}/metadata-custom"):
             self.assertIn("${systemManufacturer}", util.slurp(f"{PICTURES}/metadata-custom/{f}", text=True), f)
 
+    def test_applications_title_is_nanos(self):
+        """The ES-DE home's Applications entry is titled by Nano, in its language, and has its text in
+        every language the theme has."""
+        root = ET.parse(f"{PICTURES}/metadata-global/androidapps.xml").getroot()
+        self.assertEqual("${system.fullName}", root.find("variables").findtext("systemName"))
+        languages = root.findall("language")
+        self.assertEqual(15, len({x.get("name") for x in languages}))
+        texts = {x.find("variables").findtext("systemDescription") for x in languages}
+        self.assertEqual(15, len(texts - {None, ""}))
+
     def test_each_picture_is_for_a_catalog_platform(self):
         if not os.path.isdir(CATALOG):
             self.skipTest(f"{CATALOG} isn't on this host")
-        platforms = {csa.theme_name(uid) for uid in csa.catalog_platforms(CATALOG)} | PLANNED
+        platforms = {csa.theme_name(uid) for uid in csa.catalog_platforms(CATALOG)} | PLANNED | HOME
         self.assertEqual([], sorted(set(images()) - platforms))
 
     def test_no_picture_replaces_a_theme_file(self):
         """50-nano.sh refuses to; this catches it before a build. A picture without its own
         metadata-global uses the theme's."""
-        from tests.unit.test_check_system_art import colorful_zip
+        from tests.unit.test_check_system_art import REPLACED, colorful_zip
         zip_path = colorful_zip()
         if not os.path.isfile(zip_path):
             self.skipTest(f"{zip_path} isn't on this host")
-        files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp"}
+        files = csa.theme_files(zip_path) - REPLACED
         for kind in ("images", "metadata-global", "metadata-custom"):
             for f in os.listdir(f"{PICTURES}/{kind}"):
                 self.assertNotIn(f"_inc/systems/{kind}/{f}", files)

@@ -99,7 +99,7 @@ key (it watches the file, so writing the same text twice is two requests), excep
 request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
 one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
 when the value has none), so the last request is remembered only while the key has held nothing
-else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `browser-cursor`), a value that is no
+else: an unnumbered request (one written by hand), a value that is no
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
@@ -109,9 +109,19 @@ the key holds one value. So Nano keeps the numbered requests that `taken` does n
 of its next one, one a line, oldest first (`14:wake`, `15:perf:stock`, `16:launch`), without those the
 new one replaces (an older volume or performance mode, a sleep before a wake) and, over 91 bytes,
 without the oldest. The session carries the lines out in order, and none twice. A request written
-without a number (padd's) still replaces what waits. A session that starts takes what the key holds
+by hand without a number replaces what waits. A session that starts takes what the key holds
 as read. A `wake` that waits when the steps of a sleep reach the suspend cancels the suspend: Nano's
 home woke on a second Power press meanwhile.
+
+**padd's requests** are in a key of their own, `sys.thimsy.padd.request`, so that neither program erases
+what the other asked while the session was away: `quit-game`, `wake` (the dock wake),
+`browser-cursor:<on|off>` and `pad-shell`, as lines `<n>:<verb>[:<arg>]`, oldest first. `<n>` is padd's own
+count, which it takes from the key, so a padd started again goes on from it. padd adds its next line behind
+those there and drops the oldest over 91 bytes; the session carries out the lines above the last number it
+read, and a session that starts takes what the key holds as read, so an old quit or command never runs
+late. They get no answer (`done` is Nano's); a refusal is in the session's log (`not done: error:<why>`).
+When both keys hold something, padd's lines go first: a quit before what Nano starts next, a wake before its
+next sleep.
 
 | Verb | Does | Answer |
 |---|---|---|
@@ -120,7 +130,7 @@ home woke on a second Power press meanwhile.
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s (20 s with the software GPU driver). Nano has exited by then; the answer is for the log and for other requesters. A refused file or definition also leaves the `launch_failed` notice for the home that starts next. `launch:failed` only leaves that notice (`ok`): Nano's Launcher asks it for a launch it could not hand over |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
-| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
+| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once, with SIGKILL 5 s after the SIGTERM if it is still there. A launch Nano has asked for by then still starts, and Nano comes back after it. (Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2.) | `ok` |
@@ -2134,13 +2144,14 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
 Custom Button Actions' Run Shell Command (W40-D5c; DECISIONS.md CU-W40-D5-10; `controls.md` 11.11).
-padd runs as root, so it never runs the command: it writes it to `sys.thimsy.padd.shell` and sends
-`pad-shell` (no argument). The module reads the key and clears it at the request, so a press whose
-key a quicker press overwrote runs nothing (`error:no command`) rather than the other command twice.
+padd runs as root, so it never runs the command: it writes it to `sys.thimsy.padd.shell.<k>`, `<k>` being
+its request's number modulo 8, and asks for `pad-shell` (no argument; "padd's requests", above). The module
+reads that key and clears it at the request. More keys than lines fit in the request key, so two presses
+that wait together each keep their command.
 
 | Verb | Does | Answer |
 |---|---|---|
-| `pad-shell` | Queues the command in `sys.thimsy.padd.shell` and runs it, one at a time in the order the presses came | `ok`; `error:no command` for an empty key; `error:busy` with one running and four waiting |
+| `pad-shell` | Queues the command in its number's key and runs it, one at a time in the order the presses came | `ok`; `error:no command` for an empty key; `error:busy` with one running and four waiting |
 
 Each command runs as `/usr/bin/thimsy-pad-shell <command>` (Nano's program, Apache, which calls
 `system()` through Nano's shell gate: a `setprop`, `getprop` or `powerctl` is routed, the gate's

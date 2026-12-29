@@ -9420,10 +9420,10 @@ index 00000000000..df2c725cced
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
 new file mode 100644
-index 00000000000..d37b7aeab96
+index 00000000000..9de7e0d8070
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,592 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9705,10 +9705,6 @@ index 00000000000..d37b7aeab96
 +    return std::chrono::milliseconds(st && st->watching() ? 1000 : 20);
 +}
 +
-+// Set when a setting could not be saved (the disk is full, or read-only after an error); thimsy-session's
-+// StorageRoom module tells the player and clears it. In RAM, so it can be set then (CU-DATA-ROOM-6).
-+constexpr const char* kWriteFailedKey = "sys.thimsy.storage.write_failed";
-+
 +int setProperty(const char* key, const char* value) {
 +    if (key == nullptr) return -1;
 +    if (value == nullptr) value = "";
@@ -9721,7 +9717,6 @@ index 00000000000..d37b7aeab96
 +    if (r != thimsy::ConfigStore::SetResult::Ok) {
 +        if (r == thimsy::ConfigStore::SetResult::IoError) {
 +            __android_log_print(ANDROID_LOG_WARN, kTag, "property_set %s: %s", key, thimsy::toString(r));
-+            if (strncmp(key, "persist.", 8) == 0) st->set(kWriteFailedKey, "1");
 +        }
 +        return -1;
 +    }
@@ -10429,7 +10424,7 @@ index 040ddf286f1..2ce8cf14911 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..17d339fbea7 100644
+index 91b9957dbc6..7ea6d4ea6db 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 @@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
@@ -10442,7 +10437,7 @@ index 91b9957dbc6..17d339fbea7 100644
  - `.png` -> libpng (`loadColorIconTexAbs`).
  - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
  - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
-@@ -355,15 +356,17 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
+@@ -355,19 +356,30 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
    screen fractions (ES-DE MenuComponent) so it scales to any panel.
  - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
    by downloading its repo zip archive, unzipping it and placing it under the data theme root
@@ -10455,6 +10450,10 @@ index 91b9957dbc6..17d339fbea7 100644
 -  the LAUNCHER activity, `am start` pinned to the panel) after closing the overlay; B returns to
 -  the root page. This gives the ES-DE home a way to reach any app without switching to the XMB
 -  home, mirroring how ES-DE lets a user quit to other applications.
+-- **Nano Settings** (`kEsdeRowNanoSettings`, the last root row) hands off to the shared XMB menu
+-  stack (Quick Menu / Full Settings), the same tree the built-in homes reach.
+-
+-The root rows are addressed by name (`kEsdeRowApps` / `kEsdeRowNanoSettings` / `kEsdeRootRows`)
 +  (then it appears in the THEME picker). The steps are shared (`NanoEsdeThemeDownload.h`) and run
 +  on the platform seams: `nanoseam::http::download`, `nanoarc::extract` and `nanoseam::fileops`
 +  (catch-up ESDE-THEMES). On Android the native home has no network of its own, so the firmware
@@ -10466,10 +10465,23 @@ index 91b9957dbc6..17d339fbea7 100644
 +  to this row. Pinned apps come first, with a push-pin (`NanoAppOrder.h`), while ES-DE is the home.
 +- **Colours**: ES-DE's dark panel, or the Background Colour. The selected row's bar is `minimaAccent()`, the
 +  accent of Minima and the Quick Menu (Theme Settings > Colour), with text by `NanoEsdeMenuInk.h`.
- - **Nano Settings** (`kEsdeRowNanoSettings`, the last root row) hands off to the shared XMB menu
-   stack (Quick Menu / Full Settings), the same tree the built-in homes reach.
++- **Thimsy Settings** (`esdeRowThimsySettings`, the last root row) opens the root menu
++  (`esdeOpenRootMenu`), as Back at the system view does: Minima's own categories list, lent to the
++  ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view
++  (CU-ESDE-ROOT).
++
++**Applications and Recently Played** (CU-ESDE-PLATFORMS) are entries of the system view after the
++library's systems (`NanoEsdePlatforms.h`). `mEsdeSysList` holds places in `mXmbSystems` and, for these
++two, the reserved ids `kApps` and `kRecent`: read an entry with `esdeSys(id)`, never as a raw index, and
++the game of a gamelist row with `esdeRowGame`. Their `${system.theme}` names are ES-DE's `androidapps`
++and `auto-lastplayed`; `${system.fullName}` is Nano's text in its own language. Applications has no
++gamelist: `esdeSelect` opens the Applications grid.
++
++The root rows are addressed by name (`esdeRowApps` / `esdeRowThimsySettings` / `esdeRootRows`)
+ rather than raw `kEsdeMenuRowCount + N` offsets, so inserting a row updates one table and the
+ renderer, cycler and input handler stay in agreement.
  
-@@ -381,16 +384,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+@@ -381,16 +393,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
  
  ## Module layout
  
@@ -10494,7 +10506,7 @@ index 91b9957dbc6..17d339fbea7 100644
  - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
    status, the coordinate model, and the theme-set install layout.
  
-@@ -398,7 +400,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -398,7 +409,7 @@ Dependencies (both already suitable for a system binary / low-end target):
  
  - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
    libinput, apexd, libvintf). Linked via `static_libs`.
@@ -10503,7 +10515,7 @@ index 91b9957dbc6..17d339fbea7 100644
    bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
    so this is required for real-theme compatibility. Pairs with the existing `stb_image`
    for raster art.
-@@ -434,7 +436,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -434,7 +445,9 @@ Dependencies (both already suitable for a system binary / low-end target):
    The per-frame path only walks the resolved element list and draws.
  - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
    and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
@@ -10514,7 +10526,7 @@ index 91b9957dbc6..17d339fbea7 100644
  - **Reuse the shared art path.** Game covers/fan-art use the existing async
    `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
    decode a whole gamelist on the render thread.
-@@ -511,7 +515,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -511,7 +524,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
  - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
    child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
    system exactly like `ViewController`: a system whose games have none of the listed media types

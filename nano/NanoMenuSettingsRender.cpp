@@ -101,6 +101,7 @@ void NanoMenu::renderSettingsTree() {
         int end = mSettingsTreeScrollTop + visibleRows;
         if (end > numItems) end = numItems;
 
+        float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
         for (int i = mSettingsTreeScrollTop; i < end; i++) {
             float y = listTop + (float)(i - mSettingsTreeScrollTop) * rowH;
             bool sel = (i == mSettingsTreeSelected);
@@ -113,7 +114,7 @@ void NanoMenu::renderSettingsTree() {
                 drawQuad(pad - 6.0f * sf, y - 2.0f * sf,
                          mWidth - pad * 2.0f + 12.0f * sf,
                          rowH - 4.0f * sf,
-                         0.15f, 0.30f, 0.65f, 0.60f);
+                         ar, ag, ab, 0.60f);
             }
 
             float textX = pad + 8.0f * sf;
@@ -128,7 +129,7 @@ void NanoMenu::renderSettingsTree() {
                 if (lit > 0.0f) {
                     if (!sel)
                         drawQuad(pad - 6.0f * sf, y - 2.0f * sf, mWidth - pad * 2.0f + 12.0f * sf,
-                                 rowH - 4.0f * sf, 0.15f, 0.30f, 0.65f, 0.30f * lit);
+                                 rowH - 4.0f * sf, ar, ag, ab, 0.30f * lit);
                     drawRoundedRect(textX, y + (rowH - dot) * 0.5f - 2.0f * sf, dot, dot, dot * 0.5f,
                                     1.0f, 0.85f, 0.30f, lit);
                 }
@@ -311,11 +312,12 @@ void NanoMenu::renderSettingsConfirm(float sf) {
     }
     y += inner;
     const bool yes = mSettingsConfirm.selection() == nanoconfirm::Choice::Yes;
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
     for (int i = 0; i < 2; i++) {
         const bool sel = (i == 1) == yes;
         const char* answer = i == 1 ? trDyn("Yes") : trDyn("No");
         const float x = boxX + inner + (float)i * textW / 2.0f;
-        if (sel) drawQuad(x, y, textW / 2.0f, answerH, 0.15f, 0.30f, 0.65f, 1.0f);
+        if (sel) drawQuad(x, y, textW / 2.0f, answerH, ar, ag, ab, 1.0f);
         const float c = sel ? 1.0f : 0.60f;
         drawText(answer, x + (textW / 2.0f - measureText(answer, titleScale)) / 2.0f, y + 6.0f * sf, titleScale,
                  c, c, c, 1.0f);

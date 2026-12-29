@@ -4,7 +4,8 @@
 // The PadShell module (PADD-ACTIONS, W40-D5c; linux/docs/session.md "Button actions"; DECISIONS.md
 // CU-W40-D5-10): Custom Button Actions' Run Shell Command on Linux. On Android gammapad runs the
 // command itself; on Linux padd runs as root, so it never does (OQ-ACTIONS): it writes the command
-// to sys.thimsy.padd.shell and asks "pad-shell", and this module runs it.
+// to the key of its request's number (sys.thimsy.padd.shell.<0-7>) and asks "pad-shell", and this
+// module runs it.
 //
 //   - As an ordinary user, never root: uid and gid 1000 with no other group and no_new_privs
 //     (io/Privileges.h's asNano form), whatever OA-27's switch says for Nano, since the command is
@@ -17,8 +18,8 @@
 //     and a press past that is refused ("error:busy"). Each is killed after kTimeoutMs (its process
 //     group), nice 10, idle I/O, oom_score_adj 500.
 //   - Its output goes to /run/thimsy/log/pad-shell.log; how it ended goes to the session's log.
-//   - The command is read from the key when the request comes and the key is cleared, so a press
-//     the key lost to a quicker one runs nothing rather than the other command twice.
+//   - The command is read from the key when the request comes and the key is cleared, so no command
+//     runs twice.
 //
 // Fake hardware (--fake-hw): the tool directory's thimsy-pad-shell, as the session's user.
 // Nothing per frame: a timer runs only while a command runs.

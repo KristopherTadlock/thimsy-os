@@ -1,0 +1,15 @@
+# CU-ESDE-ROOT-7: Startup Menu set to the SNES while the home is ES-DE. The home starts in ES-DE's own list of the
+# SNES's games: R goes from there to the Game Boy's (at the platforms list A would only open one). The home after a
+# game is where the game was started, not at the Startup Menu's system.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.boot_to": "sys:snes", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/gb/First Game.gb": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so", "gambatte_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}, {"system": "gb", "core": "gambatte_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "R", "note": "the next system's games"}
+{"wait_ms": 500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "gambatte", "rom_endswith": "/ROMs/gb/First Game.gb"}, "within_ms": 15000}
+{"child_exit": {"status": 0, "after_ms": 500}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "gambatte", "rom_endswith": "/ROMs/gb/First Game.gb"}, "within_ms": 15000}

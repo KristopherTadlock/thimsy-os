@@ -516,6 +516,11 @@
     "nano:NanoEmuSync.h"
    ]
   },
+  "NanoEsdePlatforms.h": {
+   "includes": [
+    "nano:NanoReturnPlace.h"
+   ]
+  },
   "NanoEsdeStore.cpp": {
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
@@ -852,6 +857,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeArt.h",
+    "nano:NanoEsdePlatforms.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoExtPads.h",
     "nano:NanoFileJob.h",
@@ -1204,6 +1210,7 @@
     "nano:NanoM3uFile.h",
     "nano:NanoMediaKeys.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuMusicCanyon.h",
     "nano:NanoMenuMusicGlobe.h",
@@ -6792,6 +6799,12 @@
     "nano:NanoEsdeMenuInk.h"
    ]
   },
+  "test/unit/NanoEsdePlatforms_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEsdePlatforms.h"
+   ]
+  },
   "test/unit/NanoEsdeSystemArt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11163,6 +11176,12 @@
    "needs": {}
   },
   "test/unit/NanoEsdeMenuInk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEsdePlatforms_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

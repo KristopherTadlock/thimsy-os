@@ -13,6 +13,8 @@
 #include "NanoMediaKeys.h"
 
 using namespace android;
+using mediakeys::Film;
+using mediakeys::FilmAct;
 
 namespace {
 
@@ -352,6 +354,45 @@ TEST(MediaKeys, OnAFullStorageTheNewSongTakesTheLastOnesPlace) {
     s.space = 1;
     EXPECT_TRUE(s.put("two"));
     EXPECT_EQ(s.file, "two");
+}
+
+// Stop on the remote while a film opened: it then played without sound, and its kept place was gone.
+TEST(MediaKeys, WhileAFilmOpensNoButtonOfARemoteReachesIt) {
+    for (const char* cmd : {"play", "pause", "playpause", "stop", "next", "prev"})
+        for (bool playing : {false, true})
+            EXPECT_EQ(mediakeys::filmButton(Film::Opening, playing, cmd), FilmAct::None) << cmd;
+}
+
+// The remote reads "paused" at the "Resume Playback" question, so Play is what is pressed: the film ran
+// from the start behind the question. START did the same.
+TEST(MediaKeys, PlayAndStartAnswerTheResumeQuestion) {
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "play"), FilmAct::Answer);
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "playpause"), FilmAct::Answer);
+}
+
+// Stop at the question cleared the place it asks about, and the answer played without sound.
+TEST(MediaKeys, PauseAndStopLeaveTheResumeQuestionUp) {
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "pause"), FilmAct::None);
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "stop"), FilmAct::None);
+}
+
+TEST(MediaKeys, NextAndPreviousGoOnToAnotherFilmFromTheResumeQuestion) {
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "next"), FilmAct::Next);
+    EXPECT_EQ(mediakeys::filmButton(Film::Asking, false, "prev"), FilmAct::Prev);
+}
+
+TEST(MediaKeys, AnOpenFilmDoesWhatTheButtonSays) {
+    EXPECT_EQ(mediakeys::filmButton(Film::Open, false, "play"), FilmAct::Toggle);
+    EXPECT_EQ(mediakeys::filmButton(Film::Open, true, "play"), FilmAct::None);     // plays already
+    EXPECT_EQ(mediakeys::filmButton(Film::Open, true, "pause"), FilmAct::Toggle);
+    EXPECT_EQ(mediakeys::filmButton(Film::Open, false, "pause"), FilmAct::None);
+    for (bool playing : {false, true}) {
+        EXPECT_EQ(mediakeys::filmButton(Film::Open, playing, "playpause"), FilmAct::Toggle);
+        EXPECT_EQ(mediakeys::filmButton(Film::Open, playing, "stop"), FilmAct::Stop);
+        EXPECT_EQ(mediakeys::filmButton(Film::Open, playing, "next"), FilmAct::Next);
+        EXPECT_EQ(mediakeys::filmButton(Film::Open, playing, "prev"), FilmAct::Prev);
+        EXPECT_EQ(mediakeys::filmButton(Film::Open, playing, "rewind"), FilmAct::None);   // not one of the bridge's
+    }
 }
 
 // The last song's file stayed, and the remote showed its title for every song after it.

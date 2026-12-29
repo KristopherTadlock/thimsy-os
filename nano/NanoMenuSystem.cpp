@@ -392,10 +392,8 @@ bool NanoMenu::isLaunchReady() const {
 std::string NanoMenu::launchFocus() {
     if (!mPs3Xmb) return std::string();
     if (mEsdeTheme && mPs3Stack.empty()) {
-        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
-        const int s = mEsdeSysList[mEsdeSysSel];
-        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
-        const auto& roms = mXmbSystems[s].roms;
+        if (!mEsdeInGamelist || !esdeHasSys(esdeFocused())) return std::string();
+        const auto& roms = esdeSys(esdeFocused()).roms;
         return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
     }
     if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();

@@ -371,7 +371,7 @@ std::string requestValue(const std::string& current, const std::string& taken, c
         if (end == std::string::npos) end = current.size();
         const std::string line = current.substr(pos, end - pos);
         pos = end + 1;
-        // Without a number (0) it is another program's (padd's), and nothing tells whether it was read.
+        // Without a number (0) it is not Nano's (written by hand), and nothing tells whether it was read.
         if (numberOf(line) > read && !replaces(verb, line.substr(line.find(':') + 1))) waiting.push_back(line);
     }
     std::string value = next;

@@ -307,13 +307,52 @@ inline constexpr const char* kButtonMapDeviceKey = "sys.gammaos.nano.bmap_dev"; 
 // Back held 3 s (nano/NanoBackHold.h): padd's request, a number; the overlay answers it in home_ack.
 inline constexpr const char* kGoHomeKey = "sys.gammaos.nano.go_home";
 inline constexpr const char* kHomeAckKey = "sys.gammaos.nano.home_ack";
-// The session's request; padd asks "quit-game" for a game with no stage, or whose stage did not answer.
-inline constexpr const char* kSessionRequestKey = "sys.thimsy.session.request";
+
+// ---- what padd asks of the session (linux/docs/session.md, "padd's requests") ----
+
+// A key of padd's own: in Nano's (sys.thimsy.session.request) each erased what the other had asked while
+// the session was away from its keys, as it is for a second at a wake. "<n>:<verb>[:<arg>]", one a line,
+// oldest first. Only padd writes it, and the session carries out the lines above the last number it
+// read, so those it has read may stay. The verbs: "quit-game" (a game with no stage, or whose stage did
+// not answer), kDockWakeVerb, kBrowserCursorVerb and kPadShellVerb.
+inline constexpr const char* kPaddRequestKey = "sys.thimsy.padd.request";
+
+// The number of one line, 0 for a line without one.
+inline unsigned long long paddRequestNumber(std::string_view line) {
+    unsigned long long n = 0;
+    for (size_t i = 0; i < line.size() && i < 19; ++i) {
+        if (line[i] == ':') return n;
+        if (line[i] < '0' || line[i] > '9') return 0;
+        n = n * 10 + static_cast<unsigned long long>(line[i] - '0');
+    }
+    return 0;
+}
+
+// The number the next request takes, from the key's value: a padd started again goes on from it.
+inline unsigned long long nextPaddRequest(std::string_view value) {
+    const size_t nl = value.rfind('\n');
+    return paddRequestNumber(nl == std::string_view::npos ? value : value.substr(nl + 1)) + 1;
+}
+
+// The key's value with verb asked too. The oldest lines go when it would be longer than the store takes.
+inline std::string paddRequestValue(std::string_view value, std::string_view verb) {
+    const unsigned long long n = nextPaddRequest(value);
+    std::string out = n == 1 ? std::string() : std::string(value) + "\n";
+    out += std::to_string(n) + ":" + std::string(verb);
+    while (out.size() > kValueMax && out.find('\n') != std::string::npos) out.erase(0, out.find('\n') + 1);
+    return out;
+}
 
 // ---- Button actions that reach outside the pad (PADD-ACTIONS, CU-W40-D5-9 and -10) ----
 
-// The session's request that runs kPadShellKey's command (its PadShell module).
+// The session's request that runs a command (its PadShell module).
 inline constexpr const char* kPadShellVerb = "pad-shell";
+// The key request number n's command is in. More of them than requests can wait, so that a second press
+// does not replace the command of the first.
+inline constexpr unsigned long long kPadShellKeys = 8;
+inline std::string padShellKey(unsigned long long n) {
+    return std::string(kPadShellKey) + "." + std::to_string(n % kPadShellKeys);
+}
 // The session's banner for Browser Mode's cursor mode, "browser-cursor:on" or ":off" (its Launch module,
 // which knows that a browser is in front).
 inline constexpr const char* kBrowserCursorVerb = "browser-cursor";

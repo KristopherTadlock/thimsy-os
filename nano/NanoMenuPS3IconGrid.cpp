@@ -309,6 +309,7 @@ void NanoMenu::renderIconGridPicker() {
                  mIconGridFilter.c_str(), mIconGridFiltered.size());
     drawText(info, margin, 76.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
 
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
     // Visible cells.
     int first = mIconGridTop * cols;
     int last = first + cols * rows;
@@ -340,7 +341,7 @@ void NanoMenu::renderIconGridPicker() {
                 mDisplayDirty = true;
             });
         // Cell background + selection ring.
-        if (sel) drawRoundedRect(x + 4, y + 4, cell - 8, cell - 8, 14.0f, 0.20f, 0.45f, 0.85f, 0.55f * a);
+        if (sel) drawRoundedRect(x + 4, y + 4, cell - 8, cell - 8, 14.0f, ar, ag, ab, 0.90f * a);
         else     drawRoundedRect(x + 6, y + 6, cell - 12, cell - 12, 12.0f, 1.0f, 1.0f, 1.0f, 0.06f * a);
         float ix = x + (cell - iconSz) * 0.5f;
         float iy = y + (cell - iconSz) * 0.5f;
