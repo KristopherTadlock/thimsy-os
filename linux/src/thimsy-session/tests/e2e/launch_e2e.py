@@ -575,5 +575,73 @@ class ALaunchThatIsRefused(LaunchCase):
         self.assertFalse(os.path.exists(self.cgroup("/launch-1")))
 
 
+
+class ProgramsOnTheGamesDrive(SessionCase):
+    """linux/docs/programs.md 4: what Nano reads of the programs on the games drive, the folders made there, a
+    launch whose program is not there answered while Nano is up, and programs:look and :remove. Fake hardware
+    mounts nothing, so that part is linux/tests/qemu/programs_guest.py's."""
+
+    DRIVE = "/storage/AAAA-0001"
+    LOOK = "/run/thimsy/programs.json"
+
+    @classmethod
+    def file(cls, ident: str) -> str:
+        return "%s/Linux/opt/%s/%s-%s.img" % (cls.DRIVE, ident, ident, "1" * 12)
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.partition(SLOT1, "mmcblk1", 6, "games")
+        r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(6, BASIC_DATA, "games")]))
+        r.write("/dev/mmcblk1p6", exfat_image(0xAAAA0001, "THIMSY"))
+        r.write("/usr/share/thimsy/linux-folder/README.txt", "what this folder is\n")
+        r.write("/usr/share/thimsy/emulators/fakeemu.json", json.dumps({"id": "fakeemu", "kind": "standalone"}))
+        r.write("/usr/share/thimsy/programs.json", json.dumps({"format": 1, "programs": [
+            {"id": i, "kind": "program", "group": i, "name": i, "version": "1", "folder": i,
+             "file": i + "-" + "1" * 12 + ".img", "size": 12288, "sha256": "2" * 64, "data_blocks": 2,
+             "root": "a" * 64, "provides": ["/usr/bin/" + i], "with": []} for i in ("one", "two")]}))
+        r.write(cls.file("one"), b"\0" * 12288)
+
+    def ask(self, text: str) -> str:
+        self.set_prop("sys.thimsy.session.request", text)
+        n = text.split(":")[0]
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith(n + ":"), what="the answer to " + text)
+        return self.prop("sys.thimsy.session.done")
+
+    def look(self) -> dict:
+        return json.loads(self.r.read(self.LOOK, "{}"))
+
+    def test_the_programs(self):
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        self.uevent("add", "mmcblk1p6", "partition")
+        wait_for(lambda: self.volume("AAAA-0001"), what="the games drive")
+        self.assertFalse(os.path.exists(self.r.p(self.LOOK)))   # nothing before the menu
+        self.set_prop("sys.thimsy.nano.menu_shown", "1")
+        wait_for(lambda: self.look().get("state") == "ready", what="the look")
+        self.assertEqual(self.look()["programs"], {"one": "ok", "two": "missing"})
+        self.assertEqual(self.look()["drive"], self.DRIVE)
+        # Made after the look is written, the README last.
+        wait_for(lambda: self.r.read(self.DRIVE + "/Linux/README.txt") == "what this folder is\n", what="the folders")
+        self.assertTrue(os.path.isdir(self.r.p(self.DRIVE + "/Linux/home")))
+
+        self.r.write("/run/thimsy/launch.json", json.dumps({
+            "version": 1, "definition": "fakeemu", "argv": ["/usr/bin/two", "/storage/G/a.rom"], "env": {},
+            "rom": "/storage/G/a.rom"}))
+        self.assertEqual(self.ask("1:launch"), "1:error:program:missing:two")
+        self.assertEqual(self.nano_exits(), 0)
+        self.assertEqual(self.prop("sys.thimsy.game.pid"), "")
+
+        self.r.write(self.file("two"), b"\0" * 12288)   # copied back
+        before = int(self.prop("sys.thimsy.programs.rev"))
+        self.assertEqual(self.ask("2:programs:look"), "2:ok")
+        self.assertEqual(self.look()["programs"], {"one": "ok", "two": "ok"})
+        self.assertEqual(int(self.prop("sys.thimsy.programs.rev")), before + 1)
+        self.assertEqual(self.ask("3:programs:remove:one"), "3:ok")
+        self.assertFalse(os.path.exists(self.r.p(self.file("one"))))
+        self.assertTrue(os.path.exists(self.r.p(self.file("two"))))
+        self.assertEqual(self.look()["programs"], {"one": "missing", "two": "ok"})
+        self.assertEqual(self.ask("4:eject:AAAA-0001"), "4:ok")
+        wait_for(lambda: self.look()["state"] == "nodrive", what="no drive")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

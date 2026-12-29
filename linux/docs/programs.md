@@ -273,17 +273,23 @@ mode=0755`, `nosuid,nodev,noexec`), each mount moved to `/opt/<id>`, `/opt` made
 overlay on /usr: ro,nosuid,nodev, lowerdir=/opt/<id>/usr[:/opt/<id>/usr ...]:/usr
 ```
 
-`nosuid` is right as long as no launch needs a setuid program; SESSION looks at the browser's `bwrap` first.
+`nosuid` takes nothing away: every launch has `no_new_privs`, and the browser's `bwrap` is not setuid.
 All built-in paths of the programs stay valid.
-What the session has mounted *below* `/usr` does not show through an overlay; so shaders are a layer too.
+What the session has mounted *below* `/usr` does not show through an overlay; so shaders are a layer too:
+every entry of kind `data` whose file is there goes along with every launch that has a program. One that is
+missing or does not mount is left out, and the launch goes on.
 
 ### 4.2 Covers
 
 In each launch's own namespace, and Syncthing's, after its drives are attached: an empty read-only tmpfs over
 `<drive>/Linux`, and an empty read-only file over `<drive>/Thimsy/PortMaster.img`, on every drive that has
-them. The child makes them itself; the session keeps no staged tree. (Tried: a drive with such a cover comes
-free exactly when one without comes free, when the launch ends.) Nano, File Transfer, USB and updates see
+them. The child makes them itself; the session keeps no staged tree. Nano, File Transfer, USB and updates see
 the real folder: it is the user's.
+
+**Before each unmount of a drive the session takes its covers off again**, in the namespaces of the launches
+that run, the parked ones and Syncthing, and puts them back when the drive stays. A launch's copy of a drive goes
+with the session's unmount only when no other mount is on it: with a cover the unmount succeeds and the
+copy stays, so "Safely Remove" would say yes while the card is still in use.
 
 ### 4.3 The Programs module, `modules/Programs.{h,cpp}`
 
@@ -310,14 +316,16 @@ whole) and then raises `sys.thimsy.programs.rev`:
 | `damaged` | The size is wrong, or a launch found a bad block. Kept until the file's size or time changes |
 
 It looks again when drives change, when `D60firstboot` ends, after `programs:*`, after an update's settle or
-commit, and after a launch that failed. No timer runs otherwise. In the other states `programs` is `{}`.
+commit, and after a launch that failed. A timer runs only while `D60firstboot` is at work, every 5 s: it may
+end without a new drive, long after the session stopped waiting for the services. In the other states
+`programs` is `{}`.
 
 **Requests** (`core/Requests.h`'s verb table):
 
 | Verb | Does |
 |---|---|
 | `programs:look` | Looks again |
-| `programs:remove:<group>` | Deletes every listed file of the group, and other versions'. `error:busy` while a launch has it mounted |
+| `programs:remove:<group>` | Deletes every listed file of the group, and other versions'. `error:busy` while a launch has it mounted, or while an update or `programs:get` runs |
 | `programs:get:<group>` or `programs:get:*` | Runs `thimsy-update programs` (6.5) with the file named in `/run/thimsy/update/programs-source`. `error:busy` while it or an update runs |
 
 **Safely Remove.** `releaseDrive`: while a launch has a program of this drive mounted, refused with
@@ -358,15 +366,19 @@ With a list in the system, `format_and_retype` replaces `seed_packins` by `seed_
 2. The header at `bundle.start` must have the system's `bundle.id`. The heap offset of the new drive (boot
    sector, byte 88) plus `bundle.copy` must end before `bundle.start`. If not: no copy, step 7.
 3. "Copying the programs and games." `dd bs=1M skip=... count=... | tar -x -o -f - -C $SEED`, at the lowest
-   priority, with the percent as further setup lines at each 10 %.
-4. `sync`, unmount, mount read-only, so what follows comes from the card.
-5. `sha256sum -c programs.sha256` in `Linux/opt`. Wrong or missing files: once more from 3; what is wrong
-   after that is deleted, and the drive is used without it.
+   priority, with the percent as further setup lines at each 10 %: `10 %`, `20 %` and so on, the
+   number and a percent sign alone, which needs no translation.
+4. `sync`, unmount, mount again, so what follows comes from the card. Not read-only: step 5 may delete.
+5. Each file of `programs.sha256` in `Linux/opt` with `sha256sum -c`. Wrong or missing files: once more **from
+   1**, on a new exFAT, since over the first copy the files would lie behind it and could reach the bundle; what
+   is wrong after that is deleted, and the drive is used without it.
 6. Unmount.
 7. Retype the entry, Nano's index and the rest, as now.
 
 A power cut before 7 leaves the entry reserved, and the next start does all of it again: the bundle lies
-behind the copies and was only read. `rcK` may stop the copy (it must not ignore TERM; `sfdisk` still does).
+behind the copies and was only read. `mkfs.exfat` discards nothing and writes only up to the root folder's
+cluster (exfatprogs 1.2.9). `rcK` ends the copy: `D60firstboot stop` makes `/run/thimsy/boot/firstboot.stop`,
+which the copy looks for before each 8 MiB; everything keeps ignoring TERM, so an `sfdisk` write is never cut.
 **An adopted library** (exFAT, FAT or ext4) is never formatted and nothing is copied: the drive is used at
 once, the module says `none`, and Nano offers "Get back". `thimsy-update`'s `firstStartDone` does not change.
 
@@ -548,7 +560,12 @@ drive already.
 - the file deleted while in use, the drive then filled: the program still read the right bytes. A new file
   renamed over an open one left the open one whole;
 - covers: with none, with one made by the launch, and with staged ones, the drive came free at the same
-  moment, when the launch ended;
+  moment, when the launch ended. That was with a program of the drive in use. Without one, the
+  drive stayed in use behind a cover although the unmount had succeeded, hence 4.2's second paragraph;
+- the session's own code (`linux/tests/qemu/programs_guest.py`, to be run again after changes): three programs
+  mounted together, what the program sees and cannot write, a session killed while its program runs, Safely
+  Remove beside a launch that has only covers, the shaders for Nano, the tool, wrong blocks in the data and in
+  the superblock, a short and a missing file;
 - packing twice gave the same bytes;
 - splitting a development image of early December by this chapter's rules: no file that stays needed one that
   left. The sizes in 1.4 are from it, but for PortMaster's and the sums.

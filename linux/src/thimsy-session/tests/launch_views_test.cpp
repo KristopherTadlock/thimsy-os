@@ -116,6 +116,7 @@ class FakeMounts : public MountSys {
 class FakeViews : public ViewSys {
  public:
     explicit FakeViews(Trace& t) : t(t) {}
+    int coverDrive(const std::string& path) override { return t.record("cover " + path); }
     int openFolder(const std::string& path, int* fd) override {
         if (int e = t.record("open " + path)) return e;
         if (missing.count(path)) return ENOENT;
@@ -847,6 +848,34 @@ TEST(LaunchViewApply, AnEjectedDriveStaysEjected) {
         b.t.failures = {{"detach", e}};
         EXPECT_TRUE(b.apply(*v)) << b.err;
         EXPECT_EQ(b.t.count(std::string("attach ") + kDrive), 0);
+    }
+}
+
+// What of the system's is on a drive is hidden from every program (CU-PROGRAMS), last: over the drive as the
+// launch has it. Also on a drive that could not be mapped.
+TEST(LaunchViewApply, TheSystemsFilesOnEachDriveAreCovered) {
+    for (int mapFails : {0, EPERM}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw", "vfat", "/dev/sda1"));
+        b.info.push_back(mountOf("/storage/AAAA-BBBB", "ro", "exfat", "/dev/sdb1"));
+        if (mapFails) b.t.failures = {{"idmap", mapFails}};
+        LaunchViewPlan p = Bench::plan("standalone");
+        auto plain = b.prepare(p);
+        ASSERT_NE(plain, nullptr);
+        ASSERT_TRUE(b.apply(*plain)) << b.err;
+        EXPECT_EQ(b.t.count("cover"), 0);   // a system without the list
+        p.coverSystem = true;
+        auto v = b.prepare(p);
+        ASSERT_NE(v, nullptr);
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_EQ(b.t.count("cover"), 2);
+        const int cover = b.t.at(std::string("cover ") + kDrive);
+        ASSERT_GE(cover, 0);
+        EXPECT_GT(cover, b.t.at(std::string("attach ") + kDrive));
+        // A cover that fails would show the programs to the game: it does not start.
+        b.t.failures = {{std::string("cover ") + kDrive, ENOMEM}};
+        EXPECT_FALSE(b.apply(*v));
+        EXPECT_NE(b.err.find(kDrive), std::string::npos) << b.err;
     }
 }
 

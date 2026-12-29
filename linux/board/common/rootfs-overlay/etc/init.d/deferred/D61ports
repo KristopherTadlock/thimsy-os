@@ -22,6 +22,10 @@ TAG=D61ports
 SHARE=$R/usr/share/thimsy/portmaster
 PORTS=$R/storage/ports
 DONE=$THIMSY_CONFIG_ROOT/ports-game
+# PortMaster is a file on the games drive (docs/programs.md 4.4) in a system with this list, and the tool
+# runs a command with it in place; 125 when it is not there.
+PROGRAMS=$R/usr/share/thimsy/programs.json
+PROGRAM=$R/usr/libexec/thimsy/program
 thimsy_tool PYTHON3 python3
 : "${THIMSY_PORTS_WAIT_S:=60}"
 
@@ -95,7 +99,14 @@ install_game() {
 	thimsy_persist persist.gammaos.nano.esde.dir ""
 	set -- "$READAHEAD" --run -
 	command -v "$READAHEAD" > /dev/null 2>&1 || set --
-	if ! "$@" "$PYTHON3" -I "$SHARE/seed.py" game "$SHARE/seed/ports" "$PORTS" "$PERSIST_OUT"; then
+	[ -f "$PROGRAMS" ] && set -- "$@" "$PROGRAM" run portmaster --
+	"$@" "$PYTHON3" -I "$SHARE/seed.py" game "$SHARE/seed/ports" "$PORTS" "$PERSIST_OUT"
+	rc=$?
+	if [ "$rc" -eq 125 ] && [ -f "$PROGRAMS" ]; then
+		thimsy_log $TAG "PortMaster is not on this card: no game from it"
+		return 0
+	fi
+	if [ "$rc" -ne 0 ]; then
 		thimsy_log $TAG "the game was not installed (no room?): again at the next boot"
 		return 0
 	fi
@@ -105,7 +116,7 @@ install_game() {
 
 case ${1:-start} in
 start)
-	if [ -d "$SHARE/seed/ports" ]; then
+	if [ -d "$SHARE/seed/ports" ] || [ -f "$PROGRAMS" ]; then
 		# exec: redirected as a whole, the function's shell would keep copies
 		# of rcD's descriptors.
 		(

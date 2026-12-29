@@ -141,6 +141,9 @@ next sleep.
 | `keep-read-only:<id>` | For a mounted drive whose `ownership` is `needs_decision` (or already `declined`), once the user declined (OA-29): the drive stays read-only and its `ownership` becomes `declined`, now and at every later mount of that id (saved in `/storage/.config/thimsy/keep-read-only`, Files). | `error:...` when there is no such mounted drive or it has no decision pending; `error:the choice could not be saved` when that file could not be written (the drive is still `declined` until the session restarts) |
 | `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which prepares it on the games drive for the next start (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
 
+The Programs module's verbs are `programs:look`, `programs:remove:<group>` and `programs:get:<group>` or
+`programs:get:*` (`linux/docs/programs.md` 4.3).
+
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
 Session modules add verbs of their own (Modules, below). A request the table above refuses goes to
@@ -172,6 +175,8 @@ listed under System modules.
 | `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over checking, saving and writing, written when the percentage changes. |
 | `sys.thimsy.update.nobackup` | Nano | `1` with an `update` request when the player agreed to have no way back; the Update module reads and clears it. |
 | `sys.thimsy.nano.crashes` | thimsy-session | How often Nano ended by a fatal signal since the start with no game running. |
+| `sys.thimsy.programs.rev` | Programs | Raised after each change of `/run/thimsy/programs.json`. |
+| `sys.thimsy.programs.state` | Programs, then `thimsy-update programs` | `copying:<percent>`, `done` or `failed:<reason>` while programs are got back (`linux/docs/programs.md` 6.5). |
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
@@ -935,6 +940,7 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 | `/storage/.cache/thimsy-sharefs` | hidden | hidden |
 | The browser's `/storage/.local/share/cog` and `/storage/.cache/cog` | hidden | read and write |
 | `/storage/.config/thimsy` | covered: only `localtime`, `data/media/0` and, for a definition of the user's own, its folder in `emulators/` | the same |
+| `Linux/` and `Thimsy/PortMaster.img` on each drive, in a system whose programs are on the games drive | covered: an empty read-only folder, an empty read-only file | the same |
 | `/tmp` | the user's own (`/run/thimsy-tmp/<uid>`) | the same |
 | Anything else | as its owner and mode say | the same |
 
@@ -946,6 +952,17 @@ whose group is not in the map. A drive that cannot be mapped keeps its plain mou
 and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
 launch too. A folder of the table that is a mount of its own (`/storage/ports` with the ports' image) is
 detached in the launch's namespace before its view is attached, so an unmount in the session's reaches it.
+
+**A program from the games drive (CU-PROGRAMS; Programs, below).** In a system with
+`/usr/share/thimsy/programs.json` the launch's emulator, its core, the browser or PortMaster can be a file on
+the games drive. The check before Nano goes also asks the Programs module, whose answer
+`error:program:<why>:<id>` leaves Nano up to say it. After Nano has gone the session mounts what the command
+needs, and the game's child puts it under `/opt/<id>` and over `/usr` in its own namespace, after its views.
+A mount that fails ends the launch (`spawn-failed program:<why>:<id>` to a stage); so does a `next` whose
+program is not there. The notice `launch_failed` then has the argument `program:<why>:<id>`, also when a
+program read a damaged block, which the session asks the kernel for once the launch is over (not at a
+power-off, nor when another launch follows at once). The mounts go with the game: at its end, at a `next`, at a
+parked launch's end.
 
 **What a launch reads of the settings (ROOT-ORDERS-3, the GameStore module).** The plane hook, the
 equalizer and the ALSA plugin read a few keys inside the game. The session copies those, and no
@@ -1381,6 +1398,9 @@ module holds Nano at a time; the Launch module is the one that does.
   above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
   sleep. The session looks who holds it from its loop, once every module has heard the event, never
   inside the module's call.
+- say what is wrong with a launch's programs, mount them and hear when they are done with (`programTrouble`,
+  `mountPrograms`, `programsDone`; the `Programs` module answers), and take its covers off a drive before an
+  unmount (`coverDrive(drive, on)`; `Launch` and `Syncthing` have them), CU-PROGRAMS;
 - hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
   unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
   why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
@@ -1841,6 +1861,44 @@ for the errno) and `umount -l`, and `/mnt/shares` a folder under the root. A Web
 needs a `thimsy-sharefs` in the tool directory (a script standing in for it, given `/dev/null` as its
 `/dev/fuse` and started as the session's own user); its mount is the tool directory's `mount -t
 fuse.thimsy-sharefs` with the options for descriptor 3.
+
+### Programs on the games drive (`Programs`, CU-PROGRAMS)
+
+`src/modules/Programs.{h,cpp}`; the design, the list's and the files' formats and the words are in
+`linux/docs/programs.md` (4). Without `/usr/share/thimsy/programs.json` the module does nothing and every
+program is in the system.
+
+| Part | What |
+|---|---|
+| `core/Programs.h` | the list, what a command needs, the look's result; no system calls |
+| `io/ProgramFiles.h` | what is on the drive, by name and size; removing a group; the folder tree |
+| `io/ProgramMounts.h` | the mounts, the session's half and the child's; also in the tool |
+| `io/DriveCovers.h` | the covers, and taking them off in other namespaces |
+| `/usr/libexec/thimsy/program run <id> -- COMMAND...` | `src/program/main.cpp`: a command with a program in place, for `D61ports` |
+
+- **It looks** once the menu shows, when the drives or `sys.thimsy.boot.deferred_done` change, after its own
+  requests, after `thimsy-update settle` or `commit` (the Update module asks it `programs:look`), and after a
+  launch that found something wrong. A timer runs only while `D60firstboot` is at work (every 5 s: a first start
+  that copies can take longer than the session waits for the services) and once, 3 s after an eject. The look is
+  written to `/run/thimsy/programs.json`, and only a change raises `sys.thimsy.programs.rev`.
+- **A launch** is held against the last look. When that says something is wrong, or there is none yet, the
+  module looks again first, so a file copied back over USB counts at once.
+- **The mounts of a dead session** need no tidying: the devices go with the last program that has them. Only
+  devices nobody has mounted, from a session that died between two calls, are removed at the menu.
+- **Doze.** While `D60firstboot` or `thimsy-update programs` copies, a sleep is a doze ("programs are being
+  copied to the card").
+- **An eject.** While a launch has a program of the drive mounted the answer is "A program on this card is
+  running. Close it and try again."; else the shaders' mount goes first, and the module waits, 2 s at most, for the
+  loop devices of ended launches.
+- **The covers and an unmount.** A cover is a mount of its own on the drive's copy in a launch's namespace. The
+  kernel does not take such a copy along when the session unmounts the drive, and reports success all the
+  same: the drive would be in use after "Safely remove". So before each unmount of a drive the session
+  takes the covers off in the running launches', the parked ones' and Syncthing's namespaces
+  (`Module::coverDrive(drive, false)`, a forked helper that enters each), and puts them back when the drive stays.
+
+Tests: `tests/programs_test.cpp` (each call that fails leaves nothing), `tests/programs_module_test.cpp`,
+`launch_test.cpp`, and `linux/tests/qemu/programs_guest.py`, which runs the same code on a real kernel in a
+user-mode Linux machine: loop, dm-verity, EROFS, the overlay, a session that dies, an eject, damaged files.
 
 ### Update (CU-UPDATER, CU-ONE-COPY)
 
@@ -2329,6 +2387,9 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |
 | `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt and thimsy-sharefs's lines |
 | `/storage/.cache/thimsy-sharefs/<n>` | a WebDAV or FTP share's spool (CU-WEBDAV-6): nano's, 0700, made before its client starts; the files being written to the share, unlinked as soon as they are made |
+| `/usr/share/thimsy/programs.json` | read: the programs that are files on the games drive (Programs) |
+| `/run/thimsy/programs.json` | what of them is there, for Nano; `/run/thimsy/update/programs-source` is read: the update file to get them back from |
+| `<games drive>/Linux/` | the programs in `opt/`, and the folders of `linux/docs/programs.md` 1.1, made when the README is not there |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |

@@ -1879,8 +1879,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::TakeOwnership: {
                 std::string err;
                 bool stillMounted = true;
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->takeOwnership(P("/dev/" + a.dev), P(a.mountPoint), a.fs, a.options, &stillMounted,
                                                   &err);
+                if (stillMounted) modules_.coverDrive(a.mountPoint, true);
                 if (!stillMounted) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 // A superblock gone read-only (ext4 errors) refuses the writable mount: an error to
                 // report, not a decision to ask for again.
@@ -1896,7 +1898,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             }
             case VolActKind::Unmount: {
                 std::string err;
+                // A cover on the drive keeps it in the programs' namespaces, whatever this unmount says.
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->unmount(P(a.mountPoint), a.lazy, &err);
+                if (!ok) modules_.coverDrive(a.mountPoint, true);
                 if (ok || a.lazy) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 log(std::string(ok ? "unmounted " : "unmounting failed: ") + a.mountPoint + (a.lazy ? " (detached)" : "") +
                     (ok ? "" : ": " + err));

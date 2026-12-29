@@ -2292,6 +2292,7 @@ On the RG ARC-D, with the first card of layout `rk3566-1`:
 - [ ] e. A program's file changed or deleted on a computer: the right sentence, and Get Back repairs it.
 - [ ] f. An update between two such images: only changed programs are in the step, the old files are gone afterwards, and after a way back the new ones are.
 - [ ] g. A used card whose games the installer kept: nothing is formatted, the hint shows, Get All Back works.
+- [ ] h. Safely Remove of the games drive, if a menu offers it: refused with its sentence while PPSSPP runs or is kept in the background; allowed with no program open, and `/proc/*/mountinfo` names the drive nowhere afterwards, also with Syncthing on.
 
 Not in this step:
 

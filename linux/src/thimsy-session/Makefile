@@ -71,12 +71,19 @@ CORE_NAMES += core/InputRepeater
 CORE_NAMES += core/UsbWifi
 # CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
 CORE_NAMES += core/SwapCover
+# Device mapper's calls, for the swap file and the programs (io/DeviceMapper.h).
+CORE_NAMES += io/DeviceMapper
+# CU-PROGRAMS: programs as files on the games drive (core/Programs.h, io/ProgramFiles.h, io/ProgramMounts.h)
+# and the covers over what of the system's is there (io/DriveCovers.h).
+CORE_NAMES += core/Programs io/ProgramFiles io/ProgramMounts io/DriveCovers
 # CU-MEMORY: thimsy-swap, a program of its own (src/swap/main.cpp); the tests take its parts.
 SWAP_NAMES := swap/SwapStack swap/RealSwapSys
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
-SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o
+SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(O)/rel/io/DeviceMapper.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o
+# CU-PROGRAMS: the tool that runs one command with a program in place (src/program/main.cpp).
+PROGRAM_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/program/main.o
 SWAP_TEST_OBJS := $(SWAP_NAMES:%=$(O)/asan/%.o)
 ASAN_APP_OBJS := $(APP_NAMES:%=$(O)/asan/%.o)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
@@ -92,7 +99,7 @@ TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/thimsy-session $(O)/rel/thimsy-swap
+all: guard $(O)/rel/thimsy-session $(O)/rel/thimsy-swap $(O)/rel/thimsy-program
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -136,8 +143,15 @@ $(O)/rel/thimsy-session: $(REL_OBJS)
 $(O)/rel/thimsy-swap: $(SWAP_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
 
+$(O)/rel/thimsy-program: $(PROGRAM_OBJS)
+	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
+
 # For linux/tests/qemu/swap_guest.py, with CXX and O for aarch64: thimsy-swap and the test's own program.
 $(O)/rel/swap-guest: $(SRC)/../../tests/qemu/swap/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
+
+# For linux/tests/qemu/programs_guest.py, statically linked (LIBS="-pthread -static", for this and thimsy-program).
+$(O)/rel/programs-guest: $(SRC)/../../tests/qemu/programs/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
 
 $(O)/asan/thimsy-session: $(ASAN_LIB_OBJS) $(ASAN_APP_OBJS)

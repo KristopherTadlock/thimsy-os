@@ -796,7 +796,7 @@ A new script that the menu needs goes into `rcD`'s `menu_needs`.
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
-| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
+| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
@@ -928,7 +928,10 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    thimsy-session mounts it at; read through the partition's own node, which
    `mkfs.exfat` wrote through, since the disk's node has a cache of its own).
    The entry is still Linux reserved, so nothing else mounts or scans it
-   meanwhile. A failed mount or copy is logged and the steps go on;
+   meanwhile. A failed mount or copy is logged and the steps go on. In a
+   system whose programs are files on the games drive (`programs.json`;
+   `linux/docs/programs.md` 2 and 5) this step copies the bundle instead,
+   below;
 3. `sfdisk --part-type <disk> 6 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` (basic
    data) and `sync`. Then, when the pack-in games were all copied and Nano
    has no box art index or an empty one, Nano's index
@@ -965,6 +968,23 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    reserved** if it is still basic data and named `info`. Its FAT stays as
    it is under the new type. From then on `games` is the card's one entry
    vold mounts, so Android shows one volume, not two.
+
+**The bundle (CU-PROGRAMS).** The programs and the pack-in games come in the
+written image as one tar archive, behind the image's own partitions in the
+space entry 6 gets, and `/usr/share/thimsy/card-layout` says where
+(`bundle.start` and `.copy`, `.size`, `.id`). After `mkfs.exfat`, which leaves
+it as it is, `seed_bundle` compares the archive's `id=` line with the
+system's, makes sure that the copies end before the archive begins (the kernel
+fills a new exFAT from the front), and unpacks it at the lowest priority
+through `tar`, in pieces of 8 MiB, with a line `10 %` to `90 %` in the setup
+log. Then it unmounts and mounts the drive again and compares every program
+with `/usr/share/thimsy/programs.sha256`. A copy that is not whole is made once
+more on a new exFAT; what is wrong after that is deleted, and the drive
+is used without it (Settings > Programs can get it back). An archive that is
+not there, is another system's or would be reached: a warning, and a drive
+without programs. Until the retype the archive is only read, so after a power cut
+the next start does the whole step again. `rcD` waits for this step, some
+minutes; the session waits 300 s for `rcD` and then goes on without it.
 
 **Telling the kernel (CU-FIRST-BOOT-5, -6).** The kernel re-reads a whole
 table (BLKRRPART: sfdisk after each write, BusyBox's `partprobe`) only while
@@ -1012,7 +1032,9 @@ and rcK waits up to 10 s for the lock before it signals everyone, so a
 shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
-again.
+again. The bundle's copy takes minutes, so `D60firstboot stop` (from `rcD
+stop`) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
+looks for before each piece and each check, and entry 6 stays reserved.
 
 ### The GPT GUIDs (OA-9)
 
