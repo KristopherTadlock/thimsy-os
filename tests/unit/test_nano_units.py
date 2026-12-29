@@ -1073,6 +1073,7 @@ class HostTests(util.TestCase):
                      "Discs.ASortedStatesDiscByWhenItWasSaved",
                      "Discs.AnOlderEntrySaysNothingAboutASortedState",
                      "Discs.AnOlderEntryHoldsInRetroArchsOwnFolders",
+                     "Discs.SortingTriedOnceKeepsTheStateSetAsideBefore",
                      "Discs.SortingSwitchedOffAndOnAgainForgetsTheStatesDisc"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
@@ -2581,7 +2582,7 @@ class ArcadeRemapWiring(util.TestCase):
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
         self.assertLess(settle.index("discWriteIndex(w, afterClose ?"), settle.index("nanodiscs::swapState("))
         # The states are read first: what a state's own content names beats the record and the file times.
-        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.sorted)", settle)
+        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.keepUnknown)", settle)
         self.assertIn("state says disc %d, record said disc %d", settle)
         self.assertIn("stateDisc = s.stateUsed;", settle)
         self.assertIn("t > w.writtenTime", settle)

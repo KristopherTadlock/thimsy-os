@@ -119,6 +119,9 @@ struct LdciWrite {
     bool sorted = false;
     int savedDisc = -1;
     long long savedTime = -1;
+    // A state on no known disc goes to a free place (swapState): when sorted, and after it until a launch without
+    // sorting has recorded its state again. As shipped there is one place, whose state the next one replaces.
+    bool keepUnknown = false;
     int sortedFolders = 0;     // how many of path's last folders are RetroArch's sorting
     // For a sorted state with no entry yet, by the playlist's, which an older Nano made: when that was, and whether
     // that Nano looked for the state where it is (it did not look below the game's folder).
@@ -151,6 +154,8 @@ struct Recorded {
     // A sorted state's entry only: the disc index file ldciTime is about (recordKey), the state's time (-1: none).
     std::string ldci;
     long long stateTime = -1;
+    // The playlist's entry only ("so"): it says nothing of the state since a launch with sorting on.
+    bool wasSorted = false;
 };
 // Where RetroArch sorts saves or states, each state file has an entry of its own: "m3u" is the state's path,
 // "disc" the disc it is on, "st" its time, "lp" and "lt" the disc index file Nano last wrote for it and that
@@ -254,7 +259,7 @@ StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStash
 // aside for the chosen disc that verifiably holds another disc is not restored: it is relabelled to
 // that disc's own place, or to the unknown one when that place is taken (relabelledTo: that disc,
 // -1 the unknown one, -2 none).
-// keepUnknown (sorted saves or states): a state on no known disc goes to a free "<name>.nano-prev<N>.state.auto",
+// keepUnknown (LdciWrite's): a state on no known disc goes to a free "<name>.nano-prev<N>.state.auto",
 // so it never replaces another one.
 struct StateSwap {
     StateStep step = StateStep::None;

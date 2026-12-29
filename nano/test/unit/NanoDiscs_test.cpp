@@ -919,7 +919,7 @@ struct SortedGame {
         const std::string ldci = nanodiscs::ldciText(disc, discs[(size_t)disc].corePath);
         if (readFile(w.path) != ldci) put(w.path, ldci);   // as nanora::raReplaceFile
         nanodiscs::readLdci(w.path, &w.writtenTime);
-        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, known, disc, &discs, w.sorted);
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, known, disc, &discs, w.keepUnknown);
         EXPECT_TRUE(s.ok);
         EXPECT_TRUE(nanodiscs::writeRecord(record, m3u, disc, now, disc, w.writtenTime, &w));
         return s;
@@ -945,7 +945,7 @@ struct SortedGame {
         const int known = nanodiscs::settledStateDisc(w, w.stateDisc, w.ldciTime);
         if (readFile(w.path) != ldci) put(w.path, ldci);
         nanodiscs::readLdci(w.path, &w.writtenTime);
-        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, known, disc, &discs, w.sorted);
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, known, disc, &discs, w.keepUnknown);
         EXPECT_TRUE(s.ok);
         EXPECT_TRUE(nanodiscs::writeRecord(record, m3u, disc, now, disc, w.writtenTime, &w));
         return s;
@@ -1153,6 +1153,27 @@ TEST(Discs, AnOlderEntryHoldsInRetroArchsOwnFolders) {
         up.save("A", "A on 1 or 2");
         EXPECT_EQ(up.pick("A", 1).stashedAs, -1);
     }
+}
+
+// A launch with sorting on takes the state's disc out of the playlist's entry. With sorting off again the state is
+// on no known disc, and must not replace the one an earlier pick put aside.
+TEST(Discs, SortingTriedOnceKeepsTheStateSetAsideBefore) {
+    SortedGame g(false, false);
+    g.play("A", 0, "on 1");
+    EXPECT_EQ(g.pick("A", 1).stashedAs, -1);   // not started by Nano: unknown, the shipped place
+    g.play("A", 1, "on 2");
+    g.sort(false, true);
+    g.pick("A", 1);
+    EXPECT_TRUE(nanodiscs::readRecordEntry(g.record, g.m3u).wasSorted);
+    g.sort(false, false);
+    ASSERT_TRUE(nanodiscs::writeRecord(g.record, g.m3u, 1, g.now));   // the choice itself, as discChosen records it
+    EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
+    EXPECT_EQ(g.text("G.nano-prev.state.auto"), "on 1");
+    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "on 2");
+    EXPECT_FALSE(nanodiscs::readRecordEntry(g.record, g.m3u).wasSorted);
+    // From then on as shipped.
+    g.play("A", 1, "on 2 again");
+    EXPECT_EQ(g.pick("A", 1).step, Step::Resume);
 }
 
 // The state beside the game is the same file with Sort Saves on and off: what one setting recorded for it does

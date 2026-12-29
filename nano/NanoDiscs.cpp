@@ -291,6 +291,7 @@ constexpr long long kSameClose = 10;
 int stateDiscNow(const std::string& recordFile, LdciWrite* w) {
     const int idx = w->ldciIndex = readLdci(w->path, &w->ldciTime);
     const Recorded playlist = readRecordEntry(recordFile, w->m3u);
+    w->keepUnknown = w->sorted || playlist.wasSorted;
     if (!w->sorted) return stateDiscOf(playlist, idx, w->ldciTime);
     Recorded r = readRecordEntry(recordFile, w->statePath);
     w->savedDisc = r.stateDisc = r.disc;
@@ -601,6 +602,7 @@ Recorded recordedEntry(const std::string& recordText, const std::string& m3uPath
         const njson::Value* t = e.find("time");
         if (t && t->isNumber() && t->num > 0 && t->num < 1e15) out.time = (long long)t->num;
         out.stateDisc = e.getInt("sd", -1);
+        out.wasSorted = e.getInt("so", 0) == 1;
         const njson::Value* lt = e.find("lt");
         if (lt && lt->isNumber() && lt->num > 0 && lt->num < 1e15) out.ldciTime = (long long)lt->num;
         const njson::Value* st = e.find("st");
@@ -637,11 +639,13 @@ std::string withDisc(const std::string& recordText, const std::string& m3uPath, 
     std::vector<njson::Value> kept;
     int sd = stateDisc;
     long long lt = ldciTime;
+    bool unknown = w && (w->sorted || w->keepUnknown);
     for (auto& e : discs.arr)   // what the entry has now, for what is to be kept
         if (e.isObject() && e.getString("m3u") == key) {
             if (sd == (int)kKeep) sd = e.getInt("sd", -1);
             const njson::Value* o = e.find("lt");
             if (lt == kKeep) lt = o && o->isNumber() ? (long long)o->num : 0;
+            if (!w) unknown = e.getInt("so", 0) == 1;
         }
     if (sd == (int)kKeep) sd = -1;
     if (lt == kKeep) lt = 0;
@@ -678,6 +682,7 @@ std::string withDisc(const std::string& recordText, const std::string& m3uPath, 
     if (time > 0) e.set("time") = njson::Value::makeNumber((double)time);
     if (sd >= 0) e.set("sd") = njson::Value::makeNumber(sd);
     if (lt > 0) e.set("lt") = njson::Value::makeNumber((double)lt);
+    if (unknown && sd < 0) e.set("so") = njson::Value::makeNumber(1);
     kept.push_back(std::move(e));
     if (kept.size() > kMaxRecords) kept.erase(kept.begin(), kept.begin() + (kept.size() - kMaxRecords));
     discs.arr = std::move(kept);

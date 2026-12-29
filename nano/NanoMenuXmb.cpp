@@ -4343,7 +4343,7 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
         errno = 0;
         // The states are read first (a state's own content names its disc): what they hold wins over
         // the record's word and the disc index file's, which only guess (nanodiscs::swapState).
-        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.sorted);
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.keepUnknown);
         const int swapErr = errno;
         if (s.realDisc >= 0 && s.realDisc != stateDisc)
             ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", w.m3u.c_str(), s.realDisc + 1, stateDisc + 1);
