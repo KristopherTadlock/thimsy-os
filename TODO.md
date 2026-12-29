@@ -3528,12 +3528,12 @@ Linux:
 
 Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
 
-- [ ] QEMU test: a first boot on a sparse disk of 16 GB, killed during `resize2fs`, then `e2fsck` (`linux/tests/qemu/test_qemu_boot.py`).
 - [ ] Joey64: when the fork's next release has the class archives in its package, pin it in `linux/package/joey64/joey64.mk` and `.hash`, and delete the archives an older one left on `/storage`.
-- [ ] WebKit, at its next rebuild: a patch to `CacheModel.cpp`, at most 32 MB of kept pages when the file system is under 1 GiB; then `cog-start`'s line for it can go.
+- [ ] The browser's kept pages: 20 MB on `/storage` (as it is), or an ext4 image file of about 200 MB on the games drive (CU-DATA-ROOM-2): the owner's decision.
 - [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
 - [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
-- [ ] Release notes: a card with the new layout must not be written with an older image (CU-DATA-ROOM-8).
+- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8).
+- [ ] Thumbnails: 96 MB is much for a data partition of 256 MiB; a smaller limit on a small one (CU-DATA-ROOM-8).
 
 ## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
 

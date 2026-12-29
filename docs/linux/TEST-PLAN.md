@@ -957,18 +957,16 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 
 ### Room on the data partition (CU-DATA-ROOM-1 to -8): host-tested, no image built, device checks owed
 
-- [x] `test_rcs` (`TestD60DataRoom`: growth, both library places, each power cut), `test_layout`, `test_gpt_check`, `test_card_image`, `test_post_image`, `test_cog_start`; `storage_room_test`, `gpu_env_test`, `launch_test`; `NanoPrompt_test`, `properties_test`; the engine's `sdcard` tests. The real `genimage`, `sfdisk`, `mkfs.ext4`, `resize2fs` and `e2fsck` on image files.
-- [x] QEMU, by hand (2026-12-28): S00base and D60firstboot with the real tools and kernel on sparse disks of 3, 16 and 64 GiB, and 14 power cuts (CU-DATA-ROOM-3).
-- [ ] QEMU: the same first boot with a whole built image.
-- [ ] 1. RG ARC-D, a blank card of 32 GB or more, the image written with Etcher: it starts (the loader and the kernel take a table whose entry 5 lies before entry 4), `df -h /storage` says about 4 GB after the setup, and the games drive is there. How long "Preparing internal storage." stays.
-- [ ] 2. The same card written with the installer instead.
-- [ ] 3. Power cut during the first boot, at the setup page, several times: the next start finishes, and settings made before are kept.
-- [ ] 4. A card with a library from an earlier image, written again without blanking: the library is there, whole, and `/storage` is still 256 MB.
-- [ ] 5. The card of check 1 with games on it, written again: the library is there and `/storage` is about 4 GB.
-- [ ] 6. A card in use, updated with System Update: `sfdisk --dump` is the same before and after, and games and settings are there.
-- [ ] 7. Fill `/storage` as a game's user (`dd`): on return to Nano the notice comes once, a setting is still saved and is there after a restart (a new card). On a card in use: "Internal storage is full." comes, and the old settings are whole.
-- [ ] 8. The browser on a card in use: with more than 48 MiB of kept pages the next start is as quick as before, and a sign-in is kept.
-- [ ] 9. `du -sh /storage/.cache/*/mesa* /storage/.cache/mesa*` after some hours of games: 16 MB at most each on a card in use, 64 MB on a new one; no new stutter in PPSSPP and Dolphin.
+- [x] `test_cog_start` (what sites stored is moved once, cookies stay, kept pages go), `test_cog_patches`, `test_launch_views`, `test_rcs`, `test_post_image`, `test_packages`, `test_layout`, `test_gpt_check`, `test_card_image`, `test_defconfig`; thimsy-session's unit and end-to-end tests. Cog's two changed files compiled against the image build's headers (syntax only).
+- [ ] A build of Cog with patch 0011, and an image.
+- [ ] 1. RG ARC-D, a new card: `df -h /storage` says about 236 MB and the games drive starts where it did. `dumpe2fs -h` on data: about 3 % reserved.
+- [ ] 2. Fill `/storage` as a game's user (`dd`): on return to Nano the notice comes once, a setting is still saved and is there after a restart (a new card). On a card in use: "Internal storage is full." comes, and the old settings are whole.
+- [ ] 3. The browser on a card where it was used before: signed-in sites are still signed in, a site that stores data (a web app's settings) still has it, and `/storage/.cache/wpe` and `/storage/.local/share/wpe` are gone.
+- [ ] 4. After half an hour of browsing: `du -sh /storage/.cache/cog/WebKitCache` is about 20 MB, and no folder called `wpe` came back.
+- [ ] 5. Going from page to page and back on a news site and a video site is as quick as before (less is kept in memory).
+- [ ] 6. From a port's or game's shell: `/storage/.local/share/cog` and `/storage/.cache/cog` are empty.
+- [ ] 7. `du -sh /storage/.cache/*/mesa* /storage/.cache/mesa*` after some hours of games: 16 MB at most each; no new stutter in PPSSPP and Dolphin.
+
 ### The start from /init to the menu (CU-BOOT-1500-1): host-tested, image and device checks owed
 
 - [x] `test_rcs`, `test_readahead`, `test_post_image`, `test_boot_times`, `test_fit`, `test_defconfig`, `thimsy_readahead_test`, `boot_end_test`, `volumes_test`, `NanoStartupWork_test`, `NanoSystemsHeal_test`, and the session's E2E (`DrivesScannedBeforeRcDEnds`, `FirstStartHasNoGamesDriveYet`).
