@@ -1,7 +1,8 @@
 # thimsy-charge
 
 The charge screen of a device a charger switched on (FEATURE-GAPS Y-10; `docs/linux/DECISIONS.md`
-CU-CHARGE-SCREEN). MIT, Thimsy's own code (I5). Written, uncompiled (OA-36).
+CU-CHARGE-SCREEN). MIT, Thimsy's own code (I5). Written in C++, in Rust since 2026-12-29
+(`rust/crates/thimsy-charge`, DECISIONS RUST-18). Not tried on a device yet.
 
 ## Where it fits
 
@@ -43,21 +44,24 @@ thimsy-charge [--rotation 0|90|180|270] [--power-key NAME] [--card /dev/dri/card
 
 ## Files
 
+In `rust/crates/thimsy-charge/src`:
+
 | Path | |
 |---|---|
-| `src/core/Charge.{h,cpp}` | The rules: pure, a clock passed in. |
-| `src/core/Supply.{h,cpp}` | The power supplies' reading. |
-| `src/core/Picture.{h,cpp}` | The picture, the rotation, the font. |
-| `src/core/Args.{h,cpp}` | The command line and the exit codes. |
-| `src/io/Display.{h,cpp}` | KMS: the panel's connector and CRTC, one dumb buffer (libdrm). |
-| `src/io/Keys.{h,cpp}` | The power key's devices, grabbed. |
-| `src/io/Uevents.{h,cpp}` | The uevent socket (libthimsy's parser). |
-| `src/io/Power.{h,cpp}` | `bl_power`, and the RTC alarm and suspend. |
-| `tests/*_test.cpp` | The core's tests (libthimsy's gtest stand-in). |
+| `core/charge.rs` | The rules: pure, a clock passed in. |
+| `core/supply.rs` | The power supplies' reading. |
+| `core/picture.rs` | The picture, the rotation, the font. |
+| `core/args.rs` | The command line and the exit codes. |
+| `core/tests/` | The core's tests. |
+| `io/display.rs` | KMS: the panel's connector and CRTC, one dumb buffer. |
+| `io/keys.rs` | The power key's devices, grabbed. |
+| `io/uevents.rs` | The uevent socket (`thimsy-base`'s parser). |
+| `io/power.rs` | `bl_power`, and the RTC alarm and suspend. |
+| `io/sys.rs` | The kernel's calls that only this program makes: the dumb buffer's and evdev's. |
+| `screen.rs`, `main.rs` | The loop, and the start. |
 
 ## Building and testing
 
-`make check` (the core's tests under ASan and UBSan; no libdrm needed), `make` for the binary
-(libdrm through pkg-config), the image through `linux/package/thimsy-charge` (selected by
-`configs/fragments/features/charge.fragment`). `tests/run.sh cxx` runs `check` as the suite
-`thimsy-charge`. Nothing has been compiled yet (OA-36).
+`tests/run.sh rust` runs the core's tests; `rust/build.sh x86_64-unknown-linux-gnu OUT thimsy-charge` builds the
+program for a PC. In the image it is one of the programs of `linux/package/thimsy-rust`, in every tier: it
+costs nothing on any other boot, since the session reads one key at its start.

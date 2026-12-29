@@ -57,6 +57,17 @@ pub fn long(text: &[u8]) -> Option<i64> {
     n.rest.is_empty().then_some(value)
 }
 
+/// strtoll, base 10, of a whole text, up to a NUL: None too when there is no number, or when it is out of range.
+pub fn exact(text: &[u8]) -> Option<i64> {
+    let text = crate::until_nul(text);
+    let n = scan(text);
+    let value = i128::from(n.value?);
+    let whole = !text.is_empty() && n.rest.is_empty();
+    i64::try_from(if n.negative { -value } else { value })
+        .ok()
+        .filter(|_| whole)
+}
+
 /// strtoull, base 10: the number and what follows it. None when it is out of range. As in C, "-1" is the largest.
 pub fn unsigned_long(text: &[u8]) -> Option<(u64, &[u8])> {
     let n = scan(text);
@@ -95,6 +106,29 @@ mod tests {
             ("-99999999999999999999999", Some(i64::MIN)),
         ] {
             assert_eq!(long(text.as_bytes()), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn exact_takes_a_whole_number_in_range_alone() {
+        for (text, want) in [
+            ("0", Some(0)),
+            (" \t+7", Some(7)),
+            ("-3", Some(-3)),
+            ("5\0x", Some(5)),
+            ("", None),
+            ("\0", None),
+            (" ", None),
+            ("-", None),
+            ("5x", None),
+            ("5 ", None),
+            ("9223372036854775807", Some(i64::MAX)),
+            ("9223372036854775808", None),
+            ("-9223372036854775808", Some(i64::MIN)),
+            ("-9223372036854775809", None),
+            ("99999999999999999999999", None),
+        ] {
+            assert_eq!(exact(text.as_bytes()), want, "{text:?}");
         }
     }
 

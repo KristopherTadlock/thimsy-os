@@ -4,8 +4,8 @@
 """Charging while off (FEATURE-GAPS Y-10; docs/linux/DECISIONS.md CU-CHARGE-SCREEN): the pieces
 agree with each other. Static checks only (no shell, no compiler): the U-Boot patch's format and the
 names it exports, boot.cmd's use of them, S00base's record and the key the session's Charge module
-reads, thimsy-charge's exit codes on both sides, the package and its fragment, and I5 for the new
-MIT program. The behaviour is tested where it runs: thimsy-charge's and thimsy-session's C++ tests,
+reads, thimsy-charge's exit codes on both sides, its place in the image, and I5 for the MIT
+program. The behaviour is tested where it runs: thimsy-charge's tests in Rust, thimsy-session's in C++,
 the session E2E's ChargeBoot and ChargeUnplugged, test_rcs.py's S00base cases, and
 test_post_image.py's BootCmdTest."""
 
@@ -23,10 +23,9 @@ UBOOT_FRAGMENT = LINUX / "board/rk3566/uboot/uboot.fragment"
 S00BASE = LINUX / "board/common/rootfs-overlay/etc/init.d/S00base"
 CHARGE_H = LINUX / "src/thimsy-session/src/modules/Charge.h"
 CHARGE_CPP = LINUX / "src/thimsy-session/src/modules/Charge.cpp"
-ARGS_H = LINUX / "src/thimsy-charge/src/core/Args.h"
-PROGRAM = LINUX / "src/thimsy-charge"
-PACKAGE = LINUX / "package/thimsy-charge"
-FRAGMENT = LINUX / "configs/fragments/features/charge.fragment"
+PROGRAM = LINUX.parent / "rust/crates/thimsy-charge"
+ARGS = PROGRAM / "src/core/args.rs"
+PACKAGE = LINUX / "package/thimsy-rust"
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -149,42 +148,32 @@ class S00Base(unittest.TestCase):
 class ChargeProgram(unittest.TestCase):
     def test_exit_codes_agree(self) -> None:
         h = CHARGE_H.read_text(encoding="utf-8")
-        a = ARGS_H.read_text(encoding="utf-8")
-        for session, program in (("kChargeExitBoot", "kExitBoot"), ("kChargeExitPowerOff", "kExitPowerOff")):
+        a = ARGS.read_text(encoding="utf-8")
+        for session, program in (("kChargeExitBoot", "EXIT_BOOT"), ("kChargeExitPowerOff", "EXIT_POWER_OFF")):
             sv = re.search(r"constexpr int %s = (\d+);" % session, h).group(1)
-            pv = re.search(r"constexpr int %s = (\d+);" % program, a).group(1)
+            pv = re.search(r"pub const %s: u8 = (\d+);" % program, a).group(1)
             self.assertEqual(sv, pv, session)
 
-    def test_the_tool_path_is_where_cmake_installs_it(self) -> None:
+    def test_the_tool_path_is_where_the_package_installs_it(self) -> None:
         cpp = CHARGE_CPP.read_text(encoding="utf-8")
         self.assertIn('kChargeTool[] = "/usr/bin/thimsy-charge"', cpp)
-        cm = (PROGRAM / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("install(TARGETS thimsy-charge RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})", cm)
+        mk = (PACKAGE / "thimsy-rust.mk").read_text(encoding="utf-8").replace("\\\n", "")
+        self.assertIn("thimsy-charge", re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", mk).group(1).split())
+        self.assertIn("$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)", " ".join(mk.split()))
 
     def test_mit_and_no_nano_code(self) -> None:
         self.assertTrue((PROGRAM / "LICENSE").read_text(encoding="utf-8").startswith("MIT License"))
-        sources = sorted(PROGRAM.glob("src/**/*.[ch]*")) + sorted(PROGRAM.glob("tests/*.cpp"))
+        sources = sorted(PROGRAM.glob("src/**/*.rs"))
         self.assertGreater(len(sources), 10)
         for p in sources:
-            text = p.read_text(encoding="utf-8")
-            self.assertTrue(text.startswith("// SPDX-License-Identifier: MIT\n"), p.name)
-            # I5: Nano's Apache-2.0 code is neither included nor linked.
-            self.assertNotRegex(text, r'#include\s+"(nano|Nano|platform/)', p.name)
-        for build in ("Makefile", "CMakeLists.txt"):
-            self.assertNotIn("nano/", (PROGRAM / build).read_text(encoding="utf-8"), build)
-
-    def test_every_test_and_source_is_built(self) -> None:
-        mk = (PROGRAM / "Makefile").read_text(encoding="utf-8")
-        cm = (PROGRAM / "CMakeLists.txt").read_text(encoding="utf-8")
-        for p in sorted(PROGRAM.glob("src/**/*.cpp")):
-            rel = p.relative_to(PROGRAM / "src").with_suffix("").as_posix()
-            self.assertIn(rel, mk, rel)
-            self.assertIn("src/" + rel + ".cpp", cm, rel)
-        self.assertIn("$(wildcard $(SRC)/tests/*_test.cpp)", mk)
-        self.assertIn('"${CMAKE_CURRENT_SOURCE_DIR}/tests/*_test.cpp"', cm)
+            self.assertTrue(p.read_text(encoding="utf-8").startswith("// SPDX-License-Identifier: MIT\n"), p.name)
+        # I5: Nano's Apache-2.0 code is not linked.
+        cargo = (PROGRAM / "Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('\nlicense = "MIT"\n', cargo)
+        self.assertEqual(re.findall(r'path = "([^"]+)"', cargo), ["../thimsy-base"])
 
     def test_the_power_key_shows_no_hold_from_before_the_power_off(self) -> None:
-        # thimsy-charge counts a key that is down when it opens it (src/io/Keys.h). That is safe with
+        # thimsy-charge counts a key that is down when it opens it (io/keys.rs). That is safe with
         # the RK817's key, reported from interrupts only: the hold that shut the device down reads as
         # up. A key that reports its level at the start (gpio-keys) would switch the device on again.
         boards = [p.parents[1] for p in sorted(LINUX.glob("board/*/uboot/boot.cmd"))
@@ -196,22 +185,6 @@ class ChargeProgram(unittest.TestCase):
             for d in devices:
                 key = json.loads(d.read_text(encoding="utf-8"))["power"]["key"]
                 self.assertEqual(key["match"]["name"], "rk805 pwrkey", d.name)
-
-
-class Package(unittest.TestCase):
-    def test_package_fragment_and_menu(self) -> None:
-        mk = (PACKAGE / "thimsy-charge.mk").read_text(encoding="utf-8")
-        self.assertIn("THIMSY_CHARGE_LICENSE = MIT", mk)
-        self.assertIn("THIMSY_CHARGE_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-charge", mk)
-        self.assertIn("libdrm", mk)
-        conf = (PACKAGE / "Config.in").read_text(encoding="utf-8")
-        self.assertIn("config BR2_PACKAGE_THIMSY_CHARGE", conf)
-        self.assertIn("select BR2_PACKAGE_LIBDRM", conf)
-        self.assertIn("BR2_PACKAGE_THIMSY_CHARGE=y", FRAGMENT.read_text(encoding="utf-8"))
-        menu = (LINUX / "package/Config.in").read_text(encoding="utf-8")
-        self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-charge/Config.in"', menu)
-        run = (LINUX.parent / "tests/run.sh").read_text(encoding="utf-8")
-        self.assertIn("suite thimsy-charge thimsy-padd -C linux/src/thimsy-charge check", run)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ DOORS = {
     ("thimsy-padd/src/io/Control.cpp", "bind"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/Control.cpp", "listen"): (1, "the tap, root:nano 0660"),
     ("thimsy-padd/src/io/EvdevSource.cpp", "inotify_add_watch"): (1, "/dev/input, which only root makes nodes in"),
-    ("thimsy-charge/src/io/Uevents.cpp", "bind"): (1, "the kernel's uevents"),
+    ("thimsy-charge/src/screen.rs", "uevents"): (1, "the kernel's uevents"),
 }
 
 
@@ -48,6 +48,19 @@ def users() -> dict:
         if len(f) > 7 and not line.startswith("#") and f[0] != "-":
             out[f[0]] = (int(f[1]), int(f[3]), set(f[7].split(",")))
     return out
+
+
+def sources(program: str):
+    """(name, text) of a program's sources: its own folder's, in C++, or its crate's, in Rust."""
+    for top, kinds in ((LINUX / "src", (".cpp", ".h", ".c", ".inc")), (REPO / "rust/crates", (".rs",))):
+        for p in sorted((top / program / "src").rglob("*")):
+            if p.suffix in kinds:
+                yield p.relative_to(top).as_posix(), p.read_text(encoding="utf-8")
+
+
+# The calls that open a door. In Rust, thimsy-base's (socket.rs, sys.rs), the standard library's and C's.
+CPP_DOOR = re.compile(r"(?<![\w>.])(inotify_add_watch|bind|listen|mkfifo|mkfifoat)\(")
+RUST_DOOR = re.compile(r"(?<!fn )\b(inotify_add|inotify_add_watch|uevents|listen_for_packets|bind|listen|mkfifo|mkfifoat)\(")
 
 
 class Orders(unittest.TestCase):
@@ -81,15 +94,15 @@ class Orders(unittest.TestCase):
     def test_no_other_door(self):
         found = Counter()
         for program in ROOT_PROGRAMS:
-            for p in sorted((LINUX / "src" / program / "src").rglob("*")):
-                if p.suffix not in (".cpp", ".h", ".c", ".inc"):
-                    continue
-                for line in p.read_text(encoding="utf-8").splitlines():
+            files = list(sources(program))
+            self.assertTrue(files, program)
+            for name, text in files:
+                for line in text.splitlines():
                     code = line.split("//")[0]
-                    for call in re.findall(r"(?<![\w>.])(inotify_add_watch|bind|listen|mkfifo|mkfifoat)\(", code):
+                    for call in (RUST_DOOR if name.endswith(".rs") else CPP_DOOR).findall(code):
                         if re.search(r"virtual|override", code):
                             continue
-                        found[(p.relative_to(LINUX / "src").as_posix(), call)] += 1
+                        found[(name, call)] += 1
         self.assertEqual(dict(found), {k: v[0] for k, v in DOORS.items()},
                          "a root program listens or watches somewhere new (or no more): make sure users 1001 "
                          "(game) and 1002 (app) cannot write there, then say so in DOORS")

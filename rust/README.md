@@ -6,10 +6,11 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | Path | What |
 |---|---|
 | `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links. `nano/NanoFfi.h` is its interface. So far it has one function, which gives the version that Nano logs at its start |
-| `crates/thimsy-base` | what the Linux image's programs share: the config store, crash-safe files, the store's watcher, uevents, a small JSON, the display's calls, processes, epoll, sockets. It has the only `unsafe` calls into C |
+| `crates/thimsy-base` | what the Linux image's programs share: the config store, crash-safe files, the store's watcher, uevents, a small JSON, the display's calls, processes, epoll, sockets. The `unsafe` calls into C are in it, but for a few that one program alone makes, in one file of its crate |
 | `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
 | `crates/nano-ffi-linux` | Nano's library on Linux, where Nano uses libthimsy too: `nano-ffi` and `thimsy-ffi` as one `libnano_ffi.a` |
 | `crates/thimsy-tools` | `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead` |
+| `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |
 | `build.sh` | builds libraries and programs for a target |

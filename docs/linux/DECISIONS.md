@@ -5259,3 +5259,12 @@ The owner: "Move to porting work stage 2". The first of four parts: libthimsy's 
 - **RUST-17, small differences.** The descriptors that the session leaves are taken before the stage opens any: a stage started with no channel now always says so, where the signals' descriptor could take its number. Two options with one number no longer both close it. Text that is no UTF-8 in a log line or in the answer to an unknown verb has U+FFFD (RUST-13); a game's own output goes into `game.log` as it is.
 - **Memory and size,** on a PC with a game running: 2.6 MB resident instead of 4.2, since C++'s library is no longer loaded; 649 KB on disk instead of 486.
 - **Owed on a device:** as in stage 1 (`docs/linux/TEST-PLAN.md`, "RUST"), and the times of the start.
+
+### Stage 2, the charge screen (2026-12-29)
+
+`thimsy-charge` in Rust: `rust/crates/thimsy-charge`, from `linux-next` at `f8d6b14d`. The README stays in `linux/src/thimsy-charge`; the C++, its package and its fragment are gone, as RUST-14 has it.
+
+- **RUST-18, no libdrm.** The program makes the few display calls itself: `thimsy-base` has most of them already, and the dumb buffer's and evdev's are in one file of the crate, the only one with `unsafe`. A test holds their numbers to those that the kernel's headers give.
+- **RUST-19, how old and new were held together.** The same pictures, pixel for pixel, at 630 sizes, every rotation and every level; 200,000 command lines; 20,000 random runs of the rules; 6,000 trees of power supplies; and both programs in 85 situations with a stand-in for the display, the key and the uevents, compared by every call they made.
+- **RUST-20, small differences.** A SIGTERM that comes just before the program sleeps ends it at once; in C++ it could wait for the next wake, up to 30 s. A battery's level from absurd numbers (over 9.2e16) no longer overflows. A uevent socket that cannot be bound is reported as "uevent socket", without the step.
+- **Kept as it was, to look at on a device:** at its end the program removes its picture's buffer, and the kernel then turns the screen's output off. So the last picture probably does not stay up until Nano draws, as a comment in the C++ said it would.

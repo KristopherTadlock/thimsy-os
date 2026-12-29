@@ -19,8 +19,9 @@ THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
 THIMSY_RUST_DEPENDENCIES = host-rustc
 THIMSY_RUST_INSTALL_STAGING = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
-THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-ffi thimsy-stage thimsy-tools
-THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage
+THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools
+THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
+	thimsy-charge
 # The features whose program is here, as Nano's Linux capabilities ask for them
 # (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>).
 THIMSY_RUST_FEATURES = stage

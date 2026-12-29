@@ -66,7 +66,7 @@ class Rust(util.TestCase):
 
     def test_the_image_has_every_program(self):
         """linux/package/thimsy-rust names what Cargo makes: a crate or a program left out would be missing in the image."""
-        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk")
+        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
         packages = re.search(r"(?m)^THIMSY_RUST_PACKAGES = (.*)$", recipe).group(1).split()
         named = re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", recipe).group(1).split()
         programs = []
