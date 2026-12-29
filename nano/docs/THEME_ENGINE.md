@@ -369,6 +369,8 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
   the LAUNCHER activity, `am start` pinned to the panel) after closing the overlay; B returns to
   the root page. This gives the ES-DE home a way to reach any app without switching to the XMB
   home, mirroring how ES-DE lets a user quit to other applications.
+  Pinned apps come first, with a push-pin (`NanoAppOrder.h`, order `mEsdeAppOrder`); the left button (X in
+  ES-DE's prompts) pins and unpins. The Minima grid and the XMB list show the same order while ES-DE is the home.
 - **Nano Settings** (`kEsdeRowNanoSettings`, the last root row) hands off to the shared XMB menu
   stack (Quick Menu / Full Settings), the same tree the built-in homes reach.
 

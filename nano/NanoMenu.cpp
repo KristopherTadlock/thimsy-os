@@ -80,7 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
-#include "NanoListMove.h"   // listmove::gained, highlightedRow, keepsList
+#include "NanoListMove.h"   // listmove::gained, keepsList
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -4127,6 +4127,7 @@ bool NanoMenu::threadLoop() {
                         std::vector<std::string> prevPkgs;
                         prevPkgs.reserve(mAppEntries.size());
                         for (auto& a : mAppEntries) prevPkgs.push_back(a.packageName);
+                        const std::string esdeApp = esdeMenuAppPkg(mEsdeMenuSel);
                         // Re-read packages.list + the label cache (sets mAppsLoaded=true).
                         loadInstalledApps();
                         // First package present now but not before = the new install (if any).
@@ -4175,14 +4176,9 @@ bool NanoMenu::threadLoop() {
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
                         }
-                        // The ES-DE menu's Applications page: its highlight is a place in mAppEntries,
-                        // so it follows its app, or A would start the one that took the place.
-                        if (mEsdeMenuPage == ESDE_PG_APPS) {
-                            const int was = mEsdeMenuSel;
-                            mEsdeMenuSel = listmove::highlightedRow(
-                                    mAppEntries, [](const AppEntry& a) { return a.packageName; },
-                                    was >= 0 && was < (int)prevPkgs.size() ? prevPkgs[was] : std::string(), was);
-                        }
+                        // The ES-DE menu's Applications page: its highlight follows its app, or A
+                        // would start the one that took the place.
+                        if (mEsdeMenuPage == ESDE_PG_APPS) esdeMenuSortApps(esdeApp);
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
                             int target = -1;

@@ -1,0 +1,3 @@
+# The ES-DE home's Applications, pinned apps first (NanoAppOrder.h).
+[test-unit]
+test/unit/NanoAppOrder_test.cpp

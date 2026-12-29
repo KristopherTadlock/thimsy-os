@@ -4891,7 +4891,11 @@ void NanoMenu::pollInput() {
                         }
                         // ES-DE home: the left button is ES-DE's X (VIEW MEDIA). It must not reach the
                         // hidden XMB column below.
-                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
+                        // In the menu's Applications it pins the app, as in the Minima grid.
+                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) {
+                            if (mEsdeMenuActive) esdeMenuTogglePin();
+                            break;
+                        }
                         if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeOpenGameInfo(); break; }   // VIEW MEDIA
                         // Photo album grid: Y cycles the Sort By order (+ banner). Group
                         // Content lives in the Triangle option menu (a submenu).

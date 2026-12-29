@@ -128,6 +128,7 @@ NanoEqUpdate_test	-	-
 NanoEsdeArt_test	-	-
 NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-
+NanoAppOrder_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h

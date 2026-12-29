@@ -86,6 +86,7 @@
 #include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
+#include "NanoAppOrder.h"    // pinned apps first in the ES-DE home's Applications
 #include "NanoHelpRow.h"     // which prompts a row of button hints shows, and how it fits (CU-HELP-ROW)
 #include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
@@ -1287,8 +1288,11 @@ private:
     // Pinned apps: a Game-home shortcut list of user-chosen apps. Package-keyed, stored in the
     // same ~91-char-safe indexed sysprop list infra as primary_pkgs (persist.gammaos.nano.pinned_pkgs).
     bool isAppPinned(const std::string& pkg);         // package is in persist.gammaos.nano.pinned_pkgs
-    void toggleAppPin(const std::string& pkg);        // add/remove the package, then rebuild the home cats
+    void toggleAppPin(const std::string& pkg);        // add/remove the package, then rebuild the lists that show it
     void toggleAppPinFocused();                       // Y shortcut: pin/unpin the focused PS3_APP row (all themes)
+    bool onEsdeHome() const { return mEsdeTheme || mEsdeSettingsMinima; }   // its settings screens may be Minima's
+    // The ES-DE home has no Pinned Apps list: its Applications lists show the pinned apps first.
+    apporder::Order esdeAppOrder() const;             // of mAppEntries; reads the pinned list, so never per frame
     // Dual-SCREEN detect prompt: system_server publishes sys.gammaos.nano.dualscreen_detected when
     // an app is seen spanning both physical panels. On the home we offer to enable "Run on primary
     // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
@@ -2249,6 +2253,7 @@ private:
         bool  flatOwnTint = false;
         int kind = 0;
         int a = 0, b = 0;
+        bool pinned = false;    // a pinned app in the ES-DE home's Applications: its row has a push-pin
         // Multi-select / toggle rows (Slide Up/Down actions, Passthrough Blacklist,
         // Devices to Capture, App permissions) draw a real checkbox glyph at the left
         // of the row instead of a "[Selected]"/"[Blocked]" text suffix or a right-side
@@ -2751,6 +2756,12 @@ private:
     void esdeMenuSelect();
     void esdeMenuBack();
     void esdeMenuToggleAndroidGame();   // Y in Applications
+    void esdeMenuTogglePin();           // X in Applications (the left button)
+    // The menu's Applications page: its rows are mEsdeAppOrder's, not mAppEntries'.
+    apporder::Order mEsdeAppOrder;
+    const AppEntry* esdeMenuApp(int row) const;
+    std::string esdeMenuAppPkg(int row) const;
+    void esdeMenuSortApps(const std::string& keep);
     void esdeMenuApplyOption(const char* prop, const std::string& value);
     // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
     // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose

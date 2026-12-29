@@ -834,6 +834,7 @@
     "lib:freetype:ft2build.h",
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAppIcons.h",
+    "nano:NanoAppOrder.h",
     "nano:NanoArchive.h",
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
@@ -6417,6 +6418,13 @@
     "nano:NanoLaunch.h"
    ]
   },
+  "test/unit/NanoAppOrder_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAppOrder.h",
+    "nano:NanoListMove.h"
+   ]
+  },
   "test/unit/NanoAppRefresh_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10787,6 +10795,12 @@
    "needs": {}
   },
   "test/unit/NanoAppLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAppOrder_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
