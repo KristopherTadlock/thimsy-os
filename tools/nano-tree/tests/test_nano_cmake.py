@@ -734,7 +734,8 @@ class Targets(Base):
 
     def test_mutually_calling_archives_are_grouped(self):
         groups = [c.args for c in self.cmds if c.name == "nano_link_group"]
-        self.assertIn(["thimsy-nano", "nano_platform_linux", "nano_core"], groups)
+        # nano_compat too: its picture decoder calls platform/linux/lazy's __wrap_ functions.
+        self.assertIn(["thimsy-nano", "nano_platform_linux", "nano_core", "nano_compat"], groups)
         self.assertIn(["nano-headless", "nano_platform_host", "nano_core"], groups)
         self.assertIn(["thimsy-rescue", "nano_platform_linux", "nano_core"], groups)
 

@@ -169,8 +169,10 @@ tool=${0##*/}
 R=${THIMSY_ROOT:-}
 note=
 [ -e "$R/.powercut" ] && note="no power"
-{ printf '%s\t%s' "$tool" "$note"; for a in "$@"; do printf '\t%s' "$a"; done
-  printf '\n'; } >> "$THIMSY_FAKE_LOG"
+# The line in one write: two tools may run beside each other, and pieces of their lines would mix.
+line="$tool	$note"
+for a in "$@"; do line="$line	$a"; done
+printf '%s\n' "$line" >> "$THIMSY_FAKE_LOG"
 [ -n "$note" ] && exit 1
 # .umount-busy: how many more times umount is refused.
 if [ "$tool" = umount ] && [ -f "$R/.umount-busy" ]; then
