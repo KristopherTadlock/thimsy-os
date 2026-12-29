@@ -171,6 +171,15 @@ fi
 $PY "$(dirname "$0")/lib/emulators_check.py" "$stage" ||
 	card_die "the root lacks emulators its definitions start (named above): check the package's install path against mods/emulators"
 
+# And what D60firstboot makes a new card with: a tier tree keeps an e2fsprogs built before
+# resize2fs was switched on (build.sh only warns), and /storage would then never grow.
+if [ -f "$stage/etc/init.d/deferred/D60firstboot" ]; then
+	for t in sfdisk partx resize2fs mkfs.exfat; do
+		[ -f "$stage/usr/sbin/$t" ] ||
+			card_die "the root has no /usr/sbin/$t, which D60firstboot needs: build its package again (e2fsprogs-dirclean and the tier, or --clean)"
+	done
+fi
+
 # Bluetooth (decision OA-15): devices without it first, then the pack, then
 # the devices with it. Checked before any root is made.
 plain=
