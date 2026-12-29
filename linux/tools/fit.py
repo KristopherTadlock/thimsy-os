@@ -80,7 +80,7 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # driver_async_probe: the touchscreen's driver resets its chip and reads its firmware's version
         # with waits of its own (0.11 s in the RG ARC-D's log), so it probes beside the other drivers
         # (BOOT-1500). The kernel waits for it before /init, so the touchscreen is there as before; only
-        # its event number may differ, and nothing reads that. Only a driver whose device takes no
+        # its event number and those of other input devices may differ, and nothing reads them. Only a driver whose device takes no
         # number a file of ours names may be added here: a sound card, a display or a card slot may not.
         "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
                     "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 "
