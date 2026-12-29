@@ -261,7 +261,11 @@ Pair sideBL(Size A, Size a, int W, int H) {
 
 }  // namespace
 
-Profile autoProfile(Console c, bool swap, int w, int h) {
+Profile autoProfile(int w, int h) {
+    return w > 0 && h > 0 && 4LL * w >= 5LL * h ? Profile::kSideBL : Profile::kStackedBL;
+}
+
+Profile autoProfileBefore(Console c, bool swap, int w, int h) {
     if (w <= 0 || h <= 0) return Profile::kStackedBL;
     const Size T = screenSize(c, true), B = screenSize(c, false);
     const Size A = swap ? B : T, a = swap ? T : B;
@@ -271,7 +275,7 @@ Profile autoProfile(Console c, bool swap, int w, int h) {
 
 Geometry layout(Console c, Profile p, bool swap, int w, int h) {
     Geometry g;
-    if (p == Profile::kAuto) p = autoProfile(c, swap, w, h);
+    if (p == Profile::kAuto) p = autoProfile(w, h);
     if (p == Profile::kOwn) p = Profile::kSingle;
     g.profile = p;
     g.swap = swap;
@@ -864,8 +868,12 @@ bool melonEntryIsNanos(Console c, const njson::Value& e) {
         const bool dual = sd && sd->isObject();
         if (dual) second = {sd->getInt("width"), sd->getInt("height")};
         if (dual && (second.w <= 0 || second.h <= 0)) return false;
-        const auto lay = variantLayouts(c, p, swap, u, dual ? &second : nullptr);
-        if (entryHash(v) != entryHash(entry(*key, lay.first, lay.second))) return false;
+        auto gives = [&](Profile q) {
+            const auto lay = variantLayouts(c, q, swap, u, dual ? &second : nullptr);
+            return entryHash(v) == entryHash(entry(*key, lay.first, lay.second));
+        };
+        // Auto also as an older Nano resolved it.
+        if (!gives(p) && (p != Profile::kAuto || !gives(autoProfileBefore(c, swap, u.w, u.h)))) return false;
     }
     return true;
 }
@@ -1181,18 +1189,24 @@ RectF seedlessXform(const RectF& r, int w, int h, const Nudge& n) {
     return {cx + (r.x - cx) * n.scale + n.offx * w, cy + (r.y - cy) * n.scale + n.offy * h, r.w * n.scale, r.h * n.scale};
 }
 
-SeedlessNudges seedlessNudges(const Geometry& g, int w, int h) {
+bool seedlessMoved(Profile p) { return p == Profile::kStacked || p == Profile::kStackedBL; }
+
+SeedlessNudges seedlessNudges(const Geometry& g, int w, int h, bool before) {
     SeedlessNudges n;
     if (!g.showTop || !g.showBottom || w <= 0 || h <= 0) return n;
+    if (!before && !seedlessMoved(g.profile)) return n;
     n.top = solve(seedlessBase(false, w, h), g.top, w, h);
     n.bot = solve(seedlessBase(true, w, h), g.bottom, w, h);
     return n;
 }
 
-std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation) {
+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation, bool before) {
+    // One of the app's own layouts, with its own swap.
+    const bool own = mode != Mode::kDual && !before && !seedlessMoved(g.profile);
     std::vector<Pref> v{pb("_IntegerScale", false), pb("_DsKeepRatio", true), pb("_DsSameSize", false),
-                        pi("_RotationMode", rotation), pi("_ExtDisplayDelay", 0), pi("_DefaultLayout", 0),
-                        pb("_ScreenSwap", false)};
+                        pi("_RotationMode", rotation), pi("_ExtDisplayDelay", 0),
+                        pi("_DefaultLayout", own && g.profile == Profile::kSideBL ? 1 : 0),
+                        pb("_ScreenSwap", own && swap)};
     if (mode == Mode::kDual) {
         for (const Pref& p : {pi("_DualScreenPreset", swap ? 2 : 1), pi("_ExtDisplayType", 2),
                               pi("_ExtDisplayScreen", swap ? 0 : 1), pb("_SingleScreen", true),
@@ -1203,8 +1217,11 @@ std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int ro
     } else {
         const bool single = g.profile == Profile::kSingle;
         for (const Pref& p : {pi("_DualScreenPreset", 0), pi("_ExtDisplayType", 0), pb("_SingleScreen", single),
-                              pb("_SingleScreenBottom", single && swap)})
+                              pb("_SingleScreenBottom", single && swap && !own)})
             v.push_back(p);
+        // What R3 goes to (s_5 puts one in the other's place): the other side by side layout. One screen
+        // looks the same in both, so there R3 finds the layout in use and changes nothing.
+        if (own) v.push_back(pi("_ScreenLayout2", g.profile == Profile::kSide ? 1 : 0));
     }
     return v;
 }
@@ -1274,7 +1291,8 @@ bool seedlessPerGameLayout(const std::string& pg) {
 
 bool seedlessOwnLayout(const std::string& cfg) {
     std::string v;
-    // 0 is the app's default; 1 is what build 43's ifUnset rule wrote (side by side).
+    // 0 is the app's default; 1 is what build 43's ifUnset rule wrote, and Nano's own Side by Side Big +
+    // Little.
     if (prefGet(cfg, "_DefaultLayout", &v) && v != "0" && v != "1") return true;
     if (prefGet(cfg, "_SingleScreen", &v) && v == "true") return true;
     if (prefGet(cfg, "_ScreenSwap", &v) && v == "true") return true;
@@ -1414,7 +1432,7 @@ AzaharPlan azaharPlan(const Geometry& g, Mode mode, int w, int h) {
     } else {
         // R3's big + little stop (azaharCycle) is Auto's arrangement here: its position and proportion
         // are written beside, so Azahar's Cycle Layout lands on Thimsy's Large Screen, not its default.
-        const Geometry gb = layout(Console::k3ds, autoProfile(Console::k3ds, g.swap, w, h), g.swap, w, h);
+        const Geometry gb = layout(Console::k3ds, autoProfile(w, h), g.swap, w, h);
         const AzaharPlan pb = azaharPlan(gb, mode, w, h);
         if (!pb.custom)
             for (const auto& k : pb.ini)
@@ -1427,9 +1445,9 @@ std::vector<AzaharStop> azaharCycle(Profile chosen, bool swap, Mode mode, int w,
     if (chosen == Profile::kOwn) return {};
     if (mode == Mode::kDual) return {{1, chosen}};   // one screen per display: nothing to cycle
     if (w <= 0 || h <= 0 || h > w) return {};       // portrait: Azahar cycles its own two portrait layouts
-    const Profile cur = chosen == Profile::kAuto ? autoProfile(Console::k3ds, swap, w, h) : chosen;
+    const Profile cur = chosen == Profile::kAuto ? autoProfile(w, h) : chosen;
     const bool curBL = cur == Profile::kStackedBL || cur == Profile::kSideBL;
-    const Profile bl = curBL ? cur : autoProfile(Console::k3ds, swap, w, h);
+    const Profile bl = curBL ? cur : autoProfile(w, h);
     std::vector<AzaharStop> out;
     for (Profile sp : {Profile::kSingle, Profile::kStacked, bl, Profile::kSide}) {
         const AzaharPlan ps = azaharPlan(layout(Console::k3ds, sp, swap, w, h), mode, w, h);
@@ -1797,7 +1815,7 @@ Result run(const Places& p) {
         cfg.prefs = seedlessConfig(g, s.mode, g.swap, p.seedlessRotation);
         cfg.extraPrefs = {{"_CurrentFx", "string", "sharp_bilinear"}};
         Edit ctrl;
-        ctrl.path = dir + "/ctrl_layout.xml";
+        ctrl.path = seedlessCtrlFile(p.seedlessData);
         ctrl.create = true;
         const SeedlessNudges n = s.mode == Mode::kDual ? SeedlessNudges() : seedlessNudges(g, s.main.w, s.main.h);
         ctrl.prefs = seedlessCtrl(n);
@@ -1849,7 +1867,8 @@ Result run(const Places& p) {
     }
 
     // ---- what Nano's formula gives on any screen size it may have written for (a card copy from
-    // another device, or this one docked): per edit, one key -> value map per size.
+    // another device, or this one docked), and what it gave there before CU-DS-SIDE-DEFAULT: per edit, one
+    // key -> value map for each.
     std::vector<std::vector<std::map<std::string, std::string>>> cands(edits.size());
     {
         std::vector<Size> sizes = knownSizes();
@@ -1857,15 +1876,15 @@ Result run(const Places& p) {
         // The mode now only (Handheld and Docked write the same keys): Dual's Single layout in Azahar
         // would otherwise pass for a Single the user picked in it after a Dual Screen game.
         const Mode m = s.mode == Mode::kDual ? Mode::kDual : Mode::kHandheld;
-        for (Size z : sizes) {
-            const Geometry cg = layout(con, res.profile, res.swap, z.w, z.h);
+        auto add = [&](Size z, Profile as, bool before) {
+            const Geometry cg = layout(con, as, res.swap, z.w, z.h);
             std::vector<std::vector<std::pair<std::string, std::string>>> kv(edits.size());
             if (p.pkg == kMelonPkg) {
                 // Size-independent (Auto is its own layout).
                 for (const auto& pr : edits[0].prefs) kv[0].push_back({recKey(pr), pr.value});
             } else if (p.pkg == kSeedlessPkg) {
-                for (const auto& pr : seedlessConfig(cg, m, cg.swap, p.seedlessRotation)) kv[0].push_back({recKey(pr), pr.value});
-                const SeedlessNudges cn = m == Mode::kDual ? SeedlessNudges() : seedlessNudges(cg, z.w, z.h);
+                for (const auto& pr : seedlessConfig(cg, m, cg.swap, p.seedlessRotation, before)) kv[0].push_back({recKey(pr), pr.value});
+                const SeedlessNudges cn = m == Mode::kDual ? SeedlessNudges() : seedlessNudges(cg, z.w, z.h, before);
                 for (const auto& pr : seedlessCtrl(cn)) kv[1].push_back({recKey(pr), pr.value});
             } else {
                 const AzaharPlan cp = azaharPlan(cg, m, z.w, z.h);
@@ -1874,19 +1893,33 @@ Result run(const Places& p) {
             }
             for (size_t i = 0; i < edits.size(); i++)
                 cands[i].push_back(std::map<std::string, std::string>(kv[i].begin(), kv[i].end()));
+        };
+        for (Size z : sizes) {
+            add(z, res.profile, false);
+            add(z, res.profile == Profile::kAuto ? autoProfileBefore(con, res.swap, z.w, z.h) : res.profile, true);
         }
     }
+    auto holds = [&](size_t i, const std::string& text, const std::map<std::string, std::string>& c) {
+        for (const auto& kv : c) {
+            std::string type;
+            bool found = false;
+            const std::string cur = currentOf(edits[i], text, kv.first, &type, &found);
+            if (!found || !sameValue(type, cur, kv.second)) return false;
+        }
+        return !c.empty();
+    };
     // A file whose layout keys all hold what the formula gives for some size and mode: Nano's.
     auto explained = [&](size_t i, const std::string& text) {
-        for (const auto& c : cands[i]) {
-            bool all = !c.empty();
-            for (const auto& kv : c) {
-                std::string type;
-                bool found = false;
-                const std::string cur = currentOf(edits[i], text, kv.first, &type, &found);
-                if (!found || !sameValue(type, cur, kv.second)) { all = false; break; }
-            }
-            if (all) return true;
+        // SeedlessDS's settings only together with the moves of the same layout: what L3 or R3 saved there
+        // can read like Nano's settings for another one (layout 0, not swapped, goes with every move). Its
+        // moves alone, unless there are none: that is also what its Edit controls save after a reset.
+        std::string other;
+        const bool pair = p.pkg == kSeedlessPkg && p.io.read(edits[1 - i].path, &other);
+        std::map<std::string, std::string> none;
+        for (const Pref& pr : seedlessCtrl(SeedlessNudges())) none[recKey(pr)] = pr.value;
+        for (size_t n = 0; n < cands[i].size(); n++) {
+            const bool both = pair && (i == 0 || holds(1, text, none));
+            if (holds(i, text, cands[i][n]) && (!both || holds(1 - i, other, cands[1 - i][n]))) return true;
         }
         return false;
     };

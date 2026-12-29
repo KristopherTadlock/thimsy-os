@@ -41,6 +41,21 @@ inline RaStatus parseRaStatus(const std::string& reply) {
 inline bool raToggleAtPause(RaStatus now) { return now == RaStatus::kPlaying; }
 // PAUSE_TOGGLE back at the close only when Thimsy toggled it and RetroArch is still paused.
 inline bool raToggleAtResume(bool toggledByUs, RaStatus now) { return toggledByUs && now == RaStatus::kPaused; }
+// RetroArch answers GET_STATUS as it reads it and acts on a PAUSE_TOGGLE later in that frame. One that
+// stood still under the menu reads both at once, so its first answer is PLAYING and it is paused right
+// after (RG ARC-D, 2026-12-28: the game stayed paused with the menu gone). Each question more is read a
+// frame later, so only this many PLAYING answers in a row mean that the player unpaused it.
+constexpr int kRaPlayingAnswers = 3;
+// The question at the close, asked again while the answer is PLAYING. True: send PAUSE_TOGGLE.
+template <typename StatusNow>
+inline bool raToggleBack(bool toggledByUs, StatusNow&& statusNow) {
+    if (!toggledByUs) return false;
+    for (int i = 0; i < kRaPlayingAnswers; i++) {
+        const RaStatus now = statusNow();
+        if (now != RaStatus::kPlaying) return raToggleAtResume(true, now);
+    }
+    return false;
+}
 
 // Quick Resume with RetroArch's Auto Save State off (docs/linux/DECISIONS.md CU-AUTOSAVE-OFF-2, patch
 // 0009 of linux/gpl/patches/retroarch): this command, sent before the quit, makes that one quit write

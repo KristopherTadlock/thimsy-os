@@ -735,6 +735,25 @@ TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
     EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), 20000);
 }
 
+// What a switch reads of the game it started (OverlayLaunch.cpp).
+TEST(OverlayPlaneSize, TheNextGamesLaunchJson) {
+    compat_test::ScratchDir d;
+    const std::string path = d / "launch.json";
+    setenv(kLaunchJsonEnv, path.c_str(), 1);
+    NextGame next = nextGame();   // no file
+    EXPECT_EQ(next.firstFrameTimeoutMs, 20000);
+    EXPECT_FALSE(next.port);
+    writeFile(path, "{\"definition\": \"portmaster\", \"kind\": \"port\", \"first_frame_timeout_s\": 60}");
+    next = nextGame();
+    EXPECT_EQ(next.firstFrameTimeoutMs, 60000);
+    EXPECT_TRUE(next.port);
+    writeFile(path, "{\"definition\": \"joey64\", \"kind\": \"standalone\", \"first_frame_timeout_s\": 60}");
+    next = nextGame();
+    EXPECT_EQ(next.firstFrameTimeoutMs, 60000);
+    EXPECT_FALSE(next.port);
+    unsetenv(kLaunchJsonEnv);
+}
+
 // ---- The plane against a fake hook -----------------------------------------------------------------
 
 TEST_F(PlaneTest, TakesTheHooksBuffersAndSendsAFrame) {
@@ -860,6 +879,41 @@ TEST_F(PlaneTest, NoHookByTheFirstFrameTimeoutIsAMiss) {
     ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a late but here"; }));
 }
 
+// Parity item 4: another game started under the same overlay. The old game's hook says nothing of the new one,
+// and without its own miss the stage would take a program no hook reaches for one that never started.
+TEST_F(PlaneTest, ASwitchsNextGameWithoutAHookIsAMissToo) {
+    std::unique_ptr<PlaneLayer> p = started();
+    {
+        FakeHook old(sock);
+        ASSERT_TRUE(old.send("hello 1 4242\n"));
+        ASSERT_TRUE(old.send("path a the old game\n"));
+        ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a the old game"; }));
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    p->nextGame(1000);
+    EXPECT_TRUE(p->path() != Path::A);
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "none no hook within 1 s"; }, 4000));
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("path none no-hook"); }));
+    // A port that had only been unpacking says its path when it draws.
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 7\n"));
+    ASSERT_TRUE(hook.send("path a late but here\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a late but here"; }));
+}
+
+// Its hook connected before the session had answered: no miss.
+TEST_F(PlaneTest, ASwitchsNextGameWhoseHookIsHereAlreadyIsNoMiss) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 7\n"));
+    ASSERT_TRUE(hook.send("path a here\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a here"; }));
+    p->nextGame(100);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    EXPECT_EQ(get(kPathKey), "a here");
+    EXPECT_FALSE(stage.has("path none no-hook"));
+}
+
 TEST_F(PlaneTest, AllocIsAnsweredWithNanosOwnBuffers) {
     std::unique_ptr<PlaneLayer> p = started();
     FakeHook hook(sock);
@@ -929,6 +983,61 @@ TEST_F(PlaneTest, ANewConnectionIsToldTheGateAndTheMenu) {
     // The first connection is closed (its hook lifts its gate, 2A.6), and its buffers went with it.
     EXPECT_TRUE(first.closed());
     EXPECT_FALSE(p->present());
+}
+
+// CU-ARCD-19: the launcher's picture stays when the game ends; a menu over the game never does.
+TEST_F(PlaneTest, OnlyTheLaunchersPictureIsKept) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(hook.next(), "show\n");
+    p->setOpaque(true);                       // the Quick Menu became the launcher
+    EXPECT_EQ(hook.next(), "keep on\n");
+    p->setOpaque(true);
+    p->setOpaque(false);
+    EXPECT_EQ(hook.next(), "keep off\n");    // said once, and taken back
+    ASSERT_TRUE(p->sendVerb("hide"));
+    EXPECT_EQ(hook.next(), "hide\n");
+    p->setOpaque(true);                       // before the raise: with its show
+    EXPECT_EQ(hook.next(150), "");
+    ASSERT_TRUE(p->sendVerb("show"));
+    p->setActivity(true, false);
+    EXPECT_EQ(hook.next(), "show\n");
+    EXPECT_EQ(hook.next(), "keep on\n");
+    ASSERT_TRUE(p->sendVerb("hide"));         // the hook forgets it, so the next raise says it again
+    EXPECT_EQ(hook.next(), "hide\n");
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(hook.next(), "show\n");
+    EXPECT_EQ(hook.next(), "keep on\n");
+}
+
+TEST_F(PlaneTest, ASwitchKeepsNoPicture) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook first(sock);
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    p->setOpaque(true);
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(first.next(), "show\n");
+    EXPECT_EQ(first.next(), "keep on\n");
+    FakeHook again(sock);                     // the game's process that attached last
+    ASSERT_TRUE(again.ok());
+    EXPECT_EQ(again.next(), "show\n");
+    EXPECT_EQ(again.next(), "keep on\n");
+    p->keepPicture(false);
+    EXPECT_EQ(again.next(), "keep off\n");
+    FakeHook next(sock);                      // the next game's, with the launcher still up
+    ASSERT_TRUE(next.ok());
+    EXPECT_EQ(next.next(), "show\n");
+    EXPECT_EQ(next.next(150), "");
+    p->keepPicture(true);                     // the switch was refused
+    EXPECT_EQ(next.next(), "keep on\n");
+    ASSERT_TRUE(p->sendVerb("hide"));
+    EXPECT_EQ(next.next(), "hide\n");
+    p->keepPicture(true);
+    EXPECT_EQ(next.next(150), "");            // nothing is up
 }
 
 TEST_F(PlaneTest, ADifferentSizeLaysOutAgainOnlyWhileHidden) {

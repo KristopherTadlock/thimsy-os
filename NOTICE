@@ -20,7 +20,8 @@ non-commercial purposes only. No commercial use is permitted.
 
 The console pictures Thimsy OS adds to the Colorful (Simplified) theme
 (mods/console-pictures) are made by the Thimsy OS project from freely
-licensed photos on Wikimedia Commons (public domain, CC0, CC BY and CC BY-SA).
+licensed photos on Wikimedia Commons (public domain, CC0, CC BY and CC BY-SA);
+the picture for Ports is the project's own drawing.
 mods/console-pictures/LICENSE, installed with the theme as
 _inc/systems/THIMSY-PICTURES-LICENSE.txt, and ATTRIBUTION.md give each
 picture's source photos with their authors and licenses. A picture made from

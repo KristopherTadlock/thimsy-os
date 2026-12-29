@@ -4,7 +4,8 @@
 // Browser Mode (CU-BROWSER): player 1's pad drives the browser in front, as gammapad's
 // BrowserMode does on Android (nano/ps3xmb/buttonmap/browser.json is the table):
 //   A Enter (cursor mode: left click), B Back (KEY_BACK), X Refresh (Ctrl+R; cursor: right
-//   click), Y nothing (Cog has no bookmarks), L1/R1 previous/next tab (Ctrl+Shift+Tab/Ctrl+Tab),
+//   click), Y block ads on/off (Ctrl+Shift+B; Cog has no bookmarks), Select+Y a phone's or a
+//   computer's pages (Ctrl+Shift+M; CU-BROWSER-SPEED), L1/R1 previous/next tab (Ctrl+Shift+Tab/Ctrl+Tab),
 //   L3 close tab (Ctrl+W), R3 new tab (Ctrl+T), R2/L2 left/right click, left stick scroll, right
 //   stick cursor, d-pad arrows (cursor mode: move the cursor), Start address bar (Ctrl+L, on
 //   release), Select nothing on its own (it shows Cog's tab bar while held, KEY_F13),

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sys
+import unittest
 from unittest import mock
 
 from tests import parallel, util
@@ -97,6 +98,25 @@ class Images(util.TestCase):
         # By hand GitHub runs one image's; else both's.
         self.assertIn("  THIMSY_IMAGE: ${{ inputs.image || 'both' }}", workflow)
         self.assertEqual(sorted(re.findall(r"^          THIMSY_TEST_PART: ([\w-]+)", workflow, re.M)), ["nano-units", "rest"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux")   # elsewhere image.sh starts itself in WSL
+    def test_a_part_left_in_the_shell_leaves_no_test_out(self):
+        """An image build rests on this run: a setting that repeats one GitHub job, or one scenario, must not narrow it."""
+        shutil.copy(os.path.join(util.TESTS, "image.sh"), self.write("repo/tests/image.sh", ""))
+        self.write("repo/tests/run.sh", '#!/bin/sh\necho "$1 $THIMSY_CXX_PART$THIMSY_TEST_PART$THIMSY_SCENARIO" >>"%s"\n'
+                   % self.path("ran"), 0o755)
+        self.write("repo/tests/archives.sh", "#!/bin/sh\n", 0o755)
+        self.write("repo/linux/package/thimsy-fonts/thimsy-fonts.hash", "")
+        self.write("repo/scripts/ci_host_libraries.sh", "")
+        self.write("repo/scripts/ci_fonts.sh", 'mkdir -p "$1"\n')
+        fake = self.write("bin/python3", "#!/bin/sh\n", 0o755)
+        self.write("bin/id", "#!/bin/sh\necho 1000\n", 0o755)   # as root it would make a home in /var/tmp
+        proc = util.run([util.find_bash(), self.path("repo/tests/image.sh"), "android"], path_prepend=(os.path.dirname(fake),),
+                        env={"THIMSY_CXX_PART": "nano", "THIMSY_TEST_PART": "rest", "THIMSY_SCENARIO": "launch_game.jsonl"})
+        self.assertOk(proc)
+        self.assertIn("image-android: every test passed", proc.stdout)
+        self.assertEqual(util.slurp(self.path("ran"), text=True).splitlines(),
+                         [mode + " " for mode in ("cxx", "quick", "slow", "nano", "linux", "scenarios")])
 
     def test_each_checkout_builds_in_its_own_folders(self):
         """make goes by time alone: in a folder that two checkouts share, one's tests would run the other's programs."""

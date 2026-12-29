@@ -126,6 +126,7 @@ TEST_F(LinuxBootTest, QuickResumeAnswers) {
     EXPECT_FALSE(boot->quickResumeAllowed());
     property_set("persist.thimsy.qr.closed", "saved");
     EXPECT_TRUE(boot->quickResumeAllowed());
+    EXPECT_TRUE(boot->quickResumeStaysArmed());   // a game whose share is not there: the next start tries again
     EXPECT_FALSE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
     property_set("sys.boot_completed", "1");
     EXPECT_TRUE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
@@ -137,7 +138,8 @@ TEST_F(LinuxBootTest, QuickResumeAnswers) {
 }
 
 // The ROM's drive, by the shared rule for a path's volume (StorePaths.h volumeIdOf): both spellings of
-// a drive's folder, a FAT and a UUID id; internal storage, a share and a path elsewhere wait for none.
+// a drive's folder, a FAT and a UUID id; internal storage and a path elsewhere wait for none. Nor does a share here:
+// Nano checks it itself (nanoshare::pathShare, shares_test).
 TEST_F(LinuxBootTest, QuickResumeWaitsForTheRomsOwnDrive) {
     installPlatform();
     Drives* drives = new Drives;

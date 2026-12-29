@@ -239,7 +239,8 @@ def check_refs(doc: dict) -> list:
 
 
 def check(doc: dict, schema: dict | None = None) -> list:
-    return validate(doc, schema or load_schema()) + check_refs(doc)
+    """The schema's errors; the cross-field rules only for a document of the right shape."""
+    return validate(doc, schema or load_schema()) or check_refs(doc)
 
 
 def merge(base, override):

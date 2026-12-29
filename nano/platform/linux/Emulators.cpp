@@ -538,6 +538,7 @@ std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<emude
         p.package = "emu:" + def.id;
         for (const std::string& e : def.extensions) p.exts += (p.exts.empty() ? "" : ",") + e;
         p.gamelist = p.folder + "/gamelist.xml";   // thimsy-portmaster's gamelist-merge.py writes it
+        p.icon = iconFile(def, root);
         out.push_back(std::move(p));
     }
     return out;

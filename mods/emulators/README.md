@@ -119,7 +119,8 @@ One that opens without a game (kind `app`, or a standalone with a second launch
 entry of id `app`) is in Applications too. `"icon"` gives it a picture there: a
 PNG of at most 1024 x 1024 in its own folder,
 `/storage/.config/thimsy/emulators/exampleds/icon.png`. Without one, Nano draws
-its own placeholder.
+its own placeholder. A definition of kind `port` is not listed there: its icon is
+the picture of the ports that bring no cover or screenshot.
 
 `close.clean: true` is for a program that writes the end of a finished save
 only as it ends (Flycast's memory card). Close Game stops every other program

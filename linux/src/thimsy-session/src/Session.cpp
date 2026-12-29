@@ -47,6 +47,7 @@
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
 #include "io/Cgroup.h"
+#include "io/DeepSleepGuard.h"
 #include "io/Evdev.h"
 #include "io/Idmap.h"
 #include "io/Mounter.h"
@@ -480,6 +481,8 @@ class Session : public Services {
     // The marks of each sleep on the card, on a development image (io/SleepLog.h).
     bool devImage_ = false;
     SleepLog sleepLog_;
+    // The note that sends a device whose deep sleep did not wake back to s2idle (every image).
+    DeepSleepGuard deepSleep_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -784,6 +787,10 @@ void Session::loadDeviceFacts() {
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
     devImage_ = store_->get("ro.thimsy.build.type") == "dev";
     sleepLog_.start(sysfs_, devImage_);
+    const std::string deep =
+        deepSleep_.start(sysfs_, store_->get("ro.thimsy.build.version") + " " + store_->get("ro.thimsy.build.date.utc"),
+                         opts_.fakeHw ? 60000 : kNoteWaitMs);
+    if (!deep.empty()) log(deep);
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -2280,7 +2287,12 @@ void Session::execStep(const Step& s) {
         case StepKind::Module: modules_.runSleepStep(s.hook); break;
         case StepKind::WriteSysfs: {
             std::string err;
-            if (!sysfs_.write(s.target, s.value, &err)) log("  " + s.target + ": " + err);
+            std::string value = s.value;
+            if (s.target == kMemSleepFile && value == "deep" && !deepSleep_.arm(&err)) {
+                log("  no note for the next start (" + err + "): s2idle, not deep");
+                value = "s2idle";
+            }
+            if (!sysfs_.write(s.target, value, &err)) log("  " + s.target + ": " + err);
             break;
         }
         case StepKind::Suspend: {
@@ -2312,10 +2324,11 @@ SleepContext Session::sleepContext() {
     if (ctx.hasFamilyHook && sysfs_.readAll("/usr/share/thimsy/family/" + family_ + "/hook", &hook))
         ctx.hookSavesPower = perf::hookActions(hook).count("perf-powersave") > 0;
     ctx.hasBacklight = !sysfs_.backlight().empty();
-    sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
+    sysfs_.readLine(kMemSleepFile, &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
     ctx.preferredMemSleep =
         preferredMemSleep(memSleepPref_, devImage_ ? store_->get(kTestMemSleepKey) : std::string(), devImage_);
+    if (!deepSleep_.allowed()) ctx.preferredMemSleep = withoutDeep(ctx.memSleepOffered, ctx.preferredMemSleep);
     ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
@@ -2468,6 +2481,7 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
+    deepSleep_.woke();
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
     if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
@@ -2703,7 +2717,10 @@ void Session::reap() {
         const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
         if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
-        if (it == children_.end()) continue;
+        if (it == children_.end()) {
+            deepSleep_.reaped(pid);
+            continue;
+        }
         Child c = it->second;
         children_.erase(it);
         Ms now = monoNow();

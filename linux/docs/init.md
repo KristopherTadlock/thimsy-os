@@ -473,7 +473,8 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
     media/0 -> /storage/emulated/0
   ssh/ (0700)           dropbear's host key; root.hash, the SSH password's hash (below)
   root/ (0700)          root's own names made beside Nano: swapfile, swapfile.mb,
-                        asound.state, firmware-check.tmp/.key (CU-REVIEW-48)
+                        asound.state, firmware-check.tmp/.key (CU-REVIEW-48),
+                        deep-sleep (thimsy-session, session.md, "Sleep")
   home/root/.ssh/       root's home: bind-mounted on /root by S00base (below)
   localtime -> /usr/share/zoneinfo/Etc/UTC   (/etc/localtime links here; Nano rewrites it)
 /storage/.config/retroarch/
@@ -1044,7 +1045,8 @@ partition named `games` there.
 `rcD stop`; every other process TERM, up to 5 s, KILL (FlipBase's lesson:
 a frontend needs time to exit cleanly, and zombies keep files busy); `sync`;
 drives under `/storage` (and the new games drive on
-`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there) then
+`/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there), every
+other mount of the data partition (`/root`, which `S00base` binds) and then
 `/storage` unmounted, a mount that will not go remounted read-only. BusyBox init then signals what is left, syncs and
 reboots.
 

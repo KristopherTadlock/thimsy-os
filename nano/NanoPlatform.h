@@ -267,7 +267,8 @@ class Volumes {
 
     // The card emulator files are kept on (NanoSdMove.cpp's sdDirectOk, sdRawMounted,
     // sdSlotVolumeThere and emuCardWaiting; W37-storage). `id` is a volume id the caller checked
-    // (no '/', not "." or ".."). None of these opens a block device (decision I40).
+    // (no '/', not "." or ".."). None of these but the firmware's serial() opens a block device
+    // (decision I40).
     //
     // The folder volume `id` itself is mounted on, under what apps see at /storage/<id>: the
     // firmware's /mnt/media_rw/<id> (MediaProvider's FUSE view sits on top of it); on Linux
@@ -285,6 +286,15 @@ class Volumes {
     // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
     // the drive's own mount already, with no FUSE layer.
     virtual bool directMountOk(const std::string& id) = 0;
+    // The mounted volume's own serial, in *out ("" when it has none or it cannot be read), where `id`
+    // does not say it: the RG Cube's vold names every first card ...0001. It is read from the card once
+    // for each time the card goes in, and only with mayRead; without it (the render thread) the card is
+    // never waited for, and false says that it was not read yet. Here: the id names the volume already
+    // (Linux's is the serial), so there is nothing more to say.
+    virtual bool serial(const std::string& /*id*/, bool /*mayRead*/, std::string* out) {
+        out->clear();
+        return true;
+    }
 };
 
 // --- Power (G7-power) ----------------------------------------------------------------------------
@@ -728,8 +738,16 @@ class Boot {
     // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
     // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
     // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
-    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
+    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android. A ROM on
+    // a network share is Nano's own check on both (nanoshare::pathShare): without its share it is not
+    // launched, and the home shows.
     virtual bool quickResumeReady(const std::string& rom) = 0;
+    // quickResumeStaysArmed: whether the prime may stay armed while the home shows, so that a game whose
+    // share did not come is resumed at a later start. Linux: yes, the saved record stays with it until
+    // the next launch, and sys.gammaos.nano.qr_share_missing keeps this boot from trying again. The
+    // firmware: no, a stray home request starts RetroArch while qr_prepared is 1
+    // (OWNER_DECISIONS_43.md fix-review2-5); the save state stays, as after a cancel with Back.
+    virtual bool quickResumeStaysArmed() = 0;
     // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
     // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
     // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
@@ -983,6 +1001,9 @@ struct PlatformSystem {
     // gameinfo.xml merged by gamelist-merge.py), read before ES-DE's own, so ES-DE's entries, read
     // after it, win (esdesys::gamelistsInReadOrder); "" for none. Its <path>s are relative to its own folder.
     std::string gamelist;
+    // The picture (a PNG) of a game that has none: a port's cover and screenshot come from its own folder,
+    // by the gamelist (NanoPlatformArt.h). "" for none (Nano's placeholder).
+    std::string icon = std::string();
 };
 
 // An emulator the user added, for one system it plays: a row of its own in Nano's emulator catalog

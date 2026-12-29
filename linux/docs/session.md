@@ -185,6 +185,7 @@ listed under System modules.
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
 | `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys); the record is written 1 s after the keys rest. |
+| `sys.thimsy.padd.summon_seq` | thimsy-padd (CU-ARCD-20) | The number of the summon whose show keys were just written; the summon's record on the tap carries the same one. The overlay drops the record of the raise it is already in, which would else count as a second press. |
 | `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
 | `sys.thimsy.padd.fn_hold` | thimsy-padd (CU-W40-D13-4) | The CLOCK_MONOTONIC ms a clean function-button hold over a game began, `0` when it ends or a chord ends it. thimsy-rescue times it for PLAN D5's 2 s no-summon take-over (`overlay.md` 8.1); the session does not read it. |
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
@@ -193,6 +194,7 @@ listed under System modules.
 | `persist.thimsy.qr.closed` | session (Launch) | `saved` when RetroArch wrote its state at a power off or restart (the stage's `closed <step> saved`, for a launch whose `sys.thimsy.launch.autosave` is `1` while Quick Resume is on), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4, CU-AUTOSAVE-OFF-2). An older image's `graceful` resumes nothing. Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
+| `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
@@ -616,6 +618,15 @@ more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
 has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
 
+**The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
+device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
+`mem_sleep`, the session puts a one-line note on the card (`/storage/.config/thimsy/root/deep-sleep`,
+fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
+from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
+another image is installed or the file is removed and the device restarted; session.log says so. When
+the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+that sleep is an `s2idle`.
+
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
@@ -653,7 +664,7 @@ back. The backlight waits for none of them, and before the suspend the session l
 memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
 `persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
 the next sleep, so a suspend can be tried without a new image; a release image does not read it.
-`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, `deep` too, over SSH or from the game
 menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
@@ -751,11 +762,16 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
-   From Nano's first frame until the launch is over the session has the card open too, without being
-   its master: Nano's last picture is "Starting...", left on the screen when Nano goes
+   From Nano's first frame on the session has the card open too, without being its master: Nano's last picture is "Starting...", left on the screen when Nano goes
    (`DRM_IOCTL_MODE_CLOSEFB`), and the kernel would put its console there as the card's last file
    closed. The program's first mode set or flip replaces it. A switch from one game to the next, and
    the other panel of Dual Screen, are dark until the next frame, as before (CU-ARCD-JOEY64-3).
+   The file stays open when the launch is over, for the launcher's last picture on the way home:
+   `sys.thimsy.launch.picture` tells Nano to go on from it. When no Nano has taken it after 10 s the
+   session turns the planes and the CRTCs off and closes the file: the kernel's console replaces the
+   picture, unless a parked game has the card open too (the screen is dark then). Between two games, and
+   before a launch that follows another, the session turns the overlay planes off that still show
+   something (CU-ARCD-19).
 4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
    `/usr/bin/thimsy-stage`), it starts `thimsy-stage --display <kms|wayland> --def <id>
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch

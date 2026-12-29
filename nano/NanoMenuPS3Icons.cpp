@@ -42,6 +42,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utils/SystemClock.h>
 #include <algorithm>
 #include <iterator>
 #include <set>
@@ -262,9 +263,7 @@ static bool decodeRGBA(const char* path, const uint8_t* data, int dataSize,
     return true;
 }
 
-static GLuint uploadRGBA(const uint8_t* px, int w, int h, bool wantMipmap = false) {
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
+static void fillRGBA(GLuint tex, const uint8_t* px, int w, int h, bool wantMipmap = false) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
     // Anti-alias the downscaled content icons (RetroArch system art and the
@@ -281,6 +280,102 @@ static GLuint uploadRGBA(const uint8_t* px, int w, int h, bool wantMipmap = fals
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     if (pot) glGenerateMipmap(GL_TEXTURE_2D);
+}
+
+static GLuint uploadRGBA(const uint8_t* px, int w, int h, bool wantMipmap = false) {
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    fillRGBA(tex, px, w, h, wantMipmap);
+    return tex;
+}
+
+// An icon's texture and, with `second`, its normal map: made here, or, while mIconsLater, by a worker
+// (NanoIconLater.h). Their names are good at once then, and what draws one before its pixels are
+// there waits for them (iconTexNow). False: no picture.
+bool NanoMenu::iconTexMake(iconlater::Make make, GLuint* first, GLuint* second) {
+    if (!mIconsLater) {
+        iconlater::Pixels px[2];
+        if (!make(px)) return false;
+        *first = uploadRGBA(px[0].px.data(), px[0].w, px[0].h, px[0].mip);
+        if (second) *second = uploadRGBA(px[1].px.data(), px[1].w, px[1].h);
+        return true;
+    }
+    static const uint8_t kClear[4] = {255, 255, 255, 0};
+    *first = uploadRGBA(kClear, 1, 1);
+    if (second) *second = uploadRGBA(kClear, 1, 1);
+    mIconLater.add(*first, second ? *second : 0, std::move(make));
+    mIconLater.start();
+    return true;
+}
+
+void NanoMenu::iconLaterFill(const iconlater::Made& made) {
+    if (!made.ok) {
+        ALOGE("ps3menu: an icon could not be read (textures %u, %u)", made.tex[0], made.tex[1]);
+        return;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    for (int i = 0; i < 2; i++)
+        if (made.tex[i]) fillRGBA(made.tex[i], made.px[i].px.data(), made.px[i].w, made.px[i].h, made.px[i].mip);
+}
+
+// A draw needs `tex`: its pixels now. The draw calls ask only while mIconLater.any().
+void NanoMenu::iconTexNow(GLuint tex) {
+    iconlater::Made made;
+    if (!mIconLater.take(tex, &made)) return;
+    iconLaterFill(made);
+    mIconsNow++;
+}
+
+// Uploads what the workers have made, for `ms` at most.
+void NanoMenu::iconLaterUpload(int ms) {
+    const int64_t until = uptimeMillis() + ms;
+    iconlater::Made made;
+    while (mIconLater.any() && mIconLater.next(&made)) {
+        iconLaterFill(made);
+        made = iconlater::Made();
+        if (uptimeMillis() >= until) break;
+    }
+}
+
+void NanoMenu::iconTexDelete(GLuint tex) {
+    if (mIconLater.any()) mIconLater.cancel(tex);
+    glDeleteTextures(1, &tex);
+}
+
+// The file of one of Nano's own pictures: the dev override under /data first, "" without either.
+static std::string iconAsset(const char* folder, const std::string& file) {
+    for (const char* root : {"/data/system/nano_xmb/", "/system/etc/nano_xmb/"}) {
+        const std::string path = std::string(root) + folder + "/" + file;
+        if (access(path.c_str(), R_OK) == 0) return path;
+    }
+    return "";
+}
+
+// The longest side brought down to `cap` (0: as it is), where it is longer, and none under 4.
+static void capRGBA(iconlater::Pixels* p, int cap) {
+    if (cap <= 0 || (p->w <= cap && p->h <= cap)) return;
+    int dw = cap, dh = cap;
+    if (p->w >= p->h) dh = (int)((long)p->h * cap / p->w);
+    else              dw = (int)((long)p->w * cap / p->h);
+    if (dw < 4) dw = 4;
+    if (dh < 4) dh = 4;
+    std::vector<uint8_t> small;
+    nanophoto::resizeRgba(p->px.data(), p->w, p->h, dw, dh, &small);
+    p->px.swap(small);
+    p->w = dw; p->h = dh;
+}
+
+// A colour icon (icons/<file>) as a white silhouette, no larger than `cap`.
+GLuint NanoMenu::iconTexColour(const char* file, int cap) {
+    const std::string path = iconAsset("icons", file);
+    if (path.empty()) return 0;
+    GLuint tex = 0;
+    iconTexMake([path, cap](iconlater::Pixels* p) {
+        if (!decodeRGBA(path.c_str(), nullptr, 0, &p->w, &p->h, &p->px, true)) return false;
+        capRGBA(p, cap);
+        p->mip = true;   // so the small icons do not shimmer
+        return true;
+    }, &tex);
     return tex;
 }
 
@@ -353,14 +448,13 @@ void NanoMenu::initGlassIcons() {
 // normal maps
 // ---------------------------------------------------------------------------
 GLuint NanoMenu::loadPs3NmapTex(const char* file) {
-    char path[256];
-    std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/normalmaps/%s", file);
-    if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/normalmaps/%s", file);
-        if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
-    }
-    return uploadRGBA(px.data(), w, h);
+    const std::string path = iconAsset("normalmaps", file);
+    if (path.empty()) return 0;
+    GLuint tex = 0;
+    iconTexMake([path](iconlater::Pixels* p) {
+        return decodeRGBA(path.c_str(), nullptr, 0, &p->w, &p->h, &p->px, false);
+    }, &tex);
+    return tex;
 }
 
 // Load a DSi-theme colour sprite (an SVG rasterised to PNG, the real 4x asset) to a
@@ -918,15 +1012,14 @@ GLuint NanoMenu::nmapForIcon(int iconIndex) {
         // it is relit identically to the console icons (dev override first).
         const char* name = uiIconName(iconIndex);
         if (name) {
-            char path[256];
-            std::vector<uint8_t> px; int w = 0, h = 0;
-            snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_ui/%s.png", name);
-            bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
-            if (!ok) {
-                snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
-                ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
-            }
-            if (ok && w >= 4 && h >= 4) tex = bevelFromRGBA(px.data(), w, h);
+            const std::string path = iconAsset("icons_ui", std::string(name) + ".png");
+            const int panelW = mWidth, panelH = mHeight;
+            if (!path.empty())
+                iconTexMake([path, panelW, panelH](iconlater::Pixels* p) {
+                    std::vector<uint8_t> px; int w = 0, h = 0;
+                    return decodeRGBA(path.c_str(), nullptr, 0, &w, &h, &px, true)
+                        && bevelPixels(px.data(), w, h, panelW, panelH, p);
+                }, &tex);
         }
     } else {
         char file[32];
@@ -946,17 +1039,13 @@ GLuint NanoMenu::nmapForIcon(int iconIndex) {
 GLuint NanoMenu::uiIconTexForIcon(int iconIndex) {
     if (iconIndex < kUiIconBase) return 0;
     const char* name = uiIconName(iconIndex);
-    if (!name) return 0;
-    char path[256];
-    std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_ui/%s.png", name);
-    bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
-    if (!ok) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
-        ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
-    }
-    if (ok && w >= 4 && h >= 4) return uploadRGBA(px.data(), w, h);
-    return 0;
+    const std::string path = name ? iconAsset("icons_ui", std::string(name) + ".png") : "";
+    if (path.empty()) return 0;
+    GLuint tex = 0;
+    iconTexMake([path](iconlater::Pixels* p) {
+        return decodeRGBA(path.c_str(), nullptr, 0, &p->w, &p->h, &p->px, false) && p->w >= 4 && p->h >= 4;
+    }, &tex);
+    return tex;
 }
 
 // Generate a bevel normal map from a console icon's alpha silhouette. The
@@ -968,14 +1057,20 @@ GLuint NanoMenu::uiIconTexForIcon(int iconIndex) {
 // RetroArch icon set and user PNGs get the identical glass relight. Returns a
 // GL texture (R=nx, G=ny, B=255, A=original silhouette), 0 on failure.
 GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
-    if (!px || w < 4 || h < 4) return 0;
+    iconlater::Pixels nmap;
+    return bevelPixels(px, w, h, mWidth, mHeight, &nmap) ? uploadRGBA(nmap.px.data(), nmap.w, nmap.h) : 0;
+}
+
+// Its pixels, on any thread.
+bool NanoMenu::bevelPixels(const uint8_t* px, int w, int h, int panelW, int panelH, iconlater::Pixels* out) {
+    if (!px || w < 4 || h < 4) return false;
     // Right-size to the panel before generating the bevel. The bevel is a smooth,
     // low-frequency relight field drawn at the console-icon size, so a 256 source
     // is oversized on a small panel; this both shrinks the GPU texture and speeds
     // up the (scalar) blur. High-DPI panels keep the full source resolution.
     std::vector<uint8_t> capped;
     {
-        int cap = ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, w > h ? w : h);
+        int cap = ps3::iconTexCap(panelW, panelH, ps3::ITEM_ICON_SIZE, w > h ? w : h);
         if (cap > 0 && (w > cap || h > cap)) {
             int dw = w, dh = h;
             if (w >= h) { dw = cap; dh = (int)((long)h * cap / w); }
@@ -1023,7 +1118,8 @@ GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
     // Normal from height gradient. The bevel slope is tuned so the interior is
     // near-flat (N ~ +Z, silvery face) and edges curve (catch the lights/rim).
     const float kSlope = 6.0f;
-    std::vector<uint8_t> nmap((size_t)N * 4);
+    std::vector<uint8_t>& nmap = out->px;
+    nmap.resize((size_t)N * 4);
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             int xm = x > 0 ? x - 1 : 0, xp = x < w - 1 ? x + 1 : w - 1;
@@ -1044,7 +1140,8 @@ GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
             nmap[o + 3] = px[(size_t)(y * w + x) * 4 + 3];   // original silhouette
         }
     }
-    return uploadRGBA(nmap.data(), w, h);
+    out->w = w; out->h = h;
+    return true;
 }
 
 // Favourites loveheart, rasterised from the implicit heart curve so no PNG asset is needed.
@@ -1170,11 +1267,13 @@ GLuint NanoMenu::bevelForIconIdx(int iconIdx) {
     if (iconIdx < 0 || iconIdx >= 21) return 0;
     auto it = mPs3BevelByIconIdx.find(iconIdx);
     if (it != mPs3BevelByIconIdx.end()) return it->second;
-    std::vector<uint8_t> px; int w = 0, h = 0;
-    bool ok = decodeRGBA(nullptr, kEmbeddedIcons[iconIdx].data,
-                         kEmbeddedIcons[iconIdx].size, &w, &h, &px, true);
-    if (!ok || w < 4 || h < 4) { mPs3BevelByIconIdx[iconIdx] = 0; return 0; }
-    GLuint tex = bevelFromRGBA(px.data(), w, h);
+    GLuint tex = 0;
+    const int panelW = mWidth, panelH = mHeight;
+    iconTexMake([iconIdx, panelW, panelH](iconlater::Pixels* p) {
+        std::vector<uint8_t> px; int w = 0, h = 0;
+        return decodeRGBA(nullptr, kEmbeddedIcons[iconIdx].data, kEmbeddedIcons[iconIdx].size, &w, &h, &px, true)
+            && bevelPixels(px.data(), w, h, panelW, panelH, p);
+    }, &tex);
     mPs3BevelByIconIdx[iconIdx] = tex;
     return tex;
 }
@@ -1218,7 +1317,7 @@ void NanoMenu::iconTexFreeOld() {
     std::vector<GLuint> later;
     for (GLuint t : mPs3IconTexOld) {
         if (live.count(t)) later.push_back(t);
-        else glDeleteTextures(1, &t);
+        else iconTexDelete(t);
     }
     mPs3IconTexOld.swap(later);
 }
@@ -1262,12 +1361,21 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
     bool solid = false;   // drawn as it is, without the glass (nmap 0, as an app's icon)
     char path[512];
     if (ref.compare(0, 10, "retroarch:") == 0) {
-        std::string name = ref.substr(10);
-        snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_retroarch/%s.png", name.c_str());
-        ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
-        if (!ok) {
-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
-            ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
+        const std::string file = iconAsset("icons_retroarch", ref.substr(10) + ".png");
+        GLuint tex = 0, nmap = 0;
+        const int panelW = mWidth, panelH = mHeight;
+        if (!file.empty() && iconTexMake([file, panelW, panelH](iconlater::Pixels* p) {
+                // A file that cannot be read has the generic cartridge's picture.
+                if ((!decodeRGBA(file.c_str(), nullptr, 0, &p[0].w, &p[0].h, &p[0].px, true) || p[0].w < 4 || p[0].h < 4)
+                    && !decodeRGBA(nullptr, kEmbeddedIcons[16].data, kEmbeddedIcons[16].size, &p[0].w, &p[0].h, &p[0].px, true))
+                    return false;
+                p[0].mip = true;
+                return bevelPixels(p[0].px.data(), p[0].w, p[0].h, panelW, panelH, &p[1]);
+            }, &tex, &nmap)) {
+            mPs3IconRefCache[ref] = std::make_pair(tex, nmap);
+            if (outTex)  *outTex  = tex;
+            if (outNmap) *outNmap = nmap;
+            return;
         }
     } else if (ref.compare(0, 5, "core:") == 0) {
         std::string name = ref.substr(5);
@@ -1402,6 +1510,7 @@ void NanoMenu::drawGlassIcon(GLuint nmapTex, float x, float y, float w, float h,
     if (!mIconGlassReady || nmapTex == 0) return;
     GLuint bgTex = ps3bg::workTex();
     if (bgTex == 0) return;
+    if (mIconLater.any()) iconTexNow(nmapTex);
 
     // device px -> NDC (pre-rotation logical), matching drawIconTex.
     float x0 = (x / mWidth) * 2.0f - 1.0f;          // left

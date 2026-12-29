@@ -1,5 +1,5 @@
 # Linux: a web browser (WPE WebKit with Cog, with tabs)
-> Implemented in #139 (DECISIONS.md CU-BROWSER, CU-BROWSER-R1); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 18 of 21).
+> Implemented in #139 (DECISIONS.md CU-BROWSER, CU-BROWSER-R1; Y, Select + Y, the memory limits, the pointer and the wheel are changed by CU-BROWSER-SPEED); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 18 of 21).
 
 > **Owner decisions, 2026-12-20.** Ship a browser. Android uses Brave, and Fulguris on devices with 1.3 GB of RAM or less; Fulguris has no Linux build, so Linux ships WPE WebKit with Cog. Internet Browser and Internet Search show only on images that have the browser (`Cap::WebBrowser`, a marker the browser package installs). Round 2: Cog is patched with tabs in the first release. Low-memory rule: on a device with MemTotal at or below Android's cutoff (1300000 kB) there are no tabs, one page only.
 

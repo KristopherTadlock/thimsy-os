@@ -316,6 +316,7 @@ def build_root(base: str) -> Root:
     r.write("/run/thimsy/family", "rk3566\n")
     os.makedirs(r.p("/run/thimsy/props/ro"), exist_ok=True)
     os.makedirs(r.p("/storage/.config/thimsy"), exist_ok=True)
+    os.makedirs(r.p("/storage/.config/thimsy/root"), mode=0o700, exist_ok=True)   # root's own (S00base)
     # The Wi-Fi network's proxy (NET-WIFI writes it): the scraper is started with it (CU-W40-D15-1).
     r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.net.proxy=proxy.lan:3128\n", 0o600)
     r.write("/usr/share/thimsy/device.json", json.dumps(DEVICE_JSON))
@@ -2079,6 +2080,71 @@ class S2idleOnATestCard(SessionCase):
         self.assertEqual(self.r.read("/light-at-hook").strip(), level)
         self.assertIn("hook sleep-post: timed out", self.log())
         self.assertEqual(self.marks()[-1], "screen: backlight at " + level)
+
+
+class DeepSleepNote(SessionCase):
+    """The way back from a deep sleep that does not wake (io/DeepSleepGuard.h, CU-ARCD-SLEEP-12): the note
+    is on the card while the device is in deep and gone after the wake, and without it there is no deep."""
+
+    NOTE = "/storage/.config/thimsy/root/deep-sleep"
+    IMAGE = "v0.3-12-gabc 1700000000"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.version", cls.IMAGE.split()[0])
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.date.utc", cls.IMAGE.split()[1])
+        r.write("/proc/sys/kernel/random/boot_id", "boot-2\n")
+        r.write("/sys/class/rtc/rtc0/since_epoch", "2000\n")
+        # The first step after the suspend that a test can see: what the card says then.
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                '[ "$1" = sleep-pre ] && echo deep > "$THIMSY_ROOT/sys/power/mem_sleep"\n'
+                '[ "$1" = sleep-post ] && cp "$THIMSY_ROOT%s" "$THIMSY_ROOT/note-in-deep"\n:\n' % cls.NOTE, 0o755)
+
+    def sleep_once(self) -> None:
+        before = self.log().count("wake: set sys.thimsy.power.state=awake")
+        self.r.write("/note-in-deep", "none")
+        self.r.write("/sys/power/mem_sleep", "[s2idle] deep\n")
+        self.set_prop("sys.thimsy.session.request", "%d:sleep" % (90 + before))
+        wait_for(lambda: self.log().count("wake: set sys.thimsy.power.state=awake") > before, what="the wake")
+        self.sync()
+
+    def test_01_the_note_is_there_in_deep_and_gone_after_the_wake(self):
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+        self.assertEqual(self.r.read("/note-in-deep"), "asleep -1 2000 0 boot-2 %s\n" % self.IMAGE)
+        wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+
+    def test_02_no_note_no_deep(self):
+        os.mkdir(self.r.p(self.NOTE + ".new"))   # the card takes no note
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+        self.logs("no note for the next start (the card does not take it): s2idle, not deep")
+        os.rmdir(self.r.p(self.NOTE + ".new"))
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+
+
+class TheStartAfterADeepSleepThatDidNotWake(DeepSleepNote):
+    """device.json says deep, and so does the hook; the note is still there from the last start."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.type", "dev")
+        r.write(cls.NOTE, "asleep 80 1000 0 boot-1 %s\n" % cls.IMAGE, 0o600)
+
+    def test_01_the_note_is_there_in_deep_and_gone_after_the_wake(self):
+        self.logs("deep sleep: the last one did not end in a wake: s2idle until another image is installed")
+        for _ in range(2):
+            self.sleep_once()
+            self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+            self.assertEqual(self.r.read(self.NOTE), "off %s\n" % self.IMAGE)
+
+    def test_02_no_note_no_deep(self):
+        # The development images' test key does not get past it either.
+        self.r.persist_edit({"persist.thimsy.power.mem_sleep": "deep"})
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
 
 
 class SessionBackWithTheScreenOff(SessionCase):

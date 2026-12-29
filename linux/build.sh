@@ -482,11 +482,14 @@ archive - retroarch-presets mods/retroarch-shaders
 # tarball, and the hash file written here (plus the package's
 # extra-downloads.hash lines) is the one Buildroot reads.
 archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2
-# Thimsy's shaders for the emulators (owner54-6): sharp-bilinear-simple, the same
-# files Android's mods/54-shaders.sh ships, which the retroarch package installs
-# in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
-# rules to select once (CU-SYNC56-7).
+# Thimsy's shaders for the emulators (owner54-6, CU-BORDER-DEFAULT): its border
+# shader and sharp-bilinear-simple, the same files Android's mods/54-shaders.sh
+# ships, which the retroarch package installs in shaders_glsl/thimsy (and
+# shaders_slang/thimsy) for the Linux provisioning rules to select once
+# (CU-SYNC56-7).
 archive - emulator-shaders mods/shaders/thimsy
+# The border shader in PPSSPP's form, for the ppsspp package.
+archive - ppsspp-shaders mods/shaders/ppsspp
 # The emulators' player limits (mods/gammapad/players.txt), shared with
 # Android's gammapad, which the thimsy-padd package installs for its player
 # slots (OA-85).

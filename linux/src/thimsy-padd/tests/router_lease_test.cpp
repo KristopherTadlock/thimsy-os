@@ -783,14 +783,17 @@ TEST(RouterHoldHome, AKeptAppIsLeftRunning) {
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
-    BackDev d;
-    d.host.store[pp::kOverlayPathKey] = "none";
-    d.router->applySettings(10 * kMs);
-    d.back(1, 2000);
-    d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
-    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1"));
-    EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1);
-    EXPECT_FALSE(d.router->intercept());
+    // "" too: a port that has shown nothing yet (the stage clears the key for each game).
+    for (const char* path : {"none", "none no hook within 60 s", ""}) {
+        BackDev d;
+        d.host.store[pp::kOverlayPathKey] = path;
+        d.router->applySettings(10 * kMs);
+        d.back(1, 2000);
+        d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
+        EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1")) << path;
+        EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1) << path;
+        EXPECT_FALSE(d.router->intercept()) << path;
+    }
 }
 
 // Keep Running in Background (parity item 19): Back held 3 s over a kept package goes home without the
@@ -1127,6 +1130,82 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     EXPECT_EQ(a.host.profileLoads, 3);
 }
 
+// The RG ARC-D, 2026-12-28: Joey64 hung, the player went home, and the quit's "then exit" (10 s) closed the
+// game picked from the home 3.5 s after it started: a switch keeps the stage, and so the launch.
+TEST(RouterLease, AQuitsFallbackNeverClosesTheNextGameOfASwitch) {
+    for (const bool sameDefinition : {true, false}) {
+        SCOPED_TRACE(sameDefinition);
+        Arc a({{pp::kOverlayPathKey, "a"}});
+        a.router->tapConnected(7, 0);
+        HotkeyProfile p;
+        std::string err;
+        ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+            "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+        a.host.profiles.add(p);
+        a.host.haveProfiles = true;
+        a.host.store[pp::kGameDefinitionKey] = "joey64";
+        a.set(pp::kStagePidKey, "100", 5);
+        a.set(pp::kGamePidKey, "200", 10);
+        a.fn(1, 1000);
+        a.router->tick(3000 * kMs);   // held 2 s: the way home, the quit in it
+        a.fn(0, 3100);
+        ASSERT_EQ(a.host.store[pp::kGoHomeKey], "1");
+        ASSERT_FALSE(a.host.called("stage close"));
+        a.set(pp::kGamePidKey, "", 7000);       // the switch: the old game has ended
+        if (!sameDefinition) a.host.store[pp::kGameDefinitionKey] = "ppsspp";
+        a.set(pp::kGamePidKey, "201", 7100);    // the one the player picked
+        a.router->tick(20000 * kMs);
+        EXPECT_FALSE(a.host.called("stage close"));
+    }
+}
+
+// The other window of the same fault: the next game is picked while the hung one is still being closed for it
+// (`close keep`, up to 6 s with its pid there). A `close` then would end the launch before that game starts.
+TEST(RouterLease, AQuitsFallbackLeavesASwitchsCloseAlone) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.set(pp::kGamePidKey, "200", 10);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.host.store[pp::kGameClosingKey] = "1";   // the stage's, from its close to the game's end
+    a.router->tick(13100 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.host.store[pp::kGameClosingKey] = "";
+    a.router->tick(14000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));   // dropped, not put off
+}
+
+TEST(RouterLease, AQuitsFallbackStillClosesTheGameItWasAskedFor) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.set(pp::kGamePidKey, "200", 3200);   // the launch's first pid ends nothing
+    a.set(pp::kSwapKey, "1", 3300);
+    a.router->tick(12900 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.router->tick(13100 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+}
+
 // ---- a switch to another game of the same emulator: the same stage, the same definition ----
 
 namespace {
@@ -1192,8 +1271,8 @@ TEST(RouterSwitch, AnExitDueWhileTheOldGameStillSavesDoesNotEndTheSwitch) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    EXPECT_STREQ(kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
-    a.host.store[kGameClosingKey] = "1";   // its "close keep"
+    EXPECT_STREQ(pp::kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
+    a.host.store[pp::kGameClosingKey] = "1";   // its "close keep"
     a.router->tick(13000 * kMs);
     EXPECT_FALSE(a.host.called("stage close"));
 }
@@ -1211,7 +1290,7 @@ TEST(RouterSwitch, AQuitHeldWhileTheOldGameClosesEndsTheSwitchAtOnce) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    a.host.store[kGameClosingKey] = "1";
+    a.host.store[pp::kGameClosingKey] = "1";
     a.fn(1, 6000);
     a.router->tick(8000 * kMs);
     EXPECT_TRUE(a.host.called("stage close"));

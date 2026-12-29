@@ -60,6 +60,11 @@ void menuFeedStandby(bool on);
 // state (it changes when the feed is replaced); -1 otherwise and where the platform has none.
 int menuFeedFd();
 
+// The number of the summon the show key asks for (padd's kSummonSeqKey), which its record on the feed
+// has as its value; 0 when there is none. The record comes after the keys, so the overlay may have
+// raised and opened the feed by then: a record with the raise's own number is not another press.
+int menuFeedSummonSeq();
+
 // Appends the events waiting on the feed and returns how many. While the pad is not silenced it
 // appends nothing (Linux: drops what waits on the standby connection and gives back a summon's
 // lease that was not taken). ruleCodes, when given, gets one entry for each appended event: for a

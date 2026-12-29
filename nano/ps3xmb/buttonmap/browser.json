@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here. HOTKEY_COMBO is the hotkey combo's two buttons (persist.gammaos.hotkeys.combo, Start + Select by default); no row when it is off.",
+  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here. HOTKEY_COMBO is the hotkey combo's two buttons (persist.gammaos.hotkeys.combo, Start + Select by default); no row when it is off. noBookmarks is the row's action in a browser without bookmarks (Linux's Cog, thimsy-padd's BrowserMode); a row with it alone is that browser's only.",
   "bookmarkCtrlB": "net.slions.fulguris.",
   "rows": [
     {"control": "BTN_A", "action": "Enter", "cursor": "Left click (hold to drag)"},
     {"control": "BTN_B", "action": "Back"},
     {"control": "BTN_X", "action": "Refresh", "cursor": "Right click"},
-    {"control": "BTN_Y", "action": "Bookmark this page"},
+    {"control": "BTN_Y", "action": "Bookmark this page", "noBookmarks": "Block ads on/off"},
     {"control": "BTN_TL", "action": "Previous tab"},
     {"control": "BTN_TR", "action": "Next tab"},
     {"control": "BTN_TR2", "action": "Left click (hold to drag)"},
@@ -20,6 +20,7 @@
     {"control": "BTN_SELECT", "action": "Bookmarks"},
     {"control": "BTN_SELECT+BTN_TL", "action": "Close tab"},
     {"control": "BTN_SELECT+BTN_TR", "action": "New tab"},
+    {"control": "BTN_SELECT+BTN_Y", "noBookmarks": "Mobile or desktop pages"},
     {"control": "BTN_SELECT+DPAD", "action": "Scroll"},
     {"control": "BTN_SELECT+BTN_A", "action": "Cursor mode on/off"},
     {"control": "HOTKEY_COMBO", "action": "Passes through to the system (hotkeys, hold to quit)"}

@@ -58,5 +58,7 @@ bool startedInFront(const std::string& pkg, const std::string& resolvedForegroun
     return resolvedForeground == pkg;
 }
 
+nanolaunchguard::StartLimit startLimit() { return nanolaunchguard::StartLimit(); }
+
 }  // namespace overlaylaunch
 }  // namespace nanoseam

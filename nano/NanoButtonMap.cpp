@@ -700,7 +700,8 @@ bool loadCatalog(const std::string& controllersJson, const std::string& retropad
                 row.control = r.getString("control");
                 row.action = r.getString("action");
                 row.cursorAction = r.getString("cursor");
-                if (!row.control.empty() && !row.action.empty()) cat.browser.push_back(row);
+                row.noBookmarks = r.getString("noBookmarks");
+                if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
             }
         }
     }
@@ -1457,7 +1458,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         };
         for (const auto& b : cat.browser) {
             Row row;
-            row.consoleName = b.action;
+            const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
+            if (!own && b.action.empty()) continue;   // another browser's
+            row.consoleName = own ? b.noBookmarks : b.action;
             if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
             // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
             // on any Linux device. Greyed, with the reason, rather than hidden or lying.
@@ -1467,7 +1470,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
             const char* whyNot = nullptr;
             if (tabRow && !ctx.browserTabs) whyNot = "Not on this device";
-            if (bookmarkRow && ctx.browserNoBookmarks) whyNot = "Not in this browser";
+            if (bookmarkRow && ctx.browserNoBookmarks && !own) whyNot = "Not in this browser";
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -1928,6 +1931,14 @@ int buttonMapEvdev(const std::string& setting, const PadModel& m) {
     return in.kind == Input::kEvKey ? in.code : 0;
 }
 
+int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp) {
+    const Phys p = settingButton(setting, m);
+    const int rule = evdevOf(PadCodes::XInput, gp.swap ? swappedPhys(p) : p);   // Button Remap's code for it
+    if (rule < 0) return buttonMapEvdev(setting, m);
+    const int sent = toStandard(PadCodes::XInput, remapCode(gp.remap, rule));
+    return gp.swap ? swapAbxy(sent) : sent;
+}
+
 namespace {
 
 const std::pair<Phys, const char*> kFaceSettings[] = {
@@ -2230,7 +2241,7 @@ const std::vector<const char*>& uiStrings() {
         "Controller Bindings is off (Quick Menu)",
         "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
         "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
+        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
         "Passes through to the system (hotkeys, hold to quit)",
         // hotkeys
         "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",

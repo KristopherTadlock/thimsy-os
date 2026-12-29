@@ -43,11 +43,11 @@
       "mode": "once",
       "always": true,
       "requires": {
-        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.glslp",
+        "file": "${sdcard}/GammaShader/thimsy/thimsy-border.glslp",
         "contains": "shader0"
       },
       "values": {
-        "pref_custom_shader": "/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp",
+        "pref_custom_shader": "/storage/emulated/0/GammaShader/thimsy/thimsy-border.glslp",
         "pref_filter": "7"
       }
     },

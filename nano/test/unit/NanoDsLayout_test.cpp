@@ -207,35 +207,53 @@ TEST(DsLayoutGeometry, GoldenValues) {
     EXPECT_EQ(pixels(g.bottom, 1600, 1440), (Rect{480, 960, 640, 480}));
 }
 
+// CU-DS-SIDE-DEFAULT (owner 2026-12-28): side by side from 5:4 on, stacked on anything narrower, for the DS
+// and the 3DS alike, swapped or not.
 TEST(DsLayoutGeometry, AutoPicksByShape) {
     struct Case { int w, h; Profile want; };
-    const Case cases[] = {{720, 720, Profile::kStackedBL},   {640, 480, Profile::kStackedBL},
-                          {1280, 960, Profile::kStackedBL},  {1024, 768, Profile::kStackedBL},
-                          {1600, 1440, Profile::kStackedBL}, {1240, 1080, Profile::kStackedBL},
-                          {1080, 1240, Profile::kStackedBL}, {1920, 1080, Profile::kSideBL},
-                          {1280, 720, Profile::kSideBL},     {3840, 2160, Profile::kSideBL},
+    const Case cases[] = {// 4:3 (RG ARC-D and others), 3:2, 5:3, 16:10, 16:9, ultrawide
+                          {640, 480, Profile::kSideBL},      {960, 720, Profile::kSideBL},
+                          {1024, 768, Profile::kSideBL},     {1280, 960, Profile::kSideBL},
                           {960, 640, Profile::kSideBL},      {1620, 1080, Profile::kSideBL},
-                          {800, 480, Profile::kSideBL},      {960, 544, Profile::kSideBL},
-                          {1334, 750, Profile::kSideBL}};
+                          {800, 480, Profile::kSideBL},      {1920, 1200, Profile::kSideBL},
+                          {960, 544, Profile::kSideBL},      {1334, 750, Profile::kSideBL},
+                          {1280, 720, Profile::kSideBL},     {1920, 1080, Profile::kSideBL},
+                          {2560, 1440, Profile::kSideBL},    {3840, 2160, Profile::kSideBL},
+                          {2560, 1080, Profile::kSideBL},
+                          // 5:4 itself, and one pixel narrower
+                          {1280, 1024, Profile::kSideBL},    {1279, 1024, Profile::kStackedBL},
+                          // the Cube, 10:9, 8:7, portrait
+                          {720, 720, Profile::kStackedBL},   {1600, 1440, Profile::kStackedBL},
+                          {1240, 1080, Profile::kStackedBL}, {1080, 1240, Profile::kStackedBL},
+                          {480, 640, Profile::kStackedBL},   {480, 800, Profile::kStackedBL},
+                          {0, 0, Profile::kStackedBL}};
     for (const Case& k : cases) {
         SCOPED_TRACE(std::to_string(k.w) + "x" + std::to_string(k.h));
-        EXPECT_EQ(autoProfile(Console::kDs, false, k.w, k.h), k.want);
-        EXPECT_EQ(layout(Console::kDs, Profile::kAuto, false, k.w, k.h).profile, k.want);
+        EXPECT_EQ(autoProfile(k.w, k.h), k.want);
+        for (Console c : {Console::kDs, Console::k3ds})
+            for (bool swap : {false, true}) EXPECT_EQ(layout(c, Profile::kAuto, swap, k.w, k.h).profile, k.want);
     }
-    // 3DS on the square and 16:9.
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 720, 720), Profile::kStackedBL);
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1080), Profile::kSideBL);
-    // The 3DS's wider top screen: 16:10 and wider side by side (the turn is at 1.58:1), 3:2 stacked
-    // (the DS puts 3:2 side by side).
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 2560, 1080), Profile::kSideBL);
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 960, 640), Profile::kStackedBL);
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
-    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1200), Profile::kSideBL);   // 1516 wide against 1500
-    EXPECT_EQ(autoProfile(Console::kDs, false, 1920, 1200), Profile::kSideBL);
-    const Geometry g3 = layout(Console::k3ds, Profile::kAuto, false, 960, 640);
-    EXPECT_EQ(pixels(g3.top, 960, 640).w, 800);
+    // Every size of Thimsy's devices and monitors has its place in the table above.
+    for (Size s : kSizes) {
+        bool listed = false;
+        for (const Case& k : cases) listed = listed || (k.w == s.w && k.h == s.h);
+        EXPECT_TRUE(listed) << s.w << "x" << s.h;
+    }
     // Emulator's own lays out as Single (nothing is written for it).
     EXPECT_EQ(layout(Console::kDs, Profile::kOwn, false, 720, 720).profile, Profile::kSingle);
+}
+
+// The rule before it, the bigger first screen: only to know the files Nano wrote with it.
+TEST(DsLayoutGeometry, AutoAsItWasBefore) {
+    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 720, 720), Profile::kStackedBL);
+    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 640, 480), Profile::kStackedBL);
+    EXPECT_EQ(autoProfileBefore(Console::kDs, true, 1280, 960), Profile::kStackedBL);
+    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 960, 640), Profile::kSideBL);
+    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 1920, 1080), Profile::kSideBL);
+    // The 3DS turned at 1.58:1: 3:2 was stacked too.
+    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 960, 640), Profile::kStackedBL);
+    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
+    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1920, 1200), Profile::kSideBL);
 }
 
 TEST(DsLayoutGeometry, SwapPutsTheBottomScreenFirst) {
@@ -520,6 +538,11 @@ TEST(DsLayoutMelon, TheAutoLayoutFollowsTheSize) {
     ASSERT_EQ(c.size(), 2u);
     EXPECT_EQ(c[1].find("rect")->getInt("x"), 1440);   // the little screen to the right
     EXPECT_EQ(c[1].find("rect")->getInt("y"), 360);
+    // A 4:3 panel: side by side too (CU-DS-SIDE-DEFAULT).
+    Screens arc;
+    arc.main = arc.panel = {640, 480};
+    EXPECT_EQ(screensAt(melonLayout(Console::kDs, Profile::kAuto, false, melonSizes(arc)), {640, 480}),
+              (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 160}}));
     // Swapped: the touch screen big.
     const njson::Value s = melonLayout(Console::kDs, Profile::kAuto, true, melonSizes(cube()));
     EXPECT_EQ(screensAt(s, {1920, 1080}), (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 1440}}));
@@ -650,6 +673,54 @@ TEST(DsLayoutMelon, AnEntryIsNanosByItsFormula) {
     njson::Value other = e;
     other.set("id") = njson::Value::makeString("11111111-2222-3333-4444-555555555555");
     EXPECT_FALSE(melonEntryIsNanos(Console::kDs, other));
+}
+
+namespace {
+// Thimsy's Auto layout as Nano wrote it before CU-DS-SIDE-DEFAULT, for a 4:3 panel.
+njson::Value melonAutoBefore(bool swap, const Screens& s) {
+    const MelonSizes sizes = melonSizes(s);
+    njson::Value e = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
+    const njson::Value st = melonLayout(Console::kDs, Profile::kStackedBL, swap, sizes);
+    auto& vs = e.set("layoutVariants");
+    vs = njson::Value::makeArray();
+    const njson::Value now = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
+    for (size_t i = 0; i < st.find("layoutVariants")->arr.size(); i++) {
+        const njson::Value& v = st.find("layoutVariants")->arr[i];
+        const njson::Value* ui = v.find("variant")->find("uiSize");
+        const bool stacked = autoProfileBefore(Console::kDs, swap, ui->getInt("x"), ui->getInt("y")) == Profile::kStackedBL;
+        vs.arr.push_back(stacked ? v : now.find("layoutVariants")->arr[i]);
+    }
+    return e;
+}
+}  // namespace
+
+// Thimsy's Auto layout from before, with 4:3 stacked, is still Nano's and becomes the new one: from this
+// device (its hash is recorded) and from another device's card (nothing recorded).
+TEST(DsLayoutMelon, TheAutoLayoutFromBeforeIsStillNanos) {
+    Screens arc;
+    arc.main = arc.panel = {640, 480};
+    for (bool swap : {false, true}) {
+        const njson::Value old = melonAutoBefore(swap, arc), now = melonLayout(Console::kDs, Profile::kAuto, swap, melonSizes(arc));
+        ASSERT_NE(entryHash(old), entryHash(now));
+        EXPECT_TRUE(melonEntryIsNanos(Console::kDs, old));
+        for (bool recorded : {false, true}) {
+            std::map<std::string, std::string> owned;
+            if (recorded) owned[melonLayoutId(Profile::kAuto, swap)] = entryHash(old);
+            MelonMerge m;
+            ASSERT_TRUE(melonMerge("[" + njson::serialize(old, false) + "]", {now}, owned, &m,
+                                   [](const njson::Value& e) { return melonEntryIsNanos(Console::kDs, e); }));
+            EXPECT_TRUE(m.kept.empty());
+            EXPECT_EQ(m.written[melonLayoutId(Profile::kAuto, swap)], entryHash(now));
+        }
+        // One pixel moved by the user is still the user's.
+        std::string t = njson::serialize(old, false);
+        const size_t at = t.find("\"x\":80,");
+        ASSERT_NE(at, std::string::npos);
+        t.replace(at, 7, "\"x\":81,");
+        njson::Value edited;
+        ASSERT_TRUE(njson::parse(t, &edited));
+        EXPECT_FALSE(melonEntryIsNanos(Console::kDs, edited));
+    }
 }
 
 // A rewrite by the app (Gson: members in its class's order, nulls left out, 1.0 for alpha) hashes the same.
@@ -792,6 +863,110 @@ TEST(DsLayoutPrefs, GetAndSet) {
 
 // The nudges move SeedlessDS's own base rects (layout 0) onto the targets, through a port of its maths,
 // on every size and profile; its research values where it has them.
+namespace {
+// What SeedlessDS 1.0.1 shows for the settings Nano wrote (DsGlView.kt rawRects and writeScreenGeometry).
+void seedlessShows(const std::map<std::string, std::string>& v, int w, int h, RectF* top, RectF* bottom) {
+    auto num = [&](const char* k) { return strtod(v.at(k).c_str(), nullptr); };
+    auto on = [&](const char* k) { return v.at(k) == "true"; };
+    auto fit = [](double mw, double mh) {
+        RectF r;
+        r.w = std::min(mw, mh * 4 / 3);
+        r.h = r.w * 3 / 4;
+        return r;
+    };
+    const Nudge nt{num("top_scale"), num("top_offx"), num("top_offy")}, nb{num("bot_scale"), num("bot_offx"), num("bot_offy")};
+    *top = *bottom = RectF();
+    if (on("_SingleScreen")) {
+        RectF r = fit(w, h);
+        r.x = (w - r.w) / 2;
+        r.y = (h - r.h) / 2;
+        const bool b = on("_SingleScreenBottom") != on("_ScreenSwap");
+        *(b ? bottom : top) = seedlessXform(r, w, h, b ? nb : nt);
+        return;
+    }
+    RectF first = seedlessBase(false, w, h), second = seedlessBase(true, w, h);
+    if (v.at("_DefaultLayout") == "1") {
+        first = fit(w * 0.72, h);
+        first.y = (h - first.h) / 2;
+        second.w = w * 0.24;
+        second.h = second.w * 3 / 4;
+        second.x = w - second.w - 8;
+        second.y = h - second.h - 8;
+    } else {
+        ASSERT_EQ(v.at("_DefaultLayout"), "0");   // no other is ever written
+    }
+    if (on("_ScreenSwap")) std::swap(first, second);
+    *top = seedlessXform(first, w, h, nt);
+    *bottom = seedlessXform(second, w, h, nb);
+}
+
+std::map<std::string, std::string> seedlessValues(Profile p, bool swap, Size s, bool before = false) {
+    const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
+    std::map<std::string, std::string> v;
+    for (const auto& pr : seedlessConfig(g, Mode::kHandheld, swap, 1, before)) v[pr.name] = pr.value;
+    for (const auto& pr : seedlessCtrl(seedlessNudges(g, s.w, s.h, before))) v[pr.name] = pr.value;
+    return v;
+}
+}  // namespace
+
+// CU-DS-SIDE-DEFAULT: Single and the two side by side profiles are SeedlessDS's own layouts with its own
+// swap and no move, so both screens are on the display, apart, and L3 (its swap) gives exactly Nano's
+// swapped profile. The stacked ones are moved, with the app's swap off, as before.
+TEST(DsLayoutSeedless, ItsOwnLayoutsAndTheMovedOnes) {
+    for (Size s : kSizes)
+        for (Profile p : kResolved)
+            for (bool swap : {false, true}) {
+                SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p) + (swap ? " swap" : ""));
+                std::map<std::string, std::string> v = seedlessValues(p, swap, s);
+                const bool moved = p == Profile::kStacked || p == Profile::kStackedBL;
+                EXPECT_EQ(seedlessMoved(p), moved);
+                EXPECT_EQ(v["_DefaultLayout"], p == Profile::kSideBL ? "1" : "0");
+                EXPECT_EQ(v["_ScreenSwap"], swap && !moved ? "true" : "false");
+                EXPECT_EQ(v["_SingleScreen"], p == Profile::kSingle ? "true" : "false");
+                EXPECT_EQ(v["_SingleScreenBottom"], "false");
+                RectF t, b;
+                seedlessShows(v, s.w, s.h, &t, &b);
+                const double wide = std::min(t.x + t.w, b.x + b.w) - std::max(t.x, b.x);
+                const double high = std::min(t.y + t.h, b.y + b.h) - std::max(t.y, b.y);
+                EXPECT_TRUE(p == Profile::kSingle || wide < 0.01 || high < 0.01) << wide << " x " << high;
+                for (const RectF& r : {t, b}) {
+                    EXPECT_GE(r.x, -0.01);
+                    EXPECT_GE(r.y, -0.01);
+                    EXPECT_LE(r.x + r.w, s.w + 0.01);
+                    EXPECT_LE(r.y + r.h, s.h + 0.01);
+                }
+                const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
+                if (p != Profile::kSideBL) {   // exactly Nano's own geometry
+                    EXPECT_NEAR(t.x, g.top.x, 0.01);
+                    EXPECT_NEAR(t.y, g.top.y, 0.01);
+                    EXPECT_NEAR(t.w, g.top.w, 0.01);
+                    EXPECT_NEAR(b.x, g.bottom.x, 0.01);
+                    EXPECT_NEAR(b.y, g.bottom.y, 0.01);
+                    EXPECT_NEAR(b.w, g.bottom.w, 0.01);
+                }
+                if (moved) {
+                    EXPECT_NE(v["top_scale"] + v["top_offx"] + v["top_offy"], "1.00.00.0");
+                    EXPECT_EQ(v.count("_ScreenLayout2"), 0u);   // the app's or the user's own
+                    continue;
+                }
+                for (const Pref& none : seedlessCtrl(SeedlessNudges())) EXPECT_EQ(v[none.name], none.value) << none.name;
+                // L3 (s_4): the same as Nano's own swap.
+                v["_ScreenSwap"] = swap ? "false" : "true";
+                EXPECT_EQ(v, seedlessValues(p, !swap, s));
+                v["_ScreenSwap"] = swap ? "true" : "false";
+                // R3 (s_5): the other side by side layout, and back. One screen: nothing changes at all.
+                std::swap(v["_DefaultLayout"], v["_ScreenLayout2"]);
+                EXPECT_EQ(v, seedlessValues(p == Profile::kSide ? Profile::kSideBL : p == Profile::kSideBL ? Profile::kSide : p,
+                                            swap, s));
+            }
+    // The RG ARC-D's default: 461x346 and 154x115 in the corner.
+    RectF t, b;
+    seedlessShows(seedlessValues(Profile::kAuto, false, {640, 480}), 640, 480, &t, &b);
+    EXPECT_EQ(pixels(t, 640, 480), (Rect{0, 67, 461, 346}));
+    EXPECT_EQ(pixels(b, 640, 480), (Rect{478, 357, 154, 115}));
+}
+
+// The nudges of the stacked profiles, and as Nano wrote them before for the side by side ones too.
 TEST(DsLayoutSeedless, TheNudgesReproduceTheTargets) {
     const Size sizes[] = {{720, 720}, {1920, 1080}, {640, 480}, {960, 640}, {1920, 1152}, {480, 640}, {2560, 1440},
                           {1280, 720}, {1600, 1440}, {1240, 1080}};
@@ -800,7 +975,7 @@ TEST(DsLayoutSeedless, TheNudgesReproduceTheTargets) {
             for (bool swap : {false, true}) {
                 SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p));
                 const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
-                const SeedlessNudges n = seedlessNudges(g, s.w, s.h);
+                const SeedlessNudges n = seedlessNudges(g, s.w, s.h, true);
                 if (p == Profile::kSingle) {
                     EXPECT_EQ(n.top.scale, 1);
                     EXPECT_EQ(n.bot.offx, 0);
@@ -835,18 +1010,18 @@ TEST(DsLayoutSeedless, TheNudgesReproduceTheTargets) {
     EXPECT_NEAR(n.top.offy, -0.25, 1e-6);
     EXPECT_NEAR(n.bot.offx, -0.333333, 1e-6);
     // Side by side same size on 16:9 is layout 0 itself.
-    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080);
+    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080, true);
     EXPECT_NEAR(n.top.scale, 1, 1e-9);
     EXPECT_NEAR(n.bot.offy, 0, 1e-9);
     // 1080p side by side big + little (the little screen centred): top 1.5/0.25/0, bottom 0.5/0.25/0.
-    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080);
+    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080, true);
     EXPECT_NEAR(n.top.scale, 1.5, 1e-9);
     EXPECT_NEAR(n.top.offx, 0.25, 1e-9);
     EXPECT_NEAR(n.bot.scale, 0.5, 1e-9);
     EXPECT_NEAR(n.bot.offx, 0.25, 1e-9);
     EXPECT_NEAR(n.bot.offy, 0, 1e-9);
     // Only the shape counts: 720p and 1440p get 1080p's numbers.
-    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720);
+    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720, true);
     EXPECT_NEAR(a.bot.offx, n.bot.offx, 1e-9);
 }
 
@@ -877,13 +1052,15 @@ TEST(DsLayoutSeedless, TheKeysAndTheLegacyOnes) {
     for (const auto& p : seedlessConfig(layout(Console::kDs, Profile::kSingle, true, 720, 720), Mode::kHandheld, true))
         cfg[p.name] = p.value;
     EXPECT_EQ(cfg["_SingleScreen"], "true");
-    EXPECT_EQ(cfg["_SingleScreenBottom"], "true");
+    EXPECT_EQ(cfg["_SingleScreenBottom"], "false");   // the app's own swap does it
+    EXPECT_EQ(cfg["_ScreenSwap"], "true");
+    EXPECT_EQ(cfg["_ScreenLayout2"], cfg["_DefaultLayout"]);
 }
 
 // The golden table the SeedlessDS Linux frontend's layout test reads too (parity-17,
 // CU-SEEDLESS-LINUX-2; test/fixtures/dslayout/seedless_layout_golden.json, copied into the app fork's
 // linux/tests): for each size, profile and swap, the seedless_config and ctrl_layout values Nano
-// writes, and the rects SeedlessDS 1.0.1's layout 0 gives from them. A change to Nano's SeedlessDS
+// writes, and the rects SeedlessDS 1.0.1 gives from them. A change to Nano's SeedlessDS
 // maths shows here and updates both copies.
 TEST(DsLayoutSeedless, GoldenTable) {
     std::ifstream in(nanotest::fixture("dslayout/seedless_layout_golden.json"));
@@ -928,21 +1105,20 @@ TEST(DsLayoutSeedless, GoldenTable) {
         const std::vector<Pref> nudges = seedlessCtrl(n);
         EXPECT_EQ(nudges.size(), ctl->obj.size()) << what;
         for (const Pref& pr : nudges) EXPECT_EQ(ctl->getString(pr.name), pr.type + ":" + pr.value) << what << " " << pr.name;
-        // Nano's geometry is the table's rects.
-        EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
-        EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
-        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
-        // seven digits), as the frontend computes them: two screens through layout 0 and the nudges.
-        if (g.showTop && g.showBottom) {
-            auto val = [&](const char* k) {
-                const std::string t = ctl->getString(k);
-                return strtod(t.c_str() + t.find(':') + 1, nullptr);
-            };
-            const Nudge top{val("top_scale"), val("top_offx"), val("top_offy")};
-            const Nudge bot{val("bot_scale"), val("bot_offx"), val("bot_offy")};
-            EXPECT_TRUE(near(seedlessXform(seedlessBase(false, w, h), w, h, top), rectOf(c.find("top")), 0.05)) << what;
-            EXPECT_TRUE(near(seedlessXform(seedlessBase(true, w, h), w, h, bot), rectOf(c.find("bottom")), 0.05)) << what;
+        // Nano's geometry is the table's rects, but for the app's own Side by Side Big + Little.
+        if (g.profile != Profile::kSideBL) {
+            EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
+            EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
         }
+        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
+        // seven digits), as the frontend computes them.
+        std::map<std::string, std::string> v;
+        for (const njson::Value* from : {cfg, ctl})
+            for (const auto& kv : from->obj) v[kv.first] = kv.second.asString().substr(kv.second.asString().find(':') + 1);
+        RectF top, bottom;
+        seedlessShows(v, w, h, &top, &bottom);
+        EXPECT_TRUE(near(top, rectOf(c.find("top")), 0.05)) << what;
+        EXPECT_TRUE(near(bottom, rectOf(c.find("bottom")), 0.05)) << what;
     }
 }
 
@@ -1074,6 +1250,45 @@ TEST(DsLayoutAzahar, TheProportionMatchesItsOwnLayout) {
     }
 }
 
+// Auto (CU-DS-SIDE-DEFAULT) on every size Thimsy knows, swapped or not: both screens whole on the display,
+// apart, through Azahar's own preset or, below its minimum and in portrait, Custom; the side by side ones
+// have the little screen right in the middle (1), the stacked ones below (7).
+TEST(DsLayoutAzahar, AutoIsNeverCutOff) {
+    for (Size s : knownSizes())
+        for (bool swap : {false, true}) {
+            SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + (swap ? " swap" : ""));
+            const Geometry g = layout(Console::k3ds, Profile::kAuto, swap, s.w, s.h);
+            const AzaharPlan a = azaharPlan(g, Mode::kHandheld, s.w, s.h);
+            auto m = iniMap(a);
+            Rect t, b;
+            if (a.custom) {
+                const std::string at = s.h > s.w ? "Layout/custom_portrait_" : "Layout/custom_";
+                auto rect = [&](const std::string& which) {
+                    auto n = [&](const char* k) { return atoi(m[at + which + k].c_str()); };
+                    return Rect{n("_x"), n("_y"), n("_width"), n("_height")};
+                };
+                t = rect("top");
+                b = rect("bottom");
+            } else {
+                EXPECT_EQ(m["Layout/layout_option"], "2");
+                const bool below = g.profile == Profile::kStackedBL;
+                EXPECT_EQ(m["Layout/small_screen_position"], below ? "7" : "1");
+                azaharLarge(s.w, s.h, swap, (float)std::stod(m["Layout/large_screen_proportion"]), below, &t, &b);
+            }
+            EXPECT_TRUE(inside(t, s)) << str(t);
+            EXPECT_TRUE(inside(b, s)) << str(b);
+            EXPECT_FALSE(overlap(t, b)) << str(t) << " / " << str(b);
+            EXPECT_GT(t.w, 0);
+            EXPECT_GT(b.w, 0);
+            // Every landscape size is above the preset's minimum: R3 has its Large Screen stop there.
+            if (s.w >= s.h) EXPECT_FALSE(a.custom);
+        }
+    // The RG ARC-D: 505x303 beside 135x101.
+    const Geometry arc = layout(Console::k3ds, Profile::kAuto, false, 640, 480);
+    EXPECT_EQ(pixels(arc.top, 640, 480).w, 505);
+    EXPECT_EQ(iniMap(azaharPlan(arc, Mode::kHandheld, 640, 480))["Layout/large_screen_proportion"], "3");
+}
+
 TEST(DsLayoutAzahar, PresetsAndTheirKeys) {
     auto m = iniMap(azaharPlan(layout(Console::k3ds, Profile::kSingle, true, 720, 720), Mode::kHandheld, 720, 720));
     EXPECT_EQ(m["Layout/layout_option"], "1");
@@ -1180,6 +1395,11 @@ TEST(DsLayoutAzahar, TheCycleStopsOnTheCube) {
 TEST(DsLayoutAzahar, TheCycleStopsElsewhere) {
     // 640x480: same-size side by side would be cut off (Custom): not a stop...
     EXPECT_EQ(azaharCycleText(azaharCycle(Profile::kAuto, false, Mode::kHandheld, 640, 480)), "1, 0, 2");
+    // R3's big + little stop there is Auto's, side by side: written beside another profile.
+    const AzaharPlan arc = azaharPlan(layout(Console::k3ds, Profile::kSingle, false, 640, 480), Mode::kHandheld, 640, 480);
+    ASSERT_EQ(arc.beside.size(), 2u);
+    EXPECT_EQ(arc.beside[0].key + "=" + arc.beside[0].value, "small_screen_position=1");
+    EXPECT_EQ(arc.beside[1].key + "=" + arc.beside[1].value, "large_screen_proportion=3");
     // ...unless it is the profile in use, as Custom.
     EXPECT_EQ(azaharCycleMap(azaharCycle(Profile::kSide, false, Mode::kHandheld, 640, 480)),
               "1=single,0=stacked,2=auto,5=side");
@@ -1534,8 +1754,10 @@ TEST(DsLayoutRun, SeedlessDsLinuxConfigHome) {
     const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
     EXPECT_EQ(w.pref(cfg, "_CurrentFx"), "sharp_bilinear");
     EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
-    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.5");   // Auto on 640x480: Stacked Big + Little
-    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "0.5");
+    EXPECT_EQ(w.pref(cfg, "_DefaultLayout"), "1");   // Auto on 640x480: Side by Side Big + Little, its own
+    EXPECT_EQ(w.pref(cfg, "_ScreenLayout2"), "0");
+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.0");
+    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "1.0");
     struct stat st;
     EXPECT_NE(stat((w.d / "seedless/shared_prefs/seedless_config.xml").c_str(), &st), 0);   // not Android's folder
 
@@ -1853,6 +2075,215 @@ TEST(DsLayoutRun, SeedlessDsFirstRunKeepsItsOwnLayoutSetting) {
         spit(w.p.seedlessData + "/shared_prefs/seedless_config.xml", t);
         EXPECT_EQ(run(w.p).ran, kv.second);
     }
+}
+
+namespace {
+struct Seedless : World {
+    std::string cfg, ctrl;
+    explicit Seedless(Size s) : World(kSeedlessPkg) {
+        p.screens = Screens();
+        p.screens.main = p.screens.panel = s;
+        cfg = p.seedlessData + "/shared_prefs/seedless_config.xml";
+        ctrl = p.seedlessData + "/shared_prefs/ctrl_layout.xml";
+    }
+    void choose(Profile pr, bool swap) {
+        Choices c;
+        Choice& e = c.systems[systemKey(Console::kDs)];
+        e.hasProfile = e.hasSwap = true;
+        e.profile = pr;
+        e.swap = swap;
+        saveChoices(p.choicesFile, c);
+    }
+    // The two files as Nano wrote them before CU-DS-SIDE-DEFAULT for a screen of `s`. saved: the app has
+    // saved its settings since, with every key it knows.
+    void before(Profile pr, bool swap, Size s, bool saved) {
+        const Geometry g = layout(Console::kDs, pr == Profile::kAuto ? autoProfileBefore(Console::kDs, swap, s.w, s.h) : pr,
+                                  swap, s.w, s.h);
+        std::string t = emptyPrefs();
+        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap, 1, true));
+        if (saved) prefSet(&t, {{"_ScreenLayout2", "int", "2"}, {"_Volume", "int", "7"}});
+        spit(cfg, t);
+        t = emptyPrefs();
+        prefSet(&t, seedlessCtrl(seedlessNudges(g, s.w, s.h, true)));
+        spit(ctrl, t);
+    }
+    // What this launch would have recorded for the files as they are.
+    void record() {
+        for (const std::string& f : {cfg, ctrl}) {
+            nanoowned::FileRecord r;
+            r.file = f;
+            r.owner = kOwner;
+            const std::string t = slurp(f);
+            for (const auto& pr : f == cfg ? seedlessConfig(Geometry(), Mode::kHandheld, false, 1, true)
+                                           : seedlessCtrl(SeedlessNudges())) {
+                r.keys.push_back(pr.name);
+                prefGet(t, pr.name, &r.values[pr.name]);
+            }
+            r.keys.push_back("ds:picked");
+            r.values["ds:picked"] = "0";
+            r.sha256 = nanoowned::sha256Hex(t);
+            nanoowned::recordFile(p.sidecar, r);
+        }
+    }
+    // The app's files hold what Nano writes now.
+    void expectNow(Profile pr, bool swap) {
+        const Size s = p.screens.main;
+        const Geometry g = layout(Console::kDs, pr, swap, s.w, s.h);
+        for (const auto& k : seedlessConfig(g, Mode::kHandheld, swap)) EXPECT_EQ(pref(cfg, k.name), k.value) << k.name;
+        for (const auto& k : seedlessCtrl(seedlessNudges(g, s.w, s.h)))
+            EXPECT_NEAR(strtod(pref(ctrl, k.name).c_str(), nullptr), strtod(k.value.c_str(), nullptr), 1e-4) << k.name;
+    }
+};
+}  // namespace
+
+// CU-DS-SIDE-DEFAULT: the files Nano wrote with the formula before (every profile over layout 0 with moves,
+// Auto stacked on 4:3) are Nano's still, on this device (recorded) and from another device's card (nothing
+// recorded, or this device's own record), as the app saved them too. They become the new form.
+TEST(DsLayoutRun, SeedlessDsFilesFromBeforeAreStillNanos) {
+    for (Size here : {Size{640, 480}, Size{720, 720}})
+        for (Size from : {Size{640, 480}, Size{720, 720}, Size{1620, 1080}})
+            for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kStacked, Profile::kStackedBL, Profile::kSide,
+                               Profile::kSideBL})
+                for (bool swap : {false, true})
+                    for (int how = 0; how < 3; how++) {
+                        SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(from.w) + " on "
+                                     + std::to_string(here.w) + " how " + std::to_string(how));
+                        Seedless w(here);
+                        w.choose(pr, swap);
+                        if (how == 2) ASSERT_EQ(run(w.p).ran, Ran::kWritten);   // the new form, then the card's files
+                        w.before(pr, swap, from, true);
+                        if (how == 1) w.record();
+                        const Result r = run(w.p);
+                        EXPECT_NE(r.ran, Ran::kKept) << (r.notes.empty() ? "" : r.notes[0]);
+                        w.expectNow(pr, swap);
+                        EXPECT_FALSE(loadChoices(w.p.choicesFile).kept.count(kSeedlessPkg));
+                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+                    }
+}
+
+// What L3 and R3 left in SeedlessDS is the user's until a pick in Nano, for each layout they work in: it
+// never reads like Nano's own files for another layout or size. In one screen R3
+// changes nothing.
+TEST(DsLayoutRun, SeedlessDsL3AndR3StayUntilAPick) {
+    for (Size s : {Size{640, 480}, Size{720, 720}, Size{1920, 1080}, Size{480, 800}})
+        for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kSide, Profile::kSideBL})
+            for (bool swap : {false, true})
+                for (int key : {3, 5, 8}) {   // L3, R3, both
+                    if (seedlessMoved(layout(Console::kDs, pr, swap, s.w, s.h).profile)) continue;
+                    SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(s.w) + "x"
+                                 + std::to_string(s.h) + " key " + std::to_string(key));
+                    Seedless w(s);
+                    w.choose(pr, swap);
+                    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+                    std::string t = slurp(w.cfg);
+                    if (key != 5) prefSet(&t, {{"_ScreenSwap", "boolean", swap ? "false" : "true"}});
+                    if (key != 3)
+                        prefSet(&t, {{"_DefaultLayout", "int", w.pref(w.cfg, "_ScreenLayout2")},
+                                     {"_ScreenLayout2", "int", w.pref(w.cfg, "_DefaultLayout")}});
+                    spit(w.cfg, t);
+                    if (pr == Profile::kSingle && key == 5) {
+                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+                        continue;
+                    }
+                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
+                    EXPECT_EQ(slurp(w.cfg), t);
+                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
+                    // A pick in Nano: the profile picked, as Nano writes it.
+                    Choices c = loadChoices(w.p.choicesFile);
+                    cycleSystem(&c, Console::kDs, Item::kSwap);
+                    saveChoices(w.p.choicesFile, c);
+                    EXPECT_NE(run(w.p).ran, Ran::kKept);   // unchanged where L3 had already done the same
+                    w.expectNow(pr, !swap);
+                }
+}
+
+// The user resets the moved screens in SeedlessDS's Edit controls and saves: no moves, as beside Nano's own
+// layouts for another screen, but its settings are still the moved layout's. Theirs until a pick in Nano.
+// (Reset alone clears the file.) With a card's settings of the same layout the same file is Nano's.
+TEST(DsLayoutRun, SeedlessDsMovesResetInTheAppStay) {
+    for (Profile pr : {Profile::kAuto, Profile::kStacked, Profile::kStackedBL})
+        for (bool swap : {false, true})
+            for (bool saved : {false, true}) {
+                SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap" : "") + (saved ? " saved" : ""));
+                Seedless w({720, 720});
+                w.choose(pr, swap);
+                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+                std::string t = emptyPrefs();
+                if (saved) prefSet(&t, seedlessCtrl(SeedlessNudges()));
+                spit(w.ctrl, t);
+                EXPECT_EQ(run(w.p).ran, Ran::kKept);
+                EXPECT_EQ(slurp(w.ctrl), t);
+            }
+    // The RG ARC-D's two files on the Cube: Nano's, and stacked again.
+    for (bool swap : {false, true}) {
+        Seedless w({720, 720});
+        w.choose(Profile::kAuto, swap);
+        ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+        const Geometry g = layout(Console::kDs, Profile::kAuto, swap, 640, 480);
+        std::string t = slurp(w.cfg), c = slurp(w.ctrl);
+        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap));
+        prefSet(&c, seedlessCtrl(SeedlessNudges()));
+        spit(w.cfg, t);
+        spit(w.ctrl, c);
+        EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+        w.expectNow(Profile::kAuto, swap);
+    }
+}
+
+// From one of the app's own layouts to a stacked one and back, as docking the Cube does: the moves come and
+// go with it, and the app's own swap is never left on beside them.
+TEST(DsLayoutRun, SeedlessDsBetweenItsOwnAndTheMovedLayouts) {
+    for (bool swap : {false, true}) {
+        Seedless w({720, 720});
+        w.choose(Profile::kAuto, swap);
+        for (Size s : {Size{720, 720}, Size{1920, 1080}, Size{720, 720}, Size{640, 480}}) {
+            SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : ""));
+            w.p.screens.main = s;
+            ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+            w.expectNow(Profile::kAuto, swap);
+            const bool moved = s.w == 720;
+            EXPECT_EQ(w.pref(w.ctrl, "top_scale") + w.pref(w.ctrl, "bot_scale") == "1.01.0", !moved);
+            EXPECT_EQ(w.pref(w.cfg, "_ScreenSwap"), swap && !moved ? "true" : "false");
+        }
+    }
+}
+
+// Azahar with Nano's Auto from before (4:3 stacked, 3:2 stacked), recorded here or brought by a card: still
+// Nano's, and side by side now.
+TEST(DsLayoutRun, AzaharAutoFromBeforeIsStillNanos) {
+    for (Size s : {Size{640, 480}, Size{960, 640}, Size{1620, 1080}})
+        for (bool swap : {false, true}) {
+            // Swapped (the narrower touch screen first), 3:2 was side by side already.
+            if (swap && s.w != 640) continue;
+            for (bool recorded : {false, true}) {
+                SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : "") + (recorded ? " recorded" : ""));
+                World w(kAzaharPkg);
+                w.p.screens = Screens();
+                w.p.screens.main = w.p.screens.panel = s;
+                if (swap) w.pick(Console::k3ds, Item::kSwap);
+                const std::string ini = w.p.azaharUser + "/config/config.ini";
+                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+                const std::string now = slurp(ini);
+                EXPECT_EQ(iniGet(now, "Layout", "small_screen_position"), "1");
+                const Geometry g = layout(Console::k3ds, autoProfileBefore(Console::k3ds, swap, s.w, s.h), swap, s.w, s.h);
+                ASSERT_EQ(g.profile, Profile::kStackedBL);
+                std::string old = now;
+                for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini) iniSet(&old, k.section, k.key, k.value);
+                ASSERT_NE(old, now);
+                spit(ini, old);
+                if (recorded) {   // as the Nano before wrote it
+                    nanoowned::FileRecord r;
+                    ASSERT_TRUE(nanoowned::fileRecord(w.p.sidecar, ini, &r));
+                    for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini)
+                        r.values[k.section + "/" + k.key] = k.value;
+                    r.sha256 = nanoowned::sha256Hex(old);
+                    ASSERT_TRUE(nanoowned::recordFile(w.p.sidecar, r));
+                }
+                EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+                EXPECT_EQ(slurp(ini), now);
+                EXPECT_EQ(systemValue(loadChoices(w.p.choicesFile), Console::k3ds, Item::kLayout), "Auto");
+            }
+        }
 }
 
 TEST(DsLayoutRun, SeedlessDsOtherVersionsAreLeftAlone) {

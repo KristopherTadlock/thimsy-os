@@ -2,6 +2,7 @@
 """The thimsy-cog patches: SPDX, the low-memory constant, and the host test
 for the pure tab logic the patches add (CU-BROWSER, parity item 18), and how
 an input device is opened (CU-BATCH-NEXT3-4)."""
+import json
 import os
 import pathlib
 import re
@@ -12,6 +13,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH_DIR = ROOT / "linux/gpl/patches/thimsy-cog/0.18.5"
+PKG = ROOT / "linux/gpl/package/thimsy-cog"
 TEST_C = ROOT / "linux/gpl/patches/thimsy-cog/tests/tabs_test.c"
 
 
@@ -64,6 +66,207 @@ int main(void)
 """
 
 
+# Runs patch 0008's own functions, taken from the patch, against a screen of 60 Hz. present() is a stand-in
+# that starts a flip, which ends at the next refresh. A page draws its next frame a given time after it is
+# told that the last one was shown; the pointer moves every 8 ms.
+PACING_PROGRAM = r"""
+#include "cog-browser.h"
+#include <assert.h>
+#include <stdio.h>
+struct wpe_view_backend_exportable_fdo { int told; };
+struct wpe_fdo_egl_exported_image { int id; };
+struct gbm_device;
+typedef struct {
+    struct wpe_view_backend_exportable_fdo *exportable, *shown_exportable, *next_exportable;
+    struct wpe_fdo_egl_exported_image *shown_image, *next_image;
+    CogBrowserFlip flip;
+    CogBrowserPace pace;
+    gboolean repaint;
+    guint pointer_source, late_source;
+    struct gbm_device *gbm_device;
+    int drm_context;
+} CogDrmGlesRenderer;
+typedef struct { CogDrmGlesRenderer *renderer; struct wpe_view_backend_exportable_fdo *exportable; } ExportableData;
+
+static gint64 now;
+static int held, presents, failures;       /* images not given back; flips */
+static gint64 vblank;                       /* the end of the flip on its way */
+static gboolean lost;                       /* it does not come */
+static struct { GSourceFunc fn; void *data; gint64 at; } timers[8];
+static guint fake_timeout_add(guint ms, GSourceFunc fn, void *data)
+{
+    for (guint i = 0; i < 8; i++)
+        if (!timers[i].fn) {
+            timers[i].fn = fn; timers[i].data = data; timers[i].at = now + ms * 1000;
+            return i + 1;
+        }
+    assert(0);
+    return 0;
+}
+static gboolean fake_source_remove(guint id) { timers[id - 1].fn = NULL; return TRUE; }
+#define g_timeout_add fake_timeout_add
+#define g_source_remove fake_source_remove
+#define g_get_monotonic_time() now
+static CogDrmGlesRenderer *screen;          /* whose flip's end is here and not read */
+static int gbm_device_get_fd(struct gbm_device *d) { (void) d; return 3; }
+static int fake_poll(GPollFD *fds, guint n, int wait) { (void) fds; (void) n; assert(!wait); return screen != NULL; }
+#define g_poll fake_poll
+static void drmHandleEvent(int fd, int *context);
+static void wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(
+    struct wpe_view_backend_exportable_fdo *e, struct wpe_fdo_egl_exported_image *i) { assert(e && i); held--; }
+static void wpe_view_backend_exportable_fdo_dispatch_frame_complete(struct wpe_view_backend_exportable_fdo *e) { e->told++; }
+static void release_shown_image(CogDrmGlesRenderer *self)
+{
+    if (self->shown_image) held--;
+    self->shown_image = NULL; self->shown_exportable = NULL;
+}
+@RELEASE_NEXT@
+@SHOW@
+static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of)
+{
+@PRESENT@
+    assert(!self->flip.pending);
+    presents++;
+    cog_browser_flip_start(&self->flip, frame_of);
+    vblank = (now / 16667 + 1) * 16667;
+}
+@POINTER@
+static void flip_end(CogDrmGlesRenderer *self)
+{
+@FLIP_END@
+}
+static void drmHandleEvent(int fd, int *context)
+{
+    CogDrmGlesRenderer *self = screen;
+    (void) fd; (void) context;
+    screen = NULL;
+    flip_end(self);
+}
+static void image_comes(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *e,
+                        struct wpe_fdo_egl_exported_image *image)
+{
+    ExportableData data = {self, e}, *exportable_data = &data;
+    held++;
+@IMAGE@
+}
+static void step(CogDrmGlesRenderer *self)
+{
+    now += 100;
+    for (guint i = 0; i < 8; i++)
+        if (timers[i].fn && timers[i].at <= now) {
+            GSourceFunc fn = timers[i].fn;
+            timers[i].fn = NULL;
+            fn(timers[i].data);
+        }
+    if (self->flip.pending && !lost && now >= vblank)
+        flip_end(self);
+}
+static void start(CogDrmGlesRenderer *self)
+{
+    *self = (CogDrmGlesRenderer){0};
+    cog_browser_pace_init(&self->pace, 0, 0, 0);
+    now = 16667 * 1000; held = presents = 0; lost = FALSE;
+    for (guint i = 0; i < 8; i++) timers[i].fn = NULL;
+}
+static void expect(const char *what, int got, int least, int most)
+{
+    if (got < least || got > most) {
+        printf("%s: %d, not %d to %d\n", what, got, least, most);
+        failures++;
+    }
+}
+/* One second of a page that needs draw_us for a frame (0: a still one). */
+static void second(const char *what, int draw_us, gboolean pointer, int least, int most)
+{
+    CogDrmGlesRenderer self;
+    struct wpe_view_backend_exportable_fdo page = {0};
+    struct wpe_fdo_egl_exported_image image = {0};
+    start(&self);
+    image_comes(&self, &page, &image);
+    int told = 0;
+    gint64 due = 0;
+    for (int i = 0; i < 10000; i++) {
+        step(&self);
+        if (page.told > told) { told = page.told; due = draw_us ? now + draw_us : 0; }
+        if (due && now >= due) { due = 0; image_comes(&self, &page, &image); }
+        if (pointer && i % 80 == 0) pointer_changed(&self);
+        assert(held >= 1 && held <= 2);
+    }
+    expect(what, draw_us ? page.told : presents, least, most);
+}
+int main(void)
+{
+    /* The page's rate is what it is without a pointer, a fast page's and slow ones'. */
+    second("a page of 60", 8000, FALSE, 59, 60);
+    second("a page of 60 under the pointer", 8000, TRUE, 59, 60);
+    second("a page of 30", 25000, FALSE, 29, 30);
+    second("a page of 30 under the pointer", 25000, TRUE, 29, 30);
+    second("a page of 20 under the pointer", 45000, TRUE, 19, 20);
+    second("the pointer over a still page", 0, TRUE, 58, 61);
+    second("a still page", 0, FALSE, 1, 1);
+
+    /* Another tab's image while one waits: the one passed over is given back and its view told. */
+    CogDrmGlesRenderer self;
+    struct wpe_view_backend_exportable_fdo a = {0}, b = {0};
+    struct wpe_fdo_egl_exported_image image = {0};
+    start(&self);
+    image_comes(&self, &a, &image);
+    image_comes(&self, &a, &image);
+    image_comes(&self, &b, &image);
+    assert(a.told == 1 && b.told == 0 && held == 2 && self.next_exportable == &b);
+    while (!b.told) step(&self);
+    assert(a.told == 2 && self.shown_exportable == &b && !self.next_image && held == 1 && !self.late_source);
+
+    /* A flip whose end never comes: the page's next image is shown all the same. */
+    start(&self);
+    image_comes(&self, &a, &image);
+    lost = TRUE;
+    image_comes(&self, &a, &image);
+    int before = presents, told = a.told;
+    for (int i = 0; i < 990; i++) step(&self);
+    assert(presents == before);
+    for (int i = 0; i < 20; i++) step(&self);
+    assert(presents == before + 1 && held == 1 && a.told == told + 1);
+
+    /* The same with no image after it: the view is told, so the page goes on, and it is drawn once more. */
+    start(&self);
+    a.told = 0;
+    image_comes(&self, &a, &image);
+    lost = TRUE;
+    watch_flip(&self);
+    for (int i = 0; i < 1010; i++) step(&self);
+    assert(a.told == 1 && presents == 2 && held == 1);
+    watch_flip(&self);
+    for (int i = 0; i < 3000; i++) step(&self);
+    assert(a.told == 1 && presents == 2);
+
+    /* Cog stood still, not the screen: the end that is here counts, and nothing is shown twice. */
+    start(&self);
+    a.told = 0;
+    image_comes(&self, &a, &image);
+    pointer_changed(&self);
+    image_comes(&self, &b, &image);
+    lost = TRUE;
+    now += 300 * 1000;
+    screen = &self;
+    step(&self);
+    assert(!screen && a.told == 1 && presents == 2 && self.shown_exportable == &b && self.flip.pending && !self.late_source);
+    return failures != 0;
+}
+"""
+
+
+def after_patch(text):
+    """What a patch's hunks leave: their lines but the removed ones."""
+    body = text[text.index("\ndiff --git "):]
+    return "\n".join(l[1:] for l in body.split("\n") if l[:1] in (" ", "+") and not l.startswith("+++"))
+
+
+def between(text, start, end):
+    at = text.index(start)
+    return text[at:text.index(end, at)]
+
+
 def patched_sources(patches, into):
     """Apply the patches in order, as Buildroot does, to the files they add under core/ (the
     browser and tab sources), in the directory into. None and git's message when one does not
@@ -86,7 +289,7 @@ class CogPatches(unittest.TestCase):
 
     def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005", "0006"])
+        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 11)])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
 
@@ -114,10 +317,121 @@ class CogPatches(unittest.TestCase):
     def test_a_still_page_keeps_its_image_for_the_pointer(self):
         text = (PATCH_DIR / "0006-pointer.patch").read_text(encoding="utf-8")
         added = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+"))
-        # Let go of at the next image, when its view goes and at the end: three calls and the function.
+        # Let go of at the next image (patch 0008 moves that call), when its view goes and at the end.
         self.assertEqual(added.count("release_shown_image(self);"), 3)
         self.assertIn("if (self->shown_exportable == gone->exportable)", added)
         self.assertIn("cursor.drawn ? 0 : platform->rotation * 90", added)
+
+    def compiled(self, name, program, *more):
+        """program built with glib and the patches' own core sources; its exit code and output."""
+        def missing(why):
+            if os.environ.get("CI"):
+                self.fail(why)
+            self.skipTest(why)
+        cc = shutil.which("cc") or shutil.which("gcc")
+        pkg = shutil.which("pkg-config")
+        if not cc or not pkg:
+            missing("no C compiler/pkg-config")
+        flags = subprocess.run([pkg, "--cflags", "--libs", "glib-2.0"], capture_output=True, text=True)
+        if flags.returncode:
+            missing("no glib-2.0")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            files, why = patched_sources(self.patches(), tmp)
+            self.assertIsNotNone(files, why)
+            src, exe = tmp / (name + ".c"), tmp / name
+            src.write_text(program, encoding="utf-8")
+            build = subprocess.run([cc, "-std=gnu11", "-Wall", "-Werror", "-I%s" % (tmp / "core"), str(src),
+                                    str(tmp / "core/cog-browser.c"), *more, "-o", str(exe), *flags.stdout.split()],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            return run.returncode, run.stdout + run.stderr
+
+    def test_the_pages_frames_come_before_the_pointers(self):
+        """CU-BROWSER-SPEED-3: the renderer's own functions against a screen of 60 Hz."""
+        after = after_patch((PATCH_DIR / "0008-pacing.patch").read_text(encoding="utf-8"))
+        renderer = after[after.index("release_next_image(CogDrmGlesRenderer *self)") - 12:]
+        program = PACING_PROGRAM
+        for mark, code in {
+                "@RELEASE_NEXT@": between(renderer, "static void\nrelease_next_image", "/* The view is closed"),
+                "@SHOW@": between(renderer, "static void present(", "static void\ndrop_buffer("),
+                "@IMAGE@": between(renderer, "    if (self->flip.pending)\n        keep_next_image", "}\n"),
+                "@PRESENT@": between(renderer, "    self->repaint = FALSE; /* whatever is drawn", "\n\n"),
+                "@FLIP_END@": between(renderer, "    g_clear_handle_id(&self->late_source", "}\n"),
+                "@POINTER@": "static void pointer_changed(void *data);\n"
+                             + between(renderer, "static gboolean\npointer_due", "    else\n        present(self, NULL);\n}")
+                             + "    else\n        present(self, NULL);\n}",
+        }.items():
+            self.assertEqual(program.count(mark), 1)
+            program = program.replace(mark, code)
+        self.assertEqual(self.compiled("pacing_test", program), (0, ""))
+        self.assertEqual(re.findall(r"g_poll\(.*?\)", after), ["g_poll(&events, 1, 0)"])   # nothing waits for the screen
+        # A refused flip has no end either, and the screen's few buffers come back.
+        refused = after[after.index("if (drmModePageFlip("):]
+        self.assertIn("watch_flip(self);", refused[:refused.index("}\n")])
+        self.assertIn("drop_buffer(self, unshown);", refused[:refused.index("\n}\n")])
+        poll = after[after.index("\ntab_bar_repaint_poll("):]
+        self.assertIn("watch_flip(self);", poll[:poll.index("return ")])
+
+    def test_a_wheels_step_is_one_axis(self):
+        """CU-BROWSER-SPEED-4: WebKit reads the sign of both axes of a 2D event, and none as a zero."""
+        text = (PATCH_DIR / "0007-wheel.patch").read_text(encoding="utf-8")
+        after = after_patch(text)
+        wheel = after[after.index("input_dispatch_wheel_steps(struct"):]
+        self.assertNotIn("mask_2d", wheel[:wheel.index("\n#")] if "\n#" in wheel else wheel)
+        self.assertIn("-        .base.type = wpe_input_axis_event_type_mask_2d | wpe_input_axis_event_type_motion,", text)
+        # Down and right (libinput's plus) are both WebKit's minus, as in its own WPEDRMSeat.cpp.
+        self.assertIn(".value = steps > 0 ? -1 : 1,", wheel)
+
+    def test_the_ad_list_blocks_ads_and_no_page(self):
+        """CU-BROWSER-SPEED-2: block-ads.json in what WebKit's content filters take, a rule for each
+        host, only for what another site's page loads, and nothing a page needs."""
+        rules = json.loads((PKG / "block-ads.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(rules), 50)
+        filters = []
+        for rule in rules:
+            self.assertEqual(rule, {"trigger": {"url-filter": rule["trigger"]["url-filter"], "load-type": ["third-party"]},
+                                    "action": {"type": "block"}})
+            pattern = rule["trigger"]["url-filter"]
+            # WebKit's filters know no "|", no {n}, no \w and no look-ahead (URLFilterParser.cpp), and one
+            # bad rule leaves the user without the whole list.
+            self.assertRegex(pattern, r"^\^\[a-z\]\+://(\(\[\^/:@\]\+\\\.\)\?)?[a-z0-9-]+(\\\.[a-z0-9-]+)+(\[/:\]|/[a-z.*/\\]+(\[/\?\])?)$")
+            filters.append(re.compile(pattern))
+        self.assertEqual(len({f.pattern for f in filters}), len(filters))
+
+        def blocked(url):
+            return any(f.search(url) for f in filters)
+        for url in ("https://doubleclick.net/x", "https://stats.g.doubleclick.net/dc.js", "https://www.googletagmanager.com/gtm.js?id=1",
+                    "https://www.google-analytics.com:443/analytics.js", "wss://ws.hotjar.com/api",
+                    "https://connect.facebook.net/en_US/fbevents.js", "https://www.facebook.com/tr?id=1",
+                    "https://c.amazon-adsystem.com/aax2/apstag.js"):
+            self.assertTrue(blocked(url), url)
+        for url in ("https://notdoubleclick.net/x", "https://doubleclick.net.example.org/x", "https://example.org/?u=https://doubleclick.net/x",
+                    "https://example.org/doubleclick.net/x", "https://user@example.org/", "https://www.google.com/recaptcha/api.js",
+                    "https://accounts.google.com/gsi/client", "https://fonts.googleapis.com/css", "https://ajax.googleapis.com/x.js",
+                    "https://connect.facebook.net/en_US/sdk.js", "https://www.facebook.com/plugins/video.php",
+                    "https://cdnjs.cloudflare.com/x.js", "https://challenges.cloudflare.com/turnstile/v0/api.js",
+                    "https://www.youtube.com/embed/x", "https://imasdk.googleapis.com/js/sdkloader/ima3.js", "https://duckduckgo.com/?q=x",
+                    "https://js.stripe.com/v3/", "https://www.paypal.com/sdk/js", "https://yandex.ru/", "https://www.bing.com/"):
+            self.assertFalse(blocked(url), url)
+
+    def test_the_ad_list_is_installed_where_the_browser_reads_it(self):
+        added = (PATCH_DIR / "0010-pages.patch").read_text(encoding="utf-8")
+        path = re.search(r'#define AD_LIST "([^"]+)"', added)[1]
+        mk = (PKG / "thimsy-cog.mk").read_text(encoding="utf-8")
+        self.assertIn("$(THIMSY_COG_PKGDIR)/block-ads.json \\\n\t\t$(TARGET_DIR)%s\n" % path, mk)
+
+    def test_the_pads_browser_keys_are_cogs(self):
+        """CU-BROWSER-SPEED-1 and 2: what thimsy-padd's Y and Select+Y send is what patch 0010 takes, and
+        the actions it asks for are the launcher's."""
+        after = after_patch((PATCH_DIR / "0010-pages.patch").read_text(encoding="utf-8"))
+        keys = dict(re.findall(r'else if \(ctrl && shift && evdev == (KEY_\w)\)\n\s+action = "([\w-]+)";', after))
+        self.assertEqual(keys, {"KEY_B": "browser-block-ads", "KEY_M": "browser-pages"})
+        for action in keys.values():
+            self.assertIn('cog_launcher_add_action(launcher, "%s", ' % action, after)
+        padd = (ROOT / "linux/src/thimsy-padd/src/core/BrowserMode.cpp").read_text(encoding="utf-8")
+        self.assertIn("chord(select ? KEY_M : KEY_B, true, out);", padd)
 
     def test_a_start_with_no_page_stays_empty(self):
         text = (PATCH_DIR / "0006-pointer.patch").read_text(encoding="utf-8")

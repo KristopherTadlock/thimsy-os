@@ -32,7 +32,8 @@
 //   - show, hide (and setCrop's visibility), the gate: `show`, `hide`, `pause on`, `pause off`, in
 //     order with the frames; the heartbeat runs while the menu is shown or the gate holds;
 //   - present: the canvas into a free menu buffer, fenced, then `frame <idx>` (the plane);
-//   - setOpaque: the opaque form (the overlay as the launcher);
+//   - setOpaque: the opaque form (the overlay as the launcher), whose picture stays on the screen after
+//     the game (`keep on`, CU-ARCD-19);
 //   - destroy: the gate opened, the plane's GL objects dropped, the gate taken back.
 // The gate's hand-over runs outside this file's lock, because the gate is called with the game
 // pause's lock held and takes this one (one lock order: the pause's, then the layer's, then the
@@ -124,6 +125,9 @@ void handGateToGamePause(Gate gate) {
     // Read before the move: setGate takes the Gate by value, which leaves this one empty.
     const bool connected = static_cast<bool>(gate);
     linuxPause->setGate(std::move(gate));
+    nanolinux::gamepause::setKeepPicture(connected ? +[](bool keep) {
+        if (plane::PlaneLayer* p = planeIfAny()) p->keepPicture(keep);
+    } : nullptr);
     if (connected) {
         linuxPause->setVerbSender([](const std::string& line) {
             std::lock_guard<std::mutex> lock(gMu);

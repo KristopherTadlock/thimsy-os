@@ -44,6 +44,15 @@ namespace ps3bg {
 // build behind a running game (NanoMenu::overlayAheadPart); three calls do the whole.
 bool init(bool onePart = false);
 
+// Read the 21 MB sequence on a thread of its own, for the init() to come: init() then only uploads it, and
+// waits where the thread is not through yet (preparingSeq). stopPreparingSeq ends the reading without
+// waiting for it (a game starts); dropPreparedSeq also waits, and gives back what no init() took. Render
+// thread, as all here.
+void prepareSeq();
+bool preparingSeq();
+void stopPreparingSeq();
+void dropPreparedSeq();
+
 // Free all GL objects and CPU keyframe buffers.
 void shutdown();
 
@@ -124,11 +133,6 @@ void setClockWaveSurge(float reveal);
 void setThemeColor(float r, float g, float b);
 void clearThemeColor();
 void setDayNightBlend(float b);
-
-// The current "Original" per-month hue rendered as a VIVID accent colour (fixed high saturation /
-// value, not the dim background tint). Used by the Minima theme so its accent tracks the XMB's auto
-// per-month colour when the shared Colour setting is left at "Original".
-void accentColor(float* rgb);
 
 // Background == Classic removes the glitter particle field. true (default) shows
 // the particles; false hides them (Theme Settings -> Background -> Classic).

@@ -837,6 +837,34 @@ TEST_F(HlsFetchTest, AStationsNextServerIsAsked) {
     EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 }
 
+// A Shoutcast server that is full, or has no source, says so with its own status line, which comes as body.
+TEST_F(HlsFetchTest, AStationsNextServerIsAskedWhenAShoutcastServerIsFull) {
+    RouteServer s([](const std::string& path, const std::string&) {
+        Reply r;
+        if (path == "/full") r.statusLine = "ICY 401 Service Unavailable";
+        else if (path == "/no-source") r.statusLine = "ICY 404 Resource Not Found";
+        else r.statusLine = "ICY 200 OK";
+        if (path == "/live") r.body = "OggS" + bytes('o', 100);
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    RouteServer pointer([&](const std::string&, const std::string&) {
+        Reply r;
+        r.body = "[playlist]\nFile1=" + s.url("/full") + "\nFile2=" + s.url("/no-source") + "\nFile3=" + s.url("/live") + "\n";
+        return r;
+    });
+    ASSERT_TRUE(pointer.ok());
+    const nanoseam::http::CancelFn stay = [] { return false; };
+    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
+    EXPECT_EQ(st.url, s.url("/live"));
+    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
+    // A station with this one server: its own address, for the player to fail on, as before.
+    const mf::Station one = mf::askStation(s.url("/full"), stay);
+    EXPECT_EQ(one.url, s.url("/full"));
+    EXPECT_EQ(one.sniff, mf::IcySniff::kUnknown);
+    EXPECT_FALSE(one.hls);
+}
+
 // A directory's address that names no playlist: its text leads to a .pls, and that one to the stream.
 TEST_F(HlsFetchTest, APointerIsKnownByItsText) {
     RouteServer s([&](const std::string& path, const std::string&) {
@@ -978,11 +1006,24 @@ TEST_F(HlsFetchTest, ListDownloads) {
 
 // What the player is told of a list that did not come: to connect only when nothing answered.
 TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
-    RouteServer s([](const std::string&, const std::string&) {
+    RouteServer s([](const std::string& path, const std::string&) {
         Reply r;
-        r.code = 404;
-        r.reason = "Not Found";
-        r.body = "<html><body>Not Found</body></html>";
+        if (path == "/shoutcast") {
+            r.statusLine = "ICY 200 OK";
+            r.body = bytes('m', 4096);
+        } else if (path == "/circle") {
+            r.code = 302;
+            r.reason = "Found";
+            r.headers = "Location: /circle\r\n";
+        } else if (path == "/icecast") {
+            r.block = bytes('m', 4096);
+            r.streamBytes = -1;
+            r.blockDelayMs = 20;
+        } else {
+            r.code = 404;
+            r.reason = "Not Found";
+            r.body = "<html><body>Not Found</body></html>";
+        }
         return r;
     });
     ASSERT_TRUE(s.ok());
@@ -995,6 +1036,17 @@ TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
     EXPECT_FALSE(answered);
     EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
     EXPECT_TRUE(answered);
+    // A station's own address in place of a list's, and a page that leads to itself.
+    for (const char* path : {"/shoutcast", "/circle"}) {
+        answered = false;
+        EXPECT_FALSE(mf::fetchList(s.url(path), dst, mf::kRadioUserAgent, 16, true, stay, &answered)) << path;
+        EXPECT_TRUE(answered) << path;
+    }
+    // A stream that never ends takes the whole time limit: one second here.
+    const nanoseam::http::Response r =
+            nanoseam::http::download(mf::request(s.url("/icecast"), mf::kRadioUserAgent, 1), dst);
+    EXPECT_TRUE(r.status == nanoseam::http::Status::Timeout);
+    EXPECT_TRUE(mf::somethingAnswered(r));
 }
 
 // A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.

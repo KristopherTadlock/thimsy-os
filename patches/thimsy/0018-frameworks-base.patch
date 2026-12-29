@@ -11162,7 +11162,7 @@ index 00000000000..b70792fd1ec
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
-index b91d1046e25..0995ae359af 100644
+index b91d1046e25..747a7df91be 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
 @@ -31,18 +31,29 @@ import android.content.BroadcastReceiver;
@@ -11266,6 +11266,71 @@ index b91d1046e25..0995ae359af 100644
                  default:
                      Slog.w(TAG, "unknown cmd verb: " + verb);
              }
+@@ -466,6 +534,8 @@ public final class NanoNetBridge {
+         int rssi = -127;
+         int security = 0;   // 0 none, 1 wep, 2 wpa/wpa2, 3 wpa3, 4 owe
+         int netId = -1;     // saved network id, -1 if not saved
++        boolean inScan = false;   // security is the access point's
++        int netFit = 0;     // how well netId's profile fits (publishWifiList)
+         boolean connected = false;
+     }
+ 
+@@ -482,9 +552,13 @@ public final class NanoNetBridge {
+         if (radio && mWifi != null) {
+             LinkedHashMap<String, WEntry> map = new LinkedHashMap<>();
+             String curSsid = "";
++            int curNetId = -1;
+             try {
+                 WifiInfo wi = mWifi.getConnectionInfo();
+-                if (wi != null && wi.getNetworkId() != -1) curSsid = stripQuotes(wi.getSSID());
++                if (wi != null && wi.getNetworkId() != -1) {
++                    curSsid = stripQuotes(wi.getSSID());
++                    curNetId = wi.getNetworkId();
++                }
+             } catch (Throwable ignore) {}
+             try {
+                 List<ScanResult> scans = mWifi.getScanResults();
+@@ -497,6 +571,7 @@ public final class NanoNetBridge {
+                         e.bssid = sr.BSSID != null ? sr.BSSID : "";
+                         e.rssi = sr.level;
+                         e.security = securityFromCaps(sr.capabilities);
++                        e.inScan = true;
+                     }
+                 }
+             } catch (Throwable ignore) {}
+@@ -514,7 +589,17 @@ public final class NanoNetBridge {
+                             e.security = securityFromConfig(wc);
+                             map.put(ssid, e);
+                         }
+-                        e.netId = wc.networkId;
++                        // GAMMAOS (Thimsy): a network that changed its kind of security has two
++                        // profiles of one name. Connect and Forget go to the joined one, else to
++                        // one the access point takes, else (as before) to the last. Without
++                        // this bridge: savedIdFor in nano's NanoNetLists.h.
++                        final int fit = wc.networkId == curNetId ? 2
++                                : e.inScan && securityKind(securityFromConfig(wc))
++                                        == securityKind(e.security) ? 1 : 0;
++                        if (fit >= e.netFit) {
++                            e.netId = wc.networkId;
++                            e.netFit = fit;
++                        }
+                     }
+                 }
+             } catch (Throwable ignore) {}
+@@ -632,7 +717,12 @@ public final class NanoNetBridge {
+         return 0;                                   // open
+     }
+ 
+-    /** Map a saved WifiConfiguration to nano's security enum (for out-of-range saved APs). */
++    /** GAMMAOS (Thimsy): Android keeps WPA2 and WPA3 in one profile, and open and OWE in one. */
++    private static int securityKind(int security) {
++        return security == 3 ? 2 : security == 4 ? 0 : security;
++    }
++
++    /** Map a saved WifiConfiguration to nano's security enum. */
+     private static int securityFromConfig(WifiConfiguration wc) {
+         try {
+             BitSet km = wc.allowedKeyManagement;
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 index 1b40fe50ca4..e75248d4d77 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
@@ -15402,9 +15467,6 @@ index 0d7e69d0a6b..081294be8ae 100644
 +
 +    // Raises Nano as the launcher and asks it to close what it has open (a new go_home number).
 +    private long nanoBackHoldRaise() {
-+        if (!nanoRaiseOverlayHome()) {
-+            android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
-+        }
 +        // Above every number the properties still hold: they outlive a system_server restart, which
 +        // resets the counter, and a stale home_ack must never answer a new request.
 +        long top = mNanoBackHoldSeq;
@@ -15415,7 +15477,10 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        }
 +        final long seq = top + 1;
 +        mNanoBackHoldSeq = seq;
-+        android.os.SystemProperties.set("sys.gammaos.nano.go_home", Long.toString(seq));
++        android.os.SystemProperties.set("sys.gammaos.nano.go_home", Long.toString(seq));   // before the raise reads it
++        if (!nanoRaiseOverlayHome()) {
++            android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
++        }
 +        return seq;
 +    }
 +

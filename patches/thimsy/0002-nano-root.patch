@@ -23441,6 +23441,55 @@ index 00000000000..5c6cbd64b77
 +
 +}  // namespace nanoappicons
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppOrder.h b/frameworks/base/cmds/gammaos-nano/NanoAppOrder.h
+new file mode 100644
+index 00000000000..aedca114d87
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoAppOrder.h
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// The Applications lists of the ES-DE home, which has no Pinned Apps list of its own: the pinned apps come
++// first. Header only and plain C++, for the unit tests.
++#pragma once
++
++#include <stddef.h>
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace apporder {
++
++struct Order {
++    std::vector<int> at;   // for each row, the app's place in the list the order was made from
++    int pinned = 0;        // how many of the first rows are pinned apps
++};
++
++// APPS (PKGOF(app) is an app's package) with those of PINS first, in the order of PINS, then the others in
++// theirs. Each app has one row; a pin whose app is not in the list has none.
++template <typename Apps, typename PkgOf>
++Order pinnedFirst(const Apps& apps, PkgOf pkgOf, const std::vector<std::string>& pins) {
++    Order out;
++    out.at.reserve(apps.size());
++    std::vector<char> placed(apps.size(), 0);
++    for (const std::string& pin : pins) {
++        for (size_t i = 0; i < apps.size(); i++) {
++            if (placed[i] || pkgOf(apps[i]) != pin) continue;
++            placed[i] = 1;
++            out.at.push_back((int)i);
++            break;
++        }
++    }
++    out.pinned = (int)out.at.size();
++    for (size_t i = 0; i < apps.size(); i++)
++        if (!placed[i]) out.at.push_back((int)i);
++    return out;
++}
++
++}  // namespace apporder
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.cpp
 new file mode 100644
 index 00000000000..65f2d8bd20d
@@ -42760,10 +42809,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..20d7c773a28
+index 00000000000..fe6eb2bc201
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2342 @@
+@@ -0,0 +1,2353 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43466,7 +43515,8 @@ index 00000000000..20d7c773a28
 +                row.control = r.getString("control");
 +                row.action = r.getString("action");
 +                row.cursorAction = r.getString("cursor");
-+                if (!row.control.empty() && !row.action.empty()) cat.browser.push_back(row);
++                row.noBookmarks = r.getString("noBookmarks");
++                if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
 +            }
 +        }
 +    }
@@ -44223,7 +44273,9 @@ index 00000000000..20d7c773a28
 +        };
 +        for (const auto& b : cat.browser) {
 +            Row row;
-+            row.consoleName = b.action;
++            const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
++            if (!own && b.action.empty()) continue;   // another browser's
++            row.consoleName = own ? b.noBookmarks : b.action;
 +            if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
 +            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
 +            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
@@ -44233,7 +44285,7 @@ index 00000000000..20d7c773a28
 +            const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
 +            const char* whyNot = nullptr;
 +            if (tabRow && !ctx.browserTabs) whyNot = "Not on this device";
-+            if (bookmarkRow && ctx.browserNoBookmarks) whyNot = "Not in this browser";
++            if (bookmarkRow && ctx.browserNoBookmarks && !own) whyNot = "Not in this browser";
 +            // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
 +            std::string rest = b.control;
 +            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -44694,6 +44746,14 @@ index 00000000000..20d7c773a28
 +    return in.kind == Input::kEvKey ? in.code : 0;
 +}
 +
++int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp) {
++    const Phys p = settingButton(setting, m);
++    const int rule = evdevOf(PadCodes::XInput, gp.swap ? swappedPhys(p) : p);   // Button Remap's code for it
++    if (rule < 0) return buttonMapEvdev(setting, m);
++    const int sent = toStandard(PadCodes::XInput, remapCode(gp.remap, rule));
++    return gp.swap ? swapAbxy(sent) : sent;
++}
++
 +namespace {
 +
 +const std::pair<Phys, const char*> kFaceSettings[] = {
@@ -44996,7 +45056,7 @@ index 00000000000..20d7c773a28
 +        "Controller Bindings is off (Quick Menu)",
 +        "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
 +        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-+        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
++        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
 +        "Passes through to the system (hotkeys, hold to quit)",
 +        // hotkeys
 +        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
@@ -45108,10 +45168,10 @@ index 00000000000..20d7c773a28
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5c7062f1695
+index 00000000000..f74e857727f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,745 @@
+@@ -0,0 +1,752 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45429,6 +45489,8 @@ index 00000000000..5c7062f1695
 +    std::string control;      // "BTN_A", "BTN_TL", "LSTICK", "DPAD", "START", "SELECT+BTN_TL" ...
 +    std::string action;       // English
 +    std::string cursorAction; // in cursor mode, "" = same
++    std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
++                              // with this one only is that browser's alone
 +};
 +struct Catalog {
 +    std::map<std::string, Drawing> drawings;
@@ -45476,7 +45538,7 @@ index 00000000000..5c7062f1695
 +    std::string defaultBrowserPkgs;
 +    std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
 +    bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
-+    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
++    bool browserNoBookmarks = false; // Linux's Cog: Select greyed "Not in this browser", Y its own action
 +    std::vector<ProfileRef> profiles;
 +    // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
 +    // profile is emulator "portmaster". "" (Android): none is.
@@ -45733,7 +45795,8 @@ index 00000000000..5c7062f1695
 +// unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 +// The chords (Button Map, Switch Screen) take their wanted code from this model, not
 +// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
-+// pad's codes, whichever of the slot's members pressed.
++// pad's codes, whichever of the slot's members pressed. For thimsy-padd's device, which has codes of its own,
++// they take paddButtonEvdev's.
 +PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
 +
 +// padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
@@ -45788,6 +45851,10 @@ index 00000000000..5c7062f1695
 +// button sending it. 0 when the setting is NONE or (evdev) the pad lacks the button.
 +int buttonMapKeycode(const std::string& setting, const PadModel& m);
 +int buttonMapEvdev(const std::string& setting, const PadModel& m);
++// The evdev code for thimsy-padd's device of player 1 (m: its padModelFor), which sends a button after ABXY
++// Swap and Button Remap at Nano's home too: the code sent, with the swap undone as nanoabxy::unswap undoes
++// it. So the button is the one at that position whatever the remap, as padd takes it over a game.
++int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp);
 +
 +// Two hotkeys can't share a button (Settings > Gamepad Settings > Hotkeys). rows: every button row's
 +// current value; the Button Map row holds FACE_* or BUTTON_* and the hotkey rows Android keycode

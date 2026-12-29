@@ -76,7 +76,6 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.brightness",
     "persist.gammaos.nano.cc.doubletapwake",
     "persist.gammaos.nano.cc.sleeptimeout",
-    "persist.gammaos.nano.esde.settingstheme",
     "persist.gammaos.nano.esde.videoaudio",
     "persist.gammaos.nano.face_glyphs",
     "persist.gammaos.nano.face_swap",

@@ -124,6 +124,12 @@ int fk_log_index(const char* op, int from); /* the first such line at or after l
 const char* fk_log_line(int i);           /* line i, or "" */
 int fk_log_lines(void);
 
+/* While on, giving a framebuffer up (drmModeCloseFB) fails with EINVAL, as before Linux 6.8. */
+void fk_refuse_closefb(int on);
+/* The game's descriptor closes, as when it is killed: every framebuffer still listed on it is removed, which
+ * turns the planes that show one off, and its GEM handles go. One that was given up stays on its plane. */
+void fk_close_card(void);
+
 int fk_handles_open(void); /* GEM handles made (dumb, prime import, GETFB2) and not yet closed */
 int fk_fbs_live(void);     /* framebuffers added and not removed or closed */
 

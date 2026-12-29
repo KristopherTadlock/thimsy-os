@@ -34,6 +34,7 @@
 #include "GamePause.h"
 #include "Launcher.h"
 #include "NanoPlatform.h"
+#include "display/DisplayOverlayPlane.h"   // nextGame
 #include "platform/seams/LaunchWatch.h"
 #include "thimsy/padd_protocol.h"   // kGameDefinitionKey, kGamePidKey: the session's keys
 
@@ -48,6 +49,7 @@ constexpr int kStageAnswerMs = 1000;
 // with ok): the game in front is that one once its pid is set. Cleared at each close.
 std::mutex gMu;
 std::string gStarted;
+nanolaunchguard::StartLimit gLimit;   // startLimit()'s answer: the last start's
 
 std::string startedDefinition() {
     std::lock_guard<std::mutex> lock(gMu);
@@ -57,6 +59,11 @@ std::string startedDefinition() {
 void setStartedDefinition(const std::string& definition) {
     std::lock_guard<std::mutex> lock(gMu);
     gStarted = definition;
+}
+
+void setStartLimit(const nanolaunchguard::StartLimit& limit) {
+    std::lock_guard<std::mutex> lock(gMu);
+    gLimit = limit;
 }
 
 long long nowMs() {
@@ -72,13 +79,16 @@ Closed closeForSwitch(std::string* why) {
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
     bool late = false;   // sent, and not answered in time: the stage still reads it when it gets to it
+    nanolinux::gamepause::keepPicture(false);
     if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply, &late) && !late) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
+        nanolinux::gamepause::keepPicture(true);
         return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
     }
     if (reply.compare(0, 5, "error") == 0) {
         if (why) *why = reply.size() > 6 ? reply.substr(6) : reply;
+        nanolinux::gamepause::keepPicture(true);
         return Closed::Refused;
     }
     // The stage took it and has written QUIT (RetroArch) or sent SIGTERM: a game held for the menu is
@@ -104,6 +114,7 @@ Closed closeForSwitch(std::string* why) {
                 if (status.find("state=running") != std::string::npos &&
                     status.find(" ladder=idle") != std::string::npos) {
                     if (why) *why = "the stage did not take the close";
+                    nanolinux::gamepause::keepPicture(true);
                     return Closed::Refused;   // no close is under way: the game stays held
                 }
                 late = false;
@@ -129,12 +140,14 @@ Closed closeForSwitch(std::string* why) {
 
 bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string* why, bool parkOld) {
     if (parkOld) setStartedDefinition("");   // no closeForSwitch came before
+    setStartLimit(nanolaunchguard::StartLimit());
     if (!nanolinux::launcher::switchFromHandshake(why, parkOld)) return false;
     if (parkOld) {
         // The session has the next launch. The old app is parked, or closed by its ladder when the
         // stage cannot freeze it; either way the session starts the next one, and the stage ends this
         // process, so the switch's guard is let go here and not by the caller's wait.
         property_set("sys.gammaos.nano.killing", "0");
+        nanolinux::gamepause::keepPicture(false);
         if (!nanoplat::get().pause->park()) {
             ALOGW("overlay launch: the kept app could not be parked: it is closed");
             nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close");
@@ -143,6 +156,13 @@ bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string
     }
     // The session answered ok after the stage's spawn, with the new definition already written.
     setStartedDefinition(android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, ""));
+    // Its launch.json, written by the switch: how long it may take to draw. A port is not stopped then: it
+    // may be unpacking, or draw where the hook does not see it.
+    const nanolinux::overlayplane::NextGame next = nanolinux::overlayplane::nextGame();
+    nanolaunchguard::StartLimit limit;
+    limit.ms = std::max(limit.ms, static_cast<int64_t>(next.firstFrameTimeoutMs));
+    limit.leaveRunning = next.port;
+    setStartLimit(limit);
     return true;
 }
 
@@ -173,6 +193,11 @@ bool startedInFront(const std::string& /*pkg*/, const std::string& /*resolvedFor
     if (started.empty()) return false;
     return !android::base::GetProperty(::thimsy::padd::kGamePidKey, "").empty() &&
            android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, "") == started;
+}
+
+nanolaunchguard::StartLimit startLimit() {
+    std::lock_guard<std::mutex> lock(gMu);
+    return gLimit;
 }
 
 }  // namespace overlaylaunch

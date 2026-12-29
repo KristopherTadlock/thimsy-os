@@ -5,11 +5,17 @@
 #
 #   thimsy-sleep-test [-n ROUNDS] [-s SECONDS] [-u] [-w] [PART...]
 #   thimsy-sleep-test report
+#   thimsy-sleep-test facts      what this device says about deep; reads only
 #
 # PART, in the order given (default: freezer devices platform s2idle):
 #   freezer, devices, platform   the kernel's own test levels (/sys/power/pm_test):
 #                 it suspends that much, waits 5 s and resumes by itself
 #   s2idle        a real suspend-to-idle, ended by an RTC alarm
+#   deep-devices, deep-platform, deep-processors, deep-core
+#                 the same test levels on the way into "deep", one step further
+#                 each: the drivers, the late drivers, the other CPUs stopped,
+#                 the interrupt controller and the clock. The firmware's own
+#                 sleep is never entered. Only when named
 #   deep          a real suspend to RAM, ended by an RTC alarm. Only when named:
 #                 no RG ARC-D has come back from it
 # -n ROUNDS    of each part (3). -s SECONDS of each real sleep (15).
@@ -22,11 +28,18 @@
 # kernel's log. A device that hangs restarts by itself: a driver after the
 # kernel's DPM watchdog, a CPU or bus that stops after the SoC's watchdog (up to
 # 90 s). The next start has the kernel's last words in /storage/.bootlog/<n>/crash.
+# In "deep" itself the watchdog's clock stops too: a device that hangs there stays
+# dark, and only Power, held until it is off, ends it. The next start sleeps as
+# before: nothing here is kept.
+# Nano's home does not time out while it runs. After it, the Screen Timeout counts again.
 # Runs with any Thimsy test card's kernel; copy it to an older card with scp.
 R=${THIMSY_ROOT:-}
 DIR=$R/storage/.bootlog
 OUT=$DIR/sleep-test.txt
 P=$R/sys/power
+# The key a playing video holds Nano's idle timer with (nano/NanoIdlePolicy.h). A run key: a restart
+# drops it.
+HOLD=sys.gammaos.nano.media_playing
 USB_HOSTS="ehci-platform/fd800000.usb ohci-platform/fd840000.usb ehci-platform/fd880000.usb ohci-platform/fd8c0000.usb"
 
 say() {
@@ -71,10 +84,41 @@ EOF
 		"$R/etc/init.d/deferred/D30net" start > /dev/null 2>&1
 		bluetoothctl power on > /dev/null 2>&1
 	fi
+	if [ -n "$HELD" ]; then	# last: the home's minute starts here
+		HELD=
+		thimsy-prop set "$HOLD" 0 > /dev/null 2>&1
+	fi
 }
 
 pet() {	# the SoC's watchdog: opened by run, on descriptor 9
 	[ -z "$DOG" ] || printf . >&9
+}
+
+charge() {	# _q: the battery's charge in uAh, empty where nothing says
+	_q=
+	for _f in "$R"/sys/class/power_supply/*/charge_now; do
+		[ -r "$_f" ] && _q=$(cat "$_f" 2>/dev/null)
+		case $_q in
+		'' | *[!0-9]*) _q= ;;
+		*) return 0 ;;
+		esac
+	done
+	return 0
+}
+
+drew() {	# TOOK Q0 Q1: _used, what a sleep took from the battery in uAh, empty where nothing says
+	_used=
+	[ -z "$2" ] || [ -z "$3" ] || _used=$(($2 - $3))
+	# The RK817's driver logs its counter before and after. That is the measure: a battery that rested
+	# in the sleep makes the driver set the counter, so charge_now, from the voltage.
+	_l=$(dmesg 2>/dev/null | grep 'resume after [0-9]*s: counter [0-9]* uAh ([0-9]* at suspend)' | tail -n 1)
+	[ -n "$_l" ] || return 0
+	_s=${_l##*resume after }
+	_s=${_s%%s:*}
+	[ $((_s - $1)) -le 15 ] && [ $(($1 - _s)) -le 15 ] || return 0	# an earlier sleep's
+	_b=${_l##*" uAh ("}
+	_a=${_l##*s: counter }
+	_used=$((${_b%% *} - ${_a%% *}))
 }
 
 why() {	# what the kernel says of a suspend it gave up
@@ -94,11 +138,15 @@ one() {	# PART ROUND
 			{ say "$1: no RTC alarm, so nothing would end it: not tried"; return 1; }
 		;;
 	*)
-		put "$P/mem_sleep" s2idle
-		put "$P/pm_test" "$1" || { say "$1: no such test level in this kernel"; return 1; }
+		_mode=s2idle
+		[ "$1" = "${1#deep-}" ] || _mode=deep
+		put "$P/mem_sleep" "$_mode" || { say "$1: $_mode is not offered by this kernel"; return 1; }
+		put "$P/pm_test" "${1#deep-}" || { say "$1: no such test level in this kernel"; return 1; }
 		;;
 	esac
 	pet
+	charge
+	_q0=$_q
 	say "begin $1 $2/$ROUNDS"
 	_t0=$(date +%s)
 	if echo mem 2>/dev/null > "$P/state"; then
@@ -106,6 +154,15 @@ one() {	# PART ROUND
 		_note=
 		case $1 in
 		s2idle | deep) [ "$_took" -gt $((SECS + 15)) ] && _note=", the alarm did not end it: something else did" ;;
+		esac
+		charge
+		case $1 in
+		s2idle | deep)	# the gauge counts in small steps: only a long sleep says something
+			if [ "$_took" -ge 600 ]; then
+				drew "$_took" "$_q0" "$_q"
+				[ -z "$_used" ] || _note="$_note, $_used uAh, about $((_used * 36 / 10 / _took)) mA"
+			fi
+			;;
 		esac
 		say "end $1 $2/$ROUNDS: back after $_took s$_note"
 	else
@@ -117,12 +174,19 @@ one() {	# PART ROUND
 }
 
 run() {
-	RESTORE= UNBOUND= DOG= RADIOS_OFF= REFUSED=0
+	RESTORE= UNBOUND= DOG= RADIOS_OFF= HELD= REFUSED=0
 	trap restore EXIT
 	trap 'exit 1' INT TERM HUP
 	_rel=
 	[ -r "$R/proc/sys/kernel/osrelease" ] && read -r _rel < "$R/proc/sys/kernel/osrelease"
 	say "start: $PARTS, $ROUNDS rounds, $SECS s, kernel $_rel, options:$OPTS"
+	# Asleep by its own timer, the home would take the device down between two parts with no alarm set,
+	# and a good wake would look like a failed one.
+	if thimsy-prop set "$HOLD" 1 > /dev/null 2>&1; then
+		HELD=1
+	else
+		say "the home's Screen Timeout is not held off"
+	fi
 	if [ "$RADIOS" = 0 ]; then
 		say "Wi-Fi and Bluetooth off"
 		RADIOS_OFF=1
@@ -140,6 +204,15 @@ run() {
 	# that hangs is a panic soon, and a panic a restart.
 	set_for_the_test "$R/sys/module/printk/parameters/console_suspend" N
 	set_for_the_test "$P/pm_print_times" 1
+	# The mode it had is the word in brackets.
+	_ms=$(cat "$P/mem_sleep" 2>/dev/null)
+	case $_ms in
+	*\[*\]*)
+		_ms=${_ms#*\[}
+		RESTORE="$P/mem_sleep ${_ms%%\]*}
+$RESTORE"
+		;;
+	esac
 	set_for_the_test "$P/pm_debug_messages" 1
 	set_for_the_test "$R/proc/sys/kernel/dpm_watchdog_timeout_secs" 10
 	set_for_the_test "$R/proc/sys/kernel/panic" 3
@@ -168,13 +241,58 @@ report() {
 	done < "$OUT"
 	case $_last in
 	*" done: "*) echo "RESULT: ${_last#* }" ;;
-	*" begin "*) echo "RESULT: it stopped in: ${_last#* begin }. Look in the newest $DIR/<n>/crash" ;;
+	*" begin "*)
+		echo "RESULT: it stopped in: ${_last#* begin }. Look in the newest $DIR/<n>/crash"
+		case $_last in
+		*" begin deep "*) echo "No crash there: the firmware's sleep or its wake never came back to the kernel" ;;
+		esac
+		;;
 	*) echo "RESULT: not finished; its last step: ${_last#* }" ;;
 	esac
 }
 
+# facts: what has to be right before deep is tried. Of debugfs only the power chip's own registers are
+# opened: other folders there can hang the device.
+facts() {
+	_rel=
+	[ -r "$R/proc/sys/kernel/osrelease" ] && read -r _rel < "$R/proc/sys/kernel/osrelease"
+	echo "kernel:       $_rel"
+	echo "mem_sleep:    $(cat "$P/mem_sleep" 2>/dev/null)"
+	echo "pm_test:      $(cat "$P/pm_test" 2>/dev/null)"
+	echo "BL31:         $(dmesg 2>/dev/null | grep -i 'BL31' | tail -n 1)"
+	_clk=$R/proc/device-tree/usb@fd8c0000/clocks
+	if [ -r "$_clk" ]; then
+		_n=$(($(wc -c < "$_clk")))
+		case $_n in
+		28) echo "USB clock:    $_n bytes, named (kernel patch 0107)" ;;
+		*) echo "USB clock:    $_n bytes, NOT the 28 of kernel patch 0107: do not try deep" ;;
+		esac
+	fi
+	_d=$R/sys/kernel/debug _mounted=
+	[ -d "$_d/regmap" ] || { mount -t debugfs debugfs "$_d" 2>/dev/null && _mounted=1; }
+	_regs=$(grep -E '^0*(b5|b6|f4): ' "$_d"/regmap/0-0020*/registers 2>/dev/null)
+	[ -z "$_mounted" ] || umount "$_d"
+	for _r in b5 b6 f4; do
+		_v=$(echo "$_regs" | grep "$_r: " | head -n 1)
+		_v=${_v##* }
+		case $_r:$_v in
+		*:) _t="not read" ;;
+		f4:*)
+			_t="0x$_v: sleep pin function $(((0x$_v >> 3) & 3)) (0 none, 1 sleep, 2 off, 3 reset), polarity"
+			if [ $((0x$_v & 0x20)) = 0 ]; then _t="$_t low"; else _t="$_t high"; fi
+			;;
+		*) _t="0x$_v (rails kept on in its sleep)" ;;
+		esac
+		echo "RK817 0x$_r:   $_t"
+	done
+	charge
+	echo "battery:      ${_q:-?} uAh"
+	_n=$R/storage/.config/thimsy/root/deep-sleep
+	if [ -s "$_n" ]; then echo "deep's note:  $(cat "$_n")"; else echo "deep's note:  none"; fi
+}
+
 usage() {
-	echo "usage: thimsy-sleep-test [-n ROUNDS] [-s SECONDS] [-u] [-w] [freezer|devices|platform|s2idle|deep]... | report" >&2
+	echo "usage: thimsy-sleep-test [-n ROUNDS] [-s SECONDS] [-u] [-w] [freezer|devices|platform|s2idle|deep-devices|deep-platform|deep-processors|deep-core|deep]... | report | facts" >&2
 	exit 2
 }
 
@@ -198,10 +316,12 @@ done
 # An alarm that rings before the device is down would not wake it.
 [ "$SECS" -ge 10 ] || { echo "thimsy-sleep-test: -s needs 10 seconds or more" >&2; exit 2; }
 [ "${1:-}" != report ] || { report; exit; }
+[ "${1:-}" != facts ] || { facts; exit; }
 PARTS=${*:-freezer devices platform s2idle}
 for part in $PARTS; do
 	case $part in
 	freezer | devices | platform | s2idle | deep) ;;
+	deep-devices | deep-platform | deep-processors | deep-core) ;;
 	*) usage ;;
 	esac
 done

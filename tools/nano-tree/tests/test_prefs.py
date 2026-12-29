@@ -229,7 +229,7 @@ class Prefs(unittest.TestCase):
     def test_theme_keys_are_the_only_card_keys(self):
         """OA-47 and OA-51: only the theme switches and each theme's settings are on the card, in theme.json."""
         theme = sorted(r["ini"] for r in self.rows if r.get("card") == "theme")
-        self.assertEqual(len(theme), 31)
+        self.assertEqual(len(theme), 30)
         self.assertEqual([r["match"] for r in self.rows if r.get("card") not in (None, "theme")], [])
         for r in self.rows:
             if r.get("card"):
@@ -238,7 +238,7 @@ class Prefs(unittest.TestCase):
             # LIBRARY-FORMAT.md 4.26 lists the same keys.
             with open(LIBRARY_FORMAT, encoding="utf-8") as f:
                 text = f.read()
-            part = text[text.index("- **The theme keys (31)**"):text.index("- **Never in it, kept local:**")]
+            part = text[text.index("- **The theme keys (30)**"):text.index("- **Never in it, kept local:**")]
             listed = sorted(set(re.findall(r"`([a-z0-9_]+(?:\.[a-z0-9_]+)+)`", part)))
             self.assertEqual(theme, listed)
 

@@ -1298,6 +1298,21 @@ TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
     EXPECT_EQ(r.core.ladder().nextDeadline(), 1200 + 15000);
 }
 
+// A port started over a game that no hook reaches: played and ended in its own menu, it did start.
+TEST(StageCore, ASwitchsProgramThatNoHookReachesDidStart) {
+    for (const bool reported : {true, false}) {
+        Running r = betweenStage(false);
+        LaunchInfo info;
+        info.definition = "portmaster";
+        info.kind = "port";
+        r.core.nextGame(1000, info, 0);
+        r.core.gameSpawned(1100, 200);
+        r.core.cgroupPopulated(1100);
+        if (reported) r.verb(61000, "path none no-hook");
+        EXPECT_EQ(statusAfterTheEnd(r, 600000), reported ? kExitDone : kExitNeverDrew);
+    }
+}
+
 TEST(StageCore, NextTakesTheNewRotation) {
     Running r = betweenStage(false);
     LaunchInfo info;
