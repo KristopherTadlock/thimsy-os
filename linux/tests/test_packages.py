@@ -1073,6 +1073,28 @@ class CommittedRecipes(unittest.TestCase):
         wpe = (LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk").read_text(encoding="utf-8")
         self.assertRegex(wpe, r"\bicu\b")
 
+    def test_the_fonts_pack_is_made_from_the_images_fonts(self):
+        """nano/fontpack: made after thimsy-fonts and thimsy-data have installed the fonts, by a program for the
+        build machine, into the folder Nano reads; its license is OFL-1.1, as the fonts' own."""
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        both = "ifeq ($(BR2_PACKAGE_THIMSY_FONTS)$(BR2_PACKAGE_THIMSY_DATA),yy)"
+        self.assertIn(both, mk)
+        deps = (LINUX / "package/thimsy-nano/deps.d/fonts.mk").read_text(encoding="utf-8")
+        self.assertIn(both + "\nTHIMSY_NANO_DEPENDENCIES += host-freetype thimsy-fonts thimsy-data\nendif", deps)
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_FONTPACK", mk)
+        body = mk[mk.index("define THIMSY_NANO_INSTALL_FONTPACK"):]
+        body = body[:body.index("endef")]
+        self.assertIn('CXX="$(HOSTCXX)"', body)
+        header = (REPO / "nano/NanoFontIndex.h").read_text(encoding="utf-8")
+        folder = re.search(r'kPackFolder = "([^"]+)"', header).group(1)
+        self.assertIn("$(@D)/fontpack-host/out/* $(TARGET_DIR)/usr/share/thimsy/system/etc/%s/" % folder, body)
+        fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        self.assertIn("$(TARGET_DIR)" + re.search(r"^THIMSY_FONTS_INSTALL_DIR = (\S+)$", fonts, re.M).group(1) + " ", body)
+        v = lp.Recipe(LINUX / "package/thimsy-nano/thimsy-nano.mk").vars
+        self.assertIn("OFL-1.1", v["THIMSY_NANO_LICENSE"])
+        self.assertIn("fontpack/OFL.txt", v["THIMSY_NANO_LICENSE_FILES"].split())
+        self.assertIn("noto-cjk/LICENSE", fonts[fonts.index("THIMSY_FONTS_LICENSE_FILES"):].split("\n")[0])
+
     def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
         mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
         self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS", mk)
