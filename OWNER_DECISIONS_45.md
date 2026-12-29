@@ -2433,3 +2433,15 @@ Three reviewers over everything since test 57 (`9b9f5ade..5f80249f`): the Blueto
 - review58-7 (low): deleting Co-Star's player 1 copy, which no game names, took both Super Mario Galaxy game files for good; a game now counts only the copies it names.
 - Left as they are (low): with `persist.gammaos.nano.overlay_home=0` (not the default), picking Flycast again in the seconds its clean close takes can lose that launch; Flycast's idle check is its CPU time, so a save waiting on a slow card might be cut short after 1.5 s (not seen).
 - The ScreenScraper developer credentials (owner 2026-12-23): the owner's account, checked against ScreenScraper's API, is built into this machine's builds through the gitignored `NanoScraperDevCreds.gen.h` (`gen_ss_creds.py`, obfuscated); nothing is in git or the patch. Scraping with ScreenScraper works without a setting. Anyone with the image can recover them, so the image must not be published.
+
+## lineage: from GammaOS's tree to LineageOS (owner 2026-12-29)
+Owner: "The idea is to break our dependency on gamma os but still retain all of the features. Another way to put it is to move our fork of gamma os onto the the newest version of lineage OS and then be downstream of lineage os." The design is `docs/lineage-base.md`.
+
+### lineage-1: Flycast and PPSSPP start with our own settings
+- Found: GammaOS's `flycast.tar.zst` ran the Dreamcast's processor at 100 MHz, half its speed (`Sh4Clock = 100`; Flycast's default is 200), turned fog and shadows off and kept half a second of sound waiting (`aica.BufferSize = 22579`; the default is 2822). Its `ppsspp.tar.zst` gave every console the same network address, so two of them could not play together, and carried its maker's shader cache, last game and play time.
+- Chosen: `mods/26-emulator-settings.sh` replaces both archives with `mods/emulator-settings/` (its README says what each line is for); everything else is the emulator's default. Kept from GammaOS's: Vulkan, native resolution, leaving out frames when a game can't keep up, no on-screen buttons, one set of Dreamcast memory cards for all games.
+- Existing installs: Nano sets the clock to 200 once, only where the file still says 100 (`mods/hotkeys/flycast.json`). A 100 the user sets later stays from the second time on. Nothing else of theirs changes.
+- Also fixed: first-boot setup runs again after a switch between Nano and Android mode, and its hooks unpacked these archives over the user's settings, and over Flycast's folder after a move to the card. They unpack now only for an app without settings.
+- To check on a device: a fresh install, Soul Calibur at full speed with fog and shadows on, PPSSPP's controls and sound, one game each.
+- Open: Linux's Flycast uses its default, a set of memory cards per game (`PerGameVmu`), so on a shared card it does not see Android's.
+- To change: the files in `mods/emulator-settings/`.

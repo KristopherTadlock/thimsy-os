@@ -307,8 +307,6 @@ class CacheMods(ModCase):
         systree.payload(f"{self.system}/etc/retroarch.tar.zst", files)
         for name in ("flycast-release.apk", "ppsspp_1.20.3.apk"):
             systree.write(f"{self.system}/etc/{name}", name)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write("Flycast|com.flycast.emulator|/system/etc/flycast-release.apk||post_flycast\n")
         self.assertOk(self.run_mod("10"))
         out = systree.read_payload(f"{self.system}/etc/retroarch.tar.zst")
         cores = sorted(n.rsplit("/", 1)[1] for n in out if n.startswith(f"{ra}/cores/") and n.endswith(".so"))

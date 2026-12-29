@@ -119,6 +119,65 @@ class OfflineMods(ModCase):
             self.assertTrue(marker, after)
             self.assertEqual(after, before.replace(anchor + "\n", marker.group(0) + "\n" + steps + anchor + "\n"))
 
+    FLYCAST = "sdcard/Android/data/com.flycast.emulator/files/emu.cfg"
+    FLYCAST_PREFS = "data/data/com.flycast.emulator/shared_prefs/com.flycast.emulator_preferences.xml"
+    PSP = "sdcard/PSP/SYSTEM"
+
+    def test_26_emulator_settings(self):
+        """GammaOS's archives become ours, whole: nothing of theirs stays."""
+        self.build(False)
+        before = util.manifest(self.system)
+        self.assertIn("only on the 1.4.4 base", self.assertOk(self.run_mod("26")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+        self.build(True)
+        self.assertOk(self.run_mod("26"))
+        first = util.manifest(self.system)
+        ours = f"{util.MODS}/emulator-settings"
+        flycast = systree.read_payload(f"{self.system}/etc/flycast.tar.zst")
+        self.assertEqual({n: d for n, d in flycast.items() if d is not None}, {
+            self.FLYCAST: util.slurp(f"{ours}/flycast/emu.cfg"),
+            self.FLYCAST_PREFS: util.slurp(f"{ours}/flycast/com.flycast.emulator_preferences.xml")})
+        psp = systree.read_payload(f"{self.system}/etc/ppsspp.tar.zst")
+        self.assertEqual({n: d for n, d in psp.items() if d}, {
+            f"{self.PSP}/{f}": util.slurp(f"{ours}/ppsspp/{f}") for f in ("controls.ini", "ppsspp.ini")})
+        # setup's hooks take the last file as the sign that all of it is there.
+        self.assertEqual((list(flycast)[-1], list(psp)[-1]), (self.FLYCAST_PREFS, f"{self.PSP}/ppsspp.ini"))
+        hooks = self.hooks()
+        self.assertEqual((hooks["com.flycast.emulator"], hooks["org.ppsspp.ppsspp"]),
+                         ("settings_flycast", "settings_ppsspp"))
+        proc = self.assertOk(self.run_mod("26"))
+        self.assertIn("flycast already has our settings", proc.stdout)
+        self.assertEqual(util.manifest(self.system), first)
+        # PPSSPP's controls are by position already: 27 leaves them.
+        self.assertIn("PPSSPP's controls are already by position", self.assertOk(self.run_mod("27")).stdout)
+
+    def test_26_a_second_setup_keeps_the_users_settings(self):
+        self.will_boot()
+        self.build(True)
+        self.assertOk(self.run_mod("26"))
+        box = setup_sandbox.Sandbox(self.path("box"), self.setup_sh())
+        box.apps([a for a in util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True).splitlines()
+                  if a.split("|")[-1].startswith("settings_")])
+        for name in ("flycast.tar.zst", "ppsspp.tar.zst"):
+            box.etc(name, util.slurp(f"{self.system}/etc/{name}"))
+        made = [self.FLYCAST, self.FLYCAST_PREFS, f"{self.PSP}/controls.ini", f"{self.PSP}/ppsspp.ini"]
+        allow = "appops set --uid org.ppsspp.ppsspp MANAGE_EXTERNAL_STORAGE allow"
+        result = box.run()
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertEqual([f for f in made if not os.path.isfile(os.path.join(box.root, f))], [], result.log)
+        self.assertIn(allow, result.calls)
+        for f in made:
+            box._write(f, "mine\n")
+        result = box.run()
+        self.assertEqual({f: util.slurp(os.path.join(box.root, f), text=True) for f in made}, dict.fromkeys(made, "mine\n"))
+        self.assertIn(allow, result.calls)
+        # Moved to the card: what is gone from the console's own storage does not come back.
+        for f in (self.FLYCAST, f"{self.PSP}/controls.ini", f"{self.PSP}/ppsspp.ini"):
+            os.remove(os.path.join(box.root, f))
+        box._write("data/data/org.ppsspp.ppsspp/files/memstick_dir.txt", "/storage/1234-5678/emulator_config/ppsspp\n")
+        box.run()
+        self.assertEqual([f for f in made if os.path.exists(os.path.join(box.root, f))], [self.FLYCAST_PREFS])
+
     def test_27_controller_layout(self):
         for nano in (True, False):
             self.build(nano)
@@ -1381,7 +1440,8 @@ class OfflineMods(ModCase):
                 self.assertEqual(sorted(functions), sorted(set(functions)))
                 if nano:
                     self.assertEqual({p: h for p, h in self.hooks().items() if h}, {
-                        "com.retroarch.aarch64": "post_retroarch", "org.ppsspp.ppsspp": "post_ppsspp",
+                        "com.retroarch.aarch64": "post_retroarch", "org.ppsspp.ppsspp": "settings_ppsspp",
+                        "com.flycast.emulator": "settings_flycast",
                         "com.brave.browser": "post_brave", "org.dolphinemu.dolphinemu": "post_dolphin_replace",
                         "com.armsx2": "post_armsx2", "org.azahar_emu.azahar": "post_azahar",
                         "com.joeysretro.joey64": "post_joey64", "com.rfandango.haku_x": "post_hakux",
@@ -1414,7 +1474,7 @@ class OfflineMods(ModCase):
         setup runs again, as at a switch between Nano and Android: what the user changed since stays."""
         self.will_boot()
         self.build_for_all(True)
-        gammaos = {p for p, h in self.hooks().items() if h}   # RetroArch and PPSSPP: GammaOS's payloads and hooks
+        gammaos = {p for p, h in self.hooks().items() if h}   # RetroArch, PPSSPP, Flycast: GammaOS's apps
         for mod in self.offline_mods():
             self.assertOk(self.run_mod(mod, env=self.ON))
         box = setup_sandbox.Sandbox(self.path("box"), self.boot_script(3))   # Dolphin, Azahar, hakuX

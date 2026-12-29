@@ -5,7 +5,8 @@
 # (setup_sandbox.setup_text(); with a tree, the same tests run in the real script):
 #   step, extract_archive, own_app_data, APP_U and APP_G, FRESH_SETUP, the walk through apps.list with its
 #   conditions and hooks, the log file, and the two lines the mods look for.
-# Left out: GammaOS's settings, swap files, install retries, its own apps' hooks and the default ROMs.
+#   post_flycast and post_ppsspp, which 26-emulator-settings.sh's hooks call.
+# Left out: GammaOS's settings, swap files, install retries, its other apps' hooks and the default ROMs.
 # test_setup_sandbox.py's tests of those need the real script.
 
 LOG=/data/data/org.lineageos.setupwizard/files/gammaos_setup.log
@@ -79,6 +80,15 @@ install_apps() {
             step "warning: unknown post-install hook '$hook' for $name."
         fi
     done </system/etc/gammaos/apps.list
+}
+
+post_flycast() {
+    extract_archive /system/etc/flycast.tar.zst && own_app_data com.flycast.emulator
+}
+
+post_ppsspp() {
+    extract_archive /system/etc/ppsspp.tar.zst && own_app_data org.ppsspp.ppsspp
+    appops set --uid org.ppsspp.ppsspp MANAGE_EXTERNAL_STORAGE allow
 }
 
 step "Starting configuration of the Thimsy system..."
