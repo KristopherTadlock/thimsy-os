@@ -75,7 +75,7 @@ PACING_PROGRAM = r"""
 #include <stdio.h>
 struct wpe_view_backend_exportable_fdo { int told; };
 struct wpe_fdo_egl_exported_image { int id; };
-struct gbm_bo;
+struct gbm_device;
 typedef struct {
     struct wpe_view_backend_exportable_fdo *exportable, *shown_exportable, *next_exportable;
     struct wpe_fdo_egl_exported_image *shown_image, *next_image;
@@ -83,6 +83,8 @@ typedef struct {
     CogBrowserPace pace;
     gboolean repaint;
     guint pointer_source, late_source;
+    struct gbm_device *gbm_device;
+    int drm_context;
 } CogDrmGlesRenderer;
 typedef struct { CogDrmGlesRenderer *renderer; struct wpe_view_backend_exportable_fdo *exportable; } ExportableData;
 
@@ -105,6 +107,11 @@ static gboolean fake_source_remove(guint id) { timers[id - 1].fn = NULL; return 
 #define g_timeout_add fake_timeout_add
 #define g_source_remove fake_source_remove
 #define g_get_monotonic_time() now
+static CogDrmGlesRenderer *screen;          /* whose flip's end is here and not read */
+static int gbm_device_get_fd(struct gbm_device *d) { (void) d; return 3; }
+static int fake_poll(GPollFD *fds, guint n, int wait) { (void) fds; (void) n; assert(!wait); return screen != NULL; }
+#define g_poll fake_poll
+static void drmHandleEvent(int fd, int *context);
 static void wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(
     struct wpe_view_backend_exportable_fdo *e, struct wpe_fdo_egl_exported_image *i) { assert(e && i); held--; }
 static void wpe_view_backend_exportable_fdo_dispatch_frame_complete(struct wpe_view_backend_exportable_fdo *e) { e->told++; }
@@ -127,6 +134,13 @@ static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable
 static void flip_end(CogDrmGlesRenderer *self)
 {
 @FLIP_END@
+}
+static void drmHandleEvent(int fd, int *context)
+{
+    CogDrmGlesRenderer *self = screen;
+    (void) fd; (void) context;
+    screen = NULL;
+    flip_end(self);
 }
 static void image_comes(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *e,
                         struct wpe_fdo_egl_exported_image *image)
@@ -208,11 +222,35 @@ int main(void)
     image_comes(&self, &a, &image);
     lost = TRUE;
     image_comes(&self, &a, &image);
-    int before = presents;
+    int before = presents, told = a.told;
     for (int i = 0; i < 990; i++) step(&self);
     assert(presents == before);
     for (int i = 0; i < 20; i++) step(&self);
-    assert(presents == before + 1 && held == 1);
+    assert(presents == before + 1 && held == 1 && a.told == told + 1);
+
+    /* The same with no image after it: the view is told, so the page goes on, and it is drawn once more. */
+    start(&self);
+    a.told = 0;
+    image_comes(&self, &a, &image);
+    lost = TRUE;
+    watch_flip(&self);
+    for (int i = 0; i < 1010; i++) step(&self);
+    assert(a.told == 1 && presents == 2 && held == 1);
+    watch_flip(&self);
+    for (int i = 0; i < 3000; i++) step(&self);
+    assert(a.told == 1 && presents == 2);
+
+    /* Cog stood still, not the screen: the end that is here counts, and nothing is shown twice. */
+    start(&self);
+    a.told = 0;
+    image_comes(&self, &a, &image);
+    pointer_changed(&self);
+    image_comes(&self, &b, &image);
+    lost = TRUE;
+    now += 300 * 1000;
+    screen = &self;
+    step(&self);
+    assert(!screen && a.told == 1 && presents == 2 && self.shown_exportable == &b && self.flip.pending && !self.late_source);
     return failures != 0;
 }
 """
@@ -317,7 +355,7 @@ class CogPatches(unittest.TestCase):
         program = PACING_PROGRAM
         for mark, code in {
                 "@RELEASE_NEXT@": between(renderer, "static void\nrelease_next_image", "/* The view is closed"),
-                "@SHOW@": between(renderer, "static void present(", "static void\ncog_drm_gles_renderer_handle_egl_image"),
+                "@SHOW@": between(renderer, "static void present(", "static void\ndrop_buffer("),
                 "@IMAGE@": between(renderer, "    if (self->flip.pending)\n        keep_next_image", "}\n"),
                 "@PRESENT@": between(renderer, "    self->repaint = FALSE; /* whatever is drawn", "\n\n"),
                 "@FLIP_END@": between(renderer, "    g_clear_handle_id(&self->late_source", "}\n"),
@@ -328,7 +366,13 @@ class CogPatches(unittest.TestCase):
             self.assertEqual(program.count(mark), 1)
             program = program.replace(mark, code)
         self.assertEqual(self.compiled("pacing_test", program), (0, ""))
-        self.assertNotIn("g_poll", after)   # nothing waits for the screen
+        self.assertEqual(re.findall(r"g_poll\(.*?\)", after), ["g_poll(&events, 1, 0)"])   # nothing waits for the screen
+        # A refused flip has no end either, and the screen's few buffers come back.
+        refused = after[after.index("if (drmModePageFlip("):]
+        self.assertIn("watch_flip(self);", refused[:refused.index("}\n")])
+        self.assertIn("drop_buffer(self, unshown);", refused[:refused.index("\n}\n")])
+        poll = after[after.index("\ntab_bar_repaint_poll("):]
+        self.assertIn("watch_flip(self);", poll[:poll.index("return ")])
 
     def test_a_wheels_step_is_one_axis(self):
         """CU-BROWSER-SPEED-4: WebKit reads the sign of both axes of a 2D event, and none as a zero."""
@@ -337,8 +381,8 @@ class CogPatches(unittest.TestCase):
         wheel = after[after.index("input_dispatch_wheel_steps(struct"):]
         self.assertNotIn("mask_2d", wheel[:wheel.index("\n#")] if "\n#" in wheel else wheel)
         self.assertIn("-        .base.type = wpe_input_axis_event_type_mask_2d | wpe_input_axis_event_type_motion,", text)
-        value = re.search(r"\.value = \(steps > 0\) == vertical \? -1 : 1,", wheel)
-        self.assertIsNotNone(value)   # as before: down is minus, right is plus
+        # Down and right (libinput's plus) are both WebKit's minus, as in its own WPEDRMSeat.cpp.
+        self.assertIn(".value = steps > 0 ? -1 : 1,", wheel)
 
     def test_the_ad_list_blocks_ads_and_no_page(self):
         """CU-BROWSER-SPEED-2: block-ads.json in what WebKit's content filters take, a rule for each

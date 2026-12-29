@@ -3,8 +3,10 @@ Subject: [PATCH] 0007 wheel: a step moves the page along its own axis only
 
 Cog sent both axes in each event of a wheel. WebKit takes the sign of each
 axis of such an event and knows no zero, so every step down also moved the
-page a step (40 pixels) to the right. Now each whole step is an event of the
-axis that moved, and a wheel of fine steps moves the page by whole ones.
+page a step (40 pixels) back to the left. Now each whole step is an event of
+the axis that moved, and a wheel of fine steps moves the page by whole ones.
+A step to the right moves the page to its right: to WebKit that is minus, as
+down is, and Cog sent plus.
 Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-4.
 
 SPDX-License-Identifier: MIT
@@ -54,7 +56,7 @@ diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
  #if LIBINPUT_CHECK_VERSION(1, 19, 0)
 +/* One event for each whole step, of the axis that moved only (patch 0007). In an
 + * event of both axes WebKit takes the sign of each and no zero, so a wheel's step
-+ * down moved the page one step to the side as well. */
++ * down moved the page one step back to the left as well. */
  static void
 -input_handle_pointer_discrete_scroll_event(struct libinput_event_pointer *pointer_event)
 +input_dispatch_wheel_steps(struct libinput_event_pointer *pointer_event, enum libinput_pointer_axis axis)
@@ -89,7 +91,7 @@ diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
 +            .x = cursor.x,
 +            .y = cursor.y,
 +            .axis = vertical ? 0 : 1,
-+            .value = (steps > 0) == vertical ? -1 : 1, /* down and left are WebKit's minus */
++            .value = steps > 0 ? -1 : 1, /* down and right are WebKit's minus */
 +        };
 +        wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event);
 +    }

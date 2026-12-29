@@ -7,16 +7,18 @@ moved, and the main loop, which has the input and every page's messages,
 stood still for up to a refresh at each such frame. Now an image that comes
 while a flip is on its way is kept until its end, without waiting, and over a
 page that draws the pointer waits until late in the refresh. The tab bar is
-drawn over the held page, so a busy page does not keep it waiting.
+drawn over the held page, so a busy page does not keep it waiting. After a
+flip the screen refused, or whose end never comes, the page's view is told
+all the same: it draws no other frame before that and stood still for good.
 Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-3.
 
 SPDX-License-Identifier: MIT
 Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
 ---
- core/cog-browser.c                   |  24 ++++++++++
- core/cog-browser.h                   |  15 ++++++
- platform/drm/cog-drm-gles-renderer.c | 139 ++++++++++++++++++++++++++++++++++++++++++++-----------
- 3 files changed, 151 insertions(+), 27 deletions(-)
+ core/cog-browser.c                   |  24 ++++++++
+ core/cog-browser.h                   |  15 +++++
+ platform/drm/cog-drm-gles-renderer.c | 179 +++++++++++++++++++++++++++++++++++++++++++++----------
+ 3 files changed, 185 insertions(+), 33 deletions(-)
 
 diff --git a/core/cog-browser.c b/core/cog-browser.c
 --- a/core/cog-browser.c
@@ -111,7 +113,7 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
  /* The view is closed or discarded, its exportable about to be destroyed. */
  static void
  exportable_gone(void *data)
-@@ -114,25 +132,66 @@ exportable_gone(void *data)
+@@ -114,25 +132,96 @@ exportable_gone(void *data)
          cog_browser_flip_forget(&self->flip, gone->exportable);
          if (self->shown_exportable == gone->exportable)
              release_shown_image(self);
@@ -131,20 +133,14 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
 -finish_pending_flip(CogDrmGlesRenderer *self)
 +show_image(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *exportable,
 +           struct wpe_fdo_egl_exported_image *image)
- {
--    GPollFD events = {.fd = gbm_device_get_fd(self->gbm_device), .events = G_IO_IN};
--    self->repaint = FALSE; /* the frame about to be shown has the pointer */
--    while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &self->drm_context))
--        continue;
--    self->flip.pending = FALSE;
++{
 +    self->exportable = exportable;
 +    release_shown_image(self);
 +    self->shown_image = image;
 +    self->shown_exportable = exportable;
 +    present(self, exportable);
- }
- 
--static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of);
++}
++
 +/* The image that waited for the last flip; FALSE when there is none. */
 +static gboolean
 +show_next_image(CogDrmGlesRenderer *self)
@@ -156,15 +152,44 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
 +    return TRUE;
 +}
 +
-+/* The flip's end did not come in a tenth of a second: the image is not kept waiting. */
++static void pointer_changed(void *data);
++
++/* A tenth of a second and no end of the flip, or the screen refused it: its view is
++ * told all the same, since it draws no other frame before that, and the newest
++ * image is drawn again. */
 +static gboolean
 +flip_is_late(gpointer data)
-+{
+ {
 +    CogDrmGlesRenderer *self = data;
 +    self->late_source = 0;
-+    self->flip = (CogBrowserFlip){0};
-+    show_next_image(self);
++
++    /* It may be this loop that stood still: the end is then here, not read yet. */
++    const gint64 last = self->pace.flipped_at;
+     GPollFD events = {.fd = gbm_device_get_fd(self->gbm_device), .events = G_IO_IN};
+-    self->repaint = FALSE; /* the frame about to be shown has the pointer */
+-    while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &self->drm_context))
+-        continue;
+-    self->flip.pending = FALSE;
++    if (g_poll(&events, 1, 0) > 0)
++        drmHandleEvent(events.fd, &self->drm_context);
++    if (self->pace.flipped_at != last)
++        return G_SOURCE_REMOVE;
++
++    struct wpe_view_backend_exportable_fdo *frame_of = cog_browser_flip_done(&self->flip);
++    if (frame_of)
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(frame_of);
++    if (!show_next_image(self) && (frame_of || self->repaint))
++        pointer_changed(self);
 +    return G_SOURCE_REMOVE;
+ }
+ 
+-static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of);
++/* A flip's end stops it. Not started at each flip: tab_bar_repaint_poll looks. */
++static void
++watch_flip(CogDrmGlesRenderer *self)
++{
++    if (self->flip.pending && !self->late_source)
++        self->late_source = g_timeout_add(100, flip_is_late, self);
 +}
 +
 +/* The screen takes one flip at a time (EBUSY): an image that comes while one is on
@@ -181,13 +206,19 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
 +        wpe_view_backend_exportable_fdo_dispatch_frame_complete(passed_over);
 +    self->next_image = image;
 +    self->next_exportable = exportable;
-+    if (!self->late_source)
-+        self->late_source = g_timeout_add(100, flip_is_late, self);
++    watch_flip(self);
++}
++
++static void
++drop_buffer(CogDrmGlesRenderer *self, struct gbm_bo *bo)
++{
++    drmModeRmFB(gbm_device_get_fd(self->gbm_device), GPOINTER_TO_INT(gbm_bo_get_user_data(bo)));
++    gbm_surface_release_buffer(self->gbm_surface, bo);
 +}
  
  static void
  cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_image *image)
-@@ -148,13 +207,10 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+@@ -148,13 +237,10 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
          wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
          return;
      }
@@ -205,7 +236,7 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
  }
  
  /* Draws the held page, the tab bar and the pointer, and flips to it. frame_of is
-@@ -163,6 +219,9 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+@@ -163,6 +249,9 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
  static void
  present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of)
  {
@@ -215,17 +246,36 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
      if (!eglMakeCurrent(self->egl_display, self->egl_surface, self->egl_surface, self->egl_context)) {
          g_critical("%s: Cannot activate EGL context for rendering (%#04x)", __func__, eglGetError());
          return;
-@@ -256,6 +315,8 @@ present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_
+@@ -246,14 +335,16 @@ present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_
+         self->mode_set = true;
      }
+ 
++    struct gbm_bo *unshown = self->next_bo; /* of a flip without an end */
+     self->next_bo = bo;
+     cog_browser_flip_start(&self->flip, frame_of);
+ 
+     if (drmModePageFlip(drm_fd, self->crtc_id, fb_id, DRM_MODE_PAGE_FLIP_EVENT, self)) {
+-        self->flip = (CogBrowserFlip){0}; /* no flip, so no event */
+         g_warning("%s: Cannot schedule page flip (%s)", __func__, g_strerror(errno));
+-        return;
++        watch_flip(self); /* no flip, so no event */
+     }
++    if (unshown) /* the surface has only a few */
++        drop_buffer(self, unshown);
  }
  
-+static void pointer_changed(void *data);
-+
  static void
- cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, unsigned usec, void *data)
+@@ -261,31 +352,43 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
  {
-@@ -268,24 +329,39 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
-     }
+     CogDrmGlesRenderer *self = data;
+ 
+-    if (self->current_bo) {
+-        uint32_t fb_id = GPOINTER_TO_INT(gbm_bo_get_user_data(self->current_bo));
+-        drmModeRmFB(gbm_device_get_fd(self->gbm_device), fb_id);
+-        gbm_surface_release_buffer(self->gbm_surface, self->current_bo);
+-    }
++    if (self->current_bo)
++        drop_buffer(self, self->current_bo);
      self->current_bo = g_steal_pointer(&self->next_bo);
  
 +    g_clear_handle_id(&self->late_source, g_source_remove);
@@ -271,7 +321,7 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
          present(self, NULL);
  }
  
-@@ -303,8 +379,9 @@ cog_drm_gles_renderer_dispatch_drm_events(int fd, GIOCondition condition, void *
+@@ -303,8 +406,9 @@ cog_drm_gles_renderer_dispatch_drm_events(int fd, GIOCondition condition, void *
      return G_SOURCE_CONTINUE;
  }
  
@@ -283,8 +333,11 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
  static gboolean
  tab_bar_repaint_poll(gpointer data)
  {
-@@ -315,7 +392,11 @@ tab_bar_repaint_poll(gpointer data)
+@@ -313,9 +417,14 @@ tab_bar_repaint_poll(gpointer data)
+     unsigned version = cog_browser_tab_bar_version();
+     ExportableData *active = cog_browser_active_frames();
      double x, y;
++    watch_flip(self);
      if (self->pointer_seen && !cog_browser_pointer_get(g_get_monotonic_time(), &x, &y))
          pointer_changed(self);
 -    if ((visible != self->tab_bar_seen_visible || (visible && version != self->tab_bar_seen_version)) && active) {
@@ -296,7 +349,7 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
          uint32_t width, height;
          cog_drm_gles_renderer_transformed_logical_size(self, &width, &height);
          wpe_view_backend_dispatch_set_size(wpe_view_backend_exportable_fdo_get_view_backend(active->exportable),
-@@ -469,8 +550,11 @@ cog_drm_gles_renderer_destroy(CogDrmRenderer *renderer)
+@@ -469,8 +578,11 @@ cog_drm_gles_renderer_destroy(CogDrmRenderer *renderer)
  
      g_clear_handle_id(&self->drm_fd_source, g_source_remove);
      g_clear_handle_id(&self->tab_bar_source, g_source_remove);
@@ -308,7 +361,7 @@ diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-re
      for (GList *item = self->exportables; item; item = item->next)
          ((ExportableData *) item->data)->renderer = NULL;
      g_clear_pointer(&self->exportables, g_list_free);
-@@ -594,6 +678,7 @@ cog_drm_gles_renderer_new(struct gbm_device     *gbm_device,
+@@ -594,6 +706,7 @@ cog_drm_gles_renderer_new(struct gbm_device     *gbm_device,
      };
  
      memcpy(&self->mode, mode, sizeof(drmModeModeInfo));
