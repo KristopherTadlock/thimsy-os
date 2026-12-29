@@ -2312,7 +2312,9 @@ void NanoMenu::vidPublishMkvSubCues() {
     const int idx = load->idx;
     if (idx >= 0 && idx < (int)mVidSubTracks.size())
         mVidSubTracks[idx].cues = std::move(load->cues);
-    if (idx >= 0 && idx < (int)mVidSubTracks.size() && mVidSubTracks[idx].cues.empty())
+    // Another track was chosen while this one was read: its turn now (a no-op unless its text is still to be read).
+    if (mVidSubCur != idx) vidLoadMkvSubCues(mVidSubCur);
+    else if (idx >= 0 && idx < (int)mVidSubTracks.size() && mVidSubTracks[idx].cues.empty())
         vidShowTransient(trDyn("No subtitles found"), 1600.0f);
 }
 
