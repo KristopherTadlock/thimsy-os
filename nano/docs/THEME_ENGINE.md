@@ -424,7 +424,8 @@ Dependencies (both already suitable for a system binary / low-end target):
 - **Install locations** (three roots, checked in this order by `esdeSetDir` and enumerated by
   `esdeMenuEnumerateInstalled`; a set is any subdir with a root `capabilities.xml`, deduped by
   directory name so an earlier root wins):
-  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target; adb-pushable
+  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target
+     (with `/data` under 1 GiB, as on Linux, that is 3 on the games drive); adb-pushable
      during development; survives binary-only updates.
   2. `/system/etc/nano_esde_themes/` - optional bundled defaults.
   3. `/storage/emulated/0/ES-DE/themes/<name>/` - the **user theme folder**. Drop a theme here

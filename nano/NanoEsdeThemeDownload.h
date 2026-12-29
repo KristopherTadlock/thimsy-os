@@ -50,11 +50,9 @@
 namespace android {
 namespace nanoesdedl {
 
-// Where a downloaded set goes. On Linux the same path: the image links /data to the data partition
-// (/storage/.config/thimsy/data, S00base's first-boot tree; tools/nano-tree/path-roots.json), so the
-// sets land in /storage/.config/thimsy/data/system/nano_esde_themes, beside Nano's other state.
-// Device-local on both builds; the card's ES-DE/themes (OA-51, G14) is per_device_config_plan's
-// phase 4, built on neither.
+// Where the list is kept and a downloaded set goes, unless installRoot says the ES-DE folder's themes. On
+// Linux the same path: the image links /data to the data partition (/storage/.config/thimsy/data,
+// S00base's first-boot tree; tools/nano-tree/path-roots.json).
 constexpr const char* kThemeRoot = "/data/system/nano_esde_themes";
 
 // Where a set is installed: kThemeRoot, or the ES-DE folder's own themes (storeThemes; "" when that folder
