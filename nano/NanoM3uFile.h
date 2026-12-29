@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -64,17 +65,50 @@ inline mode_t modeWithout(mode_t was, bool ownerKept, bool groupKept) {
     return (was & 0777) | (groupKept ? lost << 3 : lost);
 }
 
+// Whether something is mounted at dir: an empty folder for a card that is out is on the device itself.
+inline bool isMounted(const std::string& dir) {
+    struct stat at, above;
+    return stat(dir.c_str(), &at) == 0 && stat((dir + "/..").c_str(), &above) == 0 && at.st_dev != above.st_dev;
+}
+
+// The file of a playlist made in Nano, in its folder on the card (kCardFolder), with these changes. Only the two
+// folders below the card itself are made. 0 or the errno.
+inline int makeFile(const std::string& path, const std::vector<Edit>& edits, std::vector<Edit>* left,
+                    const std::function<bool(const std::string&)>& mounted = isMounted) {
+    const std::string dir = folderOf(path), folder = kCardFolder;
+    if (!inCardFolder(path)) return ENOENT;
+    const std::string card = dir.substr(0, dir.size() - folder.size() - 1);
+    if (!mounted(card)) return ENXIO;
+    for (size_t at = 0; at < folder.size(); at++) {
+        if (folder[at] != '/') continue;
+        const std::string made = card + "/" + folder.substr(0, at);
+        struct stat st;
+        if (mkdir(made.c_str(), 0775) != 0 && errno != EEXIST) return errno;
+        if (lstat(made.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return ENOTDIR;   // a link leads elsewhere
+    }
+    Playlist list("#EXTM3U\n", path);
+    *left = list.applyAll(edits);
+    return nanoshared::replaceFile(path, list.text(), 0664, true, true) ? 0 : (errno != 0 ? errno : EIO);
+}
+
 // Makes the changes in the file as it is now, not as the last scan saw it. The old file stays until the
 // new one is whole and on the disk; the new one has its owner and mode, and a link to a playlist stays a
 // link. 0, also when there was nothing to change, or the errno, with the file as it was. *left: the
 // changes the file cannot hold, which do not keep the others out of it. beforeCheck is for the tests:
-// what another program does while the new file goes to the disk.
+// what another program does while the new file goes to the disk. A file that is not there is made only for a
+// playlist made in Nano (Edit::Kind::Make), never one that was deleted; mounted is for the tests too.
 inline int writeEdits(const std::string& path, const std::vector<Edit>& edits, std::vector<Edit>* left,
-                      const std::function<void()>& beforeCheck = nullptr) {
+                      const std::function<void()>& beforeCheck = nullptr,
+                      const std::function<bool(const std::string&)>& mounted = isMounted) {
     for (int tries = 0; tries < 3; tries++) {
         std::string text, real;
         struct stat was = {};
-        if (const int err = readFile(path, &text, &was, &real)) return err;
+        if (const int err = readFile(path, &text, &was, &real)) {
+            const bool make = err == ENOENT && std::any_of(edits.begin(), edits.end(), [](const Edit& e) {
+                return e.kind == Edit::Kind::Make;
+            });
+            return make ? makeFile(path, edits, left, mounted) : err;
+        }
         if (real.empty()) return EIO;
         Playlist list(text, path);
         *left = list.applyAll(edits);

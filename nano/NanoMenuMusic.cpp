@@ -28,6 +28,7 @@
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
 #include "NanoMenuAccent.h"   // menuaccent::kOriginal
 #include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play; the worker's queue
+#include "NanoPlatform.h"     // the card the playlists are on
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
@@ -190,7 +191,7 @@ bool NanoMenu::loadMusicConfig() {
             if (const njson::Value* es = p.find("m3uChanges"); es && es->isArray() && !pl.m3uPath.empty())
                 for (const auto& e : es->arr) {
                     const int kind = e.isObject() ? e.getInt("kind", -1) : -1;
-                    if (kind < 0 || kind > (int)nanom3u::Edit::Kind::Move) continue;
+                    if (kind < 0 || kind > (int)nanom3u::Edit::Kind::Make) continue;
                     nanom3u::Edit ed;
                     ed.kind = (nanom3u::Edit::Kind)kind;
                     ed.file = e.getString("file");
@@ -457,7 +458,8 @@ bool NanoMenu::parseM3u(const std::string& m3uPath, NanoMenu::MusicPlaylist& out
     }
     out.m3uPath = m3uPath;
     out.name = stripExt(baseName(m3uPath));
-    return !out.files.empty() || entries.empty();
+    // In Nano's own folder on a card it is a playlist, though its songs may be on another device only.
+    return !out.files.empty() || entries.empty() || nanom3u::inCardFolder(m3uPath);
 }
 
 // A track in the folder of an .m3u that lists it is shown by that playlist, not in its album too. Tracks
@@ -512,6 +514,7 @@ void NanoMenu::musicScanAsync() {
     }
     mMusicScanPending = mFeOp != nullptr;   // files that are being copied now: once more after it
     mMusicScanRunning = true;
+    mMusicScanCard = musicPlaylistFolder();
     MusicM3uEdits unsaved;
     for (const auto& p : mMusicPlaylists) if (!p.unsaved.empty()) unsaved[p.m3uPath] = p.unsaved;
     // Copied here, not by the worker: the render thread replaces both lists meanwhile (a drain, a
@@ -643,6 +646,7 @@ void NanoMenu::musicDrainScanResults() {
     if (stillThere) mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);
     if (nanom3u::mergeScan(&mMusicPlaylists, std::move(m3uPlaylists), scanSeq, mMusicDeleted))
         musicHideInAlbums(mMusicTracks, mMusicPlaylists);
+    musicPlaylistsToCard();
     for (auto it = mMusicDeleted.begin(); it != mMusicDeleted.end();)   // the next scan began after these
         it = it->second <= scanSeq ? mMusicDeleted.erase(it) : std::next(it);
     saveMusicConfig();
@@ -940,12 +944,45 @@ void NanoMenu::musicRemoveFolder(int idx) {
 // ---------------------------------------------------------------------------
 // Playlists (mpCreatePlaylist / mpAddTracksToPlaylist).
 // ---------------------------------------------------------------------------
-void NanoMenu::musicCreatePlaylist(const std::string& name) {
-    if (name.empty()) return;
-    for (const auto& p : mMusicPlaylists) if (p.name == name) return;   // dedup by name
+// Where playlists made in Nano are kept (LIBRARY-FORMAT.md 4.22): on the card the emulators' files are on, so
+// that they go with it to another device. "" with no card to write to, and on a device that keeps its files to
+// itself (Android, until the user moves the emulators' files or ES-DE to a card): then in nano_music.json. The
+// playlists a card has are shown either way.
+std::string NanoMenu::musicPlaylistFolder() {
+    const nanoplat::Volumes::EmulatorCard card = nanoplat::get().volumes->emulatorCard();
+    if (card.path.empty() || card.readOnly) return std::string();
+    if (nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) && !emuSdMode() &&
+        esdeDataDir().compare(0, card.path.size() + 1, card.path + "/") != 0)
+        return std::string();
+    return card.path + "/" + nanom3u::kCardFolder;
+}
+
+// After a scan: the playlists that are only on the device go to the card's folder, if the scan has read it.
+void NanoMenu::musicPlaylistsToCard() {
+    if (mOverlayMode || mMusicCfgLoadErr) return;   // the home does it, and never without its own list
+    const std::string folder = musicPlaylistFolder();
+    if (folder.empty() || folder != mMusicScanCard) return;
+    char model[PROPERTY_VALUE_MAX] = {};
+    property_get("ro.product.model", model, "");
+    if (nanom3u::moveToFolder(&mMusicPlaylists, folder, model, &mMusicEditSeq))
+        musicHideInAlbums(mMusicTracks, mMusicPlaylists);
+}
+
+// The place of the playlist of that name in the list: one that is there, or a new one. -1 without a name.
+int NanoMenu::musicCreatePlaylist(const std::string& name) {
+    if (name.empty()) return -1;
+    const std::string folder = musicPlaylistFolder(), file = nanom3u::fileNameFor(name);
+    for (size_t i = 0; i < mMusicPlaylists.size(); i++) {
+        const MusicPlaylist& p = mMusicPlaylists[i];
+        if (p.name == name || (!folder.empty() && nanom3u::sameFileName(p.m3uPath, folder + file + ".m3u8")))
+            return (int)i;
+    }
     MusicPlaylist pl; pl.name = name;
+    if (!folder.empty()) nanom3u::giveFile(&pl, folder, file, &mMusicEditSeq);
     mMusicPlaylists.push_back(std::move(pl));
     saveMusicConfig();
+    musicWriteM3u(mMusicPlaylists.back());
+    return (int)mMusicPlaylists.size() - 1;
 }
 
 void NanoMenu::musicAddTrackToPlaylist(int plIdx, const std::string& file) {
@@ -1028,7 +1065,7 @@ void NanoMenu::musicM3uWritten(const std::string& m3uPath) {
 
 void NanoMenu::musicDeletePlaylist(int plIdx) {
     if (plIdx < 0 || plIdx >= (int)mMusicPlaylists.size()) return;
-    // A playlist made in Nano is only in nano_music.json. One that comes from an .m3u is read from it at
+    // A playlist kept on the device is only in nano_music.json. One that is an .m3u is read from it at
     // each scan, so the file goes too: on the playlists' writer, after a write that runs, which would make
     // the file again, and because a share may take long to answer. Until it has, the library keeps the
     // playlist, marked: if Nano ends first, it is not lost with the changes its file did not take.
@@ -2259,10 +2296,8 @@ void NanoMenu::mpPlChooserSelect() {
     if (file.empty()) return;
     if (sel == 0) {
         openOskForPassword("Enter a name for the playlist",
-            [this, file](const std::string& nm){ musicCreatePlaylist(nm);
-                // The one of that name, which may have been there before.
-                for (int i = 0; i < (int)mMusicPlaylists.size(); i++)
-                    if (mMusicPlaylists[i].name == nm) { musicAddTrackToPlaylist(i, file); break; } });
+            // The one of that name, which may have been there before.
+            [this, file](const std::string& nm){ musicAddTrackToPlaylist(musicCreatePlaylist(nm), file); });
         mOskPasswordMode = false; mOskPlaintext = true;   // a playlist name is plain text, not masked
     } else {
         int pl = sel - 1;
