@@ -81,6 +81,18 @@ class CogStartFolders(unittest.TestCase):
         self.assertEqual(sorted(self.files()), ["data/cog/localstorage/x", "data/cog/storage/salt"])
         self.assertFalse((self.root / "data/wpe").exists())
 
+    def test_what_has_a_newer_one_is_kept_out_of_the_games_sight(self):
+        """An older system ran after the move and made "wpe" again: the newer folder wins, the other goes under
+        Cog's, which games do not see."""
+        self.put("data/cog/localstorage/x", "data/cog/cookies.txt", "data/wpe/localstorage/x", "data/wpe/.hidden")
+        self.start()
+        after = {"data/cog/localstorage/x": "data/cog/localstorage/x", "data/cog/cookies.txt": "data/cog/cookies.txt",
+                 "data/cog/wpe/localstorage/x": "data/wpe/localstorage/x", "data/cog/wpe/.hidden": "data/wpe/.hidden"}
+        self.assertEqual(self.files(), after)
+        self.assertFalse((self.root / "data/wpe").exists())
+        self.start()
+        self.assertEqual(self.files(), after)
+
 
 if __name__ == "__main__":
     unittest.main()

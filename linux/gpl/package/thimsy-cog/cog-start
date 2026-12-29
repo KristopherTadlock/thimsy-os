@@ -24,12 +24,15 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/storage/.cache}"
 mkdir -p "$XDG_DATA_HOME/cog" "$XDG_CACHE_HOME/cog"
 # Before Cog's patch 0011 WebKit had folders of its own, named "wpe". Once: what sites stored
 # moves into Cog's (CacheStorage and HSTS, though WebKit has them in the cache folder), and the
-# kept pages, up to 100 MB, go (CU-DATA-ROOM-3).
+# kept pages, up to 100 MB, go (CU-DATA-ROOM-3). What has a newer one in Cog's folder already
+# (an older system ran in between) goes there as "wpe": nothing uses it, but games do not see it.
 for d in "$XDG_DATA_HOME/wpe"/* "$XDG_CACHE_HOME/wpe/CacheStorage" "$XDG_CACHE_HOME/wpe/HSTS"; do
 	case $d in "$XDG_DATA_HOME"/*) to=$XDG_DATA_HOME/cog ;; *) to=$XDG_CACHE_HOME/cog ;; esac
 	if [ -e "$d" ] && [ ! -e "$to/${d##*/}" ]; then mv "$d" "$to/" || :; fi
 done
-if [ -d "$XDG_DATA_HOME/wpe" ]; then rmdir "$XDG_DATA_HOME/wpe" || :; fi
+if [ -d "$XDG_DATA_HOME/wpe" ]; then
+	rmdir "$XDG_DATA_HOME/wpe" 2>/dev/null || mv "$XDG_DATA_HOME/wpe" "$XDG_DATA_HOME/cog/" || :
+fi
 rm -rf "$XDG_CACHE_HOME/wpe" || :
 rotation=$(( ${THIMSY_PANEL_ROTATION:-0} / 90 ))
 set -- cog --platform=drm \
