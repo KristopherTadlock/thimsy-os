@@ -17,6 +17,9 @@
 # answers, and Nano waits 30 s for this. If SSH is running, "D50ssh password"
 # puts it into /etc/shadow at once; otherwise D50ssh reads it when SSH next
 # starts.
+# Exit status: 0 done, 2 usage, 3 the published password on a release image
+# (Nano then says to choose another; thimsy-session's Debug module), 1 any
+# other failure.
 # Decision OA-3; docs/init.md has the details.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
@@ -24,9 +27,10 @@ SSH_DIR=$THIMSY_CONFIG/ssh
 HASH_FILE=$SSH_DIR/root.hash
 D50=$R/etc/init.d/deferred/D50ssh
 
+# die MESSAGE [STATUS]
 die() {
 	printf 'thimsy-ssh-passwd: %s\n' "$1" >&2
-	exit 1
+	exit "${2:-1}"
 }
 
 # ask PROMPT: PW_OUT is a line read from the terminal without echo.
@@ -112,7 +116,7 @@ salt=${public#\$6\$}
 salt=${salt%%\$*}
 h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512 -S "$salt") || die "cryptpw failed; nothing changed"
 if [ "$h" = "$public" ]; then
-	[ "$BUILD_PROP_OUT" = dev ] || die "that password is public: choose another; nothing changed"
+	[ "$BUILD_PROP_OUT" = dev ] || die "that password is public: choose another; nothing changed" 3
 	pw=
 	forget
 fi

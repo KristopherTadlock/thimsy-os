@@ -2250,6 +2250,12 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   only a key it locks the password (init.md, SSH; CU-FIRST-IMAGE-8).
   Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
   any network, asks nothing, and the credential rule is not enforced.
+- **The password.** `sys.thimsy.ssh.password` is `1` while `root.hash` holds a password of the
+  user's own, whatever keys there are, and `0` otherwise; it is published with the credential. It is
+  the value of Nano's Developer Options > Debugging Password (Set, Not Set), which sets another at
+  any time with the verb below, without asking for the old one (DECISIONS.md CU-DEBUG-PASSWORD).
+  With SSH running the new password counts from the next login; SSH is not restarted and open
+  sessions stay.
 - **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads
   the joined network from `wpa_supplicant`'s control socket (`STATUS`, every 5 s, on a
   non-blocking datagram socket bound to an abstract name; nothing is polled while it is off). A
@@ -2277,7 +2283,7 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
 | Verb | Does | Answer |
 |---|---|---|
 | `debug:password-set` | Looks again whether root has a credential (and publishes it). | `ok`; `error:no` |
-| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
+| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:public password` (its status 3: the published default, which a release image refuses; Nano then says to choose another); `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 

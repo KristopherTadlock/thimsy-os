@@ -835,7 +835,9 @@ the password (`*`) with a warning: keys still work. dropbear runs without
 `-s`, so password logins work on every image; release images still run no
 getty, so the password is in practice an SSH login only.
 
-`thimsy-ssh-passwd` sets it until Nano has the setting:
+Nano sets it when a debugging switch needs one, and at any time in Developer
+Options > Debugging Password (session.md, Debugging), both through
+`thimsy-ssh-passwd`:
 
 ```
 thimsy-ssh-passwd            asks twice on the terminal, without echo
@@ -853,6 +855,8 @@ once; SSH does not start again without one. An empty password, two different
 answers, or a `cryptpw` failure change nothing. `thimsy` is refused in a
 release image, and in a dev image it is the same as `--default`: a hash of it
 kept there would count as the user's own after an update to a release image.
+It exits with 3 for that refusal, 2 for a wrong call and 1 for any other
+failure. Open sessions stay when the password changes (CU-DEBUG-PASSWORD-3).
 
 **Local network only.** dropbear has no address list, so D50ssh runs it in
 inetd mode under BusyBox `tcpsvd`, which starts `ssh-gate dropbear -i ...`

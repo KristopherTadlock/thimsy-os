@@ -3886,7 +3886,7 @@ class TestSshPasswd(WorldCase):
                                  (["--stdin", "extra"], b"y\n", None)):
             with self.subTest(args=args, stdin=stdin, env=env):
                 r = self.passwd(*args, stdin=stdin, env=env, check=False)
-                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(r.returncode, (1, 2))   # not 3, the published password's
                 self.assertEqual(self.stored(), old)
 
     def test_a_release_image_never_takes_the_published_password(self) -> None:
@@ -3897,7 +3897,7 @@ class TestSshPasswd(WorldCase):
             if props:
                 self.w.write("usr/share/thimsy/build.props", props)
             r = self.passwd("--stdin", stdin=b"thimsy\n", check=False)
-            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual(r.returncode, 3)   # the session names it to Nano (Debug.h kPublicStatus)
             self.assertIn(b"public", r.stderr)
             self.assertEqual(self.stored(), old)
 
