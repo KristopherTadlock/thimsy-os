@@ -36,6 +36,8 @@
 
 #include <log/log.h>
 
+#include "NanoPlatform.h"
+
 namespace nanolinux {
 namespace screenshot {
 namespace {
@@ -171,11 +173,32 @@ bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& di
     return true;
 }
 
+std::string cardDir(const std::string& card) {
+    if (card.empty()) return std::string();
+    std::string dir = card;
+    for (const char* name : {"/Pictures", "/Screenshots"}) {
+        dir += name;
+        struct stat st;
+        if (lstat(dir.c_str(), &st) == 0 ? !S_ISDIR(st.st_mode) : errno != ENOENT) return std::string();
+    }
+    return dir;
+}
+
+bool saveInFirst(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::vector<std::string>& dirs, std::time_t when) {
+    for (const std::string& dir : dirs)
+        if (!dir.empty() && save(fd, w, h, stride, dir, when)) return true;
+    return false;
+}
+
 void saveAsync(int fd, uint32_t w, uint32_t h, uint32_t stride) {
     std::thread([fd, w, h, stride] {
         {
             std::lock_guard<std::mutex> lock(gWriterMu);
-            save(fd, w, h, stride, kDefaultDir, std::time(nullptr));
+            nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
+            const nanoplat::Volumes::EmulatorCard card =
+                volumes ? volumes->emulatorCard() : nanoplat::Volumes::EmulatorCard();
+            saveInFirst(fd, w, h, stride, {card.readOnly ? std::string() : cardDir(card.path), kDefaultDir},
+                        std::time(nullptr));
         }
         close(fd);
     }).detach();

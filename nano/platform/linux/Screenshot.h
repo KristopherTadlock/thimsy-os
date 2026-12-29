@@ -16,13 +16,14 @@
 
 // The Control Center Screenshot tile's writer (parity-09): the plane hook's picture of the game's
 // panel (RGBA8888 rows in a sealed memfd, display/DisplayOverlayPlane.h's `shot`) saved as
-// Android's tile saves it -- Pictures/Screenshots/Screenshot_YYYYMMDD_HHMMSS.png in internal
-// storage, no sound, no banner, failures logged only.
+// Android's tile saves it -- Pictures/Screenshots/Screenshot_YYYYMMDD_HHMMSS.png, no sound, no
+// banner, failures logged only. On the card, as saves are (CU-CARD-FILES-17); in internal storage with none.
 #pragma once
 
 #include <cstdint>
 #include <ctime>
 #include <string>
+#include <vector>
 
 namespace nanolinux {
 namespace screenshot {
@@ -42,7 +43,14 @@ std::string fileName(std::time_t when);
 // failure; the fd stays the caller's.
 bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& dir, std::time_t when);
 
-// save() into kDefaultDir on a worker thread, taking ownership of fd: the tap that asked for the
+// Where a picture goes on the card (Volumes::emulatorCard()'s path): Pictures/Screenshots; "" for none, or
+// where one of the two is a link, which on an ext4 card a game could have made to lead root elsewhere.
+std::string cardDir(const std::string& card);
+
+// save() into the first of the folders that takes it (a full card, one that has just gone).
+bool saveInFirst(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::vector<std::string>& dirs, std::time_t when);
+
+// saveInFirst() on the card, else in kDefaultDir, on a worker thread, taking ownership of fd: the tap that asked for the
 // shot never waits on the encode. The writers run one at a time: the plane's pending shot ends
 // when the hook answers, before the PNG is written, so a quick second tap's writer waits for the
 // first's.
