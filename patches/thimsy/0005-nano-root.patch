@@ -1,3 +1,1227 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
+index b44ae98de35..b95b52f35b4 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
+@@ -18,6 +18,8 @@
+ #define LOG_TAG "GammaOSNano"
+ 
+ #include <algorithm>
++#include <cctype>
++#include <climits>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdio>
+@@ -25,6 +27,7 @@
+ #include <mutex>
+ #include <string>
+ #include <thread>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <vector>
+ 
+@@ -39,7 +42,14 @@
+ #include "NanoMenuStrings.h"
+ #include "NanoMenuPS3.h"   // ps3:: dialog layout for the PS3-styled language step
+ #include "NanoI18n.h"      // trDyn() resource-file translations
++#include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
+ #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
++#include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
++#include "NanoPlatform.h"
++#include "NanoSetupRules.h"   // the installing page's states, the log's lines
++#include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
++#include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
++#include "platform/seams/SetupInstall.h"   // the installing step and provisioning marks (parity-01)
+ 
+ namespace android {
+ 
+@@ -67,8 +77,8 @@ static const TzDef kTimezones[] = {
+     {"America/Los_Angeles","GMT-08:00 Pacific Time (US & Canada)", -480,  34.1f, -118.2f},
+     {"America/Tijuana",    "GMT-08:00 Tijuana",                    -480,  32.5f, -117.0f},
+     {"America/Denver",     "GMT-07:00 Mountain Time (US & Canada)",-420,  39.7f, -104.99f},
+-    {"America/Chihuahua",  "GMT-07:00 Chihuahua",                  -420,  28.6f, -106.1f},
+     {"America/Chicago",    "GMT-06:00 Central Time (US & Canada)", -360,  41.9f,  -87.6f},
++    {"America/Chihuahua",  "GMT-06:00 Chihuahua",                  -360,  28.6f, -106.1f},   // since 2022
+     {"America/Mexico_City","GMT-06:00 Mexico City",                -360,  19.4f,  -99.1f},
+     {"America/New_York",   "GMT-05:00 Eastern Time (US & Canada)", -300,  40.7f,  -74.0f},
+     {"America/Bogota",     "GMT-05:00 Bogota",                     -300,   4.7f,  -74.1f},
+@@ -84,13 +94,13 @@ static const TzDef kTimezones[] = {
+     {"Europe/Dublin",      "GMT+00:00 Dublin",                        0,  53.3f,   -6.3f},
+     {"Europe/Lisbon",      "GMT+00:00 Lisbon",                        0,  38.7f,   -9.1f},
+     {"Atlantic/Reykjavik", "GMT+00:00 Reykjavik",                     0,  64.1f,  -21.9f},
+-    {"Africa/Casablanca",  "GMT+00:00 Casablanca",                    0,  33.6f,   -7.6f},
+     {"Europe/Paris",       "GMT+01:00 Paris",                        60,  48.9f,    2.4f},
+     {"Europe/Amsterdam",   "GMT+01:00 Amsterdam",                    60,  52.4f,    4.9f},
+     {"Europe/Berlin",      "GMT+01:00 Berlin",                       60,  52.5f,   13.4f},
+     {"Europe/Rome",        "GMT+01:00 Rome",                         60,  41.9f,   12.5f},
+     {"Europe/Madrid",      "GMT+01:00 Madrid",                       60,  40.4f,   -3.7f},
+     {"Europe/Stockholm",   "GMT+01:00 Stockholm",                    60,  59.3f,   18.1f},
++    {"Africa/Casablanca",  "GMT+01:00 Casablanca",                   60,  33.6f,   -7.6f},   // since 2018
+     {"Africa/Cairo",       "GMT+02:00 Cairo",                       120,  30.0f,   31.2f},
+     {"Europe/Athens",      "GMT+02:00 Athens",                      120,  38.0f,   23.7f},
+     {"Africa/Johannesburg","GMT+02:00 Johannesburg",                120, -26.2f,   28.0f},
+@@ -121,13 +131,6 @@ static const TzDef kTimezones[] = {
+ };
+ static const int kNumTimezones = sizeof(kTimezones) / sizeof(kTimezones[0]);
+ 
+-// ---------------------------------------------------------------------------
+-// Setup script log file path
+-// ---------------------------------------------------------------------------
+-
+-static const char* kSetupLogPath =
+-        "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
+-
+ // ---------------------------------------------------------------------------
+ // Lifecycle
+ // ---------------------------------------------------------------------------
+@@ -137,7 +140,8 @@ void NanoMenu::startSetupWizard() {
+     // Keep the display forced on for the whole wizard. On a framework-owned home (the RG DS
+     // never grabs input) PowerManager idles the panel off on the normal timeout, and the
+     // "waiting for Android services" step takes no user input, so the device would sleep
+-    // mid-setup. PowerManagerService.isNanoDisplayForcedOn honours this prop.
++    // mid-setup. PowerManagerService.isNanoDisplayForcedOn honours this prop
++    // (GammaosNanoScreenPin; the menu itself follows the normal timeout since test 44).
+     property_set("sys.gammaos.nano.setup_active", "1");
+     // Run the whole first-boot setup at the Max performance mode: the wizard shares the
+     // SoC with system_server coming up, setup.sh extracting and installing the app
+@@ -176,35 +180,46 @@ void NanoMenu::startSetupWizard() {
+     ALOGI("NanoMenu: setup wizard started");
+ }
+ 
+-void NanoMenu::finishSetupWizard() {
+-    // Mark provisioned via settings DB. Order matters: DEVICE_PROVISIONED
+-    // first (triggers AMS's watchDeviceProvisioning() ContentObserver, which
+-    // mirrors it to the persisted persist.sys.device_provisioned property --
+-    // that mirror is what lets a later boot into normal Android mode see this
+-    // device as already provisioned and skip its own SetupWizard), then
+-    // USER_SETUP_COMPLETE (unblocks permission grants and storage). Run
+-    // synchronously so the framework processes each change before the next
+-    // one lands.
+-    // These provisioning commands each fork a shell + a framework binary and, run
+-    // synchronously here, stalled the render/input thread ~1s (and underran the audio
+-    // track), so pressing "start" on the finish screen visibly froze the exit to the
+-    // home. Run them off the render thread instead, preserving their order (order
+-    // matters: DEVICE_PROVISIONED first -> AMS mirrors it to persist.sys.device_
+-    // provisioned; then USER_SETUP_COMPLETE unblocks grants/storage; the IME + lock
+-    // settings after). The device is already fully installed by this point, so nothing
+-    // on the UI path depends on these completing this frame.
++// Mark provisioned via settings DB. Order matters: DEVICE_PROVISIONED
++// first (triggers AMS's watchDeviceProvisioning() ContentObserver, which
++// mirrors it to the persisted persist.sys.device_provisioned property --
++// that mirror is what lets a later boot into normal Android mode see this
++// device as already provisioned and skip its own SetupWizard), then
++// USER_SETUP_COMPLETE (unblocks permission grants and storage), then the IME
++// and lock settings.
++// These commands each fork a shell + a framework binary and, run on the
++// render/input thread, stalled it ~1s (and underran the audio track), so
++// pressing "start" on the finish screen visibly froze the exit to the home.
++// The device is already fully installed by this point, so nothing on the UI
++// path depends on these completing this frame. Harmless when run twice.
++void NanoMenu::setupProvisionAsync() {
+     std::thread([]() {
+-        system("settings put global device_provisioned 1 2>/dev/null");
+-        system("settings put secure user_setup_complete 1 2>/dev/null");
+-        system("settings put secure tv_user_setup_complete 1 2>/dev/null");
++        nanoThreadNormalPriority();
++        // The platform's provisioning marks (Android's settings/locksettings commands, in
++        // order; nothing on Linux, where setup_done is the mark: parity-01).
++        const bool marked = nanoseam::setupinstall::markProvisioned();
+         // Re-apply the framework's default-enabled IME (stock SetupWizard would; nano
+         // bypasses it, so normal Android would otherwise boot with no IME enabled).
+-        // Also show the OSK even when a controller is misdetected as a hardware keyboard.
+-        system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
+-        system("ime reset 2>/dev/null");
+-        // Disable lockscreen (no swipe to unlock).
+-        system("locksettings clear --old \"\" 2>/dev/null");
++        nanoseam::keyboards::reset();
++        selectDefaultIme();   // after the reset, which would undo it
++        if (marked) property_set("persist.gammaos.nano.setup_provision", "0");
++        else ALOGW("NanoMenu: the device could not be marked provisioned; trying again at the next start");
+     }).detach();
++}
++
++// Once per start, with Android up: the marks a finished setup did not get to make.
++void NanoMenu::setupProvisionResume() {
++    if (!property_get_bool("persist.gammaos.nano.setup_provision", false)) return;
++    ALOGI("NanoMenu: setup finished before the device was marked provisioned; marking it now");
++    setupProvisionAsync();
++}
++
++void NanoMenu::finishSetupWizard() {
++    // The provisioning marks are still to be made: said before setup_done, so a power cut or a game
++    // started at once does not leave a finished setup on a device that is not provisioned (the next
++    // start makes them, setupProvisionResume).
++    property_set("persist.gammaos.nano.setup_provision", "1");
++    setupProvisionAsync();
+ 
+     // Fast-path property for next boot
+     property_set("persist.gammaos.nano.setup_done", "1");
+@@ -233,6 +248,8 @@ void NanoMenu::finishSetupWizard() {
+     mMenuState = MENU_MAIN;
+     mXmbMode = true;
+     property_set("persist.gammaos.nano.xmb_mode", "1");
++    mSearchActive = false;   // nothing typed during setup is a game search
++    mSearchResults.clear();
+     mDisplayDirty = true;
+ 
+     // Refresh the Applications + Games lists now that setup is complete: first-boot
+@@ -245,14 +262,10 @@ void NanoMenu::finishSetupWizard() {
+     loadInstalledApps();
+     mPs3CatsStale = true;
+     forceRescanAllSystems();
+-
+-    // The blocking system() calls above (settings/ime/locksettings) stall the
+-    // render/input thread long enough that nano's output AudioTrack underruns and
+-    // AudioFlinger tears it down; without a re-init all nano audio (nav SFX, menu
+-    // music) stays silent until the process is restarted. Re-arm the SFX engine
+-    // here, the same way the cold-boot disclaimer path does, so audio survives
+-    // setup completion on a fresh (factory-reset) device.
+-    mSfxPlayer.init();
++    // The emulators were installed while the wizard ran, after the home's start had looked for them: they get
++    // their ROM folders now, not after the first closed game or app.
++    hakuxFoldersFollow();
++    romSeedFollow();
+ 
+     ALOGI("NanoMenu: setup wizard finished, device provisioned");
+ }
+@@ -268,6 +281,15 @@ void NanoMenu::buildTimezoneList() {
+     // Read current timezone to pre-select it
+     char curTz[PROPERTY_VALUE_MAX] = {};
+     property_get("persist.sys.timezone", curTz, "UTC");
++    // Daylight Saving off sets a fixed Etc/GMT zone: the list shows the zone it stands for, when
++    // the remembered zone has that offset; otherwise the first row with it.
++    int etcOffMin = INT32_MAX;
++    if (!strncmp(curTz, "Etc/GMT", 7)) {
++        etcOffMin = curTz[7] ? -atoi(curTz + 7) * 60 : 0;   // Etc/GMT+7 is UTC-7
++        char olson[PROPERTY_VALUE_MAX] = {};
++        if (property_get("persist.gammaos.nano.tz_olson", olson, "") > 0 && tzStandardOffset(olson) == etcOffMin)
++            strlcpy(curTz, olson, sizeof(curTz));
++    }
+ 
+     mTzSelected = -1;
+     for (int i = 0; i < kNumTimezones; i++) {
+@@ -282,6 +304,14 @@ void NanoMenu::buildTimezoneList() {
+             mTzSelected = i;
+         }
+     }
++    // A saved zone that is not in the list (one found from the internet in setup) gets its row.
++    // The lookup has worked out the offset of the zone it found (two commands) already.
++    if (mTzSelected < 0 && strcmp(curTz, "UTC") != 0 && strncmp(curTz, "Etc/", 4) != 0) {
++        const bool found = mTzAutoState.load(std::memory_order_acquire) == 2 && mTzAutoId == curTz;
++        mTzSelected = tzRowFor(curTz, found ? mTzAutoOffMin : tzStandardOffset(curTz));
++    }
++    for (int i = 0; i < (int)mTzEntries.size() && mTzSelected < 0 && etcOffMin != INT32_MAX; i++)
++        if (mTzEntries[i].offsetMinutes == etcOffMin) mTzSelected = i;
+     // Fallback when the saved tz id is not in the list: prefer London (the web
+     // default), then index 0, so the globe always opens on a sensible location.
+     if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) {
+@@ -291,39 +321,199 @@ void NanoMenu::buildTimezoneList() {
+     }
+ }
+ 
++// A zone's standard offset in minutes, for placing a zone that is not in the list: the smaller of
++// its January and July offsets (daylight saving only ever adds). INT32_MAX when unknown.
++int NanoMenu::tzStandardOffset(const std::string& id) {
++    if (id.empty() || id.size() > 48) return INT32_MAX;
++    for (char c : id)
++        if (!isalnum((unsigned char)c) && c != '/' && c != '_' && c != '-' && c != '+') return INT32_MAX;
++    int off = INT32_MAX;
++    for (const char* when : {"1767225600", "1782864000"}) {   // 2026-01-01, 2026-07-01 UTC
++        std::string cmd = "TZ=" + id + " date -d @" + when + " +%z 2>/dev/null";
++        std::string z;
++        if (FILE* f = popen(cmd.c_str(), "r")) {
++            char buf[32] = {};
++            if (fgets(buf, sizeof(buf), f)) z = buf;
++            pclose(f);
++        }
++        if (z.size() >= 5 && (z[0] == '+' || z[0] == '-')) {
++            const int m = atoi(z.substr(1, 2).c_str()) * 60 + atoi(z.substr(3, 2).c_str());
++            off = std::min(off, z[0] == '-' ? -m : m);
++        }
++    }
++    return off;
++}
++
++// The list row for a zone. One that is not in the list (Phoenix, with no daylight saving, is not
++// Denver) gets its own row, after a row with the same standard offset (from the same region if
++// there is one), whose place on the globe it borrows. -1 when it cannot be placed.
++int NanoMenu::tzRowFor(const std::string& id, int stdOffMin) {
++    for (int i = 0; i < (int)mTzEntries.size(); i++)
++        if (mTzEntries[i].id == id) return i;
++    if (id.find('/') == std::string::npos || stdOffMin == INT32_MAX) return -1;
++    const std::string region = id.substr(0, id.find('/') + 1);
++    int nb = -1;
++    for (int i = 0; i < (int)mTzEntries.size() && nb < 0; i++)
++        if (mTzEntries[i].offsetMinutes == stdOffMin && mTzEntries[i].id.compare(0, region.size(), region) == 0) nb = i;
++    for (int i = 0; i < (int)mTzEntries.size() && nb < 0; i++)
++        if (mTzEntries[i].offsetMinutes == stdOffMin) nb = i;
++    int at = nb + 1;
++    if (nb < 0) {
++        at = 0;
++        while (at < (int)mTzEntries.size() && mTzEntries[at].offsetMinutes <= stdOffMin) at++;
++    }
++    TimezoneEntry e;
++    e.id = id;
++    std::string city = id.substr(id.rfind('/') + 1);
++    for (auto& c : city) if (c == '_') c = ' ';
++    const int a = std::abs(stdOffMin);
++    char lbl[96];
++    snprintf(lbl, sizeof(lbl), "GMT%c%02d:%02d %s", stdOffMin < 0 ? '-' : '+', a / 60, a % 60, city.c_str());
++    e.display = lbl;
++    e.offsetMinutes = stdOffMin;
++    if (nb >= 0) { e.lon = mTzEntries[nb].lon; e.lat = mTzEntries[nb].lat; }
++    else {   // no row at its offset: its own longitude (15 degrees an hour), a neighbour's latitude
++        e.lon = stdOffMin / 4.0f;
++        const int near = at < (int)mTzEntries.size() ? at : at - 1;
++        if (near >= 0) e.lat = mTzEntries[near].lat;
++    }
++    mTzEntries.insert(mTzEntries.begin() + at, e);
++    if (mTzSelected >= at) mTzSelected++;
++    return at;
++}
++
++// Online at the time zone step: set the clock from the internet and look the zone up from the
++// connection's IP address (ipapi.co, then ip-api.com; NanoSetupTzLookup.h), off the render thread.
++void NanoMenu::tzAutoDetectAsync() {
++    int st = mTzAutoState.load();
++    if (st == 1 || st == 2) return;   // running, or found: once per setup; a failure tries again
++    if (!mTzAutoState.compare_exchange_strong(st, 1)) return;
++    std::thread([this]() {
++        // Wi-Fi may still be connecting (the wizard can be left the moment it joins a network):
++        // give it a few seconds to come up, so the globe only opens when there is no connection.
++        constexpr int64_t kNetSettleMs = 5000;
++        for (const int64_t until = elapsedRealtime() + kNetSettleMs;
++             !setupOnline() && elapsedRealtime() < until;) {
++            usleep(250 * 1000);
++        }
++        mTzAutoClockSet = setClockFromInternet();
++        std::string id;
++        for (int attempt = 0; attempt < 2 && id.empty(); attempt++) {
++            if (attempt) {
++                if (!setupOnline()) break;
++                usleep(1500 * 1000);   // DNS can lag a fresh connection by a moment
++            }
++            id = tzlookup::lookup();   // ipapi.co, then ip-api.com, through the Http seam
++        }
++        if (id.empty()) { mTzAutoState = 3; return; }
++        mTzAutoOffMin = tzStandardOffset(id);
++        mTzAutoId = id;
++        ALOGI("NanoMenu: time zone from the internet connection: %s (standard offset %s), clock %s",
++              id.c_str(), mTzAutoOffMin == INT32_MAX ? "unknown" : std::to_string(mTzAutoOffMin).c_str(),
++              mTzAutoClockSet ? "set" : "not set");
++        mTzAutoState.store(2, std::memory_order_release);
++    }).detach();
++}
++
++// Render thread: select the found zone once (unless the user has already moved the cursor).
++void NanoMenu::tzAutoDetectTick() {
++    if (mTzAutoShown || mTzAutoState.load(std::memory_order_acquire) != 2 || mTzEntries.empty()) return;
++    mTzAutoShown = true;
++    const int best = tzRowFor(mTzAutoId, mTzAutoOffMin);
++    mTzAutoSel = best;
++    if (best < 0 || mTzUserMoved) return;
++    mTzSelected = best;
++    const TimezoneEntry& z = mTzEntries[best];
++    ps3globe::setTarget(z.lon * (float)M_PI / 180.0f, z.lat * (float)M_PI / 180.0f);
++    mDisplayDirty = true;
++}
++
++// The zone the setup step applies: the selected row (the found zone has a row of its own).
++std::string NanoMenu::tzSetupChoiceId() const {
++    if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) return std::string();
++    return mTzEntries[mTzSelected].id;
++}
++
++// The time zone chosen in setup sets the clock formats: a US zone (states and territories) gets
++// MM/DD/YYYY and the 12-hour clock, any other the defaults (DD/MM/YYYY, 24-hour).
++void NanoMenu::applySetupClockFormats(const std::string& tz) {
++    static const char* const kUsZones[] = {
++        "America/New_York", "America/Detroit", "America/Kentucky/", "America/Indiana/",
++        "America/Chicago", "America/Menominee", "America/North_Dakota/", "America/Denver",
++        "America/Boise", "America/Phoenix", "America/Los_Angeles", "America/Anchorage",
++        "America/Juneau", "America/Sitka", "America/Metlakatla", "America/Yakutat", "America/Nome",
++        "America/Adak", "America/Puerto_Rico", "America/St_Thomas", "Pacific/Honolulu", "Pacific/Guam",
++        "Pacific/Saipan", "Pacific/Pago_Pago", "US/",
++    };
++    bool us = false;
++    for (const char* z : kUsZones) {
++        const size_t n = strlen(z);
++        if (z[n - 1] == '/' ? tz.compare(0, n, z) == 0 : tz == z) { us = true; break; }
++    }
++    setSetupClockFormats(us ? 1 : 2, us ? 0 : 1);
++    ALOGI("NanoMenu: %s clock formats for %s", us ? "US" : "default", tz.c_str());
++}
++
++// dateIdx: 0 YYYY/MM/DD, 1 MM/DD/YYYY, 2 DD/MM/YYYY. timeIdx: 0 12-hour, 1 24-hour.
++void NanoMenu::setSetupClockFormats(int dateIdx, int timeIdx) {
++    mPs3DateFormatIdx = dateIdx;
++    property_set("persist.gammaos.nano.datetime.date_format", std::to_string(dateIdx).c_str());
++    applyTimeFormat(timeIdx == 0);
++}
++
++// The clock's format everywhere Nano keeps it: the XMB's Time Format row, the prop Nano's clocks
++// read, and the system's own (Android's time_12_24; on Linux clock12 is that setting). Setup, the
++// XMB's Time Format and the Settings tree's Use 24-Hour Format all set it here (CU-W40-C8-1).
++void NanoMenu::applyTimeFormat(bool h12) {
++    mPs3TimeFormatIdx = h12 ? 0 : 1;
++    property_set("persist.gammaos.nano.datetime.time_format", h12 ? "0" : "1");
++    property_set("persist.gammaos.nano.clock12", h12 ? "1" : "0");
++    nanoplat::get().actions->setTimeFormat(h12);
++}
++
++// A zone chosen in setup: the system time zone, and the clock formats that go with it.
++void NanoMenu::setupApplyTimezone(const std::string& tz) {
++    if (tz.empty()) return;
++    nanoplat::get().actions->setTimeZone(tz);
++    ALOGI("NanoMenu: timezone set to %s", tz.c_str());
++    applySetupClockFormats(tz);
++}
++
+ // ---------------------------------------------------------------------------
+ // Setup script
+ // ---------------------------------------------------------------------------
+ 
+ void NanoMenu::startSetupScript() {
+     if (mSetupScriptRunning) return;
+-
+-    // The setup.sh init service needs sys.boot_completed=1 AND real external storage.
+-    // setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch / emulator data). On some
+-    // platforms (Allwinner ceres) the emulated FUSE volume mounts several seconds after
+-    // boot_completed; firing setup.sh before that mount is served extracts into the empty
+-    // tmpfs placeholder vold leaves at /storage/emulated/0 and corrupts the install with
+-    // symlink / ENOENT errors. So the trigger (persist.gammaos.setupwizard_run=1) is deferred
+-    // to the log-tail thread until isQrRomStorageReady() passes; the UI shows the
+-    // "waiting for system" line until then.
++    if (mSetupLogThread.joinable()) mSetupLogThread.join();   // the failed run's, ended (Try Again)
++
++    // The platform's install step waits for the platform to be ready for it
++    // (setupinstall::ready, parity-01). On Android that is sys.boot_completed=1 AND real
++    // external storage: setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch /
++    // emulator data), and on some platforms (Allwinner ceres) the emulated FUSE volume
++    // mounts several seconds after boot_completed; firing setup.sh before that mount is
++    // served extracts into the empty tmpfs placeholder vold leaves at /storage/emulated/0
++    // and corrupts the install with symlink / ENOENT errors. On Linux it is rcD having
++    // begun the deferred boot work (D60firstboot). The start is deferred to the log-tail
++    // thread; the UI shows the "waiting for system" line until then.
+     {
+         std::lock_guard<std::mutex> lk(mSetupLogMutex);
+         mSetupLogLines.clear();
+         mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_BOOT_WAIT));
++        mSetupLogCount++;
+     }
+     mSetupLogScrollTop = 0;
+-    mSetupScriptDone = false;
++    mSetupResult = nanoseam::setupinstall::Result::Running;
++    mSetupLogLastMs = elapsedRealtime();
+     mSetupScriptDoneMs = 0;
+     mSetupScriptRunning = true;
+     mSetupLogExitRequested = false;
+ 
+-    // Clear previous run state. The actual trigger fires from the log-tail thread once boot
+-    // completion AND external-storage readiness are confirmed (see setupLogTailThreadFunc).
+-    property_set("persist.gammaos.setupwizard_done", "0");
+-    property_set("persist.gammaos.setupwizard_exit_code", "0");
+-    property_set("persist.gammaos.setupwizard_run", "0");
++    // Clear previous run state. The actual trigger fires from the log-tail thread once the
++    // platform is ready for it (see setupLogTailThreadFunc; parity-01).
++    nanoseam::setupinstall::reset();
+ 
+-    // Start log tail thread (waits for storage, triggers setup.sh, then tails the log)
++    // Start log tail thread (waits for readiness, starts the install step, tails its log)
+     mSetupLogThread = std::thread(&NanoMenu::setupLogTailThreadFunc, this);
+ }
+ 
+@@ -336,22 +526,44 @@ void NanoMenu::stopSetupLogThread() {
+ }
+ 
+ void NanoMenu::setupLogTailThreadFunc() {
++    nanoThreadNormalPriority();
++    using nanoseam::setupinstall::Result;
+     long pos = 0;
++    setuprules::LogLines log;
++    // What the log has gained since the last look; at the step's end, its last line too.
++    auto readLog = [&](bool last) {
++        std::vector<std::string> fresh;
++        const std::string logPath = nanoseam::setupinstall::logPath();
++        FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "re");
++        if (f) {
++            fseek(f, 0, SEEK_END);
++            if (ftell(f) < pos) { pos = 0; log.reset(); }   // begun again
++            fseek(f, pos, SEEK_SET);
++            char buf[4096];
++            for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0; pos += (long)n) log.add(buf, n, &fresh);
++            fclose(f);
++        }
++        if (last) log.end(&fresh);
++        if (fresh.empty()) return;
++        mSetupLogLastMs = elapsedRealtime();
++        std::lock_guard<std::mutex> lk(mSetupLogMutex);
++        mSetupLogCount += (int64_t)fresh.size();
++        setuprules::keepNewest(&mSetupLogLines, std::move(fresh));
++    };
+ 
+-    // Gate the setup.sh trigger on real external-storage readiness before firing it (see
+-    // startSetupScript). isPrimaryStorageReady() = the framework's ext_storage_ready signal +
+-    // a /storage/emulated/0/Android probe that tells the real FUSE mount apart from vold's
+-    // early tmpfs placeholder. (Deliberately not isQrRomStorageReady(): setup.sh only writes
+-    // primary /sdcard, so it must not couple to a stale Quick-Resume external-SD ROM path.)
+-    // Bounded so a storage failure still runs setup.sh (degraded) instead of hanging forever.
++    // Gate the install step on the platform's readiness (see startSetupScript). Android's
++    // ready() is boot_completed plus isPrimaryStorageReady(): the framework's
++    // ext_storage_ready signal + a /storage/emulated/0/Android probe that tells the real
++    // FUSE mount apart from vold's early tmpfs placeholder. (Deliberately not
++    // isQrRomStorageReady(): setup.sh only writes primary /sdcard, so it must not couple
++    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-start. Bounded so
++    // a readiness failure still runs the step (degraded) instead of hanging forever.
+     {
+         const int kStorageWaitMaxMs = 120000;   // 2 minute ceiling
+         int waited = 0;
+         for (;;) {
+             if (mSetupLogExitRequested) { mSetupScriptRunning = false; return; }
+-            char bd[PROPERTY_VALUE_MAX] = {};
+-            property_get("sys.boot_completed", bd, "0");
+-            if (strcmp(bd, "1") == 0 && isPrimaryStorageReady()) break;
++            if (nanoseam::setupinstall::ready()) break;
+             if (waited >= kStorageWaitMaxMs) {
+                 ALOGW("NanoMenu: external storage not ready after %d ms, "
+                       "running setup.sh anyway", waited);
+@@ -364,110 +576,156 @@ void NanoMenu::setupLogTailThreadFunc() {
+             std::lock_guard<std::mutex> lk(mSetupLogMutex);
+             mSetupLogLines.clear();
+             mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
++            mSetupLogCount++;
+         }
+-        // Storage is served: fire the init service now (0->1 edge matches the init trigger).
+-        property_set("persist.gammaos.setupwizard_run", "0");
+-        property_set("persist.gammaos.setupwizard_run", "1");
++        mSetupLogLastMs = elapsedRealtime();
++        // Ready: start the platform's install step now (Android fires setup.sh; Linux's
++        // deferred boot work runs by itself, and result() waits for its end).
++        nanoseam::setupinstall::start();
+         ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
+     }
+ 
+     while (!mSetupLogExitRequested) {
+-        // Check if script is done
+-        char done[PROPERTY_VALUE_MAX] = {};
+-        property_get("persist.gammaos.setupwizard_done", done, "0");
+-        if (strcmp(done, "1") == 0) {
+-            // Read any remaining log lines
+-            FILE* f = fopen(kSetupLogPath, "r");
+-            if (f) {
+-                fseek(f, pos, SEEK_SET);
+-                char line[1024];
+-                while (fgets(line, sizeof(line), f)) {
+-                    size_t len = strlen(line);
+-                    if (len > 0 && line[len - 1] == '\n') line[len - 1] = '\0';
+-                    if (strlen(line) > 0) {
+-                        std::lock_guard<std::mutex> lk(mSetupLogMutex);
+-                        mSetupLogLines.push_back(line);
+-                    }
+-                }
+-                fclose(f);
+-            }
+-            mSetupScriptDone = true;
++        Result r = nanoseam::setupinstall::result();
++        const bool ended = r == Result::Done || r == Result::Failed;
++        if (ended) {
++            // The exit code and the log's last lines may come a moment after the end.
++            usleep(250 * 1000);
++            r = nanoseam::setupinstall::result();
++        }
++        readLog(ended);
++        mSetupResult = r;
++        if (r == Result::Done || r == Result::Failed) {
+             mSetupScriptRunning = false;
+-            ALOGI("NanoMenu: setup script finished");
++            if (r == Result::Failed) ALOGE("NanoMenu: setup script failed (its log: %s)",
++                                           nanoseam::setupinstall::logPath().c_str());
++            else ALOGI("NanoMenu: setup script finished");
+             return;
+         }
++        usleep(250 * 1000); // 250ms
++    }
++}
+ 
+-        // Read new lines from log file
+-        FILE* f = fopen(kSetupLogPath, "r");
+-        if (f) {
+-            fseek(f, 0, SEEK_END);
+-            long len = ftell(f);
+-            if (len < pos) pos = 0;
+-
+-            if (len > pos) {
+-                fseek(f, pos, SEEK_SET);
+-                char line[1024];
+-                while (fgets(line, sizeof(line), f)) {
+-                    size_t slen = strlen(line);
+-                    if (slen > 0 && line[slen - 1] == '\n') line[slen - 1] = '\0';
+-                    if (strlen(line) > 0) {
+-                        std::lock_guard<std::mutex> lk(mSetupLogMutex);
+-                        mSetupLogLines.push_back(line);
+-                    }
+-                }
+-                pos = ftell(f);
+-            }
+-            fclose(f);
+-        }
++// The installing page's state (NanoSetupRules.h). Before the step starts (the page fading in) the
++// result is Running and the log quiet since now.
++setuprules::Page NanoMenu::setupInstallPage() const {
++    const int64_t last = mSetupLogLastMs.load();
++    return setuprules::page(mSetupResult.load(), last > 0 ? elapsedRealtime() - last : 0);
++}
+ 
+-        usleep(250 * 1000); // 250ms
++// A and Start on the installing page. A step that has not ended is no longer watched, so its page's
++// slower drawing (mSetupScriptRunning) does not stay for the rest of setup.
++void NanoMenu::setupInstallContinue() {
++    const setuprules::Page page = setupInstallPage();
++    if (!setuprules::mayContinue(page) || mSetupTransitioning) return;
++    if (page != setuprules::Page::Done) {
++        ALOGW("NanoMenu: setup goes on without a finished install step");
++        mSetupLogExitRequested = true;
++        mSetupScriptRunning = false;
+     }
++    advanceSetupStep();
+ }
+ 
+ // ---------------------------------------------------------------------------
+ // Transitions
+ // ---------------------------------------------------------------------------
+ 
++// With Wi-Fi on, Wi-Fi leads to the date and time found from the internet, which the user confirms
++// (or changes the zone on the globe and comes back); it falls through to the globe when no
++// connection comes up (tzAutoDetectAsync waits a few seconds for one). With Wi-Fi off it leads
++// straight to the globe. On a device without Wi-Fi (Cap::Wifi) its page is left out, both ways.
+ void NanoMenu::advanceSetupStep() {
+     if (mSetupTransitioning) return;
+     int next = (int)mSetupStep + 1;
++    if (mSetupStep == SETUP_WIFI) next = setupWifiOn() ? SETUP_DATETIME : SETUP_TIMEZONE;
++    else if (mSetupStep == SETUP_DATETIME) next = SETUP_INSTALLING;
++    else if (mSetupStep == SETUP_TIMEZONE && mSetupTzFromDt) next = SETUP_DATETIME;
++    // The microSD and BIOS steps only with a card in; the moves only when one was turned on.
++    // An install step still running keeps the emulators' files to itself: no moves then.
++    else if (mSetupStep == SETUP_INSTALLING)
++        next = sdCardRoot().empty() || !setuprules::mayMoveFiles(mSetupResult.load()) ? SETUP_FINISH : SETUP_SDCARD;
++    else if (mSetupStep == SETUP_SDCARD) next = (mSetupSdEsde || mSetupSdEmu) ? SETUP_SDMOVE : SETUP_BIOS;
++    // The BIOS step installs from the card's folder by default: not when the card has gone.
++    if (next == SETUP_BIOS && sdCardRoot().empty()) next = SETUP_FINISH;
++    next = setuprules::skipWifiPage(next, nanoplat::get().has(nanoplat::Cap::Wifi), SETUP_WIFI, SETUP_TIMEZONE);
+     if (next >= SETUP_STEP_COUNT) return;
+-
+-    // Do not enter the Wi-Fi (Internet Connection) step until the system has finished booting.
+-    // That step runs the real cmd-wifi scan/connect, which needs WifiService up, and that only
+-    // happens at sys.boot_completed=1. Hold on the current step and auto-advance the moment boot
+-    // completes (renderSetupWizard polls mSetupWifiWaitPending) so the user never lands on a
+-    // Wi-Fi step that cannot scan.
+-    if (next == SETUP_WIFI) {
+-        char bd[PROPERTY_VALUE_MAX] = {0};
+-        property_get("sys.boot_completed", bd, "0");
+-        if (bd[0] != '1') { mSetupWifiWaitPending = true; return; }
+-    }
+-    mSetupWifiWaitPending = false;
+-
+-    mSetupTransitioning = true;
+-    mSetupTransitionTarget = (SetupWizardStep)next;
+-    mSetupTransitionAlpha = 1.0f;
+-    mSetupSlideOffset = 0.0f;
++    // Keep ES-DE on the microSD card: this setup's choice, done later for a card it could not use.
++    if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());
++    else if (mSetupStep == SETUP_SDCARD) esdeSdWant(mSetupSdEsde ? sdCardRoot() : std::string());
++    if (next != SETUP_TIMEZONE) mSetupTzFromDt = false;
++    setupGoTo((SetupWizardStep)next);
+ }
+ 
+ void NanoMenu::goBackSetupStep() {
+     if (mSetupTransitioning) return;
+     if (mSetupStep == SETUP_WELCOME) return;
+     if (mSetupStep == SETUP_INSTALLING) return; // can't go back during install
+-    if (mSetupStep == SETUP_FINISH) return;
++    if (mSetupStep >= SETUP_SDCARD) return;      // the steps after it (moves, BIOS) are not undone
+ 
+     int prev = (int)mSetupStep - 1;
++    if (mSetupStep == SETUP_TIMEZONE) prev = mSetupTzFromDt ? SETUP_DATETIME : SETUP_WIFI;
++    else if (mSetupStep == SETUP_DATETIME) prev = SETUP_WIFI;
++    prev = setuprules::skipWifiPage(prev, nanoplat::get().has(nanoplat::Cap::Wifi), SETUP_WIFI, SETUP_LANGUAGE);
++    mSetupTzFromDt = false;
++    setupGoTo((SetupWizardStep)prev, true);
++}
++
++void NanoMenu::setupGoTo(SetupWizardStep step, bool back) {
++    mSetupTransitionBack = back;
+     mSetupTransitioning = true;
+-    mSetupTransitionTarget = (SetupWizardStep)prev;
++    mSetupTransitionTarget = step;
+     mSetupTransitionAlpha = 1.0f;
+     mSetupSlideOffset = 0.0f;
+ }
+ 
++bool NanoMenu::setupOnline() {
++    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
++    std::lock_guard<std::mutex> lk(mNetStateMutex);
++    return mWifiLevel == kWifiLevel_Connected;
++}
++
++// The status poll lags a connection made a moment ago, so a network the wizard just joined can
++// still read as disconnected here: any Wi-Fi that is on may be about to come up. A cable needs
++// no Wi-Fi.
++bool NanoMenu::setupWifiOn() {
++    if (!nanoplat::get().net->wiredAddresses().ip.empty()) return true;
++    std::lock_guard<std::mutex> lk(mNetStateMutex);
++    return mWifiLevel == kWifiLevel_Connected || mWifiRadioOn;
++}
++
++// Render thread, on the Date and Time screen: apply the zone found from the internet once, or, if
++// none was found after all, move on to the globe.
++void NanoMenu::setupDateTimeTick() {
++    if (mSetupTransitioning || mSetupStep != SETUP_DATETIME) return;
++    const int st = mTzAutoState.load(std::memory_order_acquire);
++    if (st == 3) { mSetupTzFromDt = false; setupGoTo(SETUP_TIMEZONE); return; }
++    if (st != 2 || mSetupDtApplied) return;
++    mSetupDtApplied = true;
++    const int row = tzRowFor(mTzAutoId, mTzAutoOffMin);
++    mTzAutoSel = row;
++    if (row >= 0) mTzSelected = row;
++    setupApplyTimezone(mTzAutoId);
++    mDisplayDirty = true;
++}
++
++// Left/Right, or a tap, on a row: the zone opens the globe, a format takes its next (previous)
++// value. A and Start continue (the footer's A Continue), as on every setup page: no Continue row.
++void NanoMenu::setupDateTimeCycle(int dir) {
++    if (!mSetupDtApplied || !setupPageSettled()) return;   // still looking, or fading in
++    if (mSetupDtSel == 0) {
++        mSetupTzFromDt = true;
++        setupGoTo(SETUP_TIMEZONE);
++        return;
++    }
++    if (mSetupDtSel == 1) setSetupClockFormats((mPs3DateFormatIdx + 3 + dir) % 3, mPs3TimeFormatIdx);
++    else if (mSetupDtSel == 2) setSetupClockFormats(mPs3DateFormatIdx, 1 - mPs3TimeFormatIdx);
++    mDisplayDirty = true;
++}
++
+ void NanoMenu::updateSetupTransition() {
+     if (!mSetupTransitioning) return;
+ 
+-    bool forward = (int)mSetupTransitionTarget > (int)mSetupStep;
++    bool forward = !mSetupTransitionBack;
+     float speed = 0.08f;
+ 
+     mSetupTransitionAlpha -= speed;
+@@ -476,7 +734,11 @@ void NanoMenu::updateSetupTransition() {
+ 
+     if (mSetupTransitionAlpha <= 0.0f) {
+         // Switch step at midpoint, then fade in
++        // The globe is not drawn again: its maps and target (about 10 MB) go before the installing step,
++        // which is short of memory on a 1 GB device.
++        if (mSetupStep == SETUP_TIMEZONE) ps3globe::shutdown();
+         mSetupStep = mSetupTransitionTarget;
++        if (mSetupStep != SETUP_BIOS) mBiosDlgSetup = false;
+ 
+         // Trigger step-specific actions
+         if (mSetupStep == SETUP_WIFI) {
+@@ -499,6 +761,38 @@ void NanoMenu::updateSetupTransition() {
+             mMenuState = MENU_SETUP_WIZARD;
+             buildTimezoneList();
+             beginTzGlobeFade();
++            // (Re)select the found zone on the rebuilt list; from the Date and Time screen it is
++            // already applied, and the list opens on the zone in use.
++            mTzAutoShown = mSetupTzFromDt;
++            if (mSetupTzFromDt) mTzAutoSel = tzRowFor(mTzAutoId, mTzAutoOffMin);
++            mTzUserMoved = false;
++            tzAutoDetectAsync();
++        } else if (mSetupStep == SETUP_DATETIME) {
++            mMenuState = MENU_SETUP_WIZARD;
++            mSetupDtSel = 0;
++            tzAutoDetectAsync();
++        } else if (mSetupStep == SETUP_SDCARD) {
++            mMenuState = MENU_SETUP_WIZARD;
++            mSetupSdSel = 0;
++            // A card with an ES-DE folder: its library is the one to use, so ES-DE starts On.
++            const std::string sd = sdCardRoot();
++            struct stat st;
++            const bool esde = !sd.empty() && stat((sd + "/ES-DE").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++            if (esde && !mSetupSdHasEsde) mSetupSdEsde = true;
++            mSetupSdHasEsde = esde;
++            // A card with emulator files (a reinstall, another Thimsy's card): they are the ones to use.
++            const bool emu = !sd.empty() && stat((sd + "/emulator_config").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++            if (emu && !mSetupSdHasEmu) mSetupSdEmu = true;
++            mSetupSdHasEmu = emu;
++        } else if (mSetupStep == SETUP_SDMOVE) {
++            mMenuState = MENU_SETUP_WIZARD;
++            mSetupMovePhase = 0;
++            mSetupMoveDoneMs = 0;
++            mSetupMoveCancel = false;
++            mSdMoveAutoNote.clear();
++        } else if (mSetupStep == SETUP_BIOS) {
++            mMenuState = MENU_SETUP_WIZARD;
++            biosDialogOpen(true);
+         } else {
+             mMenuState = MENU_SETUP_WIZARD;
+         }
+@@ -530,19 +824,31 @@ void NanoMenu::handleSetupSelect() {
+         // A in WiFi mode is handled by the WiFi screen
+         handleWifiScreenSelect();
+         break;
++    case SETUP_DATETIME:
++        // A continues (the footer's A Continue); while still looking it does nothing. Not while the
++        // page fades in: a second press meant for the page before would skip this one.
++        if (mSetupDtApplied && setupPageSettled()) advanceSetupStep();
++        break;
+     case SETUP_TIMEZONE:
+         // A selects the highlighted timezone and advances
+-        if (!mTzEntries.empty()) {
+-            char cmd[256];
+-            snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s",
+-                     mTzEntries[mTzSelected].id.c_str());
+-            system(cmd);
+-            ALOGI("NanoMenu: timezone set to %s", mTzEntries[mTzSelected].id.c_str());
+-        }
++        if (!mTzEntries.empty()) setupApplyTimezone(tzSetupChoiceId());
+         advanceSetupStep();
+         break;
+     case SETUP_INSTALLING:
+-        // Can't skip, wait for completion
++        // Can't skip, wait for completion; once done, A continues (the footer's Continue). It also
++        // does after a failure, or when nothing has happened for a long time.
++        setupInstallContinue();
++        break;
++    case SETUP_SDCARD:
++        // A continues with the options as they are (Left/Right or a tap change them). Not while the
++        // page fades in: a second press meant for the installing step's end would skip the choice.
++        if (setupPageSettled()) advanceSetupStep();
++        break;
++    case SETUP_SDMOVE:
++        if (mSetupMovePhase == 4) advanceSetupStep();
++        break;
++    case SETUP_BIOS:
++        biosDlgSelect();
+         break;
+     case SETUP_FINISH:
+         finishSetupWizard();
+@@ -573,11 +879,19 @@ void NanoMenu::handleSetupBack() {
+         }
+         goBackSetupStep();
+         break;
++    case SETUP_DATETIME:
+     case SETUP_TIMEZONE:
+         goBackSetupStep();
+         break;
+     case SETUP_INSTALLING:
+-        // Can't go back during install
++        // Can't go back during install; after a failure B tries again (the footer's Try Again).
++        if (setuprules::mayRetry(setupInstallPage())) startSetupScript();
++        break;
++    case SETUP_SDMOVE:
++        setupSdMoveCancel();   // the footer's Cancel, while the moves can still be
++        break;
++    case SETUP_BIOS:
++        biosDlgBack();
+         break;
+     case SETUP_FINISH:
+         // No going back from finish
+@@ -588,6 +902,7 @@ void NanoMenu::handleSetupBack() {
+ }
+ 
+ void NanoMenu::handleSetupUp() {
++    if (mSetupTransitioning) return;   // the page is leaving with the choice made on it
+     switch (mSetupStep) {
+     case SETUP_LANGUAGE:
+         if (mLangSelected > 0) mLangSelected--;
+@@ -595,6 +910,9 @@ void NanoMenu::handleSetupUp() {
+     case SETUP_WIFI:
+         handleWifiScreenUp();
+         break;
++    case SETUP_DATETIME:
++        if (mSetupDtSel > 0) mSetupDtSel--;
++        break;
+     case SETUP_TIMEZONE:
+         tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
+         break;
+@@ -603,12 +921,19 @@ void NanoMenu::handleSetupUp() {
+         if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
+         break;
+     }
++    case SETUP_SDCARD:
++        if (mSetupSdSel > 0) mSetupSdSel--;
++        break;
++    case SETUP_BIOS:
++        biosDlgNav(-1);
++        break;
+     default:
+         break;
+     }
+ }
+ 
+ void NanoMenu::handleSetupDown() {
++    if (mSetupTransitioning) return;
+     switch (mSetupStep) {
+     case SETUP_LANGUAGE:
+         if (mLangSelected < LOCALE_COUNT - 1) mLangSelected++;
+@@ -616,6 +941,9 @@ void NanoMenu::handleSetupDown() {
+     case SETUP_WIFI:
+         handleWifiScreenDown();
+         break;
++    case SETUP_DATETIME:
++        if (mSetupDtSel < 2) mSetupDtSel++;
++        break;
+     case SETUP_TIMEZONE:
+         tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
+         break;
+@@ -626,6 +954,12 @@ void NanoMenu::handleSetupDown() {
+         if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
+         break;
+     }
++    case SETUP_SDCARD:
++        if (mSetupSdSel < 1) mSetupSdSel++;
++        break;
++    case SETUP_BIOS:
++        biosDlgNav(1);
++        break;
+     default:
+         break;
+     }
+@@ -658,18 +992,28 @@ void NanoMenu::handleSetupStart() {
+             advanceSetupStep();
+         }
+         break;
++    case SETUP_DATETIME:
++        // Confirms what was found; while still looking, skips to the globe. Not while fading in.
++        if (!setupPageSettled()) break;
++        if (mSetupDtApplied) advanceSetupStep();
++        else setupGoTo(SETUP_TIMEZONE);
++        break;
+     case SETUP_TIMEZONE:
+         // Apply selected timezone before advancing
+-        if (!mTzEntries.empty()) {
+-            char cmd[256];
+-            snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s",
+-                     mTzEntries[mTzSelected].id.c_str());
+-            system(cmd);
+-        }
++        if (!mTzEntries.empty()) setupApplyTimezone(tzSetupChoiceId());
+         advanceSetupStep();
+         break;
+     case SETUP_INSTALLING:
+-        if (mSetupScriptDone) advanceSetupStep();
++        setupInstallContinue();
++        break;
++    case SETUP_SDCARD:
++        if (setupPageSettled()) advanceSetupStep();   // with the options as they are
++        break;
++    case SETUP_SDMOVE:
++        if (mSetupMovePhase == 4) advanceSetupStep();
++        break;
++    case SETUP_BIOS:
++        if (mBiosDlgMode == BIOS_REPORT) biosDlgSelect();
+         break;
+     case SETUP_FINISH:
+         finishSetupWizard();
+@@ -732,47 +1076,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
+ 
+ void NanoMenu::renderSetupWizard() {
+     updateSetupTransition();
+-    // Debug/test hook: jump straight to a setup step for on-device 1:1 screenshot
+-    // verification. `setprop sys.gammaos.nano.setup_step_jump <n>` (0=welcome ..
+-    // installing/finish). Does NOT start setup.sh, so the installing screen shows
+-    // the animated (running) progress bar. Self-clears; no effect when empty.
+-    {
+-        char sj[PROPERTY_VALUE_MAX] = {0};
+-        if (property_get("sys.gammaos.nano.setup_step_jump", sj, "") > 0 && sj[0]) {
+-            property_set("sys.gammaos.nano.setup_step_jump", "");
+-            int s = atoi(sj);
+-            if (s >= 0 && s < SETUP_STEP_COUNT) {
+-                mSetupStep = (SetupWizardStep)s;
+-                mSetupTransitioning = false;
+-                mSetupTransitionAlpha = 1.0f;
+-                mSetupSlideOffset = 0.0f;
+-                mSetupScriptPending = false;
+-            }
+-        }
+-    }
+     // DSi theme: paint the DSi background + dim/blue behind the whole wizard first, so every
+     // step (the XMB-forced Wi-Fi/Bluetooth net wizard, and the language/timezone/installing/
+     // finish steps below) sits on the DSi backdrop instead of the PS3 wave. The net-wizard
+     // steps early-return through renderNetWizard() below, so this must run before them.
+     if (mNdsTheme) renderSetupNdsBackdrop();
+ 
+-    // A "next" into the Wi-Fi step is deferred until the system finishes first-boot setup: the
+-    // Wi-Fi wizard runs a real scan/connect that cannot work before sys.boot_completed. While
+-    // waiting, show an XMB-style "please wait" progress screen (reusing the net-wizard chrome), and
+-    // auto-advance into Wi-Fi the instant boot completes, with no second press.
+-    if (mSetupWifiWaitPending) {
+-        char bd[PROPERTY_VALUE_MAX] = {0};
+-        property_get("sys.boot_completed", bd, "0");
+-        if (bd[0] == '1') {
+-            mSetupWifiWaitPending = false;
+-            mPs3WizActive = false;          // drop the wait screen
+-            advanceSetupStep();             // now enters SETUP_WIFI and starts the real net wizard
+-        } else {
+-            if (!mPs3WizActive) startSetupBootWaitScreen();  // WK_PROGRESS net-wizard page (enum is file-local to NanoMenuPS3Menu.cpp)
+-            renderNetWizard();
+-            return;
+-        }
+-    }
++    setupDateTimeTick();
+ 
+     // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
+     // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
+@@ -830,13 +1140,14 @@ void NanoMenu::renderSetupWizard() {
+ 
+     // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
+     // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
+-    // (reported 2026-09-27), and there is nothing left to decide on this screen. Pressing
+-    // Start still continues at once.
+-    if (mSetupStep == SETUP_INSTALLING && mSetupScriptDone && !mSetupTransitioning) {
++    // (reported 2026-09-27), and there is nothing left to decide on this screen. The hint is
++    // A now, as on the other setup pages; A or Start still continues at once.
++    // A step that failed or is slow has a message to read and waits for the press.
++    if (mSetupStep == SETUP_INSTALLING && !mSetupTransitioning && setuprules::continuesByItself(setupInstallPage())) {
+         const int64_t now = elapsedRealtime();
+         if (mSetupScriptDoneMs == 0) mSetupScriptDoneMs = now;
+         else if (now - mSetupScriptDoneMs >= 10000) {
+-            ALOGI("NanoMenu: setup script finished 10 s ago, continuing to the finish screen");
++            ALOGI("NanoMenu: setup script finished 10 s ago, continuing");
+             mSetupScriptDoneMs = 0;
+             advanceSetupStep();
+         }
+@@ -863,8 +1174,12 @@ void NanoMenu::renderSetupWizard() {
+     case SETUP_LANGUAGE:   renderSetupLanguage();      break;
+     case SETUP_WELCOME:    renderSetupWelcome();       break;
+     case SETUP_WIFI:       renderSetupWifiStep();      break;
++    case SETUP_DATETIME:   renderSetupDateTime();      break;
+     case SETUP_TIMEZONE:   renderSetupTimezone();      break;
+     case SETUP_INSTALLING: renderSetupInstalling();    break;
++    case SETUP_SDCARD:     renderSetupSdCard();        break;
++    case SETUP_SDMOVE:     renderSetupSdMove();        break;
++    case SETUP_BIOS:       renderSetupBios();          break;
+     case SETUP_FINISH:     renderSetupFinish();        break;
+     default: break;
+     }
+@@ -933,6 +1248,20 @@ void NanoMenu::renderSetupWelcome() {
+          "T\xC3\xBCrk\xC3\xA7""e"},
+         {"Cze\xC5\x9B\xC4\x87",
+          "Polski"},
++        {"\xCE\x93\xCE\xB5\xCE\xB9\xCE\xB1 \xCF\x83\xCE\xB1\xCF\x82",
++         "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC"},
++        {"\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D",
++         "\xD7\xA2\xD7\x91\xD7\xA8\xD7\x99\xD7\xAA"},
++        {"\xE0\xB8\xAA\xE0\xB8\xA7\xE0\xB8\xB1\xE0\xB8\xAA\xE0\xB8\x94\xE0\xB8\xB5",
++         "\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2"},
++        {"Hej",
++         "Dansk"},
++        {"Hei",
++         "Suomi"},
++        {"Hej",
++         "Svenska"},
++        {"Hei",
++         "Norsk bokm\xC3\xA5l"},
+     };
+     static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
+ 
+@@ -1040,7 +1369,8 @@ void NanoMenu::renderSetupWelcome() {
+     // Pulsing "Press A to begin" at the bottom
+     float promptScale = 1.8f * sf;
+     float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
+-    const char* prompt = tr(STR_SETUP_PRESS_A);
++    const std::string promptText = tr(STR_SETUP_PRESS_A);
++    const char* prompt = promptText.c_str();
+     float promptW = measureText(prompt, promptScale);
+     float promptX = ((float)mWidth - promptW) / 2.0f;
+     float promptY = (float)mHeight - 80.0f * sf;
+@@ -1088,6 +1418,7 @@ void NanoMenu::renderSetupWifiStep() {
+     // Setup footer
+     float footScale = 1.3f * sf;
+     const char* footer = tr(STR_SETUP_WIFI_FOOTER);
++    footScale *= rowfit::shrinkLine(mWidth, measureText(footer, footScale));
+     float footW = measureText(footer, footScale);
+     drawText(footer, ((float)mWidth - footW) / 2.0f,
+              (float)mHeight - 70.0f * sf, footScale,
+@@ -1103,11 +1434,113 @@ void NanoMenu::renderSetupTimezone() {
+     renderTimezoneGlobe();
+ }
+ 
++// Online: the date and time set from the internet, the time zone found from the connection, and the
++// clock formats that go with it, for the user to confirm or change. The same PS3 dialog layout as
++// the installing step.
++void NanoMenu::renderSetupDateTime() {
++    float alpha = mSetupTransitionAlpha;
++    { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
++      lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
++    float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
++    const float S = ps3::gScale / ui;
++    const float offX = ps3::gFrameX + (ps3::gFrameW - S * ps3::XCF(ps3::VW)) * 0.5f
++                     + mSetupSlideOffset;
++    const float offY = ps3::gFrameY + ps3::gFrameH * 0.5f - S * (ps3::VH * 0.5f);
++    auto X  = [&](float vx) { return S * vx + offX; };
++    auto XC = [&](float vx) { return S * ps3::XCF(vx) + offX; };
++    auto Y  = [&](float vy) { return S * vy + offY; };
++    auto DS = [&](float v)  { return S * v; };
++    const float fb = ps3DlgFontBoost();
++    auto FS = [&](float px) { return S * px * fb / 16.0f; };
++    const float VW = ps3::VW;
++    const float innerTop = 199.0f, innerBot = 880.0f;
++
++    int   savedMode  = mTextOutlineMode;
++    float savedRatio = mTextOutlineRatio;
++    mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
++
++    ps3DlgText("Date and Time", X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
++    float divLw = fmaxf(1.0f, DS(1.0f));
++    drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
++    drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
++
++    const bool found = mTzAutoState.load(std::memory_order_acquire) == 2 && mSetupDtApplied;
++    if (!found) {
++        static const char* const kDots[] = {"", ".", "..", "..."};
++        std::string msg = std::string(trDyn("Getting the date and time from the internet")) +
++                          kDots[(elapsedRealtime() / 400) % 4];
++        ps3DlgText(msg.c_str(), XC(VW * 0.5f), Y(540.0f), FS(22.0f), 0.9f, 0.9f, 0.95f, alpha, 1);
++        drawSetupFooter({{2, "Skip"}}, S, offX, offY, alpha);
++        mDisplayDirty = true;
++        mTextOutlineMode = savedMode;
++        mTextOutlineRatio = savedRatio;
++        return;
++    }
++
++    // The clock as it now reads, in the chosen formats.
++    time_t now = time(nullptr);
++    struct tm lt; localtime_r(&now, &lt);
++    char date[32], clock[80];
++    const int y = lt.tm_year + 1900, mo = lt.tm_mon + 1, d = lt.tm_mday;
++    if (mPs3DateFormatIdx == 0)      snprintf(date, sizeof(date), "%04d/%02d/%02d", y, mo, d);
++    else if (mPs3DateFormatIdx == 1) snprintf(date, sizeof(date), "%02d/%02d/%04d", mo, d, y);
++    else                             snprintf(date, sizeof(date), "%02d/%02d/%04d", d, mo, y);
++    if (mPs3TimeFormatIdx == 0)
++        snprintf(clock, sizeof(clock), "%d:%02d %s", lt.tm_hour % 12 ? lt.tm_hour % 12 : 12, lt.tm_min,
++                 trDyn(lt.tm_hour < 12 ? "AM" : "PM"));
++    else
++        snprintf(clock, sizeof(clock), "%02d:%02d", lt.tm_hour, lt.tm_min);
++    std::string big = std::string(date) + "   " + clock;
++    ps3DlgText(big.c_str(), XC(VW * 0.5f), Y(innerTop + 120.0f), FS(40.0f), 1, 1, 1, alpha, 1);
++    ps3DlgText(mTzAutoClockSet ? "Set from your internet connection. Is this right?"
++                               : "The time zone was found from your internet connection, but the clock could not be set.",
++               XC(VW * 0.5f), Y(innerTop + 175.0f), FS(18.0f), 0.75f, 0.78f, 0.82f, alpha, 1);
++
++    static const char* const kDateFmts[] = {"YYYY/MM/DD", "MM/DD/YYYY", "DD/MM/YYYY"};
++    static const char* const kTimeFmts[] = {"12-Hour Clock", "24-Hour Clock"};
++    char tzNow[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.sys.timezone", tzNow, "");
++    std::string zone = tzNow;
++    for (const TimezoneEntry& e : mTzEntries)
++        if (e.id == tzNow) { zone = e.display; break; }
++    struct Row { const char* label; std::string value; };
++    const Row rows[3] = {
++        {"Time Zone", zone},
++        {"Date Format", trDyn(kDateFmts[std::clamp(mPs3DateFormatIdx, 0, 2)])},
++        {"Time Format", trDyn(kTimeFmts[std::clamp(mPs3TimeFormatIdx, 0, 1)])},
++    };
++    const float rowFs = FS(22.0f), rowTop = innerTop + 280.0f, rowStep = 72.0f;
++    const float lx = XC(220.0f), rx = XC(VW - 220.0f);
++    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
++    for (int i = 0; i < 3; i++) {
++        const float by = rowTop + i * rowStep;
++        const bool sel = i == mSetupDtSel;
++        if (sel) drawQuad(XC(180.0f), Y(by - 42.0f), XC(VW - 180.0f) - XC(180.0f), DS(60.0f), 1, 1, 1, 0.14f * alpha);
++        if (touch) mTouch.tap(TouchRect{XC(180.0f), Y(by - 48.0f), XC(VW - 180.0f) - XC(180.0f), DS(rowStep)},
++                              [this, i]() {   // a tap picks the row and changes it, as Right does
++            if (!mSetupWizardActive || mSetupStep != SETUP_DATETIME) return;
++            mSetupDtSel = i;
++            setupDateTimeCycle(1);
++        });
++        const float a = alpha * (sel ? 1.0f : 0.8f);
++        ps3DlgText(rows[i].label, lx, Y(by), rowFs, 0.78f, 0.78f, 0.82f, a, 0);
++        std::string v = rows[i].value;
++        if (sel) v = "< " + v + " >";   // Left/Right change it (the zone: the globe)
++        ps3DlgText(v.c_str(), rx, Y(by), rowFs, 1, 1, 1, a, 2);
++    }
++
++    // The setup footer: A continues, B goes back (no Continue row: setupui-1, setupui-2).
++    drawSetupFooter({{0, "Continue"}, {1, "Back"}}, S, offX, offY, alpha);
++
++    mTextOutlineMode = savedMode;
++    mTextOutlineRatio = savedRatio;
++}
++
+ void NanoMenu::renderSetupInstalling() {
+     float alpha = mSetupTransitionAlpha;
+     // PS3 fullscreen-dialog layout (1:1 with the Wireless / Bluetooth wizard):
+     // a left title with top/bottom dividers, the configuration log in the body,
+-    // and a Start-Continue footer hint once the script finishes.
++    // and the setup footer's A Continue once the script finishes.
+     { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
+       lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
+     float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
+@@ -1131,8 +1564,10 @@ void NanoMenu::renderSetupInstalling() {
+     mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
+ 
+     // Header: title + dividers.
+-    const char* title = mSetupScriptDone ? tr(STR_SETUP_INSTALL_DONE)
+-                                         : tr(STR_SETUP_INSTALL_TITLE);
++    const setuprules::Page page = setupInstallPage();
++    const char* title = page == setuprules::Page::Done     ? tr(STR_SETUP_INSTALL_DONE)
++                        : page == setuprules::Page::Failed ? "Configuration Incomplete"
++                                                           : tr(STR_SETUP_INSTALL_TITLE);
+     ps3DlgText(title, X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
+     float divLw = fmaxf(1.0f, DS(1.0f));
+     drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
+@@ -1150,9 +1585,9 @@ void NanoMenu::renderSetupInstalling() {
+     const float logTopV = innerTop + 46.0f, logRowV = 28.0f;
+     float availV = (innerBot - 26.0f) - logTopV;
+     int visibleRows = (int)(availV / logRowV); if (visibleRows < 4) visibleRows = 4;
+-    size_t curLines;
+-    { std::lock_guard<std::mutex> lk(mSetupLogMutex); curLines = mSetupLogLines.size(); }
+-    if ((int)curLines != mSetupLogRowsForLines || maxLogW != mSetupLogRowsForW) {
++    int64_t curLines;
++    { std::lock_guard<std::mutex> lk(mSetupLogMutex); curLines = mSetupLogCount; }
++    if (curLines != mSetupLogRowsForLines || maxLogW != mSetupLogRowsForW) {
+         std::vector<std::string> tail;
+         {
+             std::lock_guard<std::mutex> lk(mSetupLogMutex);
+@@ -1188,7 +1623,7 @@ void NanoMenu::renderSetupInstalling() {
+             }
+             if (!cur.empty()) mSetupLogRows.push_back({cur, kind});
+         }
+-        mSetupLogRowsForLines = (int)curLines;
++        mSetupLogRowsForLines = curLines;
+         mSetupLogRowsForW = maxLogW;
+     }
+     int totalRows = (int)mSetupLogRows.size();
+@@ -1204,13 +1639,21 @@ void NanoMenu::renderSetupInstalling() {
+                    lfs, r, g, b, alpha * 0.92f, 0);
+     }
+ 
+-    // Footer: Start-Continue once done, otherwise a centred "Please wait..." with a
+-    // marching indeterminate progress bar underneath it (Windows-XP / Android-boot
++    // Footer: A Continue once done (the setup footer), or, after a failure (B tries again) or when
++    // nothing has happened for a long time, with a line that says so. Otherwise a centred
++    // "Please wait..." with a marching indeterminate progress bar underneath it (Windows-XP / Android-boot
+     // style: a small group of blocks that slides left -> right and loops), so the
+     // user can see setup is alive and not stalled.
+-    float hintY = Y(909.0f);
+-    if (mSetupScriptDone) {
+-        ps3DlgHintG(XC(VW * 0.5f), 2, "Continue", hintY, S, alpha);
++    if (page == setuprules::Page::Failed) {
++        drawSetupFooter({{0, "Continue"}, {1, "Try Again"}}, S, offX, offY, alpha);
++        ps3DlgText("Something went wrong, so some games or apps may be missing.", XC(VW * 0.5f), Y(946.0f),
++                   FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
++    } else if (page == setuprules::Page::Slow) {
++        drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
++        ps3DlgText("This is taking longer than expected. You can keep waiting, or continue.", XC(VW * 0.5f),
++                   Y(946.0f), FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
++    } else if (page == setuprules::Page::Done) {
++        drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
+         // Countdown to the automatic continue (see renderSetupWizard), so the screen says what
+         // happens next instead of waiting on a glyph the user may not recognise.
+         if (mSetupScriptDoneMs > 0) {
+@@ -1300,6 +1743,7 @@ void NanoMenu::renderSetupLanguage() {
+     // list (1:1 with the Settings -> System Language picker). renderLanguageList
+     // keeps the native names verbatim, so the English row stays "English".
+     nanoSetLocale((NanoLocale)mLangSelected);
++    followCjkFace();
+     renderLanguageList(tr(STR_SETUP_LANG_TITLE), mSetupTransitionAlpha);
+ }
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
 index 16b7b371a8b..2702c61a613 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
@@ -21637,10 +22861,10 @@ index 00000000000..2a7dcaac6f6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
 new file mode 100644
-index 00000000000..e59181d7157
+index 00000000000..d0655d3a462
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,176 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21661,6 +22885,8 @@ index 00000000000..e59181d7157
 +// raise on the chord's press (sys.gammaos.nano.qs_summon); the button map shows alone over the
 +// game, so its raise skips the XMB's lists and GPU working set and the map draws at once.
 +#pragma once
++
++#include <initializer_list>
 +
 +namespace android {
 +namespace overlayraise {
@@ -21691,6 +22917,10 @@ index 00000000000..e59181d7157
 +// long, at a low priority; the raise then finds it built, and a raise that comes early builds only what
 +// is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
 +// size: the set is about 60 to 100 MB), and given back when it runs short.
++//
++// Nano's home on an ES-DE theme builds the same menu the same way (kHomePace): it draws none of it, and
++// on Linux it is a new process after every game, so its first Quick Menu took over a second (RG ARC-D,
++// 2026-12-28). There the "app" is the home standing still, and only until the menu is built.
 +class Ahead {
 + public:
 +    static constexpr int kSettleMs = 2000;       // after the app's picture is up (its own loading is over)
@@ -21703,13 +22933,34 @@ index 00000000000..e59181d7157
 +    static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
 +    static constexpr long kDropMb = 120;         // below this the set is given back
 +
++    // What differs at the home. It has settled already when it may build (homeReadyMs).
++    struct Pace {
++        int settleMs;
++        int sliceMs;
++        int extraRest;
++        long buildMb;
++    };
++    static constexpr Pace kGamePace{kSettleMs, kSliceMs, kExtraRest, kBuildMb};
++    static constexpr Pace kHomePace{0, 4, 1, 220};
++
 +    enum class Do { Nothing, Part, Drop };
++
++    Ahead() = default;
++    explicit Ahead(const Pace& pace) : pace_(pace) {}
 +
 +    // A park: whether the set stays (freeMb -1: not known, so no).
 +    static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 +
 +    // The overlay parked (again): the app settles anew, and a set given back may be built again.
-+    void parked() { *this = Ahead(); }
++    void parked() { *this = Ahead(pace_); }
++
++    // The menu is opened: what is left of it is finished with less RAM free than a start needs, down to
++    // kDropMb, and after a Drop too. The next pass looks at the RAM first.
++    void opened() {
++        begun_ = true;
++        gone_ = false;
++        ramMs_ = 0;
++    }
 +
 +    // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
 +    // built. freeMb() is asked only when a look is due.
@@ -21720,7 +22971,7 @@ index 00000000000..e59181d7157
 +            readyMs_ = -1;
 +            return Do::Nothing;
 +        }
-+        if (readyMs_ < 0) readyMs_ = nowMs + kSettleMs;
++        if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
 +        if (nowMs < readyMs_) return Do::Nothing;
 +        if (nowMs >= ramMs_) {
 +            const long mb = freeMb();
@@ -21730,7 +22981,7 @@ index 00000000000..e59181d7157
 +                return Do::Drop;
 +            }
 +            if (left && !begun_) {
-+                if (mb < kBuildMb) return Do::Nothing;   // looked at again later
++                if (mb < pace_.buildMb) return Do::Nothing;   // looked at again later
 +                begun_ = true;
 +                ramMs_ = nowMs + kRamCheckMs;
 +            }
@@ -21742,25 +22993,51 @@ index 00000000000..e59181d7157
 +    // extra: the slice was of the text pre-warm, which a raise does without and which is the GPU's biggest
 +    // share (a job for each glyph): the game keeps four fifths of the time.
 +    void ran(long long startMs, long long endMs, bool extra = false) {
-+        const long long took = (endMs > startMs ? endMs - startMs : 0) * (extra ? kExtraRest : 1);
++        const long long took = (endMs > startMs ? endMs - startMs : 0) * (extra ? pace_.extraRest : 1);
 +        partMs_ = endMs + (took > kRestMs ? took : kRestMs);
 +    }
++
++    int sliceMs() const { return pace_.sliceMs; }
 +
 +    // How long the parked loop may sleep (idleMs: what it sleeps by itself).
 +    long long waitMs(long long nowMs, bool left, long long idleMs) const {
 +        // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
-+        if (gone_ || !left || !begun_ || readyMs_ < 0) return idleMs;
++        if (gone_ || !left || readyMs_ < 0) return idleMs;
++        // Not begun: up in time for the end of the settling, but not again and again while RAM is short.
++        if (!begun_ && nowMs >= readyMs_) return idleMs;
 +        const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
 +        return w < 1 ? 1 : w < idleMs ? w : idleMs;
 +    }
 +
 + private:
++    Pace pace_ = kGamePace;
 +    long long readyMs_ = -1;   // when the app has settled; -1: its picture is not up yet
 +    long long ramMs_ = 0;      // the next look at the free RAM
 +    long long partMs_ = 0;     // the next slice
 +    bool begun_ = false;       // there was RAM to build
 +    bool gone_ = false;        // given back: nothing more until the next park
 +};
++
++// When an ES-DE home has stood still long enough to build the menu: a second after its first frame, and
++// 400 ms after the last key or touch, or 3 s where the theme moves by itself (pictures that slide in, a
++// marquee: over by then, or there to stay).
++constexpr int kHomeUpMs = 1000;
++constexpr int kHomeStillMs = 400;
++constexpr int kHomeMovingMs = 3000;
++inline long long homeReadyMs(long long firstFrameMs, long long lastInputMs, bool moves) {
++    const long long up = firstFrameMs + kHomeUpMs;
++    const long long still = lastInputMs + (moves ? kHomeMovingMs : kHomeStillMs);
++    return up > still ? up : still;
++}
++
++// How long ago an input event was stamped: evdev stamps in the real time, a feed of Nano's own in the
++// monotonic one. 0 where the stamp is neither's (none at all, or the clock was set meanwhile).
++inline long long eventAgeMs(long long stampMs, long long realNowMs, long long monoNowMs) {
++    constexpr long long kMostMs = 5000;
++    for (const long long now : {realNowMs, monoNowMs})
++        if (now >= stampMs && now - stampMs <= kMostMs) return now - stampMs;
++    return 0;
++}
 +
 +}  // namespace overlayraise
 +}  // namespace android
@@ -58078,10 +59355,10 @@ index 857edadb1e6..6d9170815f4 100644
      // opaque by construction and would re-occlude the app. Cut straight to the scrim-aware renderEsde
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoThreadPriority.h b/frameworks/base/cmds/gammaos-nano/NanoThreadPriority.h
 new file mode 100644
-index 00000000000..8db06f69eda
+index 00000000000..560f398ec91
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoThreadPriority.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,60 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -58104,6 +59381,7 @@ index 00000000000..8db06f69eda
 +
 +#include <pthread.h>
 +#include <sched.h>
++#include <stddef.h>
 +#include <sys/resource.h>
 +#include <sys/syscall.h>
 +#include <unistd.h>
@@ -58122,6 +59400,23 @@ index 00000000000..8db06f69eda
 +    sp.sched_priority = 0;
 +    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
 +    setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 0);
++}
++
++// Starts fn(arg) on a joinable thread with a small stack: Nano's memory is locked, stacks too. glibc
++// refuses a size its thread_local variables do not fit in (NanoPageLock.h), so the system's own size
++// comes last. 0, or why there is no thread.
++static inline int nanoSmallThread(pthread_t* thread, void* (*fn)(void*), void* arg) {
++    int rc = 0;
++    const size_t stacks[] = {512 * 1024, 1024 * 1024, 0};
++    for (const size_t stack : stacks) {
++        pthread_attr_t attr;
++        pthread_attr_init(&attr);
++        if (stack != 0) pthread_attr_setstacksize(&attr, stack);
++        rc = pthread_create(thread, &attr, fn, arg);
++        pthread_attr_destroy(&attr);
++        if (rc == 0) return 0;
++    }
++    return rc;
 +}
 +} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouch.cpp b/frameworks/base/cmds/gammaos-nano/NanoTouch.cpp
@@ -59506,1027 +60801,3 @@ index 00000000000..50773b496b4
 +}
 +
 +}  // namespace nanotrig
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-new file mode 100644
-index 00000000000..3eb7aa487c7
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-@@ -0,0 +1,838 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The emulators' saved L2/R2 key pins moved to the trigger axes (NanoTriggerPins.h has what and why).
-+
-+#include "NanoTriggerPins.h"
-+
-+#include "NanoOwnedFiles.h"
-+#include "NanoRaConfig.h"
-+
-+#include <errno.h>
-+#include <sys/stat.h>
-+
-+#include <algorithm>
-+#include <cctype>
-+#include <functional>
-+#include <initializer_list>
-+#include <iterator>
-+#include <map>
-+#include <utility>
-+
-+namespace android {
-+namespace trigpins {
-+namespace {
-+
-+using nanora::raListed;
-+using nanora::raOnAbsentVolume;
-+
-+const char* const kBom = "\xEF\xBB\xBF";
-+
-+struct Line {
-+    std::string body;
-+    std::string eol;   // "\n", "\r\n" or "" (the last line, with no end)
-+};
-+
-+std::vector<Line> splitLines(const std::string& t) {
-+    std::vector<Line> out;
-+    size_t pos = 0;
-+    while (pos < t.size()) {
-+        Line l;
-+        const size_t nl = t.find('\n', pos);
-+        if (nl == std::string::npos) {
-+            l.body = t.substr(pos);
-+            pos = t.size();
-+        } else {
-+            l.body = t.substr(pos, nl - pos);
-+            l.eol = "\n";
-+            pos = nl + 1;
-+            if (!l.body.empty() && l.body.back() == '\r') {
-+                l.body.pop_back();
-+                l.eol = "\r\n";
-+            }
-+        }
-+        out.push_back(std::move(l));
-+    }
-+    return out;
-+}
-+
-+std::string joinLines(const std::vector<Line>& lines) {
-+    std::string out;
-+    for (const auto& l : lines) out += l.body + l.eol;
-+    return out;
-+}
-+
-+std::string trim(const std::string& s) {
-+    const size_t a = s.find_first_not_of(" \t");
-+    if (a == std::string::npos) return std::string();
-+    return s.substr(a, s.find_last_not_of(" \t") - a + 1);
-+}
-+
-+bool isHeader(const std::string& body) {
-+    const std::string t = trim(body);
-+    return t.size() >= 2 && t.front() == '[' && t.back() == ']';
-+}
-+
-+// key = value, the value without its quotes. False for a line with none, or a comment.
-+bool keyValue(const std::string& body, std::string* key, std::string* value) {
-+    const size_t eq = body.find('=');
-+    if (eq == std::string::npos) return false;
-+    *key = trim(body.substr(0, eq));
-+    if (key->empty() || (*key)[0] == '#' || (*key)[0] == ';') return false;
-+    *value = trim(body.substr(eq + 1));
-+    if (value->size() >= 2 && value->front() == '"' && value->back() == '"') *value = value->substr(1, value->size() - 2);
-+    return true;
-+}
-+
-+bool allDigits(const std::string& s, size_t from, size_t to) {
-+    if (from >= to) return false;
-+    for (size_t i = from; i < to; i++)
-+        if (!isdigit((unsigned char)s[i])) return false;
-+    return true;
-+}
-+
-+std::vector<std::string> split(const std::string& s, char sep) {
-+    std::vector<std::string> out;
-+    size_t from = 0;
-+    for (;;) {
-+        const size_t at = s.find(sep, from);
-+        out.push_back(s.substr(from, at == std::string::npos ? std::string::npos : at - from));
-+        if (at == std::string::npos) return out;
-+        from = at + 1;
-+    }
-+}
-+
-+// ---- SharedPreferences XML entries ----
-+
-+struct Entry {
-+    bool found = false;
-+    size_t begin = 0, end = 0;   // its lines, with their line end
-+    std::string tag;             // int, boolean, string, set, ...
-+    std::string value;           // value="..." or a string's text
-+    std::vector<std::string> strings;   // a set's
-+    std::string eol;             // the line end after it
-+};
-+
-+bool blankAt(const std::string& t, size_t i) { return i < t.size() && isspace((unsigned char)t[i]); }
-+
-+// Whether pos is inside an XML comment.
-+bool inComment(const std::string& t, size_t pos) {
-+    const size_t open = t.rfind("<!--", pos);
-+    if (open == std::string::npos) return false;
-+    const size_t close = t.find("-->", open + 4);
-+    return close == std::string::npos || close > pos;
-+}
-+
-+Entry findEntry(const std::string& t, const std::string& name) {
-+    const std::string attr = "name=\"" + name + "\"";
-+    for (size_t pos = t.find(attr); pos != std::string::npos; pos = t.find(attr, pos + attr.size())) {
-+        if (pos == 0 || !blankAt(t, pos - 1) || inComment(t, pos)) continue;
-+        const size_t lt = t.rfind('<', pos);
-+        if (lt == std::string::npos) continue;
-+        const size_t gtBefore = t.find('>', lt);
-+        if (gtBefore != std::string::npos && gtBefore < pos) continue;
-+        size_t te = lt + 1;
-+        while (te < t.size() && isalpha((unsigned char)t[te])) te++;
-+        Entry e;
-+        e.tag = t.substr(lt + 1, te - lt - 1);
-+        if (e.tag.empty() || !blankAt(t, te)) continue;
-+        const size_t gt = t.find('>', pos);
-+        if (gt == std::string::npos) return Entry();
-+        size_t end;
-+        if (t[gt - 1] == '/') {
-+            end = gt + 1;
-+            const size_t v = t.find("value=\"", pos);
-+            if (v != std::string::npos && v < gt) {
-+                const size_t q = t.find('"', v + 7);
-+                if (q == std::string::npos || q > gt) return Entry();
-+                e.value = t.substr(v + 7, q - v - 7);
-+            }
-+        } else {
-+            const std::string close = "</" + e.tag + ">";
-+            const size_t c = t.find(close, gt);
-+            if (c == std::string::npos) return Entry();
-+            end = c + close.size();
-+            const std::string inner = t.substr(gt + 1, c - gt - 1);
-+            if (e.tag == "set") {
-+                for (size_t s = inner.find("<string>"); s != std::string::npos; s = inner.find("<string>", s)) {
-+                    const size_t f = inner.find("</string>", s);
-+                    if (f == std::string::npos) break;
-+                    e.strings.push_back(inner.substr(s + 8, f - s - 8));
-+                    s = f;
-+                }
-+            } else {
-+                e.value = inner;
-+            }
-+        }
-+        size_t b = lt;
-+        while (b > 0 && (t[b - 1] == ' ' || t[b - 1] == '\t')) b--;
-+        e.begin = b;
-+        size_t en = end;
-+        if (en < t.size() && t[en] == '\r') en++;
-+        if (en < t.size() && t[en] == '\n') en++;
-+        e.eol = t.substr(end, en - end);
-+        e.end = en;
-+        e.found = true;
-+        return e;
-+    }
-+    return Entry();
-+}
-+
-+std::string intLine(const std::string& name, const std::string& v) {
-+    return "    <int name=\"" + name + "\" value=\"" + v + "\" />";
-+}
-+std::string boolLine(const std::string& name, const std::string& v) {
-+    return "    <boolean name=\"" + name + "\" value=\"" + v + "\" />";
-+}
-+std::string stringLine(const std::string& name, const std::string& v) {
-+    return "    <string name=\"" + name + "\">" + v + "</string>";
-+}
-+std::string setLines(const std::string& name, const std::vector<std::string>& vals) {
-+    std::string out = "    <set name=\"" + name + "\">\n";
-+    for (const auto& v : vals) out += "        <string>" + v + "</string>\n";
-+    return out + "    </set>";
-+}
-+
-+// The entry `name` set to `line`: in its place, or as a new line before </map>. False when the text
-+// has no </map>.
-+bool putEntry(std::string* t, const std::string& name, const std::string& line) {
-+    const Entry e = findEntry(*t, name);
-+    if (e.found) {
-+        t->replace(e.begin, e.end - e.begin, line + (e.eol.empty() ? "\n" : e.eol));
-+        return true;
-+    }
-+    const size_t m = t->rfind("</map>");
-+    if (m == std::string::npos) return false;
-+    size_t b = m;
-+    while (b > 0 && ((*t)[b - 1] == ' ' || (*t)[b - 1] == '\t')) b--;
-+    t->insert(b, line + "\n");
-+    return true;
-+}
-+
-+// ---- the run ----
-+
-+bool absent(int err) { return err == ENOENT || err == ENOTDIR; }
-+
-+// A file's text, read as raEditFile reads it and never written: 0 or the errno.
-+int readText(const std::string& path, std::string* out) {
-+    return nanora::raEditFile(path, [out](std::string* t) {
-+        *out = *t;
-+        return false;
-+    });
-+}
-+
-+bool anyRunning(const Places& p, std::initializer_list<const char*> pkgs) {
-+    for (const char* pkg : pkgs)
-+        if (p.running.count(pkg)) return true;
-+    return false;
-+}
-+
-+// One emulator's one-time step over files: edit gets each file's text (and the file's path, for
-+// its notes). Absent files are skipped; recorded once at least one was there, none failed and the list
-+// was complete (list turns *complete false when it could not see everything: the files it did find are
-+// still edited, and the step is tried again). The list is made only when the step is to run: a
-+// recorded step reads and lists nothing.
-+Ran once(const Places& p, const std::string& id, bool running,
-+         const std::function<std::vector<std::string>(bool* complete)>& list,
-+         const std::function<bool(const std::string&, std::string*)>& edit, Result* r) {
-+    if (nanoowned::migrationDone(p.sidecar, id)) return Ran::kAlreadyDone;
-+    if (running) return Ran::kRunning;
-+    bool complete = true;
-+    const std::vector<std::string> files = list(&complete);
-+    bool any = false, failed = false;
-+    std::vector<std::string> done, written;
-+    for (const auto& f : files) {
-+        if (std::find(done.begin(), done.end(), f) != done.end()) continue;
-+        done.push_back(f);
-+        bool did = false;
-+        const int err = nanora::raEditFile(f, [&](std::string* t) {
-+            did = edit(f, t);
-+            return did;
-+        });
-+        if (absent(err)) continue;
-+        if (err) {
-+            failed = true;
-+            r->notes.push_back(f + ": could not be rewritten (" + std::to_string(err) + "); tried again");
-+            continue;
-+        }
-+        any = true;
-+        if (did) written.push_back(f);
-+    }
-+    r->changed.insert(r->changed.end(), written.begin(), written.end());
-+    if (failed || !complete) return Ran::kFailed;
-+    if (!any) return Ran::kNoFile;
-+    return nanoowned::recordMigration(p.sidecar, id, written) ? Ran::kDone : Ran::kFailed;
-+}
-+
-+// The sum of several steps' results (RetroArch's configs, Dolphin's folders).
-+Ran worse(Ran a, Ran b) {
-+    auto rank = [](Ran x) {
-+        switch (x) {
-+            case Ran::kFailed: return 4;
-+            case Ran::kRunning: return 3;
-+            case Ran::kDone: return 2;
-+            case Ran::kNoFile: return 1;
-+            case Ran::kAlreadyDone: return 0;
-+        }
-+        return 0;
-+    };
-+    return rank(a) >= rank(b) ? a : b;
-+}
-+
-+}  // namespace
-+
-+std::string retroarchStepId(const std::string& config) {
-+    return std::string(kRetroArchId) + ":" + config;
-+}
-+
-+std::string dolphinStepId(const std::string& configDir) {
-+    return std::string(kDolphinId) + ":" + configDir;
-+}
-+
-+AnalogTriggers seedlessAnalogTriggers(const std::string& configText) {
-+    const Entry e = findEntry(configText, "_AnalogTriggers");
-+    if (e.found && e.tag == "boolean" && e.value == "false") return AnalogTriggers::kOff;
-+    if (e.found && e.tag == "boolean" && e.value == "true") return AnalogTriggers::kOn;
-+    // Named, but not in a form this reads: not taken for unset.
-+    return configText.find("\"_AnalogTriggers\"") == std::string::npos ? AnalogTriggers::kOn : AnalogTriggers::kUnknown;
-+}
-+
-+bool retroarchPins(std::string* text) {
-+    std::vector<Line> lines = splitLines(*text);
-+    // Each setting's line, as RetroArch reads it: the first with its key; a later one means nothing.
-+    std::vector<nanora::CfgLine> read(lines.size());
-+    std::map<std::string, size_t> at;
-+    for (size_t i = 0; i < lines.size(); i++)
-+        if (nanora::cfgLine(lines[i].body, &read[i]) && !read[i].key.empty()) at.emplace(read[i].key, i);
-+    auto valueOf = [&](size_t i) { return lines[i].body.substr(read[i].begin, read[i].end - read[i].begin); };
-+    bool changed = false;
-+    std::vector<std::pair<size_t, Line>> inserts;
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        const std::string key = read[i].key;
-+        const auto first = at.find(key);
-+        if (first == at.end() || first->second != i) continue;
-+        const std::string val = valueOf(i);
-+        if (val != "104" && val != "105") continue;
-+        if (key.size() <= 10 || key.compare(0, 6, "input_") != 0 || key.compare(key.size() - 4, 4, "_btn") != 0) continue;
-+        const std::string base = key.substr(0, key.size() - 4);
-+        const std::string axisKey = base + "_axis";
-+        const auto it = at.find(axisKey);
-+        const std::string axisVal = it == at.end() ? std::string() : valueOf(it->second);
-+        if (!axisVal.empty() && axisVal != "nul") continue;   // the user's own axis bind: theirs
-+        // input_player<N>_<button>: a player's bind; any other input_<name>: a hotkey.
-+        static const std::string kPlayer = "input_player";
-+        size_t d = kPlayer.size();
-+        while (base.compare(0, kPlayer.size(), kPlayer) == 0 && d < base.size() && isdigit((unsigned char)base[d])) d++;
-+        const bool player = d > kPlayer.size() && d < base.size() && base[d] == '_';
-+        const std::string button = player ? base.substr(d + 1) : std::string();
-+        lines[i].body = nanora::cfgLineWith(lines[i].body, read[i], "nul");
-+        changed = true;
-+        // The trigger pins themselves: the pad's autoconfig gives L2/R2 (+6/+7 for the Xbox pad).
-+        if (player && ((button == "l2" && val == "104") || (button == "r2" && val == "105"))) continue;
-+        const std::string axis = val == "104" ? "+6" : "+7";
-+        if (it != at.end()) {
-+            lines[it->second].body = nanora::cfgLineWith(lines[it->second].body, read[it->second], axis);
-+        } else {
-+            inserts.push_back({i + 1, Line{axisKey + " = \"" + axis + "\"", lines[i].eol}});
-+            if (lines[i].eol.empty()) lines[i].eol = "\n";
-+        }
-+    }
-+    for (auto ins = inserts.rbegin(); ins != inserts.rend(); ++ins) lines.insert(lines.begin() + ins->first, ins->second);
-+    if (changed) *text = joinLines(lines);
-+    return changed;
-+}
-+
-+bool dolphinPins(std::string* text, const std::string& padName) {
-+    // "Android/<n>/<pad's name>", Dolphin's name for the pad.
-+    auto isPad = [&](const std::string& dev) {
-+        static const std::string kAndroid = "Android/";
-+        if (dev.compare(0, kAndroid.size(), kAndroid) != 0) return false;
-+        const size_t slash = dev.find('/', kAndroid.size());
-+        return slash != std::string::npos && allDigits(dev, kAndroid.size(), slash) && dev.substr(slash + 1) == padName;
-+    };
-+    auto control = [](const std::string& c) -> std::string {
-+        if (c == "Button L2") return "Axis 17+";
-+        if (c == "Button R2") return "Axis 18+";
-+        return std::string();
-+    };
-+    std::vector<Line> lines = splitLines(*text);
-+    std::vector<size_t> sectionOf(lines.size());
-+    std::map<size_t, std::string> device;   // section's first line -> its Device
-+    size_t sec = 0;
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        if (isHeader(lines[i].body)) sec = i + 1;
-+        sectionOf[i] = sec;
-+        std::string k, v;
-+        if (keyValue(lines[i].body, &k, &v) && k == "Device" && !device.count(sec)) device[sec] = v;
-+    }
-+    bool changed = false;
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        std::string& body = lines[i].body;
-+        const size_t eq = body.find('=');
-+        if (eq == std::string::npos || isHeader(body) || trim(body.substr(0, eq)) == "Device") continue;
-+        const auto dev = device.find(sectionOf[i]);
-+        const bool padSection = dev != device.end() && isPad(dev->second);
-+        std::string out = body.substr(0, eq + 1);
-+        size_t pos = eq + 1;
-+        bool did = false;
-+        for (;;) {
-+            const size_t a = body.find('`', pos);
-+            const size_t b = a == std::string::npos ? std::string::npos : body.find('`', a + 1);
-+            if (b == std::string::npos) break;
-+            std::string tok = body.substr(a + 1, b - a - 1);
-+            const size_t colon = tok.rfind(':');
-+            if (colon == std::string::npos) {
-+                const std::string c = control(tok);
-+                if (padSection && !c.empty()) { tok = c; did = true; }
-+            } else if (isPad(tok.substr(0, colon))) {
-+                const std::string c = control(tok.substr(colon + 1));
-+                if (!c.empty()) { tok = tok.substr(0, colon + 1) + c; did = true; }
-+            }
-+            out += body.substr(pos, a - pos) + "`" + tok + "`";
-+            pos = b + 1;
-+        }
-+        if (!did) continue;
-+        body = out + body.substr(pos);
-+        changed = true;
-+    }
-+    if (changed) *text = joinLines(lines);
-+    return changed;
-+}
-+
-+bool ppssppPins(std::string* text) {
-+    const bool bom = text->compare(0, 3, kBom) == 0;
-+    std::vector<Line> lines = splitLines(bom ? text->substr(3) : *text);
-+    bool in = false, changed = false;
-+    for (auto& l : lines) {
-+        if (isHeader(l.body)) {
-+            in = trim(l.body) == "[ControlMapping]";
-+            continue;
-+        }
-+        const size_t eq = l.body.find('=');
-+        if (!in || eq == std::string::npos) continue;
-+        size_t vs = eq + 1;
-+        while (vs < l.body.size() && (l.body[vs] == ' ' || l.body[vs] == '\t')) vs++;
-+        std::vector<std::string> out;
-+        bool did = false;
-+        for (const auto& raw : split(trim(l.body.substr(vs)), ',')) {
-+            const std::string tok = trim(raw);
-+            std::string mapped;
-+            bool replaced = false;
-+            for (const auto& part : split(tok, ':')) {   // PPSSPP's key combos: a:b
-+                std::string p = part;
-+                if (p == "10-104") { p = "10-4034"; replaced = true; }   // L2 key -> LTRIGGER+ (4000 + 2 * 17)
-+                else if (p == "10-105") { p = "10-4036"; replaced = true; }   // R2 key -> RTRIGGER+
-+                mapped += p + ":";
-+            }
-+            mapped.pop_back();   // split gives at least one part
-+            if (replaced) {
-+                did = true;
-+                if (std::find(out.begin(), out.end(), mapped) != out.end()) continue;   // the axis is there already
-+            }
-+            out.push_back(replaced ? mapped : tok);
-+        }
-+        if (!did) continue;
-+        std::string v;
-+        for (size_t i = 0; i < out.size(); i++) v += (i ? "," : "") + out[i];
-+        l.body = l.body.substr(0, vs) + v;
-+        changed = true;
-+    }
-+    if (changed) *text = (bom ? std::string(kBom) : std::string()) + joinLines(lines);
-+    return changed;
-+}
-+
-+bool azaharPins(std::string* text, std::vector<std::string>* left) {
-+    // Azahar's guest buttons a trigger can press (NativeLibrary.ButtonType) and their settings.
-+    struct Guest {
-+        const char* code;
-+        const char* setting;
-+    };
-+    static const Guest kGuests[] = {{"707", "button_zl"}, {"708", "button_zr"}, {"773", "button_l"}, {"774", "button_r"}};
-+    std::string t = *text;
-+    bool changed = false;
-+    for (const int key : {kKeyL2, kKeyR2}) {
-+        const std::string keyName = "InputMapping_HostAxis_" + std::to_string(key);
-+        Entry e = findEntry(t, keyName);
-+        if (!e.found || (e.tag != "int" && e.tag != "set")) continue;
-+        const std::string axis = std::to_string(key == kKeyL2 ? kAxisL : kAxisR);
-+        const std::string axisKey = "InputMapping_HostAxis_" + axis;
-+        const std::vector<std::string> codes = e.tag == "set" ? e.strings : std::vector<std::string>{e.value};
-+        std::vector<std::string> keep;
-+        bool moved = false;
-+        for (const auto& code : codes) {
-+            const Guest* g = nullptr;
-+            for (const auto& c : kGuests) if (code == c.code) g = &c;
-+            if (!g) {
-+                keep.push_back(code);
-+                if (left) left->push_back("key " + std::to_string(key) + " still binds " + code + " (no trigger axis for it)");
-+                continue;
-+            }
-+            const Entry gb = findEntry(t, axisKey + "_GuestButton");
-+            if (gb.found && gb.value != "-1" && gb.value != code) {
-+                keep.push_back(code);
-+                if (left) left->push_back(std::string(g->setting) + " stays on key " + std::to_string(key) + ": axis " + axis + " presses " + gb.value);
-+                continue;
-+            }
-+            bool ok = true;
-+            if (!gb.found || gb.value != code) {
-+                ok = putEntry(&t, axisKey + "_GuestButton", intLine(axisKey + "_GuestButton", code))
-+                     && putEntry(&t, axisKey + "_GuestOrientation", intLine(axisKey + "_GuestOrientation", "0"))
-+                     && putEntry(&t, axisKey + "_Inverted", boolLine(axisKey + "_Inverted", "false"));
-+            }
-+            const std::string reverse = std::string("InputMapping_ReverseMapping_") + g->setting;
-+            ok = ok && putEntry(&t, g->setting, stringLine(g->setting, "Axis " + axis + "+"))
-+                 && putEntry(&t, reverse, stringLine(reverse, axisKey));
-+            if (!ok) return false;   // no </map>: not a preferences file to touch
-+            moved = true;
-+        }
-+        if (!moved) continue;
-+        e = findEntry(t, keyName);   // the text moved
-+        if (!e.found) return false;
-+        const std::string eol = e.eol.empty() ? "" : e.eol;
-+        t.replace(e.begin, e.end - e.begin, keep.empty() ? std::string() : setLines(keyName, keep) + (eol.empty() ? "\n" : eol));
-+        changed = true;
-+    }
-+    if (changed) *text = t;
-+    return changed;
-+}
-+
-+namespace {
-+
-+// An Azahar 2127 binding ("engine:gamepad,code:104", "engine:gamepad,axis:17,threshold:0.5,direction:1"):
-+// its parameters, InputMappingSetting.valueFromString's way. Empty for anything but a gamepad binding.
-+std::map<std::string, std::string> azaharParams(const std::string& value) {
-+    std::map<std::string, std::string> out;
-+    for (const auto& part : split(value, ',')) {
-+        const size_t colon = part.find(':');
-+        if (colon == std::string::npos) continue;
-+        out[part.substr(0, colon)] = part.substr(colon + 1);
-+    }
-+    if (out["engine"] != "gamepad") out.clear();
-+    return out;
-+}
-+
-+// Whether params[name] is a whole number, as Kotlin's toIntOrNull takes it (an optional sign, digits).
-+bool isInt(const std::map<std::string, std::string>& params, const char* name) {
-+    auto it = params.find(name);
-+    if (it == params.end()) return false;
-+    const std::string& v = it->second;
-+    size_t i = !v.empty() && (v[0] == '-' || v[0] == '+') ? 1 : 0;
-+    if (i == v.size() || v.size() - i > 9) return false;
-+    for (; i < v.size(); i++) if (!isdigit((unsigned char)v[i])) return false;
-+    return true;
-+}
-+
-+}  // namespace
-+
-+bool azaharIniPins(std::string* text, std::vector<std::string>* left) {
-+    // The four settings a trigger can press (InputMappingSetting.kt), in the order they are tried.
-+    static const char* const kMovable[] = {"button_zl", "button_zr", "button_l", "button_r"};
-+    std::vector<Line> lines = splitLines(*text);
-+    struct Bind {
-+        size_t line;
-+        std::string key;
-+        std::map<std::string, std::string> params;
-+    };
-+    std::vector<Bind> binds;   // every [Controls] gamepad binding
-+    bool controls = false;
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        if (isHeader(lines[i].body)) {
-+            controls = trim(lines[i].body) == "[Controls]";
-+            continue;
-+        }
-+        std::string key, value;
-+        if (!controls || !keyValue(lines[i].body, &key, &value)) continue;
-+        auto params = azaharParams(value);
-+        if (!params.empty()) binds.push_back({i, key, std::move(params)});
-+    }
-+    // Whether another setting already has the axis pressed the trigger's way (direction 1). An axis
-+    // binding without a direction presses nothing in Azahar (InputMappingManager.register keys axes by
-+    // axis and direction), so it takes nothing.
-+    auto axisTakenBy = [&binds](const std::string& axis, const std::string& self) -> std::string {
-+        for (const auto& b : binds) {
-+            if (b.key == self) continue;
-+            auto a = b.params.find("axis");
-+            if (a == b.params.end() || a->second != axis) continue;
-+            auto d = b.params.find("direction");
-+            if (d != b.params.end() && isInt(b.params, "direction") && std::stol(d->second) == 1) return b.key;
-+        }
-+        return std::string();
-+    };
-+    bool changed = false;
-+    for (const char* name : kMovable) {
-+        for (auto& b : binds) {
-+            if (b.key != name) continue;
-+            auto c = b.params.find("code");
-+            if (c == b.params.end() || (c->second != std::to_string(kKeyL2) && c->second != std::to_string(kKeyR2))) continue;
-+            const std::string axis = std::to_string(c->second == std::to_string(kKeyL2) ? kAxisL : kAxisR);
-+            const std::string other = axisTakenBy(axis, b.key);
-+            if (!other.empty()) {
-+                if (left) left->push_back(b.key + " stays on key " + c->second + ": axis " + axis + " presses " + other);
-+                continue;
-+            }
-+            Line& l = lines[b.line];
-+            const size_t eq = l.body.find('=');
-+            size_t vs = eq + 1;
-+            while (vs < l.body.size() && (l.body[vs] == ' ' || l.body[vs] == '\t')) vs++;
-+            // InputMappingSetting.valueToString's order; 0.5 is what its migration and Azahar's axis
-+            // binding dialog use.
-+            l.body = l.body.substr(0, vs) + "engine:gamepad,axis:" + axis + ",threshold:0.5,direction:1";
-+            b.params = azaharParams("engine:gamepad,axis:" + axis + ",threshold:0.5,direction:1");
-+            changed = true;
-+        }
-+    }
-+    if (left) {
-+        for (const auto& b : binds) {
-+            auto c = b.params.find("code");
-+            if (c != b.params.end() && (c->second == std::to_string(kKeyL2) || c->second == std::to_string(kKeyR2))
-+                && std::find_if(std::begin(kMovable), std::end(kMovable), [&](const char* n) { return b.key == n; }) == std::end(kMovable))
-+                left->push_back(b.key + " is on key " + c->second + ", which the triggers no longer send");
-+        }
-+    }
-+    if (changed) *text = joinLines(lines);
-+    return changed;
-+}
-+
-+bool seedlessPins(std::string* text, std::vector<std::string>* left) {
-+    std::string t = *text;
-+    bool changed = false;
-+    for (const char* prefix : {"", "p1_", "p2_"}) {   // its three key map profiles
-+        for (const auto& kv : {std::make_pair(8, "104"), std::make_pair(9, "105")}) {   // DS L on L2, DS R on R2
-+            const std::string name = std::string(prefix) + "k_" + std::to_string(kv.first);
-+            const Entry e = findEntry(t, name);
-+            if (!e.found || e.tag != "int" || e.value != kv.second) continue;
-+            t.replace(e.begin, e.end - e.begin, intLine(name, "-1") + (e.eol.empty() ? "\n" : e.eol));
-+            changed = true;
-+        }
-+    }
-+    if (left) {
-+        for (size_t pos = t.find("<int name=\""); pos != std::string::npos; pos = t.find("<int name=\"", pos + 1)) {
-+            const size_t ns = pos + 11, ne = t.find('"', ns);
-+            const size_t vs = t.find("value=\"", pos), gt = t.find('>', pos);
-+            if (ne == std::string::npos || vs == std::string::npos || gt == std::string::npos || vs > gt) continue;
-+            const std::string name = t.substr(ns, ne - ns), value = t.substr(vs + 7, t.find('"', vs + 7) - vs - 7);
-+            if (value != "104" && value != "105") continue;
-+            size_t at = 0;
-+            if (name.size() > 3 && name[0] == 'p' && isdigit((unsigned char)name[1]) && name[2] == '_') at = 3;
-+            if (name.size() > at + 2 && (name[at] == 'k' || name[at] == 's') && name[at + 1] == '_'
-+                && allDigits(name, at + 2, name.size()))
-+                left->push_back(name + " is on key " + value + ", which the triggers no longer send");
-+        }
-+    }
-+    if (changed) *text = t;
-+    return changed;
-+}
-+
-+bool yabaPins(std::string* text) {
-+    std::string t = *text;
-+    bool changed = false;
-+    size_t pos = 0;
-+    while ((pos = t.find('"', pos)) != std::string::npos) {
-+        const size_t q = t.find('"', pos + 1);
-+        if (q == std::string::npos) break;
-+        const std::string key = t.substr(pos + 1, q - pos - 1);
-+        size_t c = q + 1;
-+        while (c < t.size() && isspace((unsigned char)t[c])) c++;
-+        if (c >= t.size() || t[c] != ':') {
-+            pos = q + 1;
-+            continue;
-+        }
-+        c++;
-+        while (c < t.size() && isspace((unsigned char)t[c])) c++;
-+        const size_t vs = c;
-+        if (c < t.size() && t[c] == '-') c++;
-+        while (c < t.size() && isdigit((unsigned char)t[c])) c++;
-+        const std::string v = t.substr(vs, c - vs);
-+        if (v == "104" || v == "105") {
-+            // YabaSanshiro's codes: 0x80000000 | axis is the axis pressed past its point, 0x90000000 |
-+            // axis its analog value (PadManagerV16.kt), as signed 32-bit numbers.
-+            const long long axis = v == "104" ? kAxisL : kAxisR;
-+            const long long flag = key.compare(0, 10, "PERANALOG_") == 0 ? 0x90000000LL : 0x80000000LL;
-+            const std::string nv = std::to_string((flag | axis) - 0x100000000LL);
-+            t.replace(vs, c - vs, nv);
-+            c = vs + nv.size();
-+            changed = true;
-+        }
-+        pos = c;
-+    }
-+    if (changed) *text = t;
-+    return changed;
-+}
-+
-+Result run(const Places& p) {
-+    Result r;
-+    // The pad still has its L2/R2 keys (another identity, digital_triggers, gammapad off): every step
-+    // waits, unrecorded, for a pad with the trigger axes only.
-+    if (!p.padAnalogOnly) return r;
-+    auto noted = [&r](const std::string& f, const std::vector<std::string>& left) {
-+        for (const auto& l : left) r.notes.push_back(f + ": " + l);
-+    };
-+
-+    // RetroArch: each config (default and launch) with the overrides in its config folder
-+    // (<core>/*.cfg), a step of its own: the card's launch config is done when it is there, also when
-+    // an earlier run found only the internal default (the card not mounted yet).
-+    const bool raRunning = anyRunning(p, {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"});
-+    std::vector<std::string> cfgs;
-+    for (const auto& cfg : p.raConfigs)
-+        if (!cfg.empty() && std::find(cfgs.begin(), cfgs.end(), cfg) == cfgs.end()) cfgs.push_back(cfg);
-+    r.retroarch = cfgs.empty() ? Ran::kNoFile : Ran::kAlreadyDone;
-+    for (const auto& cfg : cfgs) {
-+        const Ran one = once(p, retroarchStepId(cfg), raRunning,
-+                             [&p, &cfg, &r](bool* complete) {
-+                                 std::vector<std::string> ra{cfg};
-+                                 std::string text;
-+                                 r.looked++;
-+                                 if (const int err = readText(cfg, &text)) {
-+                                     if (!absent(err)) *complete = false;
-+                                     return ra;
-+                                 }
-+                                 const std::string dir = nanora::raConfigDirFor(text, p.raDefaultConfigDir, nullptr);
-+                                 if (dir.empty()) return ra;
-+                                 // The config is internal, its overrides on a card that is out (or not
-+                                 // mounted yet): the config now, the step again for them.
-+                                 if (raOnAbsentVolume(dir)) {
-+                                     *complete = false;
-+                                     return ra;
-+                                 }
-+                                 r.looked++;
-+                                 for (const auto& core : raListed(dir, true, std::string(), complete)) {
-+                                     r.looked++;
-+                                     for (const auto& f : raListed(core, false, ".cfg", complete)) ra.push_back(f);
-+                                 }
-+                                 return ra;
-+                             },
-+                             [](const std::string&, std::string* t) { return retroarchPins(t); }, &r);
-+        r.retroarch = worse(r.retroarch, one);
-+    }
-+
-+    // Dolphin: the pad's settings and its saved profiles, a step for each Config folder: one that is on a
-+    // card that is out is done when it is back, whatever the other one has.
-+    const std::string pad = p.padName;
-+    // MMJR shares the dolphin-emu folder (mods/hotkeys/dolphin.json names both).
-+    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"});
-+    std::vector<std::string> dirs;
-+    struct stat st;
-+    for (const auto& dir : p.dolphinConfigDirs)
-+        if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
-+    if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
-+    for (const auto& dir : dirs) {
-+        const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
-+                             [&p, &dir, &r](bool* complete) {
-+                                 std::vector<std::string> dol;
-+                                 // Files that may still name the old pad: their pins would not be seen.
-+                                 if (!p.dolphinRenameId.empty()
-+                                     && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
-+                                     *complete = false;
-+                                     return dol;
-+                                 }
-+                                 dol.push_back(dir + "/GCPadNew.ini");
-+                                 dol.push_back(dir + "/WiimoteNew.ini");
-+                                 for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
-+                                     r.looked++;
-+                                     for (const auto& f : raListed(dir + sub, false, ".ini", complete)) dol.push_back(f);
-+                                 }
-+                                 return dol;
-+                             },
-+                             [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
-+        r.dolphin = worse(r.dolphin, one);
-+    }
-+
-+    // PPSSPP: controls.ini and the per-game settings beside it.
-+    r.ppsspp = once(p, kPpssppId, anyRunning(p, {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}),
-+                    [&p, &r](bool* complete) {
-+                        std::vector<std::string> psp;
-+                        if (!p.ppssppSystemDir.empty()) {
-+                            r.looked++;
-+                            psp.push_back(p.ppssppSystemDir + "/controls.ini");
-+                            for (const auto& f : raListed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
-+                        }
-+                        return psp;
-+                    },
-+                    [](const std::string&, std::string* t) { return ppssppPins(t); }, &r);
-+
-+    // SeedlessDS: with its analog-trigger path turned off by the user (D7 keeps that), DS L / R keep
-+    // their key binds, so the digital_triggers switch still brings the old behaviour back. When that
-+    // cannot be told, nothing is cleared and the step is tried again.
-+    bool seedlessAnalogOff = false;
-+    r.seedless = once(p, kSeedlessId, anyRunning(p, {"com.seedlessds.app"}),
-+                      [&p, &r, &seedlessAnalogOff](bool* complete) {
-+                          std::string cfg;
-+                          r.looked++;
-+                          const int err = p.seedlessConfig.empty() ? ENOENT : readText(p.seedlessConfig, &cfg);
-+                          AnalogTriggers analog = AnalogTriggers::kOn;   // no file: the app's default
-+                          if (!absent(err)) analog = err ? AnalogTriggers::kUnknown : seedlessAnalogTriggers(cfg);
-+                          if (analog == AnalogTriggers::kUnknown) {
-+                              r.notes.push_back(p.seedlessConfig + ": _AnalogTriggers could not be read; tried again");
-+                              *complete = false;
-+                              return std::vector<std::string>();
-+                          }
-+                          seedlessAnalogOff = analog == AnalogTriggers::kOff;
-+                          return p.seedlessKeymaps;
-+                      },
-+                      [&noted, &seedlessAnalogOff](const std::string& f, std::string* t) {
-+                          std::vector<std::string> left;
-+                          if (seedlessAnalogOff) {
-+                              std::string probe = *t;
-+                              if (seedlessPins(&probe, &left))
-+                                  left.insert(left.begin(), "DS L/R keep their L2/R2 key binds: _AnalogTriggers is off");
-+                              noted(f, left);
-+                              return false;
-+                          }
-+                          const bool did = seedlessPins(t, &left);
-+                          noted(f, left);
-+                          return did;
-+                      }, &r);
-+
-+    r.yaba = once(p, kYabaId, anyRunning(p, {"org.devmiyax.yabasanshioro2"}), [&p](bool*) { return p.yabaKeymaps; },
-+                  [](const std::string&, std::string* t) { return yabaPins(t); }, &r);
-+
-+    // Azahar: every time (its Auto-map puts ZL/ZR back on the keys), never while it runs. Its
-+    // SharedPreferences (2126, and 2127 until its first run moves them), then its config.ini and the
-+    // per-game files beside it (2127.0 on).
-+    if (anyRunning(p, {"org.azahar_emu.azahar"})) {
-+        r.azahar = Ran::kRunning;
-+    } else {
-+        auto one = [&](const std::string& file, bool (*step)(std::string*, std::vector<std::string>*)) {
-+            bool did = false;
-+            std::vector<std::string> left;
-+            const int err = nanora::raEditFile(file, [&](std::string* t) {
-+                left.clear();
-+                did = step(t, &left);
-+                return did;
-+            });
-+            noted(file, left);
-+            if (absent(err)) return Ran::kNoFile;
-+            if (err) {
-+                r.notes.push_back(file + ": could not be rewritten (" + std::to_string(err) + ")");
-+                return Ran::kFailed;
-+            }
-+            if (did) r.changed.push_back(file);
-+            return Ran::kDone;
-+        };
-+        if (!p.azaharPrefs.empty()) r.azahar = worse(r.azahar, one(p.azaharPrefs, azaharPins));
-+        if (!p.azaharConfigDir.empty()) {
-+            // Not counted in looked (the one-time steps' reads): like the preferences, read at every run.
-+            std::vector<std::string> inis{p.azaharConfigDir + "/config.ini"};
-+            bool complete = true;   // not asked: this runs every time
-+            for (const auto& f : raListed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
-+            for (const auto& f : inis) r.azahar = worse(r.azahar, one(f, azaharIniPins));
-+        }
-+    }
-+    return r;
-+}
-+
-+}  // namespace trigpins
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
-new file mode 100644
-index 00000000000..17ee7aae77f
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
-@@ -0,0 +1,174 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// Xbox-style triggers (xbox_triggers_plan.md, owner's "simpler plan"): the built-in pad (gammapad's
-+// "Xbox Wireless Controller") reports its triggers only as the axes AXIS_LTRIGGER 17 / AXIS_RTRIGGER
-+// 18 (plus BRAKE 23 / GAS 22), never as KEYCODE_BUTTON_L2 104 / R2 105. The emulators' saved trigger
-+// PINS on those two key codes can no longer fire; these steps move only them, so each emulator falls
-+// back to its own Xbox handling of the axes, and every other binding stays as the user left it:
-+//  - RetroArch: input_playerN_l2_btn "104" / r2_btn "105" (with no axis bind) become "nul", so the
-+//    pad's autoconfig ("Xbox Wireless Controller 2020.cfg": l2 +6, r2 +7) decides; any other bind on
-+//    104/105 with no axis (the state hotkeys Select + L2/R2, a player's own) moves to the axis +6/+7.
-+//    In both configs (default and launch) and every core/folder/game override under their
-+//    rgui_config_directory. One step for each config (its id names the config's path, so the card's
-+//    launch config is done once it is there, also when the first run found the card unmounted and
-+//    only the internal default; another card's config gets its own step). A config whose overrides are
-+//    on a card that is out is not recorded until they were seen.
-+//  - Dolphin: `Button L2` / `Button R2` become `Axis 17+` / `Axis 18+` in sections whose Device is the
-+//    pad (and in tokens qualified with it), in GCPadNew.ini, WiimoteNew.ini and Config/Profiles. One
-+//    step for each Config folder: Move Emulator Files puts one on the card, which may be out.
-+//  - PPSSPP: [ControlMapping] tokens 10-104 / 10-105 become 10-4034 / 10-4036 (the trigger axes), a
-+//    token already in the list dropped (Fast-forward and Pause already hold the axes).
-+//  - SeedlessDS: keymap.xml k_8 = 104 (DS L) / k_9 = 105 (DS R) cleared to -1 (its analog-trigger
-+//    path presses L/R from the axes); any other key or special on 104/105 is logged. Not when the
-+//    user turned that path off (_AnalogTriggers false in seedless_config.xml, kept by owner decision
-+//    D7): then L/R keep their key binds, so persist.gammaos.gamepad.digital_triggers=1 still brings
-+//    the old behaviour back (the step is still recorded: the binds are only kept, nothing is lost).
-+//    When the file is there but does not say, nothing is cleared and the step waits.
-+//  - YabaSanshiro 2: keymap_v2.json entries on 104/105 get the axis codes (0x80000000 | axis for a
-+//    button, 0x90000000 | axis for the analog L/R). A fresh install needs no seed: the app's own
-+//    default for an Xbox pad already puts L/R on AXIS_BRAKE/GAS (PadManagerV16.kt loadSettings).
-+//  - Azahar: a ZL/ZR (or L/R) bound to key 104/105 (its Auto-map does that every time it runs) moves
-+//    to the axis 17/18. Since 2127.0 its binds are in config/config.ini of its user folder ([Controls]
-+//    button_zl = engine:gamepad,code:104 becomes engine:gamepad,axis:17,threshold:0.5,direction:1), and
-+//    in the per-game files beside it (config/custom/<title id>.ini, which override it); before that, and
-+//    until 2127 has run once and moved them (GamepadHelper.migrateGamepadSharedPrefsToActiveSettings),
-+//    in its SharedPreferences (InputMapping_HostAxis_17/18, which the move reads). Both are done. Not
-+//    one-time: run at every provisioning, which is Nano's re-check after the user ran Auto-map (the
-+//    home screen comes back before the next game).
-+// Each one-time step is recorded in the ownership sidecar (NanoOwnedFiles.h) once its files were
-+// there, all could be listed and none failed, so it never runs again and a later choice of the user's stays. Never while
-+// the emulator runs (it writes its settings back when it closes). A recorded step costs only the
-+// sidecar check: its files are not read or listed (provisioning runs at every overlay raise too).
-+// Only while gammapad's virtual pad is really analog-only (padAnalogOnly: its node has no BTN_TL2 /
-+// BTN_TR2): on another identity preset (Xbox 360/One, DualShock, Switch Pro), with digital_triggers on
-+// or with gammapad off, 104/105 still arrive and the axes 17/18 may not, so nothing moves and no step
-+// is recorded; they run once the pad is analog-only.
-+// No Android dependency: host-tested.
-+#pragma once
-+
-+#include <cstdint>
-+#include <set>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace trigpins {
-+
-+inline constexpr int kKeyL2 = 104;   // KEYCODE_BUTTON_L2
-+inline constexpr int kKeyR2 = 105;   // KEYCODE_BUTTON_R2
-+inline constexpr int kAxisL = 17;    // AXIS_LTRIGGER
-+inline constexpr int kAxisR = 18;    // AXIS_RTRIGGER
-+
-+// The sidecar's migration ids. RetroArch's is a prefix: "xbox_triggers_retroarch:<config path>" (the
-+// path as root reaches it, Places::raConfigs), one for each config.
-+inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
-+std::string retroarchStepId(const std::string& config);
-+// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Earlier builds had one step for all
-+// the folders, and their records do not say which folders were there: up to test 57 "xbox_triggers_dolphin",
-+// also recorded on a Dolphin moved to the card whose files still named the old pad (slots56 had passed the
-+// linked folder by); in test 58 the bare "xbox_triggers_dolphin_v2". So neither counts, and each folder is
-+// done once more: that changes only pins on keys the pad does not have.
-+inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
-+std::string dolphinStepId(const std::string& configDir);
-+inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
-+inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";
-+inline constexpr const char* kYabaId = "xbox_triggers_yabasanshiro2";
-+
-+// ---- the text steps: each returns whether it changed the text; line ends (LF or CRLF) are kept ----
-+
-+// A RetroArch config or override, its lines read as RetroArch reads them (nanora::cfgLine).
-+bool retroarchPins(std::string* text);
-+// A Dolphin GCPadNew.ini / WiimoteNew.ini / profile; padName is the pad's Android name (gammapad's
-+// persist.gammaos.gamepad.device_name, "Xbox Wireless Controller" by default).
-+bool dolphinPins(std::string* text, const std::string& padName);
-+// A PPSSPP controls.ini or per-game ini ([ControlMapping] only; a byte order mark is kept).
-+bool ppssppPins(std::string* text);
-+// Azahar's SharedPreferences (2126 and before). *left gets what could not move (an axis already bound
-+// to another button, a hotkey on 104/105).
-+bool azaharPins(std::string* text, std::vector<std::string>* left);
-+// Azahar's config.ini or a per-game config/custom/*.ini (2127.0 on, InputMappingSetting.kt): in
-+// [Controls], button_zl/zr/l/r on "engine:gamepad,code:104|105" become the axis 17/18 pressed past
-+// half way. *left gets what could not move (the axis already bound to another of its settings, a
-+// hotkey on 104/105).
-+bool azaharIniPins(std::string* text, std::vector<std::string>* left);
-+// SeedlessDS's keymap.xml. *left gets the other keys and specials on 104/105 (they cannot be pressed
-+// any more, and SeedlessDS captures keys only).
-+bool seedlessPins(std::string* text, std::vector<std::string>* left);
-+// Whether SeedlessDS's seedless_config.xml has its analog-trigger path on (_AnalogTriggers). Unset is on
-+// (the app's default; Nano's seedlessds.json rule sets it true when unset); kUnknown when the file
-+// names it in a form that is not read here.
-+enum class AnalogTriggers : uint8_t { kOn, kOff, kUnknown };
-+AnalogTriggers seedlessAnalogTriggers(const std::string& configText);
-+// YabaSanshiro 2's keymap_v2.json / keymap_player2_v2.json.
-+bool yabaPins(std::string* text);
-+
-+// ---- the run over the files, from Nano's provisioning (NanoHotkeys.cpp); the caller holds
-+// nanora::kRaConfigLock ----
-+
-+struct Places {
-+    std::vector<std::string> raConfigs;    // RetroArch's default and launch configs, as root reaches them
-+    std::string raDefaultConfigDir;        // the config folder "default" names, as root reaches it
-+    std::vector<std::string> dolphinConfigDirs;   // Dolphin's Config folders (through Move Emulator Files' links)
-+    // The sidecar's id, but for the Config folder, of the step that renames the old pad to padName in
-+    // Dolphin's files (dolwii::kSlots56Id): a folder waits until it is recorded. "": no such step.
-+    std::string dolphinRenameId;
-+    std::string ppssppSystemDir;           // PPSSPP's PSP/SYSTEM, where its memory stick is
-+    std::vector<std::string> seedlessKeymaps;     // SeedlessDS's shared_prefs/keymap.xml
-+    std::string seedlessConfig;            // SeedlessDS's shared_prefs/seedless_config.xml
-+    std::vector<std::string> yabaKeymaps;  // YabaSanshiro 2's keymap_v2.json, keymap_player2_v2.json
-+    std::string azaharPrefs;               // Azahar's default SharedPreferences
-+    // The config folder of Azahar's user folder (CITRA_DIRECTORY/config), as root reaches it; "" when
-+    // no user folder is set. Its config.ini and custom/*.ini.
-+    std::string azaharConfigDir;
-+    std::string padName = "Xbox Wireless Controller";
-+    std::string sidecar;                   // the ownership sidecar (nanoowned::kOwnedFile)
-+    std::set<std::string> running;         // packages with a process
-+    // gammapad's virtual pad has the trigger axes only (padAnalogOnly). False: run() does nothing.
-+    bool padAnalogOnly = true;
-+};
-+
-+// Whether the virtual pad (the node with phys "gammapad-virtual") is analog-only, from its key bits:
-+// found, and neither BTN_TL2 nor BTN_TR2. gammapad strips both only where the identity's layout takes
-+// the trigger axes as Android's triggers and digital_triggers is 0 (identityTriggersAreAxes). No node
-+// (gammapad off or not up yet) is not analog-only.
-+inline bool padAnalogOnly(bool found, bool hasTl2, bool hasTr2) {
-+    return found && !hasTl2 && !hasTr2;
-+}
-+
-+enum class Ran : uint8_t {
-+    kDone,          // ran now (changed lists what was written)
-+    kAlreadyDone,   // recorded before
-+    kRunning,       // the emulator is open: tried at the next provisioning
-+    kNoFile,        // none of its files there yet: tried again
-+    kFailed,        // a file could not be written, or not all of them be seen: tried again
-+};
-+
-+struct Result {
-+    // RetroArch's is the sum of its configs' steps, Dolphin's of its folders': kFailed, then kRunning, kDone, kNoFile (a config
-+    // not there yet is tried again), kAlreadyDone.
-+    Ran retroarch = Ran::kNoFile, dolphin = Ran::kNoFile, ppsspp = Ran::kNoFile, seedless = Ran::kNoFile,
-+        yaba = Ran::kNoFile, azahar = Ran::kNoFile;
-+    std::vector<std::string> changed;   // the files written
-+    std::vector<std::string> notes;     // "<file>: <what was left>"
-+    size_t looked = 0;                  // configs read and folders listed to find the files (none
-+                                        // for a recorded step)
-+};
-+
-+Result run(const Places& p);
-+
-+}  // namespace trigpins
-+}  // namespace android
