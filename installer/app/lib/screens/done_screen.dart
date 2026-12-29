@@ -41,7 +41,7 @@ class DoneScreen extends StatelessWidget {
                 title: l.allDone,
                 // A kept library is not formatted at the first boot.
                 body: s.cardRun.result?.data['games_adopted'] == true
-                    ? l.linuxAdoptedNote
+                    ? adoptedText(l, s.cardRun.result?.data)
                     : l.linuxDoneBody,
                 color: Colors.green,
               )
