@@ -5,6 +5,8 @@
 # (Screenshot.cpp, libpng through compat.mk's link line where png.h is present).
 PLAT_TESTS += screenshot_test
 PLAT_SRCS_screenshot_test := Screenshot.cpp
+# Where the card is (nanoplat's get).
+PLAT_NANO_SRCS_screenshot_test := NanoPlatform.cpp
 # The overlay plane links the writer for its default shot sink; the Control Center seam reaches
 # the plane's requestShot, which its test stands in for.
 PLAT_SRCS_overlay_plane_test += Screenshot.cpp

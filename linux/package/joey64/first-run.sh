@@ -36,6 +36,24 @@ joey64_log() {
 	echo "joey64-run: $*" >&2
 }
 
+# The card Nano keeps the emulators' files on (CU-CARD-FILES), which the launch names in THIMSY_CARD_FILES as
+# <card>/emulator_config/joey64: the boot card's games drive, else the first card that can be written to. A start
+# without it (by hand) finds the games drive itself.
+joey64_card() {
+	local r=${THIMSY_ROOT:-} card
+	case ${THIMSY_CARD_FILES:-} in
+	/storage/*/emulator_config/joey64)
+		card=${THIMSY_CARD_FILES%/emulator_config/joey64}
+		case ${card#/storage/} in '' | .* | */*) ;; *)
+			if [ -d "$r$card" ] && [ -w "$r$card" ] && [ ! -L "$r$card" ]; then
+				echo "$card"
+				return 0
+			fi ;;
+		esac ;;
+	esac
+	joey64_games_drive
+}
+
 # The boot card's games drive (CU-ESDE-STORE-2's rule, as Nano's Volumes takes it): a drive mounted at
 # /storage/<id> from a partition of the boot disk (S00base's /run/thimsy/bootdisk), read-write and writable by
 # this user; with several, the first by path. Nothing on an eMMC boot. The folders of the data partition that a
@@ -95,7 +113,7 @@ joey64_linux_first_run() {
 	for f in all.json hotkeys.json toggleface.done connecting.json; do
 		[ ! -f "$files/controls/$f" ] || chmod 0660 "$files/controls/$f"
 	done
-	drive=$(joey64_games_drive) || drive=
+	drive=$(joey64_card) || drive=
 	if [ -n "$drive" ]; then
 		roms=$drive/ROMs/$JOEY64_ROMS
 		data=$drive/emulator_config/joey64

@@ -334,7 +334,7 @@ std::vector<std::string> NanoMenu::nanoDefaultMediaDirs(int kind) const {
     std::vector<const char*> subs;
     if (kind == 0)      subs = {"DCIM", "Pictures"};          // photo
     else if (kind == 1) subs = {"DCIM", "Movies"};            // video
-    else                subs = {"Music"};                     // music
+    else                subs = {"Music", "Thimsy/playlists"}; // music, and the playlists made in Nano
     // Storage roots: internal + every mounted external volume under /storage. The
     // internal root is "/storage/emulated/0" (NOT "/sdcard"): the folder picker stores
     // user folders with that prefix, so using the same prefix lets the merge below

@@ -88,8 +88,15 @@ class TestShippedFile(unittest.TestCase):
         self.assertEqual(self.v["libretro_directory"], cores["dir"])
         self.assertEqual(self.v["libretro_info_path"], cores["info_dir"])
 
-    def test_screenshots_stay_on_internal_storage(self) -> None:
-        self.assertNotIn("screenshots_in_content_dir", self.v)   # W7-INTEROP-10; RetroArch's default is off
+    def test_screenshots_are_beside_the_game_as_on_android(self) -> None:
+        # CU-CARD-FILES-11, which replaces W7-INTEROP-10; RetroArch's own default is off.
+        self.assertEqual(self.v["screenshots_in_content_dir"], "true")
+        shipped = (REPO / "nano/test/fixtures/retroarch/retroarch_shipped.cfg").read_text(encoding="utf-8")
+        self.assertIn('screenshots_in_content_dir = "true"', shipped)
+        # Once in a file that an earlier image made.
+        profile = json.loads((REPO / "mods/hotkeys/linux/retroarch.json").read_text(encoding="utf-8"))
+        rule, = [r for r in profile["provision"] if "screenshots_in_content_dir" in r.get("values", {})]
+        self.assertEqual((rule["file"], rule["mode"], rule["always"]), ("/" + CFG, "once", True))
 
     def test_no_key_a_launch_writes(self) -> None:
         """Nano's per-launch file wins over these; a value here would only mislead."""

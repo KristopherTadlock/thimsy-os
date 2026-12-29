@@ -28,6 +28,10 @@ int main() {
     YabaLinuxConfig d;
     yabaParseConfig(yabaDefaultConfigText(), &d);
     assert(d.bios.empty() && d.filter == 0 && d.cart == 7 && !d.auto_state_save);
+    // Saves, states and BIOS files: the card's folder the launch names, else beside the settings (CU-CARD-FILES).
+    assert(yabaDataHome(nullptr, "/storage/.config/yabasanshiro2") == "/storage/.config/yabasanshiro2");
+    assert(yabaDataHome("", "/h") == "/h" && yabaDataHome("relative", "/h") == "/h");
+    assert(yabaDataHome("/storage/A/emulator_config/yabasanshiro2", "/h") == "/storage/A/emulator_config/yabasanshiro2");
     assert(yabaStateDirName("MK-81000") == "MK-81000");
     assert(yabaStateDirName("../x") == "x");
     assert(yabaStateDirName("") == "unknown");

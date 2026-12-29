@@ -232,3 +232,37 @@ TEST(Screenshot, AShortPictureIsRefused) {
     EXPECT_EQ(dotFiles(dir.path()), 0);
     close(fd);
 }
+
+TEST(Screenshot, GoesOnTheCardAndElseInInternalStorage) {
+    ScratchDir dir;
+    const std::string card = dir / "card", own = dir / "own", name = "/" + shot::fileName(1000);
+    ASSERT_EQ(0, mkdir(card.c_str(), 0755));
+    EXPECT_EQ(shot::cardDir(""), "");
+    EXPECT_EQ(shot::cardDir(card), card + "/Pictures/Screenshots");
+    const int fd = pictureFd(4, 4, 16);
+    EXPECT_TRUE(shot::saveInFirst(fd, 4, 4, 16, {shot::cardDir(card), own}, 1000));
+    EXPECT_EQ(access((card + "/Pictures/Screenshots" + name).c_str(), F_OK), 0);
+    EXPECT_NE(access(own.c_str(), F_OK), 0);
+    // No card: "" is passed over. One that takes nothing (its name is a file here): the next folder.
+    EXPECT_TRUE(shot::saveInFirst(fd, 4, 4, 16, {"", own}, 1000));
+    EXPECT_EQ(access((own + name).c_str(), F_OK), 0);
+    const std::string file = dir / "file", other = dir / "other";
+    fclose(fopen(file.c_str(), "w"));
+    EXPECT_TRUE(shot::saveInFirst(fd, 4, 4, 16, {file, other}, 1000));
+    EXPECT_EQ(access((other + name).c_str(), F_OK), 0);
+    EXPECT_FALSE(shot::saveInFirst(fd, 4, 4, 16, {"", file}, 1000));
+    close(fd);
+}
+
+// The writer is root, and a game can make links on an ext4 card.
+TEST(Screenshot, ALinkOnTheCardIsNotFollowed) {
+    ScratchDir dir;
+    const std::string card = dir / "card";
+    ASSERT_EQ(0, mkdir(card.c_str(), 0755));
+    ASSERT_EQ(0, symlink("/etc", (card + "/Pictures").c_str()));
+    EXPECT_EQ(shot::cardDir(card), "");
+    ASSERT_EQ(0, unlink((card + "/Pictures").c_str()));
+    ASSERT_EQ(0, mkdir((card + "/Pictures").c_str(), 0755));
+    ASSERT_EQ(0, symlink("/etc", (card + "/Pictures/Screenshots").c_str()));
+    EXPECT_EQ(shot::cardDir(card), "");
+}

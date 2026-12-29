@@ -1,0 +1,3 @@
+# CARD-FILES (CU-CARD-FILES): the emulators' saves on the memory card, Linux's launcher alone.
+[linux]
+platform/linux/CardFiles.cpp

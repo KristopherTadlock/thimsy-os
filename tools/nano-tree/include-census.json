@@ -195,6 +195,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
     "nano:NanoSetupRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1221,6 +1222,7 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPhotoRules.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -3857,6 +3859,19 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/CardFiles.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoPrompt.h",
+    "nano:platform/linux/CardFiles.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/CardFiles.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/linux/Clock.cpp": {
    "includes": [
     "nano:platform/linux/SysSeams.h",
@@ -4100,6 +4115,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOrientToken.h",
     "nano:NanoPkgList.h",
+    "nano:NanoPrompt.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoSearchEngines.h",
@@ -4122,6 +4138,7 @@
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",
+    "nano:platform/linux/CardFiles.h",
     "nano:platform/linux/ControlKeys.h"
    ]
   },
@@ -4283,6 +4300,7 @@
   "platform/linux/Screenshot.cpp": {
    "includes": [
     "lib:libpng:png.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/Screenshot.h",
     "shim:compat/include/log/log.h"
    ]
@@ -5122,6 +5140,12 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/cardfiles_test.cpp": {
+   "includes": [
+    "missing:CardFiles.h",
+    "missing:compat_test_util.h"
+   ]
+  },
   "platform/linux/tests/controlcenter_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5302,6 +5326,7 @@
     "nano:NanoKeepRule.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPrompt.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },

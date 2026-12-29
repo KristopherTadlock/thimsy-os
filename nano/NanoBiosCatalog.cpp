@@ -923,10 +923,10 @@ const char* slotWhere(int kind) {
         case SLOT_AZAHAR: return "Azahar's folder (only when one has been chosen in Azahar)";
         case SLOT_HAKUX: return "hakuX's app folder, files/console";
         case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
-        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
+        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (Android: its app folder, files/SeedlessDS/system; Linux: emulator_config/seedlessds/system on the card, with no card /storage/.config/seedlessds/system)";
         case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
         case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
-        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting";
+        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: emulator_config/yabasanshiro2/bios on the card, with no card /storage/.config/yabasanshiro2/bios) and its BIOS setting";
         case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
         default: return "";
     }

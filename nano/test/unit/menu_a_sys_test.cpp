@@ -56,8 +56,8 @@ TEST(MenuASys, RestoreDefaultSettingsSaysWhatGoes) {
     EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
     const std::string text = menusys::restoreDefaultsText(tmpl, true);
     for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
-                             "the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus",
-                             "PortMaster ports with their saves", "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
+                             "saves and PortMaster ports that are not on the games drive or a card", "files in internal storage",
+                             "Games, saves and ports on the games drive or a card are kept", "Do you want to continue?"})
         EXPECT_NE(text.find(part), std::string::npos) << part;
 }
 

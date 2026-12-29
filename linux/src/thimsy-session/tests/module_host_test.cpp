@@ -425,7 +425,7 @@ TEST(SleepPlanModules, StepsGoInByRank) {
     const SleepPlan plain = planSleep(c);
     ModuleStep a;
     a.phase = SleepPhase::PreSuspend;
-    a.rank = sleeprank::kBacklight;   // after the backlight, before sync
+    a.rank = sleeprank::kBacklight;   // after the backlight, before the game stops
     a.hook = 0;
     a.module = "Probe";
     a.id = "pre";
@@ -447,9 +447,9 @@ TEST(SleepPlanModules, StepsGoInByRank) {
     ASSERT_EQ(p.sleep.size(), plain.sleep.size() + 3);
     EXPECT_EQ(describe(p.sleep[0]), "module Probe first");
     EXPECT_EQ(describe(p.sleep[1]), "set sys.thimsy.power.state=sleeping");
-    EXPECT_EQ(describe(p.sleep[2]), "signal group 1234 STOP");
-    EXPECT_EQ(describe(p.sleep[3]), "backlight off");
-    EXPECT_EQ(describe(p.sleep[4]), "module Probe pre");
+    EXPECT_EQ(describe(p.sleep[2]), "backlight off");
+    EXPECT_EQ(describe(p.sleep[3]), "module Probe pre");
+    EXPECT_EQ(describe(p.sleep[4]), "signal group 1234 STOP");
     EXPECT_EQ(describe(p.sleep[5]), "sync");
     EXPECT_EQ(p.sleep[p.sleep.size() - 2].hook, 1);
     EXPECT_EQ(p.sleep.back().kind, StepKind::Suspend);

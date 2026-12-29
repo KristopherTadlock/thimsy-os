@@ -116,6 +116,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
         case Cap::Wifi:                // every device this firmware is made for has it
         case Cap::Bluetooth:           // and this
+        case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
             return true;
         case Cap::Count:
             return false;

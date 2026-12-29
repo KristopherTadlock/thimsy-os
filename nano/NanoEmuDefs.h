@@ -49,6 +49,7 @@ constexpr size_t kMaxFileBytes = 256 * 1024;
 constexpr size_t kMaxFilesPerDir = 128;
 constexpr size_t kMaxArgv = 64;
 constexpr size_t kMaxEntries = 16;
+constexpr size_t kMaxSharedFiles = 32;
 constexpr int kMaxFirstFrameS = 300;
 
 enum class Kind { RetroArch, Standalone, Port, App };
@@ -121,6 +122,18 @@ struct BiosTarget {
     std::string noCardDir;  // where they go with no card in use ("" = dir)
 };
 
+// Files an emulator keeps on the card, so they go with it to another device and to Android (the owner,
+// 2026-12-28; LIBRARY-FORMAT.md 4.15; CU-CARD-FILES): saves, states, BIOS files, cheats. Read from an
+// image definition only; the platform moves them and points the emulator at them.
+struct SharedFiles {
+    std::string local;     // where the emulator has them on Linux, absolute
+    std::string card;      // where they are in the card's emulator_config/<cardFolder>; "" is that folder itself
+    std::string pattern;   // only the plain files of `local` with such a name ("*.ram"); "" for all it holds
+    bool link = true;      // `local` becomes a link to the card's folder; false: they are only moved there, and the
+                           // program is told the folder (THIMSY_CARD_FILES) or finds it through another entry
+    bool whole = false;    // each thing at the top of `local` is one save (a PSP save folder), never taken apart
+};
+
 // OA-22's per-device visibility: the definition's systems show on a device only when it may run it.
 struct Devices {
     std::vector<std::string> families;     // empty = every family
@@ -145,6 +158,8 @@ struct Definition {
     std::string configMain;               // its main settings file ({config})
     std::string gameList;                 // "scummvm_ini": its games are its settings file's list
     std::vector<BiosTarget> bios;
+    std::string cardFolder;            // its folder in the card's emulator_config ("ppsspp"); "" for none
+    std::vector<SharedFiles> shared;   // what it keeps there
     Devices devices;
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
                            // and its argv may hold {url} as a whole item (CU-BROWSER)
