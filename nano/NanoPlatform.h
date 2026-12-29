@@ -709,6 +709,10 @@ class Boot {
     // a thread of its own once the menu is up, since reading every mapped file in from a card held the
     // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
     virtual bool locksPagesBeforeMenu() = 0;
+    // On that thread, just before it locks: load what the start left for later, so that the lock holds it in
+    // memory too (Linux: the libraries of platform/linux/lazy). A platform that locks before the menu is
+    // never asked.
+    virtual void loadBeforeLateLock() {}
 
     // Non-blocking, any thread: the system service Nano's sound output goes through is up
     // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is

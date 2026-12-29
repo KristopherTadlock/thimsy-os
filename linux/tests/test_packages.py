@@ -1047,6 +1047,33 @@ class CommittedRecipes(unittest.TestCase):
             self.assertIn("-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)", mk)
         self.assertIn("libudev", lp.Recipe(LINUX / "package/retroarch/retroarch.mk").vars["RETROARCH_DEPENDENCIES"].split())
 
+    def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS", mk)
+        body = mk[mk.index("define THIMSY_NANO_CHECK_LAZY_LIBS"):]
+        body = body[:body.index("endef")].split("\n", 1)[1].replace("\t@", "").replace("$$", "\0")
+        sh = shutil.which("sh")
+        if sh is None:
+            self.skipTest("no sh")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "b/lazy").mkdir(parents=True)
+            (root / "t/usr/lib").mkdir(parents=True)
+            script = body.replace("$(@D)", "b").replace("$(TARGET_DIR)", "t").replace("\0", "$")
+
+            def run(header):
+                (root / "b/lazy/NanoLazySonames.gen.h").write_text(header, encoding="utf-8", newline="\n")
+                r = subprocess.run([sh, "-c", script], cwd=d, stdout=subprocess.PIPE, universal_newlines=True)
+                return r.returncode, r.stdout
+            two = '#define NANO_LAZY_SONAME_CURL "libcurl.so.4"\n#define NANO_LAZY_SONAME_GIF "libgif.so.7"\n'
+            (root / "t/usr/lib/libcurl.so.4").write_text("")
+            code, out = run(two)
+            self.assertEqual(code, 1)
+            self.assertIn("libgif.so.7", out)
+            (root / "t/usr/lib/libgif.so.7").write_text("")
+            self.assertEqual(run(two), (0, ""))
+            self.assertEqual(run("// none\n")[0], 1)
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
         # at (its recipe says which and when), not to a tag: the exact

@@ -1505,10 +1505,16 @@ bool NanoMenu::threadLoop() {
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
+        nanopagelock::Calls calls;
+        const auto lock = calls.lock;
+        calls.lock = [lock] {
+            nanoplat::get().boot->loadBeforeLateLock();
+            return lock();
+        };
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
-        });
+        }, calls);
         if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
         else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {

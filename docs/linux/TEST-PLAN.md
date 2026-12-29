@@ -922,6 +922,7 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 ### Nano's own work before its first picture (CU-BOOT-1S-NANO): host-tested, device checks in TODO.md
 
 - [x] `NanoStartupWork_test`, `NanoRomFolders_test`, `NanoGlyphPack_test`, `linux/tests/test_nano_late_programs.py`.
+- [x] Libraries at their first use: `lazylibs_test` (every use, each library missing in turn, none at the start, all in the background), and `http_test`, `archiverar_test`, `media_test` linked through the same wrappers; `test_nano_cmake`, `test_packages`.
 
 ### The start from /init to the menu (CU-BOOT-1500-1): host-tested, image and device checks owed
 

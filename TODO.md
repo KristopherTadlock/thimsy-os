@@ -249,6 +249,9 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Text edges without dots or lines around letters and emoji, small and large, after a start and after a language change: one Mali and one Adreno device, on Linux and on Android, in the home and in the overlay.
 - [ ] Favourites, hidden games and titles are right at the first picture and after the first scan; with the games' card out at the start and put in later; with the card swapped for another; with folders named `Roms` and `SNES`.
 - [ ] Android: a boot through SurfaceFlinger and one with the display driven by Nano: the home's icons and glass as before.
+- [ ] ARC-D: nano.log has `13 libraries left out of the start are loaded in ... ms, 0 missing` about 1 s after the menu and no `cannot be loaded`; no stutter at that moment with a direction held; the time from `launch-nano` to Nano's first line against the image before (CU-BOOT-1S-NANO-7).
+- [ ] ARC-D, each once within the first second after the menu shows and once later: the scraper, the online themes, an update check, internet radio, a .cbr and a .cbz manual, a 7z, a video preview, music, box art in JPEG, WebP, GIF and AVIF, the BIOS check. `VmLck` of Nano against the image before.
+- [ ] On a test card with `/usr/lib/libcurl.so.4` moved away, then `/usr/lib/libavcodec.so.63`: the home starts, the scraper and a video say that they failed, nano.log names the library once.
 
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 

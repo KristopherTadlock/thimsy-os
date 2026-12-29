@@ -29,6 +29,7 @@
 #include "Launcher.h"                  // kLaunchResumeKey
 #include "NanoAutoState.h"             // resumeAllowed
 #include "NanoPlatform.h"
+#include "lazy/LazyLib.h"
 #include "platform/seams/StorePaths.h"  // volumeIdOf
 
 namespace nanolinux {
@@ -53,6 +54,7 @@ class LinuxBoot : public nanoplat::Boot {
     void awaitSavedSettings(SettingsReader) override {}
     bool savedSettingsLoaded() override { return true; }
     bool locksPagesBeforeMenu() override { return false; }
+    void loadBeforeLateLock() override { lazy::loadAll(); }   // what is missing is in the log
     bool soundSystemReady() override { return true; }
 
     // Quick Resume (parity-07): no in-process preview on Linux; a prime resumes only when the
