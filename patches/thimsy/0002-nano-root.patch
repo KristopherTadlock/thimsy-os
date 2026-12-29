@@ -22345,7 +22345,7 @@ index 00000000000..c6be4da9b0a
 +
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp b/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
-index 75e1305d629..eba162c2024 100644
+index 75e1305d629..215e4c03013 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAc3.cpp
 @@ -4,6 +4,8 @@
@@ -22399,7 +22399,7 @@ index 75e1305d629..eba162c2024 100644
  NanoAc3::~NanoAc3() {
      if (mState) { a52_free(mState); mState = nullptr; }
  }
-@@ -21,16 +58,30 @@ NanoAc3::~NanoAc3() {
+@@ -21,16 +58,31 @@ NanoAc3::~NanoAc3() {
  bool NanoAc3::init() {
      if (mState) return true;
      mState = a52_init(0);   // mm_accel 0 = generic C paths
@@ -22421,6 +22421,7 @@ index 75e1305d629..eba162c2024 100644
 +}
  
  int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate) {
++    mGaps.clear();
      if (!mState || !data || len < 7) return 0;
 +    // A frame carries nothing over to the next but the samples its first block overlaps with.
 +    const auto dropOverlap = [this] { std::fill_n(a52_samples(mState), kA52Samples, (sample_t)0); };
@@ -22434,7 +22435,12 @@ index 75e1305d629..eba162c2024 100644
      while (len - consumed >= 7) {
          const uint8_t* buf = data + consumed;
          int flags = 0, rate = 0, bitrate = 0;
-@@ -42,28 +93,59 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
+@@ -38,32 +90,65 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
+         if (flen <= 0 || flen > kA52FrameMax) {
+             // Not a frame boundary: advance one byte to resync. (Extractor access
+             // units are normally frame-aligned, so this rarely triggers.)
++            if (consumed >= silentTo) addGap(out.size(), 1);
+             consumed++;
              continue;
          }
          if (len - consumed < flen) break;   // partial trailing frame: wait for more
@@ -22469,6 +22475,7 @@ index 75e1305d629..eba162c2024 100644
 +        memcpy(frame, buf, (size_t)flen);
 +        if (flen < mFrameBytes) memset(frame + flen, 0, (size_t)(mFrameBytes - flen));
 +        mFrameBytes = flen;
++        addFrame(flen);
 +        consumed += flen;
 +
          // Downmix to stereo, normalize level, no bias.
@@ -22506,18 +22513,19 @@ index 75e1305d629..eba162c2024 100644
      return consumed;
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAc3.h b/frameworks/base/cmds/gammaos-nano/NanoAc3.h
-index 9afc67ac773..fe2eef30cef 100644
+index 9afc67ac773..a80c4e2a3b2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAc3.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAc3.h
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  #ifndef GAMMAOS_NANO_AC3_H
  #define GAMMAOS_NANO_AC3_H
  
 +#include <atomic>
++#include <cstddef>
  #include <cstdint>
  #include <vector>
  
-@@ -21,17 +22,27 @@ public:
+@@ -21,17 +23,51 @@ public:
      bool init();              // allocate the liba52 state (idempotent)
      bool ready() const { return mState != nullptr; }
      void free();              // release the liba52 state (full teardown when audio stops)
@@ -22534,7 +22542,31 @@ index 9afc67ac773..fe2eef30cef 100644
 +    // liba52; on Linux FFmpeg conceals what it can).
      int decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate);
  
++    // Bytes the last decode() took and gave no sound for, not even silence: they belong to no frame, or to one
++    // the decoder refused. `at`: the place in `out` where their sound is missing.
++    struct Gap {
++        size_t at;
++        int bytes;
++    };
++    const std::vector<Gap>& gaps() const { return mGaps; }
++    // How many bytes a frame of this sound has; 0 while that is not known. A header can stand in damaged bytes
++    // by chance, so it takes two frames of one length, one right after the other.
++    int frameBytes() const { return mSoundBytes; }
++
  private:
++    void addGap(size_t at, int bytes) {
++        if (mGaps.empty() || mGaps.back().at != at) mGaps.push_back({at, 0});
++        mGaps.back().bytes += bytes;
++        mLastBytes = 0;
++    }
++    // A frame of so many bytes gave sound. At 44.1 kHz the frames of one sound differ by two bytes.
++    void addFrame(int bytes) {
++        if (mLastBytes > 0 && bytes >= mLastBytes - 2 && bytes <= mLastBytes + 2) mSoundBytes = bytes;
++        mLastBytes = bytes;
++    }
++    std::vector<Gap> mGaps;
++    int mLastBytes = 0;             // the last frame's; 0 after a gap
++    int mSoundBytes = 0;            // see frameBytes()
      a52_state_s* mState = nullptr;
      int mRate = 48000;
 +    std::atomic<bool> mResetWanted{false};
@@ -29060,7 +29092,7 @@ index 00000000000..ffe1b939016
 +}  // namespace nanoautostate
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
-index 34eff78d405..72a9afd2e2f 100644
+index 34eff78d405..1500abf737a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.cpp
 @@ -1,351 +1,17 @@
@@ -29488,7 +29520,7 @@ index 34eff78d405..72a9afd2e2f 100644
          mAc3 = new android::NanoAc3();
          if (!mAc3->init()) { delete mAc3; mAc3 = nullptr; }
      }
-@@ -408,13 +66,34 @@ void NanoAviDemux::audioCloseDecoder() {
+@@ -408,13 +66,43 @@ void NanoAviDemux::audioCloseDecoder() {
      mAc3Buf.clear();
  }
  
@@ -29521,10 +29553,19 @@ index 34eff78d405..72a9afd2e2f 100644
 +        // the decoder may need pictures that come after these seconds of audio.
 +        feedPictures();
 +        usleep(2000);
++    }
++}
++
++void NanoAviDemux::feedSilence(int64_t frames) {
++    static const int16_t kZero[2048] = {0};
++    while (frames > 0 && !mStop.load() && mPendSeek.load() < 0.0) {
++        const int64_t n = std::min<int64_t>(frames, 1024);
++        feedPcmBlocking(kZero, (size_t) n * 2);
++        frames -= n;
      }
  }
  
-@@ -437,9 +116,17 @@ void NanoAviDemux::audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn
+@@ -437,16 +125,30 @@ void NanoAviDemux::audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn
  
  void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
      if (!mAudioSink || len == 0) return;
@@ -29545,7 +29586,21 @@ index 34eff78d405..72a9afd2e2f 100644
      } else if (tag == 0x2000) {                       // AC-3 via liba52
          if (!mAc3) return;
          mAc3Buf.insert(mAc3Buf.end(), data, data + len);
-@@ -459,10 +146,16 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
+         std::vector<int16_t> pcm; int rate = 48000;
+         int consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
+-        if (!pcm.empty()) audioFeedStereo(pcm.data(), pcm.size(), 2);  // liba52 emits interleaved stereo
++        const int piece = mSound - 1;                 // mSound is already the one after it
++        const double guess = mAc3->gaps().empty() ? 0.0 : soundSec(piece) * audioFedRate() / sample(piece).size;
++        for (const NanoAviSoundGaps::Part& p :
++             mAc3Gaps.place(mAc3->gaps(), pcm.size(), mAc3->frameBytes(), guess)) {
++            feedSilence(p.silence);
++            audioFeedStereo(pcm.data() + p.from, p.to - p.from, 2);    // liba52 emits interleaved stereo
++        }
+     } else if (tag == 0x0055) {                       // MP3 via AMediaCodec
+         if (!mMp3Codec) return;
+         size_t inOff = 0;
+@@ -459,10 +161,16 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
                  if (ib && put) memcpy(ib, data + inOff, put);
                  inOff += put;
                  AMediaCodec_queueInputBuffer(mMp3Codec, ii, 0, put, 0, 0);
@@ -29562,7 +29617,7 @@ index 34eff78d405..72a9afd2e2f 100644
                      size_t osz = 0; uint8_t* ob = AMediaCodec_getOutputBuffer(mMp3Codec, oi, &osz);
                      if (ob) audioFeedStereo((const int16_t*)(ob + info.offset), info.size / 2, mMp3Ch);
                  }
-@@ -477,64 +170,111 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
+@@ -477,64 +185,126 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
      }
  }
  
@@ -29596,6 +29651,7 @@ index 34eff78d405..72a9afd2e2f 100644
 +    mSkipFrames = s.skipFrames;
 +    mSilenceFrames = (int64_t) std::llround(s.silenceSec * audioFedRate());
 +    mFedAt = sec; mFedSamples = 0;
++    mAc3Gaps.begin();
 +}
 +
 +// The new track goes on where the last one was fed to, so the picture is not touched; what the ring still
@@ -29620,9 +29676,8 @@ index 34eff78d405..72a9afd2e2f 100644
 +bool NanoAviDemux::feedSound() {
 +    if (!mAudioSink || mAudioEnded) return false;
 +    if (mSilenceFrames > 0) {
-+        static const int16_t kZero[2048] = {0};
 +        const int64_t n = std::min<int64_t>(mSilenceFrames, 1024);
-+        feedPcmBlocking(kZero, (size_t) n * 2);
++        feedSilence(n);
 +        mSilenceFrames -= n;
 +        return true;
 +    }
@@ -29632,8 +29687,23 @@ index 34eff78d405..72a9afd2e2f 100644
 +        mAudioEnded = true;
 +        return false;
 +    }
-+    if (readSample(mSound++, mSoundData) && !mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
++    const int i = mSound++;
++    if (!readSample(i, mSoundData)) audioLost(i);
++    else if (!mSoundData.empty()) audioDecodeSample(mSoundData.data(), mSoundData.size());
 +    return true;
++}
++
++// A bad spot on the card or the disc. Without the silence the rest of the sound would run ahead of the picture.
++void NanoAviDemux::audioLost(int i) {
++    const uint32_t size = sample(i).size;
++    if (size > kMaxSampleBytes) return;                       // its length is not true either
++    const AudioInfo& a = audioTrack(mTrack);
++    if (a.formatTag == 0x0055) {
++        feedSilence((int64_t) std::llround(soundSec(i) * audioFedRate()));
++        return;
++    }
++    mSoundData.assign(size, a.formatTag == 0x0001 && a.bitsPerSample == 8 ? 0x80 : 0);   // 8 bits have no sign
++    audioDecodeSample(mSoundData.data(), mSoundData.size());
 +}
 +
 +void NanoAviDemux::feedPictures() {
@@ -29729,7 +29799,7 @@ index 34eff78d405..72a9afd2e2f 100644
  }
 -#endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
-index 40247f02ac5..f757e07753e 100644
+index 40247f02ac5..2208435d5ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviDemux.h
 @@ -1,21 +1,21 @@
@@ -29768,7 +29838,7 @@ index 40247f02ac5..f757e07753e 100644
  #include <atomic>
  #include <cstdint>
  #include <string>
-@@ -26,138 +26,77 @@ class NanoVideo;        // global scope (NanoVideo.h is outside any namespace),
+@@ -26,138 +26,80 @@ class NanoVideo;        // global scope (NanoVideo.h is outside any namespace),
  struct AMediaCodec;     // NDK MP3 decoder (opaque, C type)
  namespace android {
  class NanoAudioPlayer;  // fed-mode PCM sink for the audio track (android namespace)
@@ -29930,6 +30000,8 @@ index 40247f02ac5..f757e07753e 100644
      void audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn);  // up-mix mono, then feed
 -    void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure
 +    void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure; the pictures go on
++    void feedSilence(int64_t frames);                          // the same
++    void audioLost(int i);                                     // sample i cannot be read: silence in its place
 +    void audioBegin(double sec, int from);                     // the audio starts at sec; `from`: see soundStart
 +    void audioSwitch(int track);
 +    void audioNewDecoder(int from);                            // in place of an MP3 decoder that died
@@ -29937,6 +30009,7 @@ index 40247f02ac5..f757e07753e 100644
      android::NanoAudioPlayer* mAudioSink = nullptr;
      android::NanoAc3* mAc3 = nullptr;    // AC-3 path (heap, lazy)
      std::vector<uint8_t> mAc3Buf;        // AC-3 ES accumulator across chunks
++    NanoAviSoundGaps mAc3Gaps;           // the silence for what is damaged
      AMediaCodec* mMp3Codec = nullptr;    // MP3 path
 +    int mDeadDecoders = 0;               // MP3 decoders that died one after the other, without any audio
      int mMp3Ch = 0;                      // MP3 output channels (from OUTPUT_FORMAT_CHANGED, else strf)
@@ -29953,10 +30026,10 @@ index 40247f02ac5..f757e07753e 100644
  #endif // GAMMAOS_NANO_AVI_DEMUX_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp
 new file mode 100644
-index 00000000000..5696201ce26
+index 00000000000..861622ac88d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviFile.cpp
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,631 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30466,6 +30539,46 @@ index 00000000000..5696201ce26
 +    return s;
 +}
 +
++double NanoAviFile::soundSec(int i) const {
++    const Sample& s = mSamples[i];
++    for (size_t n = (size_t)i + 1; n < mSamples.size(); n++)
++        if (mSamples[n].track == s.track) return std::max(0.0, mSamples[n].ptsSec - s.ptsSec);
++    return 0.0;
++}
++
++int64_t NanoAviSoundGaps::silenceFor(int64_t bytes, int frameBytes, double guess) {
++    constexpr double kFrame = 1536.0;              // what an AC-3 frame decodes to
++    constexpr int kLongestFrame = 3840;            // in bytes
++    mWaiting += bytes;
++    if (!mInGap && mWaiting < (frameBytes > 0 ? frameBytes : kLongestFrame)) return 0;
++    const double perByte = frameBytes > 0 ? kFrame / frameBytes : guess;
++    const int64_t frames = (int64_t)llround((double)mWaiting * perByte);
++    mInGap = true;
++    mWaiting = 0;
++    return frames;
++}
++
++std::vector<NanoAviSoundGaps::Part> NanoAviSoundGaps::place(const std::vector<android::NanoAc3::Gap>& gaps,
++                                                            size_t samples, int frameBytes, double guess) {
++    std::vector<Part> parts;
++    size_t done = 0;
++    int64_t silence = 0;
++    const auto soundUpTo = [&](size_t to) {
++        if (to <= done) return;
++        parts.push_back({silence, done, to});
++        silence = 0;
++        done = to;
++        begin();
++    };
++    for (const android::NanoAc3::Gap& g : gaps) {
++        soundUpTo(std::min(g.at, samples));
++        silence += silenceFor(g.bytes, frameBytes, guess);
++    }
++    soundUpTo(samples);
++    if (silence > 0) parts.push_back({silence, done, done});
++    return parts;
++}
++
 +NanoAviFile::Place NanoAviFile::seekPlace(double sec, int track, const std::atomic<bool>* cancel) {
 +    Place at;
 +    int before = -1;                                                   // the last picture that comes too early
@@ -30550,10 +30663,10 @@ index 00000000000..5696201ce26
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAviFile.h b/frameworks/base/cmds/gammaos-nano/NanoAviFile.h
 new file mode 100644
-index 00000000000..d6a5d3339f1
+index 00000000000..73d5b7f1153
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAviFile.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,216 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30585,6 +30698,8 @@ index 00000000000..d6a5d3339f1
 +#include <atomic>
 +#include <string>
 +#include <vector>
++
++#include "NanoAc3.h"
 +
 +class NanoAviFile {
 +public:
@@ -30666,6 +30781,8 @@ index 00000000000..d6a5d3339f1
 +        double silenceSec = 0.0;     // it begins so much later
 +    };
 +    SoundStart soundStart(int track, double sec, int from) const;
++    // How long sample `i`, a piece of sound, is: up to the next of its track. 0 for the last one.
++    double soundSec(int i) const;
 +    // The time a lead-in picture is given, `left` of them to come, this one included: just before `sec`, a
 +    // millisecond apart, so that they pass as fast as they decode and a paused seek does not stop at one.
 +    static double leadPts(double sec, int left);
@@ -30738,6 +30855,33 @@ index 00000000000..d6a5d3339f1
 +    AudioInfo mNoAudio;
 +    double mDurationSec = 0.0;
 +    std::vector<Sample> mSamples;
++};
++
++// AC-3 sound that is damaged in the file: the bytes no frame was found in become silence of their length, or
++// all sound after them would run ahead of the picture. Counted in the bytes the decoder reports (NanoAc3::gaps)
++// and not in the file's times, which in some films are only an average. What the decoder itself made silent is
++// in its PCM and is not counted again.
++//
++// Less than a frame before the next good one is no damage: a seek and a cut in the film land inside a frame.
++class NanoAviSoundGaps {
++public:
++    // What to play: `silence` frames, then the samples [from, to) of the PCM.
++    struct Part {
++        int64_t silence;
++        size_t from, to;
++    };
++    // The sound starts anew somewhere in the same track.
++    void begin() { mWaiting = 0; mInGap = false; }
++    // One decode(): its gaps, the samples it gave (two to a frame of sound) and NanoAc3::frameBytes() after it.
++    // `guess`: frames of sound to a byte by the file's times, for a gap before a frame's length is known.
++    std::vector<Part> place(const std::vector<android::NanoAc3::Gap>& gaps, size_t samples, int frameBytes,
++                            double guess);
++
++private:
++    int64_t silenceFor(int64_t bytes, int frameBytes, double guess);
++
++    int64_t mWaiting = 0;            // bytes of a gap that is not a frame long so far
++    bool mInGap = false;             // it was, and no frame has come since
 +};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackHold.h b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
 new file mode 100644

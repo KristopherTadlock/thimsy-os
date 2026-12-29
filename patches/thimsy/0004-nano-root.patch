@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..6af13be63a4 100644
+index 4af4ff27eea..85dd06018ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 @@ -33,9 +33,11 @@
@@ -406,7 +406,15 @@ index 4af4ff27eea..6af13be63a4 100644
          return;
      }
      if (mWifiManageActive)           { wifiManageMove(+1);         return; }
-@@ -725,10 +792,12 @@ void NanoMenu::navPress(NavDir dir) {
+@@ -624,6 +691,7 @@ void NanoMenu::handleDown() {
+         // rows). A leaf card is NOT confirmed/launched on DOWN (launch is touch-only anyway),
+         // so a drifting stick / temperamental d-pad diagonal cannot activate a selection.
+         if (mNdsTheme && mPs3Xmb && !ndsInModal()) {
++            ndsSettleGlide();   // the card in front, not the one the glide left
+             if (ndsCurLevelIsList()) ndsNavHoriz(+1);
+             else if (mNdsAtRoot || ps3FocusOpensSubmenu()) ndsNavSelect(false);
+         }
+@@ -725,10 +793,12 @@ void NanoMenu::navPress(NavDir dir) {
      if (mPspClockOn || mPspClockReveal > 0.0f) return;
      mPs3AutoScrollTarget = -1;   // any manual nav cancels an in-flight auto-scroll
      mLastInputMs = android::uptimeMillis();   // dpad/HAT/stick = user activity
@@ -419,7 +427,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Fire the step immediately; a brief tap should always move one slot.
      switch (dir) {
      case NavDir::Up:    handleUp();    break;
-@@ -738,6 +807,7 @@ void NanoMenu::navPress(NavDir dir) {
+@@ -738,6 +808,7 @@ void NanoMenu::navPress(NavDir dir) {
      case NavDir::None:  break;
      }
      mNavHeldDir      = dir;
@@ -427,7 +435,7 @@ index 4af4ff27eea..6af13be63a4 100644
      mNavHeldStartMs  = android::uptimeMillis();
      mNavLastRepeatMs = mNavHeldStartMs;
      mNavRepeatCount  = 0;
-@@ -748,6 +818,7 @@ void NanoMenu::navRelease(NavDir dir) {
+@@ -748,6 +819,7 @@ void NanoMenu::navRelease(NavDir dir) {
      // by axis handlers that can't tell press-up from press-down on the
      // same axis without extra state.
      if (dir == NavDir::None || dir == mNavHeldDir) {
@@ -435,7 +443,7 @@ index 4af4ff27eea..6af13be63a4 100644
          mNavHeldDir      = NavDir::None;
          mNavHeldStartMs  = 0;
          mNavLastRepeatMs = 0;
-@@ -762,7 +833,13 @@ void NanoMenu::tickNavRepeat() {
+@@ -762,7 +834,13 @@ void NanoMenu::tickNavRepeat() {
      // synthetic scroll steps). OSK and WiFi/BT screens all dispatch
      // through the handle* functions, so they benefit from auto-repeat
      // just like the XMB list.
@@ -450,15 +458,17 @@ index 4af4ff27eea..6af13be63a4 100644
  
      const int64_t now = android::uptimeMillis();
  
-@@ -813,6 +890,7 @@ void NanoMenu::ndsBumperSkip(int dir) {
+@@ -813,6 +891,9 @@ void NanoMenu::ndsBumperSkip(int dir) {
      // sorted) game list. Reproduce that on an alpha-sorted list level here; on a list that is not
      // alpha-sorted (settings screens, the recency-ordered Recently Played) fall back to the fixed
      // page skip so the bumper still advances a screenful.
 +    if (minimaAppGridActive()) { minimaAppGridPage(dir); return; }   // Minima Applications grid: a page of rows
++    xmbCancelTouchScroll();   // the press takes over from a fling
++    ndsSettleGlide();
      std::vector<Ps3Item>* items = nullptr; int* selPtr = nullptr;
      if (!mPs3Stack.empty())                                          { items = &mPs3Stack.back().items; selPtr = &mPs3Stack.back().sel; }
      else if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size())   { items = &mPs3Cats[mPs3CatIdx].items; selPtr = &mPs3ItemIdx; }
-@@ -862,8 +940,9 @@ void NanoMenu::ndsBumperSkip(int dir) {
+@@ -862,8 +943,9 @@ void NanoMenu::ndsBumperSkip(int dir) {
  // tickNavRepeat, seeding the item ease each step so it scrolls smoothly (not a snap).
  void NanoMenu::tickAutoScroll() {
      if (mPs3AutoScrollTarget < 0) return;
@@ -469,7 +479,7 @@ index 4af4ff27eea..6af13be63a4 100644
      int n = (int)mPs3Stack.back().items.size();
      if (n <= 0) { mPs3AutoScrollTarget = -1; return; }
      if (mPs3AutoScrollTarget > n - 1) mPs3AutoScrollTarget = n - 1;           // list shrank
-@@ -959,57 +1038,98 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled) {
+@@ -959,57 +1041,98 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled) {
  // a slide-open "wake" action.
  static bool slideActionHas(const char* list, const char* act);
  
@@ -602,7 +612,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (sIdleSleepUnfocused) {
          sIdleSleepUnfocused = false;
          mLastInputMs = mLastPointerMs = nowMs;   // focus regained: the timeout counts from here
-@@ -1017,49 +1137,261 @@ void NanoMenu::idleSleepTick() {
+@@ -1017,49 +1140,261 @@ void NanoMenu::idleSleepTick() {
      }
  
      const int64_t lastMs = mLastInputMs > mLastPointerMs ? mLastInputMs : mLastPointerMs;
@@ -881,7 +891,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Set when we have disabled BT LPM for this suspend so we can restore it on wake.
      bool btLpmDisabled = false;
      const bool btLpmFix = property_get_bool("persist.gammaos.nano.btlpmsleep", true);
-@@ -1091,12 +1423,14 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1091,12 +1426,14 @@ bool NanoMenu::enterDrmSleep() {
      drmFrameEnd(mDisplay, mSurface);
      nanobl::nanoBacklightSet(0);
      setBrightnessViaHal(0);
@@ -899,7 +909,7 @@ index 4af4ff27eea..6af13be63a4 100644
  
      // Drive the WHOLE device into a real PowerManager suspend (not just a
      // blanked busy-poll): the nano-dosleep init service injects KEYCODE_SLEEP
-@@ -1110,7 +1444,7 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1110,7 +1447,7 @@ bool NanoMenu::enterDrmSleep() {
      // PowerManager.goToSleep dozes (display off via the framework) but the SoC stays
      // up and the decode/AAudio threads keep running. Without engaging the framework
      // the lights HAL re-asserts the backlight and the panel never actually turns off.
@@ -908,7 +918,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (keepAudio) {
          int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
          ssize_t n = (wl >= 0) ? write(wl, "nano_music", 10) : -1;
-@@ -1120,16 +1454,16 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1120,16 +1457,16 @@ bool NanoMenu::enterDrmSleep() {
          else
              ALOGI("NanoMenu: screen off, music playing -- staying awake, audio continues");
          // Engage framework standby too (wakelock already held -> doze, not suspend).
@@ -928,7 +938,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Held the moment a wake is detected and released only after the panel is
      // relit, so the SoC cannot re-suspend in the gap between the power-button
      // wake and the framework taking over the display. Without this the device
-@@ -1172,7 +1506,7 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1172,7 +1509,7 @@ bool NanoMenu::enterDrmSleep() {
      // press (or two) was lost and the user had to mash power 3+ times. nano runs
      // as root so it has CAP_BLOCK_SUSPEND, the capability EPOLLWAKEUP requires.
      int wakeEpoll = epoll_create1(EPOLL_CLOEXEC);
@@ -937,7 +947,7 @@ index 4af4ff27eea..6af13be63a4 100644
          for (int fd : mInputFds) {
              if (fd < 0) continue;
              struct epoll_event ev = {};
-@@ -1180,9 +1514,56 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1180,9 +1517,56 @@ bool NanoMenu::enterDrmSleep() {
              ev.data.fd = fd;
              epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, fd, &ev);
          }
@@ -994,7 +1004,7 @@ index 4af4ff27eea..6af13be63a4 100644
      while (asleep) {
          // Block on the input fds so the CPU can idle / suspend (a busy poll
          // would keep it awake and defeat the suspend). With PowerManager
-@@ -1191,21 +1572,26 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1191,21 +1575,26 @@ bool NanoMenu::enterDrmSleep() {
          // the remaining 60s budget.
          int timeoutMs = -1;
          if (keepAudio) {
@@ -1023,7 +1033,7 @@ index 4af4ff27eea..6af13be63a4 100644
          } else {
              // Fallback if epoll setup failed: the legacy poll() wait (no
              // EPOLLWAKEUP, so the multi-press hazard above can recur).
-@@ -1216,9 +1602,16 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1216,9 +1605,16 @@ bool NanoMenu::enterDrmSleep() {
              }
              poll(pfds, nf, timeoutMs);
          }
@@ -1040,7 +1050,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  // Wake on a power-button press OR the lid opening (SW_LID -> 0).
                  if (wake.type == EV_KEY && wake.code == KEY_POWER
                      && wake.value == 1) {
-@@ -1237,43 +1630,85 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1237,43 +1633,85 @@ bool NanoMenu::enterDrmSleep() {
                             && wake.value != slideKeyActive) {     // trigger left its engaged value = opened
                      asleep = false;
                      mLastInputMs = android::uptimeMillis();
@@ -1147,7 +1157,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Woke. We always drove framework standby (dosleep) when boot_completed, so wake
      // PowerManager via an injected KEYCODE_WAKEUP (it never saw the wake source, so it
      // will not auto-wake). Release the music wakelock LAST - after dowake - so the SoC
-@@ -1295,7 +1730,9 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1295,7 +1733,9 @@ bool NanoMenu::enterDrmSleep() {
      }
      usleep(200000);
      { struct input_event d; for (int dfd : mInputFds) {
@@ -1158,7 +1168,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
      // vop2 confirmed; every legacy page flip then EBUSYs forever and both
      // panels stay black behind a lit backlight). Re-commit the full modeset
-@@ -1324,7 +1761,9 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1324,7 +1764,9 @@ bool NanoMenu::enterDrmSleep() {
      // framework SystemSuspend AND the vendor forced-suspend handshake, so keep it
      // until sys.screen.state=on, re-injecting the wake key once if it stalls, with
      // a hard cap so a truly stuck framework can't pin the render thread forever.
@@ -1169,7 +1179,7 @@ index 4af4ff27eea..6af13be63a4 100644
          const int64_t waitStart = android::uptimeMillis();
          const int64_t maxWaitMs = 8000;
          bool reinjected = false;
-@@ -1362,24 +1801,829 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1362,24 +1804,829 @@ bool NanoMenu::enterDrmSleep() {
          if (wl >= 0) { ssize_t n = write(wl, "nano_wake", 9); (void)n; close(wl); }
          wokeWakelock = false;
      }
@@ -2006,7 +2016,7 @@ index 4af4ff27eea..6af13be63a4 100644
              return true;
      }
      return false;
-@@ -1416,7 +2660,6 @@ bool NanoMenu::ndsMapTouchDs(float& dsX, float& dsY) {
+@@ -1416,7 +2663,6 @@ bool NanoMenu::ndsMapTouchDs(float& dsX, float& dsY) {
  }
  
  void NanoMenu::ndsTouchFrame() {
@@ -2014,7 +2024,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      float dsX, dsY; const bool mapped = ndsMapTouchDs(dsX, dsY);   // maps into the DSi carousel rect (bottom band when stacked)
  
-@@ -1427,9 +2670,9 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1427,9 +2673,9 @@ void NanoMenu::ndsTouchFrame() {
          if (cam < 0.0f) cam = 0.0f; if (cam > camMax) cam = camMax;
          mNdsCamera = cam; mNdsScrubbing = true; mNdsFastScroll = false; mDisplayDirty = true;
      };
@@ -2027,7 +2037,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (ni != cur) { ndsCommitSelect(ni); mDisplayDirty = true; }
      };
      auto pixelToSlot = [&](float x)->int{               // launcher.pixelToSlot (tap -> slot)
-@@ -1444,18 +2687,30 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1444,18 +2690,30 @@ void NanoMenu::ndsTouchFrame() {
      bool upEdge   = !down && mTouchWasDown;
  
      if (downEdge && mapped) {
@@ -2066,7 +2076,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  const float pillStep = ndsPillStep(nItems);
                  float thumbLeft = 19.0f + pillStep * mNdsCamera;
                  if (thumbLeft < 19.0f) thumbLeft = 19.0f; if (thumbLeft > 208.0f) thumbLeft = 208.0f;
-@@ -1463,13 +2718,6 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1463,13 +2721,6 @@ void NanoMenu::ndsTouchFrame() {
                      mNdsDragMode = 2; mNdsThumbHeld = true; scrub((dsX - 33.0f) / pillStep);
                  } else {                                                 // blank track -> fast glide to slot
                      mNdsDragMode = 5;
@@ -2080,7 +2090,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  }
              }
          } else if (dsY >= 78.0f && dsY <= 165.0f) {         // ---- carousel drag band ----
-@@ -1486,11 +2734,12 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1486,11 +2737,12 @@ void NanoMenu::ndsTouchFrame() {
              if (!mNdsTouchMoved && fabsf(dy) > 14.0f && fabsf(dy) > fabsf(dx) * 1.3f) {
                  mNdsDragMode = 6;                           // vertical hierarchy swipe
              } else {                                        // horizontal carousel finger-follow (65px/slot)
@@ -2094,7 +2104,7 @@ index 4af4ff27eea..6af13be63a4 100644
              }
          } else if (mNdsDragMode == 6) {                     // vertical hierarchy swipe (fires once per gesture)
              float dy = mNdsTouchDownY - dsY;                // + = swiped UP
-@@ -1500,12 +2749,17 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1500,12 +2752,17 @@ void NanoMenu::ndsTouchFrame() {
              }
          } else if (mNdsDragMode == 2) {                     // thumb absolute follow
              scrub((dsX - 33.0f) / ndsPillStep(nItems));
@@ -2113,7 +2123,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  if (fabsf(vel) > 0.03f) mNdsFlingVel = vel;
                  else { int s = (int)lroundf(mNdsCamera); mNdsCamera = (float)s; mNdsFlingVel = 0.0f; ndsCommitSelect(s); }
              } else {                                         // a TAP
-@@ -1526,8 +2780,15 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1526,8 +2783,15 @@ void NanoMenu::ndsTouchFrame() {
          } else if (mode == 2) {                              // thumb release -> snap
              mNdsThumbHeld = false; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
              int s = (int)lroundf(mNdsCamera); mNdsCamera = (float)s; ndsCommitSelect(s);
@@ -2130,7 +2140,7 @@ index 4af4ff27eea..6af13be63a4 100644
      }
      mTouchWasDown = mTouchDown;
  }
-@@ -1537,7 +2798,6 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1537,7 +2801,6 @@ void NanoMenu::ndsTouchFrame() {
  // list scrolling is by the D-pad (the list already follows the selection); this keeps the
  // touch surface honest to the visible rows.
  void NanoMenu::ndsSubmenuTouch() {
@@ -2138,7 +2148,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      // Resolve the current list level generically (a submenu OR the drilled category, e.g. the Quick
      // Menu) exactly as renderNdsSubmenu + ndsCurLevelIsList; the selection index lives in stack.sel
-@@ -1570,29 +2830,61 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1570,29 +2833,61 @@ void NanoMenu::ndsSubmenuTouch() {
      auto syncSel = [&]() { int c = (int)lroundf(mNdsSubScroll + (float)(fitRows / 2)); if (c < 0) c = 0; if (c > n - 1) c = n - 1; if (selPtr) *selPtr = c; };
  
      if (downEdge && mapped) {
@@ -2213,7 +2223,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (mNdsListThumb && scrolling && n > 0) {
              // Scrollbar thumb drag: the thumb centre tracks the finger 1:1 (no fling on release).
              float thumbH = thumbHof();
-@@ -1607,11 +2899,21 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1607,11 +2902,21 @@ void NanoMenu::ndsSubmenuTouch() {
              if (mNdsSubScroll < 0.0f) mNdsSubScroll = 0.0f;
              if (mNdsSubScroll > maxScroll) mNdsSubScroll = maxScroll;
              mNdsListFlingVel = mNdsSubScroll - prevScroll;   // rows/frame
@@ -2236,7 +2246,7 @@ index 4af4ff27eea..6af13be63a4 100644
          mNdsListThumb = false; mNdsListScrub = false;
      } else if (upEdge && !mNdsTouchMoved) {                 // a TAP
          if (mNdsTouchDownY >= listTop && mNdsTouchDownY <= listBot &&
-@@ -1624,12 +2926,6 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1624,12 +2929,6 @@ void NanoMenu::ndsSubmenuTouch() {
                  if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0)
                      mLaunchFadeStart = uptimeMillis();      // touch launch: drive the fade (see ndsTouchFrame)
              }
@@ -2249,7 +2259,7 @@ index 4af4ff27eea..6af13be63a4 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1641,7 +2937,6 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1641,7 +2940,6 @@ void NanoMenu::ndsSubmenuTouch() {
  // the current selection. The picker index (mTzSelected / mLangSelected) is what the renderer and
  // the XMB apply path (closeTimezoneGlobe / closeLanguagePicker) both read.
  void NanoMenu::ndsPickerTouch() {
@@ -2257,7 +2267,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      const bool isLang = mPs3LangActive;
      int* selPtr = nullptr; int n = 0;
-@@ -1660,8 +2955,15 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1660,8 +2958,15 @@ void NanoMenu::ndsPickerTouch() {
  
      if (downEdge && mapped) {
          mNdsTouchMoved = false; mNdsTouchDownX = dsX; mNdsTouchDownY = dsY; mNdsSubDownSel = *selPtr;
@@ -2274,7 +2284,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (mNdsTouchMoved && scrolling) {
              int d = (int)lroundf((mNdsTouchDownY - dsY) / pitch);
              int ns = mNdsSubDownSel + d; if (ns < 0) ns = 0; if (ns > n - 1) ns = n - 1;
-@@ -1676,10 +2978,6 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1676,10 +2981,6 @@ void NanoMenu::ndsPickerTouch() {
                  *selPtr = i;
                  if (isLang) closeLanguagePicker(true); else closeTimezoneGlobe(true);   // pick + apply + close
              }
@@ -2285,7 +2295,7 @@ index 4af4ff27eea..6af13be63a4 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1690,7 +2988,6 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1690,7 +2991,6 @@ void NanoMenu::ndsPickerTouch() {
  // the slider track. Rebuilds the same visible-row -> real-index map the renderer uses so the
  // tapped row drives the correct mPs3OptSel / mPs3OptSubSel / mPs3DlgSel.
  void NanoMenu::ndsSidePanelTouch() {
@@ -2293,7 +2303,7 @@ index 4af4ff27eea..6af13be63a4 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      float dsX, dsY; const bool mapped = ndsMapTouchDs(dsX, dsY);   // maps into the DSi carousel rect (bottom band when stacked)
  
-@@ -1726,14 +3023,17 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1726,14 +3026,17 @@ void NanoMenu::ndsSidePanelTouch() {
      if (slider) {                                          // drag the value track (DS x 40..216, y ~108..136)
          // A touch that starts on the track drags it (and keeps dragging if the finger drifts off
          // it vertically); a tap on the bottom bar is Back (left) or OK (right), as in the lists.
@@ -2318,7 +2328,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (down && mapped && onTrack) {
              float t = (dsX - 40.0f) / (216.0f - 40.0f); if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
              float v = mPs3DlgSldMin + t * (mPs3DlgSldMax - mPs3DlgSldMin);
-@@ -1761,8 +3061,19 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1761,8 +3064,19 @@ void NanoMenu::ndsSidePanelTouch() {
  
      if (downEdge && mapped) {
          mNdsTouchMoved = false; mNdsTouchDownX = dsX; mNdsTouchDownY = dsY; mNdsSubDownSel = curSel;
@@ -2339,7 +2349,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (mNdsTouchMoved && scrolling && n > 0) {         // vertical drag steps the selection (drives the scroll)
              int d = (int)lroundf((mNdsTouchDownY - dsY) / pitch);
              int ns = mNdsSubDownSel + d; if (ns < 0) ns = 0; if (ns > n - 1) ns = n - 1;
-@@ -1772,18 +3083,13 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1772,18 +3086,13 @@ void NanoMenu::ndsSidePanelTouch() {
              mDisplayDirty = true;
          }
      } else if (upEdge) {
@@ -2364,7 +2374,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  if (optSrc && !subOpen) { mPs3OptSel = realIdx[i]; xmbOptEnter(); }
                  else if (optSrc && subOpen) { mPs3OptSubSel = i; xmbOptEnter(); }
                  else { mPs3DlgSel = i; ps3XmbSelect(); }   // confirm/apply the chosen option
-@@ -1800,18 +3106,51 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1800,18 +3109,51 @@ void NanoMenu::ndsSidePanelTouch() {
  // right = option 1, or the single OK), or tap the scrim outside the panel to cancel. Mirrors
  // the XMB dialog tap model (set mPs3DlgSel, then ps3XmbSelect applies it).
  void NanoMenu::ndsDialogTouch() {
@@ -2423,7 +2433,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (gi || paged) {
              if (mNdsTouchMoved) {                            // horizontal swipe turns the page
                  float dxTot = dsX - mNdsTouchDownX;
-@@ -1819,36 +3158,21 @@ void NanoMenu::ndsDialogTouch() {
+@@ -1819,36 +3161,21 @@ void NanoMenu::ndsDialogTouch() {
                      ndsInfoPage(dxTot < 0 ? +1 : -1);        // swipe left = next
                  mTouchWasDown = mTouchDown; return;
              }
@@ -2472,7 +2482,7 @@ index 4af4ff27eea..6af13be63a4 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1872,64 +3196,398 @@ static bool slideActionHas(const char* list, const char* act) {
+@@ -1872,64 +3199,398 @@ static bool slideActionHas(const char* list, const char* act) {
      return false;
  }
  
@@ -2915,7 +2925,7 @@ index 4af4ff27eea..6af13be63a4 100644
          return;
      }
      // Home (non-overlay) launch fade-out: once the launching select has been
-@@ -1939,35 +3597,57 @@ void NanoMenu::pollInput() {
+@@ -1939,35 +3600,57 @@ void NanoMenu::pollInput() {
      // The DSi theme plays a longer launch effect (tile lift + sparkle ring + a 44f white
      // wash) before handing off, so it holds the exit until the wash has fully covered the
      // screen (~47 frames); every other theme keeps the quick 260ms fade.
@@ -2981,7 +2991,7 @@ index 4af4ff27eea..6af13be63a4 100644
      // Test navigation hook: `setprop sys.gammaos.nano.nav <action>` injects one
      // nav action (left/right/up/down/enter/back) then clears the prop. The
      // device analog of the web app's simulateInput, used for scripted on-device
-@@ -1985,6 +3665,8 @@ void NanoMenu::pollInput() {
+@@ -1985,6 +3668,8 @@ void NanoMenu::pollInput() {
          if (!sNavPi) sNavPi = __system_property_find("sys.gammaos.nano.nav");
          if (sNavPi && __system_property_serial(sNavPi) != sNavSerial) {
          char navbuf[PROPERTY_VALUE_MAX];
@@ -2990,7 +3000,7 @@ index 4af4ff27eea..6af13be63a4 100644
          if (property_get("sys.gammaos.nano.nav", navbuf, "") > 0 && navbuf[0]) {
              mLastInputMs = android::uptimeMillis();   // scripted nav = activity
              if      (!strcmp(navbuf, "left"))  handleLeft();
-@@ -2004,12 +3686,12 @@ void NanoMenu::pollInput() {
+@@ -2004,12 +3689,12 @@ void NanoMenu::pollInput() {
                      mLaunchFadeStart = uptimeMillis();
              }
              else if (!strcmp(navbuf, "back"))  handleBack();
@@ -3007,7 +3017,7 @@ index 4af4ff27eea..6af13be63a4 100644
              else if (!strcmp(navbuf, "ota_internet")) { if (!mOtaFlowActive) startOtaFlow(true); }
              // OSK scripting for 1:1 verification: `type:<text>` inserts each ASCII
              // character at the caret, `submit` commits the on-screen keyboard.
-@@ -2065,6 +3747,9 @@ void NanoMenu::pollInput() {
+@@ -2065,6 +3750,9 @@ void NanoMenu::pollInput() {
                          if (!strcmp(navbuf, "l1"))      gsReorderSystem(its[sel].a, -1);
                          else if (!strcmp(navbuf, "r1")) gsReorderSystem(its[sel].a, +1);
                          else                            gsToggleSystem(its[sel].a);
@@ -3017,7 +3027,7 @@ index 4af4ff27eea..6af13be63a4 100644
                      }
                  }
                  // Home Categories editor: same interaction as the Game Systems list
-@@ -2098,10 +3783,6 @@ void NanoMenu::pollInput() {
+@@ -2098,10 +3786,6 @@ void NanoMenu::pollInput() {
                      else if (!strcmp(navbuf, "r1")) ps3XmbBumperSkip(+1);
                  }
              }
@@ -3028,7 +3038,7 @@ index 4af4ff27eea..6af13be63a4 100644
              // Setup-wizard scripting for 1:1 verification: jump straight into the WiFi Internet
              // Connection wizard / the Manage Bluetooth wizard (bypasses deep menu navigation so the
              // DSi wizard reskin can be captured + tuned headlessly).
-@@ -2111,7 +3792,7 @@ void NanoMenu::pollInput() {
+@@ -2111,7 +3795,7 @@ void NanoMenu::pollInput() {
              // Select); "search:<query>" runs the search directly (bypasses the OSK so
              // the categorized results overlay can be verified headlessly).
              else if (!strcmp(navbuf, "search")) { if (mPs3Xmb) gsearchOpen(); }
@@ -3037,7 +3047,7 @@ index 4af4ff27eea..6af13be63a4 100644
              // Video playback scripting: "vidplay:<substr>" opens the first library video whose
              // path contains <substr> directly in the player (bypasses column navigation so the
              // .ts/demuxer A/V path can be verified headlessly without resume-position drift).
-@@ -2161,26 +3842,8 @@ void NanoMenu::pollInput() {
+@@ -2161,26 +3845,8 @@ void NanoMenu::pollInput() {
          sNavSerial = __system_property_serial(sNavPi);
          }
      }
@@ -3066,7 +3076,7 @@ index 4af4ff27eea..6af13be63a4 100644
  
      // Live controller Test / Calibration screens: keep redrawing so the analog
      // sticks/triggers animate, and exit on a ~1s Select hold (checked each frame
-@@ -2214,14 +3877,91 @@ void NanoMenu::pollInput() {
+@@ -2214,14 +3880,91 @@ void NanoMenu::pollInput() {
      }
  
      struct input_event ev;
@@ -3160,7 +3170,7 @@ index 4af4ff27eea..6af13be63a4 100644
              // GammaOS hardware rotation key: while the overlay/home owns input (over a running app
              // the framework drops it via drop_input, so PhoneWindowManager never sees the swivel
              // switch), handle the rotate key here too. Setting sys.gammaos.rotate.state drives BOTH
-@@ -2245,14 +3985,16 @@ void NanoMenu::pollInput() {
+@@ -2245,14 +3988,16 @@ void NanoMenu::pollInput() {
              // switch, EV_SW SW_TABLET_MODE. The defaults match the KEY_F12 devices exactly.
              // slideVal: 1 = engaged (rotated / clock open), 0 = released. EV_KEY auto-repeat
              // (value 2) is not a state change and is ignored; an EV_SW switch has no repeat.
@@ -3184,7 +3194,7 @@ index 4af4ff27eea..6af13be63a4 100644
              }
              // Device filter: when persist.gammaos.rotate.dev_name names a specific
              // input device, only honour the slide from the fd whose EVIOCGNAME matches.
-@@ -2282,6 +4024,7 @@ void NanoMenu::pollInput() {
+@@ -2282,6 +4027,7 @@ void NanoMenu::pollInput() {
                  // so the burst/icon stream differs per swivel, like the web's per-run
                  // hashIconRnd. Only on the down transition, not key-repeat/close.
                  if (slideVal == 1 && !mPspClockOn) mPspIconSeed += 17;
@@ -3192,7 +3202,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  mPspClockOn = (slideVal == 1);
                  // DSi/Minima have no XMB category rail or wave that legitimately sits behind the
                  // clock, so the slide clock is ALWAYS a standalone overlay there. This evdev
-@@ -2324,26 +4067,81 @@ void NanoMenu::pollInput() {
+@@ -2324,26 +4070,81 @@ void NanoMenu::pollInput() {
                  // screenoff/wake/launch/none are framework-side; nano only drives rotation here.
                  continue;   // swallow so the switch never navigates the menu
              }
@@ -3284,7 +3294,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  gpCaptureEvent(fd, ev.type, ev.code, ev.value);
                  if (ev.type == EV_KEY) gpScreenHandleKey(ev.code, ev.value);
                  continue;
-@@ -2351,61 +4149,195 @@ void NanoMenu::pollInput() {
+@@ -2351,61 +4152,195 @@ void NanoMenu::pollInput() {
              // Colour picker: mirror raw button/axis into the live-state maps (colorPickerTick
              // reads them for smooth hue/brightness movement) and consume the event so it does
              // not navigate the menu behind. Press edges (confirm/cancel/sat) go to handleKey.
@@ -3504,7 +3514,7 @@ index 4af4ff27eea..6af13be63a4 100644
              if (ev.type == EV_REL) {
                  if (ev.code == REL_X || ev.code == REL_Y) {
                      if (ev.code == REL_X) mCursorX += (float)ev.value;
-@@ -2419,7 +4351,8 @@ void NanoMenu::pollInput() {
+@@ -2419,7 +4354,8 @@ void NanoMenu::pollInput() {
                  if (ev.code == REL_WHEEL && ev.value != 0) {
                      // One list step per detent, driven directly so a concurrently held d-pad
                      // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
@@ -3514,7 +3524,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          if (ev.value > 0) handleUp(); else handleDown();
                      }
                      mCursorVisible = true;
-@@ -2437,16 +4370,20 @@ void NanoMenu::pollInput() {
+@@ -2437,16 +4373,20 @@ void NanoMenu::pollInput() {
                  mCursorVisible = true;
                  mLastPointerMs = android::uptimeMillis();
                  if (ev.code == BTN_LEFT) {
@@ -3536,7 +3546,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          openXmbOpt();   // middle = options
                      }
                  }
-@@ -2457,74 +4394,117 @@ void NanoMenu::pollInput() {
+@@ -2457,74 +4397,117 @@ void NanoMenu::pollInput() {
                  // OSK and the XMB touch navigation, so read them once regardless of
                  // which is up - otherwise XMB touch before the OSK is ever opened would
                  // run with uncorrected axes on DRM-rotated/flipped panels.
@@ -3700,7 +3710,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  // GammaOS touch-launch handoff safety net. A launch triggered by a touch tap sets
                  // mWaitForRelease, but a touch has no physical select-key release, so the key-release
                  // handler below never stamps the launch fade - and the non-overlay home instance
-@@ -2534,7 +4514,12 @@ void NanoMenu::pollInput() {
+@@ -2534,7 +4517,12 @@ void NanoMenu::pollInput() {
                  // per-handler sites already do this (the DSi carousel, dialogs); this is the catch-all
                  // for the rest (the PS3 XMB direct tap, the option-menu Start). The overlay instance
                  // hands off differently (overlayLaunchGame, no fade-then-exit), so it is exempt.
@@ -3714,7 +3724,7 @@ index 4af4ff27eea..6af13be63a4 100644
                      mLaunchFadeStart = uptimeMillis();
                  continue;
              }
-@@ -2556,10 +4541,40 @@ void NanoMenu::pollInput() {
+@@ -2556,10 +4544,40 @@ void NanoMenu::pollInput() {
                  }
                  continue; // discard all other events while waiting
              }
@@ -3756,7 +3766,7 @@ index 4af4ff27eea..6af13be63a4 100644
                      // Photo viewer: SELECT toggles the EXIF/Information overlay (the
                      // "Display" control), matching the real PS3 photo viewer - which is
                      // why the viewer panel shows the SELECT pill only on that control.
-@@ -2576,34 +4591,32 @@ void NanoMenu::pollInput() {
+@@ -2576,34 +4594,32 @@ void NanoMenu::pollInput() {
                          }
                      }
                      // PS3 XMB: SELECT invokes the global search on RELEASE (tap), not on
@@ -3808,7 +3818,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  }
              }
              if (ev.type == EV_KEY && ev.code == BTN_START) {
-@@ -2614,24 +4627,12 @@ void NanoMenu::pollInput() {
+@@ -2614,24 +4630,12 @@ void NanoMenu::pollInput() {
                      if (!mPvPaused) mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
                  }
                  // Video player: START toggles play/pause (web START shortcut).
@@ -3835,7 +3845,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  // PhoneWindowManager owns the power button unless nano grabs input.
                  //
                  // Overlay XMB: PWM detects nano mode and TOGGLES the overlay (show/hide)
-@@ -2671,13 +4672,17 @@ void NanoMenu::pollInput() {
+@@ -2671,13 +4675,17 @@ void NanoMenu::pollInput() {
                          struct input_event pe;
                          bool released = false;
                          for (int pfd : mInputFds) {
@@ -3853,7 +3863,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          if (released) break;
                          if (android::uptimeMillis() - mPowerPressTime > 1500) {
                              // 1.5s hold while the menu is visible -> open the Quick Menu Power
-@@ -2688,7 +4693,9 @@ void NanoMenu::pollInput() {
+@@ -2688,7 +4696,9 @@ void NanoMenu::pollInput() {
                              break;
                          }
                      }
@@ -3863,7 +3873,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          mPowerPressTime = 0;
                          openQuickPowerMenu();
                          continue;
-@@ -2702,8 +4709,10 @@ void NanoMenu::pollInput() {
+@@ -2702,8 +4712,10 @@ void NanoMenu::pollInput() {
                          ALOGI("NanoMenu: power short press ignored, system update in progress");
                          continue;
                      }
@@ -3875,7 +3885,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  }
                  continue;
              }
-@@ -2721,8 +4730,10 @@ void NanoMenu::pollInput() {
+@@ -2721,8 +4733,10 @@ void NanoMenu::pollInput() {
                      // SoC up); it will be on screen when the lid opens.
                      ALOGI("NanoMenu: lid closed, not sleeping: system update in progress");
                  } else if (ev.value != 0) {   // lid closed
@@ -3887,7 +3897,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  }
                  continue;
              }
-@@ -2731,24 +4742,42 @@ void NanoMenu::pollInput() {
+@@ -2731,24 +4745,42 @@ void NanoMenu::pollInput() {
              // other keys don't participate in the repeat scheduler.
              if (ev.type == EV_KEY && ev.value == 0) {
                  switch (ev.code) {
@@ -3941,7 +3951,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
                      }
                      continue;
-@@ -2764,8 +4793,12 @@ void NanoMenu::pollInput() {
+@@ -2764,8 +4796,12 @@ void NanoMenu::pollInput() {
                  if (mOskActive) {
                      if (ev.code == KEY_BACKSPACE) { oskBackspace(); continue; }
                      if (ev.code == KEY_TAB) continue;   // Tab = options elsewhere; no-op in the OSK
@@ -3955,7 +3965,7 @@ index 4af4ff27eea..6af13be63a4 100644
                  }
                  if (ev.value == 1) {
                      // Setup wizard intercepts all input when active.
-@@ -2779,6 +4812,9 @@ void NanoMenu::pollInput() {
+@@ -2779,6 +4815,9 @@ void NanoMenu::pollInput() {
                          // buttons to the wiz* handlers (Select/Back already chain
                          // through ps3XmbSelect/Back -> wizConfirm/wizBack; Up/Down/
                          // Left/Right via navPress; X = re-scan the AP list).
@@ -3965,7 +3975,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          if (mPs3WizActive) {
                              switch (ev.code) {
                              case BTN_SOUTH: case KEY_ENTER: handleSelect(); break;
-@@ -2809,17 +4845,16 @@ void NanoMenu::pollInput() {
+@@ -2809,17 +4848,16 @@ void NanoMenu::pollInput() {
                          }
                          continue;
                      }
@@ -3988,7 +3998,7 @@ index 4af4ff27eea..6af13be63a4 100644
                      switch (ev.code) {
                      case KEY_UP:
                          navPress(NavDir::Up); break;
-@@ -2840,11 +4875,30 @@ void NanoMenu::pollInput() {
+@@ -2840,11 +4878,30 @@ void NanoMenu::pollInput() {
                          // button to KEY_ENTER.
                          if (mOskActive) oskConfirm();
                          else if (mSetupWizardActive) handleSetupStart();
@@ -4021,7 +4031,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          if (mSetupWizardActive) handleSetupBack();
                          else handleBack();
                          break;
-@@ -2853,12 +4907,20 @@ void NanoMenu::pollInput() {
+@@ -2853,12 +4910,20 @@ void NanoMenu::pollInput() {
                      case KEY_RIGHT:
                          navPress(NavDir::Right); break;
                      case BTN_WEST: // Y button (Nintendo layout: BTN_WEST = Y); PS3 Square in music
@@ -4042,7 +4052,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Photo album grid: Y cycles the Sort By order (+ banner). Group
                          // Content lives in the Triangle option menu (a submenu).
                          if (mPs3Xmb && !mOskActive && !mPs3OptActive && !mPs3DlgActive
-@@ -2884,6 +4946,9 @@ void NanoMenu::pollInput() {
+@@ -2884,6 +4949,9 @@ void NanoMenu::pollInput() {
                              && mPs3Cats[mPs3CatIdx].name == "Game") { gameSortCycleY(); break; }
                          if (mMenuState == MENU_WIFI) { handleWifiScreenY(); break; }
                          if (mMenuState == MENU_BT)   { handleBtScreenY();   break; }
@@ -4052,7 +4062,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Icon grid picker: Y opens the name-filter OSK.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_ICONGRID) {
                              openOskForPassword("Filter Icons", [this](const std::string& v) {
-@@ -2894,21 +4959,17 @@ void NanoMenu::pollInput() {
+@@ -2894,21 +4962,17 @@ void NanoMenu::pollInput() {
                              mOskQuery = mIconGridFilter; mOsk.caret = (int)mOskQuery.size();
                              break;
                          }
@@ -4083,7 +4093,7 @@ index 4af4ff27eea..6af13be63a4 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                                  int si = its[sel].a;
-@@ -2919,7 +4980,7 @@ void NanoMenu::pollInput() {
+@@ -2919,7 +4983,7 @@ void NanoMenu::pollInput() {
                          }
                          // Scan-folders screen: Y removes the selected folder. A user scan source asks
                          // to confirm (destructive); a built-in default folder toggles off/on inline.
@@ -4092,7 +4102,7 @@ index 4af4ff27eea..6af13be63a4 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size()) {
                                  if (its[sel].kind == PS3_GS_SCANSRC)
-@@ -2932,21 +4993,21 @@ void NanoMenu::pollInput() {
+@@ -2932,21 +4996,21 @@ void NanoMenu::pollInput() {
                              break;
                          }
                          // Music folders screen: Y removes the selected music folder.
@@ -4117,7 +4127,7 @@ index 4af4ff27eea..6af13be63a4 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_VIDEO_FOLDER_ROW)
                                  videoRemoveFolder(its[sel].a);
-@@ -2991,6 +5052,8 @@ void NanoMenu::pollInput() {
+@@ -2991,6 +5055,8 @@ void NanoMenu::pollInput() {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW)
                                  gsToggleSystem(its[sel].a);
@@ -4126,7 +4136,7 @@ index 4af4ff27eea..6af13be63a4 100644
                              break;
                          }
                          // Home Categories editor: X toggles the selected category Shown/Hidden.
-@@ -3007,6 +5070,10 @@ void NanoMenu::pollInput() {
+@@ -3007,6 +5073,10 @@ void NanoMenu::pollInput() {
                                  itemHideToggle(its[sel].payloadStr);
                              break;
                          }
@@ -4137,7 +4147,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Triangle on the focused Internet Search item picks the engine
                          // (before the generic option menu).
                          if (tryOpenSearchEngineChooser()) break;
-@@ -3025,6 +5092,9 @@ void NanoMenu::pollInput() {
+@@ -3025,6 +5095,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                          if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
@@ -4147,7 +4157,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Game Systems list: L1 moves the selected system up.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3047,6 +5117,9 @@ void NanoMenu::pollInput() {
+@@ -3047,6 +5120,9 @@ void NanoMenu::pollInput() {
                          // Pure PS3 XMB: L1 fast page-skips up through the focused item list.
                          if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                              && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(-1); break; }
@@ -4157,7 +4167,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Shut any open Settings sub-screen before leaving XMB
                          // so its scan thread exits instead of churning in bg.
                          if (mMenuState == MENU_WIFI) closeWifiScreen();
-@@ -3070,6 +5143,9 @@ void NanoMenu::pollInput() {
+@@ -3070,6 +5146,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                          if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
@@ -4167,7 +4177,7 @@ index 4af4ff27eea..6af13be63a4 100644
                          // Game Systems list: R1 moves the selected system down.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3092,20 +5168,42 @@ void NanoMenu::pollInput() {
+@@ -3092,20 +5171,42 @@ void NanoMenu::pollInput() {
                          // Pure PS3 XMB: R1 fast page-skips down through the focused item list.
                          if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                              && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
@@ -4215,7 +4225,7 @@ index 4af4ff27eea..6af13be63a4 100644
                      default: break;
                      }
                  }
-@@ -3123,37 +5221,39 @@ void NanoMenu::pollInput() {
+@@ -3123,37 +5224,39 @@ void NanoMenu::pollInput() {
                      if (ev.value < 0)      navPress(NavDir::Up);
                      else if (ev.value > 0) navPress(NavDir::Down);
                      else                   navRelease(NavDir::None);
@@ -13928,7 +13938,7 @@ index 3f568ae08a5..8fd644a238c 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..7e5080c877a 100644
+index afbd4bb49c5..5b9343a2259 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -19486,7 +19496,7 @@ index afbd4bb49c5..7e5080c877a 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2107,10 +5394,945 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2107,10 +5394,946 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      EGLint qw = lw, qh = lh;
      eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
      eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
@@ -20374,6 +20384,7 @@ index afbd4bb49c5..7e5080c877a 100644
 +
 +void NanoMenu::releaseSecondarySurfaces() {
 +    mPanelZonesLive = false;   // its touch zones go with its surfaces
++    mTouchPanel.cancel();      // and a fling cut short: the next panel's list must not run on by itself
 +    if (mSecondaryEglSurfaces.empty() && mSecondaryWallpaperControls.empty()) return;
 +    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
 +    for (EGLSurface es : mSecondaryEglSurfaces) eglDestroySurface(mDisplay, es);
@@ -20432,7 +20443,7 @@ index afbd4bb49c5..7e5080c877a 100644
  }
  
  void NanoMenu::orientationTick() {
-@@ -2163,10 +6385,6 @@ void NanoMenu::orientationTick() {
+@@ -2163,10 +6386,6 @@ void NanoMenu::orientationTick() {
          }).detach();
      }
  
@@ -20443,7 +20454,7 @@ index afbd4bb49c5..7e5080c877a 100644
      // Foreground context. nano is what the user sees when it holds the panel as
      // the DRM-direct home (drm_active) or when the overlay is raised over an app
      // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
-@@ -2182,35 +6400,13 @@ void NanoMenu::orientationTick() {
+@@ -2182,35 +6401,13 @@ void NanoMenu::orientationTick() {
      // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
      // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
      // asked for portrait) will still black-screen - that is inherent to the app, not this.
@@ -46976,7 +46987,7 @@ index 92188cbb3b8..680bc9a17ba 100644
      int pSel = ps3CurSel();
      Ps3Level lvl; buildRadioRootScreen(lvl); mPs3Stack.push_back(lvl);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..ae74758ec45 100644
+index b0e278f3bc0..1e954519503 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -20,7 +20,7 @@
@@ -47655,27 +47666,45 @@ index b0e278f3bc0..ae74758ec45 100644
      // 2-3 options whose labels are too long for the horizontal DSi buttons (they would collide,
      // e.g. System Update: "Update via Internet" / "Update via Storage Media") read as a vertical
      // list instead. The two canonical buttons hold ~14 chars each before overflow.
-@@ -930,6 +1156,7 @@ int NanoMenu::ndsFocusCount() const {
+@@ -926,10 +1152,24 @@ int NanoMenu::ndsFocusCount() const {
+     return (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()) ? (int)mPs3Cats[mPs3CatIdx].items.size() : 0;
+ }
+ 
++// The bottom panel's own carousel glide and list coast (ndsTouchFrame, ndsSubmenuTouch) end at the card or
++// row they are on, so a button acts on what is shown and the glide's end does not undo it. A finger still
++// down keeps its drag.
++void NanoMenu::ndsSettleGlide() {
++    mNdsListFlingVel = 0.0f;                  // the list's selection already follows its coast
++    if (mNdsScrubbing || mNdsFlingVel == 0.0f) return;
++    mNdsFlingVel = 0.0f;
++    const int n = ndsFocusCount();
++    if (n > 0) ndsCommitSelect(std::max(0, std::min(n - 1, (int)lroundf(mNdsCamera))));
++}
++
+ // cycle the focused carousel's selection (root = categories, else the category/submenu items).
  void NanoMenu::ndsNavHoriz(int dir) {
      if (ndsGameInfoActive()) { ndsInfoPage(dir); return; }   // L/R turn the info page
      if (ndsInModal()) { if (dir < 0) ps3XmbLeft(); else ps3XmbRight(); return; }
 +    if (minimaAppGridActive()) { minimaAppGridMove(0, dir < 0 ? -1 : 1); return; }   // Minima Up / Down: a grid row
++    xmbCancelTouchScroll();   // the press takes over from a fling (touch steps never come here)
++    ndsSettleGlide();
      mNdsFastScroll = false;   // a D-pad step uses the slow nav slide, not the blank-track fast glide
      int* sel; int n;
      if (mNdsAtRoot)              { sel = &mPs3CatIdx;  n = (int)mPs3Cats.size(); }
-@@ -966,8 +1193,11 @@ void NanoMenu::ndsNavHoriz(int dir) {
+@@ -966,8 +1206,12 @@ void NanoMenu::ndsNavHoriz(int dir) {
  // it reuses ps3XmbSelect (which drills a submenu, launches a game/app, or opens a chooser).
  void NanoMenu::ndsNavSelect(bool allowLaunch) {
      if (ndsInModal()) { ps3XmbSelect(); return; }
 +    // Minima Applications grid: the search bar (or a search with no matches) opens the keyboard.
 +    if (minimaAppGridActive() && !minimaAppGridOnTile()) { minimaAppGridOpenSearch(); return; }
++    if (!allowLaunch) ndsSettleGlide();   // a button; a launch that waited (NanoMenu.cpp) starts what was chosen
      if (mNdsAtRoot) {
          if (mPs3CatIdx < 0 || mPs3CatIdx >= (int)mPs3Cats.size()) return;
 +        if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }
          mNdsAtRoot = false; mPs3ItemIdx = 0;
          mNdsCamera = 0.0f; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
          mDisplayDirty = true;
-@@ -981,7 +1211,11 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
+@@ -981,7 +1225,11 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
      const int64_t savedFade = mLaunchFadeStart;
      char savedPkg[PROPERTY_VALUE_MAX] = {};
      property_get("sys.gammaos.nano.launched_pkg", savedPkg, "");
@@ -47687,7 +47716,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (!allowLaunch && mLaunchFadeStart != savedFade) {
          mLaunchFadeStart = savedFade; mWaitForRelease = false; mExitRequested = false;
          mLaunchTriggerDeferred = false;
-@@ -995,7 +1229,9 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
+@@ -995,7 +1243,9 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
  
  // walk up one level: pop a submenu, else leave the category back to the categories root.
  void NanoMenu::ndsNavBack() {
@@ -47698,7 +47727,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (!mPs3Stack.empty()) {
          ps3XmbBack();
          mNdsCamera = mPs3Stack.empty() ? (float)mPs3ItemIdx : (float)mPs3Stack.back().sel;
-@@ -1034,9 +1270,13 @@ bool NanoMenu::ndsCurLevelIsList() const {
+@@ -1034,9 +1284,13 @@ bool NanoMenu::ndsCurLevelIsList() const {
              // Home Categories (CAT_ORDER) holds PS3_CATORDER_ROW rows for the same reason, and the
              // per-item show/hide editor (ITEM_HIDE) holds PS3_ITEMHIDE_ROW rows.
              case GS_LIST: case GS_EDITOR: case CAT_ORDER: case ITEM_HIDE:
@@ -47712,7 +47741,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  return true;
              default: break;
          }
-@@ -1155,7 +1395,9 @@ void NanoMenu::drawNdsGlossyBtn(float x, float y, float w, float h, float r, boo
+@@ -1155,7 +1409,9 @@ void NanoMenu::drawNdsGlossyBtn(float x, float y, float w, float h, float r, boo
  // (white grip pad + #1069f3 grip lines) sized to the visible fraction. cx/offY/scale rebuild the
  // caller's X/Y/S mapping so the same routine serves the settings list and the picker list.
  void NanoMenu::drawNdsListScrollbar(float cx, float offY, float scale,
@@ -47723,7 +47752,7 @@ index b0e278f3bc0..ae74758ec45 100644
      auto X = [&](float d){ return cx + (d - 128.0f) * scale; };
      auto Y = [&](float d){ return offY + d * scale; };
      auto S = [&](float v){ return v * scale; };
-@@ -1186,6 +1428,25 @@ void NanoMenu::drawNdsListScrollbar(float cx, float offY, float scale,
+@@ -1186,6 +1442,25 @@ void NanoMenu::drawNdsListScrollbar(float cx, float offY, float scale,
      if (thumbH > grooveH) thumbH = grooveH;
      float thumbY = grooveTop + (grooveH - thumbH) * sf;
      drawNdsGlossyBtn(X(sbx), Y(thumbY), S(sbw), S(thumbH), S(3.0f), true);
@@ -47749,7 +47778,7 @@ index b0e278f3bc0..ae74758ec45 100644
      float gpY = thumbY + thumbH * 0.5f - 3.5f;                                   // 11x7 grip pad centred in the thumb
      drawRoundedRect(X(sbx + 4.0f), Y(gpY), S(11.0f), S(7.0f), S(2.0f), 0.984f, 0.984f, 0.984f, 1.0f);
      { float gr = 0.063f, gg = 0.412f, gb = 0.953f; ndsRecolor(gr, gg, gb);       // #1069f3 grip lines -> accent
-@@ -1219,7 +1480,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1219,7 +1494,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
      const std::vector<Ps3Item>& items = *itemsP;
      int n = (int)items.size();
      int sel = selSrc; if (sel < 0) sel = 0; if (n > 0 && sel >= n) sel = n - 1;
@@ -47758,7 +47787,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // dark scanline background (#383838 base, #414141 every other DS row) + darker header band.
      drawQuad(rx, ry, rw, rh, 0.220f, 0.220f, 0.220f, 1.0f);
-@@ -1285,11 +1546,31 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1285,11 +1560,31 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
          top0 = roundf(94.0f - (float)(n - 1) * pitch * 0.5f - 12.0f);   // _btnY centring
      }
  
@@ -47791,7 +47820,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // label: DSi banner font, cap ~12 DS px with baseline at rowTop+19 (measured off the
          // settings ref); nano drawText baseline is top+0.8*em, so S(16) at rowY+6 matches
          // (the old S(14) at rowY+4 rendered ~2px small and ~4px high in the 24px button).
-@@ -1304,10 +1585,12 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1304,10 +1599,12 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
          // value right-aligned so the enable state reads at a glance (user 2026-07-30).
          const int  iconIdx     = items[i].data ? items[i].data->icon : -1;   // -1 = Quick/dynamic (no DATA node)
          const bool genericIcon = (iconIdx == 22);                            // shared placeholder settings glyph
@@ -47806,7 +47835,7 @@ index b0e278f3bc0..ae74758ec45 100644
                                   && !items[i].value.empty();
          // Multi-select / toggle rows (Slide Up/Down actions, Devices to Capture, Passthrough
          // Blacklist) carry their membership in it.checkState (0 = unchecked, 1 = checked, -1 =
-@@ -1323,10 +1606,11 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1323,10 +1620,11 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
              const float labelLeft0 = hasIcon ? X(bx + 32.0f) : X(bx + 12.0f);
              const float avail      = rightEdge - labelLeft0 - S(10.0f);
              const float labelMin   = fminf(measureText(lbl.c_str(), fs), avail * 0.45f);
@@ -47821,7 +47850,7 @@ index b0e278f3bc0..ae74758ec45 100644
              rightEdge = rightEdge - vw - S(10.0f);                           // label clipped before the value
          }
          if (isCheck) {
-@@ -1352,7 +1636,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1352,7 +1650,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
              drawText(lbl.c_str(), labelLeft, Y(rowY + 6.0f), fs, ic, ic, ic, 1.0f);
          } else if (hasIcon) {
              float isz = S(18.0f);
@@ -47830,7 +47859,7 @@ index b0e278f3bc0..ae74758ec45 100644
              float labelLeft = X(bx + 32.0f);                                 // label left-aligned after the icon
              float lmax = rightEdge - labelLeft;
              float lw = measureText(lbl.c_str(), fs);
-@@ -1374,7 +1658,9 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1374,7 +1672,9 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
      if (scrolling) {
          float thumbFrac  = (float)fitRows / (float)n;
          float scrollFrac = mNdsSubScroll / (float)(n - fitRows);
@@ -47841,7 +47870,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
      // bottom hint bar (settings.js _settingsBottomBar): #717171 top line + a #595959->#303030
      // gradient, with the Back/OK legend.
-@@ -1383,8 +1669,28 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
+@@ -1383,8 +1683,28 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
        for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
            drawQuad(rx, Y(172.0f) + (float)b * bandH, rw, bandH + 0.6f, c, c, c, 1.0f); }
        drawQuad(rx, Y(186.0f), rw, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
@@ -47872,7 +47901,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // enter/back fade-in: this submenu brightens from black over ~180ms after a stack change.
      if (mNdsSubTransStart > 0) {
-@@ -1459,10 +1765,28 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
+@@ -1459,10 +1779,28 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
          top0 = roundf(94.0f - (float)(n - 1) * pitch * 0.5f - 12.0f);
      }
  
@@ -47901,7 +47930,7 @@ index b0e278f3bc0..ae74758ec45 100644
          float fs = S(16.0f) / (float)FONT_CHAR_H;
          float ic = (i == sel) ? 1.0f : 0.157f;                               // white sel / #282828 idle
          float tw = measureText(labels[i].c_str(), fs);
-@@ -1473,7 +1797,23 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
+@@ -1473,7 +1811,23 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
      if (scrolling && n > fitRows) {
          float thumbFrac  = (float)fitRows / (float)n;
          float scrollFrac = mNdsSubScroll / (float)(n - fitRows);
@@ -47926,7 +47955,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
      // bottom hint bar (Back / OK), identical to renderNdsSubmenu.
      drawQuad(rx, Y(171.0f), rw, lh, 0.443f, 0.443f, 0.443f, 1.0f);
-@@ -1481,8 +1821,13 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
+@@ -1481,8 +1835,13 @@ void NanoMenu::renderNdsPickerList(float rx, float ry, float rw, float rh, const
        for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
            drawQuad(rx, Y(172.0f) + (float)b * bandH, rw, bandH + 0.6f, c, c, c, 1.0f); }
        drawQuad(rx, Y(186.0f), rw, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
@@ -47942,7 +47971,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      mTextOutlineMode = ndsPrevOutline;
      mNdsFontPref = ndsPrevFont;
-@@ -1528,16 +1873,16 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1528,16 +1887,16 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
      if (ap < 0.999f) mDisplayDirty = true;
  
      // ---- gather the visible rows + title + selection from the active modal ----
@@ -47963,7 +47992,7 @@ index b0e278f3bc0..ae74758ec45 100644
          } else {
              int n = (int)mPs3OptLabels.size();
              for (int i = 0; i < n; i++) {
-@@ -1546,11 +1891,12 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1546,11 +1905,12 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
                  rows.push_back({ trDyn(mPs3OptLabels[i].c_str()),
                                   (i < (int)mPs3OptHasSub.size() && mPs3OptHasSub[i]) != 0,
                                   (i < (int)mPs3OptStart.size() && mPs3OptStart[i]) != 0 });
@@ -47978,7 +48007,7 @@ index b0e278f3bc0..ae74758ec45 100644
          slider = mPs3DlgSlider && mPs3DlgOptions.empty();
          for (size_t oi = 0; oi < mPs3DlgOptions.size(); oi++) {
              int sw = (oi < mPs3DlgSwatch.size()) ? mPs3DlgSwatch[oi] : -1;
-@@ -1581,6 +1927,23 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1581,6 +1941,23 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
          drawQuad(xx + S(1.0f),   Y(21.0f), fmaxf(1.0f, S(1.0f)), lh, 0.443f, 0.443f, 0.443f, 1.0f);
      }
  
@@ -48002,7 +48031,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (slider) {
          // Numeric slider (GammaShader / bound value): a centred value read-out + a favColour
          // track with a thumb; L/R (delegated to ps3DlgNav) moves the value. Range from the dialog.
-@@ -1596,6 +1959,23 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1596,6 +1973,23 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
          { float sr = 0.094f, sg = 0.573f, sb = 0.922f; ndsRecolor(sr, sg, sb);   // slider fill -> accent
            drawRoundedRect(tX, tY, tW * t, tH, S(3.0f), sr, sg, sb, 1.0f); }
          float thx = tX + tW * t; drawNdsGlossyBtn(thx - S(7.0f), tY - S(7.0f), S(14.0f), S(22.0f), S(4.0f), true);
@@ -48026,7 +48055,7 @@ index b0e278f3bc0..ae74758ec45 100644
      } else if (n > 0) {
          // glossy list buttons x34 w186 h24; centred when they fit, else scroll at pitch 32.
          const float bh = 24.0f, bw = 186.0f, bx = 34.0f, listTop = 30.0f, listBot = 168.0f;
-@@ -1612,9 +1992,28 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1612,9 +2006,28 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
              if (fabsf(mNdsSubScroll - targetScroll) < 0.01f) mNdsSubScroll = targetScroll; else mDisplayDirty = true;
              top0 = listTop;
          } else { mNdsSubScroll = 0.0f; top0 = roundf(94.0f - (float)(n - 1) * pitch * 0.5f - 12.0f); }
@@ -48055,7 +48084,7 @@ index b0e278f3bc0..ae74758ec45 100644
              float _sr, _sg, _sb;
              if (rows[i].swatch >= 0 && ps3SwatchColor(rows[i].swatch, _sr, _sg, _sb)) {
                  // Colour-chooser swatch: fill the row with the actual colour (no grey glossy drop
-@@ -1632,10 +2031,14 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1632,10 +2045,14 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
              }
              drawNdsGlossyBtn(X(bx), Y(rowY), S(bw), S(bh), S(5.0f), i == sel);
              const std::string& lbl = rows[i].label;
@@ -48072,7 +48101,7 @@ index b0e278f3bc0..ae74758ec45 100644
              if (rows[i].hasSub) { float afs = S(13.0f) / (float)FONT_CHAR_H, aw = measureText(">", afs);
                  drawText(">", X(bx + bw - 14.0f) - aw * 0.5f, Y(rowY + 6.5f), afs, ic, ic, ic, 1.0f); }
              if (rows[i].start) { float pfs = S(9.0f) / (float)FONT_CHAR_H; const char* pill = "START";
-@@ -1657,8 +2060,13 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
+@@ -1657,8 +2074,13 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
        for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
            drawQuad(rx, Y(172.0f) + (float)b * bandH, rw, bandH + 0.6f, c, c, c, 1.0f); }
        drawQuad(rx, Y(186.0f), rw, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
@@ -48088,7 +48117,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      if (ap < 0.999f) drawQuad(rx, ry, rw, rh, 0.0f, 0.0f, 0.0f, 1.0f - ap);   // fade in/out from black
      mTextOutlineMode = ndsPrevOutline;
-@@ -1698,6 +2106,18 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1698,6 +2120,18 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
      const float byTgt = 18.0f, byOff = 118.0f;
      const float by = byOff + (byTgt - byOff) * ease;
      const float px = X(16.0f), pw = S(224.0f), pyTop = Y(by), ph = S(156.0f);
@@ -48107,7 +48136,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // DSi dialog panel: the real msk_dialog_BG sprite (white body + favColour-blue border with
      // corner AA), 224x156 at x16 - matches the web `dialog_box_<favColor>` exactly (favColour 11 =
      // blue = the device default). Falls back to the flat rounded rects if the sprite is missing.
-@@ -1724,6 +2144,7 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1724,6 +2158,7 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
          // DSi dialog title = Fonts.m (cap-height 10 DS); the DSVec face hits cap 10 at S(13)
          // (the same size the carousel name-box title was validated at). S(15) read oversized.
          float fs = S(13.0f) / (float)FONT_CHAR_H, tw = measureText(t, fs);
@@ -48115,7 +48144,7 @@ index b0e278f3bc0..ae74758ec45 100644
          float tx = cx - tw * 0.5f, ty = Y(by + 54.0f - 18.0f);
          drawText(t, tx, ty, fs, dp.dlgInk, dp.dlgInk, dp.dlgInk, ap);
      }
-@@ -1738,20 +2159,28 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1738,20 +2173,28 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
          const float maxW = pw - S(28.0f);
          std::vector<std::string> lines; std::string cur;
          std::string src(body);
@@ -48157,7 +48186,7 @@ index b0e278f3bc0..ae74758ec45 100644
          const int total = (int)lines.size();
          // Rows that fit between the title and the buttons (leave room for the page number).
          const float bodyTopY = Y(by + 50.0f), bodyBotY = Y(by + 100.0f);
-@@ -1771,10 +2200,16 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1771,10 +2214,16 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
              drawText(pg, cx - pgw * 0.5f, Y(by + 106.0f), pf, dp.dlgInk, dp.dlgInk, dp.dlgInk, 0.72f * ap);   // above the button
              float pillY = Y(by + 132.0f);
              float lA = (mNdsInfoPage > 0) ? 1.0f : 0.3f, rA = (mNdsInfoPage < pages - 1) ? 1.0f : 0.3f;
@@ -48175,7 +48204,7 @@ index b0e278f3bc0..ae74758ec45 100644
              pill(30.0f, "L", lA); pill(226.0f, "R", rA);
          } else if (!infoStyle && total > maxVis) {
              // Long confirm-dialog body (Yes/No, e.g. the IPTV disclaimer): AUTO-SCROLL it as a
-@@ -1796,7 +2231,9 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1796,7 +2245,9 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
                  mDisplayDirty = true;                              // keep the marquee animating
              }
              glEnable(GL_SCISSOR_TEST);
@@ -48186,7 +48215,7 @@ index b0e278f3bc0..ae74758ec45 100644
              for (int k = 0; k < total; k++) {
                  float ty = bandTop + (float)k * lineH - off;
                  if (ty > bandBot || ty + lineH < bandTop) continue;   // fully outside the band
-@@ -1824,14 +2261,52 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1824,14 +2275,52 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
          // so a lone "OK" here was dead + un-DSi. Result/info dialogs (up-to-date, error) and
          // other 0-option info pages (System Information) still get their OK below.
      } else if (nOpt <= 1) {
@@ -48242,7 +48271,7 @@ index b0e278f3bc0..ae74758ec45 100644
          for (int i = 0; i < nOpt && i < 2; i++) {
              float bxp = (i == 0) ? X(37.0f) : X(134.0f), bwp = S(89.0f);
              bool s = (i == selOpt);
-@@ -1842,6 +2317,10 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
+@@ -1842,6 +2331,10 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
              if (tw > maxLblW && tw > 0) { fs *= maxLblW / tw; tw = measureText(lbl, fs); }   // shrink to fit the button
              float ic = s ? 1.0f : 0.16f;
              drawText(lbl, bxp + bwp * 0.5f - tw * 0.5f, btnY + btnH * 0.5f - S(6.5f), fs, ic, ic, ic, ap);
@@ -48253,7 +48282,7 @@ index b0e278f3bc0..ae74758ec45 100644
          }
      }
      mTextOutlineMode = ndsPrevOutline;
-@@ -1870,6 +2349,23 @@ void NanoMenu::ndsCarouselRect(float& rx, float& ry, float& rw, float& rh) {
+@@ -1870,6 +2363,23 @@ void NanoMenu::ndsCarouselRect(float& rx, float& ry, float& rw, float& rh) {
      ry = half + gap; rh = half;
  }
  
@@ -48277,7 +48306,7 @@ index b0e278f3bc0..ae74758ec45 100644
  void NanoMenu::renderNds() {
      ensureNdsAssets();
      const float W = (float)mWidth, H = (float)mHeight;
-@@ -1880,10 +2376,17 @@ void NanoMenu::renderNds() {
+@@ -1880,10 +2390,17 @@ void NanoMenu::renderNds() {
          // Fill the hinge gap with the SAME background the bottom screen uses (the light DSi field,
          // or the custom wallpaper) so the two screens read as one continuous surface rather than the
          // wave showing through. Skipped in an in-game scrim so the dimmed app shows through the gap.
@@ -48299,7 +48328,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  NdsPal gp = ndsPal();
                  drawQuad(0.0f, half, W, gap, gp.field, gp.field, gp.field, 1.0f);       // #f3 light field
                  const float ec = 1.0f;
-@@ -1893,6 +2396,7 @@ void NanoMenu::renderNds() {
+@@ -1893,6 +2410,7 @@ void NanoMenu::renderNds() {
          }
          renderNdsTop(0.0f, 0.0f, W, half);
          renderNdsCarousel(crx, cry, crw, crh, /*singleFull=*/false);
@@ -48307,7 +48336,7 @@ index b0e278f3bc0..ae74758ec45 100644
      } else {
          renderNdsCarousel(0.0f, 0.0f, W, H, /*singleFull=*/true);
      }
-@@ -1919,6 +2423,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -1919,6 +2437,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
      }
      if (mPs3LangActive) {
          nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
@@ -48315,7 +48344,7 @@ index b0e278f3bc0..ae74758ec45 100644
          std::vector<std::string> labels; labels.reserve(LOCALE_COUNT);
          for (int i = 0; i < LOCALE_COUNT; i++) labels.push_back(nanoGetLocaleInfo((NanoLocale)i).nativeName);
          renderNdsPickerList(rx, ry, rw, rh, trDyn("System Language"), labels, mLangSelected);
-@@ -2015,8 +2520,8 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2015,8 +2534,8 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
      // in-game overlay (an app is running behind: mOverlayMode && !mOverlayWallpaper) so the
      // darkened live app shows through (the overlay's own sOvDim clear provides the scrim, exactly
      // like the PS3 XMB in-game overlay) instead of the DSi stripe bg covering it (user request).
@@ -48326,7 +48355,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (ndsEffectActive()) {
              // Background Effect (Theme Settings): the effect replaces the wallpaper / flat field.
              drawNdsEffectBackdrop();
-@@ -2072,6 +2577,8 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2072,6 +2591,8 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
      const int nItems = items ? (int)items->size() : 0;
      if (sel < 0) sel = 0;
      if (nItems > 0 && sel >= nItems) sel = nItems - 1;
@@ -48335,7 +48364,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // ---- game-launch animation state (launcher._drawLaunch): once the launch fade is
      // armed, the whole carousel freezes, the centred tile rises 5px/frame and the screen
-@@ -2084,9 +2591,9 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2084,9 +2605,9 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
      if (ndsLaunching) ensureNdsRing();
  
      // ---- boot/return entrance cascade (launcher._introFall): armed once per home
@@ -48348,7 +48377,7 @@ index b0e278f3bc0..ae74758ec45 100644
          mNdsIntroStart = (int64_t)uptimeMillis();
          mNdsCamera = (float)sel;                          // start the cascade settled on the selection
      }
-@@ -2284,6 +2791,27 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2284,6 +2805,27 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
          // except on the screen edges; not taller than the bar.
          drawNdsArrowBtn(SBX(0.0f),              Y(171.0f), S(19.0f), S(21.0f), -1, 3.0f, 0.0f);
          drawNdsArrowBtn(SBX(256.0f) - S(19.0f), Y(171.0f), S(19.0f), S(21.0f), +1, 3.0f, 0.0f);
@@ -48376,7 +48405,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // favColor thumb over the ticks: DS left = clamp(19, 208, 19 + 5*camera); 29px wide.
          // Exactly like the web (launcher._drawScrollbar): a blue frame + a glossy interior
          // window, and the per-card ticks are REDRAWN on top of the window (clipped to it) so
-@@ -2422,10 +2950,12 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2422,10 +2964,12 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
              }
          }
          NdsPal gp = ndsPal();
@@ -48393,7 +48422,7 @@ index b0e278f3bc0..ae74758ec45 100644
          }
          // Deliberately NO drawGlassIcon fallback on the DSi theme: the glass/normal-map relit look is
          // XMB-only. A builder that set only nmapTex (no colour tex) degrades to no icon, never glass.
-@@ -2464,6 +2994,18 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2464,6 +3008,18 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
      }
      int base = (int)floorf(camera);
      int span = (int)(W / (2.0f * fmaxf(1.0f, S(58.0f)))) + 3;        // enough slots to fill the width
@@ -48412,7 +48441,7 @@ index b0e278f3bc0..ae74758ec45 100644
      for (int idx = base - span; idx <= base + span; idx++) {
          if (nItems == 0 || idx < 0 || idx >= nItems) continue;
          float dcx = cx + S(slotOffX((float)idx - camera));
-@@ -2476,6 +3018,11 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2476,6 +3032,11 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
          }
          if (launchFx && idx == centerSlot) yoff = -launchRise;   // the launching tile lifts off the top
          drawTile(dcx, &(*items)[idx], yoff);
@@ -48424,7 +48453,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
      // sparkle ring at the fixed launch origin (128,114): one firmware cell per frame
      // (launcher_d cell_53..88), playing while the tile rises through it (launcher._drawLaunch).
-@@ -2499,7 +3046,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2499,7 +3060,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
                      : (scrubHide || mNdsThumbHeld) ? 1.0f
                      : introActive ? (1.0f - chromeA) : 0.0f;
      if (wmA > 0.004f) {                                       // faint 1.5x title-font watermark, top-centre
@@ -48433,7 +48462,7 @@ index b0e278f3bc0..ae74758ec45 100644
          float fs = S(20.0f) / (float)FONT_CHAR_H;
          float tw = measureText(w, fs);
          NdsPal wp = ndsPal();
-@@ -2556,17 +3103,19 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2556,17 +3117,19 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
          std::string l1, l2;
          int nameSlot = mNdsDispSel;   // web _displaySelected: hard-swaps at 42/58 of a slide
          const Ps3Item* nameItem = (items && nameSlot >= 0 && nameSlot < nItems) ? &(*items)[nameSlot] : nullptr;
@@ -48456,7 +48485,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (!l2.empty() && l2 == l1) l2.clear();
          const float baseFs = S(13.0f) / (float)FONT_CHAR_H;   // measured web title cap ~10.5 DS px
          const float maxW = bw - S(24.0f);
-@@ -2598,15 +3147,19 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2598,15 +3161,19 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
            {79,126,178},{79,127,130},{79,128,178},
          };
          float pw = S(1.0f) + 0.6f;
@@ -48477,7 +48506,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
        // frame notch: the grey downward chevron that continues from the tail into the frame
        // top-centre (launcher._drawFrameNotch, y77..87), pointing at the selected item. Per-
-@@ -2627,8 +3180,10 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
+@@ -2627,8 +3194,10 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
            {87,126,105},{87,127,105},{87,128,105},
          };
          float pw = S(1.0f) + 0.6f;
@@ -48488,7 +48517,7 @@ index b0e278f3bc0..ae74758ec45 100644
        }
      }
  
-@@ -2799,6 +3354,20 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2799,6 +3368,20 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
      const float hR = ip.headR, hG = ip.headG, hB = ip.headB;   // #3b766d label teal
      const float vR = ip.valR,  vG = ip.valG,  vB = ip.valB;    // darker value/body
      auto fit = [&](const char* s, float wantFs, float maxW){ float f = wantFs; float w = measureText(s, f); if (w > maxW && w > 0) f *= maxW / w; return f; };
@@ -48509,7 +48538,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // ===================== USER GUIDE (plain full-width, dual-screen) =====================
      // The User Guide reuses this info-page plumbing but is NOT a game: no cover, no mint canvas,
-@@ -2861,12 +3430,13 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2861,12 +3444,13 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
  
          // Title (top panel and single panel only), in the DSi teal.
          if (part != 2) {
@@ -48524,7 +48553,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
          // Body.
          if (single)            drawLines(spreadBase, topRows, topBodyTop);
-@@ -2885,6 +3455,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2885,6 +3469,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
                  float pf = S(9.0f) / FCH, gw = measureText(g, pf);
                  drawRoundedRect(X(dxc) - S(9.0f), by - S(1.5f), S(18.0f), S(13.0f), S(3.0f), hR, hG, hB, act * ap);
                  drawText(g, X(dxc) - gw * 0.5f, by, pf, ip.dlgBg, ip.dlgBg, ip.dlgBg, act * ap);
@@ -48532,7 +48561,7 @@ index b0e278f3bc0..ae74758ec45 100644
              };
              pill(14.0f, "L", lAct);
              pill(242.0f, "R", rAct);
-@@ -2892,7 +3463,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2892,7 +3477,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
          // "continued below" hint on the top panel of a multi-line spread (so it is clear the text
          // carries onto the bottom screen), only when the bottom actually has lines this spread.
          if (part == 1 && total > spreadBase + topRows) {
@@ -48541,7 +48570,7 @@ index b0e278f3bc0..ae74758ec45 100644
              float hf = S(8.5f) / FCH, hw = measureText(h, hf);
              drawText(h, cx - hw * 0.5f, Y(pagerY), hf, ip.mintBevel, ip.mintBevel, ip.mintBevel, 0.9f * ap);
          }
-@@ -2923,12 +3494,13 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2923,12 +3508,13 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
      }
  
      // ---- title (game name) ----
@@ -48556,7 +48585,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // ================= SUMMARY (cover + metadata), top/full =================
      // On a single screen the summary and the description each get their OWN page (L/R turns
-@@ -2953,7 +3525,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2953,7 +3539,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
          if (mPs3DlgRomInfo) {
              auto mrow = [&](const char* label, const std::string& val){
                  if (val.empty()) return;
@@ -48565,7 +48594,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  float f = fit(val.c_str(), metaValFs, X(232.0f) - X(contentL + 54.0f));   // value stays inside canvas
                  drawText(val.c_str(), X(contentL + 54.0f), Y(vy), f, vR, vG, vB, ap);
                  vy += 13.0f;
-@@ -2970,7 +3542,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -2970,7 +3556,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
              FF ff[] = { {"File", &mPs3RomInfoFileName}, {"Size", &mPs3RomInfoSize}, {coreL, &mPs3RomInfoCore}, {"System", &mPs3RomInfoSystem} };
              float fyy = fmaxf(vy + 3.0f, 132.0f);
              for (auto& e : ff) { if (e.v->empty() || fyy > 182.0f) continue;
@@ -48574,7 +48603,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  float f = fit(e.v->c_str(), S(8.0f)/FCH, X(232.0f) - X(contentL + 40.0f));
                  drawText(e.v->c_str(), X(contentL + 40.0f), Y(fyy), f, vR, vG, vB, 0.85f*ap); fyy += 10.0f; }
          }
-@@ -3004,7 +3576,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -3004,7 +3590,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
          }
          int linesPerPage = (int)((bodyBot - bodyTop) / lineH); if (linesPerPage < 1) linesPerPage = 1;
          int total = (int)lines.size();
@@ -48583,7 +48612,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // Page model: single screen (part 0) = [summary][desc pages...]; dual bottom (part 2) = [desc...].
          if (part == 0) mNdsInfoPageCount = 1 + descPages;                 // page 0 is the summary
          else           mNdsInfoPageCount = (descPages > 0) ? descPages : 1;
-@@ -3013,9 +3585,9 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -3013,9 +3599,9 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
          const int descPage = (part == 0) ? (mNdsInfoPage - 1) : mNdsInfoPage;   // <0 => the summary page
  
          if (descPage >= 0 && total > 0) {
@@ -48595,7 +48624,7 @@ index b0e278f3bc0..ae74758ec45 100644
              for (int i = firstL; i < lastL; i++) { if (!lines[i].empty()) drawText(lines[i].c_str(), X(bodyLeft), Y(ly), bodyFs, vR, vG, vB, ap); ly += lineH; }
          }
  
-@@ -3032,6 +3604,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
+@@ -3032,6 +3618,7 @@ void NanoMenu::renderNdsInfoPage(float rx, float ry, float rw, float rh, int par
                  float pf = S(9.0f) / FCH, gw = measureText(g, pf);
                  drawRoundedRect(X(dxc) - S(9.0f), by - S(1.5f), S(18.0f), S(13.0f), S(3.0f), hR, hG, hB, act * ap);
                  drawText(g, X(dxc) - gw * 0.5f, by, pf, ip.dlgBg, ip.dlgBg, ip.dlgBg, act * ap);
@@ -48603,7 +48632,7 @@ index b0e278f3bc0..ae74758ec45 100644
              };
              pill(14.0f, "L", lAct);    // bottom-left corner
              pill(242.0f, "R", rAct);   // bottom-right corner
-@@ -3318,6 +3891,7 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
+@@ -3318,6 +3905,7 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
        clockRefreshMaybe();
        NdsPal sp2 = ndsPal();
        bool blinkOff = (lt.tm_sec & 1);
@@ -48611,7 +48640,7 @@ index b0e278f3bc0..ae74758ec45 100644
        char ds[16], ts[16];
        // Honor the Date Format setting (mPs3DateFormatIdx 2 = DD/MM, else MM/DD), same as the XMB clock.
        if (mPs3DateFormatIdx == 2) snprintf(ds, sizeof(ds), "%02d/%02d", lt.tm_mday, lt.tm_mon + 1);
-@@ -3341,8 +3915,7 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
+@@ -3341,8 +3929,7 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
        // Optional battery percentage (Theme Settings > Battery Percentage, shared with the Minima
        // toggle): a small number just left of the battery icon; the clock shifts left to make room.
        char battPb[8] = {};
@@ -48621,7 +48650,7 @@ index b0e278f3bc0..ae74758ec45 100644
              int p = mBatteryPercent; if (p > 100) p = 100; snprintf(battPb, sizeof(battPb), "%d%%", p); } }
        const float battPbW = battPb[0] ? measureText(battPb, fs) : 0.0f;
        if (battPb[0]) drawText(battPb, X(234.0f) - battPbW, cy, fs, sp2.ink, sp2.ink, sp2.ink, 1.0f);
-@@ -3350,6 +3923,13 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
+@@ -3350,6 +3937,13 @@ void NanoMenu::drawNdsStatusBar(float cx, float offY, float scale) {
                                     : X(231.0f);                        // battInkX(237) - 6
        drawField(ts, clockRight);
        drawField(ds, clockRight - S(fieldW(ts)) - S(5.0f));
@@ -48635,7 +48664,7 @@ index b0e278f3bc0..ae74758ec45 100644
        // battery: a DSi-styled indicator with a PROPORTIONAL fill so it reflects the real
        // charge level, not just full/low/charge states (user request). Dark frame + terminal
        // nub, light empty track, fill width = level%, coloured by state (green while charging,
-@@ -3415,9 +3995,9 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3415,9 +4009,9 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
      // light DSi upper-screen background (#f6f6f6) + #dbdbdb edge columns. Skip the opaque fill in
      // a translucent in-game overlay so the darkened live app shows through (the overlay scrim),
      // like the PS3 XMB overlay (user request); the opaque post-game launcher + home keep it.
@@ -48647,7 +48676,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (ndsEffectActive()) {
              // Background Effect (Theme Settings): the effect replaces the wallpaper / flat field.
              drawNdsEffectBackdrop();
-@@ -3461,7 +4041,7 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3461,7 +4055,7 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
      // inside = the focused item/app/game icon). Follows the mNdsDispSel hard-swap.
      GLuint hlIconTex = 0, hlNmapTex = 0; float hlIconR = 1.0f, hlIconG = 1.0f, hlIconB = 1.0f; bool hlOwnTint = false;
      if (mNdsAtRoot) {                                     // categories root
@@ -48656,7 +48685,7 @@ index b0e278f3bc0..ae74758ec45 100644
          int d = mNdsDispSel; if (d < 0) d = 0; if (d >= (int)mPs3Cats.size()) d = (int)mPs3Cats.size() - 1;
          if (d >= 0) { sub = mPs3Cats[d].name; hlIconTex = mPs3Cats[d].iconTex; hlNmapTex = mPs3Cats[d].nmapTex; }
      } else if (!mPs3Stack.empty()) {
-@@ -3481,10 +4061,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3481,10 +4075,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
          if (s >= 0 && s < (int)its.size()) { sub = its[s].label; selItem = &its[s]; }
      }
      // For a focused item/app/game inside a category or submenu, use that item's own icon.
@@ -48669,7 +48698,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // ---- game preview (#66) -------------------------------------------------
      // When a scraped ROM (or Recently Played entry) is focused, show its boxart in
-@@ -3636,9 +4216,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3636,9 +4230,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
          const float ctxMaxW = (X(234.0f) - X(24.0f)) - S(6.0f);
          auto drawCtx = [&](const std::string& s, float yc, float am, float r, float g, float b){
              if (am <= 0.004f || s.empty()) return; float fs = S(13.0f) / (float)FONT_CHAR_H;
@@ -48683,7 +48712,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // The focused settings item's DESCRIPTION (help text), like the PS3 XMB context. The current
          // VALUE is deliberately NOT shown while browsing (user 2026-07-11: "don't show the current
          // value, the user should enter the menu to see it") - so val stays empty and only the name +
-@@ -3690,7 +4271,8 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3690,7 +4285,8 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
      // handlers in NanoMenuInput.cpp, so the legend never implies an action that is not live here.
      {
          const bool ndsModal = mPs3OptActive || mPs3DlgActive || mOskActive || mMpActive
@@ -48693,7 +48722,7 @@ index b0e278f3bc0..ae74758ec45 100644
          const int tsk = ps3TopScreenKind();
          const char* catNm = (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size())
                            ? mPs3Cats[mPs3CatIdx].name.c_str() : "";
-@@ -3718,12 +4300,12 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3718,12 +4314,12 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
          // Y label, in the exact precedence the BTN_WEST handler uses: Sort first, then Pin/Unpin on a
          // focused app, then Info on a focused game with scraped art. Empty when Y does nothing here.
          const char* yLabel = nullptr;
@@ -48709,7 +48738,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // X = Options: normal XMB browsing with a focused item (X opens its per-item option menu).
          // The editor / list sub-screens (GS_LIST, CAT_ORDER, ...) give X a different toggle, so the
          // legend is limited to plain browsing (GS_NONE).
-@@ -3752,7 +4334,8 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3752,7 +4348,8 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
                  drawQuad(x0, scTop + scH * 0.20f, x1 - x0, fmaxf(1.0f, S(1.0f)), 1.0f, 1.0f, 1.0f, sheenA);  // glossy sheen
              };
              const bool prevFaceLetters = mFaceLetters; mFaceLetters = true;   // NDS theme: real X/Y letters
@@ -48719,7 +48748,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  const float lw = measureText(label, fs);
                  const float contentW = glyphR * 2.0f + gap + lw;
                  float gcx, lx, sx0, sx1;
-@@ -3766,9 +4349,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
+@@ -3766,9 +4363,10 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
                  drawScrim(sx0, sx1);
                  drawFaceGlyph(glyphRole, gcx, gcy, glyphR, glw, 1.0f, tpal.ink, tpal.ink, tpal.ink);   // 2 = Y, 3 = X
                  drawText(label, lx, tvy, fs, tpal.ink, tpal.ink, tpal.ink, 1.0f);
@@ -48732,7 +48761,7 @@ index b0e278f3bc0..ae74758ec45 100644
              mFaceLetters = prevFaceLetters;
          }
      }
-@@ -3850,6 +4434,11 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/)
+@@ -3850,6 +4448,11 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/)
      if (mGlassTex == 0) { glGenTextures(1, &mGlassTex); mGlassTexW = mGlassTexH = 0; }
      glBindTexture(GL_TEXTURE_2D, mGlassTex);
      if (mGlassTexW != fbW || mGlassTexH != fbH) {
@@ -48744,7 +48773,7 @@ index b0e278f3bc0..ae74758ec45 100644
          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fbW, fbH, 0,
                       GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
          mGlassTexW = fbW; mGlassTexH = fbH;
-@@ -3860,6 +4449,27 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/)
+@@ -3860,6 +4463,27 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/)
      return true;
  }
  
@@ -48772,7 +48801,7 @@ index b0e278f3bc0..ae74758ec45 100644
  // Blur the PS3 XMB live wave/gradient scene (ps3bg::workTex) WITHOUT a full
  // framebuffer capture. workTex is already rendered into its own FBO each frame
  // (the gradient + additive wave), so reading it costs no mid-frame tile flush -
-@@ -3898,6 +4508,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
+@@ -3898,6 +4522,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
      mGlassBlurTex = srcTexIn;
      mGlassBlurW = srcWIn;
      mGlassBlurH = srcHIn;
@@ -48780,7 +48809,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (mGlassDownProgram == 0 || srcWIn < 8 || srcHIn < 8) return;
      if (downLevels < 1) downLevels = 1;
      if (gaussIters < 0) gaussIters = 0;
-@@ -3977,6 +4588,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
+@@ -3977,6 +4602,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
      // gaussIters == 0 skips the Gaussian entirely: mGlassBlurTex keeps the box
      // downsample-pyramid result (cheaper, lighter frost). The downsample loop
      // already left mGlassBlurTex pointing at the last (smallest) level.
@@ -48788,7 +48817,7 @@ index b0e278f3bc0..ae74758ec45 100644
      bool gaussOk = (gaussIters > 0 && mGlassGaussProgram != 0 && pyramidOk && srcW >= 2 && srcH >= 2);
      if (gaussOk)
          gaussOk = ensureFbo(&mGlassGaussTex[0], &mGlassGaussFbo[0],
-@@ -4116,6 +4728,7 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
+@@ -4116,6 +4742,7 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
      float texelX = (bw > 0) ? 1.0f / (float)bw : 0.02f;
      float texelY = (bh > 0) ? 1.0f / (float)bh : 0.02f;
      glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -48796,7 +48825,7 @@ index b0e278f3bc0..ae74758ec45 100644
      glUseProgram(mGlassProgram);
      glUniformMatrix2fv(mGlassLocRotation, 1, GL_FALSE, sDrmRotMat);
      glUniform2f(mGlassLocHalf, hw, hh);
-@@ -4150,12 +4763,43 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
+@@ -4150,12 +4777,43 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
  // FreeType font initialization
  // ---------------------------------------------------------------------------
  
@@ -48846,7 +48875,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Theme override: a theme can replace the primary (Latin/UI) typeface by
      // pointing persist.gammaos.nano.font at any .ttf/.otf (absolute path). This is
      // the font-themeability hook; it loads as the first face so it wins for Latin,
-@@ -4163,74 +4807,84 @@ void NanoMenu::initFonts() {
+@@ -4163,74 +4821,84 @@ void NanoMenu::initFonts() {
      // faces below. Empty / unloadable -> the bundled Rodin path runs as normal.
      char fontProp[PROPERTY_VALUE_MAX] = {0};
      property_get("persist.gammaos.nano.font", fontProp, "");
@@ -48983,7 +49012,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // ES-DE's built-in default typeface. ES-DE renders any theme element that does not set its own
      // <fontPath> - help prompts, the system-view game counter, unstyled labels - in this font. The
      // exact weight matters: ES-DE's getDefaultPath() returns FONT_PATH_REGULAR, which is defined as
-@@ -4240,45 +4894,73 @@ void NanoMenu::initFonts() {
+@@ -4240,45 +4908,73 @@ void NanoMenu::initFonts() {
      // SemiBold to match ES-DE's metrics (fall back to Regular only if SemiBold is absent). Returned
      // from esdeFontFace for an empty path; only the ES-DE engine consults it, XMB/DSi/Minima untouched.
      // Dev push dir first, then the shipped asset.
@@ -49088,7 +49117,7 @@ index b0e278f3bc0..ae74758ec45 100644
      mAtlasRowH = 0;
      glGenTextures(1, &mGlyphAtlasTex);
      glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
-@@ -4291,26 +4973,11 @@ void NanoMenu::initFonts() {
+@@ -4291,26 +4987,11 @@ void NanoMenu::initFonts() {
      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -49118,7 +49147,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // No mip chain: MIN_FILTER is GL_LINEAR (level 0 only), so the texture is
      // complete without one.
      ALOGD("NanoMenu: font atlas %dx%d, %d faces loaded", mAtlasW, mAtlasH, mFtNumFaces);
-@@ -4347,16 +5014,79 @@ void NanoMenu::setGlyphAtlasAA(bool /*on*/) {
+@@ -4347,16 +5028,79 @@ void NanoMenu::setGlyphAtlasAA(bool /*on*/) {
  // fills mid-frame. The visible working set (the menu plus an open keyboard) is a
  // few hundred glyphs and packs into a small corner of the 2048x2048 atlas, so a
  // recycle reclaims all the space taken by glyphs from screens no longer shown.
@@ -49202,7 +49231,7 @@ index b0e278f3bc0..ae74758ec45 100644
  // Load an ES-DE theme's typeface (an absolute .ttf/.otf path from a text element's fontPath) into
  // a spare FT face and return its mFtFaces index, so drawText/measureText can prefer it. Cached by
  // path (failures cached as -1). Returns -1 for an empty path, a missing file, or no free face slot,
-@@ -4365,27 +5095,59 @@ int NanoMenu::esdeFontFace(const std::string& path) {
+@@ -4365,27 +5109,59 @@ int NanoMenu::esdeFontFace(const std::string& path) {
      // No <fontPath>: ES-DE falls back to its bundled Akrobat typeface, so use that (not nano's wider
      // UI default) to keep no-fontPath text at ES-DE's metrics. mEsdeDefaultFace is -1 if Akrobat did
      // not load, which drawText/measureText treat as the UI font (previous behaviour).
@@ -49273,7 +49302,7 @@ index b0e278f3bc0..ae74758ec45 100644
      const bool useFrac = (fracEm > 1.0f);
      // Fast path: already cached at this raster size (mono), or as a color strike
      // (cached once under mFontSize regardless of the requested size).
-@@ -4406,41 +5168,43 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4406,41 +5182,43 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
          if (it != mGlyphCache.end()) return &it->second;
      }
      const uint64_t colorKey = ((uint64_t)(uint32_t)mFontSize << 32) | cp;
@@ -49339,7 +49368,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // No glyph anywhere (not even '?'): cache a blank so we do not re-probe
          // every face for this codepoint every frame.
          GlyphInfo blank = {};
-@@ -4449,11 +5213,39 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4449,11 +5227,39 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
          auto r = mGlyphCache.emplace(monoKey, blank);
          return &r.first->second;
      }
@@ -49379,7 +49408,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      if (isColorFace && FT_HAS_FIXED_SIZES(face)) {
          int bestIdx = 0;
-@@ -4473,8 +5265,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4473,8 +5279,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
      }
  
      FT_Int32 loadFlags = FT_LOAD_RENDER;
@@ -49395,7 +49424,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // Cache a blank so an unloadable glyph is not re-attempted (and re-read
          // off EROFS) every frame.
          GlyphInfo blank = {};
-@@ -4484,21 +5282,22 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4484,21 +5296,22 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
          return &r.first->second;
      }
  
@@ -49426,7 +49455,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // Atlas full. Returning nullptr without caching would make the next
              // frame re-run FT_Load_Glyph for this glyph again (an on-demand read
              // of the lz4-compressed font off EROFS), and so on every frame for
-@@ -4508,7 +5307,7 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4508,7 +5321,7 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
              if (!mGlyphAtlasReset) {
                  mGlyphAtlasReset = true;
                  resetGlyphAtlas();
@@ -49435,7 +49464,7 @@ index b0e278f3bc0..ae74758ec45 100644
              }
              // Already recycled this frame. Two ways here: a single frame whose
              // visible glyphs exceed the whole atlas (pathological, never happens
-@@ -4521,11 +5320,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4521,11 +5334,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
              return nullptr;
          }
  
@@ -49453,7 +49482,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  if (isColor) {
                      int si = y * bmp->pitch + x * 4;
                      rgba[di + 0] = bmp->buffer[si + 2]; // B->R
-@@ -4542,18 +5344,19 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4542,18 +5358,19 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
              }
          }
          glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
@@ -49479,7 +49508,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
      info.bmpW = bw;
      info.bmpH = bh;
-@@ -4577,12 +5380,36 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4577,12 +5394,36 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
      GlyphInfo* stored = &res.first->second;
  
      if (bw > 0 && bh > 0) {
@@ -49518,7 +49547,7 @@ index b0e278f3bc0..ae74758ec45 100644
  // ---------------------------------------------------------------------------
  // Text measurement and rendering
  // ---------------------------------------------------------------------------
-@@ -4592,36 +5419,40 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
+@@ -4592,36 +5433,40 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
  // Extended, Greek, Cyrillic), which never need shaping, reordering, or
  // zero-width stripping, so the common case returns str untouched without a
  // single allocation. Anything else resolves through mBidiCache: the transform
@@ -49572,7 +49601,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Width cache keyed by raster size + string (advances now differ per size).
      // drawList measures every visible label AND value every frame, so this keeps
      // the UTF-8 decode + per-glyph walk off the steady-state path.
-@@ -4632,29 +5463,36 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
+@@ -4632,29 +5477,36 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
      // like mTextWidthCache itself.
      static std::string key;
      key.assign(1, (char)rasterPx);
@@ -49616,7 +49645,7 @@ index b0e278f3bc0..ae74758ec45 100644
  }
  
  // 5x capacity: 4 shadow passes + 1 main pass batched into one draw
-@@ -4691,9 +5529,36 @@ static inline void emitGlyph(int n, float x0, float y0, float x1, float y1,
+@@ -4691,9 +5543,36 @@ static inline void emitGlyph(int n, float x0, float y0, float x1, float y1,
      }
  }
  
@@ -49653,7 +49682,7 @@ index b0e278f3bc0..ae74758ec45 100644
      str = textForDisplay(str);   // Arabic shaping / bidi reordering
      scale *= ps3::gFontScale;   // user Font Size (matches measureText so layout widths track)
      flushSolidBatch();   // submit any pending batched solids first so this glyph pass keeps painter order
-@@ -4701,12 +5566,14 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
+@@ -4701,12 +5580,14 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
      // 1:1 (for mono text at/below the master) so strokes are crisp and evenly
      // scaled instead of a fractional downscale of the 64px master atlas.
      float displayEm = (float)FONT_CHAR_H * scale;   // device-px em height
@@ -49672,7 +49701,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Pixel offset in NDC
      float offX = off * invW;
      float offY = off * invH;
-@@ -4716,49 +5583,76 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
+@@ -4716,49 +5597,76 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
      GlyphPos glyphs[TEXT_MAX_CHARS];
      int nGlyphs = 0;
      float curX = px;
@@ -49789,7 +49818,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // Shadow pass selection:
      // - XMB mode uses a single drop shadow (+1,+1). The XMB ribbon background
-@@ -4815,6 +5709,7 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
+@@ -4815,6 +5723,7 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
                    gp.u0, gp.v0, gp.u1, gp.v1, cr, cg, cb, a);
      }
  
@@ -49797,7 +49826,7 @@ index b0e278f3bc0..ae74758ec45 100644
      glUseProgram(mTextProgram);
      if (mTextLocSharp >= 0) glUniform1f(mTextLocSharp, mTextSharp);
      // uSharpUp is shared with drawIconTex, which sets it per icon (sharp-bilinear upscale of
-@@ -4825,13 +5720,9 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
+@@ -4825,13 +5734,9 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
      glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
      glUniform1i(mTextLocTexture, 0);
      // Unbind any VBO so the glVertexAttribPointer calls below use the
@@ -49814,7 +49843,7 @@ index b0e278f3bc0..ae74758ec45 100644
      glBindBuffer(GL_ARRAY_BUFFER, 0);
      glVertexAttribPointer(mTextLocPosition, 2, GL_FLOAT, GL_FALSE, 0, sTextVerts);
      glEnableVertexAttribArray(mTextLocPosition);
-@@ -4859,29 +5750,54 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
+@@ -4859,29 +5764,54 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
  void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
                              float oR, float iR, float outerA, float innerA, float mainA) {
      if (!str || !*str || mFtNumFaces == 0) return;
@@ -49884,7 +49913,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // The 15 copies, in submission order (8 outer ring, 6 inner ring, centre).
      struct Tap { float dx, dy, a; };
      Tap taps[15];
-@@ -4892,6 +5808,7 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
+@@ -4892,6 +5822,7 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
          taps[nT].dx = cosf(a) * iR; taps[nT].dy = sinf(a) * iR; taps[nT].a = innerA; nT++; }
      taps[nT].dx = 0.0f; taps[nT].dy = 0.0f; taps[nT].a = mainA; nT++;
  
@@ -49892,7 +49921,7 @@ index b0e278f3bc0..ae74758ec45 100644
      glUseProgram(mTextProgram);
      if (mTextLocSharp >= 0) glUniform1f(mTextLocSharp, mTextSharp);
      // uSharpUp is shared with drawIconTex, which sets it per icon (sharp-bilinear upscale of
-@@ -4921,8 +5838,8 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
+@@ -4921,8 +5852,8 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
          bool isCenter = (taps[t].dx == 0.0f && taps[t].dy == 0.0f);
          for (int i = 0; i < nG; i++) {
              const GlyphInfo& gi = *gl[i];
@@ -49903,7 +49932,7 @@ index b0e278f3bc0..ae74758ec45 100644
              if (gi.bmpW == 0 || gi.bmpH == 0) { curX += gi.advance * gi.scaleW * residual; continue; }
              float gw = gi.bmpW * gi.scaleW * residual;
              float gh = gi.bmpH * gi.scaleH * residual;
-@@ -4930,7 +5847,9 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
+@@ -4930,7 +5861,9 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
              float gy = baseline - gi.bearingY * gi.scaleH * residual;
              // Snap the crisp centre copy (the actual active label) to the grid;
              // halo copies stay sub-pixel so the glow stays smooth.
@@ -49914,7 +49943,7 @@ index b0e278f3bc0..ae74758ec45 100644
              if (n >= TEXT_BUF_QUADS) flush();
              float qx0 = gx * invW - 1.0f;
              float qy0 = 1.0f - (gy + gh) * invH;
-@@ -4956,10 +5875,41 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
+@@ -4956,10 +5889,41 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
  // dual-screen-only UI such as the per-app Dual-Stack allowlist toggle in the XMB option menu.
  // The physical display set does not change at runtime here, so cache the first query (a binder
  // call to SurfaceFlinger) and reuse it.
@@ -49960,7 +49989,7 @@ index b0e278f3bc0..ae74758ec45 100644
      return mDualScreenCache == 1;
  }
  
-@@ -4977,15 +5927,67 @@ bool NanoMenu::hasSecondaryDisplay() {
+@@ -4977,15 +5941,67 @@ bool NanoMenu::hasSecondaryDisplay() {
  //     the wallpaper effect into it every frame.
  //   - Bootanim is killed once the surface is up so it stops fighting for
  //     the secondary display's layer stack.
@@ -50029,7 +50058,7 @@ index b0e278f3bc0..ae74758ec45 100644
          return;
      }
  
-@@ -4999,8 +6001,16 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -4999,8 +6015,16 @@ void NanoMenu::setupSecondaryEglSurfaces() {
      }
  
      // wantAlpha=true: the secondary layer is RGBA now (focus ring shows a bottom app through its
@@ -50048,7 +50077,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (config == nullptr) {
          ALOGW("NanoMenu: secondary setup failed — no EGL config");
          return;
-@@ -5008,7 +6018,10 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5008,7 +6032,10 @@ void NanoMenu::setupSecondaryEglSurfaces() {
  
      for (const PhysicalDisplayId& pid : ids) {
          const int port = static_cast<int>(pid.getPort());
@@ -50060,7 +50089,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
          sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(pid);
          if (token == nullptr) {
-@@ -5023,7 +6036,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5023,7 +6050,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
          // no matter what we render into it. Force the display ON here so
          // the HWC scans out our wallpaper surface. PowerMode::ON = 2 per
          // android.hardware.graphics.composer@2.1 IComposerClient.hal.
@@ -50069,7 +50098,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
          ui::DisplayState state;
          ui::LayerStack stack = ui::DEFAULT_LAYER_STACK;
-@@ -5041,6 +6054,9 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5041,6 +6068,9 @@ void NanoMenu::setupSecondaryEglSurfaces() {
          }
  
          ui::Size res = mode.resolution;
@@ -50079,7 +50108,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // TRANSLUCENT (RGBA, no eOpaque), mirroring the top overlay layer (NanoMenu.cpp:1070): the CC
          // frames still fill the panel opaquely (they clear alpha=1 and force alpha=1 before the swap),
          // but this lets the focus-ring frame clear to alpha 0 so a bottom app shows through the ring's
-@@ -5049,7 +6065,8 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5049,7 +6079,8 @@ void NanoMenu::setupSecondaryEglSurfaces() {
          sp<SurfaceControl> sc = session()->createSurface(
                  String8("GammaOSNanoWallpaper"),
                  res.getWidth(), res.getHeight(),
@@ -50089,7 +50118,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (sc == nullptr || !sc->isValid()) {
              ALOGW("NanoMenu: secondary port %d createSurface failed", port);
              continue;
-@@ -5064,10 +6081,12 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5064,10 +6095,12 @@ void NanoMenu::setupSecondaryEglSurfaces() {
          // projection (the documented WM/SF desync), which then flips layerStackSpaceRect back to
          // 640x480 and defeats the Dual-Stack coverage stretch below (carousel drops to half). Let
          // DualStack own the projection while it is active; the coverage stretch fills the canvas.
@@ -50104,7 +50133,7 @@ index b0e278f3bc0..ae74758ec45 100644
          t.setLayerStack(sc, stack);
          t.show(sc);
          t.apply();
-@@ -5131,7 +6150,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
+@@ -5131,7 +6164,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
  // bright and elongated, the other a dim dot; both cross-fade with mCcPageOffset so the indicator
  // tracks the horizontal slide 1:1. Device-pixel sized so it adapts to any panel resolution.
  void NanoMenu::renderCcPageDots() {
@@ -50113,7 +50142,7 @@ index b0e278f3bc0..ae74758ec45 100644
      float dotR = (float)mHeight * 0.0105f;          // ~5px tall at 480; scales with the panel
      if (dotR < 2.0f) dotR = 2.0f;
      float gap  = dotR * 3.6f;                        // centre-to-centre spacing
-@@ -5156,6 +6175,8 @@ void NanoMenu::renderCcPageDots() {
+@@ -5156,6 +6189,8 @@ void NanoMenu::renderCcPageDots() {
  // Never touched while the power-button overlay owns the layer (guarded by !mOverlayShown + the caller).
  void NanoMenu::renderTopFocusRing() {
      if (mFlingerSurfaceControl == nullptr || mSurface == EGL_NO_SURFACE) return;
@@ -50122,7 +50151,7 @@ index b0e278f3bc0..ae74758ec45 100644
      eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
      glViewport(0, 0, mWidth, mHeight);
      {   // upload the overlay (identity) rotation to the draw programs so the ring lands upright
-@@ -5166,11 +6187,9 @@ void NanoMenu::renderTopFocusRing() {
+@@ -5166,11 +6201,9 @@ void NanoMenu::renderTopFocusRing() {
      glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows through everywhere but the ring
      glClear(GL_COLOR_BUFFER_BIT);
      drawFocusRing(ccRingT());
@@ -50136,7 +50165,7 @@ index b0e278f3bc0..ae74758ec45 100644
          mTopRingShown = true;
      }
  }
-@@ -5178,19 +6197,540 @@ void NanoMenu::renderTopFocusRing() {
+@@ -5178,19 +6211,540 @@ void NanoMenu::renderTopFocusRing() {
  void NanoMenu::hideTopFocusRing() {
      if (!mTopRingShown) return;
      if (mOverlayShown) { mTopRingShown = false; return; }   // never hide a layer the real overlay owns
@@ -50681,7 +50710,7 @@ index b0e278f3bc0..ae74758ec45 100644
      {
          const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
          const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
-@@ -5199,7 +6739,8 @@ void NanoMenu::renderBottomFocusRing() {
+@@ -5199,7 +6753,8 @@ void NanoMenu::renderBottomFocusRing() {
      glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
      glClear(GL_COLOR_BUFFER_BIT);
      drawFocusRing(ccRingT());
@@ -50691,7 +50720,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Reveal AFTER the transparent ring frame is queued (deferred, like the top path): otherwise the
      // secondary's last opaque dashboard buffer (from before the bottom app hid it) would flash over the
      // app for one frame on show.
-@@ -5226,6 +6767,7 @@ void NanoMenu::ccHideForIme() {
+@@ -5226,6 +6781,7 @@ void NanoMenu::ccHideForIme() {
  }
  
  void NanoMenu::renderControlCenterFrame() {
@@ -50699,7 +50728,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (mSecondaryEglSurfaces.empty()) {
          setupSecondaryEglSurfaces();
          if (mSecondaryEglSurfaces.empty()) return;   // genuine single-screen / setup failed
-@@ -5271,12 +6813,14 @@ void NanoMenu::renderControlCenterFrame() {
+@@ -5271,12 +6827,14 @@ void NanoMenu::renderControlCenterFrame() {
      }
      eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
      glViewport(0, 0, mWidth, mHeight);   // secondary is the same resolution as the primary
@@ -50715,7 +50744,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
      pollControlCenterStats();   // once per frame here (renderCcPass no longer polls) so the cache
                                  // signature and the dynamic numbers both read the same fresh sCc.
-@@ -5313,13 +6857,14 @@ void NanoMenu::renderControlCenterFrame() {
+@@ -5313,13 +6871,14 @@ void NanoMenu::renderControlCenterFrame() {
          glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
          glClear(GL_COLOR_BUFFER_BIT);
          int lo = (int)floorf(mCcPageOffset);
@@ -50732,7 +50761,7 @@ index b0e278f3bc0..ae74758ec45 100644
              else               renderCcSettings();        // screen options
          };
          if (e < 0.999f) drawCcPage(lo,     -e * (float)mWidth);
-@@ -5353,7 +6898,8 @@ void NanoMenu::renderControlCenterFrame() {
+@@ -5353,7 +6912,8 @@ void NanoMenu::renderControlCenterFrame() {
      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
      glClear(GL_COLOR_BUFFER_BIT);
      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -50742,7 +50771,7 @@ index b0e278f3bc0..ae74758ec45 100644
      eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);   // restore the primary current
  }
  
-@@ -5366,6 +6912,22 @@ void NanoMenu::hideControlCenterLayer() {
+@@ -5366,6 +6926,22 @@ void NanoMenu::hideControlCenterLayer() {
          t.apply();
          mNdsSecondaryShown = false;
      }
@@ -50765,7 +50794,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Free the static-layer cache so a later CC activation re-bakes at the then-current size/state and we
      // do not leak an FBO + full-panel RGBA8 texture while hidden. This runs from the park loop's NOT-showing
      // branch with the PRIMARY surface current, but the GL objects live on the shared mContext, so make a
-@@ -5489,7 +7051,6 @@ void NanoMenu::startRenderWatchdog() {
+@@ -5489,7 +7065,6 @@ void NanoMenu::startRenderWatchdog() {
              // GPU wedge: skip the stall check while an app is up. On app exit app_launched
              // clears, the exemption lifts, and a still-stalled nano recovers normally.
              if (mInDrmSleep.load(std::memory_order_relaxed)
@@ -50773,7 +50802,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  || mVidTeardownExempt.load(std::memory_order_relaxed)
                  // First-boot SetupWizard: the render thread legitimately stalls under the extract +
                  // dexopt IO/memory storm (blocking present ioctl on a starved composer, or a page
-@@ -5575,7 +7136,7 @@ void NanoMenu::refreshUserFontScale() {
+@@ -5575,7 +7150,7 @@ void NanoMenu::refreshUserFontScale() {
              sFsHave = true;
              char b[PROPERTY_VALUE_MAX] = {};
              property_get("persist.gammaos.nano.fontscale", b, "1.0");
@@ -50782,7 +50811,7 @@ index b0e278f3bc0..ae74758ec45 100644
              if (f < 0.5f) f = 0.5f;
              if (f > 1.6f) f = 1.6f;
              sFsVal = f;
-@@ -5586,6 +7147,21 @@ void NanoMenu::refreshUserFontScale() {
+@@ -5586,6 +7161,21 @@ void NanoMenu::refreshUserFontScale() {
  }
  
  void NanoMenu::render() {
@@ -50804,7 +50833,7 @@ index b0e278f3bc0..ae74758ec45 100644
      static bool sFirstFrame = true;
      if (sFirstFrame) {
          sFirstFrame = false;
-@@ -5593,16 +7169,36 @@ void NanoMenu::render() {
+@@ -5593,16 +7183,36 @@ void NanoMenu::render() {
      // Perf probe (dual-screen SetupWizard): per-frame render() start time. Logged (throttled) only
      // while the wizard runs, so we can see nano's per-frame CPU cost while setup.sh provisions.
      const int64_t sSetupRenderT0 = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -50841,7 +50870,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
      // names.json and bump sys.gammaos.nano.scrape_reload; pick that up without a restart.
-@@ -5614,8 +7210,13 @@ void NanoMenu::render() {
+@@ -5614,8 +7224,13 @@ void NanoMenu::render() {
  
      // Allow at most one glyph-atlas recycle per frame (see ensureGlyph): the
      // first overflow rewinds the atlas, later overflows in the same frame fall
@@ -50856,7 +50885,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
      // samples level 0 via GL_LINEAR, so there is nothing to regenerate here.)
-@@ -5627,8 +7228,9 @@ void NanoMenu::render() {
+@@ -5627,8 +7242,9 @@ void NanoMenu::render() {
  
      // Once-per-frame state update for background effects (particle motion,
      // XMB ribbon time advance). Must run before either pass below so both
@@ -50868,7 +50897,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Same per-frame gate for the PS3 wave background: the first ps3bg::render
      // call this frame advances the wave/glitter/theme time and rebuilds the
      // work texture; the wallpaper passes for any additional displays then
-@@ -5639,9 +7241,8 @@ void NanoMenu::render() {
+@@ -5639,9 +7255,8 @@ void NanoMenu::render() {
      // provisioning script needs the SoC. Skip the animated wallpaper on the primary (plain black
      // behind the setup UI) and skip all wallpaper/backdrop rendering on the secondary panel, while
      // still drawing the interactive touch overlays (net wizard / global search / OSK) so Wi-Fi/BT
@@ -50880,7 +50909,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // The INSTALLING step is where setup.sh provisions (the CPU-critical phase; no user interaction,
      // no OSK). There, additionally skip the secondary panel entirely and throttle the render loop to
      // ~10fps (see the end of render()). nano's render thread runs SCHED_FIFO (RT), so a 60fps loop
-@@ -5658,7 +7259,7 @@ void NanoMenu::render() {
+@@ -5658,7 +7273,7 @@ void NanoMenu::render() {
      // page-flip drain that paces the frame waited on it every frame and the wizard ran at
      // 26 to 30 fps even when the render itself fit a vblank. With the secondary skipped the
      // frame is gated by the top panel alone; the bottom panel simply keeps its last (black)
@@ -50889,7 +50918,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // secondary render pass below: nothing is drawn there during setup anyway.
      static int sSetupSecondaryBlackFrames = 0;
      if (setupBlankDual) { if (sSetupSecondaryBlackFrames < 64) sSetupSecondaryBlackFrames++; }
-@@ -5671,6 +7272,7 @@ void NanoMenu::render() {
+@@ -5671,6 +7286,7 @@ void NanoMenu::render() {
      wpVideoTick();   // video wallpaper: adopt a finished open + loop / re-open, once per frame (both themes)
      vidPreviewTick();   // Video Wallpaper picker: manage the focused-cell live preview (owns the single decoder there)
      videoThumbTick();   // auto-thumbnail: decode one frame per fresh video into the 'v' poster cache (hard-gated on a free HW decoder)
@@ -50897,7 +50926,7 @@ index b0e278f3bc0..ae74758ec45 100644
      wallpaperRetryIfNeeded();   // cold boot may run the theme load before /storage is ready; retry until it loads
  
      // GammaOS: Helper lambda that uploads the DRM rotation matrix to all
-@@ -5694,34 +7296,21 @@ void NanoMenu::render() {
+@@ -5694,34 +7310,21 @@ void NanoMenu::render() {
          const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation,
                                  mFxLocRotation, mXmbLocRotation};
          for (int i = 0; i < 5; i++) {
@@ -50935,7 +50964,7 @@ index b0e278f3bc0..ae74758ec45 100644
                             !(mVidActive || mVidEnterT > 0.001f) &&
                             !(mOverlayMode && !mOverlayWallpaper);
      mWaveHalfActive  = mPs3HalfResWave  && halfScope;
-@@ -5729,62 +7318,6 @@ void NanoMenu::render() {
+@@ -5729,62 +7332,6 @@ void NanoMenu::render() {
      // costs more (2N tile flush/resolve) than it saves, so it tanked FPS (60 -> 33). Force off.
      mIconsHalfActive = false;
      mClockHalfActive = mPs3HalfResClock && halfScope;
@@ -50998,7 +51027,7 @@ index b0e278f3bc0..ae74758ec45 100644
      // Resolve the effective DSi screen-stacking for this frame from the requested mode and
      // whether a live secondary panel exists (DRM AHB or SF EGL). Auto (default) stacks both
      // DSi screens onto the one panel of a single-screen device so the top screen is not lost,
-@@ -5815,33 +7348,14 @@ void NanoMenu::render() {
+@@ -5815,33 +7362,14 @@ void NanoMenu::render() {
                    : (mNdsStackMode == 1 || (mNdsStackMode == 0 && ndsTallSingle));
      }
  
@@ -51035,7 +51064,7 @@ index b0e278f3bc0..ae74758ec45 100644
      }
  
      // GammaOS: Secondary display pass — wallpaper only, no menu/icons/text.
-@@ -5861,36 +7375,14 @@ void NanoMenu::render() {
+@@ -5861,36 +7389,14 @@ void NanoMenu::render() {
          glClearColor(0.0f, 0.0f, 0.0f, nanoSecondaryClearAlpha(mOverlayMode, mOverlayWallpaper));
          glClear(GL_COLOR_BUFFER_BIT);
          mRenderingPanel = 1;   // this whole pass targets the BOTTOM panel: pick the bottom wallpaper
@@ -51074,7 +51103,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // DSi theme dual-panel: the carousel (bottom DS screen) renders onto the
              // secondary panel. A live secondary always shows DSi content (never the PS3 wave),
              // independent of the primary's stacking mode. The NDS draw helpers project via
-@@ -5917,8 +7409,9 @@ void NanoMenu::render() {
+@@ -5917,8 +7423,9 @@ void NanoMenu::render() {
              // DSi theme), so the results never appeared - draw them here on the secondary panel.
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -51085,7 +51114,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // Minima dual-panel: the interactive list is on the PRIMARY (top) panel; the secondary
              // (bottom) panel wears the Minima backdrop + big clock, not the XMB wave. The setup
              // wizard / global search / OSK still draw on this touch panel.
-@@ -5929,7 +7422,7 @@ void NanoMenu::render() {
+@@ -5929,7 +7436,7 @@ void NanoMenu::render() {
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();
              mWidth = sw; mHeight = sh;
@@ -51094,7 +51123,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // ES-DE dual-panel: a plain themed backdrop on the bottom for now (the
              // interactive views stay on the primary). Remap to the secondary AHB dims.
              int sw = mWidth, sh = mHeight;
-@@ -5942,11 +7435,10 @@ void NanoMenu::render() {
+@@ -5942,11 +7449,10 @@ void NanoMenu::render() {
          } else {
              glEnable(GL_BLEND);
              glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -51108,7 +51137,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // ring rotates, so we write the CURRENT slot every frame (fresh or cached) - no stale slot.
              // While the OSK is up on this panel, DISABLE the 30fps cache: the cached-frame blit alternates
              // with fresh frames and re-presents a snapshot taken BEFORE the keyboard, so the OSK backdrop
-@@ -5959,17 +7451,8 @@ void NanoMenu::render() {
+@@ -5959,17 +7465,8 @@ void NanoMenu::render() {
                  bottomClockCacheBlit();   // re-present the cached wave+clock (skips renderEffect + clock)
              } else {
                  renderEffect();
@@ -51128,7 +51157,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  if (bottomClock) {
                      int sw = mWidth, sh = mHeight;
                      mWidth = sAhbTargetSecondary.w; mHeight = sAhbTargetSecondary.h;
-@@ -5991,14 +7474,24 @@ void NanoMenu::render() {
+@@ -5991,14 +7488,24 @@ void NanoMenu::render() {
              }
              glDisable(GL_BLEND);
          }
@@ -51154,7 +51183,7 @@ index b0e278f3bc0..ae74758ec45 100644
          drmBindNextFbo();
      }
      // GammaOS: When GL rotation is active AND we are rendering into the DRM zero-copy
-@@ -6011,20 +7504,19 @@ void NanoMenu::render() {
+@@ -6011,20 +7518,19 @@ void NanoMenu::render() {
      // sDrmGlRotation alone would collapse the viewport to glViewport(0,0,0,0) - every
      // primitive clipped away while glClear still paints (the "wallpaper blanks to blue /
      // overlay icons vanish but scrim stays" rotation bug). Require sDrmZeroCopy so the
@@ -51181,7 +51210,7 @@ index b0e278f3bc0..ae74758ec45 100644
      if (mOverlayMode && !ovWallpaper) {
          // In-game XMB top level: clear to a BLACK scrim baked into the alpha
          // channel (0,0,0, dim). SurfaceFlinger shows the LIVE app at (1-dim)
-@@ -6035,7 +7527,7 @@ void NanoMenu::render() {
+@@ -6035,7 +7541,7 @@ void NanoMenu::render() {
          if (sOvDim < 0.0f) {
              char d[PROPERTY_VALUE_MAX] = {};
              property_get("persist.gammaos.nano.overlay.dim", d, "0.90");
@@ -51190,7 +51219,7 @@ index b0e278f3bc0..ae74758ec45 100644
              if (sOvDim < 0.0f) sOvDim = 0.0f;
              if (sOvDim > 1.0f) sOvDim = 1.0f;
          }
-@@ -6054,6 +7546,10 @@ void NanoMenu::render() {
+@@ -6054,6 +7560,10 @@ void NanoMenu::render() {
              // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
              // gently into the scrim as the disc drops in (user: no black on summon).
              ovScrim = 0.0f;
@@ -51201,7 +51230,7 @@ index b0e278f3bc0..ae74758ec45 100644
          } else if (mPs3Xmb && mPspClockEnabled && mPspClockReveal > 0.0f) {
              float clkReveal = (mPspClockReveal - 0.3f) / 0.7f;
              if (clkReveal < 0.0f) clkReveal = 0.0f;
-@@ -6065,29 +7561,17 @@ void NanoMenu::render() {
+@@ -6065,29 +7575,17 @@ void NanoMenu::render() {
          // Dual-screen SetupWizard: plain black behind the setup UI (no wallpaper/wave).
          glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
      } else {
@@ -51234,7 +51263,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (ovWallpaper) {
              // Launcher / no-app state: render the user's CHOSEN wallpaper exactly
              // like the home XMB instead of a hardcoded wave. renderEffect() honours
-@@ -6101,7 +7585,7 @@ void NanoMenu::render() {
+@@ -6101,7 +7599,7 @@ void NanoMenu::render() {
              if (mPs3Xmb && mCurrentEffect != 22) {
                  ps3::layoutComputeNative(mWidth, mHeight);
                  ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
@@ -51243,7 +51272,7 @@ index b0e278f3bc0..ae74758ec45 100644
              }
          } else {
              // Scrim over a live app: render the wave OFFSCREEN only (never
-@@ -6115,12 +7599,22 @@ void NanoMenu::render() {
+@@ -6115,12 +7613,22 @@ void NanoMenu::render() {
              static int sOvWave = -1;
              if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
              bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -51268,7 +51297,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // Standard chrome blend (separate-alpha in overlay so opaque white chrome
          // reaches framebuffer alpha 1 and the live app cannot bleed through it).
          setUiBlend();
-@@ -6130,15 +7624,22 @@ void NanoMenu::render() {
+@@ -6130,15 +7638,22 @@ void NanoMenu::render() {
          // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
          // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
          // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
@@ -51294,7 +51323,7 @@ index b0e278f3bc0..ae74758ec45 100644
              renderEffect();
          // Decouple the glass icons from the wave WALLPAPER. The glass-icon shader
          // refracts the PS3 wave's offscreen work-texture (ps3bg::workTex), but
-@@ -6165,10 +7666,10 @@ void NanoMenu::render() {
+@@ -6165,10 +7680,10 @@ void NanoMenu::render() {
          // screen over the rendered wallpaper; otherwise keep the wave OFFSCREEN only
          // (it just feeds glass-icon refraction).
          bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -51307,7 +51336,7 @@ index b0e278f3bc0..ae74758ec45 100644
          }
      }
  
-@@ -6181,31 +7682,50 @@ void NanoMenu::render() {
+@@ -6181,31 +7696,50 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -51372,7 +51401,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // a media player, or the in-game scrim overlay); stopped otherwise.
          // Also silence the home BGM the instant a launch begins (the home launch fade, or an
          // overlay launch) so it does not bleed into the game/app (user: stop the bgm when we
-@@ -6214,7 +7734,7 @@ void NanoMenu::render() {
+@@ -6214,7 +7748,7 @@ void NanoMenu::render() {
          // app_launched is the LIVE "a nano app is running" signal; mOverlayWallpaper is only
          // re-evaluated on overlay show, so after a launch FROM the overlay it stays stale-true
          // and the ambiance would keep playing over the game. Gate on app_launched directly.
@@ -51381,7 +51410,7 @@ index b0e278f3bc0..ae74758ec45 100644
                          && !(mOverlayMode && !mOverlayWallpaper)
                          && mLaunchFadeStart == 0 && !mOverlayLaunchPending
                          && !property_get_bool("sys.gammaos.nano.app_launched", false)
-@@ -6224,28 +7744,17 @@ void NanoMenu::render() {
+@@ -6224,28 +7758,17 @@ void NanoMenu::render() {
                          && property_get_bool("persist.gammaos.nano.nds.ambiance", true));
          // PS3 XMB theme: hold card0 open through the pre-boot-complete window so nav SFX are audible
          // in the early menu (self-gates to !mNdsTheme; the DSi hold is ndsAmbianceTick above). Runs
@@ -51414,7 +51443,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // GammaOS: PSP Go slide clock summoned (slide-close) in a non-XMB theme. Render via the
              // XMB path for the summon's duration so drawPspClock (inside renderPs3Xmb, which also
              // fills the wave FBO/workTex + rotation the clock's glass samples) runs; the full-screen
-@@ -6263,12 +7772,12 @@ void NanoMenu::render() {
+@@ -6263,12 +7786,12 @@ void NanoMenu::render() {
              // used) - see drawPspClockThemeBackdrop.
              drawPspClockThemeBackdrop();
              renderPs3Xmb();
@@ -51429,7 +51458,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // On a true dual-panel device (RG DS) the DSi TOP screen fills the primary
              // panel and the carousel renders onto the secondary panel via the secondary
              // passes (DRM AHB above / SF EGL below). Detect a live secondary render target.
-@@ -6279,6 +7788,7 @@ void NanoMenu::render() {
+@@ -6279,6 +7802,7 @@ void NanoMenu::render() {
              appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                               // skipped in this theme, so drive the async framework fill here too -
                               // otherwise an app's Information hangs forever on "Loading...".
@@ -51437,7 +51466,7 @@ index b0e278f3bc0..ae74758ec45 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6302,10 +7812,10 @@ void NanoMenu::render() {
+@@ -6302,10 +7826,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
              }
@@ -51450,7 +51479,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // Minima home + its own modals. The option menu / list+slider choosers render as a Minima
              // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
              // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
-@@ -6330,14 +7840,12 @@ void NanoMenu::render() {
+@@ -6330,14 +7854,12 @@ void NanoMenu::render() {
              // false). Excluding mOskActive outright dropped the wizard for renderMinima(), so the OSK
              // floated over the settings list instead of the password field. On a dual-panel device the
              // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
@@ -51467,7 +51496,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                               // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                               // home - without it the browser is stuck on "Loading..." forever).
-@@ -6352,10 +7860,10 @@ void NanoMenu::render() {
+@@ -6352,10 +7874,10 @@ void NanoMenu::render() {
                  else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                  else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
              }
@@ -51480,7 +51509,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // ES-DE theme engine home (renderEsde). renderPs3Xmb is skipped for the home,
              // so pump the shared per-frame lifecycle ticks here exactly as DSi/Minima do,
              // or App Info / File Explorer / bulk-add would hang on "Loading...". Modals
-@@ -6365,11 +7873,14 @@ void NanoMenu::render() {
+@@ -6365,11 +7887,14 @@ void NanoMenu::render() {
                  esdeDlTick();            // join a finished downloader worker
                  scraperArtTick();
                  appInfoTick();
@@ -51495,7 +51524,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  renderEsdeMenu();
              } else {
                  // The native Quick Menu (power-hold -> openQuickPowerMenu) and any drilled-in XMB
-@@ -6377,19 +7888,34 @@ void NanoMenu::render() {
+@@ -6377,19 +7902,34 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
@@ -51534,7 +51563,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  }
              }
          } else {
-@@ -6398,47 +7924,31 @@ void NanoMenu::render() {
+@@ -6398,47 +7938,31 @@ void NanoMenu::render() {
          // Live controller Test / Calibration screens draw over the menu when open.
          // The HSV colour picker draws here too (after every theme branch) so it is available
          // and looks identical in the XMB, DSi and Minima homes.
@@ -51596,7 +51625,7 @@ index b0e278f3bc0..ae74758ec45 100644
          if (mMenuState == MENU_WIFI) renderWifiScreen();
          else if (mMenuState == MENU_BT) renderBtScreen();
          else if (mMenuState == MENU_SETTINGS) renderSettingsTree();
-@@ -6638,13 +8148,15 @@ void NanoMenu::render() {
+@@ -6638,13 +8162,15 @@ void NanoMenu::render() {
      }
  
      // Footer (footY already computed above for scroll calculations)
@@ -51613,7 +51642,7 @@ index b0e278f3bc0..ae74758ec45 100644
      renderBrightnessBar();
      renderVolumeBar();
      // GammaOS Nano: launch-busy toast (centred). Drawn before the top
-@@ -6682,8 +8194,9 @@ void NanoMenu::render() {
+@@ -6682,8 +8208,9 @@ void NanoMenu::render() {
      }
  
      // Quick Resume indicator (top-right corner). Hidden in the PS3 XMB layout
@@ -51625,7 +51654,7 @@ index b0e278f3bc0..ae74758ec45 100644
          float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
          if (sf < 0.5f) sf = 0.5f;
          float qrScale = 1.5f * sf;
-@@ -6705,12 +8218,22 @@ void NanoMenu::render() {
+@@ -6705,12 +8232,22 @@ void NanoMenu::render() {
                       0.5f, 0.35f, 0.35f, 0.6f);
          }
      }
@@ -51649,7 +51678,7 @@ index b0e278f3bc0..ae74758ec45 100644
  
      glDisable(GL_BLEND);
  
-@@ -6734,9 +8257,9 @@ void NanoMenu::render() {
+@@ -6734,9 +8271,9 @@ void NanoMenu::render() {
      // - Zero-copy: GPU rendered straight into the scanout FBO; just page flip.
      // - Fallback: glReadPixels → CPU copy to dumb buffer → page flip.
      // Either way, skip eglSwapBuffers (it blocks when HWC doesn't consume buffers).
@@ -51661,7 +51690,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // Decouples glFinish (GPU wait, ~11 ms on RK3576 1080x1920) from
              // the CPU-side blit+flip (~10 ms) by presenting a slot whose GPU
              // work is ~2 iterations old -- its fence is already signaled so
-@@ -6746,27 +8269,37 @@ void NanoMenu::render() {
+@@ -6746,27 +8283,37 @@ void NanoMenu::render() {
              // once per process since the prop + slot availability don't change
              // at runtime.
              static int sXmbRingEnabled = -1;
@@ -51703,7 +51732,7 @@ index b0e278f3bc0..ae74758ec45 100644
                  const int renderIdxNow = sRingRenderIdx;
                  // Unbind the AHB FBO and insert a native fence. This implicit
                  // flush kicks the GPU without waiting -- the fence will signal
-@@ -6805,7 +8338,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6805,7 +8352,7 @@ if (sRingPrimedCount >= 2) {
                      sRingPrimedCount++;
                  }
              } else {
@@ -51712,7 +51741,7 @@ index b0e278f3bc0..ae74758ec45 100644
              }
          } else {
              drmPushFrame(mWidth, mHeight);
-@@ -6856,22 +8389,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6856,22 +8403,7 @@ if (sRingPrimedCount >= 2) {
              // (RK3576 DSI command-mode) also skip WAIT_VBLANK.
              if (sDrmFd >= 0 && !sDrmDisplays.empty() &&
                  !sDrmVblankBroken && sDrmDisplays.size() <= 1) {
@@ -51736,7 +51765,7 @@ index b0e278f3bc0..ae74758ec45 100644
              }
              // Drain pending events. No-op when no events were requested
              // (single-display + working vblank). Sync gate for broken-vblank
-@@ -6921,24 +8439,56 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +8453,56 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -51799,7 +51828,7 @@ index b0e278f3bc0..ae74758ec45 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +8539,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +8553,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -51813,7 +51842,7 @@ index b0e278f3bc0..ae74758ec45 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +8563,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +8577,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -51822,7 +51851,7 @@ index b0e278f3bc0..ae74758ec45 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7052,35 +8605,51 @@ if (sRingPrimedCount >= 2) {
+@@ -7052,35 +8619,51 @@ if (sRingPrimedCount >= 2) {
      // on the secondary (the in-game scrim path in renderNdsCarousel dims the live app behind it).
      const bool ndsSecondaryHidden = mOverlayMode && !showOverlayProp;
  
@@ -51893,7 +51922,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +8659,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +8673,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -51903,7 +51932,7 @@ index b0e278f3bc0..ae74758ec45 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +8669,58 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +8683,58 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();

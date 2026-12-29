@@ -3892,7 +3892,7 @@ index 00000000000..5874cba3282
 +}  // namespace nanothai
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
-index 857edadb1e6..c200dc671fd 100644
+index 857edadb1e6..429b74891ac 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoThemeEngine.cpp
 @@ -13,13 +13,30 @@
@@ -4996,9 +4996,11 @@ index 857edadb1e6..c200dc671fd 100644
          mEsdeLoadedSysIdx = sysIdx;
 +        // The carousel rests on it: the names of its games, before the list opens.
 +        if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) foreseeText(nanofont::scriptsIn(mXmbSystems[sysIdx].displayNames));
-+    }
-+}
-+
+     }
+ }
+ 
+-// The list of enabled systems (system-view items), rebuilt into a reused member vector
+-// so there is no per-frame allocation after warmup.
 +// Whether the ES-DE home shows Applications or Recently Played: its switch in Game Systems, on by default.
 +bool NanoMenu::esdePlatformShown(int id) const {
 +    if (id == nanoesdeplatforms::kApps && !nanoplat::get().has(nanoplat::Cap::Applications)) return false;
@@ -5026,7 +5028,7 @@ index 857edadb1e6..c200dc671fd 100644
 +        std::set<int> of;
 +        for (int row = 0; row < (int)roms.size(); row++)
 +            if (mEsdeRecent.at(mXmbSystems, roms, row, &s, &g) && of.insert(s).second) esdeEnsureGamelistLoaded(s, kGlPrefetch);
-     }
++    }
 +    if (open) mEsdeGameSel = listmove::Moved(before, roms).highlight(mEsdeGameSel);
 +    // Another game has the art the theme's variant is chosen by.
 +    if (mEsdeLoadedSysIdx == nanoesdeplatforms::kRecent) mEsdeLoadedSysIdx = -1;
@@ -5046,10 +5048,8 @@ index 857edadb1e6..c200dc671fd 100644
 +    if (!nanoesdeplatforms::isExtra(id)) return id;
 +    int s = -1, g = -1;
 +    return esdeRowGame(mEsdeGameSel, &s, &g) ? s : -1;
- }
- 
--// The list of enabled systems (system-view items), rebuilt into a reused member vector
--// so there is no per-frame allocation after warmup.
++}
++
 +// The platforms list: the library's systems that are on and have games, then Applications and Recently
 +// Played. Rebuilt into a reused member vector so there is no per-frame allocation after warmup.
  void NanoMenu::esdeRebuildSysList() {
@@ -6110,11 +6110,7 @@ index 857edadb1e6..c200dc671fd 100644
 +    const auto it = kSub.find(imageType);
 +    return it == kSub.end() ? nullptr : it->second;
 +}
- 
--    // Split romPath once into <system>/<basename>.
--    size_t sl = romPath.find_last_of('/');
--    std::string dir = (sl == std::string::npos) ? std::string() : romPath.substr(0, sl);
--    std::string file = (sl == std::string::npos) ? romPath : romPath.substr(sl + 1);
++
 +// File extensions a media subfolder holds, best first. ES-DE opens only PDF manuals; Nano also opens
 +// comic book archives with the same name (OA-42), after the PDF.
 +static const char* const* esdeMediaExts(const std::string& subdir) {
@@ -6123,7 +6119,11 @@ index 857edadb1e6..c200dc671fd 100644
 +    if (subdir == "manuals") return nanomanual::kManualExts;
 +    return subdir == "videos" ? kVideo : kImage;
 +}
-+
+ 
+-    // Split romPath once into <system>/<basename>.
+-    size_t sl = romPath.find_last_of('/');
+-    std::string dir = (sl == std::string::npos) ? std::string() : romPath.substr(0, sl);
+-    std::string file = (sl == std::string::npos) ? romPath : romPath.substr(sl + 1);
 +// Whether the manual reader opens this manual: a PDF, or a comic book archive in a format nanoarc
 +// reads, judged by its content as the reader judges it (NanoMenuPdf.cpp).
 +static bool esdeManualOpens(const std::string& path) {
@@ -6831,7 +6831,7 @@ index 857edadb1e6..c200dc671fd 100644
 +            while (rel.compare(0, 2, "./") == 0) rel.erase(0, 2);
 +            images.emplace(std::move(rel), i->GetText());
 +        }
-     }
++    }
 +    platformart::Finder finder(from.gamelist);
 +    for (const auto& rom : roms) {
 +        const std::string rel = esdesys::gamelistRelPath(from.gamelist, rom);
@@ -6863,9 +6863,9 @@ index 857edadb1e6..c200dc671fd 100644
 +            }   // the system is gone: nothing to apply
 +            break;
 +        }   // not pending any more: superseded by a newer read of the same system
-+    }
-+}
-+
+     }
+ }
+ 
 +// The system's games' gamelist metadata replaced by meta. A change to ES-DE's favourites re-orders
 +// the list (favoritesFirst), next frame.
 +void NanoMenu::esdeGamelistApply(int sysIdx, bool first, std::vector<std::pair<std::string, ScrapeEntry>> meta) {
@@ -6891,8 +6891,8 @@ index 857edadb1e6..c200dc671fd 100644
 +    const int start = (mEsdeSysSel >= 0 && mEsdeSysSel < n) ? mEsdeSysSel : 0;
 +    for (int k = 0; k < n; k++) esdeEnsureGamelistLoaded(mEsdeSysList[(start + k) % n], kGlPrefetch);
 +    ALOGI("esde: %zu gamelist(s) queued at %lld ms", mEsdeGlReading.size(), (long long)uptimeMillis());
- }
- 
++}
++
  const NanoMenu::ScrapeEntry* NanoMenu::esdeMetaFor(const std::string& romPath) {
      auto it = mEsdeGamelistMeta.find(romPath);
 -    if (it != mEsdeGamelistMeta.end()) return &it->second;
@@ -8590,7 +8590,7 @@ index 857edadb1e6..c200dc671fd 100644
      // Over a live app (in-game scrim) leave the dispatcher's app-dim scrim clear untouched instead of
      // repainting an opaque backdrop, so the running app shows through the bottom panel too (mirrors
      // renderMinimaSecondary). The opaque fill returns once back at the launcher (mOverlayWallpaper).
-@@ -4369,9 +6472,19 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
+@@ -4369,9 +6472,27 @@ bool NanoMenu::esdeGamelistIsHorizontal() {
      return t == "horizontal" || t == "horizontalWheel";
  }
  
@@ -8603,14 +8603,22 @@ index 857edadb1e6..c200dc671fd 100644
 +    mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
 +}
 +
++// A button press takes over from a fling: the monitor's zones and, beside it, the panel's own list. A
++// step a drag or fling takes itself (mEsdeTouchStepping) leaves its own fling alone.
++void NanoMenu::esdeStopFlings() {
++    if (mEsdeTouchStepping) return;
++    mTouch.stopFling();
++    mTouchPanel.stopFling();
++}
++
  // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
  // self-contained; launching reuses the shared launchXmbGame() path.
  void NanoMenu::esdeNav(int dx, int dy) {
-+    if (!mEsdeTouchStepping) mTouch.stopFling();   // a button press takes over from a fling
++    esdeStopFlings();
      if (mEsdeXsActive) return;                 // ignore navigation while a view transition plays
      esdeRebuildSysList();
      if (mEsdeSysList.empty()) return;
-@@ -4394,24 +6507,20 @@ void NanoMenu::esdeNav(int dx, int dy) {
+@@ -4394,24 +6515,20 @@ void NanoMenu::esdeNav(int dx, int dy) {
              // Switching systems from a grid is via BACK to the system view. A horizontal carousel
              // scrolls its games with L/R the same way (it used to flip systems instead, so its games
              // could not be reached at all); there U/D switches systems (below).
@@ -8639,7 +8647,11 @@ index 857edadb1e6..c200dc671fd 100644
          if (n > 0) {
              int prevSel = mEsdeGameSel;
              if (esdeGamelistIsGrid()) {
-@@ -4439,25 +6548,212 @@ bool NanoMenu::esdeSelect() {
+@@ -4436,28 +6553,223 @@ void NanoMenu::esdeNav(int dx, int dy) {
+ }
+ 
+ bool NanoMenu::esdeSelect() {
++    esdeStopFlings();                          // the list must not run on behind what this opens
      if (mEsdeXsActive) return true;            // ignore input while a view transition plays
      esdeRebuildSysList();
      if (mEsdeSysList.empty()) return true;
@@ -8672,6 +8684,7 @@ index 857edadb1e6..c200dc671fd 100644
  }
  
  bool NanoMenu::esdeBack() {
++    esdeStopFlings();
      if (mEsdeXsActive) return true;            // ignore input while a view transition plays
 +    if (esdeSplit()) return false;             // dual screen: the platforms list is on the monitor all the while
      if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(3); return true; }
@@ -8779,6 +8792,7 @@ index 857edadb1e6..c200dc671fd 100644
 +// star, favourite badge and favourite counts read. Switching off a favourite imported from ES-DE's
 +// metadata is remembered in mEsdeUnfavorites.
 +void NanoMenu::esdeToggleFavorite() {
++    esdeStopFlings();
 +    int s, g;
 +    if (!esdeFocusedGame(s, g)) return;
 +    esdeToggleFavoriteRom(std::string(mXmbSystems[s].roms[g]), s);   // a copy: the toggle re-sorts the list
@@ -8812,6 +8826,7 @@ index 857edadb1e6..c200dc671fd 100644
 +
 +// The gamelist's X VIEW MEDIA help prompt: the focused game's media viewer.
 +void NanoMenu::esdeOpenGameInfo() {
++    esdeStopFlings();
 +    int s, g;
 +    if (esdeFocusedGame(s, g)) esdeViewerOpen(s, g);
 +}
@@ -8819,6 +8834,7 @@ index 857edadb1e6..c200dc671fd 100644
 +// The gamelist's BACK OPTIONS help prompt (Select): the focused game's Game Options - its own
 +// emulator, title, box art and scraping, as ES-DE's gamelist options menu edits them.
 +bool NanoMenu::esdeOpenGameOptions() {
++    esdeStopFlings();
 +    int s, g;
 +    if (!esdeFocusedGame(s, g)) return false;
 +    openGameOptions(s, g);
@@ -8828,6 +8844,7 @@ index 857edadb1e6..c200dc671fd 100644
 +// The gamelist's L/R SYSTEM help prompt (QuickSystemSelect=leftrightshoulders): the shoulders
 +// switch to the previous or next system and stay in the gamelist, whatever its primary.
 +void NanoMenu::esdeQuickSystemSelect(int dir) {
++    esdeStopFlings();
 +    if (!esdeGamelistFront()) return;
 +    esdeStepSystem(dir);
 +    esdeSfx(1);                                // quicksysselect
@@ -8836,6 +8853,7 @@ index 857edadb1e6..c200dc671fd 100644
 +
 +// The triggers jump to the first or last game, as in ES-DE's gamelists.
 +void NanoMenu::esdeJumpToEdge(int dir) {
++    esdeStopFlings();
 +    if (!esdeGamelistFront()) return;
 +    const int n = (int)esdeSys(esdeFocused()).roms.size();
 +    if (n <= 0) return;
@@ -8846,6 +8864,7 @@ index 857edadb1e6..c200dc671fd 100644
 +
 +// The gamelist's thumbstick-click RANDOM help prompt: focus a random game, without launching it.
 +void NanoMenu::esdeRandomGame() {
++    esdeStopFlings();
 +    if (!esdeGamelistFront()) return;
 +    const int n = (int)esdeSys(esdeFocused()).roms.size();
 +    if (n < 2) return;
@@ -8857,7 +8876,7 @@ index 857edadb1e6..c200dc671fd 100644
  }
  
  // Apply the actual system<->gamelist state change. On entering a gamelist the grid cursor/scroll
-@@ -4541,7 +6837,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4541,7 +6853,10 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
      GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
      GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp);
      GLboolean sciss = glIsEnabled(GL_SCISSOR_TEST);
@@ -8869,7 +8888,7 @@ index 857edadb1e6..c200dc671fd 100644
      mEsdeTextRotW = fw; mEsdeTextRotH = fh;
      glBindFramebuffer(GL_FRAMEBUFFER, mEsdeTextRotFbo);
      glViewport(0, 0, fw, fh);
-@@ -4566,6 +6865,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
+@@ -4566,6 +6881,22 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
  
  // renderEsde() wrapped with the active view transition. No transition -> straight passthrough.
  void NanoMenu::renderEsdeHome() {
@@ -9081,7 +9100,7 @@ index 00000000000..560f398ec91
 +} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouch.cpp b/frameworks/base/cmds/gammaos-nano/NanoTouch.cpp
 new file mode 100644
-index 00000000000..593e5f475ce
+index 00000000000..b8d1de51713
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTouch.cpp
 @@ -0,0 +1,230 @@
@@ -9173,7 +9192,7 @@ index 00000000000..593e5f475ce
 +    mFling = false;
 +    mFired = false;
 +    mDown = true; mMoved = false; mHeld = false; mDownMs = ms; mAxis = 0; mScrolling = false; mSteps = 0;
-+    mRefused = false;
++    mRefused = 0;
 +    mX0 = mX = x; mY0 = mY = y;
 +    mLastPos = 0.0f; mVel = 0.0f; mLastMs = ms;
 +    mHasPress = mHasSwipe = false;
@@ -9223,7 +9242,7 @@ index 00000000000..593e5f475ce
 +    if (z.single) want = std::max(-1, std::min(1, want));
 +    while (mSteps != want) {
 +        const int dir = want > mSteps ? 1 : -1;
-+        if (!z.step(dir)) { mRefused = true; return; }
++        if (!z.step(dir)) { mRefused = dir; return; }
 +        mSteps += dir;
 +    }
 +}
@@ -9276,9 +9295,9 @@ index 00000000000..593e5f475ce
 +        // Shorter than one entry: a list that can move that way takes one step; content that cannot
 +        // (a list pulled past its first entry, say) makes the drag a swipe.
 +        const float dist = fabsf(pos);
-+        if (!mRefused) {
++        const int dir = pos > 0.0f ? -1 : 1;
++        if (mRefused != dir) {   // not refused yet, or refused the other way before the finger came back
 +            if (dist < mSwipeMin) return;
-+            const int dir = pos > 0.0f ? -1 : 1;
 +            if (z.step && z.step(dir)) return;
 +        }
 +    }
@@ -9317,7 +9336,7 @@ index 00000000000..593e5f475ce
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTouch.h b/frameworks/base/cmds/gammaos-nano/NanoTouch.h
 new file mode 100644
-index 00000000000..7553602dd8e
+index 00000000000..96eda30df26
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTouch.h
 @@ -0,0 +1,144 @@
@@ -9449,7 +9468,7 @@ index 00000000000..7553602dd8e
 +    bool mHasPress = false, mHasScroll[3] = {false, false, false}, mHasSwipe = false;
 +    Zone mPress, mScroll[3], mSwipe;
 +    bool mScrolling = false;                          // the drag is moving mScroll[mAxis]
-+    bool mRefused = false;                            // the content would not take a step this drag
++    int mRefused = 0;                                 // the direction the content last refused this drag, 0 none
 +    int mSteps = 0;                                   // steps the drag (and its fling) has taken
 +    float mLastPos = 0.0f, mVel = 0.0f;               // along the axis; px per ms
 +    int64_t mLastMs = 0;
