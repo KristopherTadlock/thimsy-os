@@ -2685,6 +2685,7 @@
    "includes": [
     "lib:freetype:ft2build.h",
     "missing:splash/NanoBootPack.h",
+    "missing:splash/StartScreen.h",
     "nano:NanoBidi.h",
     "nano:NanoCjkFace.h",
     "nano:NanoI18n.h",
@@ -4588,6 +4589,7 @@
   },
   "platform/linux/Updater.cpp": {
    "includes": [
+    "nano:NanoI18n.h",
     "nano:platform/linux/UpdaterLinux.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -5157,6 +5159,17 @@
     "missing:splash/NanoBootPack.h"
    ]
   },
+  "platform/linux/splash/StartScreen.cpp": {
+   "includes": [
+    "missing:splash/StartScreen.h",
+    "nano:bootscreen/NanoBootStatus.h"
+   ]
+  },
+  "platform/linux/splash/StartScreen.h": {
+   "includes": [
+    "missing:splash/NanoBootPack.h"
+   ]
+  },
   "platform/linux/splash/splash_main.cpp": {
    "includes": [
     "missing:splash/SplashCore.h",
@@ -5218,7 +5231,9 @@
   "platform/linux/tests/bootpack_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "missing:splash/NanoBootPack.h"
+    "missing:splash/NanoBootPack.h",
+    "missing:splash/StartScreen.h",
+    "nano:bootscreen/NanoBootStatus.h"
    ]
   },
   "platform/linux/tests/bootpicture_test.cpp": {
