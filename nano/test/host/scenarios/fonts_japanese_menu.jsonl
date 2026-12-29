@@ -1,0 +1,11 @@
+# CU-FONTS: the same games under a menu in Japanese, whose own letters are asked for before the first picture. The
+# Quick Menu opens over the list, and Nano ends cleanly, with fonts and without.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "persist.sys.locale": "ja-JP"}, "files": {"/storage/1234-ABCD/ROMs/snes/ゼルダの伝説.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/젤다의 전설.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/塞尔达传说 龘.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/أسطورة زيلدا.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/ตำนานเซลด้า.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/האגדה של זלדה.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Star 🎮 ★.sfc": "not a real ROM\n"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "A", "note": "the system's games"}
+{"wait_ms": 1500}
+{"press": "DPAD_DOWN", "hold_ms": 1000}
+{"press": "MODE", "note": "the menu"}
+{"wait_ms": 3000}
+{"quit": true}

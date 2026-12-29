@@ -144,6 +144,7 @@ struct input_event;   // <linux/input.h>
 
 namespace android {
 
+namespace nanofont { class FontSet; }   // NanoFontSet.h
 class Surface;
 class SurfaceComposerClient;
 class SurfaceControl;
@@ -195,6 +196,11 @@ struct GlyphInfo {
     int advance;            // horizontal advance in pixels
     bool color;             // true for color emoji (BGRA)
     float scaleW, scaleH;  // display scale (for emoji normalization)
+    // A letter whose font is not (all) read yet, with the width it will have and no picture (bmpW 0): its key
+    // in mGlyphCache. 0: the letter is here.
+    uint64_t awaited = 0;
+    bool asked = false;     // its font has been asked for it (NanoFontSet.h); a text only measured asks for nothing
+    bool guessed = false;   // its width is not known yet either
 };
 
 // Static, table-driven 1:1 copy of the web index.html DATA[] tree. One entry
@@ -1141,7 +1147,14 @@ private:
     // fracEm > 0 (ES-DE render only) rasterises at the FRACTIONAL em via FT_Set_Char_Size to match
     // real ES-DE (es-core Font FT_Set_Char_Size(size*64)); 0 keeps the integer FT_Set_Pixel_Sizes path
     // used by XMB/DSi/Minima. For integer em the two are identical, so those modes are byte-unchanged.
-    const GlyphInfo* ensureGlyph(uint32_t codepoint, int rasterPx, int preferFace = -1, float fracEm = 0.0f);
+    // measuring: only the width is wanted, so nothing is read from the storage for it.
+    const GlyphInfo* ensureGlyph(uint32_t codepoint, int rasterPx, int preferFace = -1, float fracEm = 0.0f,
+                                 bool measuring = false);
+    // What a text does about a letter that has no picture yet (GlyphInfo::awaited).
+    enum class Awaited { Here, LeaveOut, Gap };
+    Awaited awaitedGlyph(const GlyphInfo& gi, uint32_t codepoint, int rasterPx, int preferFace, float fracEm);
+    void fontsTick();   // once a frame, before its texts: what the background reader has brought
+    void foreseeText(uint32_t scripts);   // a list or a keyboard with these (nanofont::scriptsIn) opens: read ahead
     // Toggle anti-aliased (mipmapped) minification on the glyph atlas. Scoped to
     // the home-XMB menu content only (see renderPs3Xmb); off for dialogs, OSK,
     // setup wizard and legacy menus. Filter is texture-object state, so one call
@@ -3313,6 +3326,10 @@ private:
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
     void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
+    // A theme's font file, read by the thread that built the theme. false: it did not know of it. *bytes nullptr:
+    // it could not read it (NanoThemeFonts.h).
+    bool esdeTakeFont(const std::string& path, std::shared_ptr<const std::vector<uint8_t>>* bytes);
+    void esdeForgetFonts();                      // the files may be others by the next theme
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -3413,6 +3430,9 @@ private:
     GLuint  mBootScreenBaseTex = 0, mBootScreenStatusTex = 0;
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
+    struct BootLender;
+    bool    mBootScreenUnfinished = false;   // a letter of the status is not here yet
+    uint32_t mBootScreenFontNews = 0;      // mFontNews when it was last drawn
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
     void bootScreenArm();
     void bootScreenFrameStart();
@@ -3607,6 +3627,7 @@ private:
     void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
     void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
 public:
+    static const char* esdeDefaultFontPath();   // Akrobat: ES-DE's texts without a <fontPath>
     int32_t eqFillAudio(void* audioData, int32_t numFrames);   // the preview stream's Fill (the audio thread)
 private:
     // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
@@ -7333,8 +7354,10 @@ private:
         uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
         int   wday = -1, mday = -1;   // clock date "MON 20"
         int   locale = -1;            // the UI language (the labels are baked translated)
+        uint32_t fontNews = 0;        // letters that came since: a label waited for them
         bool operator==(const CcStaticSig& o) const {
-            if (w != o.w || h != o.h || wday != o.wday || mday != o.mday || locale != o.locale) return false;
+            if (w != o.w || h != o.h || wday != o.wday || mday != o.mday || locale != o.locale ||
+                fontNews != o.fontNews) return false;
             for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
             return true;
         }
@@ -7899,13 +7922,25 @@ private:
     // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
     // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
+    // Only the fonts of nearly every text are open from the start (openFontFaces), whole in Nano's memory; the
+    // others are mFonts', which reads what a text needs of them in the background.
+    using FontBytes = std::shared_ptr<const std::vector<uint8_t>>;
     FT_Library mFtLib;
-    FT_Face mFtFaces[MAX_FT_FACES];
+    FT_Face mFtFaces[MAX_FT_FACES];       // nullptr: mFonts'
+    FontBytes mFtBytes[MAX_FT_FACES];     // the file, for as long as its face is open
+    std::vector<std::pair<std::string, FontBytes>> mFontFiles;   // those open since the start, by their path: for the
+                                                                 // Button Map and the boot screen, with faces of their own
+    FontBytes fontFileInMemory(const std::string& path) const;   // nullptr: not one of them
+    int mFtFont[MAX_FT_FACES];            // the font's number in mFonts, -1: it has its face here
+    bool mFtPictures[MAX_FT_FACES] = {};  // an emoji font
+    std::shared_ptr<nanofont::FontSet> mFonts;
+    FT_Face fontFace(int slot) const;     // nullptr: not open now
+    uint32_t mFontNews = 0;               // counted up when texts look different since letters came: baked texts
     int mFtNumFaces;
     int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
     int mCjkSlot = -1;     // the CJK file's place in it, -1 = not loaded
     int mCjkLocale = -1;   // the NanoLocale its face was last chosen for (followCjkFace)
-    void followCjkFace();  // the CJK file's face for the language (NanoCjkFace.h)
+    void followCjkFace();  // the language's own letters, and the CJK file's face for it (NanoCjkFace.h)
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
@@ -7928,8 +7963,9 @@ private:
     // Keyed by (rasterPx << 32 | codepoint): one entry per glyph per display
     // size, so each is rendered crisp at its native pixel size.
     std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
-    // Scale-independent text widths keyed by string (see measureText). Never
-    // invalidated: the font size is fixed at init and glyphs only get added.
+    // Scale-independent text widths keyed by string (see measureText). The font size is
+    // fixed at init and glyphs only get added; a letter that is not read yet has its
+    // width from the fonts' index, and should it turn out otherwise all of this goes.
     // Value: {summed advance of the regular glyphs, summed advance of the colour (emoji) glyphs}, each
     // scaled at the end by its own magnification (they differ once text is over the master size).
     std::unordered_map<std::string, std::pair<float, float>> mTextWidthCache;

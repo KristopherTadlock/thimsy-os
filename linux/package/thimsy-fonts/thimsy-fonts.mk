@@ -28,7 +28,7 @@ THIMSY_FONTS_SOURCE = roboto-unhinted.zip
 THIMSY_FONTS_LICENSE = Apache-2.0 (Roboto), OFL-1.1 (Noto)
 # Licence files inside the archives (guess at their paths, checked with the
 # hashes).
-THIMSY_FONTS_LICENSE_FILES = roboto/LICENSE noto-emoji/fonts/LICENSE
+THIMSY_FONTS_LICENSE_FILES = roboto/LICENSE noto-emoji/fonts/LICENSE noto-cjk/LICENSE
 
 THIMSY_FONTS_NOTO_CJK_VERSION = 2.004
 THIMSY_FONTS_NOTO_CJK = 03_NotoSansCJK-OTC.zip

@@ -294,6 +294,21 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
 - [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
+## The fonts, read when a text needs them (CU-FONTS, docs/linux/DECISIONS.md FONTS-1 to 17; branch fonts-when-needed): host-tested, on no device
+
+- [ ] A host scenario for letters that come while the overlay is parked behind a game (menu in Japanese, a slow reader): the unseen first picture is drawn again with them, and a notice over the game gets its text without a menu being opened. The code takes them over in `overlayAheadTick`; found by the review of the merged branches, 2026-12-29.
+- [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected for Nano about 35 MB less in English and 31 with a list of Japanese names on the screen on Linux, 27 and 23 on Android; `VmLck` most of all.
+- [ ] Time from the start to the menu's first picture against the image before, in English and in Japanese (at most 0.25 s of waiting, nano.log).
+- [ ] English menu, a system with Japanese names: the names come whole, never letter by letter; the list does not move when they come; scrolling fast through a long one stays smooth and buttons answer at once. The same with Korean, Chinese, Arabic, Thai, Hebrew and emoji names, in each home.
+- [ ] ARC-D with a slow card (an old one, or during a big copy to it): the names are missing at first, the rest of the menu works, nothing crashes; no name stays empty.
+- [ ] The language changed from English to Japanese, then to each Chinese and Korean, from Settings and in the setup wizard: the preview, the Chinese characters' forms, the keyboard, the Control Center's labels; nothing stays in the old form or empty.
+- [ ] The home standing still after all letters came: no pictures drawn (its idle power as before).
+- [ ] Latin letters, icons and the DSi and ES-DE homes' texts look as in the image before, compared on screenshots.
+- [ ] The Button Map in Japanese, the boot screen's status line in Japanese, the CPU Quick Menu in Japanese and Chinese with a game whose name has a rare character.
+- [ ] Android: an emoji in a game's name shows its picture (it was an empty space), in the home and in the overlay; a cold start in Japanese shows the boot screen's status line within a second and moves on as fast as in English.
+- [ ] ES-DE, a theme with fonts of its own on the card: right from the first picture, at a cold start and after another theme is chosen.
+- [ ] An Android build whose export has no `nano-fontpack`: the same menu, its letters out of the fonts themselves.
+
 ## Nano's own work before its first picture (CU-BOOT-1S-NANO, branch boot-r1-nano): written and host-tested, on no device
 
 - [ ] ARC-D: five cold starts against five of the image before (`linux/tools/boot_times.py`). In nano.log: the time from `NanoMenu: DRM boot path` to `entering main loop`; `the games' folders took ... their gamelists ...` (expected a few ms and, with the read-ahead, well under 0.1 s); `esde: adopted set theme ... render thread waited 0 ms` still 0.
@@ -1943,7 +1958,7 @@ The linux-next stack's pull requests (#2 to #85) were reviewed and 55 fix commit
 - [ ] Dual-Stack Display's touch *(review report)*: with a game stacked across both panels (CU-DUAL-PANEL-9) the touchscreen's points are not mapped to the stacked picture. Needs the two-panel device.
 - [ ] A game's turn ignores the panel's mount turn: `launchRotation` (`nano/platform/linux/Launcher.cpp`) reads `ro.thimsy.device.panel.rotation` alone, where Nano's own DRM path also takes `panels.mount_rotation` by port (CU-REVIEW-17 part 2). Needs the two-panel device to say what a game should get there.
 - [x] A panel that lights late in the boot window (`drmRescanDisplays`, shared code) is not followed by `sys.thimsy.display.panel_main` until the next take-back (CU-REVIEW-17 part 3, left as it was). Done (CU-SESSION-ROWS-3): `drmRescanDisplays` calls the platform's `sDrmDisplaysChangedHook` after lighting a late panel, and Linux republishes `panel_main` then. Device check in TEST-PLAN.md.
-- [x] More names root writes where Nano's user could make them first (CU-REVIEW-2's "not covered"): done on the host, not run on a device (CU-REVIEW-48). D60firstboot's lock, probe and seed names are in `/run/thimsy/boot`, root's own folder (rcK waits on the lock there); S00base's `config_names` makes the config folder's `wifi/`, `bluetooth/`, `root/` and `ssh/` (0700) and `firmware-check` (0644) at every boot before Nano runs, removing a name that is not root's own folder or file; the names made beside Nano (`swapfile`, `swapfile.mb`, `asound.state` -- `alsactl` writes `asound.state.new` beside it -- and `firmware-check.tmp`/`.key`) are in `root/`, where nano can make no name (a link to a FIFO would block a noclobber create in the config folder), with a kept name trusted only while it is root's own regular file; a file an earlier image left in the config folder (D30net's old network list included) is not adopted, since a hard link nano planted to root:nano `persist.lock` would pass `thimsy_own_file`, and S00base's `old_names` removes the old root names before Nano runs; D62fwcheck publishes with `ln -n` and D15swap publishes its run keys with `thimsy-prop`. The device check is in `docs/linux/TEST-PLAN.md`.
+- [x] More names root writes where Nano's user could make them first (CU-REVIEW-2's "not covered"): done on the host, not run on a device (CU-REVIEW-48). D60firstboot's lock, probe and seed names are in `/run/thimsy/boot`, root's own folder (rcK waits on the lock there); S00base's `config_names` makes the config folder's `wifi/`, `bluetooth/`, `root/` and `ssh/` (0700) and `firmware-check` (0644) at every boot before Nano runs, removing a name that is not root's own folder or file; the names made beside Nano (`swapfile`, `swapfile.mb` (gone since CU-MEMORY), `asound.state` -- `alsactl` writes `asound.state.new` beside it -- and `firmware-check.tmp`/`.key`) are in `root/`, where nano can make no name (a link to a FIFO would block a noclobber create in the config folder), with a kept name trusted only while it is root's own regular file; a file an earlier image left in the config folder (D30net's old network list included) is not adopted, since a hard link nano planted to root:nano `persist.lock` would pass `thimsy_own_file`, and S00base's `old_names` removes the old root names before Nano runs; D62fwcheck publishes with `ln -n` and D15swap publishes its run keys with `thimsy-prop`. The device check is in `docs/linux/TEST-PLAN.md`.
 - [x] Host scenarios in CI (2026-12-22, the follow-ups for PR #95): `host-tests.yml`'s job "Host scenarios" runs `tests/run.sh scenarios` on every pull request, which builds nano-headless under the guard's headless class and libthimsy-shade's thimsy-shade-settings, exports Nano's assets from work/nano-composed, and plays every `nano/test/host/scenarios/*.jsonl` with THIMSY_SCENARIOS_REQUIRED=1 (a guard refusal, a headless build SKIPPED for DEPS.md's libraries, or a jail the machine cannot make fails it; `tests/unit/test_run_cxx.py`). Their waits, keys and shell rules were fixed from the first runs. *Round 2 (T2):* the parked overlay's banner is `overlay_parked_banner.jsonl`, beside the source-text test (`tests/unit/test_overlay_qm_banners.py`).
 - [ ] `esde_theme_download.jsonl` is not played (`nano/test/host/scenarios/pending.json`): it unpacks a zip, and nano-headless is built without `NanoArchive` (AOSP's libziparchive and the LZMA SDK). Build them for the host as the image does (`thimsy-ziparchive`, `lzma-sdk`), or give the host an archive reader over the installed libarchive, then empty pending.json.
 - [x] `linux/tools/overlay-z`'s `make check` fails on GCC 13.3: `-Wshadow` with `-Werror` stops at `src/ovz_core.c:458` (`int field` shadows the global `field` of line 206; seen 2026-12-14). No mode of `tests/run.sh` builds it, which is why nothing caught it. *Fixed: the kmsg parser's local `field` renamed `part` (it shadowed the summary `field` typedef), and `tests/run.sh cxx` now runs overlay-z's `check` (150 tests pass on GCC 13.3).*
@@ -2007,7 +2022,7 @@ Four seams in `nano/platform/seams/` (`PerfMode.h`, `FactoryReset.h`, `Radios.h`
 
 ### Catch-up SESSION-SYS: performance profiles, Battery Saver, factory reset, clocks, swap, fan, safe mode (2026-12-08): written, uncompiled
 
-The catch-up plan's wave 2 package SESSION-SYS (DECISIONS.md CU-SESSION-SYS-1 to 14; `linux/docs/session.md`, "System modules"; FEATURE-GAPS S-1, S-2, S-4, S-5, S-13, S-14, S-18, S-22, S-26; PARITY PA-120 to PA-126). Six thimsy-session modules (Perf, FactoryReset, Clock, Swap, Fan, SafeMode), the rk3566 hook's `perf-<mode>` profiles and actions line, `S00base`'s erase, `D15swap`, `D40time sync`, device.json's `fan` block, the markers `factory-reset`, `safe-mode`, `swap`, Nano's `settings.d/session-sys.inc` and Power's `safemode` -> `reboot:safe`. Nothing was compiled (OA-36).
+The catch-up plan's wave 2 package SESSION-SYS (DECISIONS.md CU-SESSION-SYS-1 to 14; `linux/docs/session.md`, "System modules"; FEATURE-GAPS S-1, S-2, S-4, S-5, S-13, S-14, S-18, S-22, S-26; PARITY PA-120 to PA-126). Six thimsy-session modules (Perf, FactoryReset, Clock, Swap, Fan, SafeMode), the rk3566 hook's `perf-<mode>` profiles and actions line, `S00base`'s erase, `D15swap`, `D40time sync`, device.json's `fan` block, the markers `factory-reset`, `safe-mode`, `swap`, Nano's `settings.d/session-sys.inc` and Power's `safemode` -> `reboot:safe`. Nothing was compiled (OA-36). *(CU-MEMORY, 2026-12-28, replaces the swap file and its marker: last section.)*
 
 - [x] Session verbs `perf:<stock|max|powersave>`, `perf:fixed-on|off`, `factory-reset`, `set-time:<epochMs>`, `sync-time`, `reboot:safe`; key watches for Battery Saver, Set via Internet, Virtual Memory and Fan Speed. Written, uncompiled.
 - [ ] Safe mode end to end, once SHADER-PKG and EMU-DEFS are merged: Quick Menu > Power > Safe Mode; the next boot logs "safe mode for this boot", a game starts without the plane hook (no shader), user emulator definitions and ports are not listed; the boot after is normal.
@@ -3625,6 +3640,32 @@ Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
 - [ ] The text cookie file is read and written whole for each changed cookie: its size after a week of use, and the sqlite jar with the old one taken over if it is large.
 - [ ] Finer scroll steps from thimsy-padd (parts of a step) for a slow stick, on Android and Linux together.
 - [ ] Only if check 9 shows that painting on the CPU matters: Skia built with Clang, in one WebKit build with any other option.
+
+## CU-MEMORY: compressed memory and the swap file (2026-12-28, docs/linux/DECISIONS.md CU-MEMORY): tested on the host and in a virtual machine, on no device
+
+On a 1 GB and a 2 GB device, each with a slow and a fast card. The image has compressed memory; the card needs `thimsy-prop set persist.thimsy.swap.card 1`.
+
+Compressed memory alone (before an image with it goes out):
+
+- [ ] 1. The start: from the loader to the menu, five starts each with and without `D15swap`: no later menu. The log says "compressed memory is on"; `/proc/swaps` has `/dev/zram0`, as large as the memory.
+- [ ] 2. The processor: `grep -m1 Features /proc/cpuinfo` on H700, RK3326, RK3566 and S922X: with `aes` or without. Without it, `cat /proc/crypto` names `adiantum` once the area is there, and the log of `D15swap` has no "no card".
+- [ ] 3. Both sleep modes with a game open and memory swapped: it sleeps, wakes and goes on; the time to the picture is as before. Then a sleep of a night.
+- [ ] 4. Shutdown and restart with a game open: not longer than before by more than a second or two.
+- [ ] 5. Frame times and button delay in a game that fits in memory, with and without it: no difference.
+- [ ] 6. The Quick Menu after 30 minutes in a large game: as quick as at the start.
+- [ ] 7. A game kept running in the background, a second one opened, the first brought back: the time it takes, and that it is still there.
+
+With the card allowed:
+
+- [ ] 8. A game that needs more than the memory (a large 3D title on 1 GB, the browser with several pages behind it): the file appears, `sys.thimsy.swap.size_mb` grows, the game goes on. Frame times with the writing going on; sound without gaps.
+- [ ] 9. While it is there: from a terminal as `nano`, from a PortMaster port, over USB, Syncthing and a network share: `.thimsy-swap` is empty or not there, and nothing in it can be read, written, renamed or deleted. After pulling the plug, a computer sees one hidden folder with a file of noise; the next start deletes it.
+- [ ] 10. The drive nearly full: 5 % or 1 GB stays free, also while files are copied to it.
+- [ ] 11. Sleep, shutdown (20 s at most) and eject at home with something on the card; an eject with the game open is refused, and the drive stays usable. A card taken out while the file is in use: what is lost, and that the device can still be switched off.
+- [ ] 12. `compressed_writeback` on and off (`/sys/block/zram0/compressed_writeback`), on a kernel that has it: the time to bring a parked game back.
+- [ ] 13. How much is written in an hour of play (`bd_stat`, third number, times 4 KiB).
+- [ ] Each family with a kernel of its own (RK3588's 6.1 first), before the marker reaches it: thimsy-swap finds out by itself whether device mapper, the ciphers, write-back and direct I/O are there, but not whether that kernel's exFAT holds its lock while it copies names to a program (`fs/exfat/dir.c`, `s_lock` around `dir_emit`). Where it does, a program whose memory is on the card can stop the drive for good, so such a kernel gets compressed memory alone. 7.3.5 lets go of the lock first.
+- [ ] Then: add the marker `/usr/share/thimsy/features/swap` to the common overlay, so Virtual Memory shows and Automatic uses the card.
+- [ ] The new help text of Virtual Memory in 21 languages is a machine translation: have it read by people who speak them.
 
 ## Drivers (CU-DRIVERS, 2026-12-28): written, host-tested, in no build
 

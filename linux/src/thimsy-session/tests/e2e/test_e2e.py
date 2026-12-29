@@ -2998,10 +2998,11 @@ HOOK_WITH_PROFILES = ("#!/bin/sh\n"
                       "perf-stock perf-max perf-powersave\n"
                       'echo "hook $*" >> "$THIMSY_ROOT/commands.log"\n')
 
-# D15swap's stand-in publishes the state the session logs, as the script does.
-D15SWAP = TOOL.replace('$(basename "$0")', "D15swap") + (
-    'printf on > "$THIMSY_ROOT/run/thimsy/props/.sys.thimsy.swap.state.tmp"\n'
-    'mv "$THIMSY_ROOT/run/thimsy/props/.sys.thimsy.swap.state.tmp" "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.swap.state"\n')
+# thimsy-swap's stand-in: compressed memory of 1 GB with nothing in it, and its answer.
+SWAP = TOOL.replace('$(basename "$0")', "thimsy-swap") + (
+    'mkdir -p "$THIMSY_ROOT/run/thimsy-swap"\n'
+    'echo "ok state=memory backing=1 size=1073741824 file=0 used=0 stored=0 mem=0 wrote=0" '
+    '> "$THIMSY_ROOT/run/thimsy-swap/result"\n')
 
 FAN_DEVICE = dict(DEVICE_JSON, fan={"hwmon": "pwmfan", "auto_enable": 2, "min": 60, "max": 255,
                                     "thermal_zone": "soc-thermal"})
@@ -3027,14 +3028,15 @@ class PersistKeys:
 class SystemModules(PersistKeys, SessionCase):
     """SESSION-SYS's session modules on the real binary: Performance Mode, the fixed mode and Battery
     Saver through the family hook (a charger turns the saver off), the clocks (set-time, sync-time
-    through D40time, Set via Internet), Virtual Memory through D15swap, Fan Speed on a fake hwmon,
+    through D40time, Set via Internet), compressed memory through thimsy-swap, Fan Speed on a fake hwmon,
     the host name from System Name, and last Restore Default Settings, which reboots."""
 
     @classmethod
     def prepare(cls, r: Root) -> None:
         r.write("/usr/share/thimsy/family/rk3566/hook", HOOK_WITH_PROFILES, 0o755)
         r.write("/etc/init.d/deferred/D40time", TOOL.replace('$(basename "$0")', "D40time"), 0o755)
-        r.write("/etc/init.d/deferred/D15swap", D15SWAP, 0o755)
+        r.write("/usr/libexec/thimsy/swap", SWAP, 0o755)
+        r.write("/proc/meminfo", "MemTotal:        1048576 kB\nMemAvailable:     900000 kB\n")
         r.write("/usr/share/thimsy/device.json", json.dumps(FAN_DEVICE))
         r.write("/sys/class/hwmon/hwmon0/name", "pwmfan\n")
         r.write("/sys/class/hwmon/hwmon0/pwm1", "0\n")
@@ -3084,10 +3086,14 @@ class SystemModules(PersistKeys, SessionCase):
         self.set_persist("persist.thimsy.time.ntp", "1")
         wait_for(lambda: self.ran("D40time start"), what="Set via Internet on")
 
-    def test_03_virtual_memory(self):
-        self.set_persist("persist.gammaos.swap.size_mb", "512")
-        wait_for(lambda: self.ran("D15swap start"), what="D15swap")
-        wait_for(lambda: "Swap: D15swap: on" in self.log(), what="the swap state logged")
+    def test_03_compressed_memory(self):
+        self.assertEqual(self.ran("thimsy-swap"), [])   # not before D15swap says it is there
+        self.set_prop("sys.thimsy.swap.ready", "1")
+        wait_for(lambda: self.ran("thimsy-swap status"), what="thimsy-swap")
+        wait_for(lambda: self.prop("sys.thimsy.swap.state") == "memory", what="the state")
+        self.assertEqual(self.prop("sys.thimsy.swap.size_mb"), "0")   # nothing on the card
+        self.set_persist("persist.gammaos.swap.size_mb", "0")
+        wait_for(lambda: "Swap: Virtual Memory Off" in self.log(), what="the setting")
 
     def test_04_fan_speed(self):
         # Auto (unset) at start: the kernel's control.

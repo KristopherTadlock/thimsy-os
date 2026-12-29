@@ -271,11 +271,29 @@ class CommittedTree(unittest.TestCase):
             self.assertEqual(critical_options("RK3566").get(opt), "y", opt)
         dirs = {d.parent.name: d for d in (LINUX / "board").glob("*/linux.d")}
         self.assertLessEqual({"rk3566", "qemu-aarch64-virt"}, set(dirs))
+        common = kernel_options(dirs.pop("common"))
         for family, d in dirs.items():
-            have = kernel_options(d)
+            have = {**common, **kernel_options(d)}
             for k, v in critical_options(family.upper()).items():
                 with self.subTest(family=family, option=k):
                     self.assertEqual(have.get(k), v)
+
+    def test_every_board_takes_the_common_kernel_fragments_first(self):
+        # CU-MEMORY: what every handheld's kernel needs stands once, in board/common/linux.d, and
+        # each hardware pack names that folder before the family's.
+        have = kernel_options(LINUX / "board/common/linux.d/swap.fragment")
+        pinned = kconfig.read_critical(CRITICAL.parent / "kernel-critical.d" / "swap.conf", "")
+        self.assertEqual(have, {opt: want for opt, (want, _) in pinned.items()})
+        for opt in ("CONFIG_ZRAM", "CONFIG_BLK_DEV_DM", "CONFIG_DM_CRYPT", "CONFIG_CRYPTO_ADIANTUM"):
+            self.assertEqual(have.get(opt), "m", opt)   # nothing of it is loaded before the menu
+        packs = [n for n, m in self.merges.items() if m.is_y("BR2_LINUX_KERNEL")]
+        self.assertGreaterEqual(len(packs), 3)
+        for name in packs:
+            with self.subTest(target=name):
+                dirs = self.merges[name].value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES").split()
+                self.assertIn("/board/common/linux.d", dirs[0])
+                built = self.tree.build_merge(name).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+                self.assertIn("board/common/linux.d/swap.fragment", built.split()[0])
 
     def test_every_critical_section_is_a_familys(self):
         # A section no family has ("[rk3566]", "[RK3556]") would hold nobody to its options.
@@ -1213,6 +1231,19 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.kernel_errors(a="CONFIG_A=y\n", b="CONFIG_B=y\n# CONFIG_A is not set\n"),
                          ["board/fam/linux.d/b.fragment:2: CONFIG_A is n here and y at "
                           "board/fam/linux.d/a.fragment:1"])
+
+    def test_common_kernel_fragments_are_held_to_every_family(self):
+        self.write("board/common/linux.d/swap.fragment", "CONFIG_ZRAM=m\nCONFIG_NEW=m\nbad\n")
+        self.write("board/two/linux.d/a.fragment", "CONFIG_ZRAM=m\n")
+        self.write("gpl/generated/fam/linux/config", "# CONFIG_ZRAM is not set\n")
+        errors = self.kernel_errors(a="CONFIG_ZRAM=y\n")
+        self.assertEqual(errors[0], "board/common/linux.d/swap.fragment:3: not a kernel option or a comment, "
+                                    "so it would be skipped: bad")
+        self.assertIn("board/fam/linux.d/a.fragment:1: CONFIG_ZRAM is y here and m at "
+                      "board/common/linux.d/swap.fragment:1", errors)
+        self.assertTrue(any(e.startswith("board/common/linux.d/swap.fragment:2: gpl/generated/fam/linux/config "
+                                         "does not name CONFIG_NEW") for e in errors), errors)
+        self.assertEqual(len(errors), 3)   # each once, though two families read the folder
 
     def test_kernel_fragment_nobody_reads(self):
         # Buildroot gets linux.d's *.fragment only: the driver would be missing.

@@ -777,8 +777,8 @@ class Boot {
 // What the platform can do, by intent, for features that are not settings (docs/linux/
 // ARCHITECTURE-AUDIT.md R3 and R4): the menus ask Platform::has() and hide what the platform has
 // not implemented, so it is never attempted. The firmware's answers true for every capability
-// (Android does all of these today) except ShaderStatusEveryCustomType, which says how Android's
-// shaders behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
+// (Android does all of these today) except ShaderStatusEveryCustomType and SwapAutomatic, which say how
+// Android's shaders and swap file behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
 // true only for what it really implements (platform/linux/Capabilities.cpp: what the image and the
 // device have is read once as Nano starts, a key the session writes is followed); the host's answers as
 // the firmware's unless its config answers otherwise, so a scenario can run with either platform's
@@ -846,6 +846,7 @@ enum class Cap {
     NetworkSharesFuse,   // WebDAV and FTP shares (a user-space file system)
     Syncthing,           // the Syncthing service and its rows
     Swap,                // a swap file (Swap Size)
+    SwapAutomatic,       // the system finds the swap file's size itself: Virtual Memory is Automatic or Off
     SpeakerEq,           // the speaker equaliser (GammaEQ)
     AirplaneMode,        // airplane mode: every radio off, then back as it was
     WebBrowser,          // a web browser Nano can open a page in

@@ -2659,6 +2659,7 @@
  "Set the stick deadzone": "设置摇杆死区",
  "Set the stick sensitivity": "设置摇杆灵敏度",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "设置用于扩展RAM的交换文件大小。数值越大，可保持打开的应用越多，但占用的存储空间也越多。",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "内存不足时使用游戏卡上的可用空间。“自动”只占用所需的空间，绝不超过设备的内存大小，并为您的文件留出空间。“关闭”则将所有内容保留在内存中。",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "请在封面刮削器设置中设置您的TheGamesDB API密钥。",
  "Sets the cooling fan speed, on devices with a fan.": "设置散热风扇转速(仅限带风扇的设备)。",
  "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "设置主菜单和应用的方向。选择“自动”可跟随加速度计，或锁定为固定方向。",

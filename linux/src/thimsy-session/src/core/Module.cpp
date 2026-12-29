@@ -174,6 +174,8 @@ void Context::unwatchFd(int fd) {
     services().unwatchFd(fd);
 }
 
+bool Context::launchOpen() { return host_->launchOpen(); }
+
 std::string Context::holdNanoForLaunch() {
     if (host_->stopped_) return "the session is stopping";
     if (host_->launchOwner_ != ModuleHost::kNoOwner && host_->launchOwner_ != index_) {

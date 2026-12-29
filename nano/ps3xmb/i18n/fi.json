@@ -1909,6 +1909,7 @@
  "Set the stick sensitivity": "Aseta sauvan herkkyys",
  "Set the strength of the PWM rumble output.": "Aseta PWM-värinälähdön voimakkuus.",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Aseta RAM-muistin laajentamiseen käytettävän swap-tiedoston koko. Suuremmat arvot pitävät useampia sovelluksia auki, mutta käyttävät enemmän tallennustilaa.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Käyttää pelikortin vapaata tilaa, kun muisti käy vähiin. Automaattinen ottaa vain tarvittavan, ei koskaan enempää kuin laitteessa on muistia, ja jättää tilaa tiedostoillesi. Pois pitää kaiken muistissa.",
  "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Aseta kellonaika ja päivämäärä.\n\nSäädä kutakin kenttää nuolinäppäimillä ja ota käyttöön painamalla Cross.",
  "Set via Internet": "Aseta Internetin kautta",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "Aseta TheGamesDB-API-avaimesi Kansikuvahaun asetuksissa.",

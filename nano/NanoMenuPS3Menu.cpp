@@ -52,6 +52,7 @@
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
+#include "NanoFontScripts.h"     // the scripts of a game list's names, read ahead
 #include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
@@ -689,6 +690,13 @@ void NanoMenu::ndsRestoreReturnPath() {
     mNdsScrubbing = false; mNdsFlingVel = 0.0f; mNdsFastScroll = false;
 }
 
+// Virtual Memory's row where the system finds the swap file's size itself (CU-MEMORY; Linux).
+static bool ps3AutomaticSwap(const Ps3SettingBinding* b) {
+    settingrows::ListCaps caps;
+    caps.automaticSwap = nanoplat::get().has(nanoplat::Cap::SwapAutomatic);
+    return b != nullptr && settingrows::automaticSwapRow(b->key, caps);
+}
+
 NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string& hidePrefix) {
     Ps3Item it;
     it.label = d->name;
@@ -705,6 +713,7 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
     if (d->desc)  it.desc  = strstr(d->desc, "%s") ? fnText(d->desc) : std::string(d->desc);
     // Linux's debugging rows are SSH, not adb: their own help text (parity-14).
     if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
+    if (ps3AutomaticSwap(it.binding)) it.desc = settingrows::kAutomaticSwapHelp;
     if (d->value) it.value = d->value;   // static informational default from the DATA tree
     // For a settings-bound row, store the LIVE current value: the DSi list and the Minima
     // selected-row preview draw it.value directly (the XMB path resolves live on its own), so
@@ -1176,6 +1185,7 @@ void NanoMenu::buildRomSubmenu(int sysIdx, Ps3Level& out) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     const XmbSystem& sys = mXmbSystems[sysIdx];
     out.title = sys.name;
+    foreseeText(nanofont::scriptsIn(sys.displayNames));
     // A ROM with no scraped boxart inherits the PARENT SYSTEM's console icon (resolved
     // once here, same as Recently Played does per game) instead of a generic cartridge.
     // Scraped boxart, when present, still replaces this in the column (drawList).
@@ -11242,7 +11252,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Ultra Low Power Saving", SettingSource::kProp, "persist.gammaos.ultra_low_power_saving_mode", "0", "0:Off,1:On"},
     // Virtual memory / swap. Stores the swap file size in MB (0 = off); gammaos-swap.sh
     // (init service) reads persist.gammaos.swap.size_mb and applies it. Presets here; the
-    // Settings / TV Settings toolbox also allow a custom typed size.
+    // Settings / TV Settings toolbox also allow a custom typed size. Linux offers Automatic and
+    // Off instead (ps3AutomaticSwap).
     {"Virtual Memory", SettingSource::kProp, "persist.gammaos.swap.size_mb", "0",
      "0:Off,256:256 MB,512:512 MB,1024:1 GB,2048:2 GB,3072:3 GB,4096:4 GB,6144:6 GB,8192:8 GB"},
     {"RetroArch Back Button Override", SettingSource::kProp, "persist.gammaos.retroarchoverride.backbutton", "0", "0:Off,1:On"},
@@ -11373,6 +11384,7 @@ static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
         caps.accelerometer = nanoplat::get().has(nanoplat::Cap::Accelerometer);
         return settingrows::listOptionsShown(b->key, b->options, caps);
     }
+    if (ps3AutomaticSwap(b)) return settingrows::kAutomaticSwapChoices;
     return b->options;
 }
 
@@ -11674,7 +11686,9 @@ void NanoMenu::eqPreviewTick() {
 std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
     auto it = mPs3BindCache.find(b->label);
     if (it != mPs3BindCache.end()) return it->second;
-    std::string v = readSettingValue(b->source, b->key, b->def);
+    std::string v = ps3AutomaticSwap(b)
+        ? settingrows::automaticSwapChoice(readSettingValue(b->source, b->key, swapplan::kSettingAuto))
+        : readSettingValue(b->source, b->key, b->def);
     mPs3BindCache[b->label] = v;
     return v;
 }

@@ -2659,6 +2659,7 @@
  "Set the stick deadzone": "Çubuğun ölü bölgesini ayarlayın",
  "Set the stick sensitivity": "Çubuk hassasiyetini ayarlayın",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "RAM'i genişletmek için kullanılan takas dosyasının boyutunu ayarlar. Büyük değerler daha fazla uygulamanın açık kalmasını sağlar ama daha fazla depolama kullanır.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Bellek azaldığında oyun kartındaki boş alanı kullanır. Otomatik yalnızca gerekeni alır, cihazın belleğinden fazlasını asla kullanmaz ve dosyalarınız için yer bırakır. Kapalı, her şeyi bellekte tutar.",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "TheGamesDB API anahtarınızı Kutu Resmi Kazıyıcı ayarlarında girin.",
  "Sets the cooling fan speed, on devices with a fan.": "Fanı olan cihazlarda soğutma fanının hızını ayarlar.",
  "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Ana menünün ve uygulamaların yönünü ayarlar. İvmeölçeri izlemek için Otomatik'i seçin veya sabit bir yöne kilitleyin.",

@@ -2659,6 +2659,7 @@
  "Set the stick deadzone": "스틱 데드존 설정",
  "Set the stick sensitivity": "스틱 감도 설정",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "RAM을 확장하는 데 쓰는 스왑 파일의 크기를 설정합니다. 값이 클수록 더 많은 앱을 열어 둘 수 있지만 저장 공간을 더 많이 사용합니다.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "메모리가 부족할 때 게임 카드의 빈 공간을 사용합니다. 자동은 필요한 만큼만 사용하고 기기의 메모리 크기를 넘지 않으며 파일을 위한 공간을 남겨 둡니다. 끄면 모든 것을 메모리에 유지합니다.",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "박스아트 스크레이퍼 설정에서 TheGamesDB API 키를 설정하세요.",
  "Sets the cooling fan speed, on devices with a fan.": "팬이 있는 기기에서 냉각 팬 속도를 설정합니다.",
  "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "홈 메뉴와 앱의 방향을 설정합니다. \"자동\"을 선택하면 가속도계를 따르고, 그 외에는 고정된 방향으로 잠깁니다.",

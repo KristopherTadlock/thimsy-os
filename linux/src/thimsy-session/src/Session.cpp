@@ -2733,7 +2733,10 @@ void Session::runSleep(const SleepPlan& plan) {
     }
     deepSleep_.woke(sleptDeep_);
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
-    if (suspends && !opts_.fakeHw) munlockall();
+    if (suspends && !opts_.fakeHw) {
+        munlockall();
+        mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);   // as main leaves it
+    }
     kmsg("awake");
     sleeping_ = false;
     if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop
@@ -2747,7 +2750,10 @@ void Session::runSleep(const SleepPlan& plan) {
 // (holdScreenOff), which Power, the lid and a charger end.
 void Session::stayDark(const SleepPlan& plan) {
     deepSleep_.woke(false);
-    if (!opts_.fakeHw) munlockall();
+    if (!opts_.fakeHw) {
+        munlockall();
+        mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);   // as main leaves it
+    }
     const Ms now = monoNow();
     dozeAt_ = now;
     dozeWake_ = plan.wake;

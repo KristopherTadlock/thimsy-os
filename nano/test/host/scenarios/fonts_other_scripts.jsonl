@@ -1,0 +1,13 @@
+# CU-FONTS: an English home with games named in Japanese, Korean, Chinese, Arabic, Thai, Hebrew and emoji. The list
+# opens and scrolls while their letters are read, and Nano ends cleanly. With THIMSY_NANO_FONTS the letters are
+# drawn; without fonts each has none, and the menu goes on all the same.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/ゼルダの伝説.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/젤다의 전설.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/塞尔达传说 龘.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/أسطورة زيلدا.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/ตำนานเซลด้า.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/האגדה של זלדה.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Star 🎮 ★.sfc": "not a real ROM\n"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "A", "note": "the system's games"}
+{"wait_ms": 4000}
+{"press": "DPAD_DOWN", "hold_ms": 1500}
+{"wait_ms": 1500}
+{"press": "DPAD_UP"}
+{"wait_ms": 1500}
+{"quit": true}

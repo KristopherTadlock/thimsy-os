@@ -1503,7 +1503,9 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 |---|---|---|
 | `persist.thimsy.power.saver` | Perf | Battery Saver (Android's global `low_power`, SEAM-SYS's alias): `1` runs `perf-powersave` whatever the mode; `0` gives the mode back. Refused (written back to `0`) while a charger is online, as Android's PowerManagerService refuses it while powered. |
 | `persist.thimsy.time.ntp` | Clock | Set via Internet (Android's `auto_time`): `0` runs `D40time stop`, anything else `D40time start`. One run at a time; the newest switch wins. |
-| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: runs `D15swap start`, once more if the key changed during a run. |
+| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: `0` is Off, no file on the card; anything else, also unset or a size from before, is Automatic. |
+| `persist.thimsy.swap.card` | Swap | `1`: the card may be used without the image's marker, for a test. |
+| `sys.thimsy.swap.ready` | Swap | `1` from `D15swap`: compressed memory is there. |
 | `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
 | `persist.gammaos.nano.system_name` | SystemName | System Name (W40-C9, below): the host name and the Bluetooth name. |
 | `persist.thimsy.bluetooth.enabled`, `sys.thimsy.btagent.ready` | SystemName | Turned to `1`: the Bluetooth name is asked for again. |
@@ -1519,7 +1521,7 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 | `persist.thimsy.power.saver` | Perf | `0` when a charger comes online, or when the saver is turned on while one is. |
 | `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
 | `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
-| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
+| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap`, then Swap | The file's size (MB, 0 for none) and `memory`, `card`, `off` or `error:<why>`. |
 | `sys.thimsy.system.name` | SystemName | The name the device goes by: System Name, else `ro.product.model`, else `Thimsy`. |
 | `sys.thimsy.wbuf.applied` | WriteBuffer | The size last written to both files, or `error:<size>` when a write failed. |
 
@@ -1544,12 +1546,7 @@ mode are left as they are (CU-ARCD-JOEY64-4).
 is on, the RTC is written from the system clock when the session stops (at power-off), so the time
 ntpd kept survives a power cycle.
 
-**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/root/swapfile` on the data
-partition (ext4, `fallocate`, `mkswap`, `swapon`) at the size the key asks, or at what the partition
-can spare: a quarter of it (at least 64 MiB) stays free, in steps of 64 MiB, and under 64 MiB is no
-swap. An unchanged size is only turned on again. `0` turns it off and deletes it; `rcK`'s
-`D15swap stop` turns it off before `/storage` is unmounted. One run at a time (`flock` on
-`/run/thimsy/swap.lock`). A kernel without swap reports `error:the kernel has no swap`.
+**Swap.** Compressed memory and the swap file on the games drive: the section of that name, below.
 
 **Fan Speed (Fan).** Only on a device whose `device.json` has a `fan` block
 (`linux/schema/device.d/fan.schema.json`; `Cap::Fan` is `ro.thimsy.device.fan`). `off` sets the PWM
@@ -1635,6 +1632,75 @@ Formatting the partition alone does not cure such a card, as the old GPT stays a
 new partition table (GParted: Create Partition Table; Windows: `diskpart`, `clean`), after its files are
 copied off. A drive that is damaged, unsupported or held has no notice; `volumes.json` has its `error`.
 Written, uncompiled.
+
+### Compressed memory and the swap file
+
+DECISIONS.md CU-MEMORY has the reasons. The parts:
+
+| Part | Does |
+|---|---|
+| `nano/NanoSwapPlan.h` | the arithmetic: sizes, marks, ages, times; no system calls, for both systems |
+| `/usr/libexec/thimsy/swap` (thimsy-swap, `src/swap/`) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
+| `D15swap` | after the menu: the modules, `swap start`, then `sys.thimsy.swap.ready=1` |
+| the Swap module | when: the looks at the free memory, the drive, the setting, sleep, eject |
+| `rcK` | `swap off` after the last program has gone, 20 s at most |
+
+What is on what:
+
+```
+/dev/zram0                    the swap area, as large as the memory; lz4
+  -> thimsy-swap              dm-crypt, a key nobody keeps
+    -> thimsy-swap-room       the file's part, then "error"
+      -> /dev/loopN           direct I/O, blocks of 4 KiB, goes with its last user
+        -> .thimsy-swap/pages on the games drive
+```
+
+thimsy-swap's verbs: `start`; `place DRIVE` (the folder and its cover, no file yet); `write BUDGET URGENT AGES`
+(old pages to the card until there is enough free memory, 60 s at most; it makes the file and lets it grow);
+`trim` and `trim short` (cut off what is not in use); `fold` (read everything back, start again without a file
+and with a new key); `release` (as `fold`, then take the cover and the folder away, for an eject); `off`;
+`status`. Each prints one line, which is also in `/run/thimsy-swap/result`:
+
+```
+ok|error state=off|memory|card backing=0|1 size= file= used= stored= mem= wrote= [why=<text to the end>]
+```
+
+`backing=0` is compressed memory alone: the kernel lacks what the card needs, and `why` says what. Bytes:
+`size` the area, `file` the file, `used` its blocks with a page, `stored` all that is swapped, `mem` what
+compressed memory takes, `wrote` this run's.
+
+*Growing* is: blocks for the file, the loop device's new size, a new table for `thimsy-swap-room`, one
+suspend and resume of that device. *Shrinking* is the table first. `/run/thimsy-swap/state` has the highest
+block that may be in use, noted before each write, so a run that was killed anywhere leaves something the
+next one can mend. The kernel takes the lowest free block, so what was not reached need not be asked for.
+On a kernel before 6.16, or one that keeps no ages, thimsy-swap uses what there is (`idle` marks); it finds
+that out by trying.
+
+*The cover.* An empty tmpfs (0555 to nobody) lies over the folder, mounted once in the main system. Every
+launch's, Syncthing's and USB slot's view of a drive is a copy with the mounts on it, and follows the drive
+(`io/LaunchViews.h`): the cover is on it whenever it comes, and leaves with it, so a drive can be ejected
+under a program. Before thimsy-swap makes a file it reads every mount namespace's `mountinfo` and every
+process's working folder, root and open files; one way to the folder without the cover, and there is no file.
+
+*An eject.* The Swap module's part runs before the Usb module's (they run by name). `release` needs the
+memory for what is on the card; with a program open and a file there the answer is an error, and the drive
+stays.
+
+*When a job goes wrong.* Its reason is in `sys.thimsy.swap.state` and it is tried again after 5 minutes. A job
+that ended without a line is followed by `status`, and an area that is not in use any more (`state=off`: the
+read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
+ended is no failure.
+
+*Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
+
+*The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
+`persist.thimsy.swap.card` is `1`; the image has no marker yet (TODO.md, "CU-MEMORY").
+
+*In memory for good:* the session and `thimsy-padd` lock theirs as it is used (`mlockall`, `MCL_ONFAULT`).
+After a wake the session unlocks and locks again, so what was read in for the sleep, a few MB, stays too.
+A launch's `stage` group, with the overlays, has `memory.swap.max=0`.
+
+*Test in a virtual machine:* `linux/tests/qemu/swap_guest.py` (its head says how).
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 
@@ -2246,7 +2312,8 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
-| `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
+| `/run/thimsy-swap/` (0700) | thimsy-swap's: `lock`, `state` (the drive, the file, the highest block), `result` (its last line) |
+| `<games drive>/.thimsy-swap/pages` | the swap file, encrypted; hidden, under a cover, deleted at every start and shutdown |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
@@ -2313,7 +2380,7 @@ as libthimsy's Makefile, and runs:
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
   a uevent of a subsystem nobody declared dropped. `SystemModules` and `SafeModeBoot` run
   SESSION-SYS's verbs and keys on the real binary (a hook that logs its actions, stand-ins for
-  `D40time` and `D15swap`, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
+  `D40time` and thimsy-swap, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
   start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
   before `poweroff` (it holds the key 7 s). `AudioCardFollows` checks that
   `sys.thimsy.audio.card` follows Audio Output, the dock and a drm uevent with no Nano restart, and

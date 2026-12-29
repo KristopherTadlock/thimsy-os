@@ -23,6 +23,7 @@
 #include "core/Accounts.h"
 #include "gtest/gtest.h"
 #include "io/LaunchViews.h"
+#include "io/UsbIo.h"
 
 using namespace thimsy::session;
 
@@ -132,14 +133,14 @@ class FakeViews : public ViewSys {
     int giveFolder(const std::string& path, unsigned uid, unsigned gid) override {
         return t.record("give " + path + " " + std::to_string(uid) + ":" + std::to_string(gid));
     }
-    int cloneTree(int folder, int* tree) override {
-        if (int e = t.record("clone " + names[folder])) return e;
+    int cloneTree(int folder, bool withMounts, int* tree) override {
+        if (int e = t.record("clone " + names[folder] + (withMounts ? " with mounts" : ""))) return e;
         t.newFd(tree);
         names[*tree] = names[folder];
         return 0;
     }
-    int setTree(int tree, int ns, unsigned long flags) override {
-        return t.record("set " + names[tree] + " ns=" + std::to_string(ns) + flagText(flags));
+    int setTree(int tree, int ns, unsigned long flags, bool follow) override {
+        return t.record("set " + names[tree] + " ns=" + std::to_string(ns) + flagText(flags) + (follow ? " follow" : ""));
     }
     int readLink(const std::string& path, std::string* target) override {
         if (int e = t.record("readlink " + path)) return e;
@@ -698,6 +699,57 @@ TEST(LaunchViewPrepare, SyncthingsFoldersAreNoexecAndItsHomeMustOpen) {
 }
 
 // ---- In the child ------------------------------------------------------------------------------
+
+// The cover over the swap file's folder: on the launch's copy too, and off it before an eject.
+TEST(LaunchViewDrive, ADrivesCopyHasItsMountsAndFollowsThemAndNoOtherCopyDoes) {
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "rw,nosuid", "exfat", "/dev/mmcblk1p3"));
+    ASSERT_TRUE(b.prepare(Bench::plan("retroarch")));
+    int drives = 0;
+    for (const std::string& c : b.t.calls) {
+        const bool drive = c.find(kDrive) != std::string::npos;
+        if (c.compare(0, 6, "clone ") == 0) {
+            EXPECT_EQ(c.find(" with mounts") != std::string::npos, drive) << c;
+        } else if (c.compare(0, 4, "set ") == 0) {
+            EXPECT_EQ(c.find(" follow") != std::string::npos, drive) << c;
+        }
+        drives += drive ? 1 : 0;
+    }
+    EXPECT_GE(drives, 3);
+}
+
+TEST(LaunchViewBind, ASlotHasTheDrivesMountsAndFollowsThem) {
+    Bench b;
+    ASSERT_EQ(bindFollowing(b.views, kDrive, "/run/slot", MS_NOSUID | MS_RDONLY), 0);
+    const std::string drive = kDrive;
+    ASSERT_EQ(b.t.calls.size(), 4u);
+    EXPECT_EQ(b.t.calls[1], "clone " + drive + " with mounts");
+    EXPECT_EQ(b.t.calls[2].substr(0, 4 + drive.size() + 6), "set " + drive + " ns=-1");
+    EXPECT_NE(b.t.calls[2].find(" follow"), std::string::npos);
+    EXPECT_EQ(b.t.calls[3], "attach " + drive + " /run/slot");
+    EXPECT_TRUE(b.t.open.empty());
+}
+
+// The slot of an ext4 card or an NTFS drive follows no link; a launch's copy does, its saves are links.
+TEST(LaunchViewBind, ASlotFollowsNoLinkAndALaunchDoes) {
+    const uint64_t noLinks = 0x00200000;   // MOUNT_ATTR_NOSYMFOLLOW
+    uint64_t set = 0, clear = 0;
+    viewMarks(usb::slotMountFlags(true), &set, &clear);
+    EXPECT_EQ(set, noLinks | 0xF);         // read-only, nosuid, nodev, noexec
+    EXPECT_EQ(clear, 0u);
+    viewMarks(MS_NOSUID | MS_NODEV, &set, &clear);
+    EXPECT_EQ(set, 0x6u);
+    EXPECT_EQ(clear, noLinks);
+}
+
+TEST(LaunchViewBind, AFailedStepLeavesNothingOpen) {
+    for (const char* at : {"open ", "clone ", "set ", "attach "}) {
+        Bench b;
+        b.t.failures.push_back({at, EPERM});
+        EXPECT_NE(bindFollowing(b.views, kDrive, "/run/slot", 0), 0) << at;
+        EXPECT_TRUE(b.t.open.empty()) << at;
+    }
+}
 
 TEST(LaunchViewApply, TheOrder) {
     Bench b;

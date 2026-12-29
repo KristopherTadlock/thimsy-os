@@ -486,8 +486,9 @@ def build(args) -> Result:
     df.append('BR2_LINUX_KERNEL_PATCH="%s"' % " ".join(kpatches))
     df += ["BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y",
            'BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s/%s/linux/config"' % (BR_EXT, gpl),
-           'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/%s/linux.d %s/%s/linux-firmware.fragment"'
-           % (BR_EXT, fam, BR_EXT, gen)]
+           # board/common/linux.d is every board's (CU-MEMORY), before the family's own.
+           'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/common/linux.d %s/board/%s/linux.d '
+           '%s/%s/linux-firmware.fragment"' % (BR_EXT, BR_EXT, fam, BR_EXT, gen)]
     if (opts.get("KERNEL_TARGET") or "Image") == "Image":
         df.append("BR2_LINUX_KERNEL_IMAGE=y")
     df.append("BR2_LINUX_KERNEL_DTS_SUPPORT=y")
@@ -523,8 +524,9 @@ def build(args) -> Result:
 
 def _thimsy_fragment(args, fam: str):
     """(Thimsy's kernel fragments merged, what was read) or (None, None): --fragment (a file or
-    a linux.d directory; 'none' skips), else <out>/board/<family>/linux.d, else the old single
-    <out>/board/<family>/linux.fragment (CU-REG-BUILD)."""
+    a linux.d directory; 'none' skips), else <out>/board/common/linux.d and then
+    <out>/board/<family>/linux.d, or the old single <out>/board/<family>/linux.fragment
+    (CU-REG-BUILD, CU-MEMORY)."""
     if args.fragment == "none":
         return None, None
     if args.fragment:
@@ -535,6 +537,8 @@ def _thimsy_fragment(args, fam: str):
         if not path.is_dir():
             path = board / "linux.fragment"
     files = kconfig.fragment_files(path)
+    if files and not args.fragment:
+        files = kconfig.fragment_files(Path(args.out) / "board" / "common" / "linux.d") + files
     if not files:
         if args.fragment:
             raise ImportError_("--fragment %s: no kernel fragment there" % args.fragment)
@@ -600,7 +604,8 @@ def main(argv=None) -> int:
                                              "fuzz, as Buildroot applies them (BUILD-12)")
     ap.add_argument("--patch-cmd", default="patch", help=argparse.SUPPRESS)
     ap.add_argument("--fragment", help="Thimsy's kernel fragments: a file or a linux.d directory "
-                                       "(default <out>/board/<family>/linux.d; 'none' to skip)")
+                                       "(default <out>/board/common/linux.d and "
+                                       "<out>/board/<family>/linux.d; 'none' to skip)")
     ap.add_argument("--critical", help="Thimsy-critical kernel options (default: kernel-critical.conf beside the "
                                        "tool); the .d directory beside the file adds its *.conf")
     ap.add_argument("--schema", help="device.schema.json (default: linux/schema/device.schema.json)")

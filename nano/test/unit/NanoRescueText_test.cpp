@@ -4,15 +4,21 @@
 
 #include "NanoRescueText.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "NanoFontStream.h"
 #include "NanoI18n.h"
+#include "nano_test_font.h"
 
 using namespace android::nanorescuetext;
 
@@ -156,6 +162,103 @@ TEST(RescueText, LoadLocaleWithoutTheFontsFallsBackToEnglishBitmapText) {
     EXPECT_EQ(text.translate("Close Game"), "Close Game");
     EXPECT_GT(ink(text.render(text.translate("Close Game"), 32)), 0);
     android::i18nLoad("en");
+}
+
+// The system's folders with a made CJK font: ten Japanese characters are in its pack, 990 more in the font alone.
+struct PackedSystem {
+    std::string dir, cjk, idx, pack;
+    FontDirs dirs;
+
+    PackedSystem() {
+        using namespace android::nanofont;
+        char made[] = "/tmp/rescuepackXXXXXX";
+        dir = mkdtemp(made) ? made : "";
+        for (const char* d : {"/sys", "/fonts", "/fontpack"}) mkdir((dir + d).c_str(), 0700);
+        dirs = {dir + "/fonts", dir + "/sys"};
+        cjk = dir + "/sys/NotoSansCJK-Regular.ttc";
+        idx = dir + "/fontpack/" + kIndexName;
+        pack = dir + "/fontpack/" + kPackName;
+        nanotestfont::Font font;
+        font.glyphs = 1200;
+        font.faces = {{{0x20, 0x7E, 1}, {0x4E00, 0x4E00 + 999, 100}}};
+        write(cjk, nanotestfont::makeFont(font));
+
+        const auto reader = std::make_shared<FileReader>();
+        std::vector<Range> log;
+        OpenRequest q;
+        q.path = cjk;
+        q.readsOnDemand = true;
+        q.log = &log;
+        OpenFailure failure;
+        const auto o = openFont(reader, q, &failure, nullptr);
+        FontLayout layout;
+        if (!o || !layoutOf(*reader, cjk, &layout)) return;
+        const auto read = [&](const Range& r, uint8_t* to) { return reader->read(cjk, r.off, to, r.len); };
+        std::vector<uint8_t> head(layout.headLen);
+        read({0, layout.headLen}, head.data());
+        IndexMaker m;
+        IndexMaker::Font f;
+        f.name = "NotoSansCJK-Regular.ttc";
+        f.size = (uint32_t)reader->size(cjk);
+        f.headLen = layout.headLen;
+        f.headCrc = crc32Of(head.data(), head.size());
+        f.mode = Mode::Ranges;
+        IndexMaker::Face a;
+        a.unitsPerEm = o->face()->units_per_EM;
+        a.runs = IndexMaker::runsOf(charsOf(o->face()));
+        a.open = joined(log, 64);
+        a.keep = keepRanges(*reader, cjk, 0);
+        f.faces.push_back(a);
+        m.fonts.push_back(f);
+        log.clear();
+        std::vector<uint32_t> chars;
+        for (uint32_t cp = 0x4E00; cp < 0x4E0A; cp++) {
+            chars.push_back(cp);
+            FT_Load_Char(o->face(), cp, FT_LOAD_NO_SCALE);
+        }
+        const auto block = FontBlock::read(joined(log, 64), read);
+        std::vector<uint8_t> bytes(16, 0);
+        m.parts.push_back({PartKind::Japanese, 0, 1, 16, (uint32_t)block->memory().size(),
+                           crc32Of(block->memory().data(), block->memory().size()), chars});
+        bytes.insert(bytes.end(), block->memory().begin(), block->memory().end());
+        write(pack, bytes);
+        write(idx, m.bytes());
+    }
+    ~PackedSystem() {
+        for (const std::string& f : {cjk, idx, pack}) unlink(f.c_str());
+        for (const char* d : {"/sys", "/fonts", "/fontpack", ""}) rmdir((dir + d).c_str());
+        android::i18nLoad("en");
+    }
+    static void write(const std::string& path, const std::vector<uint8_t>& b) {
+        FILE* f = fopen(path.c_str(), "wb");
+        ASSERT_TRUE(f != nullptr);
+        fwrite(b.data(), 1, b.size(), f);
+        fclose(f);
+    }
+};
+
+TEST(RescueText, OfTheCjkFontOnlyTheLanguagesLettersAreHeld) {
+    PackedSystem system;
+    const std::string common = "\xE4\xB8\x80\xE4\xB8\x85", rare = "\xE4\xBA\x80";   // U+4E00 U+4E05, U+4E80
+    Text part;
+    EXPECT_EQ(loadLocale(part, "ja-JP", system.dirs), "ja");
+    ASSERT_EQ(part.faceCount(), 1u);
+    EXPECT_TRUE(part.covers(common));
+    EXPECT_FALSE(part.covers(rare));   // so the menu names the game some other way
+    EXPECT_FALSE(part.covers(common + rare));
+    // Without the pack, or with a damaged one, the file is read whole; the picture is the same.
+    for (const bool gone : {false, true}) {
+        if (gone) unlink(system.idx.c_str());
+        else PackedSystem::write(system.pack, std::vector<uint8_t>(5000, 1));
+        Text whole;
+        loadLocale(whole, "ja-JP", system.dirs);
+        ASSERT_EQ(whole.faceCount(), 1u) << gone;
+        EXPECT_TRUE(whole.covers(rare)) << gone;
+        const auto a = part.render(common, 32), b = whole.render(common, 32);
+        EXPECT_GT(ink(a), 0);
+        EXPECT_EQ(a.w, b.w);
+        EXPECT_TRUE(a.a == b.a);
+    }
 }
 
 // The fonts come from the folders the program names: a face put under the system folder's name for

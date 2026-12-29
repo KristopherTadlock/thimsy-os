@@ -36,6 +36,7 @@
 #include <linux/input.h>   // BTN_* codes for the footer's button prompts
 
 #include "NanoMenu.h"
+#include "NanoFontScripts.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoOsk.h"
@@ -383,6 +384,8 @@ void NanoMenu::oskSetLanguage(const char* code, const char* region) {
         mOsk.langLabel[i] = 0;
     };
     // Non-Latin scripts: own layout + composing input method.
+    if (strcmp(code, "ko") == 0) foreseeText(nanofont::kTextHangul);
+    if (strcmp(code, "zh") == 0 || strcmp(code, "ja") == 0) foreseeText(nanofont::kTextHan);
     if (strcmp(code, "ko") == 0) {
         mOsk.abcKb = &kKb_korean;
         mOsk.symKb = &kOskKb[OSK_KB_SYM_US];

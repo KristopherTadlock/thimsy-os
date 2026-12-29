@@ -197,6 +197,12 @@ class ReadAheadListTest(unittest.TestCase):
         for name in ("nano_systems.json", "nano_xmb_cache"):
             self.assertIn("/data/system/" + name, render)
             self.assertTrue(any(x.endswith("/data/system/" + name) for x in lines), name)
+        # Of the fonts only what every start draws with: a language's letters are read when a text needs them.
+        self.assertNotRegex(source, r"Noto|dsvecnum|nano-fonts\.pack")
+        header = (LINUX.parent / "nano/NanoFontIndex.h").read_text(encoding="utf-8")
+        folder = re.search(r'kPackFolder = "([^"]+)"', header).group(1)
+        index = re.search(r'kIndexName = "([^"]+)"', header).group(1)
+        self.assertIn("full usr/share/thimsy/system/etc/%s/%s\n" % (folder, index), source)
         # The path both sides name.
         base = (LINUX / "board/common/rootfs-overlay/etc/init.d/S00base").read_text(encoding="utf-8")
         self.assertIn("/" + ral.LIST, base)

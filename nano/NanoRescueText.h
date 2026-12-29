@@ -17,7 +17,8 @@
 // The CPU Quick Menu's text (PLAN.md section 4), shared by Android's nano-rescue
 // (rescue/nano_rescue.cpp) and Linux's thimsy-rescue (platform/linux/rescue/rescue_main.cpp):
 // FreeType over the XMB and system fonts, read into memory at start-up (locked with the rest:
-// nothing is read from disk while a game has the system stalled), with Nano's translations
+// nothing is read from disk while a game has the system stalled; of the CJK file only the language's
+// letters, from the fonts' pack, so a name with a rare one counts as not covered), with Nano's translations
 // (NanoI18n); the built-in bitmap font in English when no font loads. Which font files serve a
 // language is this file's rule; the folders they are in are the platform's, so each program names
 // its own (FontDirs, OA-4).
@@ -42,7 +43,7 @@ struct Font {
 
 // The folders the fonts are in, without a trailing '/'.
 struct FontDirs {
-    std::string xmb;      // Nano's own (ps3-rodin-regular.ttf)
+    std::string xmb;      // Nano's own (ps3-rodin-regular.ttf); beside it the fonts' pack (NanoFontIndex.h)
     std::string system;   // the system's (Roboto and the Noto faces)
 };
 
