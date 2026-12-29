@@ -211,8 +211,8 @@ Each step ends in something that can be tested alone, and the next one starts fr
    what GammaOS's own console had left in the RetroArch pack.
 4. *Done:* Syncthing comes from its maker, in one version for Android and Linux.
 5. *Done:* the build stops on a system the mods don't know.
-6. The free pictures that only pass through GammaOS (1,063 files, 9.4 MB: RetroArch's, ES-DE's, Font
-   Awesome's, Daijishou's) are kept in this repository. No image changes.
+6. *Done:* the free pictures that only passed through GammaOS (1,063 files, 9.4 MB: RetroArch's, ES-DE's,
+   Font Awesome's, Daijishou's) are kept in this repository. No image changes.
 7. fake08, the PICO-8 core, built from its source at the commit Linux builds. It is the last RetroArch core
    that comes from GammaOS. The built file has to be published where the build can fetch it; one
    PICO-8 game on a device.

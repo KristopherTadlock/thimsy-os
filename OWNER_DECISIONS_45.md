@@ -2468,3 +2468,8 @@ Owner: "The idea is to break our dependency on gamma os but still retain all of 
 - Chosen: `tools/patch-topics/topics.txt` gives every change of the patch outside Nano one of 20 topics, and `patch_topics.py` writes a patch for each. The stored series stays as it is, so the image does not change and other branches still merge. A test fails when a new change has no topic, or when all topics together don't give the whole patch.
 - `tools/patch-topics/fit.py lineage-21.0` tries the patch on LineageOS's files, without a compile and without its whole source, and says which pieces no longer fit. It needs the network, so no test run depends on it.
 - To change: the topics become the stored form at the move; until then, one line in `topics.txt`.
+
+### lineage-6: other makers' free pictures are kept here
+- 1,063 files (9.4 MB) that Nano shows and that only passed through GammaOS's repository are in `tools/nano-tree/own-assets/`: RetroArch's, ES-DE's, Font Awesome's, Daijishou's, NASA's, Android's and a font. Its README says from which version; 1,036 were compared with their maker's files and are the same.
+- Chosen over fetching them from six places: two of those are downloads of 219 MB and 1.7 GB for a few MB of pictures. Neither image changes by a byte.
+- 341 files of the base still come from GammaOS's repository, half of their size one sound (`preview.wav`), whose licence does not allow passing it on alone.
