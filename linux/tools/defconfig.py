@@ -40,7 +40,8 @@ package adds a file instead of editing a shared one:
   "# override:". A features fragment may not select the Bluetooth pack's
   packages (D-Bus, BlueZ, bluez-alsa): those go in bluetooth.fragment, which
   tools/bt_pack.py moves into bluetooth.erofs (OA-15).
-- a $(BR2_EXTERNAL_THIMSY_PATH)/board/<family>/linux.d directory named in
+- a $(BR2_EXTERNAL_THIMSY_PATH)/board/<family>/linux.d directory (board/common/linux.d,
+  every board's, before it) named in
   BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES stands for every *.fragment in it,
   in name order (00-base.fragment first).
 --check also merges every build-time defconfig and lints it (the release
@@ -128,7 +129,7 @@ OVERRIDE_RE = re.compile(r"^#\s*override:\s*(.*)$")
 VALUE_RE = re.compile(r'^(y|"(?:[^"\\]|\\.)*"|-?[0-9]+|0x[0-9a-fA-F]+)$')
 CONFIG_RE = re.compile(r"^\s*(?:menu)?config\s+(BR2_[A-Za-z0-9_]+)\s*$")
 SOURCE_RE = re.compile(r'^\s*source\s+"\$BR2_EXTERNAL_THIMSY_PATH/([^"]+)"\s*$')
-# Kernel fragments (board/<family>/linux.d).
+# Kernel fragments (board/<family>/linux.d, and board/common/linux.d for every board).
 KERNEL_SET_RE = re.compile(r'^(CONFIG_[A-Za-z0-9_]+)=(y|m|n|"(?:[^"\\]|\\.)*"|-?[0-9]+|0x[0-9a-fA-F]+)$')
 KERNEL_UNSET_RE = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
 KERNEL_NAMED_RE = re.compile(r"^(?:# )?(CONFIG_[A-Za-z0-9_]+)(?:=| is not set$)")
@@ -725,7 +726,8 @@ def release_problems(tree: Tree, m: Merge) -> List[str]:
 
 
 def kernel_fragment_problems(linux: Path) -> List[str]:
-    """What is wrong with the kernel fragments, board/<family>/linux.d/*.fragment. The kernel's
+    """What is wrong with the kernel fragments, board/<family>/linux.d/*.fragment, each family's
+    read after board/common/linux.d/*.fragment, which every board's kernel takes first. The kernel's
     merge_config.sh skips a line it does not know, and Kconfig drops an option it does not offer,
     both without stopping the build, so the image would lack a driver nobody misses until a
     device does not work:
@@ -738,13 +740,15 @@ def kernel_fragment_problems(linux: Path) -> List[str]:
       opens it, which must be on. An option one of Thimsy's own kernel patches adds is fine. A
       family with no imported config (the QEMU disk) is not held to this."""
     errors: List[str] = []
+    common = linux / "board" / "common" / KERNEL_DIR
     for d in sorted(linux.glob("board/*/" + KERNEL_DIR)):
         family = d.parent.name
         set_at: Dict[str, Tuple[str, str]] = {}  # option -> (value, "n" for off; where)
         needs: Dict[str, str] = {}
-        for f in fragment_files(d):
-            if f.parent != d or not f.name.endswith(".fragment"):
-                errors.append("%s: not read: a kernel fragment is %s/<name>.fragment" % (rel(linux, f), rel(linux, d)))
+        for f in ([] if d == common or not common.is_dir() else fragment_files(common)) + fragment_files(d):
+            if f.parent not in (d, common) or not f.name.endswith(".fragment"):
+                errors.append("%s: not read: a kernel fragment is %s/<name>.fragment"
+                              % (rel(linux, f), rel(linux, common if common in f.parents else d)))
                 continue
             above = ""
             for n, line in enumerate(read_lines(f), 1):
@@ -789,7 +793,7 @@ def kernel_fragment_problems(linux: Path) -> List[str]:
                               "'# needs: CONFIG_...' above this line" % (where, rel(linux, base_path), opt))
             elif (set_at[need][0] if need in set_at else offered.get(need, "n")) == "n":
                 errors.append("%s: %s needs %s, which is off" % (where, opt, need))
-    return errors
+    return list(dict.fromkeys(errors))  # a mistake in the common folder once, not once for each family
 
 
 def lint(tree: Tree, merges: Dict[str, Merge]) -> Tuple[List[str], List[str]]:

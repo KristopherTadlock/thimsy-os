@@ -1,0 +1,32 @@
+# Compressed memory and the swap file on the games drive (DECISIONS.md
+# CU-MEMORY), for every board: hw-<family>'s kernel fragments name this folder
+# before board/<family>/linux.d. kernel-critical.d/swap.conf pins the same.
+# D15swap loads the modules after the menu, so none is in a device.json.
+# SPDX-License-Identifier: MIT
+CONFIG_SWAP=y
+# Compressed memory. lz4 is chosen at run time (the default may be another).
+CONFIG_ZSMALLOC=m
+CONFIG_ZRAM=m
+CONFIG_ZRAM_BACKEND_LZ4=y
+# Old pages go to a backing device; an age in seconds needs the access times.
+CONFIG_ZRAM_WRITEBACK=y
+CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y
+# The backing device: a file through a loop device, under two device-mapper
+# devices, one of which encrypts.
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_MD=y
+# needs: CONFIG_MD
+CONFIG_BLK_DEV_DM=m
+# needs: CONFIG_BLK_DEV_DM
+CONFIG_DM_CRYPT=m
+# The key is a "logon" key, which no program can read back.
+CONFIG_KEYS=y
+# aes-xts where the CPU has the AES instructions, Adiantum elsewhere.
+CONFIG_CRYPTO_XTS=y
+CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
+CONFIG_CRYPTO_ADIANTUM=m
+# How long programs wait for memory, and memory.swap.max for the overlay.
+CONFIG_PSI=y
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+CONFIG_EXFAT_FS=y

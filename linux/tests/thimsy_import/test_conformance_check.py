@@ -25,6 +25,9 @@ FUSE = "CONFIG_FUSE_FS=y\n"
 EVERY_FAMILY = ("CONFIG_CGROUPS=y\nCONFIG_SND_DRIVERS=y\nCONFIG_SND_ALOOP=m\nCONFIG_CIFS=y\nCONFIG_NLS_UTF8=y\n"
                 "CONFIG_CRYPTO_CMAC=y\nCONFIG_CRYPTO_GCM=y\nCONFIG_CRYPTO_CCM=y\nCONFIG_NFS_FS=y\n"
                 "CONFIG_NFS_V3=y\nCONFIG_NFS_V4=y\n")
+# Compressed memory and the swap file (kernel-critical.d/swap.conf), which board/common/linux.d
+# states for every board (CU-MEMORY).
+EVERY_FAMILY += (c.LINUX / "board/common/linux.d/swap.fragment").read_text(encoding="utf-8")
 
 
 class ConformanceTest(unittest.TestCase):
@@ -97,6 +100,22 @@ class ConformanceTest(unittest.TestCase):
             for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y")):
                 self.assertEqual(crit[opt][0], val, (fam, opt))
 
+
+    def test_every_boards_fragments_come_before_the_familys(self):
+        """CU-MEMORY: the import reads <out>/board/common/linux.d, then the family's linux.d, and names
+        both for Buildroot in that order."""
+        with c.TempDir() as tmp:
+            for name, text in (("common", 'CONFIG_EROFS_FS=m\nCONFIG_ZRAM=m\n'), ("h700", "CONFIG_EROFS_FS=y\n")):
+                d = tmp / "board" / name / "linux.d"
+                d.mkdir(parents=True)
+                (d / "a.fragment").write_text(text, encoding="utf-8")
+            args = type("Args", (), {"fragment": None, "out": str(tmp)})
+            merged, used = c.cli._thimsy_fragment(args, "h700")
+            self.assertEqual(dict(merged), {"CONFIG_ZRAM": "m", "CONFIG_EROFS_FS": "y"})
+            self.assertEqual(used, str(tmp / "board" / "h700" / "linux.d"))
+        for fam in ("h700", "rk3566"):
+            text = (c.EXPECTED / "generated" / fam / "defconfig.fragment").read_text(encoding="utf-8")
+            self.assertIn("/board/common/linux.d $(BR2_EXTERNAL_THIMSY_PATH)/board/%s/linux.d " % fam, text)
 
     def test_vfat_and_firmware_loader_are_critical(self):
         crit = c.cli.kconfig.read_critical(c.cli.CRITICAL, "H700")
