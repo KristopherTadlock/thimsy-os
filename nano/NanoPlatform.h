@@ -744,7 +744,8 @@ class Boot {
     virtual bool quickResumeReady(const std::string& rom) = 0;
     // quickResumeStaysArmed: whether the prime may stay armed while the home shows, so that a game whose
     // share did not come is resumed at a later start. Linux: yes, the saved record stays with it until
-    // the next launch. The firmware: no, a stray home request starts RetroArch while qr_prepared is 1
+    // the next launch, and sys.gammaos.nano.qr_share_missing keeps this boot from trying again. The
+    // firmware: no, a stray home request starts RetroArch while qr_prepared is 1
     // (OWNER_DECISIONS_43.md fix-review2-5); the save state stays, as after a cancel with Back.
     virtual bool quickResumeStaysArmed() = 0;
     // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one

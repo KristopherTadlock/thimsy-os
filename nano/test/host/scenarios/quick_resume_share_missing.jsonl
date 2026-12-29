@@ -7,5 +7,6 @@
 {"expect_no_launch": true}
 {"expect_persist": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}, "note": "the next start tries again"}
 {"expect_persist": {"key": "persist.thimsy.qr.closed", "equals": "saved"}}
+{"expect_prop": {"key": "sys.gammaos.nano.qr_share_missing", "equals": "1"}, "note": "not again in this boot: quick_resume_share_tried.jsonl"}
 {"expect_prop": {"key": "sys.thimsy.launch.resume", "nonempty": false}}
 {"expect_prop": {"key": "sys.gammaos.nano.handoff_fired", "nonempty": false}}
