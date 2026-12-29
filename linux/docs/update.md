@@ -15,7 +15,7 @@ builds). A Thimsy update channel for both builds is `multi_device_plan.md` quest
 |---|---|---|
 | Nano's System Update | `nano/NanoMenuOta.cpp` (shared) and the Updater seam `nano/platform/seams/Updater.h` | Browse, confirm, the Preparing screen, the restart. Linux's half is `nano/platform/linux/Updater.cpp`. |
 | Control key | `nano/platform/linux/controlkeys.d/ota.inc` | `sys.gammaos.ota.prestage=1`, Android's flasher trigger, becomes thimsy-session's `update` request. |
-| The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping while it writes, and once Nano's menu shows runs `commit` or `settle` (`linux/docs/session.md`, "Update"). |
+| The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping while it writes, runs `settle` once Nano's menu shows, and on a trial boot `commit` 10 s after the late services (`linux/docs/session.md`, "Update"). |
 | `thimsy-update` (MIT) | `linux/src/thimsy-update/`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, writes and reads back the halves, the GPT entries and the record. |
 | The boot script | `linux/board/rk3566/uboot/boot.cmd` | Counts the trial's boots and falls back after three. |
 | The update file | `linux/src/thimsy-update/tools/mkupdate.py`, run by `linux/board/rk3566/post-image.d/50-update-file.sh` | `thimsy-linux-<version>-<device>.update.tar`, one per device, beside the card images. |
@@ -85,8 +85,18 @@ three more GPT entries while it waits for its trial:
    boots entries 2 and 3 as always. A boot a charger started (the charge screen, CU-CHARGE-SCREEN-7)
    boots `boot_next` without taking a try, so charge screens never use up the three; the menu
    after Power is held commits as usual.
-6. **Commit.** Once Nano's menu is on the panel of a trial boot (`sys.thimsy.nano.menu_shown`; its
-   splash alone is not enough, and no time limit stands in for it) the session runs `thimsy-update commit`: the
+   A kernel that does not find the root within 15 s (`rootwait=15`, `tools/fit.py`) panics and
+   restarts, so it uses up its tries like any other failed one.
+6. **Commit.** Three things must have happened on a trial boot: Nano's menu is on the panel
+   (`sys.thimsy.nano.menu_shown`; its splash alone is not enough, and no time limit stands in for it);
+   the services and late drivers that start after the menu have finished (`deferred-done` and, when
+   there is a `late-modules`, `late-modules-done` in `/run/thimsy/boot`); and the system has run for 10 more
+   seconds, also with a game on the screen. A driver that brings the system down after the menu thus
+   costs a try and does not become the card's system. A power-off or reboot from the menu or the
+   power key once the services have finished counts as well: the shutdown waits for the commit, at most
+   10 s. One before that, a pulled battery and the 12 s hold's forced power-off cost a try, so
+   a user who switches off within the first seconds three times in a row stays on the old system.
+   Then the session runs `thimsy-update commit`: the
    running root must be `root_next`; a new U-Boot is first copied over the running one and read
    back (check U1 below); then entries 2 and 3 take the new halves' ranges (their own GUIDs stay,
    so `root=PARTUUID=` of entry 3 now finds the new root), entries 7 to 9 go, the record is
@@ -95,7 +105,7 @@ three more GPT entries while it waits for its trial:
    again; a power cut after the copy gives another trial boot, which finds nothing left to copy.
    The copy reads the whole source first, writes only what differs, and writes again, three times at
    most, what does not read back right. The table is read again before it is changed, as in `apply`.
-7. **Settle.** At the same moment of any other boot the session runs `thimsy-update settle`: a
+7. **Settle.** Once the menu shows on any other boot the session runs `thimsy-update settle`: a
    failed trial, or one that was never booted, is cleared (entries 7 to 9 and the record) and
    `sys.thimsy.update.result=rolled-back:<version>`. A trial written in this same boot (the record
    carries the kernel's `boot_id`) is left for the reboot. Here too the table is read again before
@@ -215,7 +225,7 @@ The design rests on these; each is a named constant or a guess marked in the cod
   writing while root and data are mounted (`CONFIG_BLK_DEV_WRITE_MOUNTED`), and `BLKFLSBUF` after
   `fsync` makes the read-back come from the card.
 - **U5, a panic reboots.** `boot.cmd` adds `panic=5` to a trial boot's command line (the FIT's own
-  bootargs have none), so a kernel that panics restarts into the next try instead of waiting for the
+  bootargs have none; the kernel's own default, `CONFIG_PANIC_TIMEOUT`, is 1 s), so a kernel that panics restarts into the next try instead of waiting for the
   power key. Check that a panic on the ARC really resets it (the PMIC and the RK3566 reset path),
   and that a kernel hang without a panic needs only a long power press, which counts as a failed
   try too.

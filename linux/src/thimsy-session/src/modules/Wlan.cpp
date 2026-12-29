@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/LateDrivers.h"
 #include "core/UsbWifi.h"
 #include "io/Proc.h"
 #include "io/Sysfs.h"
@@ -93,6 +94,12 @@ class WlanModule : public Module {
         }
         if (id != kLookTimer) return;
         const bool on = present(ctx);
+        if (!on && lateDriversPending(ctx.sysfs())) {
+            // The built-in chip's slot has no power yet: a long time before the menu (a first start,
+            // the charger's screen) is no answer.
+            ctx.setTimerIn(kLookTimer, wlan::kSettleMs);
+            return;
+        }
         if (!on) none_ = true;
         publish(ctx, on);
     }

@@ -17,6 +17,8 @@
 //               change makes no uevent and the session reads no such node, so it is polled every
 //               kJackPollMs, only while a reader needs the key (jackNeeded: Enable EQ with Speaker
 //               Only, or Multi-Volume), and re-read at each input uevent (a node added or removed).
+//     The first look is the session loop's first round, after Nano's start: until then the key is
+//     unset, which every reader takes for "0".
 //     On fake hardware a switch node is a plain file of "SW_HEADPHONE_INSERT 1" lines (the last
 //     line for a switch wins); a FIFO is never read.
 //   - THIMSY_AUDIO_EQ in Nano's and each game's environment: "plugin" when thimsy-eq's alsa-lib

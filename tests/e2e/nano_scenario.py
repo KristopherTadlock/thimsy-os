@@ -281,7 +281,8 @@ AXIS_MEMBERS = {"code": lambda x: True, "value": _INT32, "min": _INT32, "max": _
                 "resolution": _INT32}
 RULE_MEMBERS = {"match": _is_name, "exact": _is_bool, "status": _whole(0, 255), "stdout": _is_text}
 DISPLAY_MEMBERS = {"width": _whole(1, 16384), "height": _whole(1, 16384), "refresh_hz": _whole(1, 1000),
-                   "count": _whole(1, 4), "rotation": lambda x: _is_int(x) and x in (0, 90, 180, 270), "pace": _is_bool}
+                   "count": _whole(1, 4), "rotation": lambda x: _is_int(x) and x in (0, 90, 180, 270), "pace": _is_bool,
+                   "late_ring": _is_bool}
 VOLUME_MEMBERS = {"id": _is_name, "path": _is_text, "kind": _is_text, "state": _is_text, "boot_disk": _is_bool,
                   "read_only": _is_bool}
 DEFAULT_MEMBERS = {"system": _is_name, "core": _is_text, "package": _is_text, "intent": _is_text}

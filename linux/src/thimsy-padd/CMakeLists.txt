@@ -77,7 +77,7 @@ target_compile_options(padd-replay PRIVATE ${_warn})
 target_link_libraries(padd-replay PRIVATE padd_core)
 
 include(GNUInstallDirs)
-# /usr/bin/thimsy-padd: S02padd starts it (lib.sh's PADD).
+# /usr/bin/thimsy-padd: S01padd starts it (lib.sh's PADD).
 install(TARGETS thimsy-padd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(THIMSY_PADD_INSTALL_REPLAY)
     install(TARGETS padd-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

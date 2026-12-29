@@ -628,7 +628,7 @@ Owner rule (2026-12-08): holding Back for three seconds always returns to Nano's
 
 ### The Quick Menu stays reachable
 
-Kiosk Mode (Quick Menu, `persist.gammaos.nano.kiosk`) changes only the ES-DE home: Start opens Applications instead of the ES-DE menu, and Select does nothing in a game list. That leaves the Quick Menu, which the Anbernic button opens, as the way to every setting and out of Kiosk Mode. So:
+Kiosk Mode (Quick Menu, `persist.gammaos.nano.kiosk`) changes only the ES-DE home: Start opens Applications instead of the ES-DE menu, Select does nothing in a game list, and Back at the platforms list opens no root menu. That leaves the Quick Menu, which the Anbernic button opens, as the way to every setting and out of Kiosk Mode. So:
 
 - Turning Toolbox → *Anbernic Button Opens Quick Menu* off also turns Kiosk Mode off.
 - Turning Kiosk Mode on also turns *Anbernic Button Opens Quick Menu* back on, rather than refusing: Kiosk Mode is turned on from the Quick Menu, and its design relies on the button to get back there.

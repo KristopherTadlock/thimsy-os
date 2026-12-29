@@ -44,6 +44,8 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoRomFolders.h"
+#include "NanoStartupWork.h"
 #include "NanoListMove.h"   // listmove::DeletedFiles
 #include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
@@ -83,6 +85,7 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
+#include "NanoMenuMemory.h"
 #include "NanoOverlayRaise.h" // the menu built ahead behind a running app or the home (overlayraise::Ahead)
 #include "NanoIconLater.h"   // icon textures whose pixels a worker makes
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
@@ -105,6 +108,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoEsdePlatforms.h" // Applications and Recently Played in the ES-DE platforms list
 #include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
 #include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
@@ -629,6 +633,7 @@ private:
     int64_t catOrderConfigStamp() const;
     void loadCatOrder();
     void saveCatOrder();
+    bool catAlwaysShown(const std::string& id) const;   // Settings; Game on the ES-DE home
     void catOrderToggle(int idx);               // X: flip shown/hidden (anti-lockout guarded)
     void catOrderReorder(int idx, int dir);     // L1/R1: move a category up (-1) / down (+1)
     void catOrderRebuildCats();                 // rebuild home cats, keep focus on the same column by name
@@ -651,7 +656,8 @@ private:
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
-    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true,
+                                                 RomFolders* folders = nullptr);
     static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
@@ -1112,6 +1118,14 @@ private:
 
     // Rendering
     void initShaders();
+    // The programs a home may not need: drawn with only after needProgram(), which makes each once.
+    enum LateProgram : size_t { kEsdeFxProgram, kRoundProgram, kGlassProgram, kGlassDownProgram,
+                                kGlassGaussProgram, kParticleProgram, kFxProgram, kXmbProgram, kLatePrograms };
+    startupwork::FirstUse mLatePrograms;
+    void needProgram(LateProgram which) { mLatePrograms.need(which); }
+    void makeLateProgram(size_t which);
+    void lateStartTick();
+    int mLateStartTurns = 0;
     void initFonts();
     // Startup file work (font faces, icon PNG decode, systems/ROM-cache reads) run on a worker
     // while the render thread brings EGL up; initFonts/initIconTextures take its results.
@@ -1237,7 +1251,9 @@ private:
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
-    void menuIconsFree();             // the menu's icon caches, but for what an open level shows
+    void overlayGpuFree(bool keepSmall);
+    void overlayGpuDropRest();        // the same, but for the small set (Ahead)
+    void menuIconsFree(bool keepSmall = false);   // the menu's icon caches, but for what an open level shows
     // The menu built behind the running app, ahead of its first raise, where the platform asks for it
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
@@ -1246,6 +1262,22 @@ private:
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    static constexpr int kAheadRehearse = 5;   // the Quick Menu's first picture, drawn unseen
+    static constexpr int kAheadIcons = 6;      // with the small set: the icons it left out
+    static constexpr int kAheadText = 7;       // the text pre-warm, which no raise waits for
+    bool mSmallSet = false;           // persist.gammaos.nano.raise.small_set, as the last park found it
+    bool mRestGone = false;           // what is not of the small set was given back: the rows hold freed names
+    bool aheadSmall() const { return mSmallSet && mAheadPhase >= 0 && mAheadPhase <= kAheadRehearse; }
+    int mAheadThen = kAheadIcons;     // what follows the unseen picture: the icons, or what it was drawn again in the middle of
+    // What the Quick Menu draws from, kept in RAM (NanoMenuMemory.h's Keeper), and read in at the press (Press).
+    void overlayMemoryTick(bool up);  // each pass of the parked loop: a few compares
+    void overlayPressWatch();         // once: the thread that waits for the function button
+    static int overlayLockCapMb();    // persist.gammaos.nano.raise.lock_mb, in MB; 0: no lock
+    struct OverlayKeep;
+    std::shared_ptr<OverlayKeep> mKeep;
+    menumemory::KeepSteps mKeepSteps;
+    int mLockCapMb = 0;
+    bool overlayNoWave() const;       // the look draws the Quick Menu over an app without the wave
     int mAheadAt = 0;                 // and which one of them
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
@@ -1284,6 +1316,40 @@ private:
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
     OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
+    // What decides what a raise still waits for, noted as it goes: a log line after the first frame, and one
+    // once nothing of the raise is left to do.
+    struct RaiseNotes {
+        std::string parts;            // the lists read before the picture, each with its time
+        int frames = 0;               // frames of this raise that are out
+        int64_t drawFromNs = 0;       // this frame's start
+        int64_t longestNs = 0;        // the longest frame after the first
+        int cpu = -1, mhz = 0;        // this thread's, and its clock, as the raise began
+        int looks = 0;                // mFolderLooks and mFolderLookNs then
+        int64_t lookNs = 0;
+        bool drawnBefore = false;     // its first picture is one drawn before (mLookSeen)
+        int lateSteps = 0;            // the lists read after the picture
+        int64_t lateNs = 0, lateLongestNs = 0;
+        const char* lateLongest = "";
+        bool over = true;
+    } mRaiseNotes;
+    int mFolderLooks = 0;             // times esdeSystemRoots looked for a system's folders on the drives
+    int64_t mFolderLookNs = 0;
+    void overlayBeforeFrame();        // around each frame of the raised overlay
+    void overlayAfterFrame();
+    static void overlayMemoryNote(const char* when);   // what this process holds, on a development image
+    // The lists of games, read after the picture of a raise over an app (NanoOverlayRaise.h's LateLists).
+    overlayraise::LateLists mLateLists;
+    int mLateAt = 0;                  // the system whose folders are looked for next
+    bool overlayListsPart(bool all);  // the step mLateLists is at; true: it has another part
+    void overlayListsStep(bool all);  // it, timed and noted
+    void overlayListsNow(const char* why);   // what is left of them, at once
+    // The Quick Menu drawn once behind the app before it is asked for (NanoOverlayRaise.h's Rehearsal).
+    overlayraise::Rehearsal mRehearsal;
+    int64_t mLookCheckMs = 0;         // when it is next compared behind the app
+    std::string mLookSeen;            // the look it was drawn in in full, here or by a raise (overlayLook)
+    std::string overlayLook() const;
+    bool overlayRehearse(int part);   // part of it; true: something is left
+    bool overlayMayRehearse() const;
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -1722,6 +1788,7 @@ private:
                                       // first render), >=0 = actively animating,
                                       // -1 = done/settled. Drives the cold-boot-style
                                       // fade/float-in of the XMB chrome (<0 = settled)
+    float mOverlayFadeSec = 0.0f;     // this entrance's length (overlayraise::fadeMs)
     float mOverlayEnterElapsed = 0.0f;// accumulated CLAMPED seconds into the entrance,
                                       // so a slow first frame (lazy load) cannot skip
                                       // the animation (it advances per rendered frame)
@@ -2221,13 +2288,11 @@ private:
         PS3_DATA_SUBMENU, // a static DATA item with children -> submenu (data*)
         PS3_DATA_LEAF,    // a static DATA leaf (dialog / value / info, no action)
         PS3_QUICK,        // Quick Menu action; a = action code (QA_* in NanoMenuPS3Menu.cpp)
-        PS3_CAT_SUBMENU,  // open a home category's item list as a pushed submenu (a = mPs3Cats index).
-                          // Used by the ES-DE home's Nano Settings chooser to reach the Quick Menu and
-                          // the Settings category the XMB/DSi/Minima carousels expose directly.
         PS3_GS_ROOT,      // "Game Systems" entry -> open the systems-list editor screen
         PS3_CATORDER_ROOT,// "Home Categories" entry -> open the category order/visibility editor
         PS3_CATORDER_ROW, // a category row in the Home Categories editor (a = mCatOrder index)
         PS3_GS_SYSTEM_ROW,// a system row in the Game Systems list (a = mXmbSystems index)
+        PS3_GS_ESDE_ROW,  // Applications or Recently Played in that list (a = its id, NanoEsdePlatforms.h)
         PS3_GS_FIELD,     // a field row in the per-system editor (a = field id)
         PS3_GS_ADD,       // "Add New System" row in the Game Systems list
         PS3_GS_AUTOADD,   // "Auto-add Systems from Folder..." row (ES-DE style bulk import)
@@ -2685,6 +2750,7 @@ private:
     int64_t mAnbernicHomeDownMs = 0;
     void functionHomeTick();
     void functionHomeHeld();
+    void homeCloseScreens();
     // Start and Select, and the hotkey combo's buttons, act when they are let go, so a pair pressed
     // together can open the Quick Menu: Start + Select always, and the hotkey combo too when it is
     // another pair (hotkey_combo_plan.md 6.3). Buttons by hkcombo::kButtons index.
@@ -2799,6 +2865,11 @@ private:
     void         esdeApplySettingsTheme();
     void         esdeSettingsThemeTick();
     void         esdeReturnHome();                // an app exited: the plain ES-DE home, no Nano menu left open
+    // The ES-DE home shows Minima's root menu (its categories, or a level under them): Minima is lent with no
+    // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
+    bool         mEsdeRootMenu = false;
+    void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
+    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -2818,10 +2889,6 @@ private:
     void esdeMenuSelect();
     void esdeMenuBack();
     void esdeMenuApplyOption(const char* prop, const std::string& value);
-    // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
-    // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-    // directly), so the ES-DE home has settings parity with the built-in themes.
-    void esdeOpenNanoSettings();
     void renderEsdeMenu();
     // ES-DE menu help prompts (icon id, label) for the focused row - rendered as glyphs by
     // esdeDrawMenuHelp at the bottom help bar when the menu is open, matching the control's help bar.
@@ -2847,7 +2914,37 @@ private:
     void esdeDlStop();                                   // ~NanoMenu: the worker told to end, not waited for
     void esdeDlStartInstall(const EsdeDlEntry& e);
     void esdeDlTick();
-    std::vector<int> mEsdeSysList;                // enabled + non-empty system indices (reused)
+    // The ES-DE home's platforms: places in mXmbSystems, enabled and with games, then the two of its own
+    // (NanoEsdePlatforms.h, CU-ESDE-PLATFORMS). Only through esdeSys and esdeRowGame: an entry need not be
+    // a place in mXmbSystems.
+    std::vector<int> mEsdeSysList;
+    static XmbSystem esdeExtraSystem(const char* id, const char* themeName, const char* name) {
+        XmbSystem s;
+        s.id = id; s.romDir = themeName; s.name = name;
+        return s;
+    }
+    XmbSystem mEsdeExtra[2] = {esdeExtraSystem("*apps", "androidapps", "Applications"),
+                               esdeExtraSystem("*recent", "auto-lastplayed", "Recently Played")};
+    nanoesdeplatforms::RecentGames mEsdeRecent;   // where the games of Recently Played are in mXmbSystems
+    bool esdeHasSys(int id) const {
+        return nanoesdeplatforms::isExtra(id) || (id >= 0 && id < (int)mXmbSystems.size());
+    }
+    const XmbSystem& esdeSys(int id) const {
+        return nanoesdeplatforms::isExtra(id) ? mEsdeExtra[id - nanoesdeplatforms::kApps] : mXmbSystems[id];
+    }
+    // The focused platform's id, -1 with none.
+    int esdeFocused() const {
+        return mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() ? mEsdeSysList[mEsdeSysSel] : -1;
+    }
+    static const char* esdePlatformSwitch(int id);   // the property of its switch
+    bool esdePlatformShown(int id) const;
+    void esdeRefreshRecent(bool open);
+    // The game of row ROW of the focused platform: its place in mXmbSystems. False when the row has none.
+    bool esdeRowGame(int row, int* sysIdx, int* gameIdx) const;
+    // The library system in focus: the selected game's in Recently Played, -1 for Applications.
+    int esdeFocusedLibrarySystem() const;
+    // Another platform while a game list is open, on its first game.
+    void esdeStepSystem(int dir);
     std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
     // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
     // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -2975,7 +3072,8 @@ private:
     bool mEsdeTouchStepping = false;               // esdeNav from a drag or fling, not a button
     bool esdeSelect();
     bool esdeBack();
-    bool esdeFocusedSystem(int& sysIdx);
+    bool esdeGamelistFront();
+    bool esdeFocusedGame(int& sysIdx, int& gameIdx);
     void esdeToggleFavorite();
     void esdeOpenGameInfo();
     void esdeQuickSystemSelect(int dir);
@@ -4102,7 +4200,8 @@ private:
     void ps3MenuNow();                       // initPs3Menu for a press: on an ES-DE home only what it shows
     void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
     bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
-    bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    bool ps3MenuIconAhead(int at, bool rowsOnly = false);   // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    void ps3SmallSetTextures(std::set<GLuint>* out) const;
     void buildPs3Cats();
     // Rebuild the cats after a background rescan changed ROM lists, re-finding
     // each category's selected item by label (no selection yank). Driven by
@@ -4188,6 +4287,7 @@ private:
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
     bool quickMenuBackResumes() const;
+    void quickMenuLand(int quickIdx);
     bool quickMenuOpen() const;   // the Quick Menu, or a screen opened from it, is showing
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {
@@ -4685,6 +4785,7 @@ private:
     void buildCatItemVisibilityList(const std::string& catId, Ps3Level& out);   // one category's static submenu rows, each Shown/Hidden (ITEM_HIDE screen)
     void buildGameSystemsList(Ps3Level& out);
     void gsToggleSystem(int sysIdx);            // flip enabled, persist, rebuild
+    void gsToggleEsdePlatform(int id);          // the switch of Applications or Recently Played
     void gsReorderSystem(int sysIdx, int dir);  // move a system up (-1) / down (+1)
     void loadRomCacheForSystem(XmbSystem& sys); // reload a system's cached ROM list (DE)
     // Per-system editor: name/exts/tint/launch type+core+package+args.
@@ -5202,7 +5303,7 @@ private:
         std::string name;
         std::vector<std::string> files;   // references MusicTrack.file
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
-                                          // empty: user-created (preserved across scans)
+                                          // empty: made in Nano and only on this device
         std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
                                               // not be written: a scan lays them over the file's list
         uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
@@ -5233,6 +5334,7 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
+    std::string mMusicScanCard;            // the playlists' folder on the card when the last scan began
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
     uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
@@ -5503,6 +5605,8 @@ private:
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
     std::unordered_map<std::string, EsdeRoots> mEsdeRootsCache;   // by system id
+    std::unique_ptr<RomFolders> mEsdeRootsLook;   // shared by the systems asked for one after another
+    int64_t mEsdeRootsLookMs = 0;
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> mEsdeGlPending;
     int64_t mEsdeGlDueMs = 0;
     // The gamelist writer (NanoEsdeStore.cpp): a thread of its own writes each flush's edits, one batch
@@ -5887,7 +5991,9 @@ private:
     std::string musicSortLabelCur() const;
     void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
     // playlists
-    void musicCreatePlaylist(const std::string& name);
+    int musicCreatePlaylist(const std::string& name);
+    std::string musicPlaylistFolder();
+    void musicPlaylistsToCard();
     void musicAddTrackToPlaylist(int plIdx, const std::string& file);
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -7636,6 +7742,7 @@ private:
 
     // Icon rendering
     void initIconTextures();
+    GLuint makeIconTexture(int i, int iconCap);
     void ps3LoadCatIcons();          // (re)load the 7 category icon textures + their glass normal maps
     void ps3LoadCatIcon(int i);      // one of them, if it is not loaded yet
     void drawIcon(int iconIdx, float x, float y, float size,
@@ -7654,7 +7761,8 @@ private:
                        float saturation, float brightness, float cornerRadius = 0.0f,
                        const float* gradEnd = nullptr, bool gradHoriz = true,
                        bool flipH = false, bool flipV = false);
-    GLuint mIconTextures[21] = {}; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
+    // Each uploaded when it is first read (initShaders), like a plain array of names otherwise.
+    startupwork::LateHandles<GLuint, 21> mIconTextures; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
 
     // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
     // external code reads/writes directly; all new runtime state is in mOsk.

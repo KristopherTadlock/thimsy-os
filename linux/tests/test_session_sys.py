@@ -297,29 +297,35 @@ class TestFactoryReset(WorldCase):
         self.assertIn("wifi", self.w.read("storage/.config/thimsy/persist.props"))
 
 
-class TestRestoreDefaultsNamesTheSavesItErases(unittest.TestCase):
-    """The confirm says that saves beside games are kept. A standalone emulator that keeps its saves in its own
-    folder on the data partition loses them with it, so the confirm names it."""
+class TestRestoreDefaultsKeepsWhatItSays(unittest.TestCase):
+    """The confirm says that saves on the games drive or a card are kept, and names no emulator whose saves go:
+    so every emulator with a folder of its own on the data partition has its saves on the card (CU-CARD-FILES)."""
 
-    # Saves on the games drive: beside the game (_SaveLocation 0), and in emulator_config/joey64.
-    ON_THE_GAMES_DRIVE = {"seedlessds", "joey64"}
+    # Told the card's folder itself (joey-linux), so it needs no list.
+    TOLD = {"joey64"}
 
-    def test_each_is_named(self) -> None:
+    def test_every_emulators_saves_are_on_the_card(self) -> None:
         header = (LINUX.parent / "nano/NanoMenuSysRules.h").read_text(encoding="utf-8")
         body = header[header.index("inline const char* restoreDefaultsText("):]
         said = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', body[:body.index("\n}\n")]))
+        self.assertIn("Games, saves and ports on the games drive or a card are kept", said)
         emulators = {}
         for f in sorted((LINUX.parent / "mods/emulators").glob("*.json")):
             d = json.loads(f.read_text(encoding="utf-8"))
-            if d.get("kind") == "standalone" and str(d.get("config", {}).get("home", "")).startswith("/storage/."):
-                emulators[d["id"]] = d["name"]
+            if d.get("kind") in ("standalone", "retroarch") and \
+                    str(d.get("config", {}).get("home", "")).startswith("/storage/."):
+                emulators[d["id"]] = d
         self.assertIn("flycast", emulators)
-        for i, name in emulators.items():
+        shared_home = {d["config"]["home"] for d in emulators.values() if "files" in d}
+        for i, d in emulators.items():
             with self.subTest(emulator=i):
-                if i in self.ON_THE_GAMES_DRIVE:
-                    self.assertNotIn(name, said)
-                else:
-                    self.assertIn(name, said)
+                self.assertNotIn(d["name"], said)
+                if i in self.TOLD:
+                    self.assertIn("card_folder", d["storage"])
+                elif d["config"]["home"] not in shared_home:
+                    self.fail(i + " keeps its saves on the data partition")
+                elif "files" in d:
+                    self.assertTrue({"saves", "drive"} & {x["class"] for x in d["files"]["shared"]})
 
 
 # --- D15swap ----------------------------------------------------------------------------------------

@@ -104,6 +104,11 @@ run_dirs() {
 	for _f in protected_regular protected_fifos; do
 		[ -e "$R/proc/sys/fs/$_f" ] && printf '%s' 2 > "$R/proc/sys/fs/$_f"
 	done
+	# io_uring only for programs with CAP_SYS_ADMIN (io_uring_group stays
+	# unset): much of the kernel that a game could attack, and nothing
+	# here uses it (CU-KERNEL-CLEAN-2).
+	_f=$R/proc/sys/kernel/io_uring_disabled
+	[ -e "$_f" ] && printf '%s' 1 > "$_f"
 	"$CHOWN" "0:$NANO_ID" "$R/run/thimsy" "$R/run/thimsy/props" || return 1
 	chmod 1775 "$R/run/thimsy" && chmod 2770 "$R/run/thimsy/props" || return 1
 	# props/ro is root's (0755), but props is group-writable without the
@@ -362,7 +367,7 @@ mount_info() {
 # SSH, Nano's state, the swap file, RetroArch's configuration) and
 # /storage/emulated/0 (Android's internal storage), as Android's reset erases
 # userdata. The games drive is another partition and is kept, as Android
-# keeps the microSD card. first_boot_tree and S01props then make the tree and
+# keeps the microSD card. first_boot_tree and S02props then make the tree and
 # the default settings again.
 #
 # The order is good for one full pass (CU-FIRST-IMAGE-4). It goes last, so a
@@ -527,14 +532,14 @@ first_boot_tree() {
 }
 
 # The config store's two files (libthimsy), set right at every boot, before
-# anything runs as nano and before S01props writes the store.
+# anything runs as nano and before S02props writes the store.
 #
 # persist.lock is root's, group nano's, 0660, and made new each time. Root's
 # programs and Nano both take it (flock), and libthimsy used to open it with
 # O_CREAT: with protected_regular at 2 (run_dirs) the kernel refuses that open
 # to root when the file is nano's, since the config folder is sticky and
 # group-writable (1770) and nano is neither its owner nor the caller. Every
-# persist write by root failed then: S01props' defaults, the saved volume and
+# persist write by root failed then: S02props' defaults, the saved volume and
 # brightness, reboot:safe. A lock that is the folder owner's passes for both,
 # nano opens it through its group, and under the sticky bit nano cannot put
 # another file or a link in its place. Made new, so a lock an earlier image

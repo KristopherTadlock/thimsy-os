@@ -59,7 +59,7 @@ class UsbModule : public Module {
     UsbModule() = default;
     explicit UsbModule(std::unique_ptr<usb::UsbIo> io) : io_(std::move(io)) {}
 
-    static constexpr int kSleepRank = sleeprank::kBacklight + 50;   // after the backlight, before the sync
+    static constexpr int kSleepRank = sleeprank::kSync - 50;   // after the radios, before the sync
     static constexpr int kWakeRank = sleeprank::kWakeWifi + 60;
     static constexpr const char* kStepOff = "end-connection";
     static constexpr const char* kStepOn = "read-cable";

@@ -409,6 +409,12 @@ class Module {
     // power-off or reboot closes it (closeGame) and goes on once none is, or the wait is over.
     virtual bool launchOpen(Context&) { return false; }
 
+    // A power-off or reboot begins (Session::power), before the game is closed: how long at most the
+    // shutdown may wait for something this module has to finish first, 0 for nothing. It goes on as
+    // soon as holdsShutdown is false for every module. Not asked by the 12 s hold's forced power-off.
+    virtual Ms beforeShutdown(Context&) { return 0; }
+    virtual bool holdsShutdown(Context&) { return false; }
+
     // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
     // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
     // lets the eject go on; anything else is why it cannot, and the eject answers error:<that>
@@ -489,6 +495,9 @@ class ModuleHost {
     Ms closeGame(bool now, bool* running = nullptr);
     // Module::launchOpen of any running module.
     bool launchOpen();
+    // Module::beforeShutdown on every running module: the longest wait. holdsShutdown of any.
+    Ms beforeShutdown();
+    bool holdsShutdown();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
 

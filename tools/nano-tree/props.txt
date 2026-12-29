@@ -190,6 +190,7 @@ persist.gammaos.nano.emu_sd
 persist.gammaos.nano.emu_sd_appwins
 persist.gammaos.nano.emu_sd_card
 persist.gammaos.nano.eq_bands
+persist.gammaos.nano.esde.apps
 persist.gammaos.nano.esde.aspectratio
 persist.gammaos.nano.esde.clock
 persist.gammaos.nano.esde.colorscheme
@@ -199,6 +200,7 @@ persist.gammaos.nano.esde.gotosys
 persist.gammaos.nano.esde.mediadir
 persist.gammaos.nano.esde.menublur
 persist.gammaos.nano.esde.menucolorscheme
+persist.gammaos.nano.esde.recent
 persist.gammaos.nano.esde.themes_url
 persist.gammaos.nano.esde.themeset
 persist.gammaos.nano.esde.transition
@@ -254,6 +256,7 @@ persist.gammaos.nano.osk_touch_flipy
 persist.gammaos.nano.osk_touch_swap
 persist.gammaos.nano.overlay
 persist.gammaos.nano.overlay.dim
+persist.gammaos.nano.overlay.fade_ms
 persist.gammaos.nano.overlay.opaque_wallpaper
 persist.gammaos.nano.overlay.pause
 persist.gammaos.nano.overlay.wave
@@ -318,6 +321,11 @@ persist.gammaos.nano.quick_resume
 persist.gammaos.nano.radio
 persist.gammaos.nano.radio.agreed
 persist.gammaos.nano.radio.url
+persist.gammaos.nano.raise.lists_late
+persist.gammaos.nano.raise.lock_mb
+persist.gammaos.nano.raise.press
+persist.gammaos.nano.raise.rehearse
+persist.gammaos.nano.raise.small_set
 persist.gammaos.nano.rescue.always
 persist.gammaos.nano.rescue.rotate
 persist.gammaos.nano.rom.m3u_group
@@ -559,6 +567,7 @@ ro.product.locale
 ro.product.model
 ro.product.vendor.model
 ro.surface_flinger.primary_display_orientation
+ro.thimsy.build.type
 ro.thimsy.commit
 ro.thimsy.device.function_label
 ro.thimsy.device.function_only
@@ -706,6 +715,13 @@ sys.gammaos.nano.pspclock.appsrc
 sys.gammaos.nano.pspclock_summon
 sys.gammaos.nano.qr_share_missing
 sys.gammaos.nano.qs_summon
+sys.gammaos.nano.raise_lists
+sys.gammaos.nano.raise_lock
+sys.gammaos.nano.raise_press
+sys.gammaos.nano.raise_ram
+sys.gammaos.nano.raise_ready
+sys.gammaos.nano.raise_rest
+sys.gammaos.nano.raise_swap
 sys.gammaos.nano.rescue_active
 sys.gammaos.nano.restart
 sys.gammaos.nano.return_apps
@@ -759,6 +775,7 @@ sys.thimsy.safe_mode
 sys.thimsy.shader.bundle
 sys.thimsy.shader.compile
 sys.thimsy.shaderc.result
+sys.thimsy.storage.write_failed
 sys.thimsy.wbuf.applied
 sys.thimsy.wbuf.cap
 sys.user.0.ce_available

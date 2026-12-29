@@ -872,6 +872,11 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     launch::Spec own = s;
     own.env.emplace_back("HOME", "/storage/ports/x");
     EXPECT_EQ(envValue(launch::mergeGameEnvironment(own, session), "HOME"), "/storage/ports/x");
+    // The session's limit on Mesa's cache is a default: the definition's own wins.
+    session.set("MESA_SHADER_CACHE_MAX_SIZE", "16M");
+    EXPECT_EQ(envValue(launch::mergeGameEnvironment(own, session), "MESA_SHADER_CACHE_MAX_SIZE"), "16M");
+    own.env.emplace_back("MESA_SHADER_CACHE_MAX_SIZE", "200M");
+    EXPECT_EQ(envValue(launch::mergeGameEnvironment(own, session), "MESA_SHADER_CACHE_MAX_SIZE"), "200M");
 }
 
 TEST(LaunchSpec, TheStagesArgv) {

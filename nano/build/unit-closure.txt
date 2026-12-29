@@ -29,6 +29,7 @@ NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
+NanoEsdePlatforms_test	-	-
 NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb zlib.h
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb
 NanoEsdeThemeFallback_test	-	-
@@ -51,6 +52,7 @@ NanoListMove_test	-	-
 NanoLocaleCode_test	-	-
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
+NanoMenuMemory_test	-	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
 NanoMonitorPolicy_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
@@ -81,6 +83,7 @@ NanoRescueShm_test	-	-
 NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
+NanoRomFolders_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapeFetch_test	-	-
@@ -123,6 +126,7 @@ NanoSearchEngines_test	-	-
 NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
+NanoDrmRing_test	-	-
 NanoEarlyAudio_test	-	-
 NanoEffectSteps_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h

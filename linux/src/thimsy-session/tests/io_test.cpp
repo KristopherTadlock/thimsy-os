@@ -342,6 +342,74 @@ TEST(Proc, SpawnWaitAndPidFiles) {
     EXPECT_FALSE(processUid(0, &uid));
 }
 
+// The kernel shares a core between sessions before it looks at nice (thimsy/session_weight.h).
+TEST(Proc, ANicedChildsSessionIsNicedToo) {
+    Tree t;
+    const std::string file = "/proc/self/autogroup";
+    const auto after = [&](const SpawnSpec& s) {
+        t.file(file, "-");
+        EXPECT_EQ(runWait(s, 5000), 0);
+        std::string text;
+        EXPECT_TRUE(readFile(t.root() + file, &text));
+        return text;
+    };
+    SpawnSpec s;
+    s.argv = {"sh", "-c", "test -s \"$W\""};   // it is there before the program runs
+    s.env = {"W=" + t.root() + file};
+    s.procRoot = t.root();
+    EXPECT_EQ(after(s), "-");   // not niced: the usual share, and no write
+    s.nice = 10;
+    EXPECT_EQ(after(s), "10");
+    s.sessionNice = 19;
+    EXPECT_EQ(after(s), "19");
+    s.newSession = false;       // its parent's session, which is not its to change
+    EXPECT_EQ(after(s), "-");
+    // Before preExec, which drops the rights that spare it the kernel's limit of one write in 100 ms.
+    s.newSession = true;
+    const std::string path = t.root() + file;
+    s.preExec = [path](std::string* err) {
+        std::string text;
+        *err = "not yet";
+        return readFile(path, &text) && text == "19";
+    };
+    EXPECT_EQ(after(s), "19");
+    s.preExec = nullptr;
+    s.procRoot = t.root() + "/none";   // a kernel without it: the program runs all the same
+    EXPECT_EQ(after(s), "-");
+}
+
+TEST(Proc, TheSessionOfAChildThatRuns) {
+    Tree t;
+    SpawnSpec s;
+    s.argv = {"sleep", "60"};
+    s.nice = 10;
+    s.procRoot = t.root();
+    const pid_t pid = spawn(s);
+    ASSERT_GT(pid, 0);
+    for (int i = 0; i < 500 && getsid(pid) != pid; ++i) usleep(10000);
+    const std::string file = "/proc/" + std::to_string(pid) + "/autogroup";
+    EXPECT_FALSE(setSessionNice(pid, 19, t.root()));   // no such file
+    t.file(file, "");
+    EXPECT_TRUE(setSessionNice(pid, 19, t.root()));
+    std::string text;
+    ASSERT_TRUE(readFile(t.root() + file, &text));
+    EXPECT_EQ(text, "19");
+    kill(pid, SIGKILL);
+    int st = 0;
+    ASSERT_TRUE(waitChild(pid, 5000, &st));
+    EXPECT_FALSE(setSessionNice(pid, 0, t.root()));    // it has gone
+    EXPECT_FALSE(setSessionNice(0, 0, t.root()));
+    // One that is still in this program's session: a write would change this program's own share.
+    s.newSession = false;
+    s.nice = 0;
+    const pid_t inOurs = spawn(s);
+    ASSERT_GT(inOurs, 0);
+    t.file("/proc/" + std::to_string(inOurs) + "/autogroup", "");
+    EXPECT_FALSE(setSessionNice(inOurs, 19, t.root()));
+    kill(inOurs, SIGKILL);
+    ASSERT_TRUE(waitChild(inOurs, 5000, &st));
+}
+
 // A child that does not end (stuck in a driver after a bad resume) is given up on, not waited for:
 // runWait's own last wait, after its SIGKILL, is this one.
 TEST(Proc, AChildThatDoesNotEndIsLeftToTheReaper) {

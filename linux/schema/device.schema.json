@@ -36,7 +36,7 @@
     "outputs": {"$ref": "device.d/outputs.schema.json"},
     "gpu": {"$ref": "device.d/gpu.schema.json"},
     "panels": {"$ref": "device.d/panels.schema.json"},
-    "modules": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "uniqueItems": true, "description": "Kernel modules the kernel does not load by itself, loaded by S03modules in this order; thimsy-prop boot writes them to ro.thimsy.modules, space-separated."},
+    "modules": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "uniqueItems": true, "description": "Kernel modules the kernel does not load by itself, loaded by S03modules in this order, but for the touchscreen's, the Wi-Fi slot's power sequence (pwrseq_*), Wi-Fi's and Bluetooth's, which D12drivers loads after Nano's menu in that fixed order (init/lib.sh, thimsy_module_kind); thimsy-prop boot writes them to ro.thimsy.modules, space-separated."},
     "product": {
       "type": "object", "additionalProperties": false,
       "description": "Android's product identity for Nano's device matching (decision I24): thimsy-prop boot writes ro.product.{,vendor.,odm.}<field> and ro.board.platform from it, falling back to model (model), id (device, name) and family (platform).",

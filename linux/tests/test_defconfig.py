@@ -335,6 +335,55 @@ class CommittedTree(unittest.TestCase):
         frags = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
         self.assertIn("board/rk3566/linux.d/boot-parallel.fragment", frags)
 
+    def test_rk3566_has_no_development_aids_and_closes_two_doors(self):
+        # CU-KERNEL-CLEAN-1, on test cards too: what each option needs, and what would turn one back on
+        # behind the fragment's back (the "select" lines of 7.3.5's Kconfig files).
+        off = ("DEBUG_SPINLOCK", "KALLSYMS_ALL", "KSM", "MMC_TEST", "DEBUG_DEVRES", "USB_MON",
+               "USB_GADGET_DEBUG_FILES")
+        on = ("BPF_UNPRIV_DEFAULT_OFF", "STRICT_DEVMEM")
+        selectors = ("PROVE_LOCKING", "LOCK_STAT", "DEBUG_WW_MUTEX_SLOWPATH", "DEBUG_LOCK_ALLOC",   # DEBUG_SPINLOCK
+                     "LATENCYTOP")                                                 # KALLSYMS_ALL, as LOCKDEP does
+        needs = ("BPF_SYSCALL", "DEVMEM", "MMU")
+        base = kernel_options(LINUX / "gpl/generated/rk3566/linux/config")
+        release = dict(base, **kernel_options(LINUX / "board/rk3566/linux.d"))
+        cards = {"thimsy_rk3566_hw": release,
+                 "thimsy_rk3566_hw_dev": dict(release, **kernel_options(LINUX / "board/rk3566/linux-dev.fragment"))}
+        for target, have in cards.items():
+            with self.subTest(target=target):
+                self.assertEqual({o: have.get("CONFIG_" + o) for o in off}, dict.fromkeys(off, "n"))
+                self.assertEqual({o: have.get("CONFIG_" + o) for o in on + needs}, dict.fromkeys(on + needs, "y"))
+                self.assertEqual([o for o in selectors + ("LIVEPATCH",) if have.get("CONFIG_" + o, "n") != "n"], [])
+                # A crash log names functions, root's programs keep io_uring and bpf(), and a niced session
+                # gives way (CU-KERNEL-CLEAN-3).
+                for o in ("KALLSYMS", "PSTORE_CONSOLE", "IO_URING", "SCHED_AUTOGROUP", "USB_CONFIGFS_NCM"):
+                    self.assertEqual(have.get("CONFIG_" + o), "y", o)
+                frags = self.tree.build_merge(target).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+                self.assertIn("board/rk3566/linux.d/release-clean.fragment", frags)
+
+    # The kernel option behind each module a device.json names, and whether the menu waits for it.
+    MODULE_OPTIONS = {"panfrost": "CONFIG_DRM_PANFROST", "goodix_ts": "CONFIG_TOUCHSCREEN_GOODIX",
+                      "pwrseq_simple": "CONFIG_PWRSEQ_SIMPLE", "rtw88_8821cs": "CONFIG_RTW88_8821CS",
+                      "hci_uart": "CONFIG_BT_HCIUART"}
+
+    def test_rk3566_late_drivers_are_modules_that_the_devices_name(self):
+        # BOOT-1S 1.3: what D12drivers loads after the menu is a module, and a device that has the hardware
+        # names it, since nothing loads a module on hotplug.
+        have = kernel_options(LINUX / "board" / "rk3566" / "linux.d")
+        for path in sorted((LINUX / "board" / "rk3566" / "devices").glob("*.json")):
+            dev = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(device=dev["id"]):
+                for m in dev["modules"]:
+                    self.assertEqual(have.get(self.MODULE_OPTIONS[m]), "m", m)
+                touch = dev.get("touch", {})
+                goodix = touch.get("present") and "Goodix" in touch.get("match", {}).get("name", "")
+                self.assertEqual("goodix_ts" in dev["modules"], bool(goodix))
+                self.assertEqual("pwrseq_simple" in dev["modules"], "rtw88_8821cs" in dev["modules"])
+        # The other card slots do not wait for a module: the eMMC's power sequence stays built in.
+        base = kernel_options(LINUX / "gpl/generated/rk3566/linux/config")
+        self.assertEqual(have.get("CONFIG_PWRSEQ_EMMC", base.get("CONFIG_PWRSEQ_EMMC")), "y")
+        frags = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
+        self.assertIn("board/rk3566/linux.d/late-drivers.fragment", frags)
+
     def test_usb_ethernet_adapters_are_built_in(self):
         # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
         for board in ("rk3566", "qemu-aarch64-virt"):

@@ -265,6 +265,9 @@ TEST(VolumesJson, VolumeIds) {
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("thimsy"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("12345-678"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("9602-C75G"));
+    EXPECT_TRUE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F506"));   // NTFS
+    EXPECT_FALSE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F50G"));
+    EXPECT_FALSE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F5061"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId(""));
 }
 
@@ -306,6 +309,38 @@ TEST_F(VolumesTest, CardRootAmongTheOthers) {
     if (access(a.c_str(), W_OK) != 0) {   // root may write anyway
         EXPECT_EQ(v->cardRoot(), b);
     }
+}
+
+// The card for the emulators' files (CU-CARD-FILES): the boot disk's games drive, a USB stick's too, before a
+// card in a slot; with neither, cardRoot()'s. Why there is none is said: still checked, or in and not writable.
+TEST_F(VolumesTest, TheEmulatorsCard) {
+    const std::string usb = drive("0000-0001"), slot = drive("AAAA-0002"), boot = drive("BBBB-0003");
+    auto v = make();
+    publish({});
+    EXPECT_EQ(v->emulatorCard().path, "");
+    EXPECT_FALSE(v->emulatorCard().readOnly);
+    publish({entry("0000-0001", "mounted", usb, "usb", true), entry("AAAA-0002", "mounted", slot, "sd")});
+    EXPECT_EQ(v->cardRoot(), slot);
+    EXPECT_EQ(v->emulatorCard().path, usb);
+    publish({entry("AAAA-0002", "mounted", slot, "sd"), entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_EQ(v->emulatorCard().path, boot);
+    publish({entry("0000-0001", "mounted", usb, "usb"), entry("AAAA-0002", "mounted", slot, "sd")});
+    EXPECT_EQ(v->emulatorCard().path, slot);   // an install on the internal storage with a card
+    EXPECT_FALSE(v->emulatorCard().onItsWay || v->emulatorCard().readOnly);
+    // The boot card's games drive is checked longer than another card: not the answer yet.
+    publish({entry("AAAA-0002", "mounted", slot, "sd"), entry("BBBB-0003", "checking", boot, "sd", true)});
+    EXPECT_EQ(v->emulatorCard().path, slot);
+    EXPECT_TRUE(v->emulatorCard().onItsWay);
+    publish({entry("AAAA-0002", "checking", slot, "sd"), entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_FALSE(v->emulatorCard().onItsWay);   // nothing comes before it
+    publish({entry("BBBB-0003", "mounted", boot, "sd", true, /*readOnly=*/true)});
+    EXPECT_EQ(v->emulatorCard().path, "");
+    EXPECT_TRUE(v->emulatorCard().readOnly);
+    publish({entry("BBBB-0003", "checking", boot, "sd", true)});
+    EXPECT_EQ(v->emulatorCard().path, "");
+    EXPECT_TRUE(v->emulatorCard().onItsWay);
+    publish({entry("0000-0001", "mounted", usb, "usb", false, true)});   // only a stick: nothing to tell
+    EXPECT_FALSE(v->emulatorCard().readOnly);
 }
 
 // What Nano reads by default is what thimsy-session writes: the names are written out in both programs.
@@ -891,6 +926,8 @@ TEST(StorePathsRules, VolumeIdsOfPaths) {
     EXPECT_TRUE(sameVolumeId("1234-abcd", "1234-ABCD"));
     EXPECT_FALSE(sameVolumeId("1234-ABCD", "1234-ABCE"));
     EXPECT_TRUE(volumeIdShape("1234-abcd"));
+    EXPECT_TRUE(volumeIdShape("01D7A5B2C3E4F506"));   // NTFS
+    EXPECT_FALSE(volumeIdShape("01D7A5B2C3E4F50/"));
     EXPECT_FALSE(volumeIdShape("emulated"));
 }
 

@@ -1,0 +1,62 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1S-KERNEL, boot plan step 1.2, 2026-12-28) against linux-7.3.5; off without its kernel word
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] i2c: rk3x: a bus speed from the command line
+
+The power chip's bus runs at 100 kHz, and the chip's driver spends about
+90 ms of the start on it. The RK817 and the CPU's regulator take 400 kHz, but
+a bit that is read or written wrong on a bus with slow edges is acknowledged
+all the same, so a board gets that speed only after it was checked.
+
+i2c_rk3x.bus_hz=400000 sets it for bus 0 on a test card. Without the word
+nothing changes.
+
+---
+diff --git a/drivers/i2c/busses/i2c-rk3x.c b/drivers/i2c/busses/i2c-rk3x.c
+--- a/drivers/i2c/busses/i2c-rk3x.c
++++ b/drivers/i2c/busses/i2c-rk3x.c
+@@ -1233,6 +1233,36 @@
+ };
+ MODULE_DEVICE_TABLE(of, rk3x_i2c_match);
+ 
++/*
++ * For a test card: i2c_rk3x.bus_hz=400000 runs bus 0, which has the power chip
++ * and the CPU's regulator, at 400 kHz in place of the device tree's speed. More
++ * values, separated by commas, are for bus 1 and so on; 0 leaves a bus alone.
++ */
++static unsigned int bus_hz[6];
++module_param_array(bus_hz, uint, NULL, 0444);
++MODULE_PARM_DESC(bus_hz, "Bus speeds by bus number, 100000 to 400000 (0: the device tree's)");
++
++static void rk3x_i2c_speed_word(struct device *dev, struct i2c_timings *t)
++{
++	int nr = of_alias_get_id(dev->of_node, "i2c");
++
++	if (nr < 0 || nr >= ARRAY_SIZE(bus_hz) || !bus_hz[nr])
++		return;
++
++	if (bus_hz[nr] < I2C_MAX_STANDARD_MODE_FREQ ||
++	    bus_hz[nr] > I2C_MAX_FAST_MODE_FREQ) {
++		dev_warn(dev, "bus_hz %u is not between 100000 and 400000\n",
++			 bus_hz[nr]);
++		return;
++	}
++
++	t->bus_freq_hz = bus_hz[nr];
++	/* Fast mode's longest edge, as i2c_parse_fw_timings() takes it */
++	if (bus_hz[nr] > I2C_MAX_STANDARD_MODE_FREQ)
++		t->scl_rise_ns = min(t->scl_rise_ns, 300U);
++	dev_info(dev, "bus speed set to %u Hz by bus_hz\n", bus_hz[nr]);
++}
++
+ static int rk3x_i2c_probe(struct platform_device *pdev)
+ {
+ 	struct device_node *np = pdev->dev.of_node;
+@@ -1253,6 +1283,7 @@
+ 
+ 	/* use common interface to get I2C timing properties */
+ 	i2c_parse_fw_timings(&pdev->dev, &i2c->t, true);
++	rk3x_i2c_speed_word(&pdev->dev, &i2c->t);
+ 
+ 	strscpy(i2c->adap.name, "rk3x-i2c", sizeof(i2c->adap.name));
+ 	i2c->adap.owner = THIS_MODULE;

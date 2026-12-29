@@ -239,6 +239,11 @@ extern void (*sDrmPlatformFrameHook)();
 // at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
 // and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
 extern void (*sDrmPlatformStopHook)();
+// The platform wants Nano's first picture on the screen before the ring's other buffers are made
+// (BOOT-1S; never set by the firmware). The process's first drmSetupZeroCopy takes it: it makes slot 0 alone
+// and sets sDrmRingPending until drmFinishRing.
+extern bool sDrmPlatformLateRing;
+extern bool sDrmRingPending;
 // The platform keeps the picture Nano last showed on the screen after drmStop() and Nano's exit, until the
 // program it hands the card to draws (never set by the firmware, where SurfaceFlinger has the next picture).
 // Called on the render thread when a launch ends the menu, with the last flip queued and sDrmFd still Nano's.
@@ -295,6 +300,9 @@ void drmReleaseEarly();
 bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
                         AhbRenderTarget* target, const char* label);
 void drmSetupZeroCopy(EGLDisplay eglDpy);
+// After the first picture (NanoDrmRing.h): the slots a setup with sDrmPlatformLateRing left out. False when
+// one could not be made: none of them is there then, and slot 0 goes on alone, as with triple_buffer=0.
+bool drmFinishRing(EGLDisplay eglDpy);
 void drmBindNextFbo();
 void blitAhbToDrmBuffer(const void* ahbPtr, uint32_t ahbStride,
                          uint32_t srcW, uint32_t srcH,

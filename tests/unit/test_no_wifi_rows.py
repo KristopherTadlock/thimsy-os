@@ -38,7 +38,7 @@ class NoWifiRows(util.TestCase):
         self.assertIn("if (mPs3MenuBuilt && mQuickWifiShown != %s) mPs3CatsStale = true;" % HAS, read("NanoMenu.cpp"))
         toggle = dual.function(self.menu, "void NanoMenu::toggleQuickMenu() {")
         self.assertIn(changed + "quickMenuRefresh();", toggle)
-        self.assertLess(toggle.index(changed), toggle.index("quickMenuLandingRow()"))
+        self.assertLess(toggle.index(changed), toggle.index("quickMenuLand("))   # which reads the row to land on
 
     def test_the_network_settings_rows(self):
         """Read with fresh answers: the construction's mRowCaps would miss a stick plugged in later."""

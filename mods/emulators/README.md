@@ -16,6 +16,9 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   stay in `mods/hotkeys/`; the two merge when Android reads definitions
   (user_emulators_plan.md phase 1).
 - `notes` holds guesses still to check on a device.
+- `storage.card_folder` and `files.shared` (an image definition's only) name what the
+  emulator keeps in the card's `emulator_config/`: saves, states, BIOS files. Nano moves
+  them there before a start and links the folders (docs/linux/DECISIONS.md CU-CARD-FILES).
 - `defaults` (an image definition's only) names the image's default emulator per system
   for Linux: a core in RetroArch's definition, the emulator itself in any other, with an
   optional `devices` block for a device-specific default. Linux's platform reads them at

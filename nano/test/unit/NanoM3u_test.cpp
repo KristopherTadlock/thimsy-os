@@ -41,6 +41,10 @@ using android::nanom3u::Playlist;
 using android::nanom3u::removeFile;
 using android::nanom3u::settle;
 using android::nanom3u::Written;
+using android::nanom3u::fileNameFor;
+using android::nanom3u::giveFile;
+using android::nanom3u::inCardFolder;
+using android::nanom3u::moveToFolder;
 
 namespace {
 
@@ -120,6 +124,7 @@ int filesIn(const std::string& dir) {
 
 // NanoMenu::MusicPlaylist, as far as a scan's results go.
 struct List {
+    std::string name;
     std::string m3uPath;
     std::vector<std::string> files;
     std::vector<Edit> unsaved;
@@ -435,4 +440,108 @@ TEST(M3uScan, ChangesAFileCouldNotTakeStayWithIt) {
     EXPECT_EQ(1u, now[0].unsaved.size());
     EXPECT_TRUE(now[0].saveFailed && now[0].saveTold);   // not told again at each scan
     EXPECT_EQ(1u, now[1].unsaved.size());
+}
+
+// ---- Playlists made in Nano go on the card (LIBRARY-FORMAT.md 4.22) ----
+
+namespace {
+const char* const kLists = "/storage/1234-ABCD/Thimsy/playlists/";
+
+List madeInNano(const std::string& name, const std::vector<std::string>& files) {
+    List l;
+    l.name = name;
+    l.files = files;
+    return l;
+}
+List onCard(const std::string& name, const std::vector<std::string>& files) {
+    List l = madeInNano(name, files);
+    l.m3uPath = std::string(kLists) + name + ".m3u8";
+    return l;
+}
+}  // namespace
+
+TEST(M3uCard, ANameIsOneEveryCardCanHave) {
+    EXPECT_EQ("Road Trip", fileNameFor("Road Trip"));
+    EXPECT_EQ("AC_DC_ best_", fileNameFor("AC/DC: best?"));
+    EXPECT_EQ("_hidden", fileNameFor(".hidden"));
+    EXPECT_EQ("a", fileNameFor("  a. . "));
+    EXPECT_EQ("Playlist", fileNameFor(""));
+    EXPECT_EQ("a_b", fileNameFor("a\nb"));
+    // Cut between two characters: 100 of three bytes each.
+    std::string kana;
+    for (int i = 0; i < 100; i++) kana += "\xE3\x81\x82";
+    EXPECT_EQ(120u, fileNameFor(kana).size());
+    EXPECT_EQ(117u, fileNameFor(kana, 119).size());
+}
+
+TEST(M3uCard, TheDevicesPlaylistsGoToTheCardWithTheirSongs) {
+    std::vector<List> lists = {madeInNano("Mix", {song("a.mp3"), "/storage/emulated/0/Music/b.mp3"}),
+                               listOf(kList, {song("a.mp3")}), madeInNano("Empty", {})};
+    uint64_t seq = 7;
+    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
+    EXPECT_EQ((std::vector<std::string>{std::string(kLists) + "Mix.m3u8", kList, std::string(kLists) + "Empty.m3u8"}),
+              pathsOf(lists));
+    EXPECT_EQ((std::vector<uint64_t>{8, 9, 10}), numbersOf(lists[0].unsaved));
+    EXPECT_EQ(Edit::Kind::Make, lists[0].unsaved[0].kind);
+    EXPECT_EQ(10u, lists[0].editSeq);   // a scan that runs now does not take it away
+    EXPECT_EQ(11u, seq);
+    EXPECT_FALSE(moveToFolder(&lists, kLists, "RG Cube", &seq));   // once
+}
+
+TEST(M3uCard, ANameTheCardHasGetsTheDevicesBehindIt) {
+    std::vector<List> lists = {onCard("mix", {song("x.mp3")}), madeInNano("Mix", {song("a.mp3")}),
+                               onCard("Mix (RG Cube)", {song("y.mp3")})};
+    uint64_t seq = 0;
+    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
+    ASSERT_EQ(3u, lists.size());
+    EXPECT_EQ(std::vector<std::string>{song("x.mp3")}, lists[0].files);
+    EXPECT_EQ("Mix (RG Cube) 2", lists[1].name);
+    EXPECT_EQ(std::string(kLists) + "Mix (RG Cube) 2.m3u8", lists[1].m3uPath);
+}
+
+// The power went after the file was written and before nano_music.json said so.
+TEST(M3uCard, APlaylistThatIsThereAlreadyIsNotMadeTwice) {
+    std::vector<List> lists = {onCard("Mix", {song("a.mp3"), song("b.mp3")}), madeInNano("Mix", {song("a.mp3")})};
+    uint64_t seq = 0;
+    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
+    EXPECT_EQ(1u, lists.size());
+}
+
+TEST(M3uCard, TheFileIsMadeOnACardThatIsIn) {
+    const nanotest::TempDir card("m3u");
+    const std::string folder = card / "Thimsy/playlists/";
+    List l = madeInNano("Mix", {card / "Music/a.mp3", "/elsewhere/b.mp3"});
+    uint64_t seq = 0;
+    giveFile(&l, folder, "Mix", &seq);
+    std::vector<Edit> left;
+    const auto in = [&card](const std::string& dir) { return dir == card.path(); };
+    // A folder of a card that is out is on the device: nothing is made in it.
+    EXPECT_EQ(ENXIO, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left));
+    EXPECT_EQ(0, filesIn(card.path()));
+    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left, nullptr, in));
+    EXPECT_TRUE(left.empty());
+    // From the playlist's own folder, so the other device finds the song wherever it mounts the card.
+    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n", slurp(l.m3uPath));
+    EXPECT_EQ(1, filesIn(folder));   // no temporary file
+    // One the card had meanwhile keeps its songs.
+    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, {l.unsaved[0], add(card / "Music/c.mp3")}, &left, nullptr, in));
+    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n../../Music/c.mp3\n", slurp(l.m3uPath));
+    // Deleted by another program: a later change does not make it again.
+    ASSERT_EQ(0, unlink(l.m3uPath.c_str()));
+    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(l.m3uPath, {add(card / "Music/c.mp3")}, &left, nullptr, in));
+}
+
+TEST(M3uCard, NothingIsMadeBehindALinkOrElsewhere) {
+    const nanotest::TempDir card("m3u"), other("m3u");
+    ASSERT_EQ(0, symlink(other.path().c_str(), (card / "Thimsy").c_str()));
+    Edit make;
+    make.kind = Edit::Kind::Make;
+    std::vector<Edit> left;
+    const auto in = [](const std::string&) { return true; };
+    EXPECT_NE(0, android::nanom3u::writeEdits(card / "Thimsy/playlists/a.m3u8", {make}, &left, nullptr, in));
+    EXPECT_EQ(0, filesIn(other.path()));
+    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(card / "Music/a.m3u8", {make}, &left, nullptr, in));
+    EXPECT_TRUE(inCardFolder(std::string(kLists) + "a.m3u8"));
+    EXPECT_FALSE(inCardFolder(kList));
+    EXPECT_FALSE(inCardFolder("/Thimsy/playlists/a.m3u8"));   // no card before it
 }

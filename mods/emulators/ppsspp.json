@@ -12,6 +12,17 @@
   "bios": [
     {"slot": "ppsspp_font", "dir": "{card}/emulator_config/ppsspp/PSP/flash0/font", "no_card_dir": "{home}/PSP/flash0/font"}
   ],
+  "storage": {"card_folder": "ppsspp"},
+  "files": {
+    "shared": [
+      {"base": "config", "rel": "PSP/SAVEDATA", "class": "saves", "unit": "folder"},
+      {"base": "config", "rel": "PSP/PPSSPP_STATE", "class": "states"},
+      {"base": "config", "rel": "PSP/GAME", "class": "drive", "unit": "folder"},
+      {"base": "config", "rel": "PSP/Cheats", "class": "content"},
+      {"base": "config", "rel": "PSP/TEXTURES", "class": "content", "unit": "folder"},
+      {"base": "config", "rel": "PSP/flash0/font", "class": "bios"}
+    ]
+  },
   "launch": {
     "linux": [
       {
@@ -43,6 +54,7 @@
   "notes": [
     "linux/package/ppsspp installs PPSSPPSDL as /usr/share/ppsspp/PPSSPPSDL with /usr/bin/ppsspp linking to it.",
     "With HOME=/storage, PPSSPP's SDL build keeps its memory stick in /storage/.config/ppsspp (LIBRARY-FORMAT.md 4.18, verify the path at the first run).",
+    "Its saves, states, installed games, cheats, textures and fonts are in the card's emulator_config/ppsspp/PSP, as Android's PPSSPP has them: links in its memory stick lead there (files.shared, CU-CARD-FILES). Only its settings (PSP/SYSTEM) stay in /storage/.config/ppsspp.",
     "--fullscreen is PPSSPP's SDL flag as remembered (verify at the first run).",
     "The \"app\" entry starts PPSSPP with no game, its own game browser, for its Applications entry (parity item 19, Q6): the Keep Running row there and on its games share the package key."
   ]

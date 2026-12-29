@@ -34,7 +34,8 @@
 # Bluetooth on a tier with no pack fails the build.
 #
 # Each root also gets /usr/share/thimsy/readahead.list, the files a start reads
-# before the menu (lib/readahead_list.py, lib/readahead.src; BOOT-1500).
+# before the menu (lib/readahead_list.py, lib/readahead.src; BOOT-1500), by the
+# family's recording of a start where there is one (board/FAMILY/readahead.rec).
 #
 # As the first part, it also removes what an earlier build in this tree left for
 # the devices it makes: cards/<id>/, cards/.family/, the card and its update
@@ -231,10 +232,12 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	if [ -f "$stage/usr/share/thimsy/build.props" ]; then
 		cp "$stage/usr/share/thimsy/build.props" "$out/build.props"
 	fi
-	# What the start reads before the menu, from this very root (BOOT-1500). A
-	# card without the list starts as well, only slower: no reason to end here.
-	$PY "$(dirname "$0")/lib/readahead_list.py" "$stage" || {
-		rm -f "$stage/usr/share/thimsy/readahead.list"
+	# What the start reads before the menu, from this very root (BOOT-1500), and
+	# those files' links in .start, which put them next to each other (BOOT-1S). A
+	# card without either starts as well, only slower: no reason to end here.
+	$PY "$(dirname "$0")/lib/readahead_list.py" "$stage" \
+		"$(dirname "$0")/lib/readahead.src" "$BOARD/readahead.rec" || {
+		rm -rf "$stage/usr/share/thimsy/readahead.list" "$stage/.start"
 		card_say "$id: no read-ahead list: its start is not sped up"
 	}
 	rm -f "$out/rootfs.erofs"
@@ -242,6 +245,7 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	card_say "$id: mkfs.erofs"
 	mkfs.erofs -zlz4hc,"$level" -C"$pcluster" -T"$epoch" -U"$uuid" --all-root \
 		"$out/rootfs.erofs" "$stage" || card_die "$id: mkfs.erofs failed"
+	rm -rf "$stage/.start"
 	size=$(card_size "$out/rootfs.erofs")
 	[ "$size" -le "$slot" ] ||
 		card_die "$id: rootfs.erofs is $size bytes; the root partition holds $slot"

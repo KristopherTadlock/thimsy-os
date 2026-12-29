@@ -293,6 +293,7 @@ class Capabilities(unittest.TestCase):
                           ("Notifications", "never()"),
                           ("AppButtonMappings", "never()"),
                           ("BatterySaver", "never()"),
+                          ("EmulatorFilesMove", "never()"),
                           ("PadActions", 'marker("pad-actions")'),
                           ("PadActionActivity", "never()"),
                           ("PadActionLaunch", 'marker("pad-actions")'),

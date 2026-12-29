@@ -276,6 +276,16 @@ TEST(Classify, VolumeIds) {
     EXPECT_EQ(volumeIdFor(f), "0b1c2d3e-0000-4000-8000-00000000abcd");
     f.serial = "00000000-0000-0000-0000-000000000000";
     EXPECT_EQ(volumeIdFor(f), "");
+    f.type = "ntfs";   // as Android's vold names its folder
+    f.serial = "01D7A5B2C3E4F506";
+    EXPECT_EQ(volumeIdFor(f), "01D7A5B2C3E4F506");
+    for (const char* bad : {"0000000000000000", "", "01D7A5B2", "01d7a5b2c3e4f506", "../../../../etc/x"}) {
+        f.serial = bad;
+        EXPECT_EQ(volumeIdFor(f), "") << bad;
+    }
+    f.type = "bitlocker";
+    f.serial = "01D7A5B2C3E4F506";
+    EXPECT_EQ(volumeIdFor(f), "");
 }
 
 TEST(Classify, MountOptionsAndChecks) {
@@ -286,8 +296,14 @@ TEST(Classify, MountOptionsAndChecks) {
     EXPECT_EQ(mountOptions("exfat", false), "dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002");
     EXPECT_EQ(mountOptions("exfat", true), "ro,dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002");
     EXPECT_EQ(mountOptions("ext4", false), "noatime,nodev,nosuid,noexec,nosymfollow");
+    // CU-DRIVERS-4: as exFAT's, never the driver's own errors=continue, and never a way round a dirty volume.
+    EXPECT_EQ(mountOptions("ntfs", false),
+              "errors=remount-ro,windows_names,nocase,iocharset=utf8,dirsync,noatime,nodev,nosuid,noexec,nosymfollow,"
+              "uid=1000,gid=1003,fmask=0002,dmask=0002");
+    EXPECT_EQ(mountOptions("ntfs", true), "ro," + mountOptions("ntfs", false));
+    EXPECT_FALSE(hasMountOption(mountOptions("ntfs", false), "force"));
     // Every drive is nosuid and nodev (the syscall mounter adds both again, W8-IDMAP-13).
-    for (const char* fs : {"vfat", "exfat", "ext4"}) {
+    for (const char* fs : {"vfat", "exfat", "ntfs", "ext4"}) {
         for (bool ro : {false, true}) {
             EXPECT_TRUE(hasMountOption(mountOptions(fs, ro), "nosuid")) << fs;
             EXPECT_TRUE(hasMountOption(mountOptions(fs, ro), "nodev")) << fs;
@@ -307,6 +323,9 @@ TEST(Classify, MountOptionsAndChecks) {
     f.type = "ext4";
     EXPECT_TRUE(fsckNeeded(f, false));   // e2fsck looks at the state itself
     EXPECT_FALSE(fsckNeeded(f, true));
+    f.type = "ntfs";                     // there is no program that checks it
+    f.dirty = true;
+    EXPECT_FALSE(fsckNeeded(f, false));
 }
 
 // --- the manager ---------------------------------------------------------------------------------
@@ -716,6 +735,155 @@ TEST(VolumeManager, AFailedCheckIsShownAndNotMounted) {
     m.onRemoved("mmcblk2p1");
     a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "AAAA-0001"), bootCard());
     EXPECT_EQ(count(a, VolActKind::Fsck), 1);
+}
+
+// CU-DRIVERS-4.
+constexpr const char* kNtfsId = "01D7A5B2C3E4F506";
+
+TEST(VolumeManager, ACleanNtfsDriveIsMountedWritableAsAnExfatOne) {
+    VolumeManager m;
+    const std::vector<VolAction> a = m.onDevice(usbPart("sda1", "ntfs", kNtfsId), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].fs, "ntfs");
+    EXPECT_EQ(a[0].mountPoint, std::string("/storage/") + kNtfsId);
+    EXPECT_EQ(a[0].options, mountOptions("ntfs", false));
+    EXPECT_FALSE(a[0].forNano);
+    m.onMountDone("sda1", true, "");
+    json::Value v = m.toJson()["volumes"][size_t{0}];
+    EXPECT_EQ(v["state"].asString(), "mounted");
+    EXPECT_EQ(v["fs"].asString(), "ntfs");
+    EXPECT_FALSE(v["read_only"].asBool());
+    EXPECT_EQ(v.find("read_only_why"), nullptr);
+}
+
+TEST(VolumeManager, AnUncleanNtfsDriveIsMountedReadOnlyAndSaysWhy) {
+    VolumeManager m;
+    BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+    d.fs.dirty = true;
+    const std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);   // no check: nothing here can repair it
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].options, mountOptions("ntfs", true));
+    m.onMountDone("sda1", true, "", Ownership::None, ReadOnlyWhy::Unclean);
+    json::Value v = m.toJson()["volumes"][size_t{0}];
+    EXPECT_EQ(v["state"].asString(), "mounted");
+    EXPECT_TRUE(v["read_only"].asBool());
+    EXPECT_EQ(v["read_only_why"].asString(), "unclean");
+}
+
+TEST(VolumeManager, AnNtfsDriveWithAHibernatedWindowsIsReadOnlyAndSaysWhy) {
+    // The volume itself is clean, and the driver finds Windows' memory on it as it mounts.
+    for (bool dirty : {false, true}) {
+        VolumeManager m;
+        BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+        d.fs.dirty = dirty;
+        m.onDevice(d, bootCard());
+        m.onMountDone("sda1", true, "", Ownership::None, ReadOnlyWhy::Hibernated);
+        json::Value v = m.toJson()["volumes"][size_t{0}];
+        EXPECT_TRUE(v["read_only"].asBool());
+        EXPECT_EQ(v["read_only_why"].asString(), "hibernated");
+    }
+}
+
+TEST(VolumeManager, AWriteProtectedNtfsStickIsNotBlamedOnWindows) {
+    VolumeManager m;
+    BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+    d.readOnly = true;
+    d.fs.dirty = true;
+    const std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].options, mountOptions("ntfs", true));
+    m.onMountDone("sda1", true, "", Ownership::None, ReadOnlyWhy::Unclean);
+    json::Value v = m.toJson()["volumes"][size_t{0}];
+    EXPECT_TRUE(v["read_only"].asBool());
+    EXPECT_EQ(v.find("read_only_why"), nullptr);
+}
+
+TEST(VolumeManager, AnNtfsDriveInUseIsNotCalledUnclean) {
+    // The driver marks the volume while it is mounted for writing, and the kernel says "change" for it.
+    VolumeManager m;
+    BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+    m.onDevice(d, bootCard());
+    m.onMountDone("sda1", true, "");
+    m.takeChanged();
+    d.fs.dirty = true;
+    EXPECT_TRUE(m.onDevice(d, bootCard()).empty());
+    EXPECT_FALSE(m.takeChanged());
+    EXPECT_FALSE(m.byId(kNtfsId)->readOnly);
+
+    VolumeManager respawned;
+    respawned.adoptMounted("sda1", kNtfsId);
+    EXPECT_TRUE(respawned.onDevice(d, bootCard()).empty());
+    EXPECT_FALSE(respawned.byId(kNtfsId)->readOnly);
+
+    VolumeManager respawnedReadOnly;
+    respawnedReadOnly.adoptMounted("sda1", kNtfsId, Ownership::None, ReadOnlyWhy::Hibernated);
+    EXPECT_TRUE(respawnedReadOnly.onDevice(d, bootCard()).empty());
+    EXPECT_TRUE(respawnedReadOnly.byId(kNtfsId)->readOnly);
+    EXPECT_EQ(respawnedReadOnly.byId(kNtfsId)->readOnlyWhy, ReadOnlyWhy::Hibernated);
+}
+
+TEST(VolumeManager, AnNtfsMountTakesItsTimeAndIsKnownByItsJob) {
+    VolumeManager m;
+    BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+    std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    const int first = a[0].job;
+    EXPECT_GT(first, 0);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Checking);
+    EXPECT_TRUE(m.mountAwaited("sda1", first));
+    EXPECT_FALSE(m.mountAwaited("sda1", first + 1));
+    EXPECT_FALSE(m.mountAwaited("sdb1", first));
+    // The driver marks the volume while the mount is under way: it is not unclean for that.
+    d.fs.dirty = true;
+    EXPECT_TRUE(m.onDevice(d, bootCard()).empty());
+    EXPECT_FALSE(m.byId(kNtfsId)->readOnly);
+
+    // Pulled and put in again: the first mount's end is not the second one's.
+    m.onRemoved("sda1");
+    EXPECT_FALSE(m.mountAwaited("sda1", first));
+    d.fs.dirty = false;
+    a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_NE(a[0].job, first);
+    EXPECT_FALSE(m.mountAwaited("sda1", first));
+    EXPECT_TRUE(m.mountAwaited("sda1", a[0].job));
+    m.onMountDone("sda1", true, "");
+    EXPECT_FALSE(m.mountAwaited("sda1", a[0].job));
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Mounted);
+}
+
+TEST(VolumeManager, OnlyAnNtfsMountHasAJob) {
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    if (a[0].kind == VolActKind::Fsck) a = m.onFsckDone(a[0].job, 0);
+    ASSERT_EQ(count(a, VolActKind::Mount), 1);
+    EXPECT_EQ(a.back().job, 0);
+}
+
+TEST(VolumeManager, AnNtfsDriveIsEjectedAsAnyOther) {
+    VolumeManager m;
+    m.onDevice(usbPart("sda1", "ntfs", kNtfsId), bootCard());
+    m.onMountDone("sda1", true, "");
+    std::vector<VolAction> a;
+    std::string err;
+    EXPECT_TRUE(m.eject(kNtfsId, &a, &err)) << err;
+    EXPECT_EQ(count(a, VolActKind::Unmount), 1);
+}
+
+TEST(VolumeManager, ABitlockerDriveIsNeverMounted) {
+    VolumeManager m;
+    EXPECT_TRUE(m.onDevice(usbPart("sda1", "bitlocker", ""), bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Unsupported);
+    EXPECT_NE(m.toJson()["volumes"][size_t{0}]["error"].asString().find("BitLocker"), std::string::npos);
+}
+
+TEST(VolumeManager, TheBootCardsGamesDriveIsNeverNtfs) {
+    VolumeManager m;
+    EXPECT_TRUE(m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "ntfs", kNtfsId), bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "mmcblk1p5"), VolState::Unsupported);
 }
 
 TEST(VolumeManager, NoFilesystemOrNoSerial) {

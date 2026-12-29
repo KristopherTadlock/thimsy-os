@@ -362,7 +362,7 @@ class ArcDeviceTest(unittest.TestCase):
     def test_the_arc_d_loads_the_chips_drivers(self):
         d = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
         self.assertTrue(d["bluetooth"])
-        self.assertEqual(d["modules"], ["panfrost", "rtw88_8821cs", "hci_uart"])
+        self.assertEqual(d["modules"], ["panfrost", "goodix_ts", "pwrseq_simple", "rtw88_8821cs", "hci_uart"])
         s = json.loads((LINUX / "board" / "rk3566" / "devices" / "anbernic-rg-arc-s.json").read_text(encoding="utf-8"))
         self.assertFalse(s["bluetooth"])
         self.assertEqual(s["modules"], ["panfrost"])
@@ -388,14 +388,15 @@ class ArcDeviceTest(unittest.TestCase):
         for opt, val in (("CONFIG_RTW88_8821CS", "m"), ("CONFIG_BT_HCIUART", "m"), ("CONFIG_BT_HCIUART_RTL", "y"),
                          ("CONFIG_BT_HCIUART_3WIRE", "y"), ("CONFIG_SERIAL_DEV_BUS", "y"),
                          ("CONFIG_SERIAL_DEV_CTRL_TTYPORT", "y"), ("CONFIG_CFG80211", "y"),
-                         ("CONFIG_PWRSEQ_SIMPLE", "y"), ("CONFIG_MMC_DW_ROCKCHIP", "y")):
+                         ("CONFIG_PWRSEQ_SIMPLE", "m"), ("CONFIG_MMC_DW_ROCKCHIP", "y")):
             self.assertEqual(want.get(opt), val, opt)
         crit = (LINUX / "tools" / "thimsy-import" / "kernel-critical.d" / "wifi-bt.conf").read_text(encoding="utf-8")
         self.assertIn("[RK3566]", crit)
         # ROCKNIX's RK3566 config, as imported, already has each one
         base = (LINUX / "gpl" / "generated" / "rk3566" / "linux" / "config").read_text(encoding="utf-8")
         for opt, val in want.items():
-            self.assertIn("%s=%s\n" % (opt, val), base, opt)
+            # The power sequence is built in there; ours is a module that loads after the menu (BOOT-1S 1.3).
+            self.assertIn("%s=%s\n" % (opt, "y" if opt == "CONFIG_PWRSEQ_SIMPLE" else val), base, opt)
 
     def test_the_device_tree_describes_both_halves(self):
         # Mainline's rgxx3 dtsi (included by the ARC's) has the SDIO node and the Bluetooth node;

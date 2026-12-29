@@ -5,7 +5,7 @@ Merges a device's input nodes into one virtual pad, `Thimsy Gamepad` (bus virtua
 (`linux/schema/device.schema.json`), and feeds every external pad into its player's device: that one
 for player 1, `Thimsy Player 2` to `Thimsy Player 16` for the others (`docs/linux/controls.md` 4,
 OA-85). Design: `docs/linux/IMPLEMENTATION.md` F.2, decisions D23, I12, I13. Installed as
-`/usr/bin/thimsy-padd`; `S02padd` starts it at boot.
+`/usr/bin/thimsy-padd`; `S01padd` starts it at boot.
 
 What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are player 1's only):
 

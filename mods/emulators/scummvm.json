@@ -13,6 +13,13 @@
   "bios": [
     {"slot": "scummvm", "dir": "/storage/.local/share/scummvm/extra"}
   ],
+  "storage": {"card_folder": "scummvm"},
+  "files": {
+    "shared": [
+      {"base": "share", "rel": "saves", "class": "saves"},
+      {"base": "share", "rel": "extra", "class": "bios"}
+    ]
+  },
   "launch": {
     "linux": [
       {
@@ -60,7 +67,7 @@
   "notes": [
     "{file.content} is the game's target, the first line of its .scummvm file (NanoScummvmList.h).",
     "Rotation (CU-APPS-TURN-5): Thimsy's SDL turns the window, ScummVM's menus and GMM included. ScummVM's own rotation_mode turned the picture too, but it takes the mouse and the touchscreen in the panel's axes, so a mouse went sideways and a touch landed a quarter turn away. It is written as 0 before each launch: the images before this left a turn there. A game's own rotation_mode in its section still wins (ScummVM's engine reads it).",
-    "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file); its savepath is pointed at the card's scummvm/saves/ by the per-device sync (PCFG-B).",
+    "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file). It names no savepath: ScummVM's own default, /storage/.local/share/scummvm/saves, is a link to the card's emulator_config/scummvm/saves, and extra beside it is one too (files.shared, CU-CARD-FILES). A savepath the user sets is used as it is.",
     "On a handheld without sticks (THIMSY_PAD_STICKS=0, from device.json's pad.sticks) the D-pad moves the pointer by default and A clicks, in the launcher, its dialogs and the pointer games; games played with directions keep it (linux/gpl/patches/scummvm 0001, CU-ARCD-PAD-MENUS-1); a binding of the user's own is kept.",
     "The \"app\" entry starts ScummVM's launcher with no game, for its Applications entry (parity item 19, Q6)."
   ]

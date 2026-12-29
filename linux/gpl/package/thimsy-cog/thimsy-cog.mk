@@ -9,7 +9,7 @@
 # control, and Thimsy's patches (linux/gpl/patches/thimsy-cog/0.18.5/, MIT:
 # keys, Nano's keyboard, process/memory, tabs, input devices that may only be
 # read, the pointer, the wheel, frame pacing, memory limits, mobile pages and
-# the ad filter), which Buildroot applies itself:
+# the ad filter, folders and a small page cache), which Buildroot applies itself:
 # BR2_GLOBAL_PATCH_DIR's <package>/<version>/. It installs cog-start, the
 # keyboard layout it names (xkb/, Thimsy's own), the list patch 0010 blocks
 # (block-ads.json, Thimsy's own too) and the web-browser feature marker

@@ -9,7 +9,7 @@
 // The first form reads what LIST names into the kernel's page cache, in LIST's order, so that Nano and
 // its libraries find their pages in memory. It gives way to the rest of the start: its own work runs at
 // the lowest CPU priority (SCHED_IDLE), its requests ask for the idle I/O class, and it has one request of
-// at most 128 KiB on its way at any moment. Unpacking what it reads is not at that priority: EROFS does
+// at most 1 MiB on its way at any moment. Unpacking what it reads is not at that priority: EROFS does
 // that in the kernel, mostly in a worker of high priority, while this waits. S00base starts it as the
 // start's first action, before any mount, and nothing ever waits for it: a missing list, a file that has
 // gone or changed, or no program at all only means that the start is as slow as without it.
@@ -17,7 +17,7 @@
 // SCHED_IDLE is not enough by itself: the kernel shares a core between sessions first
 // (CONFIG_SCHED_AUTOGROUP), and Nano has one of its own, so a lone idle program in another one would get
 // that session's full share. So this makes itself a session too and gives it the least weight there is
-// (nice 19 in /proc/self/autogroup: 15 against 1024), as soon as /proc is mounted.
+// (thimsy/session_weight.h), as soon as /proc is mounted.
 //
 // It ends when the list does, when FILE of --until starts with "1" (the menu is on the screen), at the
 // first read error (a failing card: its retries would hold up Nano's own reads), or after --limit seconds
@@ -34,9 +34,10 @@
 // if DIR exists.
 //
 // The second form runs PROGRAM at the same low priorities, for work the start does beside Nano's
-// (S03modules' radio drivers), until the file WANTED is there: from then on something waits for PROGRAM,
+// (D12drivers' modules), until the file WANTED is there: from then on something waits for PROGRAM,
 // and it has the usual priorities, so that a busy game cannot starve it. It exits as PROGRAM does (128 and
-// the signal's number when one ended it), 127 when PROGRAM cannot be started.
+// the signal's number when one ended it), 127 when PROGRAM cannot be started. WANTED "-": nothing waits for
+// PROGRAM, and it keeps the low priorities to its end (D61ports' copy).
 //
 // C's library alone, linked without C++'s: this has to be on its way before it reads what others need.
 #include <dirent.h>
@@ -50,14 +51,17 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "thimsy/session_weight.h"
+
 namespace {
 
-constexpr size_t kPiece = 128 * 1024;
-constexpr int kLookEvery = 8;          // pieces between two looks at --until
+constexpr size_t kBuffer = 64 * 1024;
+constexpr int kBuffers = 16;           // of them in one request: 1 MiB
 constexpr long kWaitStepNs = 20000000;
 constexpr int kDirDepth = 2;
 constexpr int kIoIdle = 3 << 13;       // linux/ioprio.h: IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0)
@@ -69,13 +73,12 @@ struct State {
     const char* until = nullptr;
     double deadline = 0;
     bool grouped = false;              // the session's weight is set, or there is none to set
-    int pieces = 0;
     long files = 0, missing = 0;
     unsigned long long bytes = 0;
     const char* ended = nullptr;       // why it stopped before the list's end
 };
 
-char gBuffer[kPiece];
+char gBuffer[kBuffer];
 
 double secondsUp() {
     struct timespec t;
@@ -96,25 +99,18 @@ bool ownSession() {
     return setsid() != -1 || getsid(0) == getpid();
 }
 
-// The weight of the session of the process pid ("self" or a number), as a nice value. True when there is
-// nothing more to do: it is set, or this kernel has no such groups. False while /proc is not mounted.
-bool weighSession(const char* root, const char* pid, const char* nice) {
+// This process's session gets the least weight. True when there is nothing more to do: it is set, or this
+// kernel has no such groups. False while /proc is not mounted.
+bool weighSession(const char* root) {
+    if (thimsy::setSessionNice(root, "self", thimsy::kLeastSessionNice)) return true;
     char path[4096];
-    int n = snprintf(path, sizeof path, "%s/proc/%s/autogroup", root, pid);
-    if (n <= 0 || static_cast<size_t>(n) >= sizeof path) return true;
-    const int fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        const ssize_t w = write(fd, nice, strlen(nice));
-        (void)w;   // refused: the priorities above are what is left
-        close(fd);
-        return true;
-    }
-    *strrchr(path, '/') = '\0';
-    return access(path, F_OK) == 0;
+    const int n = snprintf(path, sizeof path, "%s/proc/self", root);
+    // There, but refused or without the file: the priorities are what is left.
+    return n <= 0 || static_cast<size_t>(n) >= sizeof path || access(path, F_OK) == 0;
 }
 
 bool over(State& s) {
-    if (!s.grouped) s.grouped = weighSession(s.root, "self", "19");
+    if (!s.grouped) s.grouped = weighSession(s.root);
     if (s.ended) return true;
     if (secondsUp() >= s.deadline) {
         s.ended = "the time was up";
@@ -151,10 +147,17 @@ unsigned long long readPart(State& s, int at, const char* path, unsigned long lo
     posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
     unsigned long long done = 0;
     while (length == 0 || done < length) {
-        if (++s.pieces % kLookEvery == 0 && over(s)) break;
-        size_t want = kPiece;
-        if (length != 0 && length - done < want) want = static_cast<size_t>(length - done);
-        const ssize_t n = pread(fd, gBuffer, want, static_cast<off_t>(offset + done));
+        if (done != 0 && over(s)) break;
+        // One request, and every part of it into the same buffer: nobody looks at what was read, and a
+        // small buffer stays in the CPU's cache.
+        struct iovec parts[kBuffers];
+        int count = 0;
+        for (size_t asked = 0; count < kBuffers && (length == 0 || done + asked < length); asked += kBuffer) {
+            const unsigned long long left = length == 0 ? kBuffer : length - done - asked;
+            parts[count].iov_base = gBuffer;
+            parts[count++].iov_len = left < kBuffer ? static_cast<size_t>(left) : kBuffer;
+        }
+        const ssize_t n = preadv(fd, parts, count, static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) s.ended = kReadError;
         if (n <= 0) break;
@@ -253,6 +256,11 @@ int become(char** argv) {
 // starved program could not raise itself. It stops itself once it has its own session, so that nothing it
 // still does on its own can undo a raise.
 int run(const char* root, const char* wanted, char** argv) {
+    if (strcmp(wanted, "-") == 0) {   // nothing ever waits for it, so nobody has to raise it
+        if (ownSession()) weighSession(root);
+        setPriorities(0, true);
+        return become(argv);
+    }
     if (access(wanted, F_OK) == 0) return become(argv);
     signal(SIGCHLD, SIG_DFL);   // ignored, there would be no exit status
     sigset_t child, before;
@@ -262,7 +270,7 @@ int run(const char* root, const char* wanted, char** argv) {
     const pid_t pid = fork();
     if (pid <= 0) {
         if (pid == 0) {
-            if (ownSession()) weighSession(root, "self", "19");
+            if (ownSession()) weighSession(root);
             raise(SIGSTOP);
         }
         sigprocmask(SIG_SETMASK, &before, nullptr);
@@ -280,7 +288,7 @@ int run(const char* root, const char* wanted, char** argv) {
         if (r == 0) {
             char number[16];
             snprintf(number, sizeof number, "%d", static_cast<int>(pid));
-            weighSession(root, number, "0");
+            thimsy::setSessionNice(root, number, 0);
             setPriorities(pid, false);
             while ((r = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
         }

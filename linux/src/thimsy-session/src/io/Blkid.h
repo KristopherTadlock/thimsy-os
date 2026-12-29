@@ -3,9 +3,17 @@
 //
 // Reads what the volume policy needs straight from the media, with no libblkid: the partition
 // table (GPT entries' type GUIDs and names, or MBR types) and the filesystem's type, serial, label
-// and dirty flags for exFAT, FAT12/16/32 and ext2/3/4. Serials are printed as util-linux and
-// Android's blkid print them: FAT and exFAT "XXXX-XXXX" (upper case), ext4 the UUID in lower case
-// with dashes.
+// and dirty flags for exFAT, FAT12/16/32, NTFS and ext2/3/4. Serials are printed as util-linux and
+// Android's blkid print them: FAT and exFAT "XXXX-XXXX" (upper case), NTFS sixteen hex digits (upper
+// case), ext4 the UUID in lower case with dashes.
+//
+// NTFS (CU-DRIVERS-4): "dirty" is anything that says Windows, or whatever wrote last, was not done with the
+// volume: its dirty flag and the others the kernel's driver takes for a reason not to write, a journal
+// ($LogFile) that is still open, which that driver does not look at, and any of the three that cannot be
+// read or understood. Such a volume is mounted read-only.
+//
+// A volume locked with BitLocker is known by its own signature and is "bitlocker": the To Go form for USB
+// drives looks like a FAT drive, with Windows' reader program on it, and must not be written to as one.
 //
 // The parsers take a Reader, so tests feed them images built in memory.
 #pragma once
@@ -61,9 +69,13 @@ bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSec
 enum class DeviceHold { Free, Held, Unknown };
 DeviceHold deviceHold(const std::string& node);
 
-// Fills fs with the first filesystem recognised (exFAT, FAT, ext). False when none is.
+// Fills fs with the first filesystem recognised (BitLocker, exFAT, NTFS, FAT, ext). False when none is.
 bool probeFs(const Reader& r, FsInfo* fs);
 bool probeFsFile(const std::string& node, FsInfo* fs);
+// Whether Windows is hibernated on the NTFS volume mounted at root, as the kernel's driver decides it (which
+// then mounts read-only and says so only in the kernel's log): hiberfil.sys is there and is shorter than
+// 4 KiB, or its first 4 KiB are not all zero.
+bool windowsHibernated(const std::string& root);
 
 // Standard CRC-32 (zlib's), as GPT uses.
 uint32_t crc32(const void* data, size_t len, uint32_t crc = 0);

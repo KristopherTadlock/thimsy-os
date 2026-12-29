@@ -5,7 +5,7 @@
 //
 //   thimsy-update check FILE     is the file for this unit, and whole? (reads every image)
 //   thimsy-update apply FILE     write it into the spare halves and start a trial boot
-//   thimsy-update commit         at Nano's first frame on a trial boot: make it the card's system
+//   thimsy-update commit         on a trial boot that has proved itself: make it the card's system
 //   thimsy-update settle         at Nano's first frame on any other boot: clear a failed trial
 //   thimsy-update status         the card's halves and the record, as key=value lines
 //

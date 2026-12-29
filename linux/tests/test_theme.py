@@ -7,7 +7,7 @@ export before assets.list filters it. Its "build" step runs here on a small
 fixture (a stand-in theme zip and fonts; no download), with the repository's
 console pictures, and the result goes through the committed assets.list.
 mods/nano-theme.props holds the theme settings: Android writes its lines into
-build.prop, Linux installs it as persist-defaults.props, which S01props hands
+build.prop, Linux installs it as persist-defaults.props, which S02props hands
 to thimsy-prop boot --defaults (OA-35).
 
 The script needs bash and unzip: on Windows Git for Windows' bash.exe (never
@@ -129,10 +129,14 @@ def theme_files() -> Dict[str, str]:
         "_inc/images/space.png": "png", "_inc/sounds/nav.wav": "wav",
         "_inc/systems/images/quake.webp": "the theme's quake", "_inc/systems/images/nes.webp": "nes",
         "_inc/systems/images/ports.webp": "the theme's ports",
+        "_inc/systems/images/androidapps.webp": "the theme's phones",
         "_inc/systems/metadata-global/quake.xml": meta_xml("FF0000"),
         "_inc/systems/metadata-global/moonlight.xml": meta_xml("00FF00"),
         "_inc/systems/metadata-global/ports.xml": meta_xml("0000FF"),
         "_inc/systems/metadata-global/nes.xml": meta_xml("123456"),
+        "_inc/systems/metadata-global/androidapps.xml": meta_xml("5A9035"),
+        "_inc/systems/metadata-global/auto-lastplayed.xml":
+            "<theme><variables><systemName>Last Played</systemName></variables></theme>\n",
         "_inc/systems/metadata-custom/nes.xml": "<theme/>\n",
     }
 
@@ -208,7 +212,8 @@ class ColorfulThemeScript(unittest.TestCase):
         self.assertEqual(text(got["aspect-ratio-4-3.xml"]), LAYOUT_43[:LAYOUT_43.index("      <image")]
                          + LAYOUT_43[LAYOUT_43.index("   </view>"):])
         self.assertEqual([f for f in got if "icon-arrow-" in f], [])
-        # This project's pictures and metadata, the Quake and Ports pictures in place of the theme's.
+        # This project's pictures and metadata, its own in place of the theme's for
+        # Quake, Ports and Applications (that one's metadata too).
         for kind in ("images", "metadata-global", "metadata-custom"):
             for p in sorted((PICTURES / kind).iterdir()):
                 self.assertEqual(got["_inc/systems/%s/%s" % (kind, p.name)], p.read_bytes(), p.name)
@@ -222,6 +227,9 @@ class ColorfulThemeScript(unittest.TestCase):
                 if tag != "why":
                     self.assertIn("<%s>%s</%s>" % (tag, value, tag), meta)
         self.assertIn("<systemColor>123456</systemColor>", text(got["_inc/systems/metadata-global/nes.xml"]))
+        # Recently Played has Nano's title, in Nano's language.
+        self.assertEqual(text(got["_inc/systems/metadata-global/auto-lastplayed.xml"]),
+                         "<theme><variables><systemName>${system.fullName}</systemName></variables></theme>\n")
         readme = text(got["README.md"])
         self.assertTrue(readme.startswith("# Colorful (Simplified)\n\nCC BY-NC-SA 2.0.\n\n## Changes in Thimsy OS\n"))
         self.assertIn("`_inc/systems/THIMSY-PICTURES-LICENSE.txt`", readme)
@@ -358,8 +366,8 @@ class SharedWithAndroid(unittest.TestCase):
         mk = (LINUX / "package/thimsy-data/thimsy-data.mk").read_text(encoding="utf-8")
         self.assertRegex(mk, r"\$\(INSTALL\) -D -m 0644 \$\(@D\)/\.thimsy-defaults/nano-theme\.props \\\n"
                              r"\t\t\$\(TARGET_DIR\)/usr/share/thimsy/persist-defaults\.props")
-        # S01props hands the file to thimsy-prop boot, which seeds the store (OA-35).
-        s01 = (LINUX / "board/common/rootfs-overlay/etc/init.d/S01props").read_text(encoding="utf-8")
+        # S02props hands the file to thimsy-prop boot, which seeds the store (OA-35).
+        s01 = (LINUX / "board/common/rootfs-overlay/etc/init.d/S02props").read_text(encoding="utf-8")
         self.assertIn('--defaults "$R/usr/share/thimsy/persist-defaults.props"', s01)
         self.assertNotIn("persist_defaults", s01)
 

@@ -26,6 +26,15 @@ if [ -z "$BUILD_TARGET" ]; then
 	BUILD_TARGET=${BUILD_TARGET##*/output-}
 fi
 DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
+# Test cards for the faster start's checks (docs/linux/DECISIONS.md, CU-BOOT-1S-KERNEL): take
+# the "#" off a line here and commit; a card made without it is as before. The first runs the
+# power chip's bus at 400 kHz, only to compare the chips' registers and voltages with those of
+# a card without it. The second makes the boot slot's first tuning sweep fail (2: the full one
+# after it too), and the card must start all the same. The third wakes the RG Arc's panel with
+# short waits, for the filmed test (patch 0124).
+#DEV_BOOTARGS="$DEV_BOOTARGS i2c_rk3x.bus_hz=400000"
+#DEV_BOOTARGS="$DEV_BOOTARGS dw_mmc_rockchip.fail_sweeps=1"
+#DEV_BOOTARGS="$DEV_BOOTARGS panel_sitronix_st7701.rg_arc_short_waits=1"
 
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do
@@ -37,8 +46,8 @@ done
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"
 
 # THIMSY_PANEL_CONSOLE=1 (linux/build.sh hands it in): a test card for a start
-# that stops before init, such as a root the kernel does not find ("rootwait"
-# waits for it for ever, with a black panel and no log on the card). It shows
+# that stops before init, such as a root the kernel does not find ("rootwait=15"
+# ends in a restart, with a black panel and no log on the card). It shows
 # the kernel's text on the panel: tty0 as well, and fbcon takes the panel at
 # once instead of at the first text (linux.d/bootscreen.fragment). The serial
 # port stays last, so /dev/console and the login stay there. Release cards

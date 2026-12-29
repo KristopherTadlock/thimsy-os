@@ -1840,6 +1840,49 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
     }
 }
 
+// What the shipped emulators keep on the card, and where (LIBRARY-FORMAT.md 4.15; CU-CARD-FILES): the card's
+// side is what Android's build of each reads, the other side is where the Linux build writes.
+TEST_F(ShippedDefinitions, SavesAreInAndroidsFoldersOnTheCard) {
+    std::set<std::string> got;
+    for (const emudefs::Definition& d : loaded.defs)
+        for (const emudefs::SharedFiles& f : d.shared)
+            got.insert(f.local + (f.pattern.empty() ? "" : "/" + f.pattern) + (f.link ? " -> " : " => ") + d.cardFolder +
+                       (f.card.empty() ? "" : "/" + f.card) + (f.whole ? " whole" : ""));
+    const std::set<std::string> want = {
+            "/storage/.config/ppsspp/PSP/SAVEDATA -> ppsspp/PSP/SAVEDATA whole",
+            "/storage/.config/ppsspp/PSP/PPSSPP_STATE -> ppsspp/PSP/PPSSPP_STATE",
+            "/storage/.config/ppsspp/PSP/GAME -> ppsspp/PSP/GAME whole",
+            "/storage/.config/ppsspp/PSP/Cheats -> ppsspp/PSP/Cheats",
+            "/storage/.config/ppsspp/PSP/TEXTURES -> ppsspp/PSP/TEXTURES whole",
+            "/storage/.config/ppsspp/PSP/flash0/font -> ppsspp/PSP/flash0/font",
+            "/storage/.local/share/flycast/data => flycast/data",
+            "/storage/.local/share/flycast -> flycast/data",
+            "/storage/.local/share/scummvm/saves -> scummvm/saves",
+            "/storage/.local/share/scummvm/extra -> scummvm/extra",
+            "/storage/.config/yabasanshiro2/states => yabasanshiro2/states",
+            "/storage/.config/yabasanshiro2/bios => yabasanshiro2/bios",
+            "/storage/.config/yabasanshiro2/*.ram => yabasanshiro2",
+            "/storage/.local/share/mupen64plus/save -> mupen64plus/save",
+            "/storage/.config/retroarch/saves -> retroarch/saves",
+            "/storage/.config/retroarch/states -> retroarch/states",
+            "/storage/.config/retroarch/cheats -> retroarch/cheats",
+            "/storage/.config/retroarch/screenshots -> retroarch/screenshots",
+            "/storage/.config/retroarch/system => retroarch/system",
+            "/storage/.config/seedlessds/user/backup -> seedlessds",
+            "/storage/.config/seedlessds/user/savestates -> seedlessds",
+            "/storage/.config/seedlessds/system -> seedlessds/system"};
+    EXPECT_EQ(got, want);
+    const emudefs::Definition* joey = emudefs::byId(loaded.defs, "joey64");   // told the card; it has its own folder
+    ASSERT_TRUE(joey != nullptr);
+    EXPECT_EQ(joey->cardFolder, "joey64");
+    // Settings never move: no emulator's settings file is in a folder that goes to the card.
+    for (const emudefs::Definition& d : loaded.defs)
+        for (const emudefs::SharedFiles& f : d.shared)
+            if (f.pattern.empty()) {
+                EXPECT_NE(d.configMain.compare(0, f.local.size() + 1, f.local + "/"), 0) << f.local;
+            }
+}
+
 // Where Nano writes for the shipped emulators: BIOS files and settings, all on the data partition or
 // the card. A folder misspelt in a definition would leave the emulator without its BIOS.
 TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
@@ -1847,15 +1890,15 @@ TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
     android::nanobios::Layout l;
     nanolinux::biosLayoutFor("/storage/1234-ABCD", loaded.defs, f, root, &l);
     EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
-                              {"flycast", "/storage/.local/share/flycast/data"},
+                              {"flycast", "/storage/1234-ABCD/emulator_config/flycast/data"},
                               {"joey64", "/storage/1234-ABCD/emulator_config/joey64/bios"},
                               {"ppsspp_font", "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font"},
                               {"retroarch", "/storage/1234-ABCD/emulator_config/retroarch/system"},
-                              {"seedlessds", "/storage/.config/seedlessds/system"},
-                              {"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}}));
+                              {"seedlessds", "/storage/1234-ABCD/emulator_config/seedlessds/system"},
+                              {"yabasanshiro2", "/storage/1234-ABCD/emulator_config/yabasanshiro2/bios"}}));
     nanolinux::biosLayoutFor("", loaded.defs, f, root, &l);
     EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
-                              {"flycast", "/storage/.local/share/flycast/data"},
+                              {"flycast", "/storage/.local/share/flycast"},
                               {"joey64", "/storage/.local/share/joey64/files/bios"},
                               {"ppsspp_font", "/storage/.config/ppsspp/PSP/flash0/font"},
                               {"retroarch", "/storage/.config/retroarch/system"},

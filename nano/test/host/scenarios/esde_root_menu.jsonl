@@ -1,0 +1,45 @@
+# CU-ESDE-ROOT: Back at the ES-DE platforms list opens Minima's root menu on Game. The Quick Menu opened and
+# closed there comes back to it, and Game leads back to the platforms list: Start opens ES-DE's own menu, which
+# only the ES-DE home has (in the root menu Start only leaves it). Applications opened there by the function button
+# and Start, with a Quick Menu opened and closed over it, closes to the root menu too, not to Minima's Game list.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/data/system/packages.list": "org.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\n", "/data/system/nano_app_labels.txt": "org.test.bapp|Bapp\n"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "B", "note": "the root menu, on Game"}
+{"wait_ms": 500}
+{"press": "MODE", "note": "the Quick Menu"}
+{"wait_ms": 500}
+{"press": "MODE", "note": "closed: the root menu again, on Game"}
+{"wait_ms": 500}
+{"events": [["KEY", "MODE", 1], ["SYN", "REPORT", 0]], "note": "the function button and Start: Applications"}
+{"wait_ms": 200}
+{"events": [["KEY", "START", 1], ["SYN", "REPORT", 0]]}
+{"wait_ms": 200}
+{"events": [["KEY", "START", 0], ["SYN", "REPORT", 0]]}
+{"wait_ms": 200}
+{"events": [["KEY", "MODE", 0], ["SYN", "REPORT", 0]]}
+{"wait_ms": 500}
+{"press": "MODE", "note": "the Quick Menu over it"}
+{"wait_ms": 500}
+{"press": "MODE", "note": "closed: Applications again"}
+{"wait_ms": 500}
+{"events": [["KEY", "MODE", 1], ["SYN", "REPORT", 0]], "note": "closed: the root menu, on Game"}
+{"wait_ms": 200}
+{"events": [["KEY", "START", 1], ["SYN", "REPORT", 0]]}
+{"wait_ms": 200}
+{"events": [["KEY", "START", 0], ["SYN", "REPORT", 0]]}
+{"wait_ms": 200}
+{"events": [["KEY", "MODE", 0], ["SYN", "REPORT", 0]]}
+{"wait_ms": 500}
+{"press": "A", "note": "Game: the platforms list"}
+{"wait_ms": 500}
+{"press": "START", "note": "the ES-DE menu, on its first row"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "wraps to Thimsy Settings, the last row"}
+{"wait_ms": 200}
+{"press": "DPAD_UP", "note": "Applications, the row above it"}
+{"wait_ms": 200}
+{"press": "A", "note": "the grid"}
+{"wait_ms": 500}
+{"press": "A"}
+{"expect_launch": {"kind": "Package", "package": "org.test.bapp"}, "within_ms": 15000}

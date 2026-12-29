@@ -102,8 +102,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `devices`: the fake input devices, default one pad: `{"node": "event0", "name": "Thimsy Gamepad",
   "bus": 6, "vendor": 21576, "product": 1, "version": 1, "keys": [names or codes], "abs": [{"code":
   "HAT0X", "min": -1, "max": 1}, ...]}`. FakeEvdev answers Nano's `EVIOCG*` ioctls from it.
-- `display`: `{"width", "height", "refresh_hz", "count", "rotation", "pace"}` (default 1280x720 at
-  60 Hz, one display).
+- `display`: `{"width", "height", "refresh_hz", "count", "rotation", "pace", "late_ring"}` (default 1280x720 at
+  60 Hz, one display; `late_ring`: the first picture is shown before the ring's other buffers are made, as
+  on Linux).
 - `shell`: `{"rules": [{"match": prefix, "exact": bool, "status": 0..255, "stdout": text}],
   "default_status": 127, "unexpected": "fail"|"allow"}`. A command matches the first rule whose
   `match` begins it (equals it, when `exact`). After a scenario's rules come the runner's own
@@ -184,7 +185,8 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 - `events.jsonl`: one JSON object per line, `{"ev": kind, "t_ms": monotonic ms, ...}`. Kinds:
   `start` (pid, config), `splash` (displays, w, h, rotation), `present` (n, slot, w, h, draws),
   `capture` (n, path, ok, w, h), `prop` (key, value: every property write Nano makes), `shell`
-  (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `pong`, `quit_requested`,
+  (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `ring` (op `first` or
+  `rest`, ok: with `late_ring`), `pong`, `quit_requested`,
   `control_error`, `exit` (code), `display` (op, ...: the fake display), `launch` (kind, package,
   core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `setting` (op `put` or
   `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`),
@@ -213,6 +215,9 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `launch_recent_system_emulator.jsonl` | a Recently Played game whose system's emulator was changed since it was played starts with the system's, and Recently Played names that one afterwards |
 | `games_moved_behind_quick_menu.jsonl`, `games_moved_in_collection.jsonl`, `games_moved_under_search.jsonl` | a game the periodic scan finds moves the others in their system's list: A still starts the game the highlight is on, in the list the Quick Menu covered, in an open collection and in the open search (35 s each: the scan's interval) |
 | `esde_apps_moved.jsonl`, `esde_apps_moved_waiting.jsonl` | the Applications grid opened from the ES-DE menu while the list of apps changes: the highlight goes to an app that was just installed, and A starts it; a launch that waits for the boot still starts its own app, and one whose app is removed meanwhile starts nothing |
+| `esde_startup_system.jsonl` | CU-ESDE-ROOT-7: a Startup Menu set to a game system starts the ES-DE home in its own list of that system's games; the home after a game is where that was started |
+| `esde_root_menu.jsonl`, `esde_root_menu_kiosk.jsonl`, `esde_thimsy_settings.jsonl`, `overlay_esde_back.jsonl` | CU-ESDE-ROOT: Back at the ES-DE platforms list and THIMSY SETTINGS open Minima's root menu; Game and Start lead back; the Quick Menu and Applications opened there come back to it; nothing opens in Kiosk Mode; over a game Back at the platforms list resumes it |
+| `esde_recent_platform.jsonl`, `esde_apps_platform.jsonl`, `esde_platform_switches.jsonl`, `esde_recent_empty.jsonl` | CU-ESDE-PLATFORMS: Recently Played and Applications after the systems in the ES-DE platforms list: a game starts as from its own system and the next home is back on it; Applications opens the grid and Back returns to it, and a change of game list passes it over; both switched off in Game Systems, kept over a restart; no Recently Played without a game to show |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
 | `global_shader_parameters.jsonl` | a custom preset's saved values and target (`slang-global-shaders.md` 9, test 12.8): two presets in the cache; Apply To republishes the same bundle with nothing compiled; a slider writes `.shader_params` at each step and the override file on its confirm; another preset and back, each with its own values and target; Reset to Defaults; no preset file written |
@@ -223,6 +228,11 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `esde_store_card_checked.jsonl`, `esde_store_card_out.jsonl` | the store's card is still being checked while another drive with an ES-DE folder is in: the store stays the card's; with the card out, the other folder is the store after 10 s |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
 | `overlay_summon_late.jsonl` | CU-ARCD-20: the record of the summon that raised the Quick Menu reaches the feed after the raise: by its number it is no second press and the menu stays up; the next summon closes it |
+| `overlay_lists_late.jsonl` | CU-QUICK-RAISE-2: over a game the lists of games are read after the Quick Menu's picture, in steps once it has faded in (`sys.gammaos.nano.raise_lists` `in steps`), at once when another category comes up first (`at once`), and before the picture with `persist.gammaos.nano.raise.lists_late` 0 |
+| `overlay_rehearsal.jsonl`, `overlay_rehearsal_esde.jsonl`, `overlay_rehearsal_off.jsonl` | CU-QUICK-RAISE-3: with the menu built behind the app (`sys.thimsy.host.overlay_app_up` 1) the Quick Menu's first picture is drawn unseen (`sys.gammaos.nano.raise_ready` `drawn`): no frame, no show, no pause; the menu then opens on its own level and one Back closes it, in the XMB look and the ES-DE one; parked again in the same look it is not drawn again; not drawn with `persist.gammaos.nano.raise.rehearse` 0 |
+| `overlay_small_set.jsonl`, `overlay_small_set_rest.jsonl`, `overlay_small_set_stays.jsonl`, `overlay_small_set_off.jsonl` | CU-QUICK-RAISE-4: with 160 MB free (`sys.gammaos.nano.raise_ram`, MB said to be free, is for these alone) the Quick Menu's small set is built behind the app and drawn, the rest is not (`sys.gammaos.nano.raise_rest` `built`), and under 120 MB it stays; with room the rest follows and is `given back` alone when the RAM runs short, and Applications open without it; the same in an overlay that outlives the app, as on Android (`sys.thimsy.host.overlay_stays` 1); nothing of it with `persist.gammaos.nano.raise.small_set` 0 |
+| `overlay_memory_kept.jsonl` | CU-QUICK-RAISE-5: with `persist.gammaos.nano.raise.lock_mb` set the menu's memory is locked behind the app by threads, and `sys.gammaos.nano.raise_lock` says how it went (`kept`, `over` or, where a runner may lock nothing, `refused`); no frame for it, and the menu opens |
+| `overlay_press.jsonl` | CU-QUICK-RAISE-6: the function button's press (`sys.thimsy.padd.fn`) reads in what of the menu is out of RAM (`raise_swap`, KB said to be out, is for this one alone): `sys.gammaos.nano.raise_press` `read`, nothing shown; the release opens the menu |
 | `overlay_one_at_a_time.jsonl` | one overlay at a time over a game, the chords as summon records on the menu feed: function + Start opens nothing over the Quick Menu (one Back closes it), the function button nothing over Applications, whose own chord closes it |
 | `overlay_dual_touch_only.jsonl` | Dual Screen with the panel as the second screen (`sys.thimsy.host.second_screen` `panel`): the Quick Menu and Applications are touch-only there, the game is neither paused nor silenced, each closes by its own chord (`qs_summon`, the feed being closed) and opens nothing over the other |
 | `overlay_dual_no_touchscreen.jsonl` | the same on a handheld without a touchscreen (`sys.thimsy.host.touchscreen` 0): never touch-only; the menu is on the main screen, the game paused, Back on the feed closes it |

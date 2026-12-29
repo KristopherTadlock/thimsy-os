@@ -80,14 +80,17 @@ class Steps {
             io_.log(image_ + " is not a file: left alone");
             return Result::Damaged;
         }
-        // A port with no image is in the plain folder, and only PortMaster has a use for a new one. Its
-        // own start is also when the user expects to wait.
-        if (job_.goal != Goal::Browser) return Result::Folder;
+        // Made at the first start of a port or of PortMaster, when the user expects to wait: a port's saves
+        // are on the card from its first game on (CU-CARD-FILES).
+        if (job_.goal == Goal::Attach) return Result::Folder;
         if (job_.parked && io_.hasContents(kPortsDir)) {
             io_.log("a port or PortMaster still runs in the plain folder: it moves in at another start");
             return Result::Folder;
         }
         const Result made = make();
+        // A port starts where it is, in the plain folder, unless that has moved in already.
+        if (made != Result::Mounted && job_.goal == Goal::Port)
+            return io_.kind(image_) == Kind::None ? Result::Folder : made;
         if (made == Result::NoRoom || made == Result::Failed) return folderServes(io_) ? Result::Folder : made;
         return made;
     }

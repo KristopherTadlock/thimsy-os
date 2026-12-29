@@ -656,6 +656,116 @@ const char GAUSS_FRAGMENT_SHADER[] = R"(
 // Shader program initialization
 // ---------------------------------------------------------------------------
 
+// Gives a program that takes uRotation from render()'s upload the panel's turn now: one made late missed
+// that upload.
+static void turnLateProgram(GLuint program, GLint rotation) {
+    if (program == 0) return;
+    glUseProgram(program);
+    glUniformMatrix2fv(rotation, 1, GL_FALSE, sDrmRotMat);
+}
+
+// One of the programs a home may not need (LateProgram, FirstUse).
+void NanoMenu::makeLateProgram(size_t which) {
+    switch (which) {
+    // ES-DE cover FX program: the text vertex shader + the brightness/saturation fragment shader.
+    // Kept separate so the shared text/icon path is untouched (no per-fragment cost on the XMB /
+    // DSi / Minima homes). If it fails to link mEsdeFxProgram stays 0 and drawIconTexFx degrades
+    // to a plain drawIconTex (full brightness/saturation, i.e. the pre-existing behaviour).
+    case kEsdeFxProgram:
+        mEsdeFxProgram = buildProgram("ES-DE image", ESDE_IMAGE_VERTEX_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
+        if (mEsdeFxProgram) {
+            mEsdeFxLocPosition = glGetAttribLocation(mEsdeFxProgram, "aPosition");
+            mEsdeFxLocTexCoord = glGetAttribLocation(mEsdeFxProgram, "aTexCoord");
+            mEsdeFxLocColor    = glGetAttribLocation(mEsdeFxProgram, "aColor");
+            mEsdeFxLocLocal    = glGetAttribLocation(mEsdeFxProgram, "aLocal");
+            mEsdeFxLocTexture  = glGetUniformLocation(mEsdeFxProgram, "uTexture");
+            mEsdeFxLocRotation = glGetUniformLocation(mEsdeFxProgram, "uRotation");
+            mEsdeFxLocSat      = glGetUniformLocation(mEsdeFxProgram, "uSaturation");
+            mEsdeFxLocBright   = glGetUniformLocation(mEsdeFxProgram, "uBrightness");
+            mEsdeFxLocHalf     = glGetUniformLocation(mEsdeFxProgram, "uHalf");
+            mEsdeFxLocRadius   = glGetUniformLocation(mEsdeFxProgram, "uRadius");
+        }
+        break;
+    // Rounded-rect shader (OSK keys).
+    case kRoundProgram:
+        mRoundProgram = buildProgram("rounded rect", ROUND_VERTEX_SHADER, ROUND_FRAGMENT_SHADER);
+        mRoundLocPosition = glGetAttribLocation(mRoundProgram, "aPosition");
+        mRoundLocLocal    = glGetAttribLocation(mRoundProgram, "aLocal");
+        mRoundLocRotation = glGetUniformLocation(mRoundProgram, "uRotation");
+        mRoundLocHalf     = glGetUniformLocation(mRoundProgram, "uHalf");
+        mRoundLocRadius   = glGetUniformLocation(mRoundProgram, "uRadius");
+        mRoundLocInset    = glGetUniformLocation(mRoundProgram, "uInset");
+        mRoundLocColor    = glGetUniformLocation(mRoundProgram, "uColor");
+        break;
+    // Frosted-glass shader (OSK panel).
+    case kGlassProgram:
+        mGlassProgram = buildProgram("glass", GLASS_VERTEX_SHADER, GLASS_FRAGMENT_SHADER);
+        mGlassLocPosition   = glGetAttribLocation(mGlassProgram, "aPosition");
+        mGlassLocLocal      = glGetAttribLocation(mGlassProgram, "aLocal");
+        mGlassLocTexCoord   = glGetAttribLocation(mGlassProgram, "aTexCoord");
+        mGlassLocRotation   = glGetUniformLocation(mGlassProgram, "uRotation");
+        mGlassLocHalf       = glGetUniformLocation(mGlassProgram, "uHalf");
+        mGlassLocRadius     = glGetUniformLocation(mGlassProgram, "uRadius");
+        mGlassLocTexture    = glGetUniformLocation(mGlassProgram, "uTex");
+        mGlassLocTexel      = glGetUniformLocation(mGlassProgram, "uTexel");
+        mGlassLocTint       = glGetUniformLocation(mGlassProgram, "uTint");
+        mGlassLocAlpha      = glGetUniformLocation(mGlassProgram, "uAlpha");
+        mGlassLocTonemap    = glGetUniformLocation(mGlassProgram, "uTonemap");
+        break;
+    // Dual-Kawase downsample program (feeds the frosted-glass panel pass). The
+    // FBO textures themselves are allocated lazily in blurGlassChain() once the
+    // capture size is known.
+    case kGlassDownProgram:
+        mGlassDownProgram = buildProgram("downsample", DOWNSAMPLE_VERTEX_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
+        mGlassDownLocPosition  = glGetAttribLocation(mGlassDownProgram, "aPosition");
+        mGlassDownLocTexCoord  = glGetAttribLocation(mGlassDownProgram, "aTexCoord");
+        mGlassDownLocTexture   = glGetUniformLocation(mGlassDownProgram, "uTex");
+        mGlassDownLocHalfpixel = glGetUniformLocation(mGlassDownProgram, "uHalfpixel");
+        mGlassDownLocOffset    = glGetUniformLocation(mGlassDownProgram, "uOffset");
+        break;
+    // Separable Gaussian program (H + V passes on the 1/8 downsample). If this
+    // ever fails to compile (program == 0), blurGlassChain falls back to the box pyramid.
+    case kGlassGaussProgram:
+        mGlassGaussProgram = buildProgram("Gaussian", GAUSS_VERTEX_SHADER, GAUSS_FRAGMENT_SHADER);
+        mGlassGaussLocPosition = glGetAttribLocation(mGlassGaussProgram, "aPosition");
+        mGlassGaussLocTexCoord = glGetAttribLocation(mGlassGaussProgram, "aTexCoord");
+        mGlassGaussLocTexture  = glGetUniformLocation(mGlassGaussProgram, "uTex");
+        mGlassGaussLocDir      = glGetUniformLocation(mGlassGaussProgram, "uDir");
+        break;
+    // Particle/fx/XMB shaders for NanoMenu's render() path.
+    case kParticleProgram:
+        mParticleProgram = buildProgram("particle", PARTICLE_VERTEX_SHADER, PARTICLE_FRAGMENT_SHADER);
+        mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
+        mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
+        mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
+        turnLateProgram(mParticleProgram, mParticleLocRotation);
+        break;
+    case kFxProgram:
+        mFxProgram = buildProgram("effects", FX_VERTEX_SHADER, FX_FRAGMENT_SHADER);
+        mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
+        mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
+        mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
+        mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
+        mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
+        mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
+        mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
+        mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
+        turnLateProgram(mFxProgram, mFxLocRotation);
+        break;
+    case kXmbProgram:
+        mXmbProgram = buildProgram("XMB", FX_VERTEX_SHADER, XMB_FRAGMENT_SHADER);
+        mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
+        mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
+        mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
+        mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
+        mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
+        mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
+        mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
+        turnLateProgram(mXmbProgram, mXmbLocRotation);
+        break;
+    }
+}
+
 void NanoMenu::initShaders() {
     {   mShaderProgram = buildProgram("solid", VERTEX_SHADER, FRAGMENT_SHADER);
         mLocPosition = glGetAttribLocation(mShaderProgram, "aPosition");
@@ -675,98 +785,22 @@ void NanoMenu::initShaders() {
         mTextLocSharp    = glGetUniformLocation(mTextProgram, "uSharp");
         mTextLocSharpUp  = glGetUniformLocation(mTextProgram, "uSharpUp");
     }
-    // ES-DE cover FX program: the text vertex shader + the brightness/saturation fragment shader.
-    // Kept separate so the shared text/icon path is untouched (no per-fragment cost on the XMB /
-    // DSi / Minima homes). If it fails to link mEsdeFxProgram stays 0 and drawIconTexFx degrades
-    // to a plain drawIconTex (full brightness/saturation, i.e. the pre-existing behaviour).
-    {   mEsdeFxProgram = buildProgram("ES-DE image", ESDE_IMAGE_VERTEX_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
-        if (mEsdeFxProgram) {
-            mEsdeFxLocPosition = glGetAttribLocation(mEsdeFxProgram, "aPosition");
-            mEsdeFxLocTexCoord = glGetAttribLocation(mEsdeFxProgram, "aTexCoord");
-            mEsdeFxLocColor    = glGetAttribLocation(mEsdeFxProgram, "aColor");
-            mEsdeFxLocLocal    = glGetAttribLocation(mEsdeFxProgram, "aLocal");
-            mEsdeFxLocTexture  = glGetUniformLocation(mEsdeFxProgram, "uTexture");
-            mEsdeFxLocRotation = glGetUniformLocation(mEsdeFxProgram, "uRotation");
-            mEsdeFxLocSat      = glGetUniformLocation(mEsdeFxProgram, "uSaturation");
-            mEsdeFxLocBright   = glGetUniformLocation(mEsdeFxProgram, "uBrightness");
-            mEsdeFxLocHalf     = glGetUniformLocation(mEsdeFxProgram, "uHalf");
-            mEsdeFxLocRadius   = glGetUniformLocation(mEsdeFxProgram, "uRadius");
-        }
-    }
-    // Rounded-rect shader (OSK keys).
-    {   mRoundProgram = buildProgram("rounded rect", ROUND_VERTEX_SHADER, ROUND_FRAGMENT_SHADER);
-        mRoundLocPosition = glGetAttribLocation(mRoundProgram, "aPosition");
-        mRoundLocLocal    = glGetAttribLocation(mRoundProgram, "aLocal");
-        mRoundLocRotation = glGetUniformLocation(mRoundProgram, "uRotation");
-        mRoundLocHalf     = glGetUniformLocation(mRoundProgram, "uHalf");
-        mRoundLocRadius   = glGetUniformLocation(mRoundProgram, "uRadius");
-        mRoundLocInset    = glGetUniformLocation(mRoundProgram, "uInset");
-        mRoundLocColor    = glGetUniformLocation(mRoundProgram, "uColor");
-    }
-    // Frosted-glass shader (OSK panel) + its framebuffer-snapshot texture.
-    {   mGlassProgram = buildProgram("glass", GLASS_VERTEX_SHADER, GLASS_FRAGMENT_SHADER);
-        mGlassLocPosition   = glGetAttribLocation(mGlassProgram, "aPosition");
-        mGlassLocLocal      = glGetAttribLocation(mGlassProgram, "aLocal");
-        mGlassLocTexCoord   = glGetAttribLocation(mGlassProgram, "aTexCoord");
-        mGlassLocRotation   = glGetUniformLocation(mGlassProgram, "uRotation");
-        mGlassLocHalf       = glGetUniformLocation(mGlassProgram, "uHalf");
-        mGlassLocRadius     = glGetUniformLocation(mGlassProgram, "uRadius");
-        mGlassLocTexture    = glGetUniformLocation(mGlassProgram, "uTex");
-        mGlassLocTexel      = glGetUniformLocation(mGlassProgram, "uTexel");
-        mGlassLocTint       = glGetUniformLocation(mGlassProgram, "uTint");
-        mGlassLocAlpha      = glGetUniformLocation(mGlassProgram, "uAlpha");
-        mGlassLocTonemap    = glGetUniformLocation(mGlassProgram, "uTonemap");
-        glGenTextures(1, &mGlassTex);
-        glBindTexture(GL_TEXTURE_2D, mGlassTex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        mGlassTexW = mGlassTexH = 0;
-    }
-    // Dual-Kawase downsample program (feeds the frosted-glass panel pass). The
-    // FBO textures themselves are allocated lazily in blurGlassChain() once the
-    // capture size is known.
-    {   mGlassDownProgram = buildProgram("downsample", DOWNSAMPLE_VERTEX_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
-        mGlassDownLocPosition  = glGetAttribLocation(mGlassDownProgram, "aPosition");
-        mGlassDownLocTexCoord  = glGetAttribLocation(mGlassDownProgram, "aTexCoord");
-        mGlassDownLocTexture   = glGetUniformLocation(mGlassDownProgram, "uTex");
-        mGlassDownLocHalfpixel = glGetUniformLocation(mGlassDownProgram, "uHalfpixel");
-        mGlassDownLocOffset    = glGetUniformLocation(mGlassDownProgram, "uOffset");
-    }
-    // Separable Gaussian program (H + V passes on the 1/8 downsample). If this
-    // ever fails to compile (program == 0), blurGlassChain falls back to the box pyramid.
-    {   mGlassGaussProgram = buildProgram("Gaussian", GAUSS_VERTEX_SHADER, GAUSS_FRAGMENT_SHADER);
-        mGlassGaussLocPosition = glGetAttribLocation(mGlassGaussProgram, "aPosition");
-        mGlassGaussLocTexCoord = glGetAttribLocation(mGlassGaussProgram, "aTexCoord");
-        mGlassGaussLocTexture  = glGetUniformLocation(mGlassGaussProgram, "uTex");
-        mGlassGaussLocDir      = glGetUniformLocation(mGlassGaussProgram, "uDir");
-    }
-    // Particle/fx/XMB shaders for NanoMenu's render() path.
-    {   mParticleProgram = buildProgram("particle", PARTICLE_VERTEX_SHADER, PARTICLE_FRAGMENT_SHADER);
-        mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
-        mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
-        mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
-    }
-    {   mFxProgram = buildProgram("effects", FX_VERTEX_SHADER, FX_FRAGMENT_SHADER);
-        mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
-        mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
-        mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
-        mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
-        mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
-        mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
-        mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
-        mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
-    }
-    {   mXmbProgram = buildProgram("XMB", FX_VERTEX_SHADER, XMB_FRAGMENT_SHADER);
-        mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
-        mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
-        mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
-        mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
-        mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
-        mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
-        mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
-    }
+    // The framebuffer snapshot the frosted glass samples.
+    glGenTextures(1, &mGlassTex);
+    glBindTexture(GL_TEXTURE_2D, mGlassTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    mGlassTexW = mGlassTexH = 0;
+    // The other programs and the menu icons. Nano on the display itself makes each when it is first
+    // drawn and the rest after the menu is up (lateStartTick): a home needs few of them, and all of them
+    // with the two above took 0.23 s of the RG ARC-D's start (BOOT-1S). Through SurfaceFlinger, and in the
+    // overlay, all are made here as before: this runs beside SurfaceFlinger's start, or long before the
+    // overlay is seen.
+    const bool later = sDrmActive && !mOverlayMode;
+    mLatePrograms.start(kLatePrograms, [this](size_t which) { makeLateProgram(which); });
+    if (!later) mLatePrograms.all();
 
     // GammaOS: Compute the GL rotation matrix for DRM direct rendering.
     // When sDrmActive + non-zero orientation, the vertex shaders rotate NDC
@@ -811,7 +845,24 @@ void NanoMenu::initShaders() {
 
     initFonts();
     initIconTextures();
-    mStartupPreload.reset();   // its faces and icons are taken; frees the decoded pixels
+    if (!later) {
+        mIconTextures.late.all();
+        mStartupPreload.reset();   // its faces and icons are taken; frees the decoded pixels
+    }
+}
+
+// A turn of the main loop on the display itself, from the menu's first pictures on: one program or one icon
+// of what the start left, until none is left. The start's fourth frame is behind both of the menu's own
+// presents (Display.cpp, menuShown); a boot screen over the home waits for its end.
+void NanoMenu::lateStartTick() {
+    if (!mLatePrograms.pending() && !mIconTextures.late.pending()) return;
+    if (mBootScreenActive || ++mLateStartTurns < 4 || eglGetCurrentContext() != mContext) return;
+    if (mLatePrograms.pending()) mLatePrograms.step();
+    else mIconTextures.late.step();
+    if (!mLatePrograms.pending() && !mIconTextures.late.pending()) {
+        mStartupPreload.reset();   // frees the decoded pixels
+        ALOGI("startup: the programs and icons the first picture did not need are made");
+    }
 }
 
 } // namespace android
