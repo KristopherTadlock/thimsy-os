@@ -11,6 +11,8 @@
 //                   namespace of its own that tries to take the cover off
 //   bind FROM AT    a USB slot's view (bindFollowing)
 //   attrs PATH      exFAT's attributes
+//   watch SECONDS   every so often, the free memory and where each program waits
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -164,11 +166,45 @@ std::string fromInside(const std::string& path) {
     return out + attempt(path);
 }
 
+std::string whole(const std::string& path) {
+    std::string out;
+    char buf[2048];
+    const int fd = open(path.c_str(), O_RDONLY);
+    for (ssize_t n; fd >= 0 && (n = read(fd, buf, sizeof buf)) > 0;) out.append(buf, static_cast<size_t>(n));
+    if (fd >= 0) close(fd);
+    return out;
+}
+
+// Not zram's own statistics: they wait until a write to the card is over.
+int watch(int seconds) {
+    mlockall(MCL_CURRENT | MCL_FUTURE);
+    for (;;) {
+        std::string out = "WATCH " + whole("/proc/uptime") + whole("/proc/meminfo").substr(0, 84) +
+                          whole("/proc/pressure/memory") + whole("/proc/pressure/io") + whole("/sys/block/vda/stat");
+        DIR* d = opendir("/proc");
+        for (dirent* e = d ? readdir(d) : nullptr; e; e = readdir(d)) {
+            const std::string p = std::string("/proc/") + e->d_name;
+            if (e->d_name[0] < '1' || e->d_name[0] > '9' || atoi(e->d_name) == getpid()) continue;
+            std::string s = whole(p + "/stat");
+            const size_t end = s.rfind(')');
+            if (end == std::string::npos || s.size() < end + 3) continue;
+            const char state = s[end + 2];
+            const bool kernel = whole(p + "/cmdline").empty();
+            if (state == 'Z' || (kernel && (state == 'S' || state == 'I'))) continue;
+            out += s.substr(0, end + 3) + "\n" + whole(p + "/stack");
+        }
+        if (d) closedir(d);
+        if (write(1, out.data(), out.size()) < 0) return 1;
+        sleep(static_cast<unsigned>(seconds));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const std::string verb = argc > 1 ? argv[1] : "";
     if (verb == "fill" && argc == 4) return fill(static_cast<size_t>(atoi(argv[2])), argv[3]);
+    if (verb == "watch" && argc == 3) return watch(atoi(argv[2]));
     if (verb == "try" && argc == 4) {
         const std::string path = argv[2];
         fputs(asUser(atoi(argv[3]), [&] { return attempt(path); }).c_str(), stdout);

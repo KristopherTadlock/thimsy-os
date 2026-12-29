@@ -267,17 +267,20 @@ class RealSwapSys : public SwapSys {
         return file_ < 0 ? errno : 0;
     }
 
+    // exFAT writes which clusters are taken and how long the file is at different times. After a power
+    // cut between the two the clusters belong to no file, and fsck.exfat does not see it: the user would
+    // have lost that space. So every change of size is written through before anything else happens.
     int reserve(int64_t bytes) override {
         struct stat st;
         if (fstat(file_, &st) != 0) return errno;
         if (st.st_size >= bytes) return 0;
-        if (fallocate(file_, 0, 0, bytes) == 0) return 0;
+        if (fallocate(file_, 0, 0, bytes) == 0) return fsync(file_) == 0 ? 0 : errno;
         // Without fallocate exFAT takes the room as the file is made longer: it has no holes.
         if (errno != EOPNOTSUPP && errno != ENOSYS) return errno;
-        return ftruncate(file_, bytes) == 0 ? 0 : errno;
+        return cut(bytes);
     }
 
-    int cut(int64_t bytes) override { return ftruncate(file_, bytes) == 0 ? 0 : errno; }
+    int cut(int64_t bytes) override { return ftruncate(file_, bytes) == 0 && fsync(file_) == 0 ? 0 : errno; }
 
     int fileSize(int64_t* bytes) override {
         const int e = folder();
@@ -293,6 +296,9 @@ class RealSwapSys : public SwapSys {
         shut();
         const int e = folder();
         if (e != 0) return e == ENOENT ? 0 : e;
+        // Its room first (see reserve). What cannot be cut is deleted all the same.
+        if (openFile() == 0) cut(0);
+        shut();
         return unlinkat(folder_, kFile, 0) == 0 || errno == ENOENT ? 0 : errno;
     }
 

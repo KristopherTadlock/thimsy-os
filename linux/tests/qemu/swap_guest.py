@@ -32,9 +32,10 @@ from typing import Dict, List, Tuple
 
 HERE = Path(__file__).resolve().parent
 KNOWN = b"THIMSY-KNOWN-TEXT-"
+CONTROL = b"THIMSY-CONTROL"   # in an ordinary file, so the search is known to find what is there
 WANTED = re.compile(r"^(usr/)?(bin/(busybox|sh)|sbin/(mkfs|fsck)\.exfat|"
                     r"lib/(ld-linux-aarch64\.so\.1|lib(c|m|resolv|crypt|gcc_s|stdc\+\+)\.so[.0-9]*))$")
-APPLETS = ("mount umount mkdir cat ls grep awk sed sleep df dmesg touch find rm dd sync poweroff head wc test sh "
+APPLETS = ("mount umount mkdir cat ls grep awk sed sleep df du dmesg touch find rm dd sync poweroff head wc test sh "
            "id mknod ln").split()
 
 
@@ -90,9 +91,12 @@ def initramfs(rootfs: Path, files: Dict[str, Path]) -> bytes:
 def start(a: argparse.Namespace, phase: str, disk: Path, initrd: Path) -> str:
     """One start. Ends the machine at once when it says GUEST-CUT, as a power cut does."""
     log = a.work / (phase + ".log")
+    # cache=unsafe: what the guest wrote is in this computer's memory, which the end of QEMU does not
+    # touch. So a cut loses what the guest had not written, and nothing waits for this computer's disk.
     cmd = [a.qemu, "-M", "virt,gic-version=3", "-cpu", "max", "-smp", "2", "-m", str(a.memory), "-nographic", "-nic", "none", "-no-reboot",
-           "-kernel", str(a.kernel), "-initrd", str(initrd), "-append", "console=ttyAMA0 panic=-1 phase=" + phase,
-           "-drive", "if=none,id=d,format=raw,cache=writethrough,file=" + str(disk), "-device", "virtio-blk-device,drive=d"]
+           "-kernel", str(a.kernel), "-initrd", str(initrd), "-append", "console=ttyAMA0 panic=-1 phase=" + phase +
+           (" watch=%d" % a.watch if a.watch else ""),
+           "-drive", "if=none,id=d,format=raw,cache=unsafe,file=" + str(disk), "-device", "virtio-blk-device,drive=d"]
     with log.open("wb") as out:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
@@ -123,6 +127,7 @@ def main(argv: List[str]) -> int:
     p.add_argument("--memory", type=int, default=512, help="MB (512)")
     p.add_argument("--drive", type=int, default=2600, help="MB (2600)")
     p.add_argument("--timeout", type=int, default=3600, help="seconds for each start")
+    p.add_argument("--watch", type=int, default=0, help="seconds: say so often in the log where each program waits")
     p.add_argument("--phase", choices=("all", "cut"), help="only this one (cut: with the start after it)")
     a = p.parse_args(argv)
     a.work.mkdir(parents=True, exist_ok=True)
@@ -139,6 +144,14 @@ def main(argv: List[str]) -> int:
         if last not in text:
             failed.append("%s: it did not come to its end" % phase)
 
+    def no_text(phase: str) -> None:
+        if not holds(disk, CONTROL):
+            failed.append(phase + ": the search of the raw card does not work")
+        elif holds(disk, KNOWN):
+            failed.append(phase + ": text that was in memory is on the card")
+        else:
+            print("PASS the raw card has none of the text that was in memory")
+
     def new_disk() -> None:
         with disk.open("wb") as f:
             f.truncate(a.drive * 1024 * 1024)
@@ -146,15 +159,11 @@ def main(argv: List[str]) -> int:
     if a.phase != "cut":
         new_disk()
         run("all", "GUEST-DONE")
-        if holds(disk, KNOWN):
-            failed.append("all: text that was in memory is on the card")
+        no_text("all")
     if a.phase != "all":
         new_disk()
         run("cut", "GUEST-CUT")
-        if holds(disk, KNOWN):
-            failed.append("cut: text that was in memory is on the card")
-        else:
-            print("PASS the card has none of the text that was in memory")
+        no_text("cut")
         run("after", "GUEST-DONE")
     for f in failed:
         print("FAILED " + f)

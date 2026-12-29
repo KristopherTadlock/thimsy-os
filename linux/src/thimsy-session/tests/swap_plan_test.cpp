@@ -247,4 +247,3 @@ TEST(SwapCover, AFolderBesideItIsFineAndTheFolderItselfIsNot) {
     EXPECT_EQ(uncoveredMount("50 20 179:5 /.thimsy-swap /x rw - exfat d rw\n", "179:5"), "/x");
     EXPECT_EQ(uncoveredMount("50 20 179:5 /.thimsy-swapped /x rw - exfat d rw\n", "179:5"), "");
 }
-

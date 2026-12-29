@@ -20,7 +20,12 @@ AGES=0,0,0,0,0,10
 dmesg -n 1
 
 phase=all
-for w in $(cat /proc/cmdline); do case $w in phase=*) phase=${w#phase=} ;; esac; done
+for w in $(cat /proc/cmdline); do
+	case $w in
+		phase=*) phase=${w#phase=} ;;
+		watch=*) guest watch ${w#watch=} & ;;
+	esac
+done
 
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1: $2"; }
@@ -30,7 +35,8 @@ no() { _n=$1; shift; if "$@" > /tmp/out 2>&1; then bad "$_n" "$(cat /tmp/out)"; 
 said=
 swap() {
 	said=$($SWAP "$@" 2>&1)
-	echo "     swap $1: $said"
+	read -r _up _ < /proc/uptime
+	echo "     $_up swap $1: $said"
 }
 field() { # NAME: from what swap said last
 	_v=${said#* "$1"=}
@@ -42,6 +48,20 @@ wait_for() { # FILE SECONDS
 	while [ ! -e "$1" ] && [ $_i -lt $(($2 * 5)) ]; do sleep 0.2; _i=$((_i + 1)); done
 	[ -e "$1" ]
 }
+MB=$(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024))
+fill() { # more than the memory holds
+	rm -rf /run/w; mkdir /run/w
+	guest fill $((MB * 115 / 100)) /run/w &
+	wait_for /run/w/ready 900 || bad "the memory is filled" "no answer"
+	sleep 11
+}
+same() { # NAME: all of it reads back
+	rm -f /run/w/checked; : > /run/w/check
+	wait_for /run/w/checked 900
+	is "$1" "$(cat /run/w/checked)" good
+}
+half() { : > /run/w/half; wait_for /run/w/halved 100; }
+end_fill() { : > /run/w/end; sleep 1; }
 # below: the drive without its covers, where root alone can look
 below() { mkdir -p /run/below && mount --bind $D /run/below && mount --make-private /run/below; }
 above() { umount /run/below; }
@@ -66,6 +86,7 @@ grep -E "MemTotal|MemAvailable" /proc/meminfo
 [ $phase = after ] || yes "a new exFAT drive" mkfs.exfat -L GAMES /dev/vda
 [ $phase = after ] && { fsck.exfat -n /dev/vda; echo "     fsck after the power cut: $?"; fsck.exfat -y /dev/vda > /dev/null; }
 yes "it is mounted as the session mounts it" mount -t exfat -o $O /dev/vda $D
+[ $phase = after ] || { echo THIMSY-CONTROL > $D/control; sync; }   # the search of the raw card finds this
 
 if [ $phase = after ]; then
 	below
@@ -79,6 +100,9 @@ if [ $phase = after ]; then
 	no "deletes the file" test -e /run/below/.thimsy-swap/pages
 	above
 	swap off
+	used=$(df -m $D | awk 'NR==2 {print $3}') files=$(du -sm $D | awk '{print $1}')
+	echo "     $used MB in use, $files MB of files"
+	yes "no space is lost" test $((used - files)) -le 5
 	yes "the drive goes" umount $D
 	yes "and is clean" fsck.exfat -n /dev/vda
 	trap - EXIT
@@ -113,12 +137,8 @@ below
 is "the folder's attributes" "$(guest attrs /run/below/.thimsy-swap)" "hidden system"
 
 # With a way past the cover no file is made: this mount is one.
-mkdir -p /run/w
-MB=$(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 1024))
-guest fill $((MB * 115 / 100)) /run/w &
-wait_for /run/w/ready 600 || bad "the memory is filled" "no answer"
+fill
 echo "     $(grep -E MemAvailable /proc/meminfo) $(cat /sys/block/zram0/mm_stat)"
-sleep 11
 swap write 4000000000 4000000000 $AGES
 case $said in *"without its cover"*) ok "no file while the folder can be reached" ;; *) bad "no file while the folder can be reached" "$said" ;; esac
 is "and none was left" "$(ls /run/below/.thimsy-swap)" ""
@@ -152,46 +172,42 @@ is "where the file is" "$(find $D /run/slot /run/slot2 -name pages)" ""
 
 # ---- It is read back right, while other files come and go beside it ----
 ( i=0; while [ $i -lt 40 ]; do dd if=/dev/urandom of=$D/f$i bs=1M count=3 2>/dev/null; [ $((i % 3)) = 0 ] || rm -f $D/f$((i - 1)); i=$((i + 1)); done; : > /run/w/churned ) &
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "everything reads back as it was" "$(cat /run/w/checked)" good
+same "everything reads back as it was"
 wait_for /run/w/churned 300
 sleep 11
 until_used 1 3
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "and again after more writing" "$(cat /run/w/checked)" good
+same "and again after more writing"
 
 # ---- Smaller, and gone ----
 sleep 11
 until_used 67108865 8
 file=$(field file)
-: > /run/w/half
-wait_for /run/w/halved 100
+half
 swap trim
 echo "     file $file, now $(field file), in use $(field used)"
 yes "the file shrinks when memory is given back" test "$(field file)" -lt $file
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "what is left reads back" "$(cat /run/w/checked)" good
+same "what is left reads back"
 swap fold
 is "at rest all of it comes back" "$(field state) $(field file) $(field used)" "memory 0 0"
 below
 is "and the file is gone" "$(ls -A /run/below/.thimsy-swap)" ""
 above
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "with nothing lost" "$(cat /run/w/checked)" good
+same "with nothing lost"
 
 # ---- Letting the drive go, with a launch and slots on it ----
-sleep 11
-until_used 1 6
+end_fill
+fill
+until_used 30000000 8
+half
+yes "there is something on the card to bring back" test "$(field used)" -gt 0
 swap release
 is "release" "$(field state) $(field file)" "memory 0"
 no "the folder is gone" test -e $D/.thimsy-swap
 : > /run/v/end; : > /run/v2/end; sleep 1
 umount /run/slot && umount /run/slot2
 yes "and the drive can be taken out" umount $D
+same "with nothing lost either"
+end_fill
 yes "clean" fsck.exfat -n /dev/vda
 
 # ---- A nearly full drive in pieces ----
@@ -204,6 +220,7 @@ j=1
 while [ "$(free_mb)" -lt $((reserve + 90)) ]; do rm -f $D/p$j; j=$((j + 2)); done
 echo "     $(free_mb) MB free of $total, $reserve MB are the user's"
 swap place $D
+fill
 until_used 1 4
 echo "     $(free_mb) MB free"
 yes "the user's part stays free" test "$(free_mb)" -ge $reserve
@@ -211,27 +228,29 @@ yes "and the rest is used, in pieces" test "$(field file)" -gt 0
 dd if=/dev/zero of=$D/more bs=1M count=60 2>/dev/null
 swap write 4000000000 4000000000 $AGES
 case $said in *"nearly full"*) ok "a drive that fills up is not written to" ;; *) bad "a drive that fills up is not written to" "$said" ;; esac
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "read back from the pieces" "$(cat /run/w/checked)" good
+same "read back from the pieces"
 
 if [ $phase = cut ]; then
 	sleep 11
 	rm -f $D/p*
-	until_used 100000000 8
-	sync
+	until_used 30000000 8
+	yes "memory is on the card when the power goes" test "$(field used)" -gt 0
 	trap - EXIT
+	$SWAP write 4000000000 4000000000 $AGES > /dev/null 2>&1 &   # and more is on its way
+	sleep 1
 	echo "GUEST-CUT"
 	sleep 100000
 fi
 
 # ---- The end, with memory on the card ----
-sleep 11
 rm -f $D/p* $D/more
 until_used 30000000 6
-: > /run/w/end; sleep 1
+half
+yes "memory is on the card at the end" test "$(field used)" -gt 0
 swap off
 is "off" "$(field state)" off
+same "and what was there reads back"
+end_fill
 is "no swap area is left" "$(wc -l < /proc/swaps)" 1
 no "no folder is left" test -e $D/.thimsy-swap
 yes "the drive goes" umount $D
@@ -245,16 +264,11 @@ swap start
 is "Adiantum instead" "$(field backing)" 1
 swap place $D
 grep -A3 adiantum /proc/crypto | head -4
-rm -rf /run/w; mkdir /run/w
-guest fill $((MB * 115 / 100)) /run/w &
-wait_for /run/w/ready 600
-sleep 11
+fill
 until_used 1 6
 yes "it writes" test "$(field used)" -gt 0
-rm -f /run/w/checked; : > /run/w/check
-wait_for /run/w/checked 900
-is "and reads back" "$(cat /run/w/checked)" good
-: > /run/w/end; sleep 1
+same "and reads back"
+end_fill
 swap off
 yes "the drive goes at the end" umount $D
 trap - EXIT

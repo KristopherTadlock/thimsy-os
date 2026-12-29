@@ -68,8 +68,8 @@ class SwapSys {
     virtual int removeFolder() = 0;          // ENOTEMPTY: there is more in it
     virtual int makeFile() = 0;              // empty, hidden; EEXIST: there is one
     virtual int openFile() = 0;
-    virtual int reserve(int64_t bytes) = 0;  // the file is at least so large, its room taken
-    virtual int cut(int64_t bytes) = 0;
+    virtual int reserve(int64_t bytes) = 0;  // the file is at least so large, its room taken, on the card
+    virtual int cut(int64_t bytes) = 0;      // on the card as well
     virtual int fileSize(int64_t* bytes) = 0;   // ENOENT: there is none
     virtual int removeFile() = 0;
     // The empty folder over it, for the main system.
