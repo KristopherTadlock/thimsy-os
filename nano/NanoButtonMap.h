@@ -507,6 +507,9 @@ struct ReaderPaths {
     std::string raJoypadDriver;
     std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
     std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
+    // Whether that core file is installed, where the file system alone cannot say (Linux: a core on the games
+    // drive is mounted for a launch only); unset: the file is looked for.
+    std::function<bool(const std::string&)> raCoreThere;
     std::string raSavesDir;       // savefile_directory "default" ("": Android's RetroArch/saves)
     std::string raHistory;        // content_history.lpl when playlist_directory is "default"
     // A folder with one file per core, named as the core, whose first word is the upstream commit the

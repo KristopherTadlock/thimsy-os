@@ -141,6 +141,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/OverlayLayer.h"  // appBehind: the return place is the home's where the overlay ends with the game
 #include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
+#include "platform/seams/Programs.h"      // Settings > Programs is there (Linux)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
 #include "platform/seams/WiredNet.h"      // Internet Connection Settings' Wired Connection
@@ -1100,6 +1101,7 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // System Update installs through the platform's updater (CU-UPDATER; Linux: thimsy-update's
     // ota-update marker).
     if (!strcmp(name, "System Update")) return platform.has(nanoplat::Cap::OtaUpdate);
+    if (!strcmp(name, "Programs")) return nanoseam::programs::listed();
     // Bluetooth's devices, the only row Accessory Settings has here, so that goes with it.
     if (!strcmp(name, "Accessory Settings") || !strcmp(name, "Manage Bluetooth® Devices"))
         return platform.has(nanoplat::Cap::Bluetooth);
@@ -7193,6 +7195,7 @@ void NanoMenu::launchUrl(const std::string& url) {
         comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;
+    if (programRefused(std::string(), comp.substr(0, comp.find('/')))) return;
 
     if (mOverlayMode) {   // in-game: replace the app
         if (biosWorkerBusy()) { showLaunchBusyToast(); return; }
@@ -7592,6 +7595,7 @@ void NanoMenu::ps3XmbSelect() {
         case PS3_NS_ADD:    { nsAddShare(); return; }               // Network Shares: create one
         case PS3_NS_FIELD:  { nsEditField(it.a); return; }          // share editor: OSK / chooser / toggle
         case PS3_ST_ROW:    { stSelectRow(it); return; }             // Syncthing screens
+        case PS3_PROG_ROW:  { programsSelectRow(it); return; }       // Settings > Programs
         case PS3_PHOTO_REFRESH: { photoRefresh(); return; }   // rescan the imported photo folders
         case PS3_PHOTO_FOLDER_ROW: { return; }   // a display row; removal is via the option (Y)
         case PS3_PHOTO_ALBUM: {   // a group-folder -> open its thumbnail grid
@@ -7720,6 +7724,8 @@ void NanoMenu::ps3XmbSelect() {
             if (it.label == "Network Shares") { nsOpenList(); return; }
             // Settings: "Syncthing" opens the client for the Syncthing daemon.
             if (it.label == "Syncthing") { stOpenRoot(); return; }
+            // Settings: the emulators, cores and browser on the games drive (Linux).
+            if (it.label == "Programs") { programsOpen(); return; }
             // Game Settings: re-read the ROM folders. The scan rebuilds each system's list from
             // disk, so deleted games disappear, and the Recently Played list is pruned with it.
             if (it.label == "Rescan Games") { gamesRefresh(); return; }
@@ -13913,6 +13919,8 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
         case 70: monitorModeAnswer(sel == 0); break;          // Keep This Resolution?: 0 Keep, 1 Revert
         case 71: mainScreenChosen(sel); break;                // Main Screen: 0 Monitor, 1 Built-in Screen
         case 72: mainScreenAnswer(sel == 0); break;           // Keep This Main Screen?: 0 Keep, 1 Revert
+        case kDlgProgram: programsChosen(sel); break;                  // Settings > Programs: a program's row
+        case kDlgProgramRemove: if (sel == 1) programsStart(true); break;
         case 62: {  // a scrape while one runs: add it to the queue (sel 1)
             std::vector<ScrapeJob> jobs;
             jobs.swap(mScrapeQueuedJobs);
@@ -14630,6 +14638,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 case 61: case 62: case 63: case 64: case 65: case 66: case 67:
                 case 68: case 70:                            // a monitor mode: its own messages
                 case 71: case 72:                            // the main screen: its own messages
+                case kDlgProgram: case kDlgProgramRemove:    // a program removed or got back: its own messages
                 case kDlgCloseApp:                           // Close Game / Close App
                 case kDlgDelCollection:                      // Delete Collection
                 case kDlgDiscChoice:                         // a multi-disc game's disc: a launch

@@ -103,6 +103,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
 #include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)
 #include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
+#include "platform/seams/Programs.h"   // whether programsTick has anything to do
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
 #include "NanoWaveRules.h"   // whether Minima covers the wave
@@ -1291,6 +1292,7 @@ bool NanoMenu::ndsCurLevelIsList() const {
             case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
             case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
             case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
+            case PROGRAMS:                     // Settings > Programs: PS3_PROG_ROW rows
                 return true;
             default: break;
         }
@@ -7212,6 +7214,7 @@ void NanoMenu::render() {
     if (mOtaFlowActive) otaFlowTick();
     else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
     else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
+    if (nanoseam::programs::listed()) programsTick();   // the programs on the games drive (Linux)
     debugGateTick();   // a debugging switch held for its password: write it once set (parity-14)
 
     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
