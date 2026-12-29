@@ -144,12 +144,19 @@ inline int64_t ticksToNs(int64_t cluster, int64_t block, int64_t scale) {
     return ns;
 }
 
-// Cuts shown text to kMaxCueText bytes, at a whole UTF-8 character.
+// A time the file stores, in seconds, as the player's position counts it: from `zeroUs`, the file's own time
+// at which the position is 0 (NanoMenu::mVidZeroUs).
+inline double playerSec(double fileSec, int64_t zeroUs) { return fileSec - (double)zeroUs / 1e6; }
+
+// Cuts shown text to kMaxCueText bytes, at a whole UTF-8 character. The room of the long block it came
+// from is given back too: kMaxCueBytes counts the text only, and resize() or an assignment would keep it.
 inline void cutCueText(std::string& s) {
-    if (s.size() <= kMaxCueText) return;
-    size_t n = kMaxCueText;
-    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
-    s.resize(n);
+    size_t n = s.size();
+    if (n > kMaxCueText) {
+        n = kMaxCueText;
+        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    }
+    if (n < s.capacity()) s.substr(0, n).swap(s);
 }
 
 // A number of a subtitle style, held within [lo, hi]. "inf" and "nan" are not numbers here: Nano is

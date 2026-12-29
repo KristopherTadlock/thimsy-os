@@ -3,7 +3,7 @@
 #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
 #include "NanoLogUrl.h"        // a stream in the log without its login
 #include "NanoSoc.h"           // isUnisoc: the decoder output path
-#include "NanoVideoGuard.h"    // how often to rebuild, when a decoder stalls, what a plane holds
+#include "NanoVideoGuard.h"    // how often to rebuild, when a decoder stalls, what a plane holds, codec names
 
 #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
 #include <fcntl.h>
@@ -63,25 +63,6 @@ static bool nanoVideoUseYuvPath() {
     return cached == 1;
 }
 
-static std::string codecShortName(const char* mime) {
-    if (!mime) return "";
-    std::string m = mime;
-    if (m == "video/avc")        return "AVC";
-    if (m == "video/hevc")       return "HEVC";
-    if (m == "video/x-vnd.on2.vp8") return "VP8";
-    if (m == "video/x-vnd.on2.vp9") return "VP9";
-    if (m == "video/av01")       return "AV1";
-    if (m == "video/mp4v-es")    return "MPEG4";
-    if (m == "audio/mp4a-latm")  return "AAC";
-    if (m == "audio/mpeg")       return "MP3";
-    if (m == "audio/ac3")        return "AC3";
-    if (m == "audio/raw")        return "PCM";
-    size_t sl = m.find('/');
-    std::string s = (sl != std::string::npos) ? m.substr(sl + 1) : m;
-    for (auto& c : s) if (c >= 'a' && c <= 'z') c -= 32;
-    return s;
-}
-
 bool NanoVideo::probe(const std::string& path, Meta& out, bool longLook) {
     int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
@@ -121,10 +102,10 @@ bool NanoVideo::probe(const std::string& path, Meta& out, bool longLook) {
                 AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h);
                 if (w > 0) out.width = w;
                 if (h > 0) out.height = h;
-                out.vcodec = codecShortName(mime);
+                out.vcodec = nanovideo::codecShortName(mime);
                 gotVideo = true;
             } else if (!strncmp(mime, "audio/", 6) && out.acodec.empty()) {
-                out.acodec = codecShortName(mime);
+                out.acodec = nanovideo::codecShortName(mime);
             }
         }
         AMediaFormat_delete(f);

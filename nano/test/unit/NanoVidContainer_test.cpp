@@ -154,6 +154,13 @@ TEST(NanoVidContainer, MatroskaTimesThatDoNotFitAreRefused) {
     EXPECT_EQ(-1, ticksToNs(INT64_MAX / 2, 0, 1000000));
 }
 
+// The second part of a split film, on Linux: its own times begin at ten minutes, the position at 0.
+TEST(NanoVidContainer, ALatePartsTimesCountFromItsStart) {
+    EXPECT_DOUBLE_EQ(5.0, playerSec(605.0, 600000000));
+    EXPECT_DOUBLE_EQ(605.0, playerSec(605.0, 0));            // Android: the position is the file's own time
+    EXPECT_DOUBLE_EQ(5.5, playerSec(5.0, -500000));          // sound that begins before the picture
+}
+
 TEST(NanoVidContainer, ShownTextIsCutAtAWholeCharacter) {
     std::string s(100, 'a');
     cutCueText(s);
@@ -161,6 +168,19 @@ TEST(NanoVidContainer, ShownTextIsCutAtAWholeCharacter) {
     s = std::string(kMaxCueText - 1, 'a') + "\xC3\xA9" + "b";
     cutCueText(s);
     EXPECT_EQ(std::string(kMaxCueText - 1, 'a'), s);
+}
+
+// A small packed block unpacks to 256 KB: thousands of cues that kept that room filled the memory.
+TEST(NanoVidContainer, ShownTextGivesBackItsBlocksRoom) {
+    std::string cut((size_t)kMaxCueRaw, 'a');
+    cutCueText(cut);
+    EXPECT_EQ(kMaxCueText, cut.size());
+    EXPECT_LE(cut.capacity(), 2 * kMaxCueText);
+    std::string shortText = "Hi";                            // all but this was tags
+    shortText.reserve((size_t)kMaxCueRaw);
+    cutCueText(shortText);
+    EXPECT_EQ("Hi", shortText);
+    EXPECT_LE(shortText.capacity(), 2 * kMaxCueText);
 }
 
 TEST(NanoVidContainer, StyleNumbersStayInRange) {

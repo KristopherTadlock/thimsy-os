@@ -208,6 +208,7 @@ NanoCea608_test	NanoCea608.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-
+NanoMkvText_test	-	zlib.h
 NanoTsRead_test	-	-
 NanoVidContainer_test	-	-
 NanoVideoGuard_test	-	-

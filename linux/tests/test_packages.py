@@ -607,16 +607,19 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
-    def test_ffmpeg_decodes_every_video_type_nano_knows(self):
-        """AV1 had a MIME type and no decoder, so an AV1 video did not play."""
+    def test_ffmpeg_decodes_every_type_nano_knows(self):
+        """AV1 had a MIME type and no decoder, so an AV1 video did not play; AMR sound neither, so an old
+        phone's .3gp was silent."""
         d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
         recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
         table = (LINUX.parent / "nano/platform/linux/media/MediaMime.cpp").read_text(encoding="utf-8")
-        codecs = re.findall(r'\{"(\w+)", "video/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
+        codecs = re.findall(r'\{"(\w+)", "(?:video|audio)/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
         self.assertIn("av1", codecs)
+        self.assertIn("amr_nb", codecs)
+        codecs.remove("mp1")  # MPEG audio layer I: no Android decoder either
         decoders = recipe.vars["THIMSY_FFMPEG_DECODERS"].split()
         # FFmpeg's configure: mpeg4_decoder selects h263_decoder. Its av1 decoder is for hardware only.
-        by = {"h263": "mpeg4", "av1": "libdav1d"}
+        by = {"h263": "mpeg4", "av1": "libdav1d", "amr_nb": "amrnb", "amr_wb": "amrwb"}
         self.assertEqual([c for c in codecs if by.get(c, c) not in decoders], [])
         self.assertIn("--enable-libdav1d", recipe.vars["THIMSY_FFMPEG_CONF_OPTS"].split())
         self.assertIn("dav1d", recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
@@ -1693,6 +1696,12 @@ class PinHashes(unittest.TestCase):
         self.write("linux/package/%s/%s.mk" % (name, name), self.MK.format(name=name, P=P))
         return self.write("linux/package/%s/%s%s.hash" % (name, folder, name), hash_text)
 
+    def unversioned(self, name):
+        """The package's recipe with a version only make can tell (thimsy-firmware's)."""
+        mk = self.linux / "package" / name / (name + ".mk")
+        mk.write_text(mk.read_text(encoding="utf-8").replace("_VERSION = 1.0", "_VERSION = $(SOME_PIN)"),
+                      encoding="utf-8")
+
     def run_tool(self, *extra):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -1747,6 +1756,8 @@ class PinHashes(unittest.TestCase):
         h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  COPYING\n")
         other = self.package("thimsy-foo-assets", "# sha256  <hash>  COPYING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "foo's")
+        self.unversioned("thimsy-foo")
+        self.unversioned("thimsy-foo-assets")
         self.write("build/thimsy-foo-assets-1.2/COPYING", "the assets'")
         self.write("build/thimsy-foo-assets-extra-3/COPYING", "no package of this tree")
         rc, out = self.run_tool()
@@ -1759,11 +1770,40 @@ class PinHashes(unittest.TestCase):
 
     def test_two_build_folders_of_one_package_stay_ambiguous(self):
         h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.unversioned("thimsy-foo")
         self.package("thimsy-foo-assets", "# sha256  <hash>  NOTHING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "one")
         self.write("build/thimsy-foo-2.0/COPYING", "two")
-        self.assertEqual(self.run_tool()[0], 0)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0)
         self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+        # Nothing was pinned, and the run still says what waits, why, and what helps.
+        self.assertIn("thimsy-foo.hash: still waiting: COPYING (several build folders, thimsy-foo-1.0, "
+                      "thimsy-foo-2.0: linux/build.sh --fetch --clean leaves one)", out)
+        self.assertIn("thimsy-foo-assets.hash: still waiting: NOTHING\n", out)
+
+    def test_a_raised_version_takes_its_own_folder_beside_the_old_one(self):
+        # `make source` leaves build/<package>-<version> for every enabled package, so after a version
+        # change a second --fetch found two folders and the licence line stayed a placeholder.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.write("build/thimsy-foo-0.9/COPYING", "the old one")
+        self.write("build/thimsy-foo-1.0/COPYING", "the recipe's")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").strip(),
+                         "sha256  %s  COPYING" % self.digest("the recipe's"))
+        self.assertEqual(self.run_tool("--check")[0], 0)
+
+    def test_only_the_old_versions_folder_is_neither_pinned_nor_a_mismatch(self):
+        # This target no longer enables the package, and an earlier fetch extracted its old version.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\nsha256  %s  LICENSE\n" % self.digest("new"))
+        before = h.read_text(encoding="utf-8")
+        self.write("build/thimsy-foo-0.9/COPYING", "old")
+        self.write("build/thimsy-foo-0.9/LICENSE", "old")
+        rc, out = self.run_tool("--check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not checked, no file here: LICENSE\n", out)
+        self.assertIn("still waiting: COPYING\n", out)
+        self.assertEqual(h.read_text(encoding="utf-8"), before)
 
     def placeholders(self, *extra):
         out = io.StringIO()
@@ -1783,7 +1823,7 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rows = [line.split() for line in out.splitlines()]
         self.assertIn(["thimsy-foo", "download", "foo-1.0-git4.tar.gz"], rows)
-        self.assertIn(["thimsy-foo", "file", "LICENSE"], rows)
+        self.assertIn(["thimsy-foo", "either", "LICENSE"], rows)
         self.assertIn(["thimsy-foo", "file", "sub/COPYING"], rows)
         self.assertIn(["thimsy-gone", "download", "gone-3.0.zip"], rows)
         self.assertNotIn("pinned-1.0.tar.gz", out)
@@ -1794,12 +1834,37 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(sorted(tuple(line.split()) for line in out.splitlines()), [
             ("thimsy-bar", "download", "bar-2.0.tar.xz"),
             ("thimsy-foo", "download", "foo-1.0-git4.tar.gz"),
-            ("thimsy-foo", "file", "LICENSE"),
+            ("thimsy-foo", "either", "LICENSE"),
             ("thimsy-foo", "file", "sub/COPYING"),
             ("thimsy-host", "download", "host-4.0.tar.bz2"),
-            ("thimsy-host", "file", "COPYING"),
+            ("thimsy-host", "either", "COPYING"),
         ])
         self.assertEqual(self.placeholders("--config", str(self.dir / "none"))[0], 2)
+
+    @unittest.skipUnless(shutil.which("sh"), "needs a POSIX sh")
+    def test_a_download_that_is_no_archive_is_fetched_without_its_hash(self):
+        # A moved PortMaster list, a firmware file, a font or a patch with its hash line waiting: the
+        # fetch run did not exempt it, so Buildroot ended with "No hash found" before the tool ran.
+        names = ["ports-2026-12-01.json", "rtl_fw.bin", "Barlow.ttf", "0001-v4l2.patch"]
+        h = self.package("thimsy-foo", "".join("# sha256  <hash>  %s\n" % n for n in names))
+        self.package("thimsy-bar", "# sha256  <hash>  bar-2.0.tar.xz\n")
+        self.package("thimsy-lic", "# sha256  <hash>  docs/COPYING\n# sha256  <hash>  LICENSE\n")
+        build_sh = (LINUX / "build.sh").read_text(encoding="utf-8")
+        loop = build_sh[build_sh.index('    nocheck="" extract=""\n'):]
+        loop = loop[:loop.index("    done </tmp/placeholders\n")] + "    done\n"
+        run = subprocess.run([shutil.which("sh"), "-euc", loop + 'echo "$nocheck"; echo "$extract"'],
+                             input=self.placeholders()[1].encode(), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=60)
+        out = run.stdout.decode()
+        self.assertEqual(run.returncode, 0, out)
+        nocheck, extract = (line.split() for line in out.splitlines())
+        self.assertEqual(sorted(nocheck), sorted(names + ["bar-2.0.tar.xz", "LICENSE"]))
+        self.assertEqual(extract, ["thimsy-foo-extract", "thimsy-lic-extract"])
+        for n in names:
+            self.write("dl/thimsy-foo/" + n, n)
+        self.assertEqual(self.run_tool("--check")[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").splitlines(),
+                         ["sha256  %s  %s" % (self.digest(n), n) for n in names])
 
     def test_dl_is_required_without_placeholders(self):
         with contextlib.redirect_stderr(io.StringIO()):

@@ -65,6 +65,13 @@ public class ImeChoiceCheck {
         check("bound: no retry", NanoImeChoice.retryStart(true, 0), "false");
         check("a second in all", NanoImeChoice.START_RETRIES * NanoImeChoice.START_RETRY_MS, "1000");
 
+        // Review 780: Next left the player in the same field; (configuration change, idle, with Nano, a field).
+        check("a tap on the field Next stayed in", NanoImeChoice.askAgain(false, true, false, true), "true");
+        check("a rotation is no tap", NanoImeChoice.askAgain(true, true, false, true), "false");
+        check("an ordinary show request", NanoImeChoice.askAgain(false, false, false, true), "false");
+        check("Nano has the field already", NanoImeChoice.askAgain(false, true, true, true), "false");
+        check("the field is gone", NanoImeChoice.askAgain(false, true, false, false), "false");
+
         // imefix52: the input view is as tall as Nano's touch keyboard panel (with its prompt line), not 1 px.
         check("the Cube's panel", NanoImeChoice.coverHeight(720, 720), "436");
         check("a 1080p monitor", NanoImeChoice.coverHeight(1920, 1080), "707");
@@ -226,3 +233,25 @@ class KeyboardOfARealSize(util.TestCase):
         self.assertIn("mMoveSeq = mStartSeq;", poll)
         self.assertIn("mMain.postDelayed(mMoveCheck, MOVE_CHECK_MS);", poll)
         self.assertIn("mMain.removeCallbacks(mMoveCheck);\n        super.onDestroy();", s)
+
+    def test_a_tap_on_the_field_next_stayed_in_asks_nano_again(self):
+        """Review 780: a login form shows an error and keeps the focus after Next. The input method is still
+        shown, so Android starts no input view for a tap on that field and Nano was never asked again. The show
+        request asks now (NanoImeChoice.askAgain, run above), by the same way as a field that starts."""
+        s = self.service
+        check = arrangement.block(s, "private final Runnable mMoveCheck = () -> {", "\n    };\n")
+        self.assertIn("mMoveIdle = true;", check)
+        self.assertEqual(1, s.count("mMoveIdle = true;"))   # only Next / Previous that moved nowhere
+        self.assertNotIn("startField(", check)               # never by itself
+        show = arrangement.block(s, "public boolean onShowInputRequested(", "\n    }\n")
+        self.assertIn("if (NanoImeChoice.askAgain(configChange, mMoveIdle, mReq != null, mInfo != null)) "
+                      "mMain.post(mAskAgain);", show)
+        again = arrangement.block(s, "private final Runnable mAskAgain = () -> {", "\n    };\n")
+        self.assertIn("mMoveIdle, mReq != null, mInfo != null)) startField(mInfo);", again)
+        # Nano mode and the second screen are looked at again, and a late move of the focus asks only once.
+        field = arrangement.block(s, "private void startField(EditorInfo info) {", "private void startWithNano(")
+        self.assertLess(field.index("mMoveIdle = false;"), field.index("sys.gammaos.minimal_boot"))
+        self.assertLess(field.index("fieldOnSecondScreen(info)"), field.index("startWithNano(info);"))
+        gone = arrangement.block(s, "public void onFinishInputView(", "\n    }\n")
+        self.assertIn("mMoveIdle = false;\n        mInfo = null;", gone)
+        self.assertIn("mMain.removeCallbacks(mAskAgain);", arrangement.block(s, "public void onDestroy() {", "\n    }\n"))

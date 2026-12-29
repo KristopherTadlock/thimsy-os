@@ -118,6 +118,8 @@
 //   Pressed with the menu shown and held 2 s with holdHome: Home, every menu closed; held 10 s: the
 //   emergency. The function button never reaches the menu itself. With the Toolbox switch off the tap
 //   closes nothing, as Nano's own menu does not arm the button then (holdHome: the switch has no say).
+//   Nor does the release of a press made before the menu that is up now took the pad (the CPU Quick
+//   Menu over an overlay that is stuck: anotherMenuShown); its holds go on.
 //   Back goes to the menu as a normal press (Nano acts on its release), and held 10 s it is the
 //   emergency, as the function button is.
 // The menu opening or closing cancels the holds that quit (the function button's, the one Home too, the
@@ -296,6 +298,10 @@ class Chords {
     // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
     // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
+    // Another menu took the pad while one was shown (the CPU Quick Menu over an overlay that is stuck). A
+    // function button held now was pressed before that menu: its release opens and closes nothing. Its
+    // holds go on (Home, the 10 s emergency).
+    void anotherMenuShown();
 
     // One batch of key edges from one controller (KeyHook's edges). Returns the codes among the
     // presses to keep from that device; the caller keeps their releases too. Runs tick() first.
@@ -419,6 +425,7 @@ class Chords {
     // menu's, and makes no chord over the game after the menu closes. The menu opening under a hold leaves it.
     bool fnOverGame_ = false;
     bool chordUsed_ = false;  // something happened while it was held: its release opens nothing
+    bool fnBeforeMenu_ = false;  // anotherMenuShown while it was held: the same for its release, not its holds
     bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;
     int fnController_ = 0;

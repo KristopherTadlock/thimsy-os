@@ -2142,6 +2142,10 @@ bool NanoMenu::esdeMediaLayout(const std::string& romPath, int sysIdx, std::vect
     std::string esn;
     if (si >= 0 && si < (int)mXmbSystems.size()) {
         esn = esdeThemeSystemName(mXmbSystems[si].romDir, mXmbSystems[si].shortname);
+        // A system still stored as trs_80 had that name here before it was ES-DE's trs-80: its media stays found.
+        if (mXmbSystems[si].romDir == "trs_80" &&
+            std::find(sysDirs->begin(), sysDirs->end(), "trs_80") == sysDirs->end())
+            sysDirs->push_back("trs_80");
         if (!esn.empty() && std::find(sysDirs->begin(), sysDirs->end(), esn) == sysDirs->end())
             sysDirs->push_back(esn);
     }

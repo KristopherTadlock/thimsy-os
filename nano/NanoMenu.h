@@ -6105,8 +6105,9 @@ private:
         std::make_shared<libraryfile::LibraryFile<VideoLibrary>>("/data/system/nano_video.json");
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
     // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off);
-    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised)
-    static const int kVideoMetaVersion = 7;
+    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised);
+    // 8 = re-probe what has a codec name like "X-FFMPEG-MJPEG", or a picture and no sound (Linux: AMR), only
+    static const int kVideoMetaVersion = 8;
     int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
@@ -6361,7 +6362,7 @@ private:
                        bool cea608 = false; int ccChannel = 0;
                        // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                        // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs SubRip.
+                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs plain text.
                        int mkvNum = -1; bool mkvAss = false;
                        // ASS header (Matroska CodecPrivate 0x63A2), parsed once at header build on the render
                        // thread; the lazy-cue worker reads a value copy of this (never indexes mVidSubTracks).
@@ -6372,6 +6373,10 @@ private:
                        std::map<std::string, AssStyle> assStyles;      // keyed by Style Name
                      };  // live line-21 caption (via NanoTsDemux)
     std::vector<VidAudTrk> mVidAudTracks;   // all audio tracks in the current file
+    // The file's own time at which the player's position is 0: where the file begins on Linux, whose extractor
+    // counts from there; 0 on Android, whose extractor gives the file's own times (vidBuildTracks). The times
+    // Nano reads from a Matroska file itself, subtitles and chapters, go through vidbox::playerSec with it.
+    int64_t mVidZeroUs = 0;
     std::vector<VidSubTrk> mVidSubTracks;   // embedded text subs + external SRT/VTT sidecars
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks
@@ -6379,7 +6384,7 @@ private:
     // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
     void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
-    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
+    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (the extractor lists none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
     void vidPublishMkvSubCues();                            // render thread: adopt a finished lazy cue load
     void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,

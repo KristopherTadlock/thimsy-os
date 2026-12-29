@@ -216,6 +216,7 @@ listed under System modules.
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
 | `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
 | `sys.thimsy.audio.a2dp` | `thimsy-btaudio` (AUDIO-BT) | `1` while a Bluetooth sink is connected and the forwarder copies the Bluetooth card to it; removed otherwise. The `AudioCard` module watches it (Sound card, below). |
+| `sys.thimsy.audio.restore` | session, `D20sound` | Only at a start with Multi-Volume on: `own` (session: leave the card's volume at its lowest), `lowest` (`D20sound`: it is), then empty once the session has set the level (Volume per output, below). |
 | `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
 | `sys.thimsy.display.docked` | session (`DisplayRoute`, Docked output below) | `1` while Nano's output is the monitor (also while Nano is on the panel for a dock notice), `0` otherwise; held while a game runs. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `sys.thimsy.display.output` | session (`DisplayRoute`) | The DRM connector Nano shows on, `HDMI-A-1`, or `panel`; held while a game runs. Nano reads it at each start. |
@@ -454,12 +455,25 @@ else `speaker` (`core/AudioRoute.h`, `volumeOutputFor`).
   output, `persist.thimsy.audio.volume`, as before.
 - Multi-Volume on: each output keeps its own, `persist.thimsy.audio.volume.<output>`; one with none
   starts from the shared level. EQ's `Jack` module follows the jack while it is on.
+- Turning Multi-Volume on or off changes nothing that is heard: the level that plays stays, and the
+  key it is kept in from then on (the shared one, or the output's own) takes it, in place of an older
+  level (`level kept in <key>` in the log). So the next volume key steps from what is heard, and only
+  a volume key makes the sound louder. The session looks when the persist file is replaced, once the
+  `Jack` module has read the jack for the switch: headphones put in while nothing read the jack count
+  as having played all along.
 - At each change of output (the card or the jack key changes) the old output keeps a level not yet
   saved, the new output's level is taken, and it is set on the new output's mixer when the mixer or
   the level differs (`volume: output <a> -> <b>` in the log). So a Bluetooth sink never plays at
   bluealsa's starting level, and nothing runs when only the jack changes with Multi-Volume off. A
   second Bluetooth sink taking over, or one of two going, changes no card: `thimsy-btaudio` writes
   `sys.thimsy.audio.a2dp` again, and the level is set on the control of the sink that plays then.
+- At the start of the device with Multi-Volume on, the mixer's level at power-off may be another
+  output's (headphones put in, or pulled out, while it was off). So the session writes `own` to
+  `sys.thimsy.audio.restore` before Nano starts; `D20sound` restores the card's volume at its lowest
+  and writes `lowest`; the session sets the level of the output that plays, on the built-in card, and
+  empties the key. If `D20sound` never says so, the level is set when `rcD` ends. A session started
+  again in the same boot finds the key empty and leaves the level that plays alone. With Multi-Volume
+  off, `D20sound` restores the level as it was.
 - The mixers: the built-in card's control (`ro.thimsy.audio.volume_control`, `Master`) for the
   speaker, the headphones and HDMI; `amixer -D bluealsa:DEV=00:00:00:00:00:00 sset A2DP` for a
   Bluetooth sink.

@@ -148,6 +148,9 @@ constexpr const char* kKeyComposer = "composer";
 constexpr const char* kKeyCompilation = "compilation";
 constexpr const char* kKeyDate = "date";
 constexpr const char* kKeyDiscNumber = "discnum";
+// Not Android's: the container's own time, in microseconds, that the samples' times count from. Nano reads a
+// Matroska file's subtitles and chapters itself and sets their times by it (NanoMenuVideo.cpp vidBuildTracks).
+constexpr const char* kKeyStartUs = "thimsy-start-us";
 // An embedded picture larger than this is left out of the file format (it is copied on every
 // getFileFormat; covers are tens or hundreds of KB).
 constexpr int kMaxAlbumArtBytes = 16 * 1024 * 1024;
@@ -555,6 +558,7 @@ void buildFileFormat(AMediaExtractor* ex) {
     const char* mime = nm::containerMime(ex->fmt->iformat ? ex->fmt->iformat->name : nullptr);
     if (mime && *mime) setString(&f, AMEDIAFORMAT_KEY_MIME, mime);
     if (ex->fmt->duration > 0) setInt64(&f, AMEDIAFORMAT_KEY_DURATION, toUs(ex->fmt->duration, {1, AV_TIME_BASE}));
+    setInt64(&f, kKeyStartUs, ex->startUs);
     struct Row {
         const char* key;
         const char* ffKey;
@@ -694,6 +698,7 @@ bool adtsExtradata(AVCodecParameters* par) {
 
 void buildTracks(AMediaExtractor* ex) {
     ex->streamTrack.assign(ex->fmt->nb_streams, -1);
+    const bool subtitles = nm::listsSubtitles(ex->fmt->iformat ? ex->fmt->iformat->name : nullptr);
     for (unsigned i = 0; i < ex->fmt->nb_streams; i++) {
         AVStream* st = ex->fmt->streams[i];
         st->discard = AVDISCARD_ALL;   // until selected
@@ -704,6 +709,7 @@ void buildTracks(AMediaExtractor* ex) {
                            : p->codec_type == AVMEDIA_TYPE_SUBTITLE ? "text"
                                                                     : nullptr;
         if (!kind || p->codec_id == AV_CODEC_ID_NONE) continue;
+        if (p->codec_type == AVMEDIA_TYPE_SUBTITLE && !subtitles) continue;
         ExtractorTrack t;
         t.stream = (int)i;
         t.ffName = avcodec_get_name(p->codec_id);

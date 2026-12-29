@@ -757,8 +757,9 @@ static int setup_buffers(char* err, size_t err_len) {
 }
 
 /* Prints and saves the run. 0, or 1 when it fails against the baseline, cannot be compared or
- * cannot be saved. */
-static int summarise(void) {
+ * cannot be saved. A run a signal STOPPED is neither compared nor saved, and returns 1: a few
+ * clean seconds would pass, and as a baseline their few missed vblanks fail a whole run. */
+static int summarise(int stopped) {
     ovz_summary s;
     int rc = 0;
     double elapsed = (ovz_now_ms() - start_ms) / 1000.0;
@@ -804,6 +805,11 @@ static int summarise(void) {
     if (opt.flash) {
         printf("key to flip event of the white frame: %.0f presses, median %.2f ms\n", s.latency_count,
                s.latency_median_ms);
+    }
+    if (stopped) {
+        printf("result: NOT FINISHED, stopped early: the numbers above do not cover the run%s\n",
+               opt.save ? "; nothing saved" : "");
+        return 1;
     }
     /* The baseline before the save: both may name one file. */
     if (opt.baseline) {
@@ -854,7 +860,7 @@ int main(int argc, char** argv) {
     char err[256] = "";
     struct sigaction sa;
     pthread_t menu_thread;
-    int have_thread = 0, rc;
+    int have_thread = 0, stopped, rc;
     double last_modeset, freeze_at = -1, last_print;
     game_buf* first;
 
@@ -978,10 +984,11 @@ int main(int argc, char** argv) {
             pump(5);
         }
     }
+    stopped = g_stop; /* by a signal; --secs and --frames leave the loop without it */
     g_stop = 1;
     if (have_thread) pthread_join(menu_thread, NULL);
     wait_idle();
-    rc = summarise();
+    rc = summarise(stopped);
     ovz_kms_restore(&K);
     if (opt.gl) ovz_egl_close(&E);
     ovz_kms_close(&K);

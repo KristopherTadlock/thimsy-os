@@ -3911,10 +3911,10 @@ index 00000000000..ce89dc13ff5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..1fee9254d4a
+index 00000000000..5bdbb0166b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,315 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3967,6 +3967,7 @@ index 00000000000..1fee9254d4a
 +    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
 +    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
 +    EXPECT_EQ("mame", emuCatalogAlias("arcade"));
++    EXPECT_EQ("trs-80", emuCatalogAlias("trs_80"));
 +    EXPECT_EQ("", emuCatalogAlias("saturn"));
 +    EXPECT_EQ("", emuCatalogAlias(""));
 +    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
@@ -4058,6 +4059,19 @@ index 00000000000..1fee9254d4a
 +    // gamelists/ and downloaded_media/ keep the folders they always used.
 +    EXPECT_EQ("coleco", esdeCanonSystemName("coleco", ""));
 +    EXPECT_EQ("my_games", esdeThemeSystemName("my_games", "MG"));
++}
++
++// Nano once stored the catalog's trs-80 as trs_80: such a system has the TRS-80's art and name, a second one
++// (trs_80_2) its art, and both keep the gamelist and media folders they have.
++TEST(EsdeSystemName, ATrs80StoredWithAnUnderscoreIsTheTrs80) {
++    EXPECT_EQ("trs-80", esdeThemeSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdePlayedSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("Tandy TRS-80", esdeSystemFullName(esdeThemeSystemName("trs_80", "Tandy TRS-")));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs_80_2", "Tandy TRS-"));
++    EXPECT_EQ("trs-80", esdeArtSystemName("trs-80_2", "Tandy TRS-"));
++    EXPECT_EQ("trs_80", esdeCanonSystemName("trs_80", "Tandy TRS-"));
++    EXPECT_EQ("trs_80_2", esdeCanonSystemName("trs_80_2", "Tandy TRS-"));
 +}
 +
 +// WiiWare draws with the Wii's art, though it is not the Wii system.
@@ -18991,6 +19005,166 @@ index 00000000000..da9a2ffc7ae
 +    unlink(fifo.c_str());
 +    rmdir(dir.c_str());
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMkvText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMkvText_test.cpp
+new file mode 100644
+index 00000000000..9a879261b72
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMkvText_test.cpp
+@@ -0,0 +1,154 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoMkvText.h: which of a film's subtitles are listed, and their text out of the file's blocks.
++
++#include "NanoMkvText.h"
++
++#include <gtest/gtest.h>
++
++using namespace mkvtext;
++
++namespace {
++
++// An EBML element with a short payload.
++std::string el(const std::string& id, const std::string& payload) {
++    return id + (char)(0x80 | payload.size()) + payload;
++}
++std::string byte(int v) { return std::string(1, (char)v); }
++
++std::string encoding(const std::string& scope, const std::string& type, const std::string& compression) {
++    return el("\x62\x40", el("\x50\x31", byte(0)) + el("\x50\x32", scope) + el("\x50\x33", type) +
++                              el("\x50\x34", compression));
++}
++std::string algo(int v) { return el("\x42\x54", byte(v)); }
++
++std::string deflated(const std::string& s) {
++    uLongf n = compressBound((uLong)s.size());
++    std::string out(n, '\0');
++    EXPECT_EQ(Z_OK, compress(reinterpret_cast<Bytef*>(&out[0]), &n, reinterpret_cast<const Bytef*>(s.data()),
++                             (uLong)s.size()));
++    out.resize(n);
++    return out;
++}
++
++constexpr size_t kMax = 256 * 1024;
++
++}  // namespace
++
++TEST(NanoMkvText, TheKindsThePlayerShows) {
++    EXPECT_EQ(Kind::Srt, kindOf("S_TEXT/UTF8"));
++    EXPECT_EQ(Kind::Ass, kindOf("S_TEXT/ASS"));
++    EXPECT_EQ(Kind::Ass, kindOf("S_SSA"));
++    EXPECT_EQ(Kind::Vtt, kindOf("S_TEXT/WEBVTT"));
++    EXPECT_EQ(Kind::Vtt, kindOf("D_WEBVTT/SUBTITLES"));
++    EXPECT_EQ(Kind::None, kindOf("S_VOBSUB"));
++    EXPECT_EQ(Kind::None, kindOf("S_HDMV/PGS"));
++}
++
++TEST(NanoMkvText, APlainBlockStaysAsItIs) {
++    std::string b = "Hello";
++    const Packing p = packingOf("");
++    EXPECT_TRUE(p.known);
++    ASSERT_TRUE(unpack(p, b, kMax));
++    EXPECT_EQ("Hello", b);
++}
++
++// What mkvmerge writes for a text subtitle: the letters shown were the packed bytes.
++TEST(NanoMkvText, MkvmergesPackedSubtitleIsRead) {
++    const Packing p = packingOf(encoding(byte(1), byte(0), algo(0)));
++    EXPECT_TRUE(p.known);
++    const std::string cue = "Where were you?\r\n<i>At home.</i>";
++    std::string b = deflated(cue);
++    ASSERT_TRUE(unpack(p, b, kMax));
++    EXPECT_EQ(cue, b);
++}
++
++// An absent element means its default: the blocks, packed with zlib.
++TEST(NanoMkvText, AbsentElementsMeanZlib) {
++    EXPECT_TRUE(packingOf(el("\x62\x40", el("\x50\x34", ""))).zlib);
++}
++
++TEST(NanoMkvText, BytesLeftOffTheFrontComeBack) {
++    const Packing p = packingOf(encoding(byte(1), byte(0), algo(3) + el("\x42\x55", "0,")));
++    EXPECT_TRUE(p.known);
++    std::string b = "0,Default,,0,0,0,,Hello";
++    ASSERT_TRUE(unpack(p, b, kMax));
++    EXPECT_EQ("0,0,Default,,0,0,0,,Hello", b);
++}
++
++TEST(NanoMkvText, OtherPackingsAreNotListed) {
++    EXPECT_FALSE(packingOf(encoding(byte(1), byte(1), "")).known);        // encrypted
++    EXPECT_FALSE(packingOf(encoding(byte(1), byte(0), algo(1))).known);   // bzip2
++    const std::string zlib = encoding(byte(1), byte(0), algo(0));
++    EXPECT_FALSE(packingOf(zlib + zlib).known);
++}
++
++// Only the track's header is packed, not its blocks.
++TEST(NanoMkvText, APackedHeaderLeavesTheBlocksPlain) {
++    const Packing p = packingOf(encoding(byte(2), byte(0), algo(0)));
++    EXPECT_TRUE(p.known);
++    EXPECT_FALSE(p.zlib);
++}
++
++TEST(NanoMkvText, ADamagedBlockIsLeftOut) {
++    const Packing p = packingOf(encoding(byte(1), byte(0), algo(0)));
++    std::string cut = deflated("Where were you last night?");
++    cut.resize(cut.size() / 2);
++    EXPECT_FALSE(unpack(p, cut, kMax));
++    std::string plain = "not packed";
++    EXPECT_FALSE(unpack(p, plain, kMax));
++}
++
++// A few hundred bytes that unpack to megabytes.
++TEST(NanoMkvText, ABlockThatGrowsTooFarIsLeftOut) {
++    const Packing p = packingOf(encoding(byte(1), byte(0), algo(0)));
++    std::string b = deflated(std::string(8 * 1024 * 1024, 'a'));
++    EXPECT_FALSE(unpack(p, b, kMax));
++}
++
++TEST(NanoMkvText, AnElementPastTheEndEndsTheReading) {
++    std::string s = encoding(byte(1), byte(0), algo(0));
++    s.resize(s.size() - 1);
++    EXPECT_FALSE(packingOf(s).zlib);
++    EXPECT_FALSE(packingOf(std::string(40, '\0')).zlib);
++    EXPECT_TRUE(packingOf(byte(0x62)).known);
++}
++
++// A video site's subtitles, as FFmpeg puts them into a .webm or .mkv.
++TEST(NanoMkvText, WebVttTextFollowsItsNameAndSettings) {
++    EXPECT_EQ("Hello\nthere", cueOf("D_WEBVTT/SUBTITLES", "\n\nHello\nthere"));
++    EXPECT_EQ("Hello", cueOf("D_WEBVTT/SUBTITLES", "intro\nline:0 align:start\nHello"));
++    EXPECT_EQ("", cueOf("D_WEBVTT/SUBTITLES", "Hello"));
++    EXPECT_EQ("One\nTwo\nThree", cueOf("S_TEXT/WEBVTT", "One\nTwo\nThree"));
++    EXPECT_EQ("One\nTwo\nThree", cueOf("S_TEXT/UTF8", "One\nTwo\nThree"));
++}
++
++TEST(NanoMkvText, WebVttReferencesAreRead) {
++    EXPECT_EQ(">> Rock & Roll", vttText("&gt;&gt; Rock &amp; Roll"));
++    EXPECT_EQ("a <b>\xC2\xA0" "c", vttText("a &lt;b&gt;&nbsp;c"));
++    EXPECT_EQ("\xE2\x80\x8E" "1\xE2\x80\x8F", vttText("&lrm;1&rlm;"));
++    EXPECT_EQ("&lt;", vttText("&amp;lt;"));                   // read once
++    EXPECT_EQ("R&B & &copy; &am", vttText("R&B & &copy; &am"));
++}
++
++// A recording written as a stream: its clusters have no size, and only the first one's subtitles showed.
++TEST(NanoMkvText, AClusterWithoutASizeEndsAtTheNextElementAbove) {
++    for (int64_t id : {0x1F43B675, 0x1C53BB6B, 0x1254C367, 0x114D9B74, 0x1549A966, 0x1654AE6B, 0x1043A770, 0x1941A469})
++        EXPECT_TRUE(endsCluster(id)) << std::hex << id;       // Cluster, Cues, Tags and the others
++    for (int64_t id : {0xE7, 0xA3, 0xA0, 0xA7, 0xAB, 0xAF, 0x5854, 0xEC, 0xBF})
++        EXPECT_FALSE(endsCluster(id)) << std::hex << id;      // its time, its blocks, Void, CRC-32
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorHolder_test.cpp
 new file mode 100644
 index 00000000000..1f391563a72
@@ -32528,10 +32702,10 @@ index 00000000000..38a2a9f604f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..e479c560d5c
+index 00000000000..e5d2e537412
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,310 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -32777,6 +32951,40 @@ index 00000000000..e479c560d5c
 +    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
 +    // Releases and other events are never keys.
 +    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
++}
++
++TEST(RescueInput, APressMadeWhileTheMenuOpenedDoesNotCloseIt) {
++    // Core::open waits for the game's suspend: a second press made in that wait (2950) is read only after
++    // the menu opened (3000). Its release is not Resume; the next full press is.
++    Decoder d = decoder();
++    const int64_t opened = 3000;
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3050, 2950, true, opened).has_value());
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
++    EXPECT_EQ(d.releasedPressMs(), 2950);
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3500, 3500, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 3600, 3600, true, opened), Key::Function));
++}
++
++TEST(RescueInput, AHoldReadLateIsTimedFromItsPress) {
++    // The loop was busy for 300 ms: the button has been down since 1000, so its 2 s are over at 3000.
++    Decoder d = decoder();
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1300, 1000, false, -1).has_value());
++    EXPECT_EQ(d.functionHeldMs(1300), 300);
++    EXPECT_EQ(d.functionHeldMs(3000), 2000);
++    // The menu it opened stays when the button is let go.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3400, 3350, true, 3000).has_value());
++    EXPECT_FALSE(d.functionHeld());
++}
++
++TEST(RescueInput, APressStampedAfterTheLoopsClockIsHeldForNoTime) {
++    // It came between the loop's look at the clock (4000) and the read: a hold is never negative, and the
++    // press is still one made in the menu.
++    Decoder d = decoder();
++    const int64_t opened = 4000;
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4002, true, opened).has_value());
++    EXPECT_TRUE(d.functionHeld());
++    EXPECT_EQ(d.functionHeldMs(4000), 0);
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4101, true, opened), Key::Function));
 +}
 +
 +TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
@@ -42886,10 +43094,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..c96e9a97f76
+index 00000000000..822b986ff94
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1803 @@
+@@ -0,0 +1,1884 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44423,6 +44631,87 @@ index 00000000000..c96e9a97f76
 +    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
 +    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
 +    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
++    EXPECT_EQ(autoAddExisting({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS", "psx"), 1);
++    EXPECT_EQ(autoAddExisting({psx, mine}, "/data/media/0/ROMs/PS", "psx"), 0);   // another PS folder: PlayStation's
++}
++
++// A folder goes to the platform's system, by its id, then by its folder's group; else a new one is made.
++TEST(NanoSystemsAutoAdd, AFolderGoesToThePlatformsSystem) {
++    const SysCore genesis = core("genesis", "genesis_plus_gx_libretro_android.so");
++    const SysCore coleco = catalogMade("coleco", "COLECO", "coleco");
++    EXPECT_EQ(autoAddExisting({coleco, genesis}, "/data/media/0/ROMs/megadrive", "genesis"), 1);
++    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/ColecoVision", "coleco"), 1);
++    EXPECT_EQ(autoAddExisting({genesis, coleco}, "/data/media/0/ROMs/nes", "nes"), -1);
++    EXPECT_EQ(autoAddExisting({}, "/data/media/0/ROMs/nes", "nes"), -1);
++}
++
++// Nano once stored the catalog's trs-80 as trs_80. That system is found by ROMs/trs-80, whether it lists the
++// folder or was added by hand, and scans it; the first of the copies made meanwhile is the one, and a copy
++// left alone keeps the folder it lists.
++TEST(NanoSystemsAutoAdd, ATrs80StoredWithAnUnderscoreIsFoundAgain) {
++    const std::string folder = "/mnt/media_rw/1234-ABCD/ROMs/trs-80";
++    SysCore imported = catalogMade("trs_80", "Tandy TRS-", "trs-80");
++    SysCore copy = catalogMade("trs_80_2", "Tandy TRS-", "trs-80");
++    imported.folders = {folder};
++    copy.folders = {folder};
++    SysCore byHand = imported;
++    byHand.folders.clear();
++    EXPECT_EQ(autoAddExisting({imported}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({byHand}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({copy, imported}, folder, "trs-80"), 1);
++    EXPECT_EQ(autoAddExisting({copy}, folder, "trs-80"), 0);
++    EXPECT_EQ(autoAddExisting({copy}, "/data/media/0/ROMs/trs-80", "trs-80"), -1);   // another folder
++    // A list of several platforms' folders before the copy does not hide it.
++    SysCore mixed = core("new_system", "", false);
++    mixed.folders = {"/mnt/media_rw/1234-ABCD/ROMs/zx81", folder};
++    EXPECT_EQ(autoAddExisting({mixed, copy}, folder, "trs-80"), 1);
++    const auto scans = romFolderAliases("trs_80");
++    EXPECT_EQ(scans.front(), "trs_80");
++    EXPECT_NE(std::find(scans.begin(), scans.end(), "trs-80"), scans.end());
++}
++
++// A player's own list of several platforms' folders does not stop an import from making a platform's system.
++TEST(NanoSystemsAutoAdd, AMixedListIsNoPlatformsSystem) {
++    SysCore eightBit = core("new_system", "", false);
++    eightBit.folders = {"/data/media/0/ROMs/c64", "/data/media/0/ROMs/zx81"};
++    EXPECT_EQ(autoAddExisting({eightBit}, "/data/media/0/ROMs/c64", "c64"), -1);
++    eightBit.id = eightBit.romDir = "new_system_2";
++    EXPECT_EQ(autoAddExisting({eightBit}, "/data/media/0/ROMs/c64", "c64"), -1);
++    SysCore gb = core("gb", "gambatte_libretro_android.so");
++    gb.folders = {"/data/media/0/ROMs/gb", "/data/media/0/ROMs/sgb"};
++    EXPECT_EQ(autoAddExisting({gb}, "/data/media/0/ROMs/sgb", "sgb"), -1);
++    // A second system of the platform left alone is.
++    SysCore psx2 = core("psx_2", "", false);
++    psx2.folders = {"/data/media/0/ROMs/psx/"};
++    EXPECT_EQ(autoAddExisting({eightBit, psx2}, "/data/media/0/ROMs/psx", "psx"), 1);
++}
++
++// A platform of a player's own catalog whose '-' Nano once stored as '_', which no folder group has.
++TEST(NanoSystemsAutoAdd, AnOwnCatalogsSystemStoredWithAnUnderscoreIsFoundAgain) {
++    const SysCore stored = core("my_system", "", false);
++    EXPECT_EQ(autoAddExisting({stored}, "/data/media/0/ROMs/my-system", "my-system"), 0);
++}
++
++// A TRS-80 added by hand beside a stored trs_80 is a second system, as a second PlayStation is: under the id
++// trs-80 it listed the same games again, and a card's entry took the stored one's place.
++TEST(NanoSystemsAutoAdd, ASecondSystemGetsANumber) {
++    EXPECT_EQ(uniqueSystemId("trs-80", {}), "trs-80");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"psx", "trs_80"}), "trs-80_2");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs-80"}), "trs-80_2");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs_80", "trs_80_2"}), "trs-80_3");
++    EXPECT_EQ(uniqueSystemId("psx", {"psx", "psx_2", "ps2"}), "psx_3");
++    EXPECT_EQ(uniqueSystemId("trs-80", {"trs_80_2"}), "trs-80");   // its first was removed
++    // The two are not one platform to a card's view, and the second still plays as the TRS-80.
++    EXPECT_EQ(platformForFolder("trs_80", {"trs-80"}), 0);
++    EXPECT_EQ(platformForFolder("trs-80_2", {"trs-80"}), -1);
++}
++
++// The id becomes a folder's name and part of a property's: a player's own catalog may have any.
++TEST(NanoSystemsAutoAdd, ACatalogIdMakesAPlainSystemId) {
++    for (const auto& [uid, want] : std::vector<std::pair<const char*, const char*>>{
++             {"trs-80", "trs-80"}, {"ps2", "ps2"}, {"My-System", "my-system"}, {"my  system!", "my_system"},
++             {"../etc", "etc"}, {"a/b", "a_b"}, {"--", "system"}, {"", "system"}})
++        EXPECT_EQ(catalogSystemId(uid), want) << uid;
 +}
 +
 +// The picker's order among cores and among apps is by name, and the first that runs is taken from it.
@@ -51218,10 +51507,10 @@ index 00000000000..1d3e250f754
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoVidContainer_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVidContainer_test.cpp
 new file mode 100644
-index 00000000000..2886c61534a
+index 00000000000..60aca681fdc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVidContainer_test.cpp
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,198 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51378,6 +51667,13 @@ index 00000000000..2886c61534a
 +    EXPECT_EQ(-1, ticksToNs(INT64_MAX / 2, 0, 1000000));
 +}
 +
++// The second part of a split film, on Linux: its own times begin at ten minutes, the position at 0.
++TEST(NanoVidContainer, ALatePartsTimesCountFromItsStart) {
++    EXPECT_DOUBLE_EQ(5.0, playerSec(605.0, 600000000));
++    EXPECT_DOUBLE_EQ(605.0, playerSec(605.0, 0));            // Android: the position is the file's own time
++    EXPECT_DOUBLE_EQ(5.5, playerSec(5.0, -500000));          // sound that begins before the picture
++}
++
 +TEST(NanoVidContainer, ShownTextIsCutAtAWholeCharacter) {
 +    std::string s(100, 'a');
 +    cutCueText(s);
@@ -51385,6 +51681,19 @@ index 00000000000..2886c61534a
 +    s = std::string(kMaxCueText - 1, 'a') + "\xC3\xA9" + "b";
 +    cutCueText(s);
 +    EXPECT_EQ(std::string(kMaxCueText - 1, 'a'), s);
++}
++
++// A small packed block unpacks to 256 KB: thousands of cues that kept that room filled the memory.
++TEST(NanoVidContainer, ShownTextGivesBackItsBlocksRoom) {
++    std::string cut((size_t)kMaxCueRaw, 'a');
++    cutCueText(cut);
++    EXPECT_EQ(kMaxCueText, cut.size());
++    EXPECT_LE(cut.capacity(), 2 * kMaxCueText);
++    std::string shortText = "Hi";                            // all but this was tags
++    shortText.reserve((size_t)kMaxCueRaw);
++    cutCueText(shortText);
++    EXPECT_EQ("Hi", shortText);
++    EXPECT_LE(shortText.capacity(), 2 * kMaxCueText);
 +}
 +
 +TEST(NanoVidContainer, StyleNumbersStayInRange) {
@@ -51402,10 +51711,10 @@ index 00000000000..2886c61534a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
 new file mode 100644
-index 00000000000..e8a3bc6455d
+index 00000000000..c4dc0f0a80a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
-@@ -0,0 +1,529 @@
+@@ -0,0 +1,564 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51431,9 +51740,12 @@ index 00000000000..e8a3bc6455d
 +
 +#include "NanoVideoGuard.h"
 +
++using nanovideo::codecShortName;
++using nanovideo::codecsStale;
 +using nanovideo::decoderTurn;
 +using nanovideo::FilmEnd;
 +using nanovideo::fullRange;
++using nanovideo::innerCodecName;
 +using nanovideo::kBrokenSoundTries;
 +using nanovideo::kSecNs;
 +using nanovideo::PicturePace;
@@ -51793,6 +52105,38 @@ index 00000000000..e8a3bc6455d
 +    PicturePace p(false);
 +    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 15.0, false), 200 * kMs);
 +    EXPECT_EQ(p.heldFor(20.0, 200 * kMs, 19.85, false), 200 * kMs);   // 50 ms apart: left alone
++}
++
++// Linux: Motion JPEG and DivX 3 films, and a camera's big-endian sound, have no Android type.
++TEST(NanoVideoCodecName, FfmpegsPrefixIsNotShown) {
++    EXPECT_EQ(codecShortName("video/x-ffmpeg-mjpeg"), "MJPEG");
++    EXPECT_EQ(codecShortName("video/x-ffmpeg-msmpeg4v3"), "MSMPEG4V3");
++    EXPECT_EQ(codecShortName("audio/x-ffmpeg-pcm_s16be"), "PCM");
++}
++
++TEST(NanoVideoCodecName, TheOthersStayAsTheyWere) {
++    EXPECT_EQ(codecShortName("video/avc"), "AVC");
++    EXPECT_EQ(codecShortName("video/mpeg2"), "MPEG2");
++    EXPECT_EQ(codecShortName("audio/raw"), "PCM");
++    EXPECT_EQ(codecShortName("audio/3gpp"), "3GPP");
++    EXPECT_EQ(codecShortName(nullptr), "");
++}
++
++// Which films in a library of an older version are read again for their names.
++TEST(NanoVideoCodecName, OnlyFfmpegsNamesAreStale) {
++    EXPECT_TRUE(innerCodecName("X-FFMPEG-MJPEG"));
++    EXPECT_TRUE(innerCodecName("X-FFMPEG-PCM_S16BE"));
++    EXPECT_FALSE(innerCodecName("MJPEG"));
++    EXPECT_FALSE(innerCodecName("AVC"));
++    EXPECT_FALSE(innerCodecName(""));
++}
++
++// An old phone's .3gp was kept without a sound codec while its AMR sound could not be played.
++TEST(NanoVideoCodecName, AFilmKeptWithoutSoundIsReadAgain) {
++    EXPECT_TRUE(codecsStale("H263", ""));
++    EXPECT_TRUE(codecsStale("AVC", "X-FFMPEG-PCM_S16BE"));
++    EXPECT_FALSE(codecsStale("AVC", "AAC"));
++    EXPECT_FALSE(codecsStale("", ""));           // nothing in it could be read: nor can it now
 +}
 +
 +TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {
