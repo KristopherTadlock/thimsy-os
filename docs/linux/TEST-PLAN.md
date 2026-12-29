@@ -979,9 +979,10 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] Flycast finds `dc_boot.bin` that the BIOS setup installed (System page), and an old one from `/storage/.local/share/flycast/data`.
 - [ ] A PSP save folder with a name in capitals and one changed on the PC: PPSSPP lists both.
 - [ ] The time between choosing a game and its start is as before with nothing to move (the check is a few milliseconds; `session.log`).
-- [ ] The card into a Cube with Thimsy on Android, after Move Emulator Files: PPSSPP, Flycast and YabaSanshiro 2 there have the saves. And back.
+- [ ] The card into a Cube with Thimsy on Android, after Move Emulator Files: PPSSPP, Flycast and ScummVM there have the saves. And back. (YabaSanshiro 2 on Android has its saves in the app's folder: it is not in Move Emulator Files yet.)
 - [ ] Two different saves of one game (device and card): the home says so, the newer is used, the other is in `older-saves`.
 - [ ] An install on the internal storage with a card in the slot: the saves go to that card. The card out: the notice comes once, the game starts with the device's own folder. The card back in: what was saved meanwhile is on it.
+- [ ] Two cards, the boot card's games drive with a long check (pulled out while written to before): a game started at once from the other card still has its saves from the boot card.
 - [ ] A card with its write protection on, and a full card: the notice, and the game starts.
 - [ ] Power off in the middle of the first move (a few GB in `PSP/GAME`): at the next start nothing is missing.
 - [ ] RetroArch: a screenshot is beside its game, and Nano shows it. A cheat file and a BIOS file from before the update are used. Saves sent to RetroArch's own `saves` folder in its menu are in `emulator_config/retroarch/saves`.
@@ -991,7 +992,7 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] A port from the card's Ports list on a fresh card, before PortMaster was opened: the image is made and the port starts; the time it takes. A port that saves in its home folder (`.local/share`): the old save is there after the update, a new one is in `/storage/ports/.home`. On a card with too little room for the image the port starts without the image, and the second start is not slower.
 - [ ] The Screenshot tile (two-panel devices): the picture is in `Pictures/Screenshots` on the card, and with the card out in internal storage.
 - [ ] Playlists: those from before the update are in `Thimsy/playlists/` after the home has scanned the music, and play. Make, rename a song's order, remove a song, delete a playlist: the file follows. A name with `/` or `:`. The card pulled while a playlist is made: Nano says so once and writes it when the card is back. No card: the playlist stays on the device and goes to the next card.
-- [ ] **The round trip (L13): a Linux card into a Cube with Thimsy on Android, and back.** In each of these save on Linux, go on from it on Android, save there and go on from that on Linux: a battery save and a save state of a Super Nintendo game, NES, PlayStation, a game of several discs, PSP, Dreamcast, Saturn, ScummVM, N64 in Joey64, DS. Also a favourite, a collection and a playlist. On Android first Move Emulator Files to microSD with nothing on the device; then once with other saves on the device. A state that does not load on the other build is noted by core, not a fault (4.17).
+- [ ] **The round trip (L13): a Linux card into a Cube with Thimsy on Android, and back.** In each of these save on Linux, go on from it on Android, save there and go on from that on Linux: a battery save and a save state of a Super Nintendo game, NES, PlayStation, a game of several discs, PSP, Dreamcast, ScummVM, N64 in Joey64, DS. Also a favourite, a collection and a playlist. On Android first Move Emulator Files to microSD with nothing on the device; then once with other saves on the device. A state that does not load on the other build is noted by core, not a fault (4.17).
 
 ### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
 

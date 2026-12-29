@@ -348,7 +348,7 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 
 **No clash copies** (OA-56, replacing OA-55 Q11 and the coordinator's rule for shared files): nothing on a device is ever overwritten from a card and the two sides are never merged, so there is no `emulator_config/conflicts/` folder. No build wrote one. *(Linux since 2026-12-28 merges, below, and keeps both of two different saves.)*
 
-**The card has the emulators' files, on Linux from the first start** (the owner, 2026-12-28: "emulator settings should follow the move to sd card format/schema. A card from a linux install can be moved to an andriod thimsy install and all the playlists and saves follow with it."; `docs/linux/DECISIONS.md` CU-CARD-FILES). The layout is the one Android's Move Emulator Files makes, so a card made by Linux and one made by Android are the same:
+**The card has the emulators' files, on Linux from the first start** (the owner, 2026-12-28: "emulator settings should follow the move to sd card format/schema. A card from a linux install can be moved to an andriod thimsy install and all the playlists and saves follow with it."; `docs/linux/DECISIONS.md` CU-CARD-FILES). The layout is the one Android's Move Emulator Files makes, so a card made by Linux and one made by Android are the same. Two rows are Linux's alone so far: Android's YabaSanshiro 2 keeps its files in the app's own folder and is not in Move Emulator Files yet, and Mupen64Plus is not on Android (M64Plus FZ has `m64plus/`, laid out differently):
 
 | Emulator | On the card, under `emulator_config/` | Linux's own path to it |
 |---|---|---|
@@ -362,9 +362,9 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 | Joey64 | `joey64/` | its own data folder setting; its start script takes the card from `THIMSY_CARD_FILES` |
 
 - **Which card:** the boot disk's games drive; with none, the first card that can be written to.
-- **What an older image left on `/storage`** is moved at the emulator's next start: copied under a temporary name, flushed, read back, compared, renamed, and only then removed. A PSP save folder is one save and never a mix of two.
+- **What an older image left on `/storage`** is moved at the emulator's next start: copied under a temporary name, flushed, read back, compared, renamed, and only then removed. A PSP save folder is one save and never a mix of two. A character exFAT refuses in a name becomes `_`, and so do bytes that are no UTF-8 and dots at the end; two files of one save that get the same name both stay, the second with ` (2)`.
 - **Two different saves of one name are both kept.** The newer is used. The other is in `emulator_config/<emu>/older-saves/<YYYY-MM-DD>/`, under the path it had, and the user is told. When the device's clock cannot be believed the card's is used. `older-saves/` is no emulator's folder: every program leaves it alone, and the user may delete it.
-- **With no card, a full one or one that cannot be written to,** the emulator has real folders on `/storage` and the user is told once. What it saves there is moved at the next start with a card, by the same rules.
+- **With no card, a full one or one that cannot be written to,** the emulator has real folders on `/storage` and the user is told once. What it saves there is moved at the next start with a card, by the same rules. A full card that has saves already is still used by a device that has none of its own.
 - Settings files do not move by this.
 
 **Rules for Linux in `emulator_config/`:**
