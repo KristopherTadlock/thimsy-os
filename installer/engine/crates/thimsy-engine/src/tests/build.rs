@@ -639,8 +639,8 @@ fn a_drive_that_fills_up_during_a_build_is_said_to_be_full() {
         "{err:#}"
     );
     for f in parts {
-        let same = std::fs::read(imp.join(f)).unwrap()
-            == std::fs::read(fx.dir.path().join(f)).unwrap();
+        let same =
+            std::fs::read(imp.join(f)).unwrap() == std::fs::read(fx.dir.path().join(f)).unwrap();
         assert!(same, "{f}");
     }
     assert!(cache.join("fw.7z.001").exists());

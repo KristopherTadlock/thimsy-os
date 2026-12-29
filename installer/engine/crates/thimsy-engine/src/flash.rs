@@ -1729,7 +1729,8 @@ fn ready_files(
     reads: u64,
     rep: &Reporter,
 ) -> Result<Vec<ReadyFile>> {
-    prepare_flash_dir(flash_dir, &rec.sha256)?;
+    // Writes before the space check below: a drive with no room at all fails here.
+    prepare_flash_dir(flash_dir, &rec.sha256).map_err(|e| job::told_if_full(e, job_dir))?;
     let prev = load_prepared(flash_dir, &rec.sha256);
     // An earlier engine read the device's table into the scratch folder.
     let _ = fs::remove_file(flash_dir.join(DEVICE_PARTITIONS));
