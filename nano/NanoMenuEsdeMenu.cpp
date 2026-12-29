@@ -71,7 +71,7 @@ static const int kEsdeMenuRowCount = (int)(sizeof(kEsdeMenuRows) / sizeof(kEsdeM
 
 // Below the theme-option rows the root page carries nano action rows (A only): the focused
 // platform's settings, GAME SYSTEMS and BOXART SCRAPER (each opens that settings screen over the
-// ES-DE home), APPLICATIONS (an app launcher) and NANO SETTINGS (hands off to the XMB menu stack).
+// ES-DE home), APPLICATIONS (an app launcher) and THIMSY SETTINGS (the root menu).
 // Row 0 is the theme downloader. Naming the indices keeps the renderer and the input handlers in
 // agreement instead of scattering raw +1/+2 offsets (which broke every time a row was inserted).
 static const int kEsdeRowPlatform     = kEsdeMenuRowCount + 1;
@@ -81,7 +81,7 @@ static const int kEsdeRowScraper      = kEsdeMenuRowCount + 3;
 // CU-REG-NANO: Linux's once APPS lists its ports and apps). Hidden, the rows after it move up one.
 static bool esdeAppsRowShown() { return nanoplat::get().has(nanoplat::Cap::Applications); }
 static int esdeRowApps() { return esdeAppsRowShown() ? kEsdeMenuRowCount + 4 : -1; }
-static int esdeRowNanoSettings() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 5 : 4); }
+static int esdeRowThimsySettings() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 5 : 4); }
 static int esdeRootRows() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 6 : 5); }
 
 // ES-DE menu colors are a GLOBAL scheme (dark/darkred/light in ViewController::setMenuColors),
@@ -277,7 +277,7 @@ void NanoMenu::esdeMenuApplyOption(const char* prop, const std::string& value) {
 }
 
 // Number of rows on the current page. The root page is the downloader row (0), the five option
-// rows, then the Nano Settings row (last); the downloader page lists the fetched themes; a picker
+// rows, then the action rows, THIMSY SETTINGS last; the downloader page lists the fetched themes; a picker
 // lists its options.
 int NanoMenu::esdeMenuPageRows() {
     if (mEsdeMenuPage == ESDE_PG_ROOT) return esdeRootRows();
@@ -335,8 +335,8 @@ void NanoMenu::esdeMenuSelect() {
             openApplicationsView();
             if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
             return;
-        } else if (mEsdeMenuSel == esdeRowNanoSettings()) {   // NANO SETTINGS: hand off to the XMB menus
-            esdeOpenNanoSettings();
+        } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu
+            esdeOpenRootMenu(2);
             return;
         } else {                                     // open an option picker
             int optRow = mEsdeMenuSel - 1;
@@ -392,10 +392,11 @@ void NanoMenu::esdeMenuBack() {
     }
 }
 
-// Start, the Anbernic button or Home in the menu or a screen opened from it: back to the game list.
+// Start, the Anbernic button or Home in the menu, a screen opened from it or the root menu: back to the game list.
 void NanoMenu::esdeMenuExitAll() {
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     mEsdeMenuReturn = false;
+    mEsdeRootMenu = false;
     if (mPs3OptActive) closeXmbOpt();
     if (mPs3DlgActive) closePs3Dialog(false);
     mPs3Stack.clear();
@@ -413,43 +414,34 @@ void NanoMenu::esdeMenuReopen() {
     if (sel >= 0 && sel < esdeMenuPageRows()) mEsdeMenuSel = sel;
 }
 
-// "Nano Settings" row: leave the ES-DE options overlay and hand off to the shared XMB menu stack,
-// which the ES-DE home already renders (renderPs3Xmb) and navigates (mPs3Stack) when non-empty -
-// the same path the power-hold Quick Menu uses. Push a small chooser with the two menus the built-in
-// homes reach from their carousel: the Quick Menu (global actions) and the full Settings tree. Back
-// pops the chooser and returns to the ES-DE home automatically (handleBack).
-void NanoMenu::esdeOpenNanoSettings() {
+// The root menu: Minima's own categories list over the ES-DE home, from Back at the platforms list or the
+// THIMSY SETTINGS row. SFX: the ES-DE sound it opens with (the home's sounds are silent once Minima is lent).
+void NanoMenu::esdeOpenRootMenu(int sfx) {
+    if (kioskMode()) return;   // the ES-DE home's menus stay closed
+    esdeSfx(sfx);
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    if (!mPs3MenuBuilt) initPs3Menu();
-    // Clean, top-level XMB state behind the pushed chooser (mirrors openQuickPowerMenu).
+    mEsdeMenuReturn = false;
+    if (!mPs3MenuBuilt) initPs3Menu(false);
     mPs3Stack.clear();
+    mQsReturn = QsReturn();   // an earlier Quick Menu's way back is not this menu's
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
     mMenuState = MENU_MAIN;
-    int landIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx
-                : (mPs3SettingsCatIdx >= 0) ? mPs3SettingsCatIdx : 0;
-    if (landIdx >= 0 && landIdx < (int)mPs3Cats.size()) {
-        mPs3CatIdx = landIdx;
-        mPs3CatItemSel[mPs3CatIdx] = 0;
-    }
+    mPs3CatIdx = 0;
+    for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
     mPs3ItemIdx = 0;
-    mNdsAtRoot = false;
-    Ps3Level lvl; lvl.title = "Nano Settings"; lvl.sel = 0;
-    auto add = [&](const char* label, int catIdx, int icon) {
-        if (catIdx < 0 || catIdx >= (int)mPs3Cats.size()) return;
-        Ps3Item it; it.label = label; it.kind = PS3_CAT_SUBMENU; it.a = catIdx;
-        it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon);
-        it.iconR = it.iconG = it.iconB = 1.0f;
-        lvl.items.push_back(it);
-    };
-    add("Quick Menu",    mPs3QuickCatIdx,    54);   // power glyph
-    add("Full Settings", mPs3SettingsCatIdx, 44);   // settings glyph
-    if (lvl.items.empty()) { mDisplayDirty = true; return; }   // no categories built -> stay on ES-DE
-    mPs3Stack.push_back(lvl);
-    mEsdeMenuReturn = true; mEsdeMenuReturnSel = mEsdeMenuSel;
-    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    mNdsAtRoot = true;
+    mNdsCamera = (float)mPs3CatIdx; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    mEsdeRootMenu = true;
     esdeApplySettingsTheme();
-    ps3Sfx(PS3_SFX_OK);
     mDisplayDirty = true;
+}
+
+// Game in the root menu is the ES-DE platforms list, on the system it was left on.
+void NanoMenu::esdeCloseRootMenu() {
+    mEsdeRootMenu = false;
+    if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
+    esdeApplySettingsTheme();
+    esdeSfx(2);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own
@@ -467,19 +459,20 @@ std::string NanoMenu::esdeMenuPlatformLabel() {
     return buf;
 }
 
-// The ES-DE home has no settings screens of its own: it lends them (the mPs3Stack levels: Nano Settings,
-// the Quick Menu, Applications) to the Minima theme, always (CU-ONE-THEME). Like a live Home Theme switch this
-// flips the theme flags in memory only; esdeSettingsThemeTick flips them back once the settings close.
+// The ES-DE home has no settings screens of its own: it lends them (the mPs3Stack levels: settings, the Quick
+// Menu, Applications; and the root menu, which has no level) to the Minima theme, always (CU-ONE-THEME). Like a
+// live Home Theme switch this flips the theme flags in memory only; esdeSettingsThemeTick flips them back once
+// the settings close.
 void NanoMenu::esdeApplySettingsTheme() {
     if (!mEsdeTheme && !mEsdeSettingsMinima) return;
     // The search view is never lent to Minima: it draws the same from the platform list and from Game
     // Options (item searchui52), so the ES-DE home keeps its own theme while the search is open.
-    const bool want = !mPs3Stack.empty() && !mGSearchActive;
+    const bool want = (mEsdeRootMenu || !mPs3Stack.empty()) && !mGSearchActive;
     if (want == mEsdeSettingsMinima) return;
     mEsdeSettingsMinima = want;
     mEsdeTheme = !want;
     mMinimaTheme = want;
-    if (want) mNdsAtRoot = false;   // Minima draws the pushed level, not its categories root
+    if (want && !mPs3Stack.empty()) mNdsAtRoot = false;   // Minima draws the pushed level, not its categories root
     mMinimaScroll = 0.0f; mMinimaSelAnim = 0.0f; mMinimaPrevDepth = -1;
     mMinimaSfxDepth = -1; mMinimaSfxSel = -1; mMinimaTransStart = 0;
     mDisplayDirty = true;
@@ -514,6 +507,7 @@ void NanoMenu::esdeReturnHome() {
     mQsReturn = QsReturn();
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     mEsdeMenuReturn = false;
+    mEsdeRootMenu = false;
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
     esdeApplySettingsTheme();   // back from the Minima screens to the ES-DE home
     mDisplayDirty = true;
@@ -697,7 +691,7 @@ void NanoMenu::renderEsdeMenu() {
                 std::string lbl = i == kEsdeRowSystems ? trDyn("GAME SYSTEMS")
                                 : i == kEsdeRowScraper ? trDyn("BOXART SCRAPER")
                                 : i == esdeRowApps()    ? trDyn("APPLICATIONS")
-                                : i == esdeRowNanoSettings() ? trDyn("NANO SETTINGS") : esdeMenuPlatformLabel();
+                                : i == esdeRowThimsySettings() ? trDyn("THIMSY SETTINGS") : esdeMenuPlatformLabel();
                 drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
                          cPrim, cPrim, cPrim, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,

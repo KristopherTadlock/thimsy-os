@@ -602,6 +602,7 @@ private:
     int64_t catOrderConfigStamp() const;
     void loadCatOrder();
     void saveCatOrder();
+    bool catAlwaysShown(const std::string& id) const;   // Settings; Game on the ES-DE home
     void catOrderToggle(int idx);               // X: flip shown/hidden (anti-lockout guarded)
     void catOrderReorder(int idx, int dir);     // L1/R1: move a category up (-1) / down (+1)
     void catOrderRebuildCats();                 // rebuild home cats, keep focus on the same column by name
@@ -2156,9 +2157,6 @@ private:
         PS3_DATA_SUBMENU, // a static DATA item with children -> submenu (data*)
         PS3_DATA_LEAF,    // a static DATA leaf (dialog / value / info, no action)
         PS3_QUICK,        // Quick Menu action; a = action code (QA_* in NanoMenuPS3Menu.cpp)
-        PS3_CAT_SUBMENU,  // open a home category's item list as a pushed submenu (a = mPs3Cats index).
-                          // Used by the ES-DE home's Nano Settings chooser to reach the Quick Menu and
-                          // the Settings category the XMB/DSi/Minima carousels expose directly.
         PS3_GS_ROOT,      // "Game Systems" entry -> open the systems-list editor screen
         PS3_CATORDER_ROOT,// "Home Categories" entry -> open the category order/visibility editor
         PS3_CATORDER_ROW, // a category row in the Home Categories editor (a = mCatOrder index)
@@ -2732,6 +2730,11 @@ private:
     void         esdeApplySettingsTheme();
     void         esdeSettingsThemeTick();
     void         esdeReturnHome();                // an app exited: the plain ES-DE home, no Nano menu left open
+    // The ES-DE home shows Minima's root menu (its categories, or a level under them): Minima is lent with no
+    // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
+    bool         mEsdeRootMenu = false;
+    void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
+    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -2751,10 +2754,6 @@ private:
     void esdeMenuSelect();
     void esdeMenuBack();
     void esdeMenuApplyOption(const char* prop, const std::string& value);
-    // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
-    // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-    // directly), so the ES-DE home has settings parity with the built-in themes.
-    void esdeOpenNanoSettings();
     void renderEsdeMenu();
     // ES-DE menu help prompts (icon id, label) for the focused row - rendered as glyphs by
     // esdeDrawMenuHelp at the bottom help bar when the menu is open, matching the control's help bar.

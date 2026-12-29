@@ -22,6 +22,7 @@ USB controller's mode file in debugfs.
 """
 import atexit
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -3282,18 +3283,91 @@ class SearchEntryWiring(util.TestCase):
         # open over Game Options that drew the Minima list instead of the platform list's view.
         esde = self.side("NanoMenuEsdeMenu.cpp")
         body = SdAdoptWiring.body(esde, "void NanoMenu::esdeApplySettingsTheme()")
-        self.assertIn("!mPs3Stack.empty() && !mGSearchActive", body)
+        self.assertIn("(mEsdeRootMenu || !mPs3Stack.empty()) && !mGSearchActive", body)
         search = self.side("NanoMenuSearch.cpp")
         opened = SdAdoptWiring.body(search, "void NanoMenu::gsearchOpen()")
         self.assertLess(opened.index("mGSearchActive = true;"), opened.index("esdeApplySettingsTheme();"))
         closed = SdAdoptWiring.body(search, "void NanoMenu::gsearchClose()")
         self.assertLess(closed.index("mGSearchActive = false;"), closed.index("esdeApplySettingsTheme();"))
 
+    def test_a_search_opened_at_the_root_menu_closes_back_to_it(self):
+        # Only a pushed level takes Minima off its categories list, so the lend that returns after the search
+        # leaves the root menu where it was.
+        body = SdAdoptWiring.body(self.side("NanoMenuEsdeMenu.cpp"), "void NanoMenu::esdeApplySettingsTheme()")
+        self.assertIn("if (want && !mPs3Stack.empty()) mNdsAtRoot = false;", body)
+        self.assertEqual(body.count("mNdsAtRoot = "), 1)
+
     def test_the_shared_rules_are_pure_headers(self):
         for rel in ("NanoReturnPlace.h", "NanoSearchHome.h"):
             header = arrangement.shipped_text(self.patch, f"{NANO}/{rel}")
             for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
                 self.assertNotIn(banned, header, rel)
+
+
+class EsdeRootMenuWiring(util.TestCase):
+    """CU-ESDE-ROOT: Back at the ES-DE platforms list and THIMSY SETTINGS open Minima's own categories list; it
+    never opens in Kiosk Mode, and every way back to the home closes it (source pins; the scenarios esde_root_menu*,
+    esde_thimsy_settings and overlay_esde_back play it)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def body(self, rel, signature):
+        return SdAdoptWiring.body(nano_side(self.patch, rel), signature)
+
+    def test_kiosk_mode_is_asked_before_anything_else(self):
+        opened = self.body("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeOpenRootMenu(int sfx)")
+        self.assertRegex(opened.split("{", 1)[1].strip(), r"^if \(kioskMode\(\)\) return;")
+        # Turned on from inside it: backing out ends at the ES-DE home.
+        self.assertIn("if (kioskMode()) mEsdeRootMenu = false;", nano_side(self.patch, "NanoMenuPS3Menu.cpp"))
+
+    def test_back_resumes_a_running_game_and_opens_the_menu_at_the_home(self):
+        # The resident overlay is Android's home after the first game: there Back opens the menu too.
+        back = self.body("NanoMenuInput.cpp", "void NanoMenu::handleBack()")
+        self.assertRegex(back, r"if \(!esdeBack\(\)\) \{\s+if \(mOverlayMode && !mOverlayWallpaper\) overlayResume\(\);"
+                               r"\s+else esdeOpenRootMenu\(3\);")
+
+    def test_a_swipe_down_does_what_back_does_without_a_platform_too(self):
+        swipe = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeTouchSwipe(int axis, int dir)")
+        self.assertLess(swipe.index("handleBack(); return;"), swipe.index("if (mEsdeSysList.empty()) return;"))
+
+    def test_every_way_home_closes_it(self):
+        for rel, signature in (("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeReturnHome()"),
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeMenuExitAll()"),
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu()")):
+            body = self.body(rel, signature)
+            self.assertLess(body.index("mEsdeRootMenu = false;"), body.index("esdeApplySettingsTheme();"), signature)
+        # The menu raised over a game starts clean, before the Quick Menu opens on it.
+        raised = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayPrepareXmb(int summon)")
+        self.assertLess(raised.index("mEsdeRootMenu = false;"), raised.index("toggleQuickMenu();"))
+        # Back held 3 s, where the overlay was the launcher already.
+        held = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayGoToLauncher()")
+        self.assertLess(held.index("closeApplicationsView();"), held.index("esdeReturnHome();"))
+        self.assertLess(held.index("esdeReturnHome();"), held.index("ps3HomeLanding();"))
+
+    def test_game_is_the_platforms_list_and_cannot_be_hidden(self):
+        select = self.body("NanoMenuRender.cpp", "void NanoMenu::ndsNavSelect(bool allowLaunch)")
+        self.assertIn('if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }',
+                      select)
+        menu = nano_side(self.patch, "NanoMenuPS3Menu.cpp")
+        self.assertIn('return id == "settings" || (id == "game" && (mEsdeTheme || mEsdeSettingsMinima));', menu)
+        for signature in ("void NanoMenu::buildPs3Cats()", "void NanoMenu::catOrderToggle(int idx)",
+                          "void NanoMenu::buildCatOrderList(Ps3Level& out)"):
+            self.assertIn("catAlwaysShown(", SdAdoptWiring.body(menu, signature), signature)
+
+    def test_the_nano_settings_chooser_is_gone(self):
+        for rel in ("NanoMenu.h", "NanoMenuEsdeMenu.cpp", "NanoMenuPS3Menu.cpp"):
+            text = nano_side(self.patch, rel)
+            for gone in ("PS3_CAT_SUBMENU", "Nano Settings", "NANO SETTINGS", "Full Settings"):
+                self.assertNotIn(gone, text, rel)
+        self.assertIn('trDyn("THIMSY SETTINGS")', nano_side(self.patch, "NanoMenuEsdeMenu.cpp"))
+        folder = os.path.join(NANO_FILES, "ps3xmb", "i18n")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                words = json.load(f)
+            self.assertIn("THIMSY", words["THIMSY SETTINGS"], name)
+            for gone in ("NANO SETTINGS", "Nano Settings", "Full Settings"):
+                self.assertNotIn(gone, words, name)
 
 
 class SearchHomeWiring(util.TestCase):

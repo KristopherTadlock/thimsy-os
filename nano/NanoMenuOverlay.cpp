@@ -1821,6 +1821,7 @@ void NanoMenu::overlayPrepareXmb(int summon) {
     int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
     if (!mOverlayWallpaper && quickIdx < (int)mPs3Cats.size()) {
         mPs3Stack.clear();
+        mEsdeRootMenu = false;
         mPs3DlgActive = false; mPs3BrightSlider = false;
         mMenuState = MENU_MAIN;   // start each scrim raise at a clean top-level menu state;
                                   // a stale MENU_APPS/RECENT here used to block Back-to-dismiss
@@ -2287,6 +2288,7 @@ void NanoMenu::overlayGoToLauncher() {
     pspClockDrop();   // the slide clock too, or it would cover the menu; the game was let go just above
     if (quickMenuOpen()) toggleQuickMenu();
     if (applicationsViewOpen()) closeApplicationsView();
+    esdeReturnHome();   // the ES-DE home's root menu and settings too, also when the overlay was the launcher already
     // An overlay that ends with its game (Linux): a new home takes over from this picture (CU-ARCD-19), so it
     // stands where that one will. The DSi and ES-DE homes find their own place.
     if (nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked && !mPs3Cats.empty() &&

@@ -6,7 +6,7 @@
 {"wait_ms": 5000, "note": "the home and its theme are up"}
 {"press": "START", "note": "the ES-DE menu, on its first row"}
 {"wait_ms": 500}
-{"press": "DPAD_UP", "note": "wraps to Nano Settings, the last row"}
+{"press": "DPAD_UP", "note": "wraps to Thimsy Settings, the last row"}
 {"wait_ms": 200}
 {"press": "DPAD_UP", "note": "Applications, the row above it"}
 {"wait_ms": 200}

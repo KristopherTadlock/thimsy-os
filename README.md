@@ -993,6 +993,11 @@ It also changes Nano:
 - **ES-DE theme:**
   - The settings screens, the Quick Menu and Applications have the Minima
     theme's look; the game menus keep ES-DE's.
+  - Back (or a swipe down) at the platforms list opens the root menu of the
+    Minima theme: Quick Menu, Settings, the media categories and Game, which
+    leads back to the platforms list. **Thimsy Settings**, the last row of the
+    Start menu, opens it too. Over a running game Back at the platforms list
+    returns to the game.
   - **ES-DE Media Folder** (Theme Settings) is ES-DE's game media directory, so
     covers, screenshots and manuals can live on the SD card. Nano's own scraped
     art already can (Boxart Scraper → Boxart Folder).
@@ -1715,7 +1720,8 @@ It also changes Nano:
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
   menu. The Quick Menu stays the way out: turning Toolbox → *Anbernic Button
   Opens Quick Menu* off turns Kiosk Mode off, turning Kiosk Mode on turns that
-  switch back on, and Kiosk Mode counts as off while the switch is off.
+  switch back on, and Kiosk Mode counts as off while the switch is off. Back
+  at the ES-DE platforms list opens no root menu.
 - **A Home button as the function button** (the KT Pocket KT-R1, ZPG A1
   Unicorn, AYANEO Pocket Micro and unknown devices): a tap opens the Quick
   Menu and a 3 s hold goes Home, over a game, in Nano's menus and in the DS
@@ -1764,7 +1770,7 @@ its own launcher, Trebuchet), and **Boot Nano** back. `mods/50-nano.sh` sets it 
   systems the theme has no art for, all made from freely licensed photos
   (`mods/console-pictures`; [ATTRIBUTION.md](ATTRIBUTION.md) credits each
   photo). These changes are noted in the theme's README;
-- the settings screens (Nano Settings and the Quick Menu) have the Minima
+- the settings screens (Thimsy Settings and the Quick Menu) have the Minima
   theme's look on a Midnight background (**Theme Settings → Background
   Colour** changes the colour);
 - the menu sounds are off (**Theme Settings → Navigation Sounds** turns them

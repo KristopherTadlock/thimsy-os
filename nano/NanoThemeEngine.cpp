@@ -6432,9 +6432,9 @@ bool NanoMenu::esdeSelect() {
 
 bool NanoMenu::esdeBack() {
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
-    if (esdeSplit() && mEsdeInGamelist) return true;   // dual screen: the system view stays on the monitor
+    if (esdeSplit()) return false;             // dual screen: the platforms list is on the monitor all the while
     if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(3); return true; }
-    return false;   // at system root: let the caller handle (e.g. nothing / exit gesture)
+    return false;   // at the platforms list: the caller goes up (handleBack)
 }
 
 // ---------------------------------------------------------------- touch
@@ -6504,9 +6504,10 @@ bool NanoMenu::esdeTouchStep(bool games, int axis, int dir) {
 }
 
 // A swipe no list took: across changes system (in a game list too), up opens the system's games,
-// down goes back to the systems.
+// down does what Back does: the systems, and from there the root menu.
 void NanoMenu::esdeTouchSwipe(int axis, int dir) {
     if (!esdeHomeTouchLive()) return;
+    if (axis != TouchZones::kAcross && dir > 0) { handleBack(); return; }   // with no platform too
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return;
     if (axis == TouchZones::kAcross) {
@@ -6518,10 +6519,8 @@ void NanoMenu::esdeTouchSwipe(int axis, int dir) {
         mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
         esdeSfx(0);
         mDisplayDirty = true;
-    } else if (dir < 0 && !mEsdeInGamelist) {
+    } else if (!mEsdeInGamelist) {
         esdeSelect();
-    } else if (dir > 0 && mEsdeInGamelist) {
-        esdeBack();
     }
 }
 

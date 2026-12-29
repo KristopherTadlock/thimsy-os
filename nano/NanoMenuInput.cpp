@@ -364,12 +364,14 @@ void NanoMenu::handleBack() {
         if ((mNdsTheme || mMinimaTheme) && mPs3Xmb && !ndsInModal()) ndsNavBack();
         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuBack();
         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) {
-            // ES-DE Back walks up one level: gamelist -> system view inside esdeBack(). At the
-            // system root esdeBack() returns false ("nothing left to go back to"); in overlay mode
-            // that must dismiss the overlay and resume the running app, exactly like the XMB
-            // (ps3XmbBack -> overlayResume) and DSi/Minima top-level Back. Without this, Back was a
-            // dead key over a running app in the ES-DE theme and the overlay could not be closed.
-            if (!esdeBack() && mOverlayMode) overlayResume();
+            // ES-DE Back walks up one level: gamelist -> system view inside esdeBack(), which returns
+            // false at the platforms list. Over a running app that closes the overlay and resumes the
+            // app, as the other themes' top-level Back does; at the home (the overlay as the launcher
+            // is one too) it opens the root menu.
+            if (!esdeBack()) {
+                if (mOverlayMode && !mOverlayWallpaper) overlayResume();
+                else esdeOpenRootMenu(3);
+            }
         }
         else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
         if (esdeReturn && mPs3Stack.empty()) esdeMenuReopen();
@@ -4858,14 +4860,16 @@ void NanoMenu::pollInput() {
                         // Start closes the Applications view, as Anbernic + Start does.
                         else if (mPs3Xmb && applicationsViewOpen() && !ndsInModal()
                                  && !(mPspClockOn || mPspClockReveal > 0.0f)) closeApplicationsView();
-                        // ES-DE home: Start toggles the ES-DE options menu, and leaves a screen opened from it.
+                        // ES-DE home: Start toggles the ES-DE options menu, and leaves a screen opened from it
+                        // and the root menu.
+                        else if (mEsdeRootMenu && !ndsInModal()) esdeMenuExitAll();
                         else if (mEsdeMenuReturn && !mPs3Stack.empty()) esdeMenuExitAll();
                         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuClose();
                         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeMenuOpen();
                         break;
                     case KEY_HOMEPAGE:
-                        // Home leaves the ES-DE menu, and the screens opened from it, for the game list.
-                        if (!mSetupWizardActive && esdeMenuInContext()) esdeMenuExitAll();
+                        // Home leaves the ES-DE menu, the screens opened from it and the root menu, for the game list.
+                        if (!mSetupWizardActive && (mEsdeRootMenu || esdeMenuInContext())) esdeMenuExitAll();
                         break;
                     case KEY_BACK:
                         if (!mSetupWizardActive && esdeMenuInContext()) { esdeMenuExitAll(); break; }

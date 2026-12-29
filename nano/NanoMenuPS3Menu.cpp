@@ -1900,6 +1900,13 @@ void NanoMenu::saveCatOrder() {
 
 static bool qsTileHidden(const char* spec);   // defined with the Quick Menu helpers below
 
+// The categories Home Categories cannot hide: Settings (the way back to that editor), and on the ES-DE home
+// Game, whose entry in the root menu leads back to the platforms list. A saved choice for Game is kept and
+// counts again under another theme.
+bool NanoMenu::catAlwaysShown(const std::string& id) const {
+    return id == "settings" || (id == "game" && (mEsdeTheme || mEsdeSettingsMinima));
+}
+
 void NanoMenu::buildPs3Cats() {
     mPs3Cats.clear();
     int gameCatRuntimeIdx = -1;
@@ -1944,6 +1951,7 @@ void NanoMenu::buildPs3Cats() {
         const std::string& id = entry.first;
         bool visible = entry.second;
         if (!anyVisibleData && id == "game") visible = true;   // guarantee a launch column
+        if (catAlwaysShown(id)) visible = true;
         if (!visible) continue;
         // Find the matching source-table entry (mCatOrder ids are pre-filtered to
         // kPs3DataCats ids by loadCatOrder, so this always resolves).
@@ -3049,12 +3057,14 @@ void NanoMenu::openQuickPowerMenu() {
     ALOGI("NanoMenu: opened Quick Menu Power submenu (power-hold)");
 }
 
-// The ES-DE home draws itself while the menu stack is empty, so there the Quick Menu is a pushed
-// level (as Nano Settings > Quick Menu is); the other themes show the Quick Menu category itself.
+// The ES-DE home draws itself while the menu stack is empty, so there the Quick Menu is a pushed level; its
+// root menu and the other themes show the Quick Menu category itself.
 bool NanoMenu::quickMenuOpen() const {
     if (mEsdeTheme || mEsdeSettingsMinima) {
         for (const auto& lvl : mPs3Stack) if (lvl.title == "Quick Menu") return true;
-        return false;
+        // Applications opened over the root menu leaves the category as it was.
+        return mEsdeRootMenu && !mNdsAtRoot && mPs3QuickCatIdx >= 0 && mPs3CatIdx == mPs3QuickCatIdx
+            && !applicationsViewOpen();
     }
     return mPs3QuickCatIdx >= 0 && mPs3CatIdx == mPs3QuickCatIdx
         && !((mNdsTheme || mMinimaTheme) && mNdsAtRoot);
@@ -3066,7 +3076,7 @@ bool NanoMenu::quickMenuBackResumes() const {
     if (!(mOverlayMode && mOverlayShown && !mOverlayWallpaper)) return false;
     if (mAppsSummoned && mPs3Stack.size() == 1 && applicationsViewOpen()) return true;
     if (!quickMenuOpen()) return false;
-    return (mEsdeTheme || mEsdeSettingsMinima) ? mPs3Stack.size() == 1 : mPs3Stack.empty();
+    return (mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu ? mPs3Stack.size() == 1 : mPs3Stack.empty();
 }
 
 // The Anbernic button: open the Quick Menu, or close it again when it, or a screen opened from it,
@@ -3130,7 +3140,7 @@ void NanoMenu::toggleQuickMenu() {
     mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
     mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
     mNdsAtRoot = false;
-    if (mEsdeTheme || mEsdeSettingsMinima) {
+    if ((mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu) {
         Ps3Level lvl; lvl.title = mPs3Cats[quickIdx].name; lvl.items = mPs3Cats[quickIdx].items;
         mPs3Stack.push_back(lvl);
     }
@@ -3192,8 +3202,8 @@ void NanoMenu::openApplicationsView() {
             mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
             break;
         }
-        mNdsAtRoot = false;
     }
+    mNdsAtRoot = false;
     mPs3SubAnimStart = -1.0f;
     Ps3Level lvl; buildAppSubmenu(lvl); mPs3Stack.push_back(lvl);
     mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
@@ -6301,7 +6311,7 @@ void NanoMenu::buildCatOrderList(Ps3Level& out) {
     out.screenKind = CAT_ORDER;
     for (size_t i = 0; i < mCatOrder.size(); i++) {
         const std::string& id = mCatOrder[i].first;
-        bool visible = mCatOrder[i].second;
+        const bool visible = mCatOrder[i].second || catAlwaysShown(id);
         // Resolve the display name + category icon exactly as buildPs3Cats does.
         const Ps3DataCat* dc = nullptr;
         for (int ci = 0; ci < kPs3DataCatCount; ci++)
@@ -6348,14 +6358,13 @@ void NanoMenu::catOrderRebuildCats() {
     }
 }
 
-// X on a Home Categories row: flip its Shown/Hidden state. Blocked for
-// "settings" (anti-lockout) and blocked when it would hide the last remaining
+// X on a Home Categories row: flip its Shown/Hidden state. Blocked for the
+// categories always shown (catAlwaysShown) and blocked when it would hide the last remaining
 // visible category. Persists, refreshes the open editor level in place, and
 // rebuilds the home categories so the change applies live.
 void NanoMenu::catOrderToggle(int idx) {
     if (idx < 0 || idx >= (int)mCatOrder.size()) return;
-    // Settings can never be hidden.
-    if (mCatOrder[idx].first == "settings" && mCatOrder[idx].second) return;
+    if (catAlwaysShown(mCatOrder[idx].first)) return;
     if (mCatOrder[idx].second) {
         // About to hide it: refuse if it is the last visible category. A platform-empty
         // category (not listed, never pushed) does not count as a visible column.
@@ -7386,18 +7395,6 @@ void NanoMenu::ps3XmbSelect() {
         case PS3_RECENT_LIST:  { Ps3Level lvl; buildRecentSubmenu(lvl);        mPs3Stack.push_back(lvl); break; }
         case PS3_APP_LIST:     { mAppsReturn = QsReturn(); mAppsSummoned = false;   // opened the usual way
                                  Ps3Level lvl; buildAppSubmenu(lvl);           mPs3Stack.push_back(lvl); break; }
-        case PS3_CAT_SUBMENU:  {
-            // Open a home category's item list as a submenu - the ES-DE home's Nano Settings chooser
-            // uses this to reach the Quick Menu and the Settings category the XMB/DSi/Minima carousels
-            // expose directly. The copied items keep their own kinds (PS3_QUICK actions, PS3_DATA_SUBMENU
-            // settings), so selecting them dispatches exactly as it does from the carousel.
-            if (it.a >= 0 && it.a < (int)mPs3Cats.size()) {
-                Ps3Level lvl; lvl.title = mPs3Cats[it.a].name; lvl.sel = 0;
-                lvl.items = mPs3Cats[it.a].items;
-                mPs3Stack.push_back(lvl);
-            }
-            break;
-        }
         case PS3_PINNED_APPS_LIST: { Ps3Level lvl; buildPinnedAppsSubmenu(lvl);       mPs3Stack.push_back(lvl); break; }
         case PS3_FAVORITES_LIST:   { Ps3Level lvl; buildFavoritesSubmenu(lvl);        mPs3Stack.push_back(lvl); break; }
         case PS3_HIDDEN_GAME: {
@@ -14336,6 +14333,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             writeSettingValue(SettingSource::kProp, "persist.gammaos.nano.mode_quick_settings", "1");
                             mPs3BindCache.erase("%s Button Opens Quick Menu");
                         }
+                        if (kioskMode()) mEsdeRootMenu = false;   // backing out ends at the ES-DE home
                     }
                     if (!strcmp(b->label, "Kiosk Mode")) quickMenuRefresh();
                     // Home Theme switch: apply LIVE (user: "apply immediately"). mNdsTheme is
@@ -14371,6 +14369,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             // (all themes share mPs3Cats / mMenuState but lay it out differently).
                             mMenuState = MENU_MAIN;
                             mPs3Stack.clear();
+                            mEsdeRootMenu = false;
                             mPs3CatIdx = 0; mPs3ItemIdx = 0;
                             mNdsAtRoot = true;
                             mNdsCamera = 0.0f; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
