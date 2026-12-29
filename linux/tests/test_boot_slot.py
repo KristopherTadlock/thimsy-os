@@ -79,8 +79,12 @@ class OptionsTest(unittest.TestCase):
 
     def test_btrfs_is_still_there_as_a_module(self) -> None:
         self.assertEqual(self.value("CONFIG_BTRFS_FS"), "m")
-        # The kernel loads it itself at a mount.
         self.assertEqual(self.value("CONFIG_MODULES"), "y")
+        # A person loads it before a mount: this kernel starts one fixed program in modprobe's place, and
+        # no image has it. If that changes, the fragment's words about it have to change too.
+        self.assertEqual(self.value("CONFIG_STATIC_USERMODEHELPER"), "y")
+        self.assertEqual(list((LINUX / "board").rglob("usermode-helper")), [])
+        self.assertIn('"modprobe\n# btrfs" first', (BOARD / "linux.d/boot-small.fragment").read_text(encoding="utf-8"))
         self.assertIn("CONFIG_MODPROBE=y", (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8"))
 
     def test_loop_devices_are_made_when_asked_for(self) -> None:

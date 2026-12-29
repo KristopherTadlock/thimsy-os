@@ -17,8 +17,9 @@
 
 # btrfs as a module. Built in it brings the RAID 5 code, which measures its own
 # speed in every start: 14 ms (measured). No drive needs it: thimsy-session
-# mounts exFAT, FAT and ext4 only (VolumePolicy.cpp). "mount -t btrfs" by hand
-# still works: the kernel calls modprobe, as for ntfs3.
+# mounts exFAT, FAT and ext4 only (VolumePolicy.cpp). By hand it is "modprobe
+# btrfs" first, then "mount -t btrfs": the kernel cannot load it itself, since
+# STATIC_USERMODEHELPER has it start /sbin/usermode-helper, which no image has.
 CONFIG_BTRFS_FS=m
 
 # No RAM disk (/dev/ram0): no program uses one, and there is no initrd.

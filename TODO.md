@@ -39,7 +39,7 @@ This list holds features to build. The Linux branch's device checks, build check
 
 ## BOOT-1S, the kernel (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-KERNEL-1 to 6): host-tested and compiled, not started on a device
 
-- [ ] CU-BOOT-1S-KERNEL-1, once per model: pair a Bluetooth controller, join a WPA3 network, open an encrypted share, `mount -t btrfs` a drive by hand, start a PortMaster game and Syncthing.
+- [ ] CU-BOOT-1S-KERNEL-1, once per model: pair a Bluetooth controller, join a WPA3 network, open an encrypted share, `modprobe btrfs` and `mount -t btrfs` a drive by hand, start a PortMaster game and Syncthing.
 - [ ] CU-BOOT-1S-KERNEL-2, a start's `dmesg`: "Waited N ms for the pads' voltage" once at most, one "Successfully tuned phase" for the boot slot, no "All phases bad" and no "The quick sweep failed". Compare the phase and the time of `/init` with the start before.
 - [ ] CU-BOOT-1S-KERNEL-2: measure how long a good card takes to answer a tuning command (step 0(c)) and set `thimsy,quick-sweep-ms` from it (patch 0123).
 - [ ] CU-BOOT-1S-KERNEL-2, at least four makes of card: 10 cold starts, 20 sleeps and 10 restarts each, with the card's full read speed and no mmc error; one series with a cold device. On an RG ARC-D, an RG ARC-S and an RG353.

@@ -17,9 +17,10 @@ file by file: one that differs from the recorded file is listed as without a rec
 the order. When the files that fit hold less than half of the recorded pages, the recording is another
 image's and is refused as a whole. A list that does not fit would cost time, never more.
 
-Without a recording the parts are found in the files themselves, not measured. So a program Nano runs is listed whole, and a library it only links is listed by what the
-dynamic linker reads: from the file's start to the end of its symbol and relocation tables, and the data it
-writes to. (libicudata has 32 MB that no start needs.)
+Without a recording the parts are found in the files themselves, not measured. So a program Nano runs is
+listed whole, and a library it only links is listed by what the dynamic linker reads: from the file's start to
+the end of its symbol and relocation tables, and the data it writes to. (libicudata has 32 MB that no start
+needs.)
 
 The listed files also get hard links in ROOT/.start, named in the order of use. mkfs.erofs writes folders in the
 order of their names and a file where it first meets it, so the start's files lie next to each other on the
