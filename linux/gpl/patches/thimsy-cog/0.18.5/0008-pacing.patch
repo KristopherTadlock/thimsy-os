@@ -1,0 +1,318 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0008 pacing: the page's frames before the pointer's
+
+The screen takes one flip in a refresh. A flip for the pointer alone took
+the page's turn, so a page that draws fell to half its rate while the pointer
+moved, and the main loop, which has the input and every page's messages,
+stood still for up to a refresh at each such frame. Now an image that comes
+while a flip is on its way is kept until its end, without waiting, and over a
+page that draws the pointer waits until late in the refresh. The tab bar is
+drawn over the held page, so a busy page does not keep it waiting.
+Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-3.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ core/cog-browser.c                   |  24 ++++++++++
+ core/cog-browser.h                   |  15 ++++++
+ platform/drm/cog-drm-gles-renderer.c | 139 ++++++++++++++++++++++++++++++++++++++++++++-----------
+ 3 files changed, 151 insertions(+), 27 deletions(-)
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+--- a/core/cog-browser.c
++++ b/core/cog-browser.c
+@@ -280,3 +280,27 @@ cog_browser_wheel_steps(double *rest, double v120)
+     *rest -= steps * 120.0;
+     return CLAMP(steps, -10, 10);
+ }
++
++void
++cog_browser_pace_init(CogBrowserPace *pace, guint clock_khz, guint htotal, guint vtotal)
++{
++    gint64 pixels = (gint64) htotal * vtotal;
++    *pace = (CogBrowserPace){.period_us = clock_khz && pixels ? pixels * 1000 / clock_khz : 16667};
++}
++
++void
++cog_browser_pace_flipped(CogBrowserPace *pace, gint64 now_us, gboolean page_frame)
++{
++    pace->flipped_at = now_us;
++    if (page_frame)
++        pace->page_at = now_us;
++}
++
++gint64
++cog_browser_pace_wait(const CogBrowserPace *pace, gint64 now_us)
++{
++    gint64 latest = pace->period_us - COG_BROWSER_PACE_MARGIN_US;
++    if (!pace->page_at || now_us - pace->page_at > COG_BROWSER_PACE_ACTIVE_US || now_us < pace->flipped_at)
++        return 0;
++    return MAX(latest - (now_us - pace->flipped_at) % pace->period_us, 0);
++}
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+--- a/core/cog-browser.h
++++ b/core/cog-browser.h
+@@ -78,4 +78,19 @@ void cog_browser_pointer_listen(CogBrowserPointerChanged changed, void *data);
+  * on one axis, what is left over kept in rest for the next (patch 0007). */
+ int cog_browser_wheel_steps(double *rest, double v120);
+ 
++/* When the pointer alone may have a flip (patch 0008). The screen takes one flip
++ * in a refresh: over a page that draws, the pointer waits until late in it, so a
++ * frame of the page that comes meanwhile takes the flip and has the pointer in it.
++ * Over a still page it does not wait. */
++#define COG_BROWSER_PACE_ACTIVE_US (250 * 1000) /* a page draws this long after a frame of it */
++#define COG_BROWSER_PACE_MARGIN_US (5 * 1000)   /* what drawing the pointer needs before the flip */
++typedef struct {
++    gint64 period_us;  /* one refresh */
++    gint64 flipped_at; /* the last flip's end */
++    gint64 page_at;    /* the last end of a page's frame; 0 before the first */
++} CogBrowserPace;
++void cog_browser_pace_init(CogBrowserPace *pace, guint clock_khz, guint htotal, guint vtotal);
++void cog_browser_pace_flipped(CogBrowserPace *pace, gint64 now_us, gboolean page_frame);
++gint64 cog_browser_pace_wait(const CogBrowserPace *pace, gint64 now_us); /* 0: draw it now */
++
+ G_END_DECLS
+diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-renderer.c
+--- a/platform/drm/cog-drm-gles-renderer.c
++++ b/platform/drm/cog-drm-gles-renderer.c
+@@ -59,9 +59,18 @@ typedef struct {
+      * can move over a page that draws nothing (patch 0006). */
+     struct wpe_fdo_egl_exported_image      *shown_image;
+     struct wpe_view_backend_exportable_fdo *shown_exportable;
+-    gboolean repaint; /* the pointer changed while a flip was on its way */
++    gboolean repaint; /* the pointer changed and is not drawn yet */
+     gboolean pointer_seen;
+ 
++    /* The page's next image, come while a flip was on its way: shown at its end
++     * (patch 0008). Nothing here waits for the screen: this loop has the input
++     * and every page's messages too. */
++    struct wpe_fdo_egl_exported_image      *next_image;
++    struct wpe_view_backend_exportable_fdo *next_exportable;
++    CogBrowserPace pace;
++    guint pointer_source; /* the pointer's turn, late in the refresh */
++    guint late_source;    /* a flip whose end does not come */
++
+     drmEventContext drm_context;
+     unsigned        drm_fd_source;
+     uint32_t        crtc_id;
+@@ -103,6 +112,15 @@ release_shown_image(CogDrmGlesRenderer *self)
+     self->shown_exportable = NULL;
+ }
+ 
++static void
++release_next_image(CogDrmGlesRenderer *self)
++{
++    if (self->next_image)
++        wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(self->next_exportable, self->next_image);
++    self->next_image = NULL;
++    self->next_exportable = NULL;
++}
++
+ /* The view is closed or discarded, its exportable about to be destroyed. */
+ static void
+ exportable_gone(void *data)
+@@ -114,25 +132,66 @@ exportable_gone(void *data)
+         cog_browser_flip_forget(&self->flip, gone->exportable);
+         if (self->shown_exportable == gone->exportable)
+             release_shown_image(self);
++        if (self->next_exportable == gone->exportable)
++            release_next_image(self);
+         if (self->exportable == gone->exportable)
+             self->exportable = NULL;
+     }
+     g_free(gone);
+ }
+ 
+-/* The screen takes one flip at a time (EBUSY): the last tab's, still on its
+- * way, ends before the first frame of the next one is shown. */
++static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of);
++
+ static void
+-finish_pending_flip(CogDrmGlesRenderer *self)
++show_image(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *exportable,
++           struct wpe_fdo_egl_exported_image *image)
+ {
+-    GPollFD events = {.fd = gbm_device_get_fd(self->gbm_device), .events = G_IO_IN};
+-    self->repaint = FALSE; /* the frame about to be shown has the pointer */
+-    while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &self->drm_context))
+-        continue;
+-    self->flip.pending = FALSE;
++    self->exportable = exportable;
++    release_shown_image(self);
++    self->shown_image = image;
++    self->shown_exportable = exportable;
++    present(self, exportable);
+ }
+ 
+-static void present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of);
++/* The image that waited for the last flip; FALSE when there is none. */
++static gboolean
++show_next_image(CogDrmGlesRenderer *self)
++{
++    if (!self->next_image)
++        return FALSE;
++    struct wpe_view_backend_exportable_fdo *exportable = g_steal_pointer(&self->next_exportable);
++    show_image(self, exportable, g_steal_pointer(&self->next_image));
++    return TRUE;
++}
++
++/* The flip's end did not come in a tenth of a second: the image is not kept waiting. */
++static gboolean
++flip_is_late(gpointer data)
++{
++    CogDrmGlesRenderer *self = data;
++    self->late_source = 0;
++    self->flip = (CogBrowserFlip){0};
++    show_next_image(self);
++    return G_SOURCE_REMOVE;
++}
++
++/* The screen takes one flip at a time (EBUSY): an image that comes while one is on
++ * its way, the last tab's or the pointer's, is kept until its end. A view draws no
++ * other until it is told that one was shown, so a second is another tab's, and the
++ * view of the one that will not be shown is told. */
++static void
++keep_next_image(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *exportable,
++                struct wpe_fdo_egl_exported_image *image)
++{
++    struct wpe_view_backend_exportable_fdo *passed_over = self->next_exportable;
++    release_next_image(self);
++    if (passed_over && passed_over != exportable)
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(passed_over);
++    self->next_image = image;
++    self->next_exportable = exportable;
++    if (!self->late_source)
++        self->late_source = g_timeout_add(100, flip_is_late, self);
++}
+ 
+ static void
+ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_image *image)
+@@ -148,13 +207,10 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+         wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
+         return;
+     }
+-    finish_pending_flip(self);
+-    self->exportable = exportable_data->exportable;
+-
+-    release_shown_image(self);
+-    self->shown_image = image;
+-    self->shown_exportable = exportable_data->exportable;
+-    present(self, exportable_data->exportable);
++    if (self->flip.pending)
++        keep_next_image(self, exportable_data->exportable, image);
++    else
++        show_image(self, exportable_data->exportable, image);
+ }
+ 
+ /* Draws the held page, the tab bar and the pointer, and flips to it. frame_of is
+@@ -163,6 +219,9 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+ static void
+ present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_of)
+ {
++    self->repaint = FALSE; /* whatever is drawn has the pointer in it */
++    g_clear_handle_id(&self->pointer_source, g_source_remove);
++
+     if (!eglMakeCurrent(self->egl_display, self->egl_surface, self->egl_surface, self->egl_context)) {
+         g_critical("%s: Cannot activate EGL context for rendering (%#04x)", __func__, eglGetError());
+         return;
+@@ -256,6 +315,8 @@ present(CogDrmGlesRenderer *self, struct wpe_view_backend_exportable_fdo *frame_
+     }
+ }
+ 
++static void pointer_changed(void *data);
++
+ static void
+ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, unsigned usec, void *data)
+ {
+@@ -268,24 +329,39 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
+     }
+     self->current_bo = g_steal_pointer(&self->next_bo);
+ 
++    g_clear_handle_id(&self->late_source, g_source_remove);
+     struct wpe_view_backend_exportable_fdo *flipped = cog_browser_flip_done(&self->flip);
++    cog_browser_pace_flipped(&self->pace, g_get_monotonic_time(), flipped != NULL);
+     if (flipped)
+         wpe_view_backend_exportable_fdo_dispatch_frame_complete(flipped);
+ 
+-    if (self->repaint && self->shown_image && !self->flip.pending) {
+-        self->repaint = FALSE;
++    if (!show_next_image(self) && self->repaint)
++        pointer_changed(self);
++}
++
++static gboolean
++pointer_due(gpointer data)
++{
++    CogDrmGlesRenderer *self = data;
++    self->pointer_source = 0;
++    if (self->repaint && self->shown_image && !self->flip.pending)
+         present(self, NULL);
+-    }
++    return G_SOURCE_REMOVE;
+ }
+ 
+-/* The pointer moved, came or went: drawn now, or at the end of the flip on its way. */
++/* The pointer moved, came or went: drawn when the page leaves room for it, at the
++ * latest at the end of the refresh (cog_browser_pace_wait). */
+ static void
+ pointer_changed(void *data)
+ {
+     CogDrmGlesRenderer *self = data;
+-    if (self->flip.pending)
+-        self->repaint = TRUE;
+-    else if (self->shown_image)
++    self->repaint = TRUE;
++    if (self->flip.pending || self->pointer_source || !self->shown_image)
++        return;
++    gint64 wait = cog_browser_pace_wait(&self->pace, g_get_monotonic_time());
++    if (wait > 0)
++        self->pointer_source = g_timeout_add((guint) ((wait + 999) / 1000), pointer_due, self);
++    else
+         present(self, NULL);
+ }
+ 
+@@ -303,8 +379,9 @@ cog_drm_gles_renderer_dispatch_drm_events(int fd, GIOCondition condition, void *
+     return G_SOURCE_CONTINUE;
+ }
+ 
+-/* The tab bar appears/disappears over a static page: poll its state and ask
+- * the active view for a fresh frame when it changes. */
++/* The tab bar appears/disappears over a static page: poll its state and draw the
++ * held page again with it, as with the pointer, so a busy page does not keep it
++ * waiting. Without a held page the active view is asked for a fresh frame. */
+ static gboolean
+ tab_bar_repaint_poll(gpointer data)
+ {
+@@ -315,7 +392,11 @@ tab_bar_repaint_poll(gpointer data)
+     double x, y;
+     if (self->pointer_seen && !cog_browser_pointer_get(g_get_monotonic_time(), &x, &y))
+         pointer_changed(self);
+-    if ((visible != self->tab_bar_seen_visible || (visible && version != self->tab_bar_seen_version)) && active) {
++    if (visible == self->tab_bar_seen_visible && (!visible || version == self->tab_bar_seen_version))
++        return G_SOURCE_CONTINUE;
++    if (self->shown_image) {
++        pointer_changed(self);
++    } else if (active) {
+         uint32_t width, height;
+         cog_drm_gles_renderer_transformed_logical_size(self, &width, &height);
+         wpe_view_backend_dispatch_set_size(wpe_view_backend_exportable_fdo_get_view_backend(active->exportable),
+@@ -469,8 +550,11 @@ cog_drm_gles_renderer_destroy(CogDrmRenderer *renderer)
+ 
+     g_clear_handle_id(&self->drm_fd_source, g_source_remove);
+     g_clear_handle_id(&self->tab_bar_source, g_source_remove);
++    g_clear_handle_id(&self->pointer_source, g_source_remove);
++    g_clear_handle_id(&self->late_source, g_source_remove);
+     cog_browser_pointer_listen(NULL, NULL);
+     release_shown_image(self);
++    release_next_image(self);
+     for (GList *item = self->exportables; item; item = item->next)
+         ((ExportableData *) item->data)->renderer = NULL;
+     g_clear_pointer(&self->exportables, g_list_free);
+@@ -594,6 +678,7 @@ cog_drm_gles_renderer_new(struct gbm_device     *gbm_device,
+     };
+ 
+     memcpy(&self->mode, mode, sizeof(drmModeModeInfo));
++    cog_browser_pace_init(&self->pace, mode->clock, mode->htotal, mode->vtotal);
+ 
+     int drm_fd = gbm_device_get_fd(gbm_device);
+ 

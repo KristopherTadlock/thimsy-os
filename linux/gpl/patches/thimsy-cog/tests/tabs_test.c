@@ -151,12 +151,121 @@ test_pointer(void)
     assert(changes == 3);
 }
 
+/* A wheel's steps (patch 0007). */
+static void
+test_wheel(void)
+{
+    double rest = 0;
+    assert(cog_browser_wheel_steps(&rest, 120) == 1 && rest == 0); /* thimsy-padd's and a plain mouse's */
+    assert(cog_browser_wheel_steps(&rest, -120) == -1 && rest == 0);
+    assert(cog_browser_wheel_steps(&rest, 360) == 3 && rest == 0); /* a fast turn: every step of it */
+    int steps = 0;
+    for (int i = 0; i < 8; i++) /* a fine wheel: eight parts to a step */
+        steps += cog_browser_wheel_steps(&rest, 15);
+    assert(steps == 1 && rest == 0);
+    assert(cog_browser_wheel_steps(&rest, 90) == 0 && rest == 90);
+    assert(cog_browser_wheel_steps(&rest, -60) == 0 && rest == -60); /* turned back: a new step */
+    assert(cog_browser_wheel_steps(&rest, 0) == 0 && rest == -60);
+    assert(cog_browser_wheel_steps(&rest, 1e6) == 10); /* no page is thrown about */
+}
+
+/* The pointer's turn between a page's frames (patch 0008). */
+static void
+test_pace(void)
+{
+    CogBrowserPace pace;
+    cog_browser_pace_init(&pace, 25200, 800, 525); /* 640x480 at 60 Hz */
+    assert(pace.period_us == 16666);
+    const gint64 t = 1000 * G_USEC_PER_SEC, latest = pace.period_us - COG_BROWSER_PACE_MARGIN_US;
+    assert(cog_browser_pace_wait(&pace, t) == 0); /* no frame yet */
+    cog_browser_pace_flipped(&pace, t, FALSE);
+    assert(cog_browser_pace_wait(&pace, t) == 0); /* a still page: at once */
+
+    cog_browser_pace_flipped(&pace, t, TRUE);
+    assert(cog_browser_pace_wait(&pace, t) == latest);
+    assert(cog_browser_pace_wait(&pace, t + 1000) == latest - 1000);
+    assert(cog_browser_pace_wait(&pace, t + latest) == 0); /* late enough */
+    assert(cog_browser_pace_wait(&pace, t + pace.period_us) == latest); /* a slow page: the next refresh's turn */
+    cog_browser_pace_flipped(&pace, t + pace.period_us, FALSE); /* the pointer's own flip changes nothing in that */
+    assert(cog_browser_pace_wait(&pace, t + pace.period_us) == latest);
+    assert(cog_browser_pace_wait(&pace, t + COG_BROWSER_PACE_ACTIVE_US + 1) == 0); /* the page came to rest */
+    assert(cog_browser_pace_wait(&pace, t - 1) == 0);
+
+    cog_browser_pace_init(&pace, 0, 0, 0); /* a mode that does not say */
+    assert(pace.period_us == 16667);
+    cog_browser_pace_init(&pace, 1000000, 2000, 2000); /* 250 Hz: no room to wait */
+    cog_browser_pace_flipped(&pace, t, TRUE);
+    assert(pace.period_us == 4000 && cog_browser_pace_wait(&pace, t) == 0);
+}
+
+/* What the device's memory gives (patch 0009). */
+static void
+test_memory(void)
+{
+    assert(cog_browser_web_memory_mb(-1) == 300 && cog_browser_web_memory_mb(1000000) == 300);
+    assert(cog_browser_web_memory_mb(1300000) == 300);
+    /* The ARC-D's 1976 MB. A half of the limit is where WebKit drops compiled JavaScript: 592 MB of a
+     * page's own memory, where the 450 MB of before made it 225. */
+    assert(cog_browser_web_memory_mb(1976L * 1024) == 1185);
+    assert(cog_browser_web_memory_mb(16000000) == 3072);
+    assert(cog_browser_discard_below_kb(1976L * 1024) == 350L * 1024);
+    assert(cog_browser_discard_below_kb(-1) == 350L * 1024);
+    assert(cog_browser_discard_below_kb(8000000) == 1000000);
+    /* Before WebKit's own alarm, at nine tenths used, whatever the size. */
+    for (long kb = 1300001; kb < 17000000; kb += 100000)
+        assert(cog_browser_discard_below_kb(kb) > kb / 10);
+}
+
+/* What the user chose in the browser (patch 0010). */
+static void
+test_choices(void)
+{
+    CogBrowserChoices c;
+    const char *none[] = {NULL, "", "not a file of keys", "[browser]\nblock_ads=perhaps\npages=tablet\n", "[other]\nblock_ads=false\n"};
+    for (guint i = 0; i < G_N_ELEMENTS(none); i++) {
+        cog_browser_choices_parse(&c, none[i]);
+        assert(c.block_ads && c.pages == COG_BROWSER_PAGES_AUTO);
+    }
+    for (int i = 0; i < 6; i++) { /* kept as chosen */
+        CogBrowserChoices kept = {.block_ads = i % 2, .pages = (CogBrowserPages) (i / 2)};
+        g_autofree char *text = cog_browser_choices_text(&kept);
+        cog_browser_choices_parse(&c, text);
+        assert(c.block_ads == kept.block_ads && c.pages == kept.pages);
+    }
+
+    /* Not chosen: by the page's width. */
+    cog_browser_choices_parse(&c, NULL);
+    assert(cog_browser_mobile_pages(&c, 640) && cog_browser_mobile_pages(&c, 720) && cog_browser_mobile_pages(&c, 960));
+    assert(!cog_browser_mobile_pages(&c, 1024) && !cog_browser_mobile_pages(&c, 1920));
+    assert(!cog_browser_mobile_pages(&c, 0)); /* not known */
+
+    /* The way back and forth on the panel: a computer's pages, and nothing chosen again. */
+    cog_browser_switch_pages(&c, 640);
+    assert(c.pages == COG_BROWSER_PAGES_DESKTOP && !cog_browser_mobile_pages(&c, 640));
+    cog_browser_switch_pages(&c, 640);
+    assert(c.pages == COG_BROWSER_PAGES_AUTO && cog_browser_mobile_pages(&c, 640));
+    assert(!cog_browser_mobile_pages(&c, 1920)); /* so a monitor has a computer's */
+    cog_browser_switch_pages(&c, 1920);
+    assert(c.pages == COG_BROWSER_PAGES_MOBILE && cog_browser_mobile_pages(&c, 1920));
+    c.pages = COG_BROWSER_PAGES_DESKTOP; /* chosen on the panel, switched on a monitor */
+    cog_browser_switch_pages(&c, 1920);
+    assert(c.pages == COG_BROWSER_PAGES_MOBILE);
+
+    assert(cog_browser_page_width() == 0);
+    cog_browser_set_page_width(640);
+    assert(cog_browser_page_width() == 640);
+}
+
 int
 main(void)
 {
     test_frames();
     test_scroll();
     test_pointer();
+    test_wheel();
+    test_pace();
+    test_memory();
+    test_choices();
 
     /* Low-memory rule and meminfo parsing. */
     assert(COG_BROWSER_LOW_MEM_KB == 1300000L);

@@ -1,0 +1,396 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0010 pages: a phone's pages, and no advertising
+
+On a screen narrower than computers' pages sites are asked for the pages
+they give a phone, with the agent WebKit itself has for one, and WebKit's
+content filter blocks the hosts of Thimsy's list. Both have a key
+(Ctrl+Shift+M, Ctrl+Shift+B) and are kept in browser.conf.
+Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-1 and 2.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ core/cog-browser.c              |  58 ++++++++++++++++++
+ core/cog-browser.h              |  24 ++++++++
+ launcher/cog-launcher.c         | 198 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-
+ platform/drm/cog-platform-drm.c |   7 ++-
+ 4 files changed, 285 insertions(+), 2 deletions(-)
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+--- a/core/cog-browser.c
++++ b/core/cog-browser.c
+@@ -324,3 +324,61 @@ cog_browser_pace_wait(const CogBrowserPace *pace, gint64 now_us)
+         return 0;
+     return MAX(latest - (now_us - pace->flipped_at) % pace->period_us, 0);
+ }
++
++void
++cog_browser_choices_parse(CogBrowserChoices *choices, const char *text)
++{
++    *choices = (CogBrowserChoices){.block_ads = TRUE, .pages = COG_BROWSER_PAGES_AUTO};
++    g_autoptr(GKeyFile) file = g_key_file_new();
++    if (!text || !g_key_file_load_from_data(file, text, (gsize) -1, G_KEY_FILE_NONE, NULL))
++        return;
++    g_autoptr(GError) error = NULL;
++    gboolean block = g_key_file_get_boolean(file, "browser", "block_ads", &error);
++    if (!error)
++        choices->block_ads = block;
++    g_autofree char *pages = g_key_file_get_string(file, "browser", "pages", NULL);
++    if (g_strcmp0(pages, "mobile") == 0)
++        choices->pages = COG_BROWSER_PAGES_MOBILE;
++    else if (g_strcmp0(pages, "desktop") == 0)
++        choices->pages = COG_BROWSER_PAGES_DESKTOP;
++}
++
++char *
++cog_browser_choices_text(const CogBrowserChoices *choices)
++{
++    static const char *const pages[] = {"auto", "mobile", "desktop"};
++    return g_strdup_printf("[browser]\nblock_ads=%s\npages=%s\n", choices->block_ads ? "true" : "false",
++                           pages[choices->pages]);
++}
++
++gboolean
++cog_browser_mobile_pages(const CogBrowserChoices *choices, double page_width)
++{
++    if (choices->pages != COG_BROWSER_PAGES_AUTO)
++        return choices->pages == COG_BROWSER_PAGES_MOBILE;
++    return page_width > 0 && page_width < COG_BROWSER_DESKTOP_WIDTH;
++}
++
++void
++cog_browser_switch_pages(CogBrowserChoices *choices, double page_width)
++{
++    gboolean mobile = !cog_browser_mobile_pages(choices, page_width);
++    /* Back at what the screen gives anyway, nothing is chosen: a monitor has its own. */
++    choices->pages = COG_BROWSER_PAGES_AUTO;
++    if (cog_browser_mobile_pages(choices, page_width) != mobile)
++        choices->pages = mobile ? COG_BROWSER_PAGES_MOBILE : COG_BROWSER_PAGES_DESKTOP;
++}
++
++static double s_page_width;
++
++void
++cog_browser_set_page_width(double width)
++{
++    s_page_width = width;
++}
++
++double
++cog_browser_page_width(void)
++{
++    return s_page_width;
++}
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+--- a/core/cog-browser.h
++++ b/core/cog-browser.h
+@@ -101,4 +101,28 @@ void cog_browser_pace_init(CogBrowserPace *pace, guint clock_khz, guint htotal,
+ void cog_browser_pace_flipped(CogBrowserPace *pace, gint64 now_us, gboolean page_frame);
+ gint64 cog_browser_pace_wait(const CogBrowserPace *pace, gint64 now_us); /* 0: draw it now */
+ 
++/* What the user chose in the browser (patch 0010), kept in its data folder's
++ * browser.conf: whether Thimsy's list blocks advertising and tracking, and which
++ * pages sites are asked for, a phone's or a computer's. Not chosen, it is a
++ * phone's where the page is narrower than computers' pages are laid out for. */
++#define COG_BROWSER_DESKTOP_WIDTH 1000
++#define COG_BROWSER_MOBILE_AGENT                                                                                        \
++    "Mozilla/5.0 (Linux; like Android 4.4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Mobile Safari/605.1.15"
++typedef enum {
++    COG_BROWSER_PAGES_AUTO,
++    COG_BROWSER_PAGES_MOBILE,
++    COG_BROWSER_PAGES_DESKTOP,
++} CogBrowserPages;
++typedef struct {
++    gboolean block_ads;
++    CogBrowserPages pages;
++} CogBrowserChoices;
++void cog_browser_choices_parse(CogBrowserChoices *choices, const char *text); /* NULL: the defaults */
++char *cog_browser_choices_text(const CogBrowserChoices *choices);
++gboolean cog_browser_mobile_pages(const CogBrowserChoices *choices, double page_width);
++void cog_browser_switch_pages(CogBrowserChoices *choices, double page_width); /* to the other kind */
++/* The page's width in its own pixels, from the platform; 0 until it is known. */
++void cog_browser_set_page_width(double width);
++double cog_browser_page_width(void);
++
+ G_END_DECLS
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -131,6 +131,13 @@ struct _CogLauncher {
+     char *pending_uri;
+     guint mem_poll_source;
+     guint quit_source; /* quitting, once the page has said how far it is scrolled */
++
++    /* What the user chose in the browser (patch 0010). */
++    CogBrowserChoices choices;
++    WebKitUserContentManager *content; /* every tab's */
++    WebKitUserContentFilter *ad_filter;
++    gboolean ad_filter_loading;
++    gboolean ad_filter_reload; /* the page waits for it */
+ };
+ 
+ G_DEFINE_TYPE(CogLauncher, cog_launcher, G_TYPE_APPLICATION)
+@@ -887,6 +894,188 @@ on_web_view_create(WebKitWebView *web_view, WebKitNavigationAction *action)
+     return NULL;
+ }
+ 
++/* Thimsy's list of advertising and tracking hosts (patch 0010), in WebKit's
++ * content filter format. WebKit compiles it once for each list and keeps that in
++ * the cache folder, by the list's checksum; it is loaded beside the first page. */
++#define AD_LIST "/usr/share/thimsy/browser/block-ads.json"
++#define AD_FILTER_PREFIX "thimsy-ads-"
++
++typedef struct {
++    CogLauncher *launcher;
++    WebKitUserContentFilterStore *store;
++    GBytes *list;
++    char *id;
++} AdFilterLoad;
++
++static void
++ad_filter_load_free(AdFilterLoad *load)
++{
++    g_object_unref(load->launcher);
++    g_object_unref(load->store);
++    g_bytes_unref(load->list);
++    g_free(load->id);
++    g_free(load);
++}
++
++static void
++ad_filter_apply(CogLauncher *self)
++{
++    if (!self->ad_filter)
++        return;
++    webkit_user_content_manager_remove_filter(self->content, self->ad_filter);
++    if (self->choices.block_ads)
++        webkit_user_content_manager_add_filter(self->content, self->ad_filter);
++}
++
++static void
++ad_filter_ready(AdFilterLoad *load, WebKitUserContentFilter *filter)
++{
++    CogLauncher *self = load->launcher;
++    self->ad_filter_loading = FALSE;
++    self->ad_filter = filter;
++    ad_filter_apply(self);
++    if (self->ad_filter_reload && filter && self->shell)
++        webkit_web_view_reload(cog_shell_get_web_view(self->shell));
++    self->ad_filter_reload = FALSE;
++}
++
++static void
++on_ad_filter_removed(GObject *store, GAsyncResult *result, G_GNUC_UNUSED gpointer data)
++{
++    webkit_user_content_filter_store_remove_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, NULL);
++}
++
++/* What an older list left in the cache folder. */
++static void
++on_ad_filter_ids(GObject *store, GAsyncResult *result, gpointer data)
++{
++    g_autofree char *id = data;
++    g_auto(GStrv) ids = webkit_user_content_filter_store_fetch_identifiers_finish(
++        WEBKIT_USER_CONTENT_FILTER_STORE(store), result);
++    for (char **old = ids; old && *old; old++)
++        if (g_str_has_prefix(*old, AD_FILTER_PREFIX) && strcmp(*old, id) != 0)
++            webkit_user_content_filter_store_remove(WEBKIT_USER_CONTENT_FILTER_STORE(store), *old, NULL,
++                                                    on_ad_filter_removed, NULL);
++}
++
++static void
++on_ad_filter_saved(GObject *store, GAsyncResult *result, gpointer data)
++{
++    AdFilterLoad *load = data;
++    g_autoptr(GError) error = NULL;
++    WebKitUserContentFilter *filter =
++        webkit_user_content_filter_store_save_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, &error);
++    if (filter)
++        webkit_user_content_filter_store_fetch_identifiers(WEBKIT_USER_CONTENT_FILTER_STORE(store), NULL,
++                                                           on_ad_filter_ids, g_strdup(load->id));
++    else
++        g_warning("Cannot use %s: %s", AD_LIST, error->message);
++    ad_filter_ready(load, filter);
++    ad_filter_load_free(load);
++}
++
++static void
++on_ad_filter_loaded(GObject *store, GAsyncResult *result, gpointer data)
++{
++    AdFilterLoad *load = data;
++    WebKitUserContentFilter *filter =
++        webkit_user_content_filter_store_load_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, NULL);
++    if (!filter) { /* none yet, or another WebKit's */
++        webkit_user_content_filter_store_save(load->store, load->id, load->list, NULL, on_ad_filter_saved, load);
++        return;
++    }
++    ad_filter_ready(load, filter);
++    ad_filter_load_free(load);
++}
++
++static void
++ad_filter_load(CogLauncher *self)
++{
++    char *text = NULL;
++    gsize length = 0;
++    if (self->ad_filter || self->ad_filter_loading || !g_file_get_contents(AD_LIST, &text, &length, NULL))
++        return;
++    AdFilterLoad *load = g_new0(AdFilterLoad, 1);
++    load->launcher = g_object_ref(self);
++    load->list = g_bytes_new_take(text, length);
++    g_autofree char *sum = g_compute_checksum_for_bytes(G_CHECKSUM_SHA256, load->list);
++    load->id = g_strdup_printf(AD_FILTER_PREFIX "%.16s", sum);
++    g_autofree char *path = g_build_filename(g_get_user_cache_dir(), g_get_prgname(), "filters", NULL);
++    load->store = webkit_user_content_filter_store_new(path);
++    self->ad_filter_loading = TRUE;
++    webkit_user_content_filter_store_load(load->store, load->id, NULL, on_ad_filter_loaded, load);
++}
++
++static char *
++choices_path(void)
++{
++    return g_build_filename(g_get_user_data_dir(), g_get_prgname(), "browser.conf", NULL);
++}
++
++static void
++choices_init(CogLauncher *self)
++{
++    g_autofree char *path = choices_path();
++    g_autofree char *text = NULL;
++    g_file_get_contents(path, &text, NULL, NULL);
++    cog_browser_choices_parse(&self->choices, text);
++    self->content = webkit_user_content_manager_new();
++    if (self->choices.block_ads && !self->automated)
++        ad_filter_load(self);
++}
++
++static void
++choices_save(CogLauncher *self)
++{
++    g_autofree char *path = choices_path();
++    g_autofree char *dir = g_path_get_dirname(path);
++    g_mkdir_with_parents(dir, 0700);
++    g_autofree char *text = cog_browser_choices_text(&self->choices);
++    g_autoptr(GError) error = NULL;
++    if (!g_file_set_contents(path, text, -1, &error))
++        g_warning("Cannot save the browser's choices: %s", error->message);
++}
++
++/* NULL is WebKit's own agent, a computer's. Its exceptions for single sites hold
++ * with either. */
++static void
++pages_apply(CogLauncher *self)
++{
++    webkit_settings_set_user_agent(cog_shell_get_web_settings(self->shell),
++                                   cog_browser_mobile_pages(&self->choices, cog_browser_page_width())
++                                       ? COG_BROWSER_MOBILE_AGENT
++                                       : NULL);
++}
++
++static void
++on_action_block_ads(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
++{
++    launcher->choices.block_ads = !launcher->choices.block_ads;
++    choices_save(launcher);
++    cog_browser_tab_bar_show(launcher->choices.block_ads ? "Ads are blocked" : "Ads are not blocked",
++                             2 * G_USEC_PER_SEC);
++    if (launcher->ad_filter || !launcher->choices.block_ads) {
++        ad_filter_apply(launcher);
++        webkit_web_view_reload(cog_shell_get_web_view(launcher->shell));
++        return;
++    }
++    launcher->ad_filter_reload = TRUE;
++    ad_filter_load(launcher);
++}
++
++static void
++on_action_pages(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
++{
++    cog_browser_switch_pages(&launcher->choices, cog_browser_page_width());
++    choices_save(launcher);
++    pages_apply(launcher);
++    cog_browser_tab_bar_show(cog_browser_mobile_pages(&launcher->choices, cog_browser_page_width())
++                                 ? "Mobile pages"
++                                 : "Desktop pages",
++                             2 * G_USEC_PER_SEC);
++    webkit_web_view_reload_bypass_cache(cog_shell_get_web_view(launcher->shell));
++}
++
+ static WebKitWebView *
+ create_web_view(CogLauncher *self)
+ {
+@@ -911,6 +1100,8 @@ create_web_view(CogLauncher *self)
+         }
+     }
+ 
++    pages_apply(self); /* the platform has said how wide the page is */
++
+     // If the platform plug-in failed, try the default WPE backend.
+     if (!view_backend) {
+         g_debug("Instantiating default WPE backend as fall-back.");
+@@ -928,7 +1119,7 @@ create_web_view(CogLauncher *self)
+                      "network-session", self->network_session,
+ #endif
+                      "zoom-level", s_options.scale_factor, "backend", view_backend, "is-controlled-by-automation",
+-                     cog_shell_is_automated(shell), NULL);
++                     cog_shell_is_automated(shell), "user-content-manager", self->content, NULL);
+ 
+     if (s_options.filter) {
+         WebKitUserContentManager *manager = webkit_web_view_get_user_content_manager(web_view);
+@@ -1041,6 +1232,7 @@ cog_launcher_startup(GApplication *application)
+ 
+     g_object_set(self->shell, "device-scale-factor", s_options.device_scale_factor, NULL);
+ 
++    choices_init(self);
+     cog_shell_startup(self->shell);
+     tabs_init(self);
+ 
+@@ -1109,6 +1301,8 @@ cog_launcher_dispose(GObject *object)
+     g_clear_handle_id(&launcher->sigterm_source, g_source_remove);
+ 
+     g_clear_object(&launcher->web_settings);
++    g_clear_object(&launcher->content);
++    g_clear_pointer(&launcher->ad_filter, webkit_user_content_filter_unref);
+ 
+ #if COG_USE_WPE2
+     g_clear_object(&launcher->network_session);
+@@ -1911,6 +2105,8 @@ cog_launcher_constructed(GObject *object)
+     cog_launcher_add_action(launcher, "browser-tab-close", on_action_tab_close, NULL);
+     cog_launcher_add_action(launcher, "browser-tab-next", on_action_tab_next, NULL);
+     cog_launcher_add_action(launcher, "browser-tab-prev", on_action_tab_prev, NULL);
++    cog_launcher_add_action(launcher, "browser-block-ads", on_action_block_ads, NULL);
++    cog_launcher_add_action(launcher, "browser-pages", on_action_pages, NULL);
+     cog_launcher_add_action(launcher, "browser-tab-bar-peek", on_action_tab_bar_peek, G_VARIANT_TYPE_STRING);
+ 
+     g_application_add_main_option_entries(G_APPLICATION(object), s_cli_options);
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -716,7 +716,7 @@ init_egl (void)
+ 
+ 
+ /* Thimsy's browser keys (CU-BROWSER, patch 0001): KEY_BACK/KEY_FORWARD,
+- * Ctrl+R/L/T/W/Tab and KEY_F13 (Select held: the tab bar) become launcher
++ * Ctrl+R/L/T/W/Tab, Ctrl+Shift+B/M (patch 0010) and KEY_F13 (Select held: the tab bar) become launcher
+  * actions instead of page keys. key is the xkb keycode (evdev + 8). */
+ static gboolean
+ browser_key_event(uint32_t key, enum libinput_key_state state)
+@@ -741,6 +741,10 @@ browser_key_event(uint32_t key, enum libinput_key_state state)
+             action = "browser-tab-new";
+         else if (ctrl && evdev == KEY_W)
+             action = "browser-tab-close";
++        else if (ctrl && shift && evdev == KEY_B)
++            action = "browser-block-ads";
++        else if (ctrl && shift && evdev == KEY_M)
++            action = "browser-pages";
+         else if (ctrl && evdev == KEY_TAB)
+             action = shift ? "browser-tab-prev" : "browser-tab-next";
+     }
+@@ -1332,6 +1336,7 @@ update_logical_input_size(CogGLRendererRotation rotation)
+         input_data.input_height = drm_data.mode->hdisplay;
+         break;
+     }
++    cog_browser_set_page_width(input_data.input_width / drm_data.device_scale);
+     if (cursor.drawn) {
+         cursor.screen_width = input_data.input_width;
+         cursor.screen_height = input_data.input_height;

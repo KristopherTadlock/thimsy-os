@@ -83,6 +83,26 @@ TEST(BrowserMode, FaceButtonsAndAddress) {
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));       // Start: Ctrl+L, on its release
 }
 
+// Y and Select+Y (CU-BROWSER-SPEED-1 and 2): Cog's Ctrl+Shift+B and Ctrl+Shift+M, on a low-memory
+// device too, and keys Thimsy Gamepad's keyboard has.
+TEST(BrowserMode, AdsAndPages) {
+    for (bool low : {false, true}) {
+        BrowserMode m = on(low);
+        auto evs = feed(m, batch({key(BTN_NORTH, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTCTRL, 1)) << low;
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1)) << low;
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_B, 1)) << low;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_M, 1)) << low;
+        EXPECT_FALSE(has(evs, Dev::Pad, EV_KEY, BTN_NORTH, 1)) << low;   // consumed
+        feed(m, batch({key(BTN_NORTH, 0), key(BTN_SELECT, 1)}));
+        evs = feed(m, batch({key(BTN_NORTH, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_M, 1)) << low;
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1)) << low;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_B, 1)) << low;
+    }
+    for (uint16_t k : {KEY_B, KEY_M}) EXPECT_TRUE(BrowserMode::outputKeys().count(k)) << k;
+}
+
 TEST(BrowserMode, TabsAndChords) {
     BrowserMode m = on();
     auto evs = feed(m, batch({key(BTN_TR, 1)}));
