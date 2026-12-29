@@ -736,7 +736,7 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 ### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
 
 - [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
-- [ ] The four Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
+- [ ] The ten Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
 - [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
 - [ ] The design's device checks 1 to 14 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
 - [ ] Sound (CU-IMAGE-MEDIA-2, the design's check 14): a page that loads its sounds with WebAudio's `decodeAudioData` gets past loading and plays them; an Opus-only stream has sound; MP3 with an ID3 tag, Ogg, Opus and FLAC links play; an internet radio stream plays; the launch's log has no "GStreamer element ... not found". Memory with the longer plugin list goes into check 6's numbers.
@@ -745,8 +745,23 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] Browser Mode moves and scrolls as on Android at the same settings: the pointer, the stick wheel, the held d-pad's speeding up; cursor mode is still on after the Quick Menu, and each change of it shows the banner (CU-GROUP-PARITY-B-5).
 - [ ] Nano's keyboard opens on the field's text and, for Ctrl+L, on the current address; empty and masked for a password.
 - [ ] Internet Browser, Internet Search and Go to URL over a running game replace it with the browser; Go to URL with the browser kept running opens that page (CU-GROUP-PARITY-B-2).
-- [ ] The memory pressure limits (300 and 450 MB) and the 200 MB MemAvailable floor are set from device check 6's numbers.
+- [ ] The memory pressure limits (300 MB at or below the low-memory cutoff, six tenths of the memory above it) and the floor for tabs in the background (350 MB available on the ARC-D) are set from device check 6's numbers.
 - [ ] A download is refused with a message.
+
+The browser's speed (CU-BROWSER-SPEED), on the ARC-D, all on the same three pages (a light one, a heavy one, a long one), against the image before:
+
+- [x] `test_cog_patches.py` (the wheel, the pointer and page's turns, the limits, the choices, the list), `browser_mode_test`, `NanoButtonMap_test`.
+- [ ] 1. A phone's pages: a news site shows its phone version, 640 wide, with nothing cut off on the right. Select + Y: "Desktop pages", the page loads again as a computer's; it is still so after the browser was closed and started; Select + Y again: "Mobile pages". On a TV the first start shows a computer's pages.
+- [ ] 2. Blocked ads: a news site shows none or few. `/storage/.cache/cog/filters` holds one file for the list, and the launch's log has no "Cannot use /usr/share/thimsy/browser/block-ads.json". Y: "Ads are not blocked", the page loads again with them; it stays off after a new start; Y again. A sign-in, a YouTube video and a cookie notice work with the filter on.
+- [ ] 3. The figure that decides 1 and 2: the CPU of the visible WPEWebProcess's main thread, each second for 90 s from the start of the load, on the heavy page: before; a phone's pages alone; the filter alone; both. It should fall below a full core sooner. If it does not, the page's own scripts are the cost and only a faster chip helps.
+- [ ] 4. The pointer over a page that moves (cursor mode, D-pad held, `WEBKIT_SHOW_FPS=1` for the test only): the page's rate is the same with the pointer still and moving, about 60 where it was about 30. Over a still page the pointer is as smooth as before. Quick Menu, Button Map and the keyboard over the page and away again, sleep and wake, a TV plugged in and out: the page still draws.
+- [ ] 5. Select held while a heavy page loads: the tab bar shows within a third of a second.
+- [ ] 6. Select + D-pad down on a page wider than the screen, and over a row that scrolls sideways: only down. The left stick and Select + D-pad to the right show what is to the right, to the left what is to the left. A USB mouse's wheel: up, down, and sideways where it has that, at the speed of before.
+- [ ] 7. The page process's CPU each second for 2 minutes on a heavy page left alone: no burst of the main thread and the JITWorker every 30 s. `Private_Dirty` of the page processes and MemAvailable at the end.
+- [ ] 8. Three heavy tabs, then three sites in a row in one of them: MemAvailable stays above about 300 MB, no more than four or five WPEWebProcess are left, and going back to a tab that was let go shows its page at its place.
+- [ ] 9. Painting, one at a time in a copy of `cog-start` mounted over the original, with 4's rate and the main thread's CPU while a long page scrolls: as it is; `WEBKIT_SKIA_HYBRID_PAINTING_MODE_STRATEGY=GPUAffineRendering`; `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` with `WEBKIT_SKIA_CPU_PAINTING_THREADS=3`. Only a clear gain is worth a setting; watch for drawing faults.
+- [ ] 10. The low-memory devices (the ARC-S): a page above 150 MB of its own has WebKit drop its compiled JavaScript every 30 s at the 300 MB limit; whether one page may have more there.
+- [ ] 11. A game after the browser, and with the browser kept behind it: its frame times are those of a fresh start (no zram, nothing else for games changed).
 
 ### Per-app Screen Orientation (parity item 20, ORIENT-APP): host-tested; the RetroArch and SDL patches not built in CI; device checks owed
 

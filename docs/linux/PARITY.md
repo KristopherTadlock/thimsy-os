@@ -305,11 +305,16 @@ field's text and Ctrl+L on the current address, as Android's apps prefill it
 build and its root size, the device checks). Over a game, Internet Browser, Internet Search and Go to URL replace the game with the
 browser through item 4's overlay launch seam, as on Android. Differences that stay:
 
-- No bookmarks, history or downloads in Cog: Y and a Select tap send nothing, and their Button Map
-  rows are greyed "Not in this browser" (Android: Ctrl+D, or Ctrl+B in Fulguris, and
-  Ctrl+Shift+B). Downloads are refused with a message.
+- No bookmarks, history or downloads in Cog: a Select tap sends nothing, and its Button Map row is
+  greyed "Not in this browser" (Android: Ctrl+Shift+B). Y, which bookmarks the page on Android
+  (Ctrl+D, or Ctrl+B in Fulguris), turns the ad filter on and off, and Select+Y changes between a
+  phone's and a computer's pages (CU-BROWSER-SPEED-1 and 2); Button Map has both rows on Linux only.
+  Downloads are refused with a message.
+- As Android's browsers, it asks sites for a phone's pages on a small screen, and as Brave it blocks
+  advertising and tracking, with Thimsy's own short list, not Brave's.
 - Tabs are limited: at most 8 open and 3 loaded; older tabs are discarded (address, title and
-  scroll kept) and reload when shown, and MemAvailable under 200 MB discards more. Brave and
+  scroll kept) and reload when shown, and MemAvailable under 350 MB (an eighth of the memory where
+  that is more) discards more. Brave and
   Fulguris set no such limits. At or below the low-memory cutoff there is one page, no tabs
   (Android puts Fulguris there, which has tabs).
 - Default Browser's "System default" is the first listed browser: Linux has no system default to

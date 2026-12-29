@@ -1,0 +1,122 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0009 memory: limits by the device's memory
+
+The 450 MB limit of a page process was a first guess: above a half of it
+WebKit throws a page's compiled JavaScript away every 30 s, and heavy pages
+are above that on a device of 2 GB. The limit is now six tenths of the
+memory, and tabs in the background are let go earlier, before WebKit's own
+alarm. A low-memory device keeps what it had.
+Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-5.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ core/cog-browser.c      | 32 ++++++++++++++++++++++++++------
+ core/cog-browser.h      | 10 +++++++++-
+ launcher/cog-launcher.c |  9 ++++-----
+ 3 files changed, 39 insertions(+), 12 deletions(-)
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+--- a/core/cog-browser.c
++++ b/core/cog-browser.c
+@@ -47,15 +47,35 @@ read_meminfo(void)
+     return text;
+ }
+ 
+-gboolean
+-cog_browser_low_memory(void)
++long
++cog_browser_mem_total_kb(void)
+ {
+-    static int cached = -1;
+-    if (cached < 0) {
++    static long cached = -2;
++    if (cached == -2) {
+         g_autofree char *text = read_meminfo();
+-        cached = cog_browser_low_memory_kb(cog_browser_meminfo_kb(text, "MemTotal")) ? 1 : 0;
++        cached = cog_browser_meminfo_kb(text, "MemTotal");
+     }
+-    return cached == 1;
++    return cached;
++}
++
++gboolean
++cog_browser_low_memory(void)
++{
++    return cog_browser_low_memory_kb(cog_browser_mem_total_kb());
++}
++
++guint
++cog_browser_web_memory_mb(long mem_total_kb)
++{
++    if (cog_browser_low_memory_kb(mem_total_kb))
++        return 300;
++    return (guint) MIN(mem_total_kb / 1024 * 6 / 10, 3072); /* WebKit's own most */
++}
++
++long
++cog_browser_discard_below_kb(long mem_total_kb)
++{
++    return MAX(350L * 1024, mem_total_kb / 8);
+ }
+ 
+ long
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+--- a/core/cog-browser.h
++++ b/core/cog-browser.h
+@@ -17,7 +17,14 @@ G_BEGIN_DECLS
+ #define COG_BROWSER_LOW_MEM_KB 1300000L
+ #define COG_BROWSER_MAX_TABS 8
+ #define COG_BROWSER_MAX_LOADED_TABS 3
+-#define COG_BROWSER_DISCARD_BELOW_KB (200L * 1024)
++
++/* What a device of mem_total_kb gives (patch 0009). web_memory_mb is a page
++ * process's limit, of which WebKit takes a third as the size from which it drops
++ * caches and a half as the one from which it drops compiled JavaScript too, every
++ * 30 s. Under discard_below_kb available, the tabs in the background are let go:
++ * before WebKit's own alarm, at a tenth of the memory. */
++guint cog_browser_web_memory_mb(long mem_total_kb);
++long cog_browser_discard_below_kb(long mem_total_kb);
+ 
+ /* The kB value of meminfo's "<name>: 123 kB" line, or -1. */
+ long cog_browser_meminfo_kb(const char *text, const char *name);
+@@ -25,6 +32,7 @@ gboolean cog_browser_low_memory_kb(long mem_total_kb);
+ /* Reads THIMSY_MEMINFO or /proc/meminfo once (cached). */
+ gboolean cog_browser_low_memory(void);
+ long cog_browser_mem_available_kb(void);
++long cog_browser_mem_total_kb(void); /* read once */
+ 
+ /* Address-bar text to a URL: a URL as typed, a host-like word over https,
+  * anything else searched with search_template (%s) or DuckDuckGo. */
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -767,8 +767,8 @@ static gboolean
+ tabs_mem_poll(gpointer data)
+ {
+     CogLauncher *self = data;
+-    if (self->tabs && cog_browser_mem_available_kb() >= 0 &&
+-        cog_browser_mem_available_kb() < COG_BROWSER_DISCARD_BELOW_KB)
++    long available = cog_browser_mem_available_kb();
++    if (self->tabs && available >= 0 && available < cog_browser_discard_below_kb(cog_browser_mem_total_kb()))
+         tabs_discard(self, cog_tabs_discard_background(self->tabs));
+     return G_SOURCE_CONTINUE;
+ }
+@@ -2188,15 +2188,14 @@ cog_launcher_init(CogLauncher *self)
+ {
+     self->web_settings = g_object_ref_sink(webkit_settings_new());
+     /* CU-BROWSER (patch 0003): no back/forward page cache on a low-memory
+-     * device; the memory-pressure defaults below are first guesses for
+-     * device check 6 (300 MB ARC-S, 450 MB ARC-D per web process). */
++     * device. A page process's memory limit is the device's (patch 0009). */
+     webkit_settings_set_enable_page_cache(self->web_settings, !cog_browser_low_memory());
+ 
+ #if COG_HAVE_MEM_PRESSURE
+     self->web_mem_settings = webkit_memory_pressure_settings_new();
+     self->net_mem_settings = webkit_memory_pressure_settings_new();
+     webkit_memory_pressure_settings_set_memory_limit(self->web_mem_settings,
+-                                                     cog_browser_low_memory() ? 300 : 450);
++                                                     cog_browser_web_memory_mb(cog_browser_mem_total_kb()));
+ #endif /* COG_HAVE_MEM_PRESSURE */
+ }
+ 

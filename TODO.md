@@ -3518,3 +3518,12 @@ Linux:
 - [ ] 1. RG ARC-D on a fresh card: RetroArch (Shaders lists the global preset), YabaSanshiro 2 and PPSSPP (post-processing: Thimsy Sharp Bilinear) are sharp, with a thin dark edge. Pick another shader in each, go home and back: it stays.
 - [ ] 2. Joey64 on Linux: put `thimsy-border.slangp` and its `shaders/` in `files/video/slang/thimsy/`, pick it in Video > Shader. If the game draws and keeps its speed, install the files with the package and set `slang:thimsy/thimsy-border.slangp` in `mods/hotkeys/linux/joey64.json`.
 - [ ] 3. ScummVM on Linux: `gfx_mode=opengl` and `shader=/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp` in `scummvm.ini`. The picture stands upright on the turned panel, touch and the pointer are right: then add both as a `once` rule.
+
+## Linux: the browser's speed (CU-BROWSER-SPEED, 2026-12-28): written, host-tested, on no device
+
+- [ ] The device checks 1 to 11 under TEST-PLAN.md's "Web browser", check 3 first: it says whether a phone's pages and the ad filter are enough.
+- [ ] The owner's answers: a phone's pages and the ad filter on by default; two loaded tabs instead of three on 2 GB devices, only if check 8 still fails; whether Back may load a page again (`--enable-page-cache=false`), only then too.
+- [ ] Nano's overlay used 26 to 30 % of a core at times over the browser (the keyboard or the menu over the page): what it draws while nothing changes.
+- [ ] The text cookie file is read and written whole for each changed cookie: its size after a week of use, and the sqlite jar with the old one taken over if it is large.
+- [ ] Finer scroll steps from thimsy-padd (parts of a step) for a slow stick, on Android and Linux together.
+- [ ] Only if check 9 shows that painting on the CPU matters: Skia built with Clang, in one WebKit build with any other option.

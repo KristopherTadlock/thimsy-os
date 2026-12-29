@@ -3312,6 +3312,8 @@
  "Address bar": "แถบที่อยู่",
  "Bookmarks": "บุ๊กมาร์ก",
  "Cursor mode on/off": "เปิด/ปิดโหมดเคอร์เซอร์",
+ "Block ads on/off": "เปิด/ปิดการบล็อกโฆษณา",
+ "Mobile or desktop pages": "หน้าเว็บสำหรับมือถือหรือเดสก์ท็อป",
  "Passes through to the system (hotkeys, hold to quit)": "ส่งต่อให้ระบบ (ปุ่มลัด, กดค้างเพื่อออก)",
  "Save state": "บันทึกเซฟสเตต",
  "Load state": "โหลดเซฟสเตต",
