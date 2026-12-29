@@ -529,6 +529,16 @@ class Wiring(util.TestCase):
         theirs = re.search(r"kOriginal = \{(\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f\}", accent).groups()
         self.assertEqual([int(v, 16) for v in mine], [int(v) for v in theirs])
 
+    def test_no_picker_keeps_the_old_blue_highlight(self):
+        """The Settings page and its Factory Reset question, the icon picker, the playlist picker, the delete
+        question and the media option lists: the menus' accent (NanoMenu::minimaAccent)."""
+        for name, times in (("NanoMenuSettingsRender.cpp", 2), ("NanoMenuPS3IconGrid.cpp", 1), ("NanoMenuMusic.cpp", 2),
+                            ("NanoMenuVideo.cpp", 1)):
+            src = util.slurp(os.path.join(util.ROOT, "nano", name), text=True)
+            self.assertEqual(src.count("minimaAccent(ar, ag, ab);"), times, name)
+            for blue in ("0.15f, 0.30f, 0.65f", "0.20f, 0.45f, 0.85f", "0.30f, 0.52f, 0.96f", "0.20f, 0.46f, 0.86f"):
+                self.assertNotIn(blue, src, name)
+
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)
         unit = self.module(bp, "gammaos_nano_unit_tests")

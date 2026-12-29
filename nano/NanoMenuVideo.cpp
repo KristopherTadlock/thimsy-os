@@ -4635,6 +4635,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
         if (step && g.vis < g.n)
             mTouch.scroll({x, rowsTop, g.w, g.rowH * (float)g.vis}, TouchZones::kUpDown, g.rowH, step);
     }
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
     for (int vi = 0; vi < g.vis; vi++) {
         int i = g.first + vi;
         float ry = rowsTop + (float)vi * g.rowH;         // row top
@@ -4642,7 +4643,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
         bool s = (i == sel);
         if (pick) mTouch.tap({x, ry, g.w, g.rowH}, [pick, i]() { pick(i); });
         if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
-                               g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
+                               g.rowH * 0.76f, rad * 0.45f, ar, ag, ab, 0.90f * A);
         float ow = measureText(opts[i].c_str(), g.rowFs);
         float c = s ? 1.0f : 0.82f;
         float texty = ps3::baselineToTopY(rmid + emp * 0.35f, g.rowFs);
