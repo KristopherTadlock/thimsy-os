@@ -51,7 +51,7 @@ constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";
 constexpr Ms kQuietMs = 10000;
 constexpr Ms kMarksPollMs = 1000;
 constexpr Ms kCommitWaitMs = 10000;
-// S03modules' marks (init/lib.sh, thimsy_mark): drivers are left to load after the menu, and they have.
+// The marks of S03modules (drivers are left to load after the menu) and of D12drivers (they have).
 constexpr const char* kLateModules = "/run/thimsy/boot/late-modules";
 constexpr const char* kLateModulesDone = "/run/thimsy/boot/late-modules-done";
 constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";

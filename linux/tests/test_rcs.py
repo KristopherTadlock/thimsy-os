@@ -2667,50 +2667,108 @@ class TestPropsAndFamily(WorldCase):
             self.assertLess(time.monotonic(), end, "%s did not appear" % rel)
             time.sleep(0.02)
 
-    def test_radio_modules_load_in_the_background(self) -> None:
-        # The ARC-D's list (0.9 s of rcS in its first starts): the GPU's driver is loaded when
-        # S03modules returns, the radios' are not waited for, and they load in the list's order.
-        self.w.run(INITD + "/S01props", "start",
-                   env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
-        self.w.write(".hold-rtw88_8821cs", "")
+    ARC_D = "panfrost goodix_ts pwrseq_simple rtw88_8821cs hci_uart"
+    CHIP = "sys/bus/sdio/devices/mmc3_0001_1/class"   # colons on the device; Windows takes none in a name
+    D12 = INITD + "/deferred/D12drivers"
+
+    def with_modules(self, names: str) -> None:
+        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_MODULES": names})
+
+    def test_late_drivers_are_left_for_after_the_menu(self) -> None:
+        # BOOT-1S 1.3: S03modules loads the GPU's and says that the others come.
+        self.with_modules(self.ARC_D)
         self.w.run(INITD + "/S03modules", "start")
-        self.assertIn("panfrost", self.modprobes())
-        self.assertNotIn("hci_uart", self.modprobes())
+        self.assertEqual(self.modprobes(), ["panfrost"])
         self.assertTrue((self.w.root / self.BOOT / "s03-done").exists())
         self.assertTrue((self.w.root / self.BOOT / "late-modules").exists())
         self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
-        (self.w.root / ".hold-rtw88_8821cs").unlink()
-        self.wait_for(self.BOOT + "late-modules-done")
-        self.assertEqual([m for m in self.modprobes() if m != "panfrost"], ["rtw88_8821cs", "hci_uart"])
 
-    def test_radio_modules_load_at_the_lowest_priority(self) -> None:
-        # BOOT-1500: through thimsy-readahead --run, the GPU's driver as ever; the tests around this one
-        # have no such program, as an older libthimsy, and load them all by themselves.
+    def test_late_drivers_load_in_one_order(self) -> None:
+        # Whatever the list's order: the touchscreen, the Wi-Fi slot's power, then the radios.
+        self.with_modules("hci_uart rtw88_8821cs panfrost pwrseq_simple goodix_ts")
+        self.w.write(self.CHIP, "0x07\n")
+        self.w.run(self.D12, "start")
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual(self.modprobes(), ["goodix_ts", "pwrseq_simple", "rtw88_8821cs", "hci_uart"])
+        self.assertNotIn(" failed", self.w.boot_log())
+
+    def test_the_radios_wait_for_the_chip(self) -> None:
+        # The 32 kHz clock Bluetooth needs comes with the power sequence, and the chip after it.
+        self.with_modules(self.ARC_D)
+        self.w.run(self.D12, "start")   # returns at once
+        end = time.monotonic() + 20
+        while "pwrseq_simple" not in self.modprobes():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.02)
+        time.sleep(0.5)
+        self.assertEqual(self.modprobes(), ["goodix_ts", "pwrseq_simple"])
+        self.w.write(self.CHIP, "0x07\n")
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual(self.modprobes()[2:], ["rtw88_8821cs", "hci_uart"])
+        self.assertNotIn("no Wi-Fi chip", self.w.boot_log())
+
+    def test_a_chip_that_never_comes_holds_the_radios_for_a_moment_only(self) -> None:
+        self.with_modules(self.ARC_D)
+        self.w.write("etc/thimsy/init.conf", "THIMSY_SDIO_WAIT_S=1\n")
+        self.w.run(self.D12, "start")
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual(self.modprobes()[2:], ["rtw88_8821cs", "hci_uart"])
+        self.assertIn("no Wi-Fi chip 1 s after its power sequence", self.w.boot_log())
+
+    def test_radios_with_a_built_in_power_sequence_wait_for_nothing(self) -> None:
+        # The way back, or another chip: no pwrseq module in the list. The default wait would be 3 s.
+        self.with_modules("panfrost rtw88_8821cs hci_uart")
+        self.w.run(self.D12, "start")
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual(self.modprobes(), ["rtw88_8821cs", "hci_uart"])
+        self.assertNotIn("no Wi-Fi chip", self.w.boot_log())
+
+    def test_late_drivers_load_at_the_lowest_priority(self) -> None:
+        # BOOT-1500: through thimsy-readahead --run; the tests around this one have no such program, as an
+        # older libthimsy, and load them all by themselves.
         write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 ${2#"$THIMSY_ROOT"} ${3##*/} $4" >> '
                                                   '"$THIMSY_ROOT/idle"\nshift 2\nexec "$@"\n')
         os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
-        self.w.run(INITD + "/S01props", "start",
-                   env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
-        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
+        self.w.write(self.CHIP, "0x07\n")
+        self.with_modules(self.ARC_D)
+        self.w.run(self.D12, "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
         self.wait_for(self.BOOT + "late-modules-done")
-        self.assertEqual(self.w.read("idle").splitlines(), ["--run /%slate-modules-wanted modprobe %s" % (self.BOOT, m) for m in ("rtw88_8821cs", "hci_uart")])
-        self.assertEqual(sorted(self.modprobes()), ["hci_uart", "panfrost", "rtw88_8821cs"])
+        self.assertEqual(self.w.read("idle").splitlines(), ["--run /%slate-modules-wanted modprobe %s" % (self.BOOT, m)
+                                                            for m in self.ARC_D.split()[1:]])
         self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())   # its answer still comes back
 
-    def test_a_radio_that_does_not_load_is_said(self) -> None:
-        self.w.run(INITD + "/S01props", "start",
-                   env={"THIMSY_FAKE_MODULES": "panfrost rtw88_8821cs hci_uart"})
-        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
+    def test_a_late_driver_that_does_not_load_is_said(self) -> None:
+        # The touchscreen's too: the radios load all the same, and the mark comes.
+        self.w.write(self.CHIP, "0x07\n")
+        self.with_modules(self.ARC_D)
+        self.w.run(self.D12, "start", env={"THIMSY_FAKE_FAIL": "goodix_ts"})
         self.wait_for(self.BOOT + "late-modules-done")
-        self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())
+        self.assertIn("modprobe goodix_ts failed", self.w.boot_log())
         self.assertEqual(self.modprobes()[-1], "hci_uart")
 
-    def test_no_radio_module_leaves_no_mark(self) -> None:
-        # btrfs: a file system, though bt* are Bluetooth drivers.
-        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_MODULES": "panfrost btrfs"})
+    def test_a_late_driver_that_hangs_leaves_no_mark(self) -> None:
+        # What keeps an update from being kept (the session's Update module).
+        self.w.write(".hold-hci_uart", "")
+        self.w.write(self.CHIP, "0x07\n")
+        self.with_modules(self.ARC_D)
+        self.w.run(self.D12, "start")
+        end = time.monotonic() + 20
+        while "rtw88_8821cs" not in self.modprobes():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.02)
+        time.sleep(0.5)
+        self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
+        (self.w.root / ".hold-hci_uart").unlink()
+        self.wait_for(self.BOOT + "late-modules-done")
+
+    def test_no_late_driver_leaves_no_mark(self) -> None:
+        # btrfs: a file system, though bt* are Bluetooth drivers. The RG ARC-S's list is panfrost alone.
+        self.with_modules("panfrost btrfs")
         self.w.run(INITD + "/S03modules", "start")
+        self.w.run(self.D12, "start")
         self.assertEqual(self.modprobes(), ["panfrost", "btrfs"])
         self.assertFalse((self.w.root / self.BOOT / "late-modules").exists())
+        self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
 
     def stub_deferred(self) -> None:
         # Each writes its name, and "early" when the radios' modules are not loaded yet.
@@ -2726,7 +2784,13 @@ class TestPropsAndFamily(WorldCase):
     def test_rcd_waits_for_the_radio_modules_before_d30net(self) -> None:
         self.stub_deferred()
         self.w.write(self.BOOT + "late-modules", "2.08\n")
-        timer = threading.Timer(0.6, lambda: self.w.write(self.BOOT + "late-modules-done", "2.94\n"))
+
+        def loaded() -> None:   # a moment after rcD asked for them
+            self.wait_for(self.BOOT + "late-modules-wanted")
+            time.sleep(0.3)
+            self.w.write(self.BOOT + "late-modules-done", "2.94\n")
+
+        timer = threading.Thread(target=loaded)
         timer.start()
         try:
             self.w.run(INITD + "/rcD", "start")
@@ -2805,6 +2869,25 @@ class TestPropsAndFamily(WorldCase):
         self.w.run(INITD + "/rcD", "start")
         self.assertEqual(len(self.w.read("order").splitlines()), 4)
         self.assertNotIn("still loading", self.w.boot_log())   # what a wait here would end in
+
+    def test_the_radio_scripts_wait_for_the_late_drivers_themselves(self) -> None:
+        # Nano's switch, between the menu and the drivers: D35bluetooth would say "no Bluetooth" (3), and Nano
+        # would turn the switch off. After rcD has given up nobody waits again.
+        self.w.write(self.BOOT + "late-modules", "3.10\n")
+        self.w.write("etc/thimsy/init.conf", "THIMSY_MODULES_WAIT_S=1\nTHIMSY_BT_WAIT_S=0\n")
+        self.w.write("run/thimsy/props/ro/ro.thimsy.device.bluetooth", "true\n")
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.wifi.enabled=1\npersist.thimsy.bluetooth.enabled=1\n")
+        for script in ("D35bluetooth", "D30net"):
+            with self.subTest(script=script):
+                self.assertFalse((self.w.root / self.BOOT / "late-modules-given-up").exists())
+                self.w.run(INITD + "/deferred/" + script, "start", check=False)
+                self.assertIn(script + ": the late drivers are still loading after 1 s", self.w.boot_log())
+                self.assertTrue((self.w.root / self.BOOT / "late-modules-given-up").exists())
+                self.w.run(INITD + "/deferred/" + script, "start", check=False)
+                self.assertEqual(self.w.boot_log().count("still loading"), 1)
+                (self.w.root / self.BOOT / "late-modules-given-up").unlink()
+                (self.w.root / "run/thimsy/log/boot.log").unlink()
 
     def test_rcd_goes_on_when_a_radio_module_hangs(self) -> None:
         self.stub_deferred()

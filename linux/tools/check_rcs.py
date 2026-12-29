@@ -59,11 +59,11 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
 # each may be copied to an older card.
 TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
 
-# E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
+# E.5's order, refined in docs/init.md (D05family, D12drivers added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
 S_ORDER = ["S00base", "S01props", "S02padd", "S03modules", "S04board"]
-D_ORDER = ["D05family", "D10cards", "D15swap", "D20sound", "D30net", "D35bluetooth",
-           "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
+D_ORDER = ["D05family", "D10cards", "D12drivers", "D15swap", "D20sound", "D30net",
+           "D35bluetooth", "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
 RC_SCRIPTS = ["rcS", "rcD", "rcK"]
 INITTAB_ENTRIES = ["::sysinit:/etc/init.d/rcS", "::respawn:/usr/libexec/thimsy/session",
                    "::shutdown:/etc/init.d/rcK", "::ctrlaltdel:/sbin/reboot"]

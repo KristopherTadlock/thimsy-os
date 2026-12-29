@@ -34,7 +34,7 @@
 // if DIR exists.
 //
 // The second form runs PROGRAM at the same low priorities, for work the start does beside Nano's
-// (S03modules' radio drivers), until the file WANTED is there: from then on something waits for PROGRAM,
+// (D12drivers' modules), until the file WANTED is there: from then on something waits for PROGRAM,
 // and it has the usual priorities, so that a busy game cannot starve it. It exits as PROGRAM does (128 and
 // the signal's number when one ended it), 127 when PROGRAM cannot be started.
 //

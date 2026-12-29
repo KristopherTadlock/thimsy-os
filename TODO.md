@@ -273,6 +273,13 @@ An update's trial, on a test card (`linux/docs/update.md`):
 - [ ] An update whose kernel never finds the card (`root=` of an entry that is not there): three restarts of about 20 s each, then the old system.
 - [ ] Switched off from the menu 5 s after it showed: the next start is no trial. Switched off in the first second: the next start is the second try.
 
+The late drivers, on the ARC-D (`linux/docs/init.md`, "Modules"):
+- [ ] `lsmod` after the start: `goodix_ts`, `pwrseq_simple`, `rtw88_8821cs`, `hci_uart`; `modules.log` empty; `boot.log` without "no Wi-Fi chip". `mmc0` to `mmc3` name the same slots as before (`ls -l /sys/class/mmc_host`).
+- [ ] Touch in the home a second after the menu, also when nothing else moves on the screen; two-finger tap over a game started at once; touch after a sleep.
+- [ ] Wi-Fi and Bluetooth left on come up; switched on from the menu in its first second they stay on; Bluetooth 20 starts in a row (the chip's clock must be there first).
+- [ ] A start with no menu (Nano held back): the drivers are there after 30 s.
+- [ ] An RG ARC-S: no touch, no radio, no warning in `boot.log`.
+
 Times, five cold starts each with `linux/tools/boot_times.py` on the hardware counter:
 - [ ] `init_on_free=0`: `dmesg` says "heap alloc:on, heap free:off"; the time from the boot loader's end to `/init` with and without the word (one word in `boot.img`'s command line).
 

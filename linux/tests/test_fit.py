@@ -253,7 +253,9 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual([w for w in words if "async_probe" in w], ["driver_async_probe=Goodix-TS"])
         base = os.path.join(HERE, os.pardir, "gpl", "generated", "rk3566", "linux", "config")
         with open(base, encoding="utf-8") as f:
-            self.assertIn("\nCONFIG_TOUCHSCREEN_GOODIX=y\n", f.read())   # a module has its own option for this
+            self.assertIn("\nCONFIG_TOUCHSCREEN_GOODIX=y\n", f.read())
+        # A module since BOOT-1S 1.3 (late-drivers.fragment), where the word changes nothing: modprobe waits
+        # for the probe all the same. It is for the way back, the driver built in.
 
     def test_board_device_jsons(self):
         """Every board device.json with a DTB resolves; the FIT names the DTB without its

@@ -5,8 +5,9 @@
 # so this file uses shell builtins only (read, printf, case, test) and is
 # sourced, never executed. Nothing here may start a program: check_rcs.py
 # treats it as part of the synchronous rcS path.
-# The one exception is thimsy_persist, which the rcS path may not call
-# (it has thimsy_persist_rcs).
+# The two exceptions are thimsy_persist, which the rcS path may not call
+# (it has thimsy_persist_rcs), and thimsy_late_modules_wait, which only rcD and
+# the deferred scripts call.
 #
 # Test seams (docs/init.md):
 #   THIMSY_ROOT     prefix for every path the scripts touch (empty on a device)
@@ -70,6 +71,7 @@ THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
 THIMSY_MODULES_WAIT_S=10
+THIMSY_SDIO_WAIT_S=3
 THIMSY_MENU_WAIT_S=30
 THIMSY_EMMC_WAIT_CS=200
 THIMSY_EMMC_WAIT_POLLS=100000
@@ -124,6 +126,45 @@ thimsy_mark() {
 	if [ -d "$R/run/thimsy/boot" ]; then
 		printf '%s\n' "$_up" > "$R/run/thimsy/boot/$1"
 	fi
+}
+
+# thimsy_module_kind NAME: KIND_OUT is what a module of device.json's "modules"
+# is for: "touch" (the touchscreen), "power" (the power sequence of the slot the
+# built-in Wi-Fi sits on), "wifi" and "bluetooth", which wait for Nano's menu
+# (D12drivers), or "now" (S03modules). btrfs only looks like a radio's.
+thimsy_module_kind() {
+	case $1 in
+	btrfs) KIND_OUT=now ;;
+	goodix_ts | hynitron_cstxxx) KIND_OUT=touch ;;
+	pwrseq_*) KIND_OUT=power ;;
+	ath* | brcm* | iwl* | mt7* | rtl8* | rtw8*) KIND_OUT=wifi ;;
+	bt* | hci_uart) KIND_OUT=bluetooth ;;
+	*) KIND_OUT=now ;;
+	esac
+}
+
+# thimsy_late_modules_wait TAG: until the drivers D12drivers loads after the
+# menu are there, at most THIMSY_MODULES_WAIT_S seconds (a driver that hangs
+# must not hold the rest); at once where the device has none. For what looks for
+# a radio: rcD before D30net, and D30net and D35bluetooth when Nano's switches
+# start them first. The first mark gives the drivers their usual priority
+# (D12drivers); the second is for the next one to ask, which waits no more.
+thimsy_late_modules_wait() {
+	_b=$R/run/thimsy/boot
+	[ -e "$_b/late-modules" ] || return 0
+	[ -e "$_b/late-modules-done" ] && return 0
+	[ -e "$_b/late-modules-given-up" ] && return 0
+	thimsy_mark late-modules-wanted
+	_i=0
+	while [ ! -e "$_b/late-modules-done" ]; do
+		if [ "$_i" -ge $((THIMSY_MODULES_WAIT_S * 10)) ]; then
+			thimsy_mark late-modules-given-up
+			thimsy_warn "$1" "the late drivers are still loading after $THIMSY_MODULES_WAIT_S s: going on"
+			return 0
+		fi
+		sleep 0.1 2>/dev/null || sleep 1 # rcs-allow: sleep (not called on the rcS path)
+		_i=$((_i + 1))
+	done
 }
 
 # thimsy_menu_shown: true once the menu's first frame is on the screen (Nano's
