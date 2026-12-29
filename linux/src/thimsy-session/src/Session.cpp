@@ -484,6 +484,9 @@ class Session : public Services {
     // core/AudioRoute.h): persist.thimsy.audio.volume, or .<output> while Multi-Volume is on.
     VolumeOutput volumeOutput_ = VolumeOutput::Speaker;
     std::string volumeKey_ = kKeySharedVolume;
+    // Multi-Volume as drainStore last read it, before the modules saw the same change. Never read anew:
+    // a switch that Jack has not heard of yet would take the headphones' own level for a new output's.
+    bool multiVolume_ = false;
     // Function + Volume's level (C-9b), kept until the keys rest (persistBrightnessAt_); -1: none.
     int pendingBrightness_ = -1;
     Ms persistBrightnessAt_ = kNever;
@@ -841,8 +844,9 @@ void Session::loadDeviceFacts() {
         if (fams.size() == 1) family_ = fams.front();
     }
     // The level of the output that plays now (Multi-Volume: its own, else the shared one).
+    multiVolume_ = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
     volumeOutput_ = volumeOutputNow();
-    volumeKey_ = volumeKeyFor(volumeOutput_, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    volumeKey_ = volumeKeyFor(volumeOutput_, multiVolume_);
     volumeLevel_ = volumeLevelFrom(store_->get(volumeKey_), store_->get(kKeySharedVolume), volumeLevel_);
     // Nano's volume bar starts from the level the session keeps (Y-2b).
     writeVolumeMirror();
@@ -1371,8 +1375,9 @@ bool Session::init() {
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     if (!deferredRan) {   // rcD has not run this boot (above)
         // Before rcD can run D20sound (core/AudioRoute.h, kKeyVolumeRestore).
-        const bool own = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
-        if (own || !store_->get(kKeyVolumeRestore).empty()) store_->set(kKeyVolumeRestore, own ? kRestoreOwn : "");
+        if (multiVolume_ || !store_->get(kKeyVolumeRestore).empty()) {
+            store_->set(kKeyVolumeRestore, multiVolume_ ? kRestoreOwn : "");
+        }
         store_->set(kKeyDeferredDone, "0");
         store_->set(kKeyDrivesScanned, "0");
     }
@@ -2198,7 +2203,7 @@ VolumeOutput Session::volumeOutputNow() const {
 // and HDMI share the built-in card's control).
 void Session::followVolumeOutput(bool apply) {
     const VolumeOutput out = volumeOutputNow();
-    const std::string key = volumeKeyFor(out, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    const std::string key = volumeKeyFor(out, multiVolume_);
     if (out == volumeOutput_ && key == volumeKey_) return;
     if (persistVolumeAt_ != kNever) {
         store_->set(volumeKey_, std::to_string(volumeLevel_));
@@ -2256,7 +2261,7 @@ void Session::volumeAfterRestore(bool deferredOver) {
     // A Bluetooth sink plays already, on a mixer of its own: the built-in card gets the level of what
     // plays there once the sink goes.
     const VolumeOutput wired = volumeOutputFor("", audioCards_, store_->get(kKeyAudioHeadphones));
-    const std::string key = volumeKeyFor(wired, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    const std::string key = volumeKeyFor(wired, multiVolume_);
     setMixerLevel(wired, volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_));
 }
 
@@ -3043,8 +3048,12 @@ void Session::drainStore() {
     // its next sleep.
     for (const std::string& k : keys) onPropChanged(k);
     if (persist) {
+        // Multi-Volume may have been turned on or off. The level follows after the modules, so Jack has read
+        // the jack, but by the switch as it was before them: one turned on while they ran is in the next pass,
+        // after Jack has heard of it.
+        const bool multi = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
         modules_.persistChanged();
-        // Multi-Volume may have been turned on or off. After the modules: Jack has then read the jack.
+        multiVolume_ = multi;
         followVolumeOutput(true);
     }
 }

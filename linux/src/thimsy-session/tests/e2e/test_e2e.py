@@ -3745,6 +3745,20 @@ class MultiVolumeSwitched(PersistKeys, SessionCase):
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: len(self.ran("amixer")) == 3, what="a step on the headphones")
         self.assertEqual(self.ran("amixer")[2], self.LEVEL % 35)
+        self.kept("persist.thimsy.audio.volume.headphones", 35)
+        # Again and again, the plug moved unseen each time: the switch goes on just as the session is busy with
+        # its own write of the shared level, and it may see the switch before the Jack module has. The other
+        # keys are set louder with the switch, so a level of 35 in one is the session's own.
+        for n in range(8):
+            for plug, own in (("0", "speaker"), ("1", "headphones")):
+                self.r.persist_edit({self.SWITCH: "false", self.SHARED: "60"})
+                self.kept(self.SHARED, 35)
+                self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT %s\n" % plug)
+                self.r.persist_edit({self.SWITCH: "true", "persist.thimsy.audio.volume.headphones": "90",
+                                     "persist.thimsy.audio.volume.speaker": "90"})
+                self.kept("persist.thimsy.audio.volume." + own, 35)
+                self.assertEqual(self.prop("sys.thimsy.audio.headphones"), plug, "round %d" % n)
+        self.assertEqual(len(self.ran("amixer")), 3, "a level was set with no volume key")
         self.assertIsNone(self.proc.poll())
 
 
