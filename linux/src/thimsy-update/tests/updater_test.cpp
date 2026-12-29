@@ -607,6 +607,20 @@ TEST_F(UpdaterTest, ATableThatIsThereOnce) {
     EXPECT_TRUE(d.clean());
 }
 
+// A card that was put together from its parts, not from the image, has zeros in the record's two places.
+TEST_F(UpdaterTest, ACardThatNeverHadARecord) {
+    {
+        Disk disk;
+        const Bytes zero(512, 0);
+        ASSERT_TRUE(disk.open(d.disk, true, nullptr));
+        for (const uint64_t at : {kRecordOffsetA, kRecordOffsetB}) ASSERT_TRUE(disk.write(at, zero.data(), zero.size(), nullptr));
+    }
+    EXPECT_FALSE(d.records().any());
+    EXPECT_EQ("none", settle(d.opt).reason);
+    EXPECT_EQ(0, d.runs(Boot::Normal, {&v1}));
+    wholeWay(stepOf(v1, v2), v2);
+}
+
 TEST_F(UpdaterTest, WhichCardIsMeant) {
     prepare(stepOf(v1, v2), v2);
     const uint32_t nonce = d.records().value.nonce;

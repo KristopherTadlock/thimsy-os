@@ -416,7 +416,7 @@ class CommittedCatalogTest(unittest.TestCase):
     def test_rk3566_info_stays_64_mib(self):
         """OA-63: RK3566's largest device is the RG ARC-S with the USB adapter pack, on by
         default for it (4.70 MiB). It fits 32 MiB; with 32 MiB of padding the info partition
-        stays 64 MiB, so the games start (2474 MiB) does not move."""
+        stays 64 MiB, so the games start does not move."""
         fam = next(f for f in self.doc["families"] if f["family"] == "rk3566")
         pd = fam["firmware_measured"]["per_device"]
         self.assertEqual((fam["info_mib"], pd["device"], pd["files"], pd["bytes"], pd["default_packs"]),
@@ -1020,6 +1020,8 @@ class SyntheticTest(unittest.TestCase):
         for at, want in ((32 * 1024 + 100, "idbloader: the image's bytes differ from the part"),
                          (15 * MIB + 3, "info: the image's bytes differ from the part"),
                          (12 * MIB + 500000, "root: the image has bytes after the part in its region"),
+                         (8 * MIB - 600, "idbloader: the image has bytes after the part in its region"),
+                         (8 * MIB - 500, "idbloader: the image has bytes after the part in its region"),   # its record
                          (512, "no primary GPT"),
                          (512 + 16, "gpt: ")):                       # the header's checksum
             with self.subTest(at=at):
