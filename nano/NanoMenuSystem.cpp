@@ -32,6 +32,7 @@
 
 #include <cutils/properties.h>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
 #include <sys/stat.h>   // isLaunchReady FUSE-mount probe
 
 #include "NanoBacklight.h"
