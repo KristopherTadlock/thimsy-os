@@ -2255,7 +2255,7 @@ On the RG ARC-D, with a development image (test layout) and a second one some ve
 - [ ] a. The card starts, the games drive is made at 1322 MiB, and `thimsy-update status` shows the idle record. The time from the loader to the menu is no longer than before (U6).
 - [ ] b. A step file on the games drive, System Update, Install. Note how long "Preparing" takes, and the installing after the restart. The start screen: upright, the right language, the bar moves, "Do not switch off ..." under it (U1 to U4).
 - [ ] c. Afterwards "Thimsy ... is installed", Wi-Fi and sound work (the modules fit the kernel), and `Linux/var/update` on the drive is empty.
-- [ ] d. The same with **Power held until it is off** while the bar moves, three times. Each start carries on, and the update ends well.
+- [ ] d. The same with **Power held until it is off** after "Installing" has begun, three times. Each start carries on, and the update ends well. (Held off three times before that, still at "Checking the update", it is given up: the old version starts and says "The update could not start. The system was not changed.")
 - [ ] e. An update whose system panics (`/init` missing): three starts, "Putting the old version back", then the old version and "did not start. Your old version is back." (U5).
 - [ ] f. Held off while it installs, then the two files in `Linux/var/update` deleted on a computer: the screen names the whole update file. With it copied to the drive's top, it installs.
 - [ ] g. Charger only: with the battery under 15 % the start system waits, and goes on once the charger is in. A charger's power-on during a trial takes no try.

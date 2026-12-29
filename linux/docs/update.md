@@ -88,8 +88,9 @@ release layout). A target that is published cannot use it: `10-erofs.sh` stops t
    deletes the two files, and `sys.thimsy.update.result=installed:<version>`.
 8. **Settle.** At the menu of any other start `thimsy-update settle` ends what is over: the files, entry
    8, the record, a second record or table that differs. After a roll-back the result is
-   `rolled-back:<version>`; when the start system never came up, or found the files changed before it had
-   written anything, `not-installed:<version>`.
+   `rolled-back:<version>`; when the start system found the files changed before it had written anything,
+   `not-installed:<version>`; when its three starts went by before it wrote anything (it never came up, or
+   the power went each time), `not-installed:` with no version. The update can be started again then.
 9. **The notice.** Nano shows the result once per start, when the home has no dialog up.
 
 **An update leaves the settings alone.** The data partition is not touched, so an old system that comes

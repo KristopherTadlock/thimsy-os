@@ -365,6 +365,9 @@ TEST_F(UpdaterLinuxTest, WithoutRoomForAWayBackThePlayerIsAsked) {
 
 TEST_F(UpdaterLinuxTest, AnUpdateTheStartSystemRefusedIsTold) {
     std::string v;
+    // Without a version: the start system never got to work.
+    EXPECT_EQ(nanoseam::UpdateResult::NotInstalled, parseResult("not-installed:", &v));
+    EXPECT_EQ("", v);
     EXPECT_EQ(nanoseam::UpdateResult::NotInstalled, parseResult("not-installed:0.2.0", &v));
     EXPECT_EQ("0.2.0", v);
 }

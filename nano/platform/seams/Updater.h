@@ -104,8 +104,8 @@ bool updateHoldAwake(bool hold);
 // polled every few seconds; reads a key and a file). Linux: sys.thimsy.update.result, which
 // thimsy-session writes at Nano's first frame (installed:<version>; rolled-back:<version> when
 // the new system did not start and the old one was put back; not-installed:<version> when the start
-// system found the update's files changed and left the system as it was); version is "" when the key
-// names none. Android and the host: None, as before (the flasher's own screens say how it went).
+// system found the update's files changed and left the system as it was, and with no version when the
+// start system never got to work); version is "" when the key names none. Android and the host: None, as before (the flasher's own screens say how it went).
 // W40-D15d, CU-W40-D15-4.
 enum class UpdateResult { None, Installed, RolledBack, NotInstalled };
 UpdateResult updateResult(std::string* version);

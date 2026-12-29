@@ -531,7 +531,8 @@ Outcome settle(const Options& o) {
     // An update prepared in this start waits for the restart that installs it.
     if (r.step == Step::Ready && !r.bootId.empty() && r.bootId == bootId(o)) return done("none", "an update waits for the next start", r.version);
     Result result = r.step == Step::Idle ? r.result : Result::None;
-    if (r.step == Step::Ready) result = Result::NotInstalled;   // its three starts went by without the start system
+    const bool unstarted = r.step == Step::Ready;   // its three starts went by before the start system wrote anything
+    if (unstarted) result = Result::NotInstalled;
     if (r.step == Step::Trial) result = hasBootNext(c.gpt) ? Result::RolledBack : Result::Installed;   // kept, and cut before the record
     const std::string version = r.version;
     const Outcome t = tidy(o, &c, records, Record());
@@ -539,7 +540,8 @@ Outcome settle(const Options& o) {
     switch (result) {
         case Result::Installed: return done("installed", "kept", version);
         case Result::RolledBack: return done("rolled-back", "it did not start", version);
-        case Result::NotInstalled: return done("not-installed", "it was not installed", version);
+        case Result::NotInstalled: // No version: Nano then says that it could not start, not that its files were changed.
+            return done("not-installed", "it was not installed", unstarted ? "" : version);
         case Result::None: break;
     }
     return done("none", "nothing to say", version);

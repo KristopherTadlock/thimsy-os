@@ -446,7 +446,7 @@ Round 2 (2026-12-14):
 ### CU-ONE-COPY: one copy of the system (2026-12-29): run on image files and in QEMU, on no device
 
 - [x] On a PC: `powercut_test`, `updater_test`, `test_update_model.py`, `test_update_trial.py`, `test_qemu_update.py`, the session's and Nano's `updater`/`update` tests, the image tools' tests (`linux/docs/update.md`, "Tests").
-- [ ] A build of `thimsy_rk3566_hw_dev` with the test layout: the host tools draw the start system's texts (`images/start/640x480.pack`), `25-boot-img.sh` packs it (under 4 MiB), and the image passes `40-gpt-check.sh`. The CMake build of `thimsy-start` (static) has not run.
+- [ ] A build of `thimsy_rk3566_hw_dev` with the test layout: the host tools draw the start system's texts (`images/start/640x480.pack`), `25-boot-img.sh` packs it (under 4 MiB), and the image passes `40-gpt-check.sh`. `thimsy-update` and `thimsy-start` (static) cross-build with their CMake files by hand; Buildroot's recipe has not run.
 - [ ] Android build window: `NanoMenuOta.cpp`, `NanoMenu.h`, `NanoMenuPhotos.cpp` and `platform/firmware/Updater.cpp` compile; System Update from a `.zip` on the Cube is as before; the photo cache still goes to 96 MB.
 - [ ] On the RG ARC-D: the list in TODO.md, "One copy of the system".
 

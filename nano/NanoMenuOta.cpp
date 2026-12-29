@@ -314,7 +314,7 @@ void NanoMenu::otaResultNoticeTick() {
             snprintf(body, sizeof(body), trDyn("Thimsy %s is installed."), version.c_str());
         else
             snprintf(body, sizeof(body), "%s", trDyn("The system update is installed."));
-    } else if (r == nanoseam::UpdateResult::NotInstalled) {
+    } else if (r == nanoseam::UpdateResult::NotInstalled && !version.empty()) {
         snprintf(body, sizeof(body), "%s",
                  trDyn("The update was not installed because its files were changed. Nothing else was changed."));
     } else if (!version.empty()) {

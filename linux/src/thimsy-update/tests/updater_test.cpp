@@ -72,13 +72,16 @@ class UpdaterTest : public testing::Test {
         ASSERT_EQ(0, d.runs(Boot::Trial, {&v}));
     }
     // A normal start that runs this version, and what settle says of the update.
-    void normal(const Version& v, const std::string& result) {
+    void normal(const Version& v, const std::string& result, const char* version = nullptr) {
         ASSERT_TRUE(d.loader() == Boot::Normal);
         d.booted(Boot::Normal);
         ASSERT_EQ(0, d.runs(Boot::Normal, {&v}));
         const Outcome o = settle(d.opt);
         EXPECT_TRUE(o.ok) << o.detail;
         EXPECT_EQ(result, o.reason) << o.detail;
+        if (version) {
+            EXPECT_EQ(version, o.version);
+        }
         EXPECT_TRUE(d.clean());
         EXPECT_EQ("none", settle(d.opt).reason);   // said once
     }
@@ -592,7 +595,7 @@ TEST_F(UpdaterTest, APreparedUpdateWaitsForItsRestart) {
 TEST_F(UpdaterTest, AStartSystemThatNeverComesUp) {
     prepare(stepOf(v1, v2), v2);
     for (int i = 0; i < 3; i++) EXPECT_TRUE(d.loader() == Boot::Start);
-    normal(v1, "not-installed");
+    normal(v1, "not-installed", "");
 }
 
 TEST_F(UpdaterTest, ATableThatIsThereOnce) {
