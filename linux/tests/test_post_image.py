@@ -318,6 +318,8 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertIn("usr/lib/modules/6.12.0/kernel/x.ko", files)
             # What its start reads first, from this root (BOOT-1500; tests/test_readahead.py).
             self.assertIn("0 0 /usr/bin/thimsy-nano\n", files["usr/share/thimsy/readahead.list"])
+            # Those files' second names, which put them side by side: this root's, for root alone.
+            self.assertIn(files["usr/bin/thimsy-nano"], [v for k, v in files.items() if k.startswith(".start/")])
             self.assertIn("usr/lib/firmware/rtw88/fw.bin", files)
             self.assertNotIn("usr/bin/busybox", files)               # only modules and firmware
             self.assertIn("usr/share/thimsy/family/rk3566/hook", files)

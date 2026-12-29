@@ -71,6 +71,15 @@ TEST_F(ReadAheadTool, PartsAndWholeFilesAreRead) {
     }
 }
 
+TEST_F(ReadAheadTool, MoreThanOneRequestIsReadToItsEnd) {
+    // 1 MiB at a time, in 64 KiB buffers: neither of them ends a part early or reads past it.
+    thimsy_test::spit(dir / "big", std::string(2560 * 1024 + 3, 'x'));
+    said(readList("0 0 /big\n"), " 2560 KiB read, 1 parts, 0 missing; the whole list");
+    said(readList("4096 1130496 /big\n"), " 1104 KiB read, 1 parts");         // 1 MiB, 64 KiB and 16 KiB
+    said(readList("1048576 1048576 /big\n0 1024 /big\n"), " 1025 KiB read, 2 parts");
+    said(readList("2097152 1048576 /big\n"), " 512 KiB read, 1 parts");       // to the file's end
+}
+
 TEST_F(ReadAheadTool, NoListIsNoError) {
     auto r = run({"--report", dir / "boot", dir / "none"});
     EXPECT_TRUE(thimsy_test::exitedWith(r.status, 0));

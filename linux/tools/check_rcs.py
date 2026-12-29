@@ -58,6 +58,8 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
 # Programs a person runs by hand, on development images only. They stand alone, without the init library:
 # each may be copied to an older card.
 TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
+# The same in Python: known and executable, the shell's rules are not for them.
+PYTHON_TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-record-start"]
 
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
@@ -478,9 +480,10 @@ def check(linux: Path = LINUX, *, shells: Optional[Sequence[Sequence[str]]] = No
         check_text(linux, p, rep, sync=p in sync_set, executable=p in exe_set)
     check_sources_lib(linux, rep, roles)
     check_order(linux, rep)
-    check_strays(linux, rep, files)
+    python = [linux / t for t in PYTHON_TOOLS if (linux / t).exists()]
+    check_strays(linux, rep, files + python)
     if use_git:
-        check_modes(linux, rep, exes)
+        check_modes(linux, rep, exes + python)
     else:
         rep.note("executable bits not checked (--no-git)")
     if shells is None:

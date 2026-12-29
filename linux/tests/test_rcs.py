@@ -3783,6 +3783,55 @@ class DevLogTest(WorldCase):
         self.assertIn(["/storage/.bootlog/1/dmesg.txt"],
                       [[a.replace(posix(self.w.root), "") for a in c["args"]] for c in self.w.calls() if c["tool"] == "fsync"])
 
+    def recorded_start(self) -> List[str]:
+        """S00devlog's record_start alone, with the menu on the screen; what thimsy-record-start was asked."""
+        body, _, tail = self.SCRIPT.read_text(encoding="utf-8").partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.w.write("etc/init.d/devlog-test", body + "\nrecord_start\nwait\n")
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        write_lf(self.w.bin / "thimsy-record-start", '#!/bin/sh\nread -r on < "$THIMSY_ROOT/sys/kernel/tracing/tracing_on"\n'
+                 'read -r around < "$THIMSY_ROOT/sys/kernel/debug/fault_around_bytes"\n'
+                 'read -r fault < "$THIMSY_ROOT/sys/kernel/tracing/events/filemap/mm_filemap_fault/enable"\n'
+                 'echo "$* $on $around $fault" >> "$THIMSY_ROOT/recorded"\n')
+        os.chmod(str(self.w.bin / "thimsy-record-start"), 0o755)
+        self.w.write("run/thimsy/props/sys.thimsy.nano.menu_shown", "1")
+        self.w.run("etc/init.d/devlog-test")
+        recorded = self.w.root / "recorded"
+        return recorded.read_text(encoding="utf-8").splitlines() if recorded.exists() else []
+
+    def tracing(self) -> None:
+        for name, was in (("sys/kernel/debug/fault_around_bytes", "65536"), ("sys/kernel/tracing/tracing_on", "1"),
+                          ("sys/kernel/tracing/buffer_size_kb", "1408"), ("sys/kernel/tracing/events/enable", "0")):
+            self.w.write(name, was + "\n")
+        for event in ("add_to_page_cache", "get_pages", "fault"):
+            for name, was in (("enable", "0"), ("filter", "none")):
+                self.w.write("sys/kernel/tracing/events/filemap/mm_filemap_%s/%s" % (event, name), was + "\n")
+
+    def test_a_start_is_recorded_once_when_asked(self) -> None:
+        # CU-BOOT-1S-KERNEL-6
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.tracing()
+        self.assertEqual(self.recorded_start(), [])       # not asked for: nothing is touched
+        text = lambda name: (self.w.root / name).read_text(encoding="utf-8").strip()  # noqa: E731
+        self.assertEqual(text("sys/kernel/tracing/buffer_size_kb"), "1408")
+        self.w.write("storage/.record-start", "")
+        self.assertEqual(self.recorded_start(), ["read 0 4096 1"])
+        self.assertFalse((self.w.root / "storage/.record-start").exists())
+        self.assertEqual(text("sys/kernel/tracing/events/filemap/mm_filemap_get_pages/filter"),
+                         'comm != "thimsy-readahea"')
+        # As it was, for the rest of this start.
+        self.assertEqual(text("sys/kernel/debug/fault_around_bytes"), "65536")
+        self.assertEqual(text("sys/kernel/tracing/events/enable"), "0")
+        self.assertEqual(self.recorded_start(), ["read 0 4096 1"])    # and the next one is not
+
+    def test_a_kernel_that_cannot_record_starts_as_ever(self) -> None:
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("sys/kernel/debug/fault_around_bytes", "65536\n")
+        self.w.write("storage/.record-start", "")
+        self.assertEqual(self.recorded_start(), [])
+        self.assertFalse((self.w.root / "storage/.record-start").exists())
+        self.assertEqual((self.w.root / "sys/kernel/debug/fault_around_bytes").read_text(encoding="utf-8").strip(), "65536")
+
     def test_the_kernel_says_where_a_program_crashed(self) -> None:
         # CU-ARCD-7: also with no data partition, for the serial console and a shell.
         for storage in ("/dev/mmcblk1p4 /storage ext4", "tmpfs /storage tmpfs"):
