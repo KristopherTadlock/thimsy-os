@@ -62,6 +62,25 @@ class TheRemotesButtons(unittest.TestCase):
         self.assertEqual(["NanoMenuMedia.cpp"], readers)
 
 
+class AFilmIsUp(unittest.TestCase):
+    """What each button does while a film opens, asks or plays is NanoMediaKeys.h filmButton's to say."""
+
+    def test_the_remote_and_start_go_through_the_one_rule(self):
+        dispatch = between(code("NanoMenuMedia.cpp"), "void NanoMenu::nanoMediaDispatch(", "\n}\n")
+        self.assertIn("vidMediaButton(cmd);", dispatch)
+        keys = code("NanoMenuInput.cpp")
+        self.assertIn('else if (ev.value == 1 && mVidActive) vidMediaButton("playpause");', keys)
+        for direct in ("vidStop(", "vidTogglePlay("):
+            self.assertNotIn(direct, dispatch)
+            self.assertNotIn(direct, keys)
+
+    def test_a_film_that_starts_is_never_marked_stopped(self):
+        """Its picture follows mVidPlaying alone, its sound mVidStopped too."""
+        video = code("NanoMenuVideo.cpp")
+        for start in ("void NanoMenu::vidAdoptOpen() {", "void NanoMenu::vidResumeConfirm() {"):
+            self.assertIn("mVidStopped = false; mVidPlaying = true;", between(video, start, "\n}\n"))
+
+
 class AStationIsOpening(unittest.TestCase):
     """Play opens a stopped station again unless it is still opening (NanoMediaKeys.h playOpensAgain), so
     that mark must go where musicTick, a part of the XMB's render, does not run."""

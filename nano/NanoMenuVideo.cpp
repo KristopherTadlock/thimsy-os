@@ -2903,7 +2903,7 @@ void NanoMenu::vidSpawnOpenWorker() {
 // captured at vidBeginOpen, then clears the open latch so playback + input resume.
 void NanoMenu::vidAdoptOpen() {
     mVidAudioStarted = false;
-    mVidPlaying = true;
+    mVidStopped = false; mVidPlaying = true;   // together, or the picture runs without its sound
     double startPos = 0.0;
     bool prompting = false;
     if (!mVidIsStream) {
@@ -3123,7 +3123,7 @@ void NanoMenu::vidResumeConfirm() {
             }
         }
     }
-    mVidPlaying = true;
+    mVidStopped = false; mVidPlaying = true;
     // Now that the start position is chosen, pre-cache the chapter previews (bounded) before playback.
     vidChapterPrecacheBegin(mVidResumeSel == 0 ? mVidResumeAskSec : 0.0);
 }

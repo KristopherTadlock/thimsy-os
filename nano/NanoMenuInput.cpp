@@ -4616,7 +4616,7 @@ void NanoMenu::pollInput() {
                     if (!mPvPaused) mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
                 }
                 // Video player: START toggles play/pause (web START shortcut).
-                else if (ev.value == 1 && mVidActive) { if (!mVidOpenInProgress.load(std::memory_order_relaxed)) vidTogglePlay(); }
+                else if (ev.value == 1 && mVidActive) vidMediaButton("playpause");
                 mStartHeld = (ev.value != 0);
             }
             // Power button handling
