@@ -86,10 +86,9 @@ library), OA-56.
   `idbloader` at 32 KiB, `uboot`, `boot`, `root` (EROFS, read-only), `data`
   (ext4, `/storage`), `info` (64 MiB FAT16 `THIMSY-INFO` with `README.TXT`
   and an empty `firmware/`, made byte by byte by `tools/card_image.py info`
-  by [info-fat.md](info-fat.md)), image end at 2473 MiB, then `games`
-  (exFAT) made by `D60firstboot` at 2474 MiB. Until 2026-11-30 info was a
-  1 MiB FAT12 with `README.TXT` only, the image ended at 2410 MiB and games
-  started at 2411 MiB (QEMU's disk keeps that layout). `gpt_check.py`
+  by [info-fat.md](info-fat.md)), image end at 809 MiB, then `games`
+  (exFAT) made by `D60firstboot` at 810 MiB (CU-ONE-COPY, 2026-12-29: one
+  system of 512 MiB; before that 2474 MiB). `gpt_check.py`
   checks every cfg and image. GUIDs are pinned per release and device
   (`card_image.py cfg`), and `D60firstboot` step R makes them random on a
   card's first boot.
@@ -839,12 +838,12 @@ least 16 MiB free".
   leave the old library's boot region where D60 looks for it (OA-7,
   device-safety-2). It stays right behind `data`, the image still ends 1 MiB
   after it, and games still starts 2 MiB after that boundary: on RK3566 info
-  is 2408 to 2472 MiB, the image ends at 2473 MiB, games starts at 2474 MiB.
-  This moves the games start once, from 2411 MiB, before any Linux card has
-  shipped (W7-CARD-10's reason holds). D60firstboot already computes the
+  is 744 to 808 MiB, the image ends at 809 MiB, games starts at 810 MiB
+  (since CU-ONE-COPY; 2474 MiB from 2026-11-30 on, 2411 MiB before). Both
+  moves came before any Linux card has shipped (W7-CARD-10's reason holds). D60firstboot already computes the
   games start from the last entry, so only its comments and the docs
-  changed. Done 2026-11-30: `board/rk3566/genimage.cfg` has info at 2408 MiB,
-  64 MiB, and the image ends at 2473 MiB; `board/rk3566/card.conf` has
+  changed. Done 2026-11-30: `board/rk3566/genimage.cfg` has info with
+  64 MiB; `board/rk3566/card.conf` has
   `CARD_INFO_MIB=64` (QEMU's has 1), and `tests/test_layout.py` holds it equal
   to `families.json`'s `info_mib`.
 - **FAT16** when the partition is 16 MiB or more, FAT12 below. At 64 MiB the
@@ -1038,8 +1037,8 @@ Done 2026-11-30:
   `firmware.json` in the image genimage writes. `S00base` treats a
   `firmware/` folder without `firmware.json` as no pack, with a log line, not
   a warning.
-- `board/rk3566/genimage.cfg`: `info` size 64M, image size 2473M; comments
-  updated (QEMU's keeps 1M, 2410M).
+- `board/rk3566/genimage.cfg`: `info` size 64M, image size 809M (QEMU's 1M
+  and 746M).
 - IMPLEMENTATION E.6 and E.7.1, `linux/docs/init.md` (S00base, D60's
   offsets), `board/common/card-info/README.txt`, D60firstboot's comments.
 
@@ -1218,7 +1217,7 @@ and one `Link:`.
 
 `tests/test_layout.py` and `tests/test_gpt_check.py`:
 `test_info_size_from_card_conf`, `test_image_ends_a_mib_after_a_64_mib_info`,
-`test_games_start_2474_mib_on_rk3566`, `test_refuses_info_over_256_mib`.
+`test_games_start_on_rk3566`, `test_refuses_info_over_256_mib`.
 
 `tests/test_defconfig.py`: `test_kernel_critical_has_vfat_nls_options`
 (`[all]` holds `FAT_FS`, `VFAT_FS`, `NLS`, `NLS_CODEPAGE_437`, `NLS_ISO8859_1`,

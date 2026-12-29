@@ -443,7 +443,16 @@ Round 2 (2026-12-14):
 - [ ] Phase 0 on each family (device facts, CU-DEVINFO-4 and 5): `ls /sys/class/devfreq` (the GPU's node ends in `.gpu`?), whether it has a `load` attribute (mainline: no), and `cat /sys/class/thermal/thermal_zone*/type` (RK3566, Linux 7.3.5: `cpu-thermal`, `gpu-thermal`; H700: `cpu-thermal`, `gpu-thermal`?). Where a name differs or a load file exists elsewhere, add the `gpu` block to that device's `device.json`.
 - [ ] Phase 0, System Information on a unit: "Version: Thimsy Base <version>, Linux <`uname -r`>", the build date, the serial equal to `thimsy-prop get ro.thimsy.serial`, System Storage for `/storage`, and Games for the games drive while it is in (gone when it is out).
 
-### Catch-up UPDATER: System Update from an update file, A/B halves and roll-back (2026-12-08): written, uncompiled
+### CU-ONE-COPY: one copy of the system (2026-12-29): run on image files and in QEMU, on no device
+
+- [x] On a PC: `powercut_test`, `updater_test`, `test_update_model.py`, `test_update_trial.py`, `test_qemu_update.py`, the session's and Nano's `updater`/`update` tests, the image tools' tests (`linux/docs/update.md`, "Tests").
+- [ ] A build of `thimsy_rk3566_hw_dev` with the test layout: the host tools draw the start system's texts (`images/start/640x480.pack`), `25-boot-img.sh` packs it (under 4 MiB), and the image passes `40-gpt-check.sh`. The CMake build of `thimsy-start` (static) has not run.
+- [ ] Android build window: `NanoMenuOta.cpp`, `NanoMenu.h`, `NanoMenuPhotos.cpp` and `platform/firmware/Updater.cpp` compile; System Update from a `.zip` on the Cube is as before; the photo cache still goes to 96 MB.
+- [ ] On the RG ARC-D: the list in TODO.md, "One copy of the system".
+
+### Catch-up UPDATER: System Update from an update file, A/B halves and roll-back (2026-12-08): replaced by CU-ONE-COPY, above
+
+The two checks on a unit and those of the device facts below belong to the earlier form.
 
 - [x] Tests written: `linux/src/thimsy-update/tests/updater_test.cpp` (image files and a fake GPT) and `test_mkupdate.py` (run on Windows: 3 passed); the session's `tests/update_test.cpp` and the E2E's `SystemUpdate`; `nano/platform/linux/tests/updater_test.cpp` (`mk.d/updater.mk`); `linux/tests/test_post_image.py` (the update file in the card build, and `BootCmdTest`; run on Windows: passed).
 - [ ] Build check (OA-36), once builds are allowed: `make -C linux/src/thimsy-update check` (new component; `tests/run.sh cxx` runs it as the suite `thimsy-update`, under thimsy-session's guard class, with `tools/mkupdate.py`'s tests), `make -C linux/src/thimsy-session check` (`update_test`, the E2E's `SystemUpdate`), `make -f nano/platform/linux/tests/platform.mk check` (`updater_test`), the host program (`[host]` gains `platform/host/Updater.cpp`), the Linux image (`nano_platform_linux` gains `Updater.cpp`; the thimsy-update package).

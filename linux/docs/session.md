@@ -138,7 +138,7 @@ next sleep.
 | `volume:<0-100>` | Sets the volume of the output that plays now to that level, as the volume keys step it (amixer on the output's mixer), without Nano's volume bar (DUAL-PANEL-b2, CU-DUAL-PANEL-6: the Control Center's slider). The level is persisted, and Nano's mirror (`persist.gammaos.nano.volume` out of `volmax`) written, 1 s after the last request, as the keys' are. | `ok` |
 | `take-ownership:<id>` | For a mounted drive whose `ownership` is `needs_decision` or `declined`, once the user agreed (OA-29): chowns the drive's top folder (only that folder) to `nano` and mounts the drive again writable; `ownership` becomes `nano`, and a kept `keep-read-only` for the drive is dropped. | `error:...` when there is no such mounted drive, it has no decision pending, its filesystem is read-only after an error (`fs_error`), or the change failed (the drive then stays read-only, shows `fs_error` if its filesystem turned out read-only, or shows `mount_failed` if it lost its mount) |
 | `keep-read-only:<id>` | For a mounted drive whose `ownership` is `needs_decision` (or already `declined`), once the user declined (OA-29): the drive stays read-only and its `ownership` becomes `declined`, now and at every later mount of that id (saved in `/storage/.config/thimsy/keep-read-only`, Files). | `error:...` when there is no such mounted drive or it has no decision pending; `error:the choice could not be saved` when that file could not be written (the drive is still `declined` until the session restarts) |
-| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
+| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which prepares it on the games drive for the next start (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
 
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
@@ -167,9 +167,11 @@ listed under System modules.
 | `sys.powerctl` | Nano (Android's key) | `shutdown[,reason]` or `reboot[,reason]`: as the `poweroff` and `reboot` requests. |
 | `sys.gammaos.nano.scrape_run` | Nano | Any new value starts the scraper (decision I25), as `gammaos-nano.rc`'s trigger does. |
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
-| `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next boot tries the update), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
-| `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over writing and reading back, written when the percentage changes. |
-| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` after one that never was; unset otherwise. |
+| `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next start installs it), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
+| `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over checking, saving and writing, written when the percentage changes. |
+| `sys.thimsy.update.nobackup` | Nano | `1` with an `update` request when the player agreed to have no way back; the Update module reads and clears it. |
+| `sys.thimsy.nano.crashes` | thimsy-session | How often Nano ended by a fatal signal since the start with no game running. |
+| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
@@ -1726,25 +1728,30 @@ needs a `thimsy-sharefs` in the tool directory (a script standing in for it, giv
 `/dev/fuse` and started as the session's own user); its mount is the tool directory's `mount -t
 fuse.thimsy-sharefs` with the options for descriptor 3.
 
-### Update (CU-UPDATER)
+### Update (CU-UPDATER, CU-ONE-COPY)
 
-`src/modules/Update.{h,cpp}`, the session's side of System Update (`linux/docs/update.md`). Written,
-uncompiled (OA-36).
+`src/modules/Update.{h,cpp}`, the session's side of System Update (`linux/docs/update.md`).
 
 - **The `update` verb** runs `/usr/libexec/thimsy/thimsy-update apply <file>` (its output in
   `/run/thimsy/log/update.log`), one at a time. Before it starts, the module writes
   `sys.thimsy.update.state=checking`; `thimsy-update` writes the rest. A child that exits without
-  `ready` or a `failed:` state of its own leaves `failed:crashed`.
-- **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
+  `ready` or a `failed:` state of its own leaves `failed:crashed`. With
+  `sys.thimsy.update.nobackup=1` (Nano's question "Install without a way back?" was answered with yes)
+  it runs `apply --without-backup`, and clears the key.
+- **A doze while it works:** its doze reason is "a system update is being written", so a sleep
   turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
   ("a system update is being settled").
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
   starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
-  clears a trial that failed or never started and writes `sys.thimsy.update.result`. On a trial
+  ends an update that is over and writes `sys.thimsy.update.result`. On a trial
   boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
   second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
   is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new
   system the card's. While either runs, `update` is refused with `failed:busy`.
+- **A Nano that crashes on a trial** (`sys.thimsy.nano.crashes`: the session counts each end of Nano by a
+  fatal signal while no game runs) starts the wait again, and a power-off then keeps nothing by itself.
+  The third crash restarts the device, which uses up a try; after three such starts the old system comes
+  back. Crashes before the menu count too.
 - **A power-off or reboot** that begins after those marks commits at once and waits for it (at most
   10 s; `Module::beforeShutdown` and `holdsShutdown`, which `Session::power` asks). Before the marks
   the trial stays one, and so does it at the 12 s hold's forced power-off.

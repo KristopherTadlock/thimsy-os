@@ -276,7 +276,9 @@ whole log is still there: `dmesg`, the serial port, and on a test card the recor
 
 A card that stops before `init` therefore shows a black panel and leaves no log on the card: a root
 the kernel does not find is one: `rootwait=15` ends its wait in a panic and a restart, again and again
-(an update on trial goes back to the old system after three). Without a serial cable, make a
+(an update on trial goes back to the old system after three). S00base compares the boot image's mark of
+its kernel (`thimsy.kernel=`) with the one the system was built with and says so in `boot.log` and the
+kernel's log when they differ: then no module loads (`same_kernel`; an update always changes both). Without a serial cable, make a
 test card that shows the text:
 
     THIMSY_PANEL_CONSOLE=1 linux/build.sh card --dev anbernic-rg-arc-d
@@ -439,7 +441,7 @@ pack (`CONFIG_EXTRA_FIRMWARE` is for that). The kernel options are in
 `kernel-critical.conf`'s `[all]`: `FAT_FS`, `VFAT_FS`, `NLS`,
 `NLS_CODEPAGE_437`, `NLS_ISO8859_1`, `NLS_UTF8`, `FW_LOADER`, and the
 conformance check holds the NLS of whatever `FAT_DEFAULT_IOCHARSET` a family
-sets. RK3566's info is a 64 MiB FAT16 (2408 to 2472 MiB; sized per family in
+sets. RK3566's info is a 64 MiB FAT16 (744 to 808 MiB; sized per family in
 32 MiB steps with 32 MiB of padding, docs/linux/firmware-sizes.md, OA-63),
 made by docs/linux/info-fat.md's spec. A card written from the image (Etcher,
 `dd`) has `README.TXT` and an empty `firmware/` only, so it boots without a
@@ -893,7 +895,7 @@ default password, anyone on the same local network can log in as root.
 
 The written image has GPT entries 1 to 5 (`uboot`, `boot`, `root`, `data`,
 `info`) and leaves the rest of the card unallocated. `info` is a FAT with a
-README and the firmware pack (64 MiB on RK3566, 2408 to 2472 MiB; 1 MiB on
+README and the firmware pack (64 MiB on RK3566, 744 to 808 MiB; 1 MiB on
 QEMU), the one entry Android's vold mounts on a fresh card (E.6, OA-2,
 DEVICE-CATALOG.md 6.1). `D60firstboot`, on the boot disk only and never on an
 eMMC:
@@ -910,8 +912,8 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    than 1 MiB short), `sfdisk --relocate gpt-bak-std`;
 1. if there is no entry 6: creates it with `sfdisk --force -N 6`, starting
    2 MiB (`GAP_MIB`) after the first 1 MiB boundary after the end of the last
-   entry (so a spare area between entries is never used; 2474 MiB on
-   RK3566's cards, 2411 MiB on QEMU's disk), and running to the end of the
+   entry (so a spare area between entries is never used; 810 MiB on
+   RK3566's cards, 747 MiB on QEMU's disk), and running to the end of the
    card, typed **Linux reserved**,
    named `games`; not if less than 64 MiB is free. Unless the old library is
    there (re-adoption, below);
@@ -1040,9 +1042,8 @@ installer.
 ### Re-adoption (review finding device-safety-2)
 
 An entry 6 that is `missing` is also what a card looks like when an image is
-written again over a used Thimsy card (a repair, or an update before there
-is an updater). The written image ends 1 MiB after `info` (genimage.cfg's
-`size = 2473M` on RK3566, `2410M` on QEMU; its backup GPT is its last 33
+written again over a used Thimsy card (a repair, or a release that asks for it). The written image ends 1 MiB after `info` (genimage.cfg's
+`size = 809M` on RK3566, `746M` on QEMU; its backup GPT is its last 33
 sectors) and games starts
 1 MiB after that, so a re-write leaves the old library's exFAT whole, boot
 region (sectors 0 to 23: main and backup boot regions) and all. The
