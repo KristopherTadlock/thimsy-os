@@ -686,7 +686,26 @@ fn unpack_source(
     Ok(())
 }
 
+/// `e`, or `not_enough_space` when it came from the drive of `workspace`
+/// filling up: the space check is made only once, before anything is written,
+/// and something else may take the room meanwhile.
+pub(crate) fn told_if_full(e: anyhow::Error, workspace: &Path) -> anyhow::Error {
+    if !crate::fetch::drive_full(&e) {
+        return e;
+    }
+    EngineError::new(
+        Code::NotEnoughSpace,
+        format!("the drive of {} is full: {e:#}", workspace.display()),
+    )
+    .hint("Choose a workspace on a drive with more free space (not FAT32), or free some space.")
+    .into()
+}
+
 pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRecord> {
+    build_image(cat, opts, rep).map_err(|e| told_if_full(e, &opts.workspace))
+}
+
+fn build_image(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRecord> {
     rep.stage("plan", "Checking the plan");
     // One run at a time per workspace, for the whole build.
     let _lock = lock_workspace(&opts.workspace)?;
@@ -878,8 +897,9 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         }
         if let Err(e) = unpack_source(src, unpacked.as_deref(), &parts, &tmp, rep) {
             // A download may have been damaged since it was checked: the
-            // next try checks them all again and replaces what is bad.
-            if unpacked.is_none() {
+            // next try checks them all again and replaces what is bad. A
+            // full drive says nothing against them.
+            if unpacked.is_none() && !crate::fetch::drive_full(&e) {
                 for a in &src.parts {
                     cache.recheck(a);
                 }
@@ -1571,18 +1591,12 @@ mod tests {
     use crate::events::MemorySink;
     use crate::testutil::{build_pac, pattern, E};
 
-    /// The user's own unpacked firmware, on a drive that stops reading. A
-    /// folder stands for it: Windows refuses to open it, the others to read
-    /// it.
-    #[test]
-    fn an_unpacked_firmware_that_cannot_be_read_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let from = dir.path().join("official.pac");
-        std::fs::create_dir(&from).unwrap();
-        let src = Source {
+    /// Firmware of 100 bytes the catalog has as `kind`.
+    fn source(kind: &str) -> Source {
+        Source {
             id: "fw".into(),
             name: "Firmware".into(),
-            kind: "archive7z".into(),
+            kind: kind.into(),
             password: None,
             parts: Vec::new(),
             contains: "official.pac".into(),
@@ -1591,13 +1605,73 @@ mod tests {
                 size: 100,
                 sha256: "0".repeat(64),
             },
-        };
+        }
+    }
+
+    /// The user's own unpacked firmware, on a drive that stops reading. A
+    /// folder stands for it: Windows refuses to open it, the others to read
+    /// it.
+    #[test]
+    fn an_unpacked_firmware_that_cannot_be_read_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("official.pac");
+        std::fs::create_dir(&from).unwrap();
+        let src = source("archive7z");
         let rep = Reporter::new(std::sync::Arc::new(MemorySink::default()));
         let tmp = dir.path().join("working.partial");
         let err = unpack_source(&src, Some(from.as_path()), &[], &tmp, &rep).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains(&from.display().to_string()), "{msg}");
         assert!(!msg.contains("unexpected end of input"), "{msg}");
+    }
+
+    #[test]
+    fn only_a_full_drive_is_told_as_one() {
+        use std::io::ErrorKind;
+        let told = |kind: ErrorKind| {
+            let e = anyhow::Error::from(std::io::Error::from(kind)).context("writing fw.partial");
+            told_if_full(e, Path::new("my-workspace"))
+        };
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let err = told(kind);
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::NotEnoughSpace, "{err:#}");
+            assert!(hint.unwrap().contains("more free space"));
+            assert!(err.to_string().contains("my-workspace"), "{err}");
+            assert!(err.to_string().contains("writing fw.partial"), "{err}");
+        }
+        let err = told(ErrorKind::PermissionDenied);
+        assert_eq!(crate::error::code_of(&err).0, Code::Internal);
+        assert_eq!(err.to_string(), "writing fw.partial");
+    }
+
+    /// Each way the firmware is unpacked, onto a drive with no room left.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drive_that_fills_up_while_unpacking_is_said_to_be_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = pattern(100, 7);
+        let plain = dir.path().join("official.pac");
+        std::fs::write(&plain, &data).unwrap();
+        let volumes = crate::testutil::build_7z(dir.path(), "fw", "official.pac", &data, "pw", 2);
+        let archive = Source {
+            password: Some("pw".into()),
+            ..source("archive7z")
+        };
+        let rep = Reporter::new(std::sync::Arc::new(MemorySink::default()));
+        let full = Path::new("/dev/full");
+        for (what, src, unpacked, parts) in [
+            ("archive", &archive, None, volumes),
+            ("own copy", &archive, Some(plain.as_path()), Vec::new()),
+            ("file", &source("file"), None, vec![plain.clone()]),
+        ] {
+            let err = unpack_source(src, unpacked, &parts, full, &rep).unwrap_err();
+            let err = told_if_full(err, dir.path());
+            let code = crate::error::code_of(&err).0;
+            assert_eq!(code, Code::NotEnoughSpace, "{what}: {err:#}");
+            assert!(err.to_string().contains("/dev/full"), "{what}: {err}");
+        }
+        assert_eq!(std::fs::read(&plain).unwrap(), data);
     }
 
     #[test]

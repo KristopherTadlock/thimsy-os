@@ -1765,9 +1765,14 @@ fn ready_files(
         tools::app_still_there("stopped before unpacking the next partition")?;
         // Complete-looking only once fully written.
         let part = flash_dir.join(format!("{name}.part"));
-        p.extract(e, &part, &mut |n| {
+        if let Err(err) = p.extract(e, &part, &mut |n| {
             rep.progress("Preparing partitions", done + n, total)
-        })?;
+        }) {
+            // Its room is needed: the next try's space check doesn't count
+            // an unfinished file as done.
+            let _ = fs::remove_file(&part);
+            return Err(job::told_if_full(err, job_dir));
+        }
         fs::rename(&part, flash_dir.join(name))?;
         Ok(())
     };

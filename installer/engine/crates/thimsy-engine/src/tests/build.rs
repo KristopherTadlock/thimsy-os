@@ -611,6 +611,70 @@ fn a_download_damaged_after_its_check_is_replaced() {
     assert_eq!(rec.sha256, fx.expected_sha);
 }
 
+/// The drive fills up while the picked firmware is copied into the workspace:
+/// told as that. The user's files and what was copied before stay, and with
+/// room again the build goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_drive_that_fills_up_during_a_build_is_said_to_be_full() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let imp = fx.dir.path().join("picked");
+    std::fs::create_dir_all(&imp).unwrap();
+    let parts = ["fw.7z.001", "fw.7z.002", "fw.7z.003"];
+    for f in parts {
+        std::fs::copy(fx.dir.path().join(f), imp.join(f)).unwrap();
+    }
+    let cache = ws.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let copy = cache.join("fw.7z.002.import");
+    std::os::unix::fs::symlink("/dev/full", &copy).unwrap();
+    let mut o = opts(&ws, true);
+    o.imports = vec![imp.clone()];
+    let (rep, _) = quiet();
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        Code::NotEnoughSpace,
+        "{err:#}"
+    );
+    for f in parts {
+        let same = std::fs::read(imp.join(f)).unwrap()
+            == std::fs::read(fx.dir.path().join(f)).unwrap();
+        assert!(same, "{f}");
+    }
+    assert!(cache.join("fw.7z.001").exists());
+    assert!(cache.join("fw.7z.001.ok").exists());
+    std::fs::remove_file(&copy).unwrap();
+    let rec = job::build(&fx.catalog, &o, &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+}
+
+/// The same while a finished build is made ready to install. The unfinished
+/// file goes, as the next try needs its room.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_drive_that_fills_up_before_an_install_is_said_to_be_full() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    std::fs::remove_file(dir.join("flash").join("super.img")).unwrap();
+    let part = dir.join("flash").join("super.img.part");
+    std::os::unix::fs::symlink("/dev/full", &part).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        Code::NotEnoughSpace,
+        "{err:#}"
+    );
+    assert!(std::fs::symlink_metadata(&part).is_err());
+    assert!(rec.image.exists());
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+}
+
 /// A workspace moved to another folder or drive keeps its finished build.
 #[test]
 fn a_finished_build_moves_with_its_workspace() {

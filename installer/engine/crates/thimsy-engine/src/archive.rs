@@ -169,11 +169,13 @@ pub fn extract_one(
                 if n == 0 {
                     break;
                 }
-                o.write_all(&buf[..n])?;
+                o.write_all(&buf[..n])
+                    .with_context(|| format!("writing {}", out.display()))?;
                 done += n as u64;
                 progress(done, total);
             }
-            o.sync_all()?;
+            o.sync_all()
+                .with_context(|| format!("writing {}", out.display()))?;
             Ok(done)
         })();
         match res {
