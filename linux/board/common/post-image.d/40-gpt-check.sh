@@ -6,13 +6,15 @@
 #
 # Hardware pack trees only. For each device, thimsy-<id>.img is read with
 #   gpt_check.py IMAGE --mode image --family FAMILY --layout thimsy
-#                --info-mib MIB --release RELEASE --device ID
+#                --info-mib MIB [--card-layout NAME] --release RELEASE --device ID
 #                [--idbloader-size BYTES]
 # The family is passed explicitly (an image's path does not name it), and
 # the idbloader's size is the size of the idbloader.img genimage took, so
 # the check does not have to guess its end from the last non-zero sector.
 # The info size is the board's card.conf CARD_INFO_MIB (DEVICE-CATALOG.md
-# 6.1, 6.5): 64 MiB on RK3566, 1 MiB on QEMU.
+# 6.1, 6.5): 64 MiB on RK3566, 1 MiB on QEMU. The layout's name is its
+# CARD_LAYOUT: root must have that layout's size, and both copies of the
+# update record must be there and blank.
 # The release (card_release) and the device make it check the GPT GUIDs
 # 30-genimage.sh pinned (OA-9).
 # Any problem fails the build: no card with a vold-mounted entry other than
@@ -46,6 +48,7 @@ for id in $DEVICES; do
 	else
 		set --
 	fi
+	[ -z "$CARD_LAYOUT" ] || set -- "$@" --card-layout "$CARD_LAYOUT"
 	card_say "$id: gpt_check"
 	if ! $PY "$TOOLS/gpt_check.py" "$card" --mode image --family "$FAMILY" --layout thimsy \
 		--info-mib "$info_mib" --release "$release" --device "$id" "$@"; then

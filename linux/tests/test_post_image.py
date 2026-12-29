@@ -60,13 +60,17 @@ ARC = ["anbernic-rg-arc-d", "anbernic-rg-arc-s"]
 EPOCH = "1700000000"
 RELEASE = "1.2.0-test"
 PAD = 16320 * 512  # u-boot.itb's offset in u-boot-rockchip.bin
+IDB = 12223 * 512  # the loader's room before the first copy of the update record (22-uboot.sh)
 # The Bluetooth pack is unpacked on its own before any root is made (checked against the family's
 # overlay), and the ARC-S (no Bluetooth) is made before it is copied in for the ARC-D (OA-15);
 # card_image.py: info per device (28-info.sh), then cfg before each genimage (30-genimage.sh).
-TOOLS_ORDER_RK3566 = ["fsck.erofs", "fsck.erofs", "fsck.erofs", "mkfs.erofs", "mkfs.erofs",
-                      "mkfs.ext4", "mkfs.ext4", "fit.py", "fit.py", "card_image.py", "card_image.py",
-                      "card_image.py", "genimage", "bmaptool", "card_image.py", "genimage", "bmaptool",
-                      "gpt_check.py", "gpt_check.py"]
+# 25-boot-img.sh packs each device's start system (card_image.py start, mkfs.erofs) for its boot image,
+# and 30-genimage.sh writes the blank update record (card_image.py blank) before the block map.
+TOOLS_ORDER_RK3566 = (["fsck.erofs", "fsck.erofs", "fsck.erofs", "mkfs.erofs", "mkfs.erofs", "mkfs.ext4", "mkfs.ext4"]
+                      + 2 * ["card_image.py", "mkfs.erofs", "fit.py"] + ["card_image.py", "card_image.py"]
+                      + 2 * ["card_image.py", "genimage", "card_image.py", "bmaptool"]
+                      + ["gpt_check.py", "gpt_check.py"])
+LAYOUT = "rk3566-test1g"   # board/rk3566/card.conf's
 BT_FILES = {"usr/libexec/bluetooth/bluetoothd": "btd\n", "usr/bin/dbus-daemon": "bus\n",
             "etc/init.d/deferred/D35bluetooth": "d35\n",
             "usr/share/thimsy/bluetooth.json": "{}\n"}
@@ -108,8 +112,8 @@ def fake_erofs(path: Path, files: Dict[str, str], links: Optional[Dict[str, str]
 class Rig:
     """A hardware pack's output tree beside its tier's, and the fakes."""
 
-    def __init__(self, family: str = "rk3566", tier: str = "thimsy_v8_0_release",
-                 hw: str = "thimsy_rk3566_hw") -> None:
+    def __init__(self, family: str = "rk3566", tier: str = "thimsy_v8_0",
+                 hw: str = "thimsy_rk3566_hw_dev") -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="post-image-"))
         self.family = family
         self.base = self.tmp / ("output-" + hw)
@@ -146,6 +150,9 @@ class Rig:
             VULKAN_LOADER: "loader\n"})
         fake_erofs(self.tier / "images" / "gpu-panfrost.erofs", dict(PANFROST_PACK))
         fake_erofs(self.tier / "images" / "bluetooth.erofs", BT_FILES)
+        # The start system's program and its texts (thimsy-update.mk, thimsy-nano.mk).
+        write_lf(self.tier / "images" / "start" / "init", "thimsy-start\n")
+        write_lf(self.tier / "images" / "start" / "640x480.pack", "texts\n")
         # The hardware pack's target: modules and firmware.
         write_lf(self.target / "usr/lib/modules/6.12.0/kernel/x.ko", "ko\n")
         write_lf(self.target / "usr/lib/firmware/rtw88/fw.bin", "fw\n")
@@ -210,7 +217,7 @@ def card_tree(path: Path) -> Dict[str, Dict[str, str]]:
     data = path.read_bytes()
     if data[1024:1028] == fake.EROFS_MAGIC:
         data = data[1028:]
-    return json.loads(data.decode())
+    return json.loads(data.split(b"\0", 1)[0].decode())
 
 
 def card_files(path: Path) -> Dict[str, str]:
@@ -274,22 +281,59 @@ class Rk3566CardTest(unittest.TestCase):
         self.assertFalse((cards / ARC[0] / "genimage").exists())
 
     def test_update_file(self) -> None:
-        """The update file holds the card's own images (CU-UPDATER), and no U-Boot: a trial start never
-        runs a new one, so nothing could go back (card.conf's CARD_UPDATE_LOADER). Its manifest names
-        the release and the commit the root in it shows, not those of the run that packed it."""
+        """The whole update file holds the card's own images (CU-UPDATER, CU-ONE-COPY), and no U-Boot: a
+        trial start never runs a new one, so nothing could go back. Its manifest names the card layout it
+        is for, and the release and the commit the root in it shows, not those of the run that packed it."""
         for dev in ARC:
-            upd = self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
+            upd = self.rig.bin / ("thimsy-linux-%s-full-%s.update.tar" % (RELEASE, dev))
+            images = self.rig.bin / "cards" / dev
+            sizes = {f: (images / f).stat().st_size for f in ("boot.img", "rootfs.erofs")}
+            man, problems = mkupdate.read(str(upd))
+            self.assertEqual(problems, [])
+            self.assertEqual({k: man[k] for k in ("format", "kind", "device", "family", "layout", "version",
+                                                  "release", "commit", "root.size", "boot.size")},
+                             {"format": "2", "kind": "whole", "device": dev, "family": "rk3566", "layout": LAYOUT,
+                              "version": RELEASE, "release": "test 48", "commit": "4bf96ed-dirty",
+                              "root.size": str(sizes["rootfs.erofs"]), "boot.size": str(sizes["boot.img"])})
             with tarfile.open(str(upd)) as tar:
-                self.assertEqual(["manifest", "boot.img", "root.erofs"], tar.getnames())
-                man = mkupdate.parse_manifest(tar.extractfile("manifest").read().decode())
-                for member, f in (("boot.img", "boot.img"), ("root.erofs", "rootfs.erofs")):
-                    self.assertEqual(tar.extractfile(member).read(),
-                                     (self.rig.bin / "cards" / dev / f).read_bytes(), member)
-            self.assertEqual({k: v for k, v in man.items() if not k.startswith("image.")},
-                             {"format": "1", "device": dev, "family": "rk3566", "version": RELEASE,
-                              "release": "test 48", "commit": "4bf96ed-dirty", "signature": "none"})
-            self.assertEqual([k for k in man if "uboot" in k], [])
-            self.assertIn("update file %s, without U-Boot" % upd.name, self.result.stdout)
+                self.assertEqual([n for n in tar.getnames() if "uboot" in n], [])
+            self.assertIn("update file %s" % upd.name, self.result.stdout)
+
+    def test_start_system_per_device(self) -> None:
+        """Each boot image has its device's start system: the tier's program and texts, the folders it
+        mounts on, and what device and card layout it is for."""
+        packs = [c for c in self.rig.calls() if c["tool"] == "mkfs.erofs"][2:]
+        self.assertEqual(len(packs), 2)
+        for c, dev in zip(packs, ARC):
+            self.assertIn("--all-root", c["argv"])
+            tree = card_tree(self.rig.bin / "cards" / dev / "fit" / "start.erofs")
+            files = tree["files"]
+            self.assertEqual(files["init"], "thimsy-start\n")
+            self.assertEqual(files["pictures/640x480.pack"], "texts\n")
+            self.assertEqual({d for d in tree["modes"] if d and d not in files},
+                             {"dev", "proc", "sys", "games", "pictures"})
+            panel = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))["panel"]
+            self.assertEqual(files["start.conf"],
+                             "device=%s\nlayout=%s\nrotation=%d\n" % (dev, LAYOUT, panel.get("rotation", 0)))
+            self.assertFalse((self.rig.bin / "cards" / dev / "start").exists())
+        for c, dev in zip([c for c in self.rig.calls() if c["tool"] == "fit.py"], ARC):
+            self.assertTrue(same(c["argv"][c["argv"].index("--start") + 1],
+                                 self.rig.bin / "cards" / dev / "fit" / "start.erofs"))
+
+    def test_kernel_and_system_carry_one_mark(self) -> None:
+        """S00base compares thimsy.kernel= with the root's card-layout: both name this tree's kernel."""
+        mark = hashlib.sha256((self.rig.bin / "Image").read_bytes()).hexdigest()[:12]
+        for c, dev in zip([c for c in self.rig.calls() if c["tool"] == "fit.py"], ARC):
+            self.assertIn("thimsy.kernel=" + mark, c["argv"])
+            files = card_files(self.rig.bin / "cards" / dev / "rootfs.erofs")
+            self.assertEqual(files["usr/share/thimsy/card-layout"], "layout=%s\nkernel=%s\n" % (LAYOUT, mark))
+
+    def test_blank_update_record(self) -> None:
+        """Both of its places on each card, before the block map is made: bmaptool leaves out what is empty."""
+        for dev in ARC:
+            card = (self.rig.bin / ("thimsy-%s.img" % dev)).read_bytes()
+            for at in gpt_check.RECORD_OFFSETS:
+                self.assertEqual(card[at:at + 512], gpt_check.make_record())
 
     def test_tier_root_unpacked_with_gpu_pack(self) -> None:
         fsck = [c for c in self.rig.calls() if c["tool"] == "fsck.erofs"]
@@ -345,7 +389,7 @@ class Rk3566CardTest(unittest.TestCase):
                                       "-E", "root_owner=0:0", "-d"])
             self.assertTrue(same(a[-3], self.rig.bin / "cards" / dev / "data-stage"))
             self.assertTrue(same(a[-2], self.rig.bin / "cards" / dev / "data.ext4"))
-            self.assertEqual(a[-1], "262144k")  # genimage.cfg: data is 256M
+            self.assertEqual(a[-1], "131072k")  # genimage.cfg: data is 128M
             self.assertEqual(c["env"].get("E2FSPROGS_FAKE_TIME"), EPOCH)
             files = card_files(self.rig.bin / "cards" / dev / "data.ext4")
             self.assertEqual(sorted(files), ["thimsy/device.json"])
@@ -378,14 +422,13 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertTrue(same(a[a.index("--config") + 1],
                                  self.rig.bin / "cards" / dev / "genimage.cfg"))
             self.assertTrue(same(a[a.index("--inputpath") + 1], self.rig.bin / "cards" / dev))
-            card = json.loads((self.rig.bin / ("thimsy-%s.img" % dev)).read_text())
-            inputs = card["inputs"]
+            inputs = fake.card_inputs(str(self.rig.bin / ("thimsy-%s.img" % dev)))
             self.assertEqual(sorted(inputs), sorted(["boot.img", "data.ext4", "idbloader.img",
                                                      "rootfs.erofs", "u-boot.itb",
                                                      "info.vfat"]))
-            self.assertEqual(inputs["idbloader.img"]["size"], PAD)
+            self.assertEqual(inputs["idbloader.img"]["size"], IDB)
             self.assertEqual(inputs["idbloader.img"]["sha256"],
-                             hashlib.sha256(self.uboot[:PAD]).hexdigest())
+                             hashlib.sha256(self.uboot[:IDB]).hexdigest())
             self.assertEqual(inputs["u-boot.itb"]["sha256"],
                              hashlib.sha256(self.uboot[PAD:]).hexdigest())
             digests.append({k: v["sha256"] for k, v in inputs.items()})
@@ -402,12 +445,13 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertTrue(same(a[0], self.rig.bin / ("thimsy-%s.img" % dev)))
             self.assertEqual(a[1:], ["--mode", "image", "--family", "rk3566", "--layout",
                                      "thimsy", "--info-mib", "64", "--release", RELEASE,
-                                     "--device", dev, "--idbloader-size", str(PAD)])
+                                     "--device", dev, "--idbloader-size", str(IDB),
+                                     "--card-layout", LAYOUT])
 
     def test_pinned_cfg_per_device(self) -> None:
         """OA-9: 30-genimage.sh gives genimage the board's cfg with the GUIDs pinned for this
         release and device, and nothing else changed."""
-        board = (LINUX / "board" / "rk3566" / "genimage.cfg").read_text(encoding="utf-8")
+        board = (LINUX / "board" / "rk3566" / "genimage-test1g.cfg").read_text(encoding="utf-8")
         pins = [c for c in self.rig.calls()
                 if c["tool"] == "card_image.py" and c["argv"][0] == "cfg"]
         self.assertEqual(len(pins), 2)
@@ -532,7 +576,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         (self.rig.bin / "u-boot.itb").write_bytes(b"itb" * 100)
         self.run_ok("hw", "--family=rk3566")
         checks = [c for c in self.rig.calls() if c["tool"] == "gpt_check.py"]
-        self.assertEqual(checks[0]["argv"][-2:], ["--idbloader-size", "1004"])
+        self.assertEqual(checks[0]["argv"][-4:-2], ["--idbloader-size", "1004"])
 
     def test_family_from_hw_word_and_tier_dir_override(self) -> None:
         # "hw rk3566" names the family for the common parts; the runner adds
@@ -542,8 +586,9 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         shutil.rmtree(str(self.rig.tier))
         self.run_ok("hw", "rk3566", "--family=rk3566", "--tier-dir=" + posix(other))
         # One device (the ARC-D): root, GPU and Bluetooth packs unpacked, then one call of
-        # each other tool, and card_image.py twice (info, cfg).
-        self.assertEqual(len(self.rig.calls()), 11)
+        # each other tool, card_image.py four times (start, info, cfg, blank) and mkfs.erofs again for
+        # the start system.
+        self.assertEqual(len(self.rig.calls()), 14)
 
     def test_device_filter(self) -> None:
         self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
@@ -648,30 +693,86 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         r = run("anbernic-rg-arc-s")
         self.assertEqual(r.returncode, 0, r.stdout)
 
-    def test_the_loader_goes_into_an_update_only_when_card_conf_says_so(self) -> None:
-        """CARD_UPDATE_LOADER: only 1 packs u-boot.itb; 0, nothing at all and any other word leave it
-        out. The card itself has the new U-Boot either way."""
-        board = board_copy(self.rig.tmp / "linux")
+    def run_board(self, change: Dict[str, str], *args: str, **env: str) -> "subprocess.CompletedProcess[str]":
+        """A run with other words in the board's card.conf."""
+        board = self.rig.tmp / "linux"
+        shutil.rmtree(str(board), ignore_errors=True)
+        board_copy(board)
         conf = board / "board/rk3566/card.conf"
-        base = conf.read_text(encoding="utf-8")
-        self.assertEqual(base.count("\nCARD_UPDATE_LOADER=0\n"), 1)
-        dev = "anbernic-rg-arc-s"
-        for line, packed in (("CARD_UPDATE_LOADER=1", True), ("", False), ("CARD_UPDATE_LOADER=yes", False)):
-            with self.subTest(line=line):
-                write_lf(conf, base.replace("CARD_UPDATE_LOADER=0", line))
-                r = subprocess.run(SH + [posix(board / "board/common/post-image.sh"), posix(self.rig.bin),
-                                         "hw", "--family=rk3566"],
-                                   env=dict(self.rig.env, BR2_EXTERNAL_THIMSY_PATH=posix(board),
-                                            THIMSY_DEVICES=dev),
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   universal_newlines=True, timeout=600)
-                self.assertEqual(r.returncode, 0, r.stdout)
-                itb = (self.rig.bin / "cards" / dev / "u-boot.itb").read_bytes()
-                with tarfile.open(str(self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev)))) as tar:
-                    self.assertEqual("uboot.itb" in tar.getnames(), packed)
-                    if packed:
-                        self.assertEqual(tar.extractfile("uboot.itb").read(), itb)
-                self.assertEqual("without U-Boot" in r.stdout, not packed)
+        text = conf.read_text(encoding="utf-8")
+        for old, new in change.items():
+            self.assertEqual(text.count("\n" + old + "\n"), 1, old)
+            text = text.replace("\n" + old + "\n", "\n" + new + "\n")
+        write_lf(conf, text)
+        e = dict(self.rig.env, BR2_EXTERNAL_THIMSY_PATH=posix(board), THIMSY_DEVICES="anbernic-rg-arc-s")
+        e.update(env)
+        return subprocess.run(SH + [posix(board / "board/common/post-image.sh"), posix(self.rig.bin),
+                                    "hw", "--family=rk3566"],
+                              env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              universal_newlines=True, timeout=600)
+
+    RELEASE_LAYOUT = {"CARD_LAYOUT=" + LAYOUT: "CARD_LAYOUT=rk3566-1"}
+
+    def test_a_release_refuses_the_test_layout(self) -> None:
+        """A target that is published is for the layout every card of the release has."""
+        shutil.copytree(str(self.rig.tier), str(self.rig.tmp / "output-thimsy_v8_0_release"))
+        r = self.run1("hw", "--family=rk3566", THIMSY_BUILD_TARGET="thimsy_rk3566_hw")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("CARD_LAYOUT=%s is for test cards only" % LAYOUT, r.stdout)
+        self.assertEqual(self.rig.calls(), [])
+        r = self.run_board(self.RELEASE_LAYOUT, THIMSY_BUILD_TARGET="thimsy_rk3566_hw")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        check = [c for c in self.rig.calls() if c["tool"] == "gpt_check.py"][0]["argv"]
+        self.assertEqual(check[-2:], ["--card-layout", "rk3566-1"])
+        dev = self.rig.bin / "cards/anbernic-rg-arc-s"
+        self.assertIn("size = 512M", (dev / "genimage.cfg").read_text(encoding="utf-8"))
+        self.assertIn("layout=rk3566-1\n", card_files(dev / "rootfs.erofs")["usr/share/thimsy/card-layout"])
+
+    def test_how_full_the_systems_partition_may_be(self) -> None:
+        """From 75 % a warning; above 90 % no release, while a test card may be full."""
+        mib = 1024 ** 2
+        for layout, slot, percent, ok, warned in ((self.RELEASE_LAYOUT, 512, 74, True, False),
+                                                  (self.RELEASE_LAYOUT, 512, 80, True, True),
+                                                  (self.RELEASE_LAYOUT, 512, 91, False, True),
+                                                  ({}, 1024, 95, True, True)):
+            with self.subTest(slot=slot, percent=percent):
+                r = self.run_board(layout, FAKE_EROFS_BYTES=str(slot * mib // 100 * percent))
+                self.assertEqual("may fill 90 % of its partition" in r.stdout, not ok, r.stdout)
+                self.assertEqual("WARNING: the system fills" in r.stdout, warned)
+
+    def test_how_the_system_is_packed(self) -> None:
+        def packed(word: str, **env: str) -> "subprocess.CompletedProcess[str]":
+            self.rig.log.write_text("", encoding="utf-8")
+            return self.run_board({"CARD_ROOT_PACK=lz4hc16": "CARD_ROOT_PACK=" + word}, **env)
+
+        r = packed("lz4hc64")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        mk = [c for c in self.rig.calls() if c["tool"] == "mkfs.erofs"][0]["argv"]
+        self.assertEqual(mk[:2], ["-zlz4hc,9", "-C65536"])
+        r = packed("zstd9")
+        self.assertIn("needs a kernel with CONFIG_EROFS_FS_ZIP_ZSTD=y", r.stdout)
+        write_lf(self.rig.base / "build/linux-7.3.5/.config", "CONFIG_EROFS_FS_ZIP_ZSTD=y\n")
+        self.assertEqual(packed("zstd9").returncode, 0)
+        mk = [c for c in self.rig.calls() if c["tool"] == "mkfs.erofs"][0]["argv"]
+        self.assertEqual(mk[:2], ["-zzstd,9", "-C65536"])
+        self.assertIn("is not lz4hc16, lz4hc64 or zstd9", packed("lzma").stdout)
+
+    def test_no_start_system_stops_the_build(self) -> None:
+        (self.rig.tier / "images/start/init").unlink()
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("build the tier with thimsy-update first", r.stdout)
+
+    def test_a_loader_that_reaches_the_update_record_stops_the_build(self) -> None:
+        blob = bytearray(self.rig.uboot_combined())
+        blob[IDB:PAD] = b"\xff" * (PAD - IDB)          # binman's own filling is no loader
+        (self.rig.bin / "u-boot-rockchip.bin").write_bytes(bytes(blob))
+        self.run_ok("hw", "--family=rk3566")
+        blob[IDB] = 1
+        (self.rig.bin / "u-boot-rockchip.bin").write_bytes(bytes(blob))
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("runs into the update record at sector 12287", r.stdout)
 
     def bootargs_words(self, target: str, **env: str) -> List[str]:
         """What 25-boot-img.sh appends to the family's bootargs for TARGET."""
@@ -689,7 +790,14 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertEqual([w for w in plain if w in panel], [])
         self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="0"), plain)
         self.assertEqual(self.bootargs_words("thimsy_rk3566_hw_dev", THIMSY_PANEL_CONSOLE="1"), plain + panel)
-        self.assertEqual(self.bootargs_words("thimsy_rk3566_hw", THIMSY_PANEL_CONSOLE="1"), [])
+        # A release has only the kernel's mark; the layout of test cards is not for it.
+        self.rig.log.write_text("", encoding="utf-8")
+        r = self.run_board(self.RELEASE_LAYOUT, THIMSY_BUILD_TARGET="thimsy_rk3566_hw", THIMSY_PANEL_CONSOLE="1",
+                           THIMSY_TIER_DIR=posix(self.rig.tier))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        argv = [c for c in self.rig.calls() if c["tool"] == "fit.py"][0]["argv"]
+        self.assertRegex(" ".join(argv[i + 1] for i, a in enumerate(argv) if a == "--bootargs-append"),
+                         r"^thimsy\.kernel=[0-9a-f]{12}$")
 
     @fake_coreutils
     def test_bluetooth_pack_copy_failure_fails_the_build(self) -> None:
@@ -759,7 +867,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         # The fake card names every input's digest.
         outputs = [self.rig.bin / n for n in (
             "thimsy-anbernic-rg-arc-d.img", "cards/anbernic-rg-arc-d/genimage.cfg",
-            "thimsy-linux-%s-anbernic-rg-arc-d.update.tar" % RELEASE)]
+            "thimsy-linux-%s-full-anbernic-rg-arc-d.update.tar" % RELEASE)]
         first = [p.read_bytes() for p in outputs]
         self.run_ok("hw", "--family=rk3566")
         for p, data in zip(outputs, first):
@@ -767,13 +875,13 @@ class Rk3566OtherRunsTest(unittest.TestCase):
 
     def test_a_rebuilt_part_reaches_the_card(self) -> None:
         """The card folder kept the first build's u-boot.itb, so a rebuilt U-Boot never reached
-        the card. (An update file carries none by default: card.conf's CARD_UPDATE_LOADER.)"""
+        the card. (An update file carries none.)"""
         self.run_ok("hw", "--family=rk3566")
         blob = b"RKNS".ljust(PAD, b"\0") + b"\xd0\x0d\xfe\xed" + b"\x07" * 50000
         (self.rig.bin / "u-boot-rockchip.bin").write_bytes(blob)
         self.run_ok("hw", "--family=rk3566")
-        card = json.loads((self.rig.bin / "thimsy-anbernic-rg-arc-d.img").read_text())
-        self.assertEqual(card["inputs"]["u-boot.itb"]["sha256"], hashlib.sha256(blob[PAD:]).hexdigest())
+        inputs = fake.card_inputs(str(self.rig.bin / "thimsy-anbernic-rg-arc-d.img"))
+        self.assertEqual(inputs["u-boot.itb"]["sha256"], hashlib.sha256(blob[PAD:]).hexdigest())
 
     def test_a_failed_build_leaves_no_older_card(self) -> None:
         """Only this build's devices: another one's card stays."""
@@ -783,7 +891,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         left = sorted(p.name for p in self.rig.bin.glob("thimsy-*"))
         self.assertEqual(left, ["thimsy-anbernic-rg-arc-s.img", "thimsy-anbernic-rg-arc-s.img.bmap",
-                                "thimsy-linux-%s-anbernic-rg-arc-s.update.tar" % RELEASE])
+                                "thimsy-linux-%s-full-anbernic-rg-arc-s.update.tar" % RELEASE])
 
     def test_idbloader_without_its_magic_stops_the_build(self) -> None:
         (self.rig.bin / "u-boot-rockchip.bin").write_bytes(b"\0" * PAD + b"itb" * 100)
@@ -822,7 +930,8 @@ class Rk3566OtherRunsTest(unittest.TestCase):
 
 @needs_sh
 class RealGptCheckTest(unittest.TestCase):
-    """40-gpt-check.sh's arguments, given to the real gpt_check.py."""
+    """40-gpt-check.sh's arguments, given to the real gpt_check.py. The fake genimage's root is shrunk to
+    1 MiB, so the layouts' sizes for it are too (test_layout.py checks the real ones)."""
 
     def setUp(self) -> None:
         self.rig = Rig()
@@ -831,7 +940,8 @@ class RealGptCheckTest(unittest.TestCase):
         write_lf(self.rig.tools / "gpt_check.py",
                  "import sys\nsys.path.insert(0, %r)\nsys.path.insert(0, %r)\n"
                  "import post_image_fake_tool as t\nt.log('gpt_check.py', sys.argv[1:])\n"
-                 "import gpt_check\nsys.exit(gpt_check.main(sys.argv[1:]))\n"
+                 "import gpt_check\n"
+                 "gpt_check.CARD_LAYOUTS = {k: (v[0], 1) for k, v in gpt_check.CARD_LAYOUTS.items()}\nsys.exit(gpt_check.main(sys.argv[1:]))\n"
                  % (str(HERE), str(LINUX / "tools")))
 
     def tearDown(self) -> None:
@@ -884,15 +994,15 @@ class QemuCardTest(unittest.TestCase):
         self.assertIn("no gpu-swrast.erofs in the tier", r.stdout)
         tools = [c["tool"] for c in self.rig.calls()]
         self.assertEqual(tools, ["fsck.erofs", "mkfs.erofs", "mkfs.ext4", "card_image.py",
-                                 "card_image.py", "genimage", "bmaptool", "gpt_check.py"])
+                                 "card_image.py", "genimage", "card_image.py", "bmaptool", "gpt_check.py"])
         card = self.rig.bin / "thimsy-qemu-virt.img"
-        self.assertEqual(sorted(json.loads(card.read_text())["inputs"]),
+        self.assertEqual(sorted(fake.card_inputs(str(card))),
                          ["data.ext4", "info.vfat", "rootfs.erofs"])
         gpt = self.rig.calls()[-1]["argv"]
         self.assertTrue(same(gpt[0], card))
         self.assertEqual(gpt[1:], ["--mode", "image", "--family", "qemu-aarch64-virt",
                                    "--layout", "thimsy", "--info-mib", "1", "--release",
-                                   RELEASE, "--device", "qemu-virt"])
+                                   RELEASE, "--device", "qemu-virt", "--card-layout", "qemu-test1g"])
         root = card_files(self.rig.bin / "cards" / "qemu-virt" / "rootfs.erofs")
         self.assertEqual(json.loads(root["usr/share/thimsy/device.json"])["id"], "qemu-virt")
         for f in BT_FILES:  # the virt machine has no Bluetooth (OA-15)
@@ -975,12 +1085,26 @@ class CardLibTest(unittest.TestCase):
                 self.assertEqual(sizes["idbloader"], str(8160 * 1024))
             self.assertEqual(sizes["uboot"], str(8 * 1024 ** 2))
             self.assertEqual(sizes["boot"], str(40 * 1024 ** 2))
-            self.assertEqual(sizes["root"], str(1024 ** 3))
-            self.assertEqual(sizes["data"], str(256 * 1024 ** 2))
+            self.assertEqual(sizes["root"], str(512 * 1024 ** 2))
+            self.assertEqual(sizes["data"], str(128 * 1024 ** 2))
             self.assertEqual(sizes["info"], str((64 if fam == "rk3566" else 1) * 1024 ** 2))
             self.assertEqual(sizes["games"], "")
             self.assertEqual(got[7], out)
             self.assertEqual([x for x in got[8:] if x], images)
+
+    def test_layout_names_its_cfg(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="card-layout-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        for conf, cfg in ((None, "genimage.cfg"), ("CARD_GPU_PACK=x\n", "genimage.cfg"),
+                          ("CARD_LAYOUT=rk3566-1\n", "genimage.cfg"),
+                          ("CARD_LAYOUT=rk3566-test1g\n", "genimage-test1g.cfg")):
+            if conf is not None:
+                write_lf(tmp / "card.conf", conf)
+            self.assertEqual(self.sh("card_layout_cfg %s" % posix(tmp)), posix(tmp / cfg) + "\n")
+        for board, (family, _) in gpt_check.CARD_LAYOUTS.items():
+            suffix = board.rsplit("-", 1)[1]
+            name = "genimage.cfg" if suffix == "1" else "genimage-%s.cfg" % suffix
+            self.assertTrue((LINUX / "board" / family / name).is_file(), board)
 
     def test_card_release(self) -> None:
         """OA-9's release: THIMSY_VERSION, else TARGET_DIR's build.props, else 0.0.0-dev."""

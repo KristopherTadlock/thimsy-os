@@ -131,11 +131,11 @@ def image_parts(uuid_prefix: str, pinned: bool = False) -> Dict[str, Dict[str, A
     OA-2) is basic data with its FAT, RK3566's 64 MiB (INFO_SIZE). The GUIDs are version 4 (random, as the installer or
     D60 leaves them), or with pinned=True version 5, as the image carries them (OA-9)."""
     layout = [("uboot", 16 * MIB, 8 * MIB, RESERVED), ("boot", 0, 40 * MIB, RESERVED),
-              ("root", 0, 1024 * MIB, LINUX_ROOT), ("data", 0, 256 * MIB, LINUX_HOME),
+              ("root", 0, 512 * MIB, LINUX_ROOT), ("data", 0, 128 * MIB, LINUX_HOME),
               ("info", 0, INFO_SIZE, BASICDATA)]
     parts = {}
     pos = 0
-    spare = {"uboot": 8 * MIB, "boot": 40 * MIB, "root": 1024 * MIB, "data": 0, "info": 0}
+    spare = {"uboot": 8 * MIB, "boot": 40 * MIB, "root": 0, "data": 0, "info": 0}
     for n, (name, first, size, typ) in enumerate(layout, 1):
         pos = max(pos, first)
         parts[str(n)] = {"start": pos, "size": size, "type": typ,
@@ -146,10 +146,10 @@ def image_parts(uuid_prefix: str, pinned: bool = False) -> Dict[str, Dict[str, A
     return parts
 
 
-DATA_END = 16 * MIB + 8 * MIB + 8 * MIB + 40 * MIB + 40 * MIB + 1024 * MIB * 2 + 256 * MIB
+DATA_END = 16 * MIB + 8 * MIB + 8 * MIB + 40 * MIB + 40 * MIB + 512 * MIB + 128 * MIB
 IMAGE_END = DATA_END + INFO_SIZE   # the end of info, the image's last entry
-# The written image ends 1 MiB after info (rk3566/genimage.cfg's size: 2473 MiB, its
-# backup GPT in the last 33 sectors) and games starts 2 MiB after info (2474 MiB there).
+# The written image ends 1 MiB after info (rk3566/genimage.cfg's size: 809 MiB, its
+# backup GPT in the last 33 sectors) and games starts 2 MiB after info (810 MiB there).
 IMAGE_SECTORS = IMAGE_END + MIB
 GAMES_START = IMAGE_END + 2 * MIB
 
@@ -1078,6 +1078,31 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertFalse((self.w.root / "run/thimsy/props/sys.thimsy.boot.reason").exists())
         self.assertIn("unknown boot reason 'alarm': ignored", self.w.boot_log())
+
+    # CU-ONE-COPY: the boot image's mark of its kernel against the system's card-layout. A difference is said
+    # in both logs and stops nothing.
+    def test_the_boot_image_s_kernel_is_the_system_s(self) -> None:
+        def start(word: str, layout: Optional[str]) -> Tuple[str, str]:
+            self.w.cmdline("console=ttyS2 " + word)
+            self.w.mounted_root("179:19")
+            self.w.write("dev/kmsg", "")
+            path = self.w.root / "usr/share/thimsy/card-layout"
+            if layout is None:
+                path.unlink(missing_ok=True)
+            else:
+                self.w.write("usr/share/thimsy/card-layout", layout)
+            self.w.run(INITD + "/S00base", "start")
+            return self.w.read("dev/kmsg"), self.w.boot_log()
+
+        system = "layout=rk3566-1\nkernel=7.3.5-aaaa\n"
+        for word, layout in (("thimsy.kernel=7.3.5-aaaa", system), ("", system), ("thimsy.kernel=7.3.5-aaaa", None),
+                             ("thimsy.kernel=7.3.5-aaaa", "layout=rk3566-1\n")):
+            with self.subTest(word=word, layout=layout):
+                for log in start(word, layout):
+                    self.assertNotIn("is not this system's", log)
+        for log in start("thimsy.kernel=7.3.5-bbbb", system):
+            self.assertIn("the boot image's kernel (7.3.5-bbbb) is not this system's (7.3.5-aaaa)", log)
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
     def test_already_mounted_not_remounted(self) -> None:
         self.w.mounted_root("179:19")

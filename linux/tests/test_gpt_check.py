@@ -34,16 +34,16 @@ BASIC = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 LINUXFS = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 MIB_S = 2048  # sectors per MiB
-# The E.6 layout, shrunk: 1 MiB regions tiled from LBA 16384 with equal spares,
-# then info (OA-2), 1 MiB (QEMU's size) right behind data; RK3566's 64 MiB info
-# is info_image()'s.
-DATA_END = 16384 + 7 * MIB_S          # first LBA after data
+# The E.6 layout, shrunk: uboot and boot of 1 MiB tiled from LBA 16384 with equal
+# spares, then root and data, and info (OA-2), 1 MiB (QEMU's size) right behind them;
+# RK3566's 64 MiB info is info_image()'s.
+DATA_END = 16384 + 6 * MIB_S          # first LBA after data
 INFO = ("info", BASIC, DATA_END, MIB_S)
 GOOD = [
     ("uboot", RESERVED, 16384, MIB_S),
     ("boot", RESERVED, 16384 + 2 * MIB_S, MIB_S),
     ("root", ROOT, 16384 + 4 * MIB_S, MIB_S),
-    ("data", HOME, 16384 + 6 * MIB_S, MIB_S),
+    ("data", HOME, 16384 + 5 * MIB_S, MIB_S),
     INFO,
 ]
 IMAGE_END = DATA_END + MIB_S          # first LBA after info, the image's last entry
@@ -100,9 +100,11 @@ def exfat_boot_sector() -> bytes:
 
 def write_image(path: str, parts=None, total: int = TOTAL, *, slots=None,
                 idbloader: bytes = b"RKNS" + b"\x01" * 2000,
-                mbr_type: int = 0xEE, fs=None, guids=None, disk: str = DISK) -> None:
+                mbr_type: int = 0xEE, fs=None, guids=None, disk: str = DISK,
+                record: bytes = b"\0" * 496) -> None:
     """parts: (name, type, first_lba, sectors); slots: entry index per part; fs: {lba:
-    bytes}, by default info's FAT; guids: {name: unique GUID} (else a version 4 one)."""
+    bytes}, by default info's FAT; guids: {name: unique GUID} (else a version 4 one);
+    record: the update record's bytes 8 to 504 (the blank one's), in both its places."""
     parts = GOOD if parts is None else parts
     if fs is None:
         fs = {DATA_END: fat12_boot_sector()}
@@ -133,6 +135,18 @@ def write_image(path: str, parts=None, total: int = TOTAL, *, slots=None,
         for lba, blob in fs.items():
             f.seek(lba * SS)
             f.write(blob)
+        for lba in RECORDS:
+            f.seek(lba * SS)
+            f.write(update_record(record))
+
+
+RECORDS = (16383, 12287)   # the last sector before 8 MiB, and before 6 MiB
+
+
+def update_record(body: bytes) -> bytes:
+    """linux/src/thimsy-update/src/Record.h, by hand."""
+    data = b"THIMUPD2" + body
+    return data + struct.pack(">I", crc(data)) + struct.pack("<I", crc(data))
 
 
 def patch(path: str, offset: int, data: bytes) -> None:
@@ -276,9 +290,58 @@ class GptCheckTest(unittest.TestCase):
 
     def test_spare_missing(self):
         parts = list(GOOD)
-        parts[3] = ("data", HOME, GOOD[2][2] + MIB_S, MIB_S)   # right behind root
+        parts[2] = ("root", ROOT, GOOD[1][2] + MIB_S, 2 * MIB_S)   # right behind boot
         write_image(self.img, parts)
-        self.assertFails(self.check(), "equal spare")
+        self.assertFails(self.check(), "behind boot and its equal spare it must start at LBA %d" % GOOD[2][2])
+
+    def test_a_second_copy_of_the_system(self):
+        """The layout before CU-ONE-COPY, root with a spare: refused, also on a card."""
+        parts = GOOD[:3] + [("data", HOME, GOOD[3][2] + MIB_S, MIB_S), ("info", BASIC, DATA_END + MIB_S, MIB_S)]
+        write_image(self.img, parts, TOTAL + MIB_S, fs={DATA_END + MIB_S: fat12_boot_sector()})
+        self.assertFails(self.check(), "data starts at LBA", "right behind root", "CU-ONE-COPY")
+        self.assertFails(self.check(mode="card"), "right behind root")
+
+    def test_card_layout(self):
+        """--card-layout: root has that layout's size (the images here have 1 MiB)."""
+        write_image(self.img)
+        self.assertFails(self.check(card_layout="rk3566-1"), "root is 1048576 bytes; the card layout rk3566-1 has 512 MiB")
+        self.assertFails(self.check(card_layout="rk3566-test1g"), "has 1024 MiB")
+
+    # -- the update record (linux/docs/update.md)
+
+    def test_blank_record_is_card_images(self):
+        self.assertEqual(gpt_check.make_record(), update_record(b"\0" * 496))
+        self.assertEqual([o // SS for o in gpt_check.RECORD_OFFSETS], list(RECORDS))
+
+    def test_written_image_needs_both_blank_records(self):
+        for lba in RECORDS:
+            with self.subTest(lba=lba):
+                write_image(self.img)
+                patch(self.img, lba * SS, b"\0" * SS)
+                self.assertFails(self.check(), "the update record at byte %d is not the blank one" % (lba * SS))
+        write_image(self.img, record=b"\2" + b"\0" * 495)     # an update on its way
+        self.assertFails(self.check(), "is not the blank one")
+
+    def test_a_cards_record(self):
+        """On a card an update may be on its way, and a cut may have left one copy: a start repairs it."""
+        parts, fs = booted()
+        write_image(self.img, parts, CARD, fs=fs, record=b"\2" + b"\0" * 495)
+        rep = self.check(mode="card")
+        self.assertEqual((rep.errors, rep.warnings), ([], []))
+        patch(self.img, RECORDS[0] * SS, b"\0" * SS)
+        rep = self.check(mode="card")
+        self.assertEqual(rep.errors, [])
+        self.assertIn("two copies differ", rep.warnings[0])
+        patch(self.img, RECORDS[1] * SS, b"\0" * SS)
+        self.assertIn("neither copy", self.check(mode="card").warnings[0])
+
+    def test_a_record_counts_with_its_crc_in_either_order(self):
+        good = update_record(b"\0" * 496)
+        for keep in (504, 508):
+            one = good[:504] + b"".join(good[i:i + 4] if i == keep else b"\0" * 4 for i in (504, 508))
+            self.assertTrue(gpt_check.record_good(one))
+        self.assertFalse(gpt_check.record_good(good[:504] + b"\0" * 8))
+        self.assertFalse(gpt_check.record_good(b"X" + good[1:]))
 
     def test_uboot_not_at_16384(self):
         parts = [(n, t, f + MIB_S, s) for n, t, f, s in GOOD]
@@ -296,8 +359,9 @@ class GptCheckTest(unittest.TestCase):
 
     def test_idbloader_fits_exactly(self):
         write_image(self.img)
-        rep = self.check(idbloader_size=(16384 - 64) * SS)
+        rep = self.check(idbloader_size=(12287 - 64) * SS)
         self.assertEqual(rep.errors, [])
+        self.assertFails(self.check(idbloader_size=(12287 - 64 + 1) * SS), "runs into the update record at LBA 12287")
 
     def test_idbloader_without_rkns(self):
         """The RK3566 boot ROM takes nothing else (22-uboot.sh refuses it too)."""
@@ -316,7 +380,7 @@ class GptCheckTest(unittest.TestCase):
         write_image(self.img, [], fs={DATA_END: b"\x01" * SS})
         rep = self.check()
         self.assertFalse(rep.ok)
-        self.assertLess(rep.info["idbloader"]["last_lba"], 16384)
+        self.assertLess(rep.info["idbloader"]["last_lba"], 12287)
 
     # -- info (OA-2)
 
@@ -568,11 +632,11 @@ class GptCheckTest(unittest.TestCase):
         write_image(self.img, parts, CARD, fs=fs)
         self.assertEqual(self.check(mode="card").errors, [])
 
-    # -- an updated card (linux/docs/update.md): either half, entries 7 to 9
+    # -- an updated card (linux/docs/update.md): either half of boot, and entry 8
 
-    def updated(self, active=("boot", "root"), nexts=(), slot_of=None):
+    def updated(self, active=("boot",), nexts=(), slot_of=None):
         """A booted card whose regions in active boot from their pair's second
-        half, with the trial's entries nexts: (name, type, first_lba, sectors)."""
+        half, with the update's entries nexts: (name, type, first_lba, sectors)."""
         parts, fs = booted()
         parts = [(n, t, f + MIB_S if n in active else f, s) for n, t, f, s in parts]
         slots = list(range(len(parts)))
@@ -596,39 +660,33 @@ class GptCheckTest(unittest.TestCase):
 
     def test_card_region_in_neither_half(self):
         parts, fs = booted()
-        parts[2] = ("root", ROOT, GOOD[2][2] + 2 * MIB_S, MIB_S)   # on top of data's start
-        parts[3] = ("data", HOME, GOOD[3][2] + MIB_S, MIB_S)
+        parts[1] = ("boot", RESERVED, GOOD[1][2] + 2 * MIB_S, MIB_S)   # on top of root
         write_image(self.img, parts, CARD, fs=fs)
-        self.assertFails(self.check(mode="card"), "root starts at LBA", "second half")
+        self.assertFails(self.check(mode="card"), "boot starts at LBA", "second half")
 
     def test_uboot_on_its_second_half_warns(self):
         self.updated(active=("uboot",))
         rep = self.check(mode="card")
         self.assertEqual(rep.errors, [])
-        self.assertTrue(any("check U1" in w for w in rep.warnings), rep.warnings)
+        self.assertTrue(any("second half" in w for w in rep.warnings), rep.warnings)
 
-    def test_card_with_a_waiting_trial(self):
-        """Booting from the first halves, the trial written into the second ones."""
-        self.updated(active=(), nexts=[
-            ("uboot_next", RESERVED, GOOD[0][2] + MIB_S, MIB_S),
-            ("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S),
-            ("root_next", ROOT, GOOD[2][2] + MIB_S, MIB_S)])
+    def test_card_with_a_waiting_update(self):
+        """Booting from the first half, the new boot image in the second one."""
+        self.updated(active=(), nexts=[("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)])
         rep = self.check(mode="card")
         self.assertEqual(rep.errors, [])
-        names = [(e["index"], e["name"]) for e in rep.info["entries"]]
-        self.assertEqual(names[6:], [(7, "uboot_next"), (8, "boot_next"), (9, "root_next")])
+        self.assertEqual([(e["index"], e["name"]) for e in rep.info["entries"]][6:], [(8, "boot_next")])
 
-    def test_trial_after_an_earlier_update(self):
-        """Booting from the second halves: the trial is in the first ones; U-Boot unchanged."""
-        self.updated(nexts=[("boot_next", RESERVED, GOOD[1][2], MIB_S),
-                            ("root_next", ROOT, GOOD[2][2], MIB_S)])
+    def test_waiting_update_after_an_earlier_one(self):
+        """Booting from the second half: the new boot image is in the first one."""
+        self.updated(nexts=[("boot_next", RESERVED, GOOD[1][2], MIB_S)])
         self.assertEqual(self.check(mode="card").errors, [])
 
-    def test_trial_entry_on_the_active_half(self):
-        self.updated(nexts=[("root_next", ROOT, GOOD[2][2] + MIB_S, MIB_S)])
-        self.assertFails(self.check(mode="card"), "entry 9 ('root_next')",
-                         "root's spare half, LBA %d-%d" % (GOOD[2][2], GOOD[2][2] + MIB_S - 1),
-                         "overlaps entry 3 ('root')")
+    def test_boot_next_on_the_active_half(self):
+        self.updated(nexts=[("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)])
+        self.assertFails(self.check(mode="card"), "entry 8 ('boot_next')",
+                         "boot's spare half, LBA %d-%d" % (GOOD[1][2], GOOD[1][2] + MIB_S - 1),
+                         "overlaps entry 2 ('boot')")
 
     def test_trial_entry_typed_or_placed_wrong(self):
         self.updated(active=(), nexts=[("boot_next", ROOT, GOOD[1][2] + MIB_S, MIB_S)],
@@ -637,53 +695,48 @@ class GptCheckTest(unittest.TestCase):
                          "takes boot's type")
 
     def test_real_card_after_an_update(self):
-        """The regions of a real card differ in size (8, 40 and 1024 MiB; the images here have
-        1 MiB each): board/rk3566/genimage.cfg's table with games after it, on a trial from the
-        first halves and, one update later, from the second."""
-        with open(os.path.join(LINUX_DIR, "board", "rk3566", "genimage.cfg"),
-                  encoding="utf-8") as f:
-            images, problems = gpt_check.genimage_layout(f.read())
-        self.assertEqual(problems, [])
-        table = [(p["name"], p["type"], p["offset"] // SS, p["size"] // SS)
-                 for p in images[0]["partitions"] if p["in_table"]]
+        """The regions of a real card differ in size (the images here have 1 MiB each): each of
+        board/rk3566's tables with games after it, with an update waiting from the first half and,
+        one update later, from the second."""
+        for layout, cfg, games in (("rk3566-1", "genimage.cfg", 810), ("rk3566-test1g", "genimage-test1g.cfg", 1322)):
+            with open(os.path.join(LINUX_DIR, "board", "rk3566", cfg), encoding="utf-8") as f:
+                images, problems = gpt_check.genimage_layout(f.read())
+            self.assertEqual(problems, [])
+            table = [(p["name"], p["type"], p["offset"] // SS, p["size"] // SS)
+                     for p in images[0]["partitions"] if p["in_table"]]
 
-        def card(active, other):
-            """Boot and root in half active (0 or 1) of their pairs, the trial in half other."""
-            parts = []
-            for i, (n, t, first, size) in enumerate(table, 1):
-                at = first + active * size if n in ("boot", "root") else first
-                parts.append(gpt_check.Part(i, n, t, at, at + size - 1))
-            parts[4].type_guid = RESERVED       # info, retired
-            parts.append(gpt_check.Part(6, "games", BASIC, 2474 * MIB_S, 4000 * MIB_S - 1))
-            for index, (n, t, first, size) in ((8, table[1]), (9, table[2])):
-                parts.append(gpt_check.Part(index, n + "_next", t, first + other * size,
-                                            first + (other + 1) * size - 1))
-            rep = gpt_check.Report()
-            gpt_check.check_layout(parts, SS, rep, mode="card", family=None, thimsy=True,
-                                   sniffed=False, info_mib=64)
-            return rep
+            def card(active, other):
+                """Boot in half active (0 or 1) of its pair, the new one in half other."""
+                parts = []
+                for i, (n, t, first, size) in enumerate(table, 1):
+                    at = first + active * size if n == "boot" else first
+                    parts.append(gpt_check.Part(i, n, t, at, at + size - 1))
+                parts[4].type_guid = RESERVED       # info, retired
+                parts.append(gpt_check.Part(6, "games", BASIC, games * MIB_S, 4000 * MIB_S - 1))
+                n, t, first, size = table[1]
+                parts.append(gpt_check.Part(8, "boot_next", t, first + other * size, first + (other + 1) * size - 1))
+                rep = gpt_check.Report()
+                gpt_check.check_layout(parts, SS, rep, mode="card", family=None, thimsy=True,
+                                       sniffed=False, info_mib=64, card_layout=layout)
+                gpt_check.check_tail(parts, SS, rep, mode="card", image_sectors=None)
+                return rep
 
-        for active in (0, 1):
-            with self.subTest(active=active):
-                self.assertEqual(card(active, 1 - active).errors, [])
-                self.assertFails(card(active, active), "boot's spare half", "root's spare half")
+            for active in (0, 1):
+                with self.subTest(layout=layout, active=active):
+                    self.assertEqual(card(active, 1 - active).errors, [])
+                    self.assertFails(card(active, active), "boot's spare half")
 
-    def test_trial_entry_numbers_are_the_updaters_and_u_boots(self):
-        """thimsy-update writes the trial's entries by number and boot.cmd takes the new root by
-        number: should they come apart, no update ever starts."""
+    def test_boot_nexts_number_is_the_updaters(self):
+        """thimsy-update writes the entry by number, boot.cmd finds it by name."""
         def read(*rel):
             with open(os.path.join(LINUX_DIR, *rel), encoding="utf-8") as f:
                 return f.read()
 
-        header = read("src", "thimsy-update", "src", "Updater.h")
-        numbers = {}
-        for region in ("Uboot", "Boot", "Root"):
-            m = re.search(r"^constexpr size_t k%sNextEntry = (\d+);$" % region, header, re.M)
-            self.assertIsNotNone(m, region)
-            numbers[region.lower() + "_next"] = int(m.group(1))
-        self.assertEqual({n: v[0] for n, v in gpt_check.NEXT_NAMES.items()}, numbers)
-        self.assertIn("then if part uuid mmc ${thimsy_dev}:%d thimsy_root;" % numbers["root_next"],
-                      read("board", "rk3566", "uboot", "boot.cmd"))
+        header = read("src", "thimsy-update", "src", "Card.h")
+        self.assertEqual([(8, "boot_next")], [(i, n) for i, n, _, _ in gpt_check.THIMSY_NEXT])
+        self.assertIn("kBootNextEntry = 8;", header)
+        self.assertIn('kBootNextName = "boot_next";', header)
+        self.assertIn("part start mmc ${thimsy_dev} boot_next ", read("board", "rk3566", "uboot", "boot.cmd"))
 
     def test_written_image_has_no_trial(self):
         parts = GOOD + [("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)]
@@ -699,6 +752,9 @@ class GptCheckTest(unittest.TestCase):
             self.skipTest("sfdisk not found")
         with open(self.img, "wb") as f:
             f.truncate(TOTAL * SS)
+            for lba in RECORDS:
+                f.seek(lba * SS)
+                f.write(update_record(b"\0" * 496))
         script = "label: gpt\n" + "".join(
             "start=%d, size=%d, type=%s, name=%s\n" % (first, n, t, name)
             for name, t, first, n in GOOD) + extra

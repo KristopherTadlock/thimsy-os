@@ -200,12 +200,13 @@ boot_reason() {
 	if [ -r "$R/proc/cmdline" ]; then
 		read -r _cmd < "$R/proc/cmdline" || :
 	fi
-	_why= SLOT=
+	_why= SLOT= KERNEL=
 	set -f
 	for _w in $_cmd; do
 		case $_w in
 		thimsy.boot_reason=*) _why=${_w#thimsy.boot_reason=} ;;
 		thimsy.slot=*) SLOT=${_w#thimsy.slot=} ;;
+		thimsy.kernel=*) KERNEL=${_w#thimsy.kernel=} ;;
 		esac
 	done
 	set +f
@@ -220,6 +221,24 @@ boot_reason() {
 	printf '%s' "$_why" > "$R/run/thimsy/props/sys.thimsy.boot.reason" || return 1
 	thimsy_kmsg "boot reason: $_why"
 	thimsy_log $TAG "boot reason $_why: thimsy-session shows the charge screen"
+}
+
+# same_kernel: the boot image's mark of its kernel (25-boot-img.sh) is the one
+# the system was built with (/usr/share/thimsy/card-layout). An update replaces
+# both or neither (docs/update.md), so a difference means that one of them came
+# another way: no module loads then, and the log should say why.
+same_kernel() {
+	[ -n "$KERNEL" ] && [ -r "$R/usr/share/thimsy/card-layout" ] || return 0
+	while read -r _l; do
+		case $_l in
+		"kernel=$KERNEL") return 0 ;;
+		kernel=*)
+			thimsy_kmsg "the boot image's kernel ($KERNEL) is not this system's (${_l#kernel=})"
+			thimsy_warn $TAG "the boot image's kernel ($KERNEL) is not this system's (${_l#kernel=}): its modules will not load"
+			return 0
+			;;
+		esac
+	done < "$R/usr/share/thimsy/card-layout"
 }
 
 # The boot screen (docs/init.md): thimsy-splash in the background, as early as
@@ -796,6 +815,7 @@ start)
 	quick_rcu
 	thimsy_mark s00-mounts
 	boot_reason || thimsy_warn $TAG "the boot reason was not recorded"
+	same_kernel
 	boot_screen
 	write_buffer 2>/dev/null || thimsy_warn $TAG "the write buffer stays the kernel's"
 	mount_storage

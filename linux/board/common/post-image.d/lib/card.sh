@@ -43,6 +43,11 @@
 #   THIMSY_PYTHON             the Python that runs tools/*.py (default python3)
 #   THIMSY_TOOLS_DIR          where fit.py, card_image.py and gpt_check.py are
 #                             (default linux/tools)
+#
+# The card's layout is card.conf's CARD_LAYOUT (tools/gpt_check.py CARD_LAYOUTS;
+# docs/linux/DECISIONS.md, CU-ONE-COPY): "<name>-1", the release's, is the board's
+# genimage.cfg; "<name>-test1g" its genimage-test1g.cfg, whose system still holds the
+# programs, and which a target that is published refuses.
 # Tools come from PATH, which Buildroot starts with HOST_DIR/bin: fsck.erofs,
 # mkfs.erofs, mkfs.ext4, genimage, and bmaptool when the host has it.
 #
@@ -109,18 +114,78 @@ card_init() {
 	BOARD=
 	CARD_GPU_PACK=
 	CARD_INFO_MIB=
-	CARD_UPDATE_LOADER=0
+	CARD_LAYOUT=
+	CARD_ROOT_PACK=lz4hc16
 	CARD_CFG=
 	if [ "$ROLE" = hw ]; then
 		[ -n "$FAMILY" ] || card_die "a hardware pack names its family (hw FAMILY or --family=FAMILY)"
 		BOARD=$EXT/board/$FAMILY
 		[ -d "$BOARD" ] || card_die "no board directory $BOARD"
-		CARD_CFG=$BOARD/genimage.cfg
-		[ -f "$CARD_CFG" ] || card_die "no $CARD_CFG"
 		if [ -f "$BOARD/card.conf" ]; then
 			. "$BOARD/card.conf"
 		fi
+		CARD_CFG=$(card_layout_cfg "$BOARD")
+		[ -f "$CARD_CFG" ] || card_die "no $CARD_CFG"
+		case $CARD_LAYOUT in
+		*-test*)
+			_target=$(card_target)
+			if [ -n "$_target" ] && card_published "$_target"; then
+				card_die "$_target is a release, and board/$FAMILY/card.conf's CARD_LAYOUT=$CARD_LAYOUT is for test cards only"
+			fi
+			;;
+		esac
 	fi
+}
+
+# card_layout_cfg BOARDDIR: the genimage.cfg of the layout its card.conf names.
+card_layout_cfg() {
+	_layout=
+	if [ -f "$1/card.conf" ]; then
+		_layout=$(sed -n 's/^CARD_LAYOUT=//p' "$1/card.conf" | tail -n 1)
+	fi
+	case $_layout in
+	'' | *-1) printf '%s\n' "$1/genimage.cfg" ;;
+	*) printf '%s\n' "$1/genimage-${_layout##*-}.cfg" ;;
+	esac
+}
+
+# card_target: this tree's name in targets.json, or nothing.
+card_target() {
+	_t=${THIMSY_BUILD_TARGET:-}
+	if [ -z "$_t" ]; then
+		_t=${BASE_DIR:-}
+		_t=${_t##*/}
+		_t=${_t#output-}
+	fi
+	printf '%s\n' "$_t"
+}
+
+# card_published TARGET: true when targets.json lets TARGET be published.
+card_published() {
+	[ "$($PY -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    print(json.load(f)["targets"].get(sys.argv[2], {}).get("publish", False))
+' "$EXT/configs/targets.json" "$1")" = True ]
+}
+
+# card_kernel: this tree's kernel, or nothing.
+card_kernel() {
+	for _k in "$BIN/Image" "$BIN/Image.zst"; do
+		if [ -f "$_k" ]; then
+			printf '%s\n' "$_k"
+			return 0
+		fi
+	done
+}
+
+# card_kernel_mark: 12 hex digits that name the kernel. The boot image gives them on the
+# kernel's command line (thimsy.kernel=) and the system has them in card-layout, so S00base
+# sees when the two are not from one build.
+card_kernel_mark() {
+	_k=$(card_kernel)
+	[ -n "$_k" ] || return 0
+	sha256sum "$_k" | cut -c 1-12
 }
 
 # card_need_hw: exit 0 (skip the part) unless this is a hardware pack's tree.
@@ -261,11 +326,7 @@ card_cfg() {
 card_tier_images() {
 	if [ -z "$CARD_TIER_DIR" ]; then
 		[ -n "${BASE_DIR:-}" ] || card_die "THIMSY_TIER_DIR is not set and BASE_DIR is unknown"
-		_target=${THIMSY_BUILD_TARGET:-}
-		if [ -z "$_target" ]; then
-			_target=${BASE_DIR##*/}
-			_target=${_target#output-}
-		fi
+		_target=$(card_target)
 		_from=$($PY -c '
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:

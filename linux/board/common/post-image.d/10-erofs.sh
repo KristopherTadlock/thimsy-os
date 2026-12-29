@@ -5,17 +5,23 @@
 #
 # In a tier tree: checks the root Buildroot made (rootfs.erofs, under
 # fakeroot, so users.table and device.table are applied) and that it fits
-# the smallest root slot of any family's genimage.cfg. Nothing is written.
+# the smallest root slot of any family's card layout. Nothing is written.
 #
 # In a hardware pack's tree, once per device (lib/card.sh says where each
 # part comes from): the tier's rootfs.erofs is unpacked with fsck.erofs, the
 # family's GPU pack over it, then this tree's modules and firmware, the
 # family's overlay, the device's JSON at /usr/share/thimsy/device.json and its
 # board identity at /usr/share/thimsy/board-id, and mkfs.erofs writes cards/<id>/rootfs.erofs with the tier's EROFS
-# options (lz4hc level and physical cluster size from BR2_CONFIG), the
+# options (lz4hc level and physical cluster size from BR2_CONFIG) or the ones
+# card.conf's CARD_ROOT_PACK names, the
 # timestamp of SOURCE_DATE_EPOCH, a name-based UUID and every file owned by
 # root (users.table defines no other user). The result must fit the
-# family's root partition.
+# family's root partition: a warning from 75 % of it on, and no release above
+# 90 %, since the partition is as large for the life of a card.
+#
+# /usr/share/thimsy/card-layout says which layout the system is for (layout=,
+# what thimsy-update holds an update file against) and which kernel it was
+# built with (kernel=, card_kernel_mark; S00base compares it).
 #
 # The GPU driver (CU-GPU-LINUX-3): before any root is made, lib/gpu_check.py
 # checks that the root has every part of the family's driver set (for panfrost:
@@ -74,7 +80,8 @@ if [ "$ROLE" != hw ]; then
 	card_is_erofs "$root" || card_die "$root is missing or not an EROFS image"
 	size=$(card_size "$root")
 	smallest=
-	for cfg in "$EXT"/board/*/genimage.cfg; do
+	for b in "$EXT"/board/*/; do
+		cfg=$(card_layout_cfg "${b%/}")
 		[ -f "$cfg" ] || continue
 		slot=$(card_part_bytes "$cfg" root)
 		[ -n "$slot" ] || continue
@@ -104,6 +111,17 @@ slot=$(card_part_bytes "$CARD_CFG" root)
 
 level=$(card_cfg BR2_TARGET_ROOTFS_EROFS_LZ4HC_LEVEL 12)
 pcluster=$(card_cfg BR2_TARGET_ROOTFS_EROFS_PCLUSTERSIZE 16384)
+case $CARD_ROOT_PACK in
+lz4hc16) pack_args="-zlz4hc,$level -C$pcluster" ;;
+lz4hc64) pack_args="-zlz4hc,$level -C65536" ;;
+zstd9)
+	# A kernel without it cannot read a single file of such a root.
+	grep -qs '^CONFIG_EROFS_FS_ZIP_ZSTD=y' "${BASE_DIR:-/nowhere}"/build/linux-*/.config ||
+		card_die "CARD_ROOT_PACK=zstd9 needs a kernel with CONFIG_EROFS_FS_ZIP_ZSTD=y"
+	pack_args="-zzstd,9 -C65536"
+	;;
+*) card_die "board/$FAMILY/card.conf: CARD_ROOT_PACK=$CARD_ROOT_PACK is not lz4hc16, lz4hc64 or zstd9" ;;
+esac
 epoch=$(card_epoch)
 
 stage=$CARDS/.root-stage
@@ -164,6 +182,9 @@ if [ -d "$overlay" ]; then
 	done
 fi
 mkdir -p "$stage/usr/share/thimsy"
+rm -f "$stage/usr/share/thimsy/card-layout"
+printf 'layout=%s\nkernel=%s\n' "$CARD_LAYOUT" "$(card_kernel_mark)" > "$stage/usr/share/thimsy/card-layout"
+chmod 0644 "$stage/usr/share/thimsy/card-layout"
 
 # The whole driver set is in the root, or no card is made (CU-GPU-LINUX-3).
 if [ -n "${CARD_GPU_PACK:-}" ]; then
@@ -243,12 +264,23 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	rm -f "$out/rootfs.erofs"
 	uuid=$(card_uuid "$id:root:$epoch")
 	card_say "$id: mkfs.erofs"
-	mkfs.erofs -zlz4hc,"$level" -C"$pcluster" -T"$epoch" -U"$uuid" --all-root \
+	# shellcheck disable=SC2086 # two words
+	mkfs.erofs $pack_args -T"$epoch" -U"$uuid" --all-root \
 		"$out/rootfs.erofs" "$stage" || card_die "$id: mkfs.erofs failed"
 	rm -rf "$stage/.start"
 	size=$(card_size "$out/rootfs.erofs")
 	[ "$size" -le "$slot" ] ||
 		card_die "$id: rootfs.erofs is $size bytes; the root partition holds $slot"
 	card_say "$id: rootfs.erofs, $size bytes (slot $slot)"
+	if [ "$size" -gt $((slot / 100 * 75)) ]; then
+		card_say "$id: WARNING: the system fills $((size / (slot / 100))) % of its partition, which never grows"
+		case $CARD_LAYOUT in
+		*-test*) ;;
+		*)
+			[ "$size" -le $((slot / 100 * 90)) ] ||
+				card_die "$id: a system may fill 90 % of its partition at most: later updates need the rest"
+			;;
+		esac
+	fi
 done
 rm -rf "$stage" "$bt_tree"

@@ -11,7 +11,8 @@
 # all of this build, since 10-erofs.sh empties the folder;
 # every other file the cfg names (idbloader.img, u-boot.itb) is linked in
 # from cards/.family/ (the family's steps) or BINARIES_DIR. The image the
-# cfg writes is renamed thimsy-<id>.img in BINARIES_DIR, with a .bmap when
+# cfg writes gets the update record that says "no update" in both its places
+# (tools/card_image.py blank; linux/docs/update.md) and is renamed thimsy-<id>.img in BINARIES_DIR, with a .bmap when
 # bmaptool is on PATH (guess that the pinned Buildroot's host-bmap-tools
 # installs it under that name). A missing input stops the build here, so
 # genimage never runs with a partition empty that should not be.
@@ -56,6 +57,7 @@ for id in $DEVICES; do
 	genimage --rootpath "$work/root" --tmppath "$work/tmp" --inputpath "$in" \
 		--outputpath "$work/out" --config "$cfg" || card_die "$id: genimage failed"
 	[ -f "$work/out/$name" ] || card_die "$id: genimage wrote no $name"
+	$PY "$TOOLS/card_image.py" blank "$work/out/$name" || card_die "$id: cannot write the update record"
 	card=$BIN/thimsy-$id.img
 	rm -f "$card" "$card.bmap"
 	mv "$work/out/$name" "$card"

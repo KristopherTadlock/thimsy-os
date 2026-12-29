@@ -44,7 +44,7 @@ RELEASE = "1.2.0"
 DEVICE = "anbernic-rg-arc-d"
 EPOCH = 1700000000            # 2023-11-14T22:13:20Z
 MIB = 1024 * 1024
-INFO_LBA = 2408 * MIB // 512   # info's offset in sectors, both boards
+INFO_LBA = 744 * MIB // 512   # info's offset in sectors, both boards
 FWPACK = os.path.join(HERE, "fixtures", "fwpack")
 ENGINE = os.path.join(os.path.dirname(LINUX), "installer", "engine", "crates", "thimsy-engine", "src")
 # spec.json's sha256 in the installer's copy of the fixture (branch step/linux-cfw), which its
@@ -699,6 +699,75 @@ class FwpackFixtureTest(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+
+
+class OneCopyTest(unittest.TestCase):
+    """blank and start (linux/docs/update.md; DECISIONS.md CU-ONE-COPY)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="cardimage")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.pictures = self.path("pictures")
+        os.mkdir(self.pictures)
+        self.write("pictures/640x480.pack", b"picture")
+        self.write("pictures/notes.txt", b"not one")
+        self.write("thimsy-start", b"program")
+
+    def path(self, name: str) -> str:
+        return os.path.join(self.tmp, name)
+
+    def write(self, name: str, data: bytes) -> str:
+        with open(self.path(name), "wb") as f:
+            f.write(data)
+        return self.path(name)
+
+    def start(self, device: Dict[str, Any], layout: str = "rk3566-1") -> int:
+        return card_image.main(["start", "--pictures", self.pictures, "--init", self.path("thimsy-start"), "--device-json",
+                                self.write("device.json", json.dumps(device).encode()), "--layout", layout, "-o", self.path("out")])
+
+    def test_blank_writes_the_two_records_and_nothing_else(self) -> None:
+        before = bytes(range(256)) * (8 * MIB // 256 + 2)
+        card = self.write("card.img", before)
+        self.assertEqual(card_image.main(["blank", card]), 0)
+        with open(card, "rb") as f:
+            after = f.read()
+        want = bytearray(before)
+        for at in (8 * MIB - 512, 6 * MIB - 512):
+            want[at:at + 512] = gpt_check.make_record()
+        self.assertTrue(after == bytes(want))
+
+    def test_blank_refuses_a_file_that_is_no_card(self) -> None:
+        card = self.write("card.img", bytes(MIB))
+        self.assertEqual(card_image.main(["blank", card]), 1)
+        self.assertEqual(os.path.getsize(card), MIB)
+
+    def test_start_s_folder(self) -> None:
+        self.write("device.json", b"")
+        os.mkdir(self.path("out"))
+        self.write("out/left-over", b"x")
+        self.assertEqual(self.start({"id": "a-device", "family": "rk3566", "panel": {"rotation": 270}}), 0)
+        self.assertEqual(sorted(os.listdir(self.path("out"))),
+                         ["dev", "games", "init", "pictures", "proc", "start.conf", "sys"])
+        self.assertEqual(os.listdir(self.path("out/pictures")), ["640x480.pack"])
+        with open(self.path("out/start.conf"), "rb") as f:
+            self.assertEqual(f.read(), b"device=a-device\nlayout=rk3566-1\nrotation=270\n")
+
+    def test_start_for_every_rk3566_device(self) -> None:
+        folder = os.path.join(LINUX, "board", "rk3566", "devices")
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+        self.assertTrue(names)
+        for name in names:
+            with self.subTest(name), open(os.path.join(folder, name), encoding="utf-8") as f:
+                conf = card_image.start_conf(json.load(f), "rk3566-1")
+                self.assertTrue(conf.startswith("device=%s\nlayout=rk3566-1\nrotation=" % name[:-5]), conf)
+
+    def test_start_refuses_what_cannot_be_right(self) -> None:
+        good = {"id": "a-device", "family": "rk3566"}
+        self.assertEqual(self.start(good), 0)
+        self.assertEqual(self.start(good, "qemu-1"), 1)
+        self.assertEqual(self.start(dict(good, panel={"rotation": 45})), 1)
+        os.unlink(self.path("pictures/640x480.pack"))
+        self.assertEqual(self.start(good), 1)
 
 
 class PinCfgTest(unittest.TestCase):

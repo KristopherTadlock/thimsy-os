@@ -4,6 +4,8 @@
     card_image.py cfg CFG --release VERSION --device ID -o OUT
     card_image.py info --cfg CFG --release VERSION --device ID [--model TEXT]
                        [--epoch SECONDS] [--readme TEMPLATE] -o OUT
+    card_image.py blank CARD
+    card_image.py start --pictures DIR --init FILE --device-json FILE --layout NAME -o DIR
 
 cfg (OA-9; post-image.d/30-genimage.sh): the board's genimage.cfg with the
 device's pinned GPT GUIDs added, disk-uuid in the hdimage section and
@@ -28,6 +30,14 @@ epoch's (SOURCE_DATE_EPOCH, clamped to FAT's 1980 to 2107), so the same
 arguments give the same bytes. make_fat, make_info_fat and firmware_json are
 the spec's writer for other callers (the fixture's test, catalog.py).
 
+blank (post-image.d/30-genimage.sh): writes the update record that says "no
+update" to its two places on a written card image (gpt_check.make_record;
+linux/docs/update.md).
+
+start (rk3566's post-image.d/25-boot-img.sh): the folder a device's start system
+is packed from: /init, the pictures, the folders it mounts on, and start.conf
+with the device's id, the card layout's name and how its panel is turned.
+
 Exit codes: 0 written; 1 refused (the cfg or the README does not fit); 2 usage.
 Python 3.8+, standard library only.
 """
@@ -37,6 +47,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import time
@@ -640,6 +651,48 @@ def _release(text: str) -> str:
     return text
 
 
+def cmd_blank(args: argparse.Namespace) -> int:
+    with open(args.card, "r+b") as f:
+        f.seek(0, os.SEEK_END)
+        if f.tell() < max(gpt_check.RECORD_OFFSETS) + SECTOR:
+            raise Refused("%s is too small for a card" % args.card)
+        for at in gpt_check.RECORD_OFFSETS:
+            f.seek(at)
+            f.write(gpt_check.make_record())
+    return 0
+
+
+def start_conf(device: dict, layout: str) -> str:
+    """What thimsy-start reads of the device (src/thimsy-update/src/start_main.cpp)."""
+    if gpt_check.CARD_LAYOUTS[layout][0] != device.get("family"):
+        raise Refused("the layout %s is not one of family %s" % (layout, device.get("family")))
+    rotation = (device.get("panel") or {}).get("rotation", 0)
+    if rotation not in (0, 90, 180, 270):
+        raise Refused("%s: the panel's rotation %r" % (device.get("id"), rotation))
+    return "device=%s\nlayout=%s\nrotation=%d\n" % (device["id"], layout, rotation)
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    with open(args.device_json, encoding="utf-8") as f:
+        conf = start_conf(json.load(f), args.layout)
+    pictures = sorted(n for n in os.listdir(args.pictures) if n.endswith(".pack"))
+    if not pictures:
+        raise Refused("no picture (*.pack) in %s" % args.pictures)
+    shutil.rmtree(args.out, ignore_errors=True)
+    for name in ("dev", "proc", "sys", "games", "pictures"):
+        os.makedirs(os.path.join(args.out, name))
+    for name in pictures:
+        shutil.copyfile(os.path.join(args.pictures, name), os.path.join(args.out, "pictures", name))
+    shutil.copyfile(args.init, os.path.join(args.out, "init"))
+    os.chmod(os.path.join(args.out, "init"), 0o755)
+    with open(os.path.join(args.out, "start.conf"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(conf)
+    return 0
+
+
+COMMANDS = {"cfg": cmd_cfg, "info": cmd_info, "blank": cmd_blank, "start": cmd_start}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Per-device card parts (OA-2, OA-9).")
     sub = ap.add_subparsers(dest="cmd")
@@ -656,12 +709,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         s.add_argument("--release", required=True, type=_release)
         s.add_argument("--device", required=True, type=_device_id)
         s.add_argument("-o", "--out", required=True)
+    b = sub.add_parser("blank", help="put the blank update record on a written card image")
+    b.add_argument("card")
+    t = sub.add_parser("start", help="the folder a device's start system is packed from")
+    t.add_argument("--pictures", required=True)
+    t.add_argument("--init", required=True)
+    t.add_argument("--device-json", required=True)
+    t.add_argument("--layout", required=True, choices=sorted(gpt_check.CARD_LAYOUTS))
+    t.add_argument("-o", "--out", required=True)
     args = ap.parse_args(argv)
     if args.cmd is None:
         ap.print_usage(sys.stderr)
         return 2
     try:
-        return cmd_cfg(args) if args.cmd == "cfg" else cmd_info(args)
+        return COMMANDS[args.cmd](args)
     except Refused as exc:
         print("card_image: %s" % exc, file=sys.stderr)
         return 1
