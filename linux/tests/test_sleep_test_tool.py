@@ -47,6 +47,8 @@ class SleepTestTool(unittest.TestCase):
         self.stub("sync", 'tail -n 1 "$THIMSY_ROOT/storage/.bootlog/sleep-test.txt" >> "$THIMSY_ROOT/synced"\n'
                           'echo "$(cat "$THIMSY_ROOT/sys/power/mem_sleep") $(cat "$THIMSY_ROOT/sys/power/pm_test")"'
                           ' >> "$THIMSY_ROOT/modes"')
+        self.stub("thimsy-prop", 'echo "$*" >> "$THIMSY_ROOT/props"')
+        self.stub("dmesg", ":")
         self.stub("bluetoothctl", 'echo "bluetoothctl $*" >> "$THIMSY_ROOT/calls"')
 
     def stub(self, name, body):
@@ -122,6 +124,37 @@ class SleepTestTool(unittest.TestCase):
         self.stub("date", "echo 5000")
         self.run_tool("-f", "-n", "1", "s2idle")
         self.assertIn("end s2idle 1/1: back after 0 s", self.steps())
+
+    def test_the_draw_is_the_kernels_count_not_a_recalibrated_charge_now(self):
+        # As the ARC-D logged it. The driver may then set charge_now from the rested battery's voltage.
+        self.write("sys/class/power_supply/battery/charge_now", "3230504\n")
+        self.stub("date", 'n=$(cat "$THIMSY_ROOT/now" 2>/dev/null || echo 1000); echo "$n"\n'
+                          'echo $((n + 2904)) > "$THIMSY_ROOT/now"\n'
+                          '[ "$n" = 1000 ] && echo 3400000 > "$THIMSY_ROOT/sys/class/power_supply/battery/charge_now"\n:')
+        line = ("[   69.8] rk817-charger rk817-charger.7.auto: resume after %ds: counter 3150868 uAh "
+                "(3230504 at suspend), battery 4061640 uV, relax 4067940 uV")
+        self.stub("dmesg", "echo '%s'\necho '%s'" % (line.replace("3150868", "1") % 20, line % 2903))
+        self.run_tool("-f", "-n", "1", "-s", "3600", "s2idle")
+        self.assertIn("end s2idle 1/1: back after 2904 s, 79636 uAh, about 98 mA", self.steps())
+        # Only an earlier sleep's line: not this one's.
+        (self.root / "now").unlink()
+        self.write("sys/class/power_supply/battery/charge_now", "3480000\n")
+        self.stub("dmesg", "echo '%s'" % (line % 20))
+        self.run_tool("-f", "-n", "1", "-s", "3600", "s2idle")
+        self.assertIn("end s2idle 1/1: back after 2904 s, 80000 uAh, about 99 mA", self.steps())
+
+    def test_the_home_does_not_time_out_during_a_test(self):
+        # Its minute (CU-ARCD-SLEEP-11) is shorter than a test, and nothing ends that sleep.
+        key = "sys.gammaos.nano.media_playing"
+        policy = (LINUX.parent / "nano/NanoMenuInput.cpp").read_text(encoding="utf-8")
+        self.assertIn('st.mediaPlaying = property_get_bool("%s", false);' % key, policy)
+        self.run_tool("-f", "-n", "1", "freezer")
+        self.assertEqual(self.read("props").splitlines(), ["set %s 1" % key, "set %s 0" % key])
+        self.assertEqual(self.read("calls").splitlines()[-1], "bluetoothctl power on")
+        self.write("props", "")
+        self.stub("sleep", 'kill -TERM "$PPID"')   # stopped half way
+        self.run_tool("-f", "-n", "2", "freezer", extra={"THIMSY_SLEEP_TEST_PAUSE": "1"})
+        self.assertEqual(self.read("props").splitlines()[-1], "set %s 0" % key)
 
     def facts(self):
         out = self.run_tool("facts")

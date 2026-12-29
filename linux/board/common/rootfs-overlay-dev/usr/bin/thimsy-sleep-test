@@ -31,11 +31,15 @@
 # In "deep" itself the watchdog's clock stops too: a device that hangs there stays
 # dark, and only Power, held until it is off, ends it. The next start sleeps as
 # before: nothing here is kept.
+# Nano's home does not time out while it runs. After it, the Screen Timeout counts again.
 # Runs with any Thimsy test card's kernel; copy it to an older card with scp.
 R=${THIMSY_ROOT:-}
 DIR=$R/storage/.bootlog
 OUT=$DIR/sleep-test.txt
 P=$R/sys/power
+# The key a playing video holds Nano's idle timer with (nano/NanoIdlePolicy.h). A run key: a restart
+# drops it.
+HOLD=sys.gammaos.nano.media_playing
 USB_HOSTS="ehci-platform/fd800000.usb ohci-platform/fd840000.usb ehci-platform/fd880000.usb ohci-platform/fd8c0000.usb"
 
 say() {
@@ -80,6 +84,10 @@ EOF
 		"$R/etc/init.d/deferred/D30net" start > /dev/null 2>&1
 		bluetoothctl power on > /dev/null 2>&1
 	fi
+	if [ -n "$HELD" ]; then	# last: the home's minute starts here
+		HELD=
+		thimsy-prop set "$HOLD" 0 > /dev/null 2>&1
+	fi
 }
 
 pet() {	# the SoC's watchdog: opened by run, on descriptor 9
@@ -96,6 +104,21 @@ charge() {	# _q: the battery's charge in uAh, empty where nothing says
 		esac
 	done
 	return 0
+}
+
+drew() {	# TOOK Q0 Q1: _used, what a sleep took from the battery in uAh, empty where nothing says
+	_used=
+	[ -z "$2" ] || [ -z "$3" ] || _used=$(($2 - $3))
+	# The RK817's driver logs its counter before and after. That is the measure: a battery that rested
+	# in the sleep makes the driver set the counter, so charge_now, from the voltage.
+	_l=$(dmesg 2>/dev/null | grep 'resume after [0-9]*s: counter [0-9]* uAh ([0-9]* at suspend)' | tail -n 1)
+	[ -n "$_l" ] || return 0
+	_s=${_l##*resume after }
+	_s=${_s%%s:*}
+	[ $((_s - $1)) -le 15 ] && [ $(($1 - _s)) -le 15 ] || return 0	# an earlier sleep's
+	_b=${_l##*" uAh ("}
+	_a=${_l##*s: counter }
+	_used=$((${_b%% *} - ${_a%% *}))
 }
 
 why() {	# what the kernel says of a suspend it gave up
@@ -135,8 +158,9 @@ one() {	# PART ROUND
 		charge
 		case $1 in
 		s2idle | deep)	# the gauge counts in small steps: only a long sleep says something
-			if [ "$_took" -ge 600 ] && [ -n "$_q0" ] && [ -n "$_q" ]; then
-				_note="$_note, $((_q0 - _q)) uAh, about $(((_q0 - _q) * 36 / 10 / _took)) mA"
+			if [ "$_took" -ge 600 ]; then
+				drew "$_took" "$_q0" "$_q"
+				[ -z "$_used" ] || _note="$_note, $_used uAh, about $((_used * 36 / 10 / _took)) mA"
 			fi
 			;;
 		esac
@@ -150,12 +174,19 @@ one() {	# PART ROUND
 }
 
 run() {
-	RESTORE= UNBOUND= DOG= RADIOS_OFF= REFUSED=0
+	RESTORE= UNBOUND= DOG= RADIOS_OFF= HELD= REFUSED=0
 	trap restore EXIT
 	trap 'exit 1' INT TERM HUP
 	_rel=
 	[ -r "$R/proc/sys/kernel/osrelease" ] && read -r _rel < "$R/proc/sys/kernel/osrelease"
 	say "start: $PARTS, $ROUNDS rounds, $SECS s, kernel $_rel, options:$OPTS"
+	# Asleep by its own timer, the home would take the device down between two parts with no alarm set,
+	# and a good wake would look like a failed one.
+	if thimsy-prop set "$HOLD" 1 > /dev/null 2>&1; then
+		HELD=1
+	else
+		say "the home's Screen Timeout is not held off"
+	fi
 	if [ "$RADIOS" = 0 ]; then
 		say "Wi-Fi and Bluetooth off"
 		RADIOS_OFF=1
