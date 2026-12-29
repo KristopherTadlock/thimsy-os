@@ -2451,3 +2451,8 @@ Owner: "The idea is to break our dependency on gamma os but still retain all of 
 - Chosen: the archive and its setup hook are gone (`mods/15-update-apps.sh`, 1.4.4 base). The first start asks for its permissions and how to sign in; Anonymous needs no account. An install that has Aurora Store set up keeps it.
 - Consequence: Google Play now sees the console's own name, so it may list fewer apps as fitting. Aurora Store's Spoof manager sets another device. If the check on a device shows apps missing, seed only that choice.
 - To check on a device: Aurora Store opens after a fresh install, signs in as Anonymous and installs one app.
+
+### lineage-3: files nothing opens are out of both images
+- The Android image leaves out 24 month backgrounds, `noise.png`, the music folder picture and the PlayStation logo of the XMB icons. The Linux image leaves out these too, and what Android no longer had: the old boot intros' pictures and sounds, the 5.5 MB boot wave, two Rodin fonts, Mirsany (`dsvec.ttf`) and two notes about the waves.
+- Nothing on screen changes. `linux/tests/test_packages.py` keeps the two images alike and fails if Nano's code names one of them.
+- To change: `nano/Android.bp`; `UNUSED` in `linux/tools/assets_allowlist.py`.

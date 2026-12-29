@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..ebda08ceb9b 100644
+index 0f747c9a45c..a03004a403d 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -175,7 +175,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +251,32 @@ cc_binary {
+@@ -172,25 +251,34 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -207,12 +207,16 @@ index 0f747c9a45c..ebda08ceb9b 100644
          "joypad_uevent_fixup.sh",
          "nano_xmb_fonts",
          "nano_xmb_wave",
-         "nano_xmb_gradients",
+-        "nano_xmb_gradients",
 -        "nano_xmb_boot",
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,17 +294,81 @@ cc_binary {
+-        "nano_xmb_textures",
+         "nano_xmb_globe",
+         "nano_xmb_icons_retroarch",
+         "nano_xmb_icons_ui",
+@@ -204,17 +292,81 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -223,9 +227,9 @@ index 0f747c9a45c..ebda08ceb9b 100644
 +        "nano_xmb_buttonmap",
 +        "nano_xmb_controllers",
 +        "nano_xmb_controllers_svg",
-     ],
- }
- 
++    ],
++}
++
 +// The background scrape service (NanoScrapeWorker.cpp, started by gammaos-nano.rc): only the
 +// scraper, so a scrape running next to a game costs a few MB rather than a second copy of Nano.
 +cc_binary {
@@ -252,9 +256,9 @@ index 0f747c9a45c..ebda08ceb9b 100644
 +        "liblog",
 +        "libutils",
 +        "libz",
-+    ],
-+}
-+
+     ],
+ }
+ 
 +// The boot screen's picture (bootscreen/NanoBootArt.cpp), drawn on the host for the bootloader's
 +// logo partition (scripts/bootlogo.py in thimsy-os) exactly as Nano draws it.
 +cc_binary_host {
@@ -297,7 +301,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
  cc_library_static {
      name: "liba52_nano",
      srcs: [
-@@ -245,10 +399,11 @@ cc_library_static {
+@@ -245,10 +397,11 @@ cc_library_static {
  
  // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
  // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
@@ -310,7 +314,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -266,53 +421,6 @@ cc_library_static {
+@@ -266,53 +419,6 @@ cc_library_static {
      ],
  }
  
@@ -364,7 +368,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
  sh_binary {
      name: "nano-ce-unlock.sh",
      src: "nano-ce-unlock.sh",
-@@ -323,35 +431,94 @@ sh_binary {
+@@ -323,35 +429,94 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -439,8 +443,9 @@ index 0f747c9a45c..ebda08ceb9b 100644
 +}
 +
  // GammaOS Nano XMB assets. Ported from the PS3 XMB recreation: the captured
- // cloth-wave geometry, per-month gradient textures, normal-map / glass icon
+-// cloth-wave geometry, per-month gradient textures, normal-map / glass icon
 -// material, Rodin fonts and the cold-boot logo plates. Installed read-only to
++// cloth-wave geometry, normal-map / glass icon
 +// material and Rodin fonts. Installed read-only to
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
@@ -473,7 +478,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -376,9 +543,13 @@ prebuilt_etc {
+@@ -376,27 +541,19 @@ prebuilt_etc {
      sub_dir: "nano_esde_assets/badges",
  }
  
@@ -488,10 +493,12 @@ index 0f747c9a45c..ebda08ceb9b 100644
      sub_dir: "nano_xmb/wave",
  }
  
-@@ -388,12 +559,6 @@ prebuilt_etc {
-     sub_dir: "nano_xmb/gradients",
- }
- 
+-prebuilt_etc {
+-    name: "nano_xmb_gradients",
+-    srcs: ["ps3xmb/gradients/*.png"],
+-    sub_dir: "nano_xmb/gradients",
+-}
+-
 -prebuilt_etc {
 -    name: "nano_xmb_boot",
 -    srcs: ["ps3xmb/boot/*.png"],
@@ -500,8 +507,33 @@ index 0f747c9a45c..ebda08ceb9b 100644
 -
  prebuilt_etc {
      name: "nano_xmb_icons",
-     srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +588,27 @@ prebuilt_etc {
+-    srcs: ["ps3xmb/icons/*.png"],
++    srcs: ["ps3xmb/icons/xmb_icon_0*.png"],   // not xmb_icon_psn.png, which nothing opens
+     sub_dir: "nano_xmb/icons",
+ }
+ 
+@@ -408,22 +565,41 @@ prebuilt_etc {
+ 
+ prebuilt_etc {
+     name: "nano_xmb_glass",
+-    srcs: ["ps3xmb/assets/*.png"],
++    // Not icon_fw_folder.png, which nothing opens.
++    srcs: [
++        "ps3xmb/assets/icon_amb.png",
++        "ps3xmb/assets/icon_fw_track.png",
++        "ps3xmb/assets/texenv.png",
++    ],
+     sub_dir: "nano_xmb/assets",
+ }
+ 
+-prebuilt_etc {
+-    name: "nano_xmb_textures",
+-    srcs: ["ps3xmb/textures/*.png"],
+-    sub_dir: "nano_xmb/textures",
+-}
+-
+ // GammaEQ audio preview clip: a short 48kHz/16-bit/stereo PCM WAV looped by the
+ // nano (AAudio) so the equalizer is audible while you adjust it. Loaded from
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -530,7 +562,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +695,13 @@ prebuilt_etc {
+@@ -510,6 +686,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -544,7 +576,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +735,12 @@ prebuilt_etc {
+@@ -543,7 +726,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -558,7 +590,7 @@ index 0f747c9a45c..ebda08ceb9b 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +755,456 @@ prebuilt_etc {
+@@ -558,20 +746,456 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  

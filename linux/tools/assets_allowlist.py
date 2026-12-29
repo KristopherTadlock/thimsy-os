@@ -27,8 +27,9 @@ Usage:
 The list is generated, never written by hand, and never mirrors Android.bp's
 prebuilt_etc modules. There is no licence gate on shipping (OA-64 A45, replacing
 decision I38's KEEP-only allow-list): everything committed ships, so the list
-starts with a "keep" line for every file ("**/*"). Only an asset ASSETS.md
-records a replacement for is left out, and its replacement ships in its place;
+starts with a "keep" line for every file ("**/*"). Left out are only the files
+nothing opens (UNUSED), and an asset ASSETS.md records a replacement for, whose
+replacement ships in its place;
 an asset not replaced yet ships as it is until it is (TODO.md). Every row of
 ASSETS.md's tables is read by its "path" and "verdict" columns:
   KEEP ...           its paths become "keep" lines (the reason, for a reader);
@@ -36,6 +37,7 @@ ASSETS.md's tables is read by its "path" and "verdict" columns:
                      replaced", except a path REPLACED names, which becomes a
                      "deny" line: deny wins over any keep line;
   anything else      ("not installed", "n/a") is left out.
+UNUSED names the files nothing opens; each is a "deny" line and no more.
 REPLACED holds the replacements ASSETS.md's "Changes since the audit" records
 (Barlow Semi Condensed for Akrobat, Urbanist for Gilroy, this project's
 quake.webp for the theme's); each of its patterns is a "deny" line whether or
@@ -115,8 +117,8 @@ HEADER = """\
 # for where each file is installed); do not edit. Regenerate with
 #   python3 linux/tools/assets_allowlist.py
 # keep: installed when a file of the asset export matches (everything ships, OA-64
-# A45); deny: an original ASSETS.md records a replacement for, never installed, even
-# when a keep line matches; keep-sha256: installed only with exactly this sha256 (a
+# A45); deny: an original ASSETS.md records a replacement for, or a file nothing opens,
+# never installed, even when a keep line matches; keep-sha256: installed only with exactly this sha256 (a
 # Thimsy file under a denied name). Patterns are paths under
 # /system/etc ('*' stays inside one folder, '**/' is any number of folders).
 # thimsy-data.mk installs with
@@ -191,6 +193,33 @@ def replaced_by(inst: str) -> Optional[str]:
         if glob_regex(pattern).match(inst):
             return by
     return None
+
+
+# Files of GammaOS's Nano folder that nothing opens (boot intros that are gone, a PlayStation
+# logo, backgrounds computed now), denied so they don't ship. Android.bp installs none of them.
+UNUSED: Tuple[str, ...] = (
+    "nano_xmb/assets/icon_fw_folder.png",
+    "nano_xmb/audio/boot_chime.wav",
+    "nano_xmb/audio/coldboot_stereo.wav",
+    "nano_xmb/audio/menu_enter.wav",
+    "nano_xmb/audio/minima_boot.wav",
+    "nano_xmb/audio/touch_continue.wav",
+    "nano_xmb/boot/*.png",
+    "nano_xmb/fonts/ps3-rodin-bold.ttf",
+    "nano_xmb/fonts/ps3-rodin-light.ttf",
+    "nano_xmb/gradients/*",
+    "nano_xmb/icons/xmb_icon_psn.png",
+    "nano_xmb/nds/dsvec.ttf",
+    "nano_xmb/nds/hs_triangle.png",
+    "nano_xmb/textures/*",
+    "nano_xmb/wave/*.json",
+    "nano_xmb/wave/wave_boot.bin",
+)
+
+
+def unused(inst: str) -> bool:
+    return any(glob_regex(p).match(inst) for p in UNUSED)
+
 
 TOKEN_RE = re.compile(r"`([^`]+)`")
 RANGE_RE = re.compile(r"(\d+)\.\.(\d+)")
@@ -473,6 +502,8 @@ def generate(assets_text: str, mapper: Mapper,
             if by is not None:
                 entries.append(Entry("deny", inst, "ASSETS.md:%d %s, replaced by %s"
                                      % (row.line_no, row.verdict, by)))
+            elif unused(inst):
+                continue
             elif row.kind == "deny":
                 entries.append(Entry("keep", inst, "ASSETS.md:%d %s, shipped until replaced (OA-64 A45)"
                                      % (row.line_no, row.verdict)))
@@ -486,6 +517,8 @@ def generate(assets_text: str, mapper: Mapper,
         entries.append(Entry("keep", pattern, why))
     for pattern, by in REPLACED:
         entries.append(Entry("deny", pattern, "ASSETS.md, Changes since the audit: replaced by " + by))
+    for pattern in UNUSED:
+        entries.append(Entry("deny", pattern, "nothing opens it (UNUSED)"))
     # This project's pictures under a denied name: kept only with their own bytes.
     if repo is not None:
         denied = Allowlist(entries)
