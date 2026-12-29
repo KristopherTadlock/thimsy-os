@@ -35,3 +35,8 @@ CONFIG_BLK_DEV_LOOP_MIN_COUNT=0
 # no program of the image reads one. A test card keeps it (linux-dev.fragment):
 # S00devlog reads the sound's ends and the drivers that still wait.
 # CONFIG_DEBUG_FS is not set
+
+# The driver that sets the pads of the SD slots to the card's voltage. The boot
+# slot waits for it (patch 0120), so it must be built in; without it the wait
+# gives up after 2 s and the card starts in a slower mode.
+CONFIG_ROCKCHIP_IODOMAIN=y

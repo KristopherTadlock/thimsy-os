@@ -4800,7 +4800,7 @@ The owner wants the RK3566 start under 1.5 s, the less risky steps first. These 
 
 ## BOOT-1S, the kernel (2026-12-28)
 
-CU-BOOT-1S-KERNEL: step 1.2 of the plan for a menu 1 s after the boot loader. Host-tested and compiled, not started on a device. No saving below is measured as a saving: where it says [measured], the time the part takes today was read from the RG ARC-D's logs.
+CU-BOOT-1S-KERNEL: steps 1.2 and 1.4 of the plan for a menu 1 s after the boot loader. Host-tested and compiled, not started on a device. No saving below is measured as a saving: where it says [measured], the time the part takes today was read from the RG ARC-D's logs.
 
 - **CU-BOOT-1S-KERNEL-1, small waits out of the kernel (`linux.d/boot-small.fragment`).**
   - *Random generator for certified systems and its self test:* off, 69 ms [measured]. It serves FIPS 140 only. Without `fips=1` the kernel's own users (Bluetooth pairing's keys, the network's ciphers) take `get_random_bytes()` with or without it, and programs take `getrandom()`. The ciphers for WPA3, Bluetooth and encrypted shares stay built in; a test holds the list.
@@ -4808,4 +4808,12 @@ CU-BOOT-1S-KERNEL: step 1.2 of the plan for a menu 1 s after the boot loader. Ho
   - *No RAM disk, no loop devices made ahead:* about 10 ms [estimate]. Whoever needs a loop device (Syncthing, the ports' image, PortMaster's squashfs runtimes) asks `/dev/loop-control`, which makes it. squashfs stays built in.
   - *No debugfs on release cards:* about 20 ms [estimate, from another project's figure]. No program of the image reads it. Test cards keep it for `S00devlog`, so this gain does not show on them.
   - *Way back:* without the fragment the kernel is as before.
+- **CU-BOOT-1S-KERNEL-2, the boot slot's card in one pass (patches 0120, 0121 and 0123).** In 14 of 14 starts the first tuning failed, because the driver that sets the SoC's pads to 1.8 V had not started, and the card was started a second time [measured].
+  - *0120:* the first tuning waits for that driver, 2 s at most, once per start. The plan had the whole slot wait; waiting at the tuning keeps the card's identification where it is, beside the other drivers.
+  - *0121:* the first sweep asks at 36 phases with a timeout of 4 ms per phase. It counts only with 90 degrees good in a row and some bad phase; if not, the full sweep runs as before. If that fails too, the slot goes to 50 MHz without tuning (SDR25) for that start, since the core tries a card only twice. In a simulation of the driver's own code the two sweeps end 9 degrees apart at most, and the usual card's sweep falls from 125 to 33 ms (the device's own full sweep takes 115 to 122 ms [measured]).
+  - *0123:* switches both on for `&sdmmc0` of the RGxx3 boards only, and shortens the two waits after power-on from 10 to 2 ms: `vcc_3v3` is never cut. The second card slot and the Wi-Fi slot are as before.
+  - *Gain:* about 45 ms on `/init` [estimate, the plan's]; the card itself should be ready some 130 ms earlier [estimate], which counts in full only when nothing else holds `/init` up.
+  - *4 ms is a guess* from the specification's 150 ms for 40 commands. It is to be set from the measurements of step 0(c). Too short costs the quick sweep's time, not the start.
+  - *Way back:* without 0123 all three are off. 0121 does not apply without 0120, on purpose: every start would end in the slower mode.
 - **CU-BOOT-1S-KERNEL-3, the power chip's bus stays at 100 kHz, with a word for a test card (patch 0122).** As in U-Boot (CU-BOOT-1500-LOADER-3): a wrong bit is acknowledged like a right one, and the CPU's regulator is on this bus. `i2c_rk3x.bus_hz=400000` on the kernel's command line turns it on; `25-boot-img.sh` has the line for a test card, commented out. Worth about 90 ms [measured elsewhere, by FlipBase]. A board that has been checked gets the speed in its device tree. There is no fall back to 100 kHz after errors: a check must see them.
+- **CU-BOOT-1S-KERNEL-4, forced failures.** `dw_mmc_rockchip.fail_sweeps=1` makes the quick sweep fail and `=2` the full one after it too. Both are for test cards and must still end in a start.
