@@ -1559,10 +1559,10 @@ index 00000000000..21b4017ae6d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..18e9c34d090
+index 00000000000..239fc9cabe4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1683,6 +1683,7 @@ index 00000000000..18e9c34d090
 +        case Cap::Bluetooth:           // and this
 +        case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
 +            return true;
++        case Cap::SwapAutomatic:   // gammaos-swap.sh makes a file of the size chosen
 +        case Cap::Count:
 +            return false;
 +        }

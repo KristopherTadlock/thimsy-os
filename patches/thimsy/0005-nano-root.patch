@@ -7155,7 +7155,7 @@ index 978adceb21e..30f291b3882 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..85754875618 100644
+index 6ea6d3295dd..7b1279b9627 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 @@ -8,15 +8,16 @@
@@ -7928,7 +7928,7 @@ index 6ea6d3295dd..85754875618 100644
      // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
      // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
      // per-device accel-mount correction the user never sets, so preserve whatever is already in
-@@ -964,29 +1236,90 @@ void writeSettingValue(SettingSource src, const std::string& key,
+@@ -964,29 +1236,91 @@ void writeSettingValue(SettingSource src, const std::string& key,
          snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
          property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
      }
@@ -7954,6 +7954,7 @@ index 6ea6d3295dd..85754875618 100644
 +    caps.dualScreen = platform.has(nanoplat::Cap::DualScreen);
 +    caps.mirrorMode = platform.has(nanoplat::Cap::MirrorMode);
 +    caps.accelerometer = platform.has(nanoplat::Cap::Accelerometer);
++    caps.automaticSwap = platform.has(nanoplat::Cap::SwapAutomatic);
 +    return settingrows::listOptionsShown(n.key, n.options, caps);
 +}
 +
@@ -8035,7 +8036,7 @@ index 6ea6d3295dd..85754875618 100644
  std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      std::lock_guard<std::mutex> lk(mSettingsValueMutex);
      auto it = mSettingsValueCache.find(nodeIdx);
-@@ -996,22 +1329,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
+@@ -996,22 +1330,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      return "";
  }
  
@@ -8109,7 +8110,7 @@ index 6ea6d3295dd..85754875618 100644
      // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
      // grouping is baked into each system's cache; a stale cache would keep the old
      // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
-@@ -1029,37 +1403,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+@@ -1029,37 +1404,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
  
  void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
@@ -8165,7 +8166,7 @@ index 6ea6d3295dd..85754875618 100644
      mDisplayDirty = true;
  }
  
-@@ -1067,7 +1441,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
+@@ -1067,7 +1442,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
  // Input handling for MENU_SETTINGS
  // ---------------------------------------------------------------------------
  
@@ -8182,7 +8183,7 @@ index 6ea6d3295dd..85754875618 100644
      if (mSettingsTreeVisible.empty()) return;
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-@@ -1087,6 +1470,7 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1087,6 +1471,7 @@ void NanoMenu::handleSettingsTreeSelect() {
          settingsCycleListValue(nodeIdx, 1);
          break;
      case SettingNodeType::kText: {
@@ -8190,7 +8191,7 @@ index 6ea6d3295dd..85754875618 100644
          mSettingsEditNodeIdx = nodeIdx;
          std::string prompt = node.label;
          std::string cur = getSettingsCachedValue(nodeIdx);
-@@ -1106,53 +1490,64 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1106,53 +1491,64 @@ void NanoMenu::handleSettingsTreeSelect() {
          else if (node.screenId == 1) openBtScreen();
          break;
      case SettingNodeType::kAction:
@@ -8271,7 +8272,7 @@ index 6ea6d3295dd..85754875618 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1164,7 +1559,9 @@ void NanoMenu::handleSettingsTreeLeft() {
+@@ -1164,7 +1560,9 @@ void NanoMenu::handleSettingsTreeLeft() {
  }
  
  void NanoMenu::handleSettingsTreeRight() {
@@ -8281,7 +8282,7 @@ index 6ea6d3295dd..85754875618 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1174,6 +1571,8 @@ void NanoMenu::handleSettingsTreeRight() {
+@@ -1174,6 +1572,8 @@ void NanoMenu::handleSettingsTreeRight() {
          settingsCycleListValue(nodeIdx, 1);
      } else if (node.type == SettingNodeType::kCategory) {
          settingsTreePushCategory(nodeIdx);
@@ -35540,10 +35541,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..852074b2e6e
+index 00000000000..bffd20ac905
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1310 @@
+@@ -0,0 +1,1311 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36392,6 +36393,7 @@ index 00000000000..852074b2e6e
 +    NetworkSharesFuse,   // WebDAV and FTP shares (a user-space file system)
 +    Syncthing,           // the Syncthing service and its rows
 +    Swap,                // a swap file (Swap Size)
++    SwapAutomatic,       // the system finds the swap file's size itself: Virtual Memory is Automatic or Off
 +    SpeakerEq,           // the speaker equaliser (GammaEQ)
 +    AirplaneMode,        // airplane mode: every radio off, then back as it was
 +    WebBrowser,          // a web browser Nano can open a page in
@@ -57767,10 +57769,10 @@ index 00000000000..2b9fe160e90
 +}  // namespace nanosearchmatch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
-index 00000000000..6d29fb2ebd1
+index 00000000000..485ede77383
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,195 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -57797,6 +57799,8 @@ index 00000000000..6d29fb2ebd1
 +#include <cstddef>
 +#include <string>
 +#include <vector>
++
++#include "NanoSwapPlan.h"
 +
 +namespace android {
 +namespace settingrows {
@@ -57870,14 +57874,30 @@ index 00000000000..6d29fb2ebd1
 +    bool dualScreen = true;   // nanoplat::Cap::DualScreen
 +    bool mirrorMode = true;   // nanoplat::Cap::MirrorMode
 +    bool accelerometer = true;  // nanoplat::Cap::Accelerometer
++    bool automaticSwap = false;  // nanoplat::Cap::SwapAutomatic
 +};
++
++// Virtual Memory where the system finds the swap file's size itself (CU-MEMORY): its choices, its
++// text, and the choice a stored value stands for. Unset and an older size in MB are Automatic.
++inline constexpr const char* kAutomaticSwapChoices = "auto:Automatic,0:Off";
++inline constexpr const char* kAutomaticSwapHelp =
++    "Uses free space on the games card when memory runs short. Automatic takes only what is needed, "
++    "never more than the device's memory, and leaves room for your files. Off keeps everything in memory.";
++inline bool automaticSwapRow(const char* key, const ListCaps& caps) {
++    return caps.automaticSwap && key != nullptr && std::string(key) == swapplan::kSettingKey;
++}
++inline const char* automaticSwapChoice(const std::string& stored) {
++    return swapplan::settingOn(stored.c_str()) ? swapplan::kSettingAuto : "0";
++}
 +
 +// A list row's choices ("value:Label,..." as parseListOptions reads them) without those the
 +// platform cannot do: External Display > Mode offers Dual Screen and Mirror only where the platform
 +// does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows; Screen Orientation offers
 +// Auto only with an accelerometer to turn the home by (ORIENT W40-D4b: Linux's fixed orientations).
++// Virtual Memory's sizes give way to Automatic and Off where the system finds the size itself.
 +// Every other row is unchanged.
 +inline std::string listOptionsShown(const std::string& key, const std::string& options, const ListCaps& caps) {
++    if (automaticSwapRow(key.c_str(), caps)) return kAutomaticSwapChoices;
 +    const bool displayMode = key == kDisplayModeKey;
 +    const bool orientation = key == kScreenOrientationKey;
 +    if (!displayMode && !orientation) return options;

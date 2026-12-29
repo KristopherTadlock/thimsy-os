@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..3f64f167182 100644
+index 858e735ad3e..d7bfdc650d5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1124,7 +1124,7 @@ index 858e735ad3e..3f64f167182 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1747,2152 @@
+@@ -1820,82 +1747,2153 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -2102,6 +2102,7 @@ index 858e735ad3e..3f64f167182 100644
 + "Set the stick deadzone": "Çubuğun ölü bölgesini ayarlayın",
 + "Set the stick sensitivity": "Çubuk hassasiyetini ayarlayın",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "RAM'i genişletmek için kullanılan takas dosyasının boyutunu ayarlar. Büyük değerler daha fazla uygulamanın açık kalmasını sağlar ama daha fazla depolama kullanır.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Bellek azaldığında oyun kartındaki boş alanı kullanır. Otomatik yalnızca gerekeni alır, cihazın belleğinden fazlasını asla kullanmaz ve dosyalarınız için yer bırakır. Kapalı, her şeyi bellekte tutar.",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "TheGamesDB API anahtarınızı Kutu Resmi Kazıyıcı ayarlarında girin.",
 + "Sets the cooling fan speed, on devices with a fan.": "Fanı olan cihazlarda soğutma fanının hızını ayarlar.",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Ana menünün ve uygulamaların yönünü ayarlar. İvmeölçeri izlemek için Otomatik'i seçin veya sabit bir yöne kilitleyin.",
@@ -3340,7 +3341,7 @@ index 858e735ad3e..3f64f167182 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..c2e54ae4c31 100644
+index cfdda019e0b..a8a0eb27703 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4498,7 +4499,7 @@ index cfdda019e0b..c2e54ae4c31 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1747,2152 @@
+@@ -1836,82 +1747,2153 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -5476,6 +5477,7 @@ index cfdda019e0b..c2e54ae4c31 100644
 + "Set the stick deadzone": "设置摇杆死区",
 + "Set the stick sensitivity": "设置摇杆灵敏度",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "设置用于扩展RAM的交换文件大小。数值越大，可保持打开的应用越多，但占用的存储空间也越多。",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "内存不足时使用游戏卡上的可用空间。“自动”只占用所需的空间，绝不超过设备的内存大小，并为您的文件留出空间。“关闭”则将所有内容保留在内存中。",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "请在封面刮削器设置中设置您的TheGamesDB API密钥。",
 + "Sets the cooling fan speed, on devices with a fan.": "设置散热风扇转速(仅限带风扇的设备)。",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "设置主菜单和应用的方向。选择“自动”可跟随加速度计，或锁定为固定方向。",
@@ -6714,7 +6716,7 @@ index cfdda019e0b..c2e54ae4c31 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..1edbbdf842f 100644
+index dfca5685285..fe368c8fcb3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7872,7 +7874,7 @@ index dfca5685285..1edbbdf842f 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1747,2152 @@
+@@ -1836,82 +1747,2153 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -8850,6 +8852,7 @@ index dfca5685285..1edbbdf842f 100644
 + "Set the stick deadzone": "設定搖桿死區",
 + "Set the stick sensitivity": "設定搖桿靈敏度",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "設定用於擴充 RAM 的交換檔大小。數值越大，可保持開啟的應用程式越多，但佔用的儲存空間也越多。",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "記憶體不足時使用遊戲卡上的可用空間。「自動」只佔用所需的空間，絕不超過裝置的記憶體大小，並為您的檔案保留空間。「關閉」則將所有內容保留在記憶體中。",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "請在封面擷取工具設定中設定您的 TheGamesDB API 金鑰。",
 + "Sets the cooling fan speed, on devices with a fan.": "設定散熱風扇轉速（僅限配有風扇的裝置）。",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "設定主功能表和應用程式的方向。選擇「自動」可跟隨加速度計，或鎖定為固定方向。",

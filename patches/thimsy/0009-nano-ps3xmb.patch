@@ -19268,7 +19268,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..5c7039e67c0 100644
+index 41460c4134e..3e43f31acbd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20393,7 +20393,7 @@ index 41460c4134e..5c7039e67c0 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1749,2150 @@
+@@ -1822,82 +1749,2151 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -21371,6 +21371,7 @@ index 41460c4134e..5c7039e67c0 100644
 + "Set the stick deadzone": "تعيين المنطقة الميتة للعصا",
 + "Set the stick sensitivity": "تعيين حساسية العصا",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "يعيّن حجم ملف التبديل المستخدم لتوسيع RAM. تتيح القيم الأكبر إبقاء المزيد من التطبيقات مفتوحة لكنها تستهلك مساحة تخزين أكبر.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "يستخدم المساحة الفارغة على بطاقة الألعاب عندما تقل الذاكرة. يأخذ الوضع التلقائي ما يلزم فقط، ولا يتجاوز ذاكرة الجهاز أبدًا، ويترك مساحة لملفاتك. عند الإيقاف يبقى كل شيء في الذاكرة.",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "عيّن مفتاح TheGamesDB API الخاص بك في إعدادات كاشط الأغلفة.",
 + "Sets the cooling fan speed, on devices with a fan.": "يعيّن سرعة مروحة التبريد، على الأجهزة المزودة بمروحة.",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "يعيّن اتجاه القائمة الرئيسية والتطبيقات. اختر «تلقائي» لاتباع مقياس التسارع، أو ثبّت اتجاها محددا.",
@@ -22608,10 +22609,10 @@ index 41460c4134e..5c7039e67c0 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..fa2f7563665
+index 00000000000..57daafda050
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3898 @@
+@@ -0,0 +1,3899 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -24523,6 +24524,7 @@ index 00000000000..fa2f7563665
 + "Set the stick sensitivity": "Indstil stickens følsomhed",
 + "Set the strength of the PWM rumble output.": "Indstil styrken af PWM-rumble-udgangen.",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Indstil størrelsen på den swap-fil, der bruges til at udvide RAM. Større værdier lader flere apps blive åbne, men bruger mere lager.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Bruger ledig plads på spilkortet, når der er lidt hukommelse tilbage. Automatisk tager kun det nødvendige, aldrig mere end enhedens hukommelse, og efterlader plads til dine filer. Fra beholder alt i hukommelsen.",
 + "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Indstil tid og dato.\n\nBrug piletasterne til at justere hvert felt, og tryk derefter på Cross for at anvende.",
 + "Set via Internet": "Indstil via internettet",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Indstil din TheGamesDB API-nøgle i indstillingerne for Boxart-scraper.",
@@ -26511,7 +26513,7 @@ index 00000000000..fa2f7563665
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..e20a1db80c9 100644
+index 807f860d69d..771b7ce17f4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27636,7 +27638,7 @@ index 807f860d69d..e20a1db80c9 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1747,2152 @@
+@@ -1820,82 +1747,2153 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -28614,6 +28616,7 @@ index 807f860d69d..e20a1db80c9 100644
 + "Set the stick deadzone": "Totzone des Sticks festlegen",
 + "Set the stick sensitivity": "Empfindlichkeit des Sticks festlegen",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Legt die Größe der Auslagerungsdatei zur Erweiterung des RAM fest. Größere Werte erlauben mehr geöffnete Apps, belegen aber mehr Speicher.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Nutzt freien Platz auf der Spielekarte, wenn der Speicher knapp wird. Automatisch nimmt nur so viel wie nötig, nie mehr als der Arbeitsspeicher des Geräts, und lässt Platz für deine Dateien. Aus behält alles im Arbeitsspeicher.",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Legen Sie Ihren TheGamesDB-API-Schlüssel in den Einstellungen des Boxart-Scrapers fest.",
 + "Sets the cooling fan speed, on devices with a fan.": "Legt die Drehzahl des Lüfters fest, bei Geräten mit Lüfter.",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Legt die Ausrichtung des Startmenüs und der Apps fest. Wählen Sie Automatisch, um dem Beschleunigungssensor zu folgen, oder sperren Sie eine feste Ausrichtung.",
@@ -29853,10 +29856,10 @@ index 807f860d69d..e20a1db80c9 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..74b9afa728c
+index 00000000000..5931022c152
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3898 @@
+@@ -0,0 +1,3899 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -31768,6 +31771,7 @@ index 00000000000..74b9afa728c
 + "Set the stick sensitivity": "Ορίστε την ευαισθησία του μοχλού",
 + "Set the strength of the PWM rumble output.": "Ορίστε την ένταση της δόνησης PWM.",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Ορίστε το μέγεθος του swap αρχείου που επεκτείνει τη RAM. Μεγαλύτερες τιμές επιτρέπουν περισσότερες ανοιχτές εφαρμογές αλλά χρησιμοποιούν περισσότερο αποθηκευτικό χώρο.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Χρησιμοποιεί ελεύθερο χώρο στην κάρτα παιχνιδιών όταν η μνήμη λιγοστεύει. Το Αυτόματο παίρνει μόνο όσο χρειάζεται, ποτέ περισσότερο από τη μνήμη της συσκευής, και αφήνει χώρο για τα αρχεία σου. Το Ανενεργό κρατά τα πάντα στη μνήμη.",
 + "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Ορίστε την ώρα και την ημερομηνία.\n\nΧρησιμοποιήστε τα πλήκτρα βέλους για να ρυθμίσετε κάθε πεδίο και πατήστε Cross για εφαρμογή.",
 + "Set via Internet": "Ορισμός μέσω Διαδικτύου",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Ορίστε το κλειδί API του TheGamesDB στις ρυθμίσεις Λήψης εξωφύλλων.",
@@ -33756,7 +33760,7 @@ index 00000000000..74b9afa728c
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..bb1cd3aed01 100644
+index 8735fdbe40f..0bc2b60d6e8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34912,7 +34916,7 @@ index 8735fdbe40f..bb1cd3aed01 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1747,2152 @@
+@@ -1834,82 +1747,2153 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -35890,6 +35894,7 @@ index 8735fdbe40f..bb1cd3aed01 100644
 + "Set the stick deadzone": "Establece la zona muerta del stick",
 + "Set the stick sensitivity": "Establece la sensibilidad del stick",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Establece el tamaño del archivo de intercambio usado para ampliar la RAM. Valores mayores permiten mantener más apps abiertas pero usan más almacenamiento.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Usa el espacio libre de la tarjeta de juegos cuando queda poca memoria. Automático ocupa solo lo necesario, nunca más que la memoria del dispositivo, y deja sitio para tus archivos. Desactivado lo mantiene todo en la memoria.",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Establece tu clave de API de TheGamesDB en la configuración del extractor de carátulas.",
 + "Sets the cooling fan speed, on devices with a fan.": "Establece la velocidad del ventilador de refrigeración, en dispositivos con ventilador.",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Establece la orientación del menú de inicio y las apps. Elige Automático para seguir el acelerómetro, o fija una orientación.",
@@ -37129,10 +37134,10 @@ index 8735fdbe40f..bb1cd3aed01 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..073a1aa475d
+index 00000000000..6e730a558db
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3898 @@
+@@ -0,0 +1,3899 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -39044,6 +39049,7 @@ index 00000000000..073a1aa475d
 + "Set the stick sensitivity": "Aseta sauvan herkkyys",
 + "Set the strength of the PWM rumble output.": "Aseta PWM-värinälähdön voimakkuus.",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Aseta RAM-muistin laajentamiseen käytettävän swap-tiedoston koko. Suuremmat arvot pitävät useampia sovelluksia auki, mutta käyttävät enemmän tallennustilaa.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Käyttää pelikortin vapaata tilaa, kun muisti käy vähiin. Automaattinen ottaa vain tarvittavan, ei koskaan enempää kuin laitteessa on muistia, ja jättää tilaa tiedostoillesi. Pois pitää kaiken muistissa.",
 + "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Aseta kellonaika ja päivämäärä.\n\nSäädä kutakin kenttää nuolinäppäimillä ja ota käyttöön painamalla Cross.",
 + "Set via Internet": "Aseta Internetin kautta",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Aseta TheGamesDB-API-avaimesi Kansikuvahaun asetuksissa.",
@@ -41032,7 +41038,7 @@ index 00000000000..073a1aa475d
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..7d6ecb489de 100644
+index 0ced4d0cba7..db5a8433e94 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42158,7 +42164,7 @@ index 0ced4d0cba7..7d6ecb489de 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1747,2152 @@
+@@ -1820,82 +1747,2153 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43136,6 +43142,7 @@ index 0ced4d0cba7..7d6ecb489de 100644
 + "Set the stick deadzone": "Définir la zone morte du stick",
 + "Set the stick sensitivity": "Définir la sensibilité du stick",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Définit la taille du fichier d'échange utilisé pour étendre la RAM. Des valeurs plus grandes permettent de garder plus d'applis ouvertes mais utilisent plus de stockage.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Utilise l'espace libre de la carte de jeux quand la mémoire vient à manquer. Automatique ne prend que le nécessaire, jamais plus que la mémoire de l'appareil, et laisse de la place pour vos fichiers. Désactivé garde tout en mémoire.",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "Définissez votre clé API TheGamesDB dans les paramètres du Scraper de jaquettes.",
 + "Sets the cooling fan speed, on devices with a fan.": "Définit la vitesse du ventilateur de refroidissement, sur les appareils équipés d'un ventilateur.",
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Définit l'orientation du menu d'accueil et des applis. Choisissez Auto pour suivre l'accéléromètre, ou verrouillez une orientation fixe.",
@@ -44375,10 +44382,10 @@ index 0ced4d0cba7..7d6ecb489de 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..40b903a990d
+index 00000000000..6496123e47f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3898 @@
+@@ -0,0 +1,3899 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -46290,6 +46297,7 @@ index 00000000000..40b903a990d
 + "Set the stick sensitivity": "הגדר את רגישות המקל",
 + "Set the strength of the PWM rumble output.": "הגדר את עוצמת פלט הרטט PWM.",
 + "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "הגדר את גודל קובץ ההחלפה המשמש להרחבת ה-RAM. ערכים גדולים מאפשרים להשאיר יותר אפליקציות פתוחות אך תופסים יותר אחסון.",
++ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "משתמש בשטח פנוי בכרטיס המשחקים כשהזיכרון אוזל. במצב אוטומטי נלקח רק מה שנחוץ, לעולם לא יותר מזיכרון המכשיר, ונשאר מקום לקבצים שלך. במצב כבוי הכול נשאר בזיכרון.",
 + "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "קבע את השעה והתאריך.\n\nהשתמש במקשי החצים לכוונון כל שדה, ואז לחץ על Cross להחלה.",
 + "Set via Internet": "הגדרה דרך האינטרנט",
 + "Set your TheGamesDB API key in Boxart Scraper settings.": "הגדר את מפתח ה-API של TheGamesDB בהגדרות סקרייפר עטיפות.",
