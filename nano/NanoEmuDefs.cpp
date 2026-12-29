@@ -678,8 +678,8 @@ bool parseSharedFiles(const njson::Value& root, Origin origin, Definition* out, 
             }
         }
         if (!folder.empty()) f.local += "/" + folder;
-        if (f.link && f.card.empty()) {
-            *why = what + "a link names a folder inside the card's folder";
+        if (f.link && f.card.empty() && !e.find("card")) {
+            *why = what + "a link to the card's folder itself says so with card \"\"";
             return false;
         }
         if (!seen.insert(f.local + "\n" + f.pattern).second) {

@@ -1862,7 +1862,15 @@ TEST_F(ShippedDefinitions, SavesAreInAndroidsFoldersOnTheCard) {
             "/storage/.config/yabasanshiro2/states => yabasanshiro2/states",
             "/storage/.config/yabasanshiro2/bios => yabasanshiro2/bios",
             "/storage/.config/yabasanshiro2/*.ram => yabasanshiro2",
-            "/storage/.local/share/mupen64plus/save -> mupen64plus/save"};
+            "/storage/.local/share/mupen64plus/save -> mupen64plus/save",
+            "/storage/.config/retroarch/saves -> retroarch/saves",
+            "/storage/.config/retroarch/states -> retroarch/states",
+            "/storage/.config/retroarch/cheats -> retroarch/cheats",
+            "/storage/.config/retroarch/screenshots -> retroarch/screenshots",
+            "/storage/.config/retroarch/system => retroarch/system",
+            "/storage/.config/seedlessds/user/backup -> seedlessds",
+            "/storage/.config/seedlessds/user/savestates -> seedlessds",
+            "/storage/.config/seedlessds/system -> seedlessds/system"};
     EXPECT_EQ(got, want);
     const emudefs::Definition* joey = emudefs::byId(loaded.defs, "joey64");   // told the card; it has its own folder
     ASSERT_TRUE(joey != nullptr);
@@ -1886,7 +1894,7 @@ TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
                               {"joey64", "/storage/1234-ABCD/emulator_config/joey64/bios"},
                               {"ppsspp_font", "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font"},
                               {"retroarch", "/storage/1234-ABCD/emulator_config/retroarch/system"},
-                              {"seedlessds", "/storage/.config/seedlessds/system"},
+                              {"seedlessds", "/storage/1234-ABCD/emulator_config/seedlessds/system"},
                               {"yabasanshiro2", "/storage/1234-ABCD/emulator_config/yabasanshiro2/bios"}}));
     nanolinux::biosLayoutFor("", loaded.defs, f, root, &l);
     EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{

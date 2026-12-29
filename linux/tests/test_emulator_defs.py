@@ -535,7 +535,8 @@ class StandalonesTest(unittest.TestCase):
                                        if e["system"] == "nds"])
         self.assertEqual(d["config"], {"home": "/storage/.config/seedlessds",
                                        "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"})
-        self.assertEqual(d["bios"], [{"slot": "seedlessds", "dir": "{home}/system"}])
+        self.assertEqual(d["bios"], [{"slot": "seedlessds", "dir": "{card}/emulator_config/seedlessds/system",
+                                      "no_card_dir": "{home}/system"}])
         e, = d["launch"]["linux"]
         self.assertEqual(e["argv"], ["/usr/bin/seedlessds", "{file.path}"])
         self.assertEqual(e["env"], {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"})

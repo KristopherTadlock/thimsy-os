@@ -2533,6 +2533,7 @@ class LauncherParkedTest : public LauncherTest {
     }
 
     std::vector<std::string> provisioned;
+    std::vector<emudefs::Definition> moreDefs;   // beside handOffFrom's own
     std::thread ending;
     std::function<void()> listed;   // run once parked.json is written, before the hand-off
     std::function<void()> settled;  // set: settleParked() goes first, as main_linux.cpp has it, then this
@@ -2573,6 +2574,7 @@ class LauncherParkedTest : public LauncherTest {
     void handOffFrom(const std::string& def, const std::string& program, const LaunchRequest& request,
                      const std::string& parked) {
         defs = {parseDef(def)};
+        defs.insert(defs.end(), moreDefs.begin(), moreDefs.end());
         options.definitionsRoot = dir_.path();
         for (size_t i = 1, j; (j = program.find('/', i)) != std::string::npos; i = j + 1)
             mkdir((dir_.path() + program.substr(0, j)).c_str(), 0755);
@@ -2809,6 +2811,22 @@ TEST_F(LauncherCardFilesTest, TheSavesAreOnTheCardBeforeTheGameStarts) {
     EXPECT_EQ(told(), card + "/emulator_config/exampleds");
     EXPECT_NE(access(options.toastFile.c_str(), F_OK), 0);   // nothing to tell
     EXPECT_NE(compat_test::readFile(options.cardFiles.recordFile).find("exampleds"), std::string::npos);
+}
+
+// A core with a definition of its own (gpSP) is still the one RetroArch: its saves are RetroArch's.
+TEST_F(LauncherCardFilesTest, ACoresOwnDefinitionTakesRetroarchsFolders) {
+    const std::string saves = dir_ / "storage/.config/retroarch/saves";
+    mkdirs(saves);
+    putFile(saves + "/game.srm", "sram");
+    moreDefs = {parseDef(compat_test::readFile(THIMSY_EMULATORS_DIR "/retroarch.json"))};
+    mkdirs(dir_ / "usr/lib/libretro");
+    putFile(dir_ / "usr/lib/libretro/gpsp_libretro.so", "core");
+    handOffFrom(compat_test::readFile(THIMSY_EMULATORS_DIR "/gpsp.json"), "/usr/bin/retroarch",
+                packageRequest("emu:gpsp", rom, "gba"), "[]");
+    struct stat st;
+    ASSERT_EQ(0, lstat(saves.c_str(), &st));
+    EXPECT_TRUE(S_ISLNK(st.st_mode));
+    EXPECT_EQ(compat_test::readFile(card + "/emulator_config/retroarch/saves/game.srm"), "sram");
 }
 
 TEST_F(LauncherCardFilesTest, WithNoCardTheyStay) {

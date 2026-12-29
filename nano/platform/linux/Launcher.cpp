@@ -841,7 +841,10 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // The emulator's saves on the card and its folders linked there (CU-CARD-FILES), told to the program in
     // THIMSY_CARD_FILES. A few file system calls when nothing is to do. With filesFree false nothing is moved.
     void settleCardFiles(LaunchPlan* plan, bool filesFree) const {
-        const emudefs::Definition* def = emudefs::byId(definitionsOf(options_), plan->definition);
+        const std::vector<emudefs::Definition>& defs = definitionsOf(options_);
+        const emudefs::Definition* def = emudefs::byId(defs, plan->definition);
+        // One RetroArch and one settings folder, whichever core a definition of its own names.
+        if (def && def->cardFolder.empty() && plan->retroarch) def = emudefs::libretroFrontend(defs);
         if (!def || def->cardFolder.empty()) return;
         cardfiles::Options o = options_.cardFiles;
         if (!o.card) o.card = [this] { return emulatorCard(); };

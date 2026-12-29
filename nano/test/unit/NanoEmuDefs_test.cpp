@@ -252,7 +252,7 @@ TEST(NanoEmuDefs, RefusesAFolderThatIsNotTheEmulatorsToMove) {
                  R"({"base": "config", "rel": "/etc", "class": "saves"})",
                  R"({"base": "config", "rel": "a/../../b", "class": "saves"})",
                  R"({"base": "config", "rel": "", "class": "saves"})",   // the settings folder itself as a link
-                 R"({"base": "share", "rel": "", "class": "saves"})",    // a link names a folder in the card's
+                 R"({"base": "share", "rel": "", "class": "saves"})",    // the card's folder itself must be said
                  R"({"base": "home", "rel": "saves", "class": "saves"})",
                  R"({"base": "config", "rel": "saves"})",
                  R"({"base": "config", "rel": "saves", "class": "settings"})",

@@ -79,7 +79,7 @@
             "properties": {
               "base": {"enum": ["config", "share"], "description": "config: config.home; share: /storage/.local/share/<card_folder>."},
               "rel": {"type": "string", "pattern": "^[^/\\u0000-\\u001f{}][^\\u0000-\\u001f{}]*$|^$", "description": "The folder in the base (\"\" for the base itself, share only). With one '*' in its last name: the plain files so named, point none only."},
-              "card": {"type": "string", "pattern": "^[^/\\u0000-\\u001f{}*][^\\u0000-\\u001f{}*]*$|^$", "description": "Its folder in the card's folder, where Android's build reads it (rel when absent)."},
+              "card": {"type": "string", "pattern": "^[^/\\u0000-\\u001f{}*][^\\u0000-\\u001f{}*]*$|^$", "description": "Its folder in the card's folder, where Android's build reads it (rel when absent; \"\" for the card's folder itself, as SeedlessDS on Android keeps its saves and states side by side)."},
               "class": {"enum": ["drive", "saves", "states", "bios", "content"], "description": "What it is (LIBRARY-FORMAT.md 4.15)."},
               "unit": {"enum": ["file", "folder"], "description": "What is one save when the device and the card differ: each file, or each thing at the top of the folder with all in it (a PSP save). Default file."},
               "point": {"enum": ["link", "none"], "description": "link: the folder on /storage becomes a link to the card's (default). none: its files are only moved; the program reads THIMSY_CARD_FILES, or another entry's link leads there."}

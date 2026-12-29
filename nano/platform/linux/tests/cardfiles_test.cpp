@@ -145,6 +145,18 @@ class CardFilesTest : public ::testing::Test {
         return e;
     }
 
+    // SeedlessDS: saves and states side by side in the card's folder itself, as on Android.
+    cf::Emulator ds() const {
+        cf::Emulator e;
+        e.id = "seedlessds";
+        e.name = "SeedlessDS";
+        e.folder = "seedlessds";
+        e.items.push_back({storage + "/.config/seedlessds/user/backup", "", "", true, false});
+        e.items.push_back({storage + "/.config/seedlessds/user/savestates", "", "", true, false});
+        e.items.push_back({storage + "/.config/seedlessds/system", "system", "", true, false});
+        return e;
+    }
+
     std::string run(const cf::Emulator& e) { return cf::settle(e, options()); }
 
     std::map<std::string, std::string> all(const std::string& dir) {
@@ -272,6 +284,32 @@ TEST_F(CardFilesTest, FlycastsFolderIsAndroidsDataFolder) {
     put(data + "/data/own.bin", "own");
     EXPECT_EQ(run(dreamcast()), card + "/emulator_config/flycast");
     EXPECT_EQ(readFile(data + "/data/own.bin"), "own");
+}
+
+TEST_F(CardFilesTest, SeedlessdsSavesAndStatesAreSideBySideAsOnAndroid) {
+    const std::string home = storage + "/.config/seedlessds", on = card + "/emulator_config/seedlessds";
+    put(home + "/user/backup/Game.dsv", "battery");
+    put(home + "/user/savestates/Game.ds1", "state");
+    put(home + "/system/nds_bios_arm7.bin", "bios");
+    put(home + "/shared_prefs/seedless_config.xml", "settings");
+    put(on + "/Android.dsv", "from Android");
+    EXPECT_EQ(run(ds()), on);
+    EXPECT_EQ(linkOf(home + "/user/backup"), on);
+    EXPECT_EQ(linkOf(home + "/user/savestates"), on);
+    EXPECT_EQ(all(on), (std::map<std::string, std::string>{{"Game.dsv", "battery"},
+                                                           {"Game.ds1", "state"},
+                                                           {"system/nds_bios_arm7.bin", "bios"},
+                                                           {"Android.dsv", "from Android"}}));
+    EXPECT_EQ(readFile(home + "/shared_prefs/seedless_config.xml"), "settings");
+    // The next start finds all in place.
+    steps = 0;
+    EXPECT_EQ(run(ds()), on);
+    EXPECT_EQ(steps, 0);
+    EXPECT_TRUE(notices.empty());
+    // With the card out, real folders again.
+    cardNow = {};
+    EXPECT_EQ(run(ds()), "");
+    EXPECT_TRUE(isRealDir(home + "/user/backup") && isRealDir(home + "/user/savestates") && isRealDir(home + "/system"));
 }
 
 TEST_F(CardFilesTest, AProgramToldItsFolderHasOnlyItsSavesMoved) {
