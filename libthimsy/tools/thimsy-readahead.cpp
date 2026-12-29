@@ -9,7 +9,7 @@
 // The first form reads what LIST names into the kernel's page cache, in LIST's order, so that Nano and
 // its libraries find their pages in memory. It gives way to the rest of the start: its own work runs at
 // the lowest CPU priority (SCHED_IDLE), its requests ask for the idle I/O class, and it has one request of
-// at most 128 KiB on its way at any moment. Unpacking what it reads is not at that priority: EROFS does
+// at most 1 MiB on its way at any moment. Unpacking what it reads is not at that priority: EROFS does
 // that in the kernel, mostly in a worker of high priority, while this waits. S00base starts it as the
 // start's first action, before any mount, and nothing ever waits for it: a missing list, a file that has
 // gone or changed, or no program at all only means that the start is as slow as without it.
@@ -50,14 +50,15 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 namespace {
 
-constexpr size_t kPiece = 128 * 1024;
-constexpr int kLookEvery = 8;          // pieces between two looks at --until
+constexpr size_t kBuffer = 64 * 1024;
+constexpr int kBuffers = 16;           // of them in one request: 1 MiB
 constexpr long kWaitStepNs = 20000000;
 constexpr int kDirDepth = 2;
 constexpr int kIoIdle = 3 << 13;       // linux/ioprio.h: IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0)
@@ -69,13 +70,12 @@ struct State {
     const char* until = nullptr;
     double deadline = 0;
     bool grouped = false;              // the session's weight is set, or there is none to set
-    int pieces = 0;
     long files = 0, missing = 0;
     unsigned long long bytes = 0;
     const char* ended = nullptr;       // why it stopped before the list's end
 };
 
-char gBuffer[kPiece];
+char gBuffer[kBuffer];
 
 double secondsUp() {
     struct timespec t;
@@ -151,10 +151,17 @@ unsigned long long readPart(State& s, int at, const char* path, unsigned long lo
     posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
     unsigned long long done = 0;
     while (length == 0 || done < length) {
-        if (++s.pieces % kLookEvery == 0 && over(s)) break;
-        size_t want = kPiece;
-        if (length != 0 && length - done < want) want = static_cast<size_t>(length - done);
-        const ssize_t n = pread(fd, gBuffer, want, static_cast<off_t>(offset + done));
+        if (done != 0 && over(s)) break;
+        // One request, and every part of it into the same buffer: nobody looks at what was read, and a
+        // small buffer stays in the CPU's cache.
+        struct iovec parts[kBuffers];
+        int count = 0;
+        for (size_t asked = 0; count < kBuffers && (length == 0 || done + asked < length); asked += kBuffer) {
+            const unsigned long long left = length == 0 ? kBuffer : length - done - asked;
+            parts[count].iov_base = gBuffer;
+            parts[count++].iov_len = left < kBuffer ? static_cast<size_t>(left) : kBuffer;
+        }
+        const ssize_t n = preadv(fd, parts, count, static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) s.ended = kReadError;
         if (n <= 0) break;

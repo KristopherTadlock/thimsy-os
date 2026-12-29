@@ -241,7 +241,16 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
   menu's files. A file the image does not have is left out; the libraries a program needs are found from the program.
   A new file the menu reads at its start goes into `readahead.src`. An image without a list starts as it did
   before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when. It ends at the menu, after 30 s, or at
-  the first read error.
+  the first read error. It asks for up to 1 MiB at a time.
+- **The list by a recording (BOOT-1S).** `board/<family>/readahead.rec`, where a family has one, is the pages one
+  start really used, in the order of use; the list then has those pages only. To make it: a development card,
+  `thimsy-record-start`, a restart, and once the menu shows `thimsy-record-start print > readahead.rec` (it is in
+  `/storage/.bootlog/<n>/boot/start-pages.txt` too). A recording fits an image file by file: a file that has changed since
+  is listed as without a recording, and a recording of which less than half fits is refused as a whole. The build's
+  log says both. Make a new one when the log names Nano or the GPU's library.
+- **The listed files lie next to each other on the card:** `readahead_list.py` gives them a second name each in
+  `/.start`, in the list's order, and `mkfs.erofs` writes a file's data where it first meets it. So these files have two
+  links in the image, and the folder is for root alone.
 - **Low priority needs a session of its own.** The kernel shares a core between sessions first
   (`CONFIG_SCHED_AUTOGROUP`), and Nano has its own, so `SCHED_IDLE` alone would leave a lone helper a whole
   session's share. `thimsy-readahead` therefore makes one and gives it the least weight (`/proc/<pid>/autogroup`).

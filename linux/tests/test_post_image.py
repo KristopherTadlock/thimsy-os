@@ -318,6 +318,8 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertIn("usr/lib/modules/6.12.0/kernel/x.ko", files)
             # What its start reads first, from this root (BOOT-1500; tests/test_readahead.py).
             self.assertIn("0 0 /usr/bin/thimsy-nano\n", files["usr/share/thimsy/readahead.list"])
+            # Those files' second names, which put them side by side: this root's, for root alone.
+            self.assertIn(files["usr/bin/thimsy-nano"], [v for k, v in files.items() if k.startswith(".start/")])
             self.assertIn("usr/lib/firmware/rtw88/fw.bin", files)
             self.assertNotIn("usr/bin/busybox", files)               # only modules and firmware
             self.assertIn("usr/share/thimsy/family/rk3566/hook", files)
@@ -1071,7 +1073,9 @@ class BootCmdTest(unittest.TestCase):
         sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
         words = re.findall(r'(?m)^DEV_BOOTARGS="(.*)"$', sh)[0]
         self.assertRegex(sh, r'\*_hw_dev\) set -- "\$@" --bootargs-append "\$DEV_BOOTARGS" ;;')
-        self.assertEqual(sh.count("DEV_BOOTARGS"), 2)
+        # Set once and used once; the commented lines are for a card made by hand (CU-BOOT-1S-KERNEL).
+        live = "".join(line for line in sh.splitlines(True) if not line.startswith("#"))
+        self.assertEqual(live.count("DEV_BOOTARGS"), 2)
         cfg = fit.resolve("rk3566", "anbernic-rg-arc-d", "x.dtb", None, words)
         self.assertTrue(cfg["bootargs"].startswith(self.fam["bootargs"] + " "))
         args = cfg["bootargs"].split()
