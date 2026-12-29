@@ -357,6 +357,17 @@ TEST(AudioRoute, TurningMultiVolumeOnOrOffKeepsTheLevelThatPlays) {
     EXPECT_FALSE(volumeLevelStays(kKeyVolumeA2dp, kKeySharedVolume, true));
 }
 
+TEST(AudioRoute, TheLevelIsSetOnceAfterTheMixerIsRestored) {
+    // Multi-Volume off, or set already: what plays is not touched, at the end of the deferred services too.
+    EXPECT_FALSE(volumeDueAfterRestore("", false));
+    EXPECT_FALSE(volumeDueAfterRestore("", true));
+    // D20sound has yet to restore the mixer: a level set now would be lost.
+    EXPECT_FALSE(volumeDueAfterRestore(kRestoreOwn, false));
+    EXPECT_TRUE(volumeDueAfterRestore(kRestoreLowest, false));
+    // D20sound could not say so: at the end of the deferred services all the same.
+    EXPECT_TRUE(volumeDueAfterRestore(kRestoreOwn, true));
+}
+
 TEST(AudioRoute, EachOutputsMixer) {
     const AudioCards c = arcBt();
     for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi}) {

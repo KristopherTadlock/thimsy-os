@@ -135,9 +135,10 @@ rk3566_hook() {
 		# both (device.json's audio.playback). The codec starts at 0 dB,
 		# its loudest; 60 is the session's level (Android's default), on
 		# the same scale as the volume keys (-M, CU-FIRST-BOOT-18).
+		# D20sound gives 0 when the session sets the level itself.
 		"${AMIXER:-amixer}" -q -c "${CARD:-1}" cset name='Playback Mux' HP > /dev/null 2>&1 ||
 			thimsy_warn hook "the codec has no Playback Mux on card ${CARD:-1}"
-		"${AMIXER:-amixer}" -q -M -c "${CARD:-1}" sset Master playback 60% > /dev/null 2>&1 ||
+		"${AMIXER:-amixer}" -q -M -c "${CARD:-1}" sset Master playback "${SOUND_LEVEL:-60}%" > /dev/null 2>&1 ||
 			thimsy_warn hook "the codec has no Master volume on card ${CARD:-1}"
 		;;
 	sleep-pre)

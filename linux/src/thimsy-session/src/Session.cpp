@@ -397,6 +397,8 @@ class Session : public Services {
     VolumeOutput volumeOutputNow() const;
     void followVolumeOutput(bool apply);
     void applyVolume();
+    void setMixerLevel(VolumeOutput out, int level);
+    void volumeAfterRestore(bool deferredOver);
     void writeVolumeMirror();
     void stepBrightnessKey(int dir);
     void writeHudStep(const char* levelKey, const char* stepsKey, int level);
@@ -1368,6 +1370,9 @@ bool Session::init() {
     struct stat st;
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     if (!deferredRan) {   // rcD has not run this boot (above)
+        // Before rcD can run D20sound (core/AudioRoute.h, kKeyVolumeRestore).
+        const bool own = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
+        if (own || !store_->get(kKeyVolumeRestore).empty()) store_->set(kKeyVolumeRestore, own ? kRestoreOwn : "");
         store_->set(kKeyDeferredDone, "0");
         store_->set(kKeyDrivesScanned, "0");
     }
@@ -1430,6 +1435,7 @@ bool Session::init() {
 
     if (store_->get(kKeyFirstFrame) == "1") runSup(sup_.firstFrame(monoNow()));
     if (deferredRan) {
+        volumeAfterRestore(/*deferredOver=*/false);   // D20sound's word came while no session ran
         // A respawned session: D10cards' coldplug has happened already, so look for drives here.
         log("deferred services ran before this session; scanning drives");
         coldplug();
@@ -2223,13 +2229,35 @@ void Session::followVolumeOutput(bool apply) {
 // built-in card's control for the speaker, the headphones and HDMI (an HDMI card has no volume
 // control, and the TV's own volume applies there: DECISIONS.md W38-audio-3), bluez-alsa's for a
 // Bluetooth sink.
-void Session::applyVolume() {
+void Session::applyVolume() { setMixerLevel(volumeOutput_, volumeLevel_); }
+
+void Session::setMixerLevel(VolumeOutput out, int level) {
     SpawnSpec s;
     const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
-    s.argv = amixerArgv(tool("amixer"), volumeMixerFor(volumeOutput_, audioCards_, control), volumeLevel_);
+    s.argv = amixerArgv(tool("amixer"), volumeMixerFor(out, audioCards_, control), level);
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     s.newSession = false;
     spawnChild(s, Role::Tool);
+}
+
+// D20sound has left the built-in card's volume at its lowest (core/AudioRoute.h, kKeyVolumeRestore): the
+// level of the output that plays now goes on it, once.
+void Session::volumeAfterRestore(bool deferredOver) {
+    if (!volumeDueAfterRestore(store_->get(kKeyVolumeRestore), deferredOver)) return;
+    // A codec that came late brings its jack with it: the Jack module hears of the plug first.
+    drainUevents();
+    followVolumeOutput(false);
+    store_->set(kKeyVolumeRestore, "");
+    log(std::string("volume: the mixer is restored, setting the level for ") + volumeOutputName(volumeOutput_));
+    if (volumeOutput_ != VolumeOutput::Bluetooth) {
+        applyVolume();
+        return;
+    }
+    // A Bluetooth sink plays already, on a mixer of its own: the built-in card gets the level of what
+    // plays there once the sink goes.
+    const VolumeOutput wired = volumeOutputFor("", audioCards_, store_->get(kKeyAudioHeadphones));
+    const std::string key = volumeKeyFor(wired, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    setMixerLevel(wired, volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_));
 }
 
 // Nano's volume bar reads the index and range Android's PhoneWindowManager publishes at each volume
@@ -2945,6 +2973,8 @@ void Session::onPropChanged(const std::string& key) {
         if (!store_->get(key).empty()) runSup(sup_.scrapeRequested(monoNow()));
     } else if (key == kKeyAudioCard || key == kKeyAudioHeadphones) {
         followVolumeOutput(true);   // AUDIO-BT: the level of the output that plays now, on its mixer
+    } else if (key == kKeyVolumeRestore) {
+        volumeAfterRestore(/*deferredOver=*/false);
     } else if (key == kKeyBtAudio) {
         // AUDIO-BT: thimsy-btaudio writes "1" again when another sink takes the sound, a new one or the
         // one left when one of two goes. The card stays the same, and that sink's mixer has a level of
@@ -2982,6 +3012,7 @@ void Session::drivesAnnounced() {
 }
 
 void Session::setDeferredDone() {
+    volumeAfterRestore(/*deferredOver=*/true);
     store_->set(kKeyDrivesScanned, "1");
     store_->set(kKeyDeferredDone, "1");
 }

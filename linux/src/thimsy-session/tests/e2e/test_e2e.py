@@ -3748,6 +3748,116 @@ class MultiVolumeSwitched(PersistKeys, SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class MultiVolumeAtStart(PersistKeys, SessionCase):
+    """The device starts with Multi-Volume on, the speaker at 80 and the headphones at 20: D20sound leaves
+    the volume at its lowest and says so in sys.thimsy.audio.restore, and the session then sets the level
+    of the output that plays, whichever played at power-off."""
+
+    RESTORE = "sys.thimsy.audio.restore"
+    LEVEL = "amixer -q -c 1 -M sset Master playback %d%%"
+    SWITCH = "true"
+    JACK = 0
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                "persist.gammaos.audio.multivolume=%s\npersist.thimsy.audio.volume=50\n"
+                "persist.thimsy.audio.volume.headphones=20\npersist.thimsy.audio.volume.speaker=80\n" % cls.SWITCH)
+        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=%d\nMICROPHONE=0\n" % cls.JACK)
+
+    def jack_read(self) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == str(self.JACK), what="the jack at start")
+        self.sync()
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.prop(self.RESTORE), "own")
+        self.assertEqual(self.ran("amixer"), [])   # D20sound would undo it
+        self.set_prop(self.RESTORE, "lowest")
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="a step on the speaker")
+        self.assertEqual(self.ran("amixer")[1], self.LEVEL % 85)
+
+
+class MultiVolumeStartWithHeadphones(MultiVolumeAtStart):
+    """The same with headphones put in while the device was off."""
+
+    JACK = 1
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        wait_for(lambda: self.ran("amixer"), what="the headphones' level as the jack is read")
+        self.set_prop(self.RESTORE, "lowest")
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="the headphones' level after D20sound")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 20] * 2)   # never the speaker's
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeStartD20SoundSilent(MultiVolumeAtStart):
+    """D20sound never says that it is done (it could not write the key): the level is set once rcD ends."""
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level at rcD's end")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeOffAtStart(MultiVolumeAtStart):
+    """Multi-Volume off: D20sound restores the level, and the session sets none."""
+
+    SWITCH = "false"
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.prop(self.RESTORE), "")
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1", what="rcD's end")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [])
+
+
+class MultiVolumeRespawned(MultiVolumeAtStart):
+    """A session started again later in the boot does not touch the level that plays."""
+
+    LEFT = ""   # the key as the earlier session left it
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "12.50\n")
+        r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/run/thimsy/props/sys.thimsy.audio.headphones", "0")
+        r.write("/run/thimsy/props/" + cls.RESTORE, cls.LEFT)
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.ran("amixer"), [])
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeRespawnedBeforeTheLevel(MultiVolumeRespawned):
+    """The earlier session ended before it had set the level D20sound asked for: this one does, once."""
+
+    LEFT = "lowest"
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
 class BluetoothAcrossASleep(SessionCase):
     """BtSleep (BT-AGENT): with Bluetooth on, the controller is powered off before the suspend and
     on after the wake; with the pairing agent running, the agent is asked instead
