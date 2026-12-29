@@ -762,7 +762,7 @@ class TestS00Base(WorldCase):
         self.w.mounted_root("179:19")  # mmcblk1p3
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(self.ext4_mounts(),
-                         [["-t", "ext4", "-o", "noatime,nosuid,nodev", "/dev/mmcblk1p4", "/storage"]])
+                         [["-t", "ext4", "-o", "noatime,nosuid,nodev,resuid=1000", "/dev/mmcblk1p4", "/storage"]])
         self.assertNoCallMentions("mmcblk0", "mmcblk2")
         bd = self.bootdisk()
         self.assertEqual((bd["BOOT_DISK"], bd["ROOT_PART"], bd["DATA_PART"], bd["BOOT_HOW"],
@@ -1635,7 +1635,7 @@ class TestS00Base(WorldCase):
         self.w.cmdline("root=PARTUUID=11111111-0000-4000-8000-000000000003")
         self.w.mounted_root("179:35")  # mmcblk2p3: booted from slot 2
         self.w.run(INITD + "/S00base", "start")
-        self.assertEqual(self.ext4_mounts(), [["-t", "ext4", "-o", "noatime,nosuid,nodev",
+        self.assertEqual(self.ext4_mounts(), [["-t", "ext4", "-o", "noatime,nosuid,nodev,resuid=1000",
                                                "/dev/mmcblk2p4", "/storage"]])
         self.assertNoCallMentions("mmcblk0", "mmcblk1")
 

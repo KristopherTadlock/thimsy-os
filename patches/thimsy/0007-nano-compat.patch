@@ -9420,10 +9420,10 @@ index 00000000000..df2c725cced
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
 new file mode 100644
-index 00000000000..9de7e0d8070
+index 00000000000..d37b7aeab96
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
-@@ -0,0 +1,592 @@
+@@ -0,0 +1,597 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9705,6 +9705,10 @@ index 00000000000..9de7e0d8070
 +    return std::chrono::milliseconds(st && st->watching() ? 1000 : 20);
 +}
 +
++// Set when a setting could not be saved (the disk is full, or read-only after an error); thimsy-session's
++// StorageRoom module tells the player and clears it. In RAM, so it can be set then (CU-DATA-ROOM-6).
++constexpr const char* kWriteFailedKey = "sys.thimsy.storage.write_failed";
++
 +int setProperty(const char* key, const char* value) {
 +    if (key == nullptr) return -1;
 +    if (value == nullptr) value = "";
@@ -9717,6 +9721,7 @@ index 00000000000..9de7e0d8070
 +    if (r != thimsy::ConfigStore::SetResult::Ok) {
 +        if (r == thimsy::ConfigStore::SetResult::IoError) {
 +            __android_log_print(ANDROID_LOG_WARN, kTag, "property_set %s: %s", key, thimsy::toString(r));
++            if (strncmp(key, "persist.", 8) == 0) st->set(kWriteFailedKey, "1");
 +        }
 +        return -1;
 +    }

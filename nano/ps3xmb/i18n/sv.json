@@ -1138,6 +1138,8 @@
  "Internal copies kept in Nano Backup": "Interna kopior behölls i Nano Backup",
  "Internal storage": "Internminne",
  "Internal storage failed. Changes made now are lost at restart.": "Fel på internminnet. Ändringar går förlorade vid omstart.",
+ "Storage space running out. Some system functions may not work.": "Lagringsutrymmet börjar ta slut. Vissa systemfunktioner kanske inte fungerar.",
+ "Internal storage is full. Changes to settings may be lost.": "Internminnet är fullt. Ändrade inställningar kan gå förlorade.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kortet eller enheten kan inte användas: fel partitionstabell. Kopiera filerna till en dator och partitionera om.",
  "Internet Browser": "Webbläsare",
  "Internet Connection": "Internetanslutning",
