@@ -7,7 +7,7 @@
 # cmake/features.d/ac3.cmake, and without the shift checks: it shifts negative numbers left, and by 32
 # where it throws the result away.
 PLAT_TESTS += ac3decoder_test
-PLAT_NANO_SRCS_ac3decoder_test := NanoAc3.cpp
+PLAT_NANO_SRCS_ac3decoder_test := NanoAc3.cpp NanoAviFile.cpp   # an .avi film's silence for damaged sound
 PLAT_A52_DIR := $(PLAT_NANO_DIR)/liba52
 PLAT_A52_OBJS := $(patsubst $(PLAT_A52_DIR)/liba52/%.c,$(PLAT_O)/a52-obj/%.o,$(wildcard $(PLAT_A52_DIR)/liba52/*.c))
 $(PLAT_O)/test/ac3decoder_test: PLAT_CPPFLAGS += -I$(PLAT_A52_DIR)/include

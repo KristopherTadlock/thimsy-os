@@ -905,6 +905,10 @@ class OfflineMods(ModCase):
                 box.apps([self.HAKUX_APP + "post_hakux"])
                 box.etc("hakux.tar.zst", pack)
                 box.bridge(answer)
+                # The wizard's Wi-Fi command, from before the installs; "refused" is a boot without one.
+                last = 0 if name == "refused" else 3000123456
+                if last:
+                    box._write("state/prop_sys_gammaos_nano_net_cmd", f"{last}|wifi_connect|home|1\n")
                 if rerun:
                     box.completed()
                     box.installed("com.rfandango.haku_x")
@@ -921,8 +925,9 @@ class OfflineMods(ModCase):
                     self.assertEqual(grants, [])
                     continue
                 self.assertTrue(os.path.isdir(os.path.join(box.root, "sdcard/ROMs/xbox")))
-                self.assertRegex(grants[0], r"^setprop sys\.gammaos\.nano\.net_cmd [0-9]+\|uri_grant\|"
-                                            r"com\.rfandango\.haku_x\|primary\|ROMs/xbox$")
+                # Just above it: Nano's next command is above this one, or the bridge would drop it.
+                self.assertEqual(grants[0], f"setprop sys.gammaos.nano.net_cmd {last + 1}|uri_grant|"
+                                            "com.rfandango.haku_x|primary|ROMs/xbox")
                 if answer == "ok":
                     self.assertEqual(len(grants), 1)
                     self.assertEqual(got, self.HAKUX_PREFS)

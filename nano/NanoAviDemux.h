@@ -79,6 +79,8 @@ private:
     void audioDecodeSample(const uint8_t* data, size_t len);   // one movi audio chunk -> PCM -> sink
     void audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn);  // up-mix mono, then feed
     void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure; the pictures go on
+    void feedSilence(int64_t frames);                          // the same
+    void audioLost(int i);                                     // sample i cannot be read: silence in its place
     void audioBegin(double sec, int from);                     // the audio starts at sec; `from`: see soundStart
     void audioSwitch(int track);
     void audioNewDecoder(int from);                            // in place of an MP3 decoder that died
@@ -86,6 +88,7 @@ private:
     android::NanoAudioPlayer* mAudioSink = nullptr;
     android::NanoAc3* mAc3 = nullptr;    // AC-3 path (heap, lazy)
     std::vector<uint8_t> mAc3Buf;        // AC-3 ES accumulator across chunks
+    NanoAviSoundGaps mAc3Gaps;           // the silence for what is damaged
     AMediaCodec* mMp3Codec = nullptr;    // MP3 path
     int mDeadDecoders = 0;               // MP3 decoders that died one after the other, without any audio
     int mMp3Ch = 0;                      // MP3 output channels (from OUTPUT_FORMAT_CHANGED, else strf)

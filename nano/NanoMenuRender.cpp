@@ -1152,11 +1152,24 @@ int NanoMenu::ndsFocusCount() const {
     return (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()) ? (int)mPs3Cats[mPs3CatIdx].items.size() : 0;
 }
 
+// The bottom panel's own carousel glide and list coast (ndsTouchFrame, ndsSubmenuTouch) end at the card or
+// row they are on, so a button acts on what is shown and the glide's end does not undo it. A finger still
+// down keeps its drag.
+void NanoMenu::ndsSettleGlide() {
+    mNdsListFlingVel = 0.0f;                  // the list's selection already follows its coast
+    if (mNdsScrubbing || mNdsFlingVel == 0.0f) return;
+    mNdsFlingVel = 0.0f;
+    const int n = ndsFocusCount();
+    if (n > 0) ndsCommitSelect(std::max(0, std::min(n - 1, (int)lroundf(mNdsCamera))));
+}
+
 // cycle the focused carousel's selection (root = categories, else the category/submenu items).
 void NanoMenu::ndsNavHoriz(int dir) {
     if (ndsGameInfoActive()) { ndsInfoPage(dir); return; }   // L/R turn the info page
     if (ndsInModal()) { if (dir < 0) ps3XmbLeft(); else ps3XmbRight(); return; }
     if (minimaAppGridActive()) { minimaAppGridMove(0, dir < 0 ? -1 : 1); return; }   // Minima Up / Down: a grid row
+    xmbCancelTouchScroll();   // the press takes over from a fling (touch steps never come here)
+    ndsSettleGlide();
     mNdsFastScroll = false;   // a D-pad step uses the slow nav slide, not the blank-track fast glide
     int* sel; int n;
     if (mNdsAtRoot)              { sel = &mPs3CatIdx;  n = (int)mPs3Cats.size(); }
@@ -1195,6 +1208,7 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     if (ndsInModal()) { ps3XmbSelect(); return; }
     // Minima Applications grid: the search bar (or a search with no matches) opens the keyboard.
     if (minimaAppGridActive() && !minimaAppGridOnTile()) { minimaAppGridOpenSearch(); return; }
+    if (!allowLaunch) ndsSettleGlide();   // a button; a launch that waited (NanoMenu.cpp) starts what was chosen
     if (mNdsAtRoot) {
         if (mPs3CatIdx < 0 || mPs3CatIdx >= (int)mPs3Cats.size()) return;
         if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }

@@ -2480,7 +2480,9 @@ stops when one fails.
    Every run makes the tree's files exactly the base with the patch, so an
    edit made in the tree by hand and not yet in the patch is undone rather
    than built; it rewrites only the files that differ, so a build after a
-   small patch change is incremental. It
+   small patch change is incremental. A folder that holds anything else and is
+   no git checkout is refused and left as it is, and only one compile at a time
+   uses the tree: a second one stops at once. It
    then exports the system image, the host tools `nano-bootlogo` and
    `nano-fontpack` (with their libraries) and the logo's SVG and font, with a `manifest.txt` of the base
    commit and the patch's and image's sha256s.
@@ -2501,7 +2503,7 @@ first compile downloads about 20 GB, checks out about 120 GB, writes about
 `THIMSY_AOSP_JOBS` lowers the compile's parallel jobs (one per physical core
 by default): it needs about 2 GB of memory per job, and builds in 16 GB of
 RAM only with plenty of swap. `THIMSY_AOSP_NINJA_ONLY=1` resumes a compile
-that stopped (a crash, or stopped by hand) without Soong's and Kati's
+that stopped (a crash, a restart of the PC, or stopped by hand) without Soong's and Kati's
 analysis, which takes about two hours and more memory than any other step on
 a 16 GB host: it runs `ninja` on the last build's plan. It works only when
 that plan's analysis finished on the tree as it is now: the script refuses
@@ -2522,7 +2524,7 @@ docker compose run --rm build bash -c 'install -D -m 600 keys/android-games.keys
 won't take as an update.
 
 The tree must be on a case-sensitive Linux filesystem. On Linux, set
-`AOSP_DIR` to its folder; run `sudo scripts/aosp/setup_host.sh` once on an
+`AOSP_DIR` to its folder, or to an empty or new one to fetch it into; run `sudo scripts/aosp/setup_host.sh` once on an
 Ubuntu 22.04 host for the packages and a user to build as. On Windows,
 `build_144.sh` (from Git Bash) compiles in a WSL distro kept for it,
 `thimsy-aosp`, in `/aosp/gammaos` as user `builder`

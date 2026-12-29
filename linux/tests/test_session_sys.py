@@ -47,8 +47,8 @@ DMC = "sys/class/devfreq/dmc"
 def fake_tool(w: World, name: str, body: str = "") -> None:
     """A tool in THIMSY_TOOLDIR that logs its call as the others do (test_rcs.World.calls)."""
     text = ("#!/bin/sh\n"
-            "{ printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }"
-            " >> \"$THIMSY_FAKE_LOG\"\n"
+            "call=$(printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done)\n"   # one write
+            "printf '%s\\n' \"$call\" >> \"$THIMSY_FAKE_LOG\"\n"
             "R=${THIMSY_ROOT:-}\n" + body)
     p = w.bin / name
     write_lf(p, text)

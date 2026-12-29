@@ -219,7 +219,9 @@ c++ -std=c++17 -DESDE_HOST_TEST \
 ```
 
 `themeDir` holds `capabilities.xml` and `theme.xml`. `screenAspect` is width/height; `aspect`
-can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. Pointed at Art Book
+can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. The defaults are Art Book
+Next's names: a `NOTE` line says when the theme lacks the variant or colour scheme asked for and which
+one was loaded, and the aspect ratio used is printed. Pointed at Art Book
 Next it checks the theme's own documented numbers: per-system `${systemCoverSize}` include
 substitution and comma-listed aspect matching (`snes` at 4:3 gives grid `itemSize 0.33125 x
 0.33125`), the default cover size for an unknown system (`0.2476562 x 0.3302083`), aspect

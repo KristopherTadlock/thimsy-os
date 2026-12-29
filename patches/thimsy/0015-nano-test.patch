@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..071ab981fdd 100644
+index b7a812e4485..4b4a499cbf9 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
 @@ -1,13 +1,209 @@
@@ -218,7 +218,7 @@ index b7a812e4485..071ab981fdd 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +218,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +218,13 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -247,7 +247,9 @@ index b7a812e4485..071ab981fdd 100644
 -`NanoEsdeTheme.cpp`; it does not exercise the GLES2 renderer (`NanoThemeEngine.cpp`), which
 -is verified on-device against the control unit.
 +`themeDir` holds `capabilities.xml` and `theme.xml`. `screenAspect` is width/height; `aspect`
-+can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. Pointed at Art Book
++can be `automatic` (nearest declared ratio) or an explicit id like `16:9`. The defaults are Art Book
++Next's names: a `NOTE` line says when the theme lacks the variant or colour scheme asked for and which
++one was loaded, and the aspect ratio used is printed. Pointed at Art Book
 +Next it checks the theme's own documented numbers: per-system `${systemCoverSize}` include
 +substitution and comma-listed aspect matching (`snes` at 4:3 gives grid `itemSize 0.33125 x
 +0.33125`), the default cover size for an unknown system (`0.2476562 x 0.3302083`), aspect
@@ -13285,6 +13287,47 @@ index 00000000000..0b60e986206
 +    EXPECT_TRUE(pace.due(7450, true, false));
 +    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
+index b80bb0f3b56..f07e91a7ef8 100644
+--- a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
++++ b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
+@@ -28,6 +28,7 @@
+ #include <cstring>
+ #include <map>
+ #include <string>
++#include <vector>
+ 
+ using namespace nanoesde;
+ 
+@@ -190,6 +191,18 @@ static void runAbnAssertions(const char* dir) {
+     }
+ }
+ 
++// The parser goes on with the first one a theme declares when it lacks the one asked for. Said here, or the
++// values below would be taken for the ones of the name in the first line.
++static void reportReplaced(const char* what, const std::string& wanted, const std::vector<Capability>& declared) {
++    if (declared.empty()) return;   // the name is kept as given
++    for (const Capability& c : declared)
++        if (c.name == wanted) return;
++    printf("NOTE: the theme has no %s \"%s\". Loaded instead: \"%s\". It has:", what, wanted.c_str(),
++           declared.front().name.c_str());
++    for (const Capability& c : declared) printf(" %s", c.name.c_str());
++    printf("\n");
++}
++
+ int main(int argc, char** argv) {
+     if (argc < 2) {
+         printf("usage: %s <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]\n",
+@@ -216,6 +229,9 @@ int main(int argc, char** argv) {
+     const Capabilities& c = t.capabilities();
+     printf("capabilities: %zu variants, %zu colorSchemes, %zu aspectRatios, %zu fontSizes\n",
+            c.variants.size(), c.colorSchemes.size(), c.aspectRatios.size(), c.fontSizes.size());
++    reportReplaced("variant", variant, c.variants);
++    reportReplaced("colorScheme", scheme, c.colorSchemes);
++    printf("aspect ratio used: %s\n", t.selectedAspect().c_str());
+     dumpElement("gamelist grid", firstOfType(t, "gamelist", "grid"));
+     dumpElement("gamelist textlist", firstOfType(t, "gamelist", "textlist"));
+     dumpElement("system carousel", firstOfType(t, "system", "carousel"));
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z
 new file mode 100644
 index 0000000000000000000000000000000000000000..eb952629372640d83089a4ec540a875efd21b3ef
@@ -38654,10 +38697,10 @@ index 00000000000..74bfe28c4e8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp
 new file mode 100644
-index 00000000000..3c152ca1a37
+index 00000000000..d8dcad457fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAviFile_test.cpp
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,815 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39198,6 +39241,79 @@ index 00000000000..3c152ca1a37
 +    EXPECT_EQ(s.skipFrames, 0);
 +    EXPECT_NEAR(s.silenceSec, 0.5, 1e-9);
 +    EXPECT_EQ(avi.soundStart(0, 1.5, 7).first, -1);               // the last piece was the damaged one
++}
++
++// Up to the track's next piece, whatever lies between; for one that cannot be read.
++TEST_F(NanoAviFileTest, HowLongAPieceOfSoundIs) {
++    Movi m;
++    m.add("01wb", Bytes(8000, 1), true);
++    m.add("02wb", Bytes(8000, 2), true);
++    m.add("00dc", key(), true);
++    m.add("01wb", Bytes(4000, 1), true);
++    m.add("01wb", Bytes(8000, 1), true);
++    ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3(), mp3()}, m)));
++    ASSERT_EQ(tracks(), "01v00");
++    EXPECT_NEAR(avi.soundSec(0), 0.5, 1e-9);
++    EXPECT_NEAR(avi.soundSec(3), 0.25, 1e-9);
++    EXPECT_EQ(avi.soundSec(1), 0.0);                              // nothing comes after it
++    EXPECT_EQ(avi.soundSec(4), 0.0);
++}
++
++// ---- damaged AC-3 sound (with the real decoder: platform/linux/tests/ac3decoder_test.cpp) ----
++
++using Gaps = std::vector<android::NanoAc3::Gap>;
++constexpr int kAc3Bytes = 1792;                                   // a frame at 448 kbit/s
++constexpr size_t kAc3Samples = 1536 * 2;
++
++// The parts as text: "s<frames of silence>" and "<from>-<to>" in frames of sound.
++std::string partsOf(NanoAviSoundGaps& g, const Gaps& gaps, size_t samples, int frameBytes = kAc3Bytes,
++                    double guess = 0.0) {
++    std::string s;
++    for (const NanoAviSoundGaps::Part& p : g.place(gaps, samples, frameBytes, guess)) {
++        if (p.silence > 0) s += "s" + std::to_string(p.silence) + " ";
++        if (p.to > p.from) s += std::to_string(p.from / 2) + "-" + std::to_string(p.to / 2) + " ";
++    }
++    return s;
++}
++
++TEST(NanoAviSoundGapsTest, WithoutDamageThereIsNoSilence) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {}, 2 * kAc3Samples), "0-3072 ");
++    EXPECT_EQ(partsOf(g, {}, 0), "");                             // the piece only goes on with a frame
++    EXPECT_EQ(partsOf(g, {}, kAc3Samples, kAc3Bytes / 2), "0-1536 ");   // another bit rate
++}
++
++TEST(NanoAviSoundGapsTest, AHoleInsideOnePieceIsSilentInItsPlace) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{kAc3Samples, 2 * kAc3Bytes}}, 3 * kAc3Samples), "0-1536 s3072 1536-4608 ");
++}
++
++TEST(NanoAviSoundGapsTest, AHoleOverSeveralPieces) {
++    // It begins and ends inside a piece, and the pieces are not whole frames: three and a half in all.
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{kAc3Samples, kAc3Bytes / 2}}, kAc3Samples), "0-1536 ");   // perhaps a frame's rest
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s2304 ");
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, 0), "s1536 ");
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples), "s1536 0-1536 ");
++    EXPECT_EQ(partsOf(g, {}, kAc3Samples), "0-1536 ");
++}
++
++TEST(NanoAviSoundGapsTest, LessThanAFrameIsNoDamage) {
++    // A seek or a cut in the film that lands inside a frame, and bytes between frames: they do not add up.
++    NanoAviSoundGaps g;
++    for (int i = 0; i < 5; i++) EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, kAc3Samples), "0-1536 ");
++    // What waited before a seek does not count after it.
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
++    g.begin();
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes - 1}}, 0), "");
++}
++
++TEST(NanoAviSoundGapsTest, WhileAFramesLengthIsUnknownTheFilesTimesCount) {
++    NanoAviSoundGaps g;
++    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "");            // less than the longest frame
++    EXPECT_EQ(partsOf(g, {{0, 3000}}, 0, 0, 0.5), "s3000 ");
++    // Once it is known it counts: in some films the times are only an average.
++    EXPECT_EQ(partsOf(g, {{0, kAc3Bytes}}, kAc3Samples, kAc3Bytes, 0.5), "s1536 0-1536 ");
 +}
 +
 +// ---- time ----

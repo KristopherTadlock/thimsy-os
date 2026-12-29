@@ -2958,6 +2958,7 @@ private:
     int esdeFocusedLibrarySystem() const;
     // Another platform while a game list is open, on its first game.
     void esdeStepSystem(int dir);
+    void esdeStopFlings();                      // a button press: neither touch set's list runs on
     std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
     // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
     // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -3247,6 +3248,7 @@ private:
     bool  mNdsCatCardsBuilt = false;
     void  ndsBuildCatCards();              // populate mNdsCatCards from mPs3Cats
     void  ndsNavHoriz(int dir);            // cycle the focused carousel's selection
+    void  ndsSettleGlide();                // a button press: a glide of the bottom panel's hit-testers ends where it is
     void  ndsNavSelect(bool allowLaunch = true);  // enter/drill the focused card; allowLaunch=false (D-pad/buttons) navigates the hierarchy but never launches a leaf (launch is touch-only)
     void  ndsNavBack();                    // walk up one level (pop submenu / leave category / at root: noop)
     bool  ndsCurLevelIsList() const;       // current drill level is a settings screen -> DSi vertical list, not the carousel
