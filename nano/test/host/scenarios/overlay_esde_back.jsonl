@@ -21,7 +21,7 @@
 {"feed": [{"press": "A"}], "note": "Game: the platforms list"}
 {"wait_ms": 1000}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}}
-{"expect_no_event": {"ev": "overlay", "op": "hide"}}
+{"expect_no_event": {"ev": "overlay", "op": "hide", "applied": true}, "note": "the one at the start hid nothing"}
 {"feed": [{"press": "B"}]}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
 {"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}}, "within_ms": 5000}
