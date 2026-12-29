@@ -625,6 +625,7 @@ struct FakeSystem : PortsSystem {
         Lines jobs;                    // "browser A", "browser A mounted"
         std::function<void(Result)> done;
         std::vector<pid_t> cancelled;
+        std::vector<pid_t> waitedFor;
         int detached = 0, synced = 0;
         pid_t nextPid = 40;
 
@@ -649,6 +650,7 @@ struct FakeSystem : PortsSystem {
         s_->done = std::move(done);
         return s_->nextPid++;
     }
+    void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
     int unmount(int) override {
         if (s_->unmountError == 0) s_->mounted.clear();
@@ -843,8 +845,10 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     r.sys.images = {"A"};
     r.drives({"A"});
     r.start();
+    EXPECT_TRUE(r.sys.waitedFor.empty());
     EXPECT_FALSE(r.start(kPort));
     EXPECT_EQ(r.sys.jobs, (Lines{"attach A"}));   // one job
+    EXPECT_EQ(r.sys.waitedFor, (std::vector<pid_t>{40}));   // which no longer gives way
     r.sys.end(Result::Mounted, kImageA);
     EXPECT_EQ(r.launch.files, "ok");
     // The quick check was not enough: the launch has it repaired.
@@ -858,6 +862,41 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     EXPECT_EQ(dirty.launch.files, "");
     dirty.sys.end(Result::Mounted, kImageA);
     EXPECT_EQ(dirty.launch.files, "ok");
+}
+
+// A mount that has only just started lowers itself after the first time it is raised.
+TEST(PortsImageModule, TheMountALaunchWaitsForIsRaisedUntilItEnds) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.drives({"A"});
+    r.start();
+    const auto pass = [&r](Ms ms) {
+        r.svc.clock += ms;
+        r.host->tick();
+        return r.sys.waitedFor.size();
+    };
+    EXPECT_EQ(pass(kWaitedAgainMs), 0u);   // nothing waits for it
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.waitedFor.size(), 1u);
+    EXPECT_EQ(pass(kWaitedAgainMs - 1), 1u);
+    EXPECT_EQ(pass(1), 2u);
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    EXPECT_EQ(r.sys.waitedFor.back(), 40);
+    // The launch's own job after it is not lowered, so nothing raises it.
+    r.sys.end(Result::NeedsRepair, "");
+    EXPECT_EQ(r.sys.jobs, (Lines{"attach A", "port A"}));
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    r.sys.end(Result::Mounted, kImageA);
+    // A launch that was called off waits for nothing.
+    PortsRig off;
+    off.sys.images = {"A"};
+    off.drives({"A"});
+    off.start();
+    EXPECT_FALSE(off.start(kPort));
+    off.launch.ctx->launchEnded();
+    off.svc.clock += kWaitedAgainMs;
+    off.host->tick();
+    EXPECT_EQ(off.sys.waitedFor.size(), 1u);
 }
 
 TEST(PortsImageModule, GrowsBeforePortMaster) {

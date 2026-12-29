@@ -1021,6 +1021,17 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] The Screenshot tile (two-panel devices): the picture is in `Pictures/Screenshots` on the card, and with the card out in internal storage.
 - [ ] Playlists: those from before the update are in `Thimsy/playlists/` after the home has scanned the music, and play. Make, rename a song's order, remove a song, delete a playlist: the file follows. A name with `/` or `:`. The card pulled while a playlist is made: Nano says so once and writes it when the card is back. No card: the playlist stays on the device and goes to the next card.
 - [ ] **The round trip (L13): a Linux card into a Cube with Thimsy on Android, and back.** In each of these save on Linux, go on from it on Android, save there and go on from that on Linux: a battery save and a save state of a Super Nintendo game, NES, PlayStation, a game of several discs, PSP, Dreamcast, ScummVM, N64 in Joey64, DS. Also a favourite, a collection and a playlist. On Android first Move Emulator Files to microSD with nothing on the device; then once with other saves on the device. A state that does not load on the other build is noted by core, not a fault (4.17).
+### The cleaner kernel and background work that gives way (CU-KERNEL-CLEAN): host-tested, no image built, device checks owed
+
+- [x] `test_defconfig`, `test_rcs`, `thimsy_readahead_test`, `io_test`, `shader_compile_test`, `ports_image_test`; the kernel's own `conf` over both cards' fragments.
+- [ ] Image: `gzip -dc /proc/config.gz` (or the build's `.config`) has the nine options as in `release-clean.fragment`; the `Memory:` line of `dmesg` against the image before.
+- [ ] `cat /proc/sys/kernel/io_uring_disabled /proc/sys/kernel/unprivileged_bpf_disabled`: 1 and 2. As user `game`, `io_uring_setup` and `bpf` (a map or a program) are refused (`EPERM`); as root both work.
+- [ ] Every emulator, the browser and five ports with different runtimes start and play.
+- [ ] A test card: `echo c > /proc/sysrq-trigger`; the crash record after the restart still names functions. SSH over USB and file transfer work.
+- [ ] With Syncthing on, `cat /proc/$(pidof syncthing)/autogroup` ends in `nice 10`, and the game's in `nice 0`. A shader that compiles during a game: `nice 19`, and `nice 10` after the game was left.
+- [ ] The heaviest game while Syncthing scans a large folder, this image against the one before: frame times, and each program's processor time in `top`. By hand on the old image: `echo 10 > /proc/$(pidof syncthing)/autogroup`.
+- [ ] A port started right after a card with a ports image was put in starts as quickly as before.
+- [ ] A large custom shader picked in the Quick Menu during the heaviest game is ready in under 60 s (`shaderc` lines in the session's log); if it says "timed out", the 19 in `ShaderCompile` is too low.
 
 ### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
 

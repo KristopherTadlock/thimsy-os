@@ -18,6 +18,7 @@
 #include <string>
 
 #include "thimsy/atomic_file.h"
+#include "thimsy/session_weight.h"
 
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434
@@ -88,6 +89,9 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     argv.push_back(nullptr);
     std::string logFile = spec.logFile.empty() ? std::string("/dev/null") : spec.logFile;
     const bool createLog = !spec.logMustExist;
+    const int sessionNice = spec.sessionNice ? spec.sessionNice : spec.nice;
+    const std::string sessionNiceText = std::to_string(sessionNice);
+    const std::string sessionNiceFile = spec.procRoot + kOwnSessionWeight;
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -101,7 +105,10 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
     for (int s : {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE}) signal(s, SIG_DFL);
-    if (spec.newSession) setsid();
+    // Only for a session of its own: the parent's is the session program's, whose share stays.
+    if (spec.newSession && setsid() != -1 && sessionNice) {
+        writeSessionNice(sessionNiceFile.c_str(), sessionNiceText.c_str());
+    }
     // O_CLOEXEC, so the originals never reach the program (dup2's copies on 0-2 are inheritable).
     int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
     int out = openLog(logFile, createLog);
@@ -142,6 +149,12 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     execvp(argv[0], argv.data());
     childWrite(2, "thimsy-session: exec " + spec.argv[0] + ": " + strerror(errno) + "\n");
     _exit(127);
+}
+
+bool setSessionNice(pid_t pid, int nice, const std::string& procRoot) {
+    // A child that has not come to its setsid yet is still in this program's own session.
+    return pid > 0 && getsid(pid) == pid &&
+           thimsy::setSessionNice(procRoot.c_str(), std::to_string(pid).c_str(), nice);
 }
 
 void closeInherited() {

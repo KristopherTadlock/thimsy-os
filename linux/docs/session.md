@@ -1945,8 +1945,8 @@ gone. A compile that a crashed session left is killed at the next start, through
   looked at every second and it is killed past the same limit. shaderc's own `--max-mem`
   (`RLIMIT_DATA`) is there in both cases.
 - Killed after 60 s (`cgroup.kill`, its processes and its process group).
-- nice 10, idle I/O, `oom_score_adj` 500, and `SCHED_IDLE` whenever a game runs (at the start, then
-  every second, every thread).
+- nice 10, idle I/O, `oom_score_adj` 500, and whenever a game runs `SCHED_IDLE` for every thread and nice 19
+  for its session (at the start, then every second); without a game the session is at 10 again.
 - As Nano's user (`io/Privileges.h`): uid 0 with every capability
   dropped, `SECBIT_NOROOT` and `no_new_privs` until OA-27's switch, then nano (1000:1000), with
   `/run/thimsy/shaderc` given to nano. The child joins the cgroup as root, then drops, then opens the
@@ -1960,6 +1960,24 @@ directory's `thimsy-shaderc` as the session's user, without joining the cgroup o
 | Verb | Does | Answer |
 |---|---|---|
 | `wake` | Ends a doze with the screen on, as Power does (The docked doze, above). padd sends it for a controller's button while `sys.thimsy.dock.idle` is `1` (under a game, and at the home unless Nano's own sleep loop reads the buttons); Nano's `sys.gammaos.nano.dowake=1` sends it at the home. Awake, nothing. | `ok`; `error:wake takes no argument` |
+
+## Background work gives way (CU-KERNEL-CLEAN-3)
+
+The kernel shares a core between sessions (`setsid`) first and looks at `nice` only inside one, so a niced
+program in a session of its own kept a whole session's share. `io/Proc.cpp` therefore gives the new session
+the program's nice value too (`/proc/self/autogroup`, `libthimsy`'s `thimsy/session_weight.h`), before the
+child drops root's rights. At nice 10 a session weighs 110 against a game's 1024, at 19 it is 15; with a core
+to spare it runs as fast as before.
+
+| Program | Its session |
+|---|---|
+| Syncthing, the scraper, a button action's command (`pad-shell`) | 10 |
+| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends) |
+| `thimsy-shaderc` | 10, and 19 while a game runs |
+
+A program that calls `setsid` itself starts a session at 0 again; none of these does, but a button action's
+command may. A new background job needs only `SpawnSpec::nice` (and `newSession`, the default). One that
+something comes to wait for is raised with `setSessionNice(pid, 0)`.
 
 ## Wired network (`Wired`, CU-FIRST-BOOT-9 to 12)
 

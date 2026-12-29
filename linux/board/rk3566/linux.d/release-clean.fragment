@@ -1,0 +1,29 @@
+# What ROCKNIX's configuration has on for development, off, and two doors closed
+# (DECISIONS.md CU-KERNEL-CLEAN-1).
+# SPDX-License-Identifier: MIT
+#
+# On test cards too, so that they measure what a release has. No program of ours uses
+# any of it. Without this file the kernel is as before.
+
+# Checks at every lock. An unlocked lock is 4 bytes without them, and 24 with them.
+# CONFIG_DEBUG_SPINLOCK is not set
+# The names of the kernel's data. KALLSYMS stays, with the names of its functions:
+# a crash log is as readable as before.
+# CONFIG_KALLSYMS_ALL is not set
+# Merging equal pages works only for a program that asks for it once root has
+# switched it on, and nothing here does either.
+# CONFIG_KSM is not set
+# A test that overwrites the card it is told to test.
+# CONFIG_MMC_TEST is not set
+# Messages and files for people who write drivers: device resources, a recording of
+# all USB traffic, and the USB gadget's /proc/driver.
+# CONFIG_DEBUG_DEVRES is not set
+# CONFIG_USB_MON is not set
+# CONFIG_USB_GADGET_DEBUG_FILES is not set
+
+# bpf() only for root's programs (kernel.unprivileged_bpf_disabled starts at 2).
+# seccomp and socket filters are the older kind and stay as they are.
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y
+# /dev/mem, which only root can open, no longer gives the system's memory. The
+# devices' registers are still there.
+CONFIG_STRICT_DEVMEM=y

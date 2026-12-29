@@ -14,6 +14,7 @@
 
 #include "test_util.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/session_weight.h"
 
 using thimsy_test::ScratchDir;
 
@@ -193,6 +194,35 @@ TEST_F(ReadAheadTool, RunGivesTheProgramTheLowPriority) {
         EXPECT_EQ(r.out, std::to_string(SCHED_IDLE) + "\na b\n");
     }
     EXPECT_TRUE(thimsy_test::exitedWith(run({"--run", wanted, dir / "none"}).status, 127));
+}
+
+TEST_F(ReadAheadTool, RunKeepsAProgramNothingWaitsForLow) {
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir / "proc/self").c_str(), 0755), 0);
+    thimsy_test::spit(dir / "proc/self/autogroup", "0");
+    auto r = run({"--run", "--root", dir.path(), "-", "sh", "-c",
+                  "[ \"$(ps -o sid= -p $$ | tr -d ' ')\" = $$ ] && echo own; "
+                  "sed -n 's/^policy *: *//p' /proc/$$/sched; exit 4"});
+    EXPECT_TRUE(thimsy_test::exitedWith(r.status, 4));
+    EXPECT_EQ(r.out.substr(0, 4), "own\n");
+    if (r.out != "own\n") {   // a kernel with SCHED_DEBUG says the policy
+        EXPECT_EQ(r.out, "own\n" + std::to_string(SCHED_IDLE) + "\n");
+    }
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup"), "19");
+}
+
+// thimsy/session_weight.h, which thimsy-session uses too.
+TEST_F(ReadAheadTool, TheSessionsWeightOfAnyProcess) {
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    EXPECT_FALSE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));   // gone, or a kernel without it
+    ASSERT_EQ(mkdir((dir / "proc/42").c_str(), 0755), 0);
+    EXPECT_FALSE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));
+    EXPECT_NE(access((dir / "proc/42/autogroup").c_str(), F_OK), 0);      // never made
+    thimsy_test::spit(dir / "proc/42/autogroup", "");
+    EXPECT_TRUE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/42/autogroup"), "10");
+    EXPECT_FALSE(thimsy::setSessionNice(std::string(5000, 'x').c_str(), "42", 10));
+    EXPECT_FALSE(thimsy::writeSessionNice("/dev/full", "10"));            // refused
 }
 
 TEST_F(ReadAheadTool, WrongArgumentsAreAUsageError) {

@@ -70,6 +70,7 @@ void closeInherited() {
 
 constexpr int kTimerJob = 1;
 constexpr int kTimerAttach = 2;
+constexpr int kTimerWaited = 3;
 
 class DeviceSystem : public PortsSystem {
  public:
@@ -100,7 +101,7 @@ class DeviceSystem : public PortsSystem {
         SpawnSpec s;
         s.argv = {"thimsy-ports-image"};   // never executed: preExec does the job and ends the child
         s.logFile = kLogFile;
-        if (job.goal == Goal::Attach) {    // nobody waits for it
+        if (job.goal == Goal::Attach) {    // nobody waits for it, until waitedFor
             s.nice = 10;
             s.ioprioIdle = true;
         }
@@ -116,6 +117,7 @@ class DeviceSystem : public PortsSystem {
         });
     }
 
+    void waitedFor(pid_t pid) override { setSessionNice(pid, 0); }
     void cancelJob(pid_t pid) override { kill(-pid, SIGKILL); }
     int unmount(int waitMs) override { return unmountImage(kPortsDir, waitMs); }
     int detach() override { return detachImage(kPortsDir); }
@@ -212,6 +214,8 @@ class PortsImageModule : public Module {
             sys_->cancelJob(job_);
         } else if (id == kTimerAttach) {
             look(ctx);
+        } else if (id == kTimerWaited && job_ > 0 && waiting_) {
+            jobWaitedFor(ctx);
         }
     }
 
@@ -229,7 +233,11 @@ class PortsImageModule : public Module {
         }
         waiting_ = true;
         goal_ = goal;
-        if (job_ <= 0) prepare(ctx);   // else the mount after the drive came is under way: its end goes on here
+        if (job_ <= 0) {
+            prepare(ctx);
+        } else {   // the mount after the drive came is under way: its end goes on here
+            jobWaitedFor(ctx);
+        }
     }
 
     void onLaunchEnded(Context&) override {
@@ -300,6 +308,12 @@ class PortsImageModule : public Module {
         return !d && sys_->folderServes();
     }
 
+    // The write is lost when the child has not made its session yet, or lowers it right after.
+    void jobWaitedFor(Context& ctx) {
+        sys_->waitedFor(job_);
+        ctx.setTimerIn(kTimerWaited, kWaitedAgainMs);
+    }
+
     // The next step for the launch that waits.
     void prepare(Context& ctx) {
         if (ready(goal_)) {
@@ -348,6 +362,7 @@ class PortsImageModule : public Module {
         job_ = 0;
         jobDrive_.clear();
         ctx.cancelTimer(kTimerJob);
+        ctx.cancelTimer(kTimerWaited);
         // What is mounted decides: a job that was stopped may have come so far, or have unmounted it.
         const std::string drive = driveOfImage(sys_->mountedImage());
         setMounted(ctx, drive.empty() ? "" : drive.substr(drive.rfind('/') + 1));
