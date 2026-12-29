@@ -77,7 +77,7 @@ void NanoMenu::minimaSfxTick() {
 // (default: pure-black NextUI canvas) or a 6-digit hex RGB. Returns true + the parsed colour when
 // a solid colour is set, so the Minima backdrop fills with it instead of black / the wave. Read
 // live each frame so a chooser change applies immediately (property_get is a cheap shmem read).
-bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) {
+bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) const {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.minima.bg", v, "none");
     if (v[0] == '\0' || !strcmp(v, "none") || !strcmp(v, "black") || !strcmp(v, "0")) return false;

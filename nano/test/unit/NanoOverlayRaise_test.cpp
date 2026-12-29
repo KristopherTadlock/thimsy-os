@@ -111,21 +111,36 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
 }
 
-// The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay).
-TEST(HomeAhead, BuildsSoonAfterTheLastMovement) {
+// The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay), which it
+// does from homeReadyMs on.
+TEST(HomeAhead, BuildsAsSoonAsTheHomeHasStoodStill) {
+    EXPECT_EQ(homeReadyMs(5000, 0, false), 6000);        // a second after the first frame
+    EXPECT_EQ(homeReadyMs(5000, 5900, false), 6300);     // 400 ms after the last key
+    EXPECT_EQ(homeReadyMs(5000, 5900, true), 8900);      // 3 s where the theme moves
+    EXPECT_EQ(homeReadyMs(5000, 0, true), 6000);         // nobody touched it: its slide-in is not waited for
+
+    // The condition and the pace together: the time is not counted twice.
+    Ahead a(Ahead::kHomePace);
+    auto ram = [] { return 900L; };
+    const long long key = 20000, ready = homeReadyMs(5000, key, false);
+    auto at = [&](long long now) { return a.next(now, now >= ready, true, ram); };
+    EXPECT_EQ(at(key + 1), Ahead::Do::Nothing);
+    EXPECT_EQ(at(key + 399), Ahead::Do::Nothing);
+    EXPECT_EQ(at(key + 400), Ahead::Do::Part);
+}
+
+TEST(HomeAhead, GivesWayToMovement) {
     Ahead a(Ahead::kHomePace);
     auto ram = [] { return 900L; };
     EXPECT_EQ(a.next(1000, false, true, ram), Ahead::Do::Nothing);   // still starting, or scrolling
     EXPECT_EQ(a.waitMs(1000, true, 1000), 1000);                     // which wakes nothing
-    EXPECT_EQ(a.next(1100, true, true, ram), Ahead::Do::Nothing);
-    EXPECT_EQ(a.waitMs(1100, true, 1000), 400);                      // an idle home is up in time
     EXPECT_EQ(a.next(1500, true, true, ram), Ahead::Do::Part);
     EXPECT_EQ(a.sliceMs(), 4);
     a.ran(1500, 1504);
+    EXPECT_EQ(a.waitMs(1504, true, 1000), Ahead::kRestMs);
     EXPECT_EQ(a.next(1510, true, true, ram), Ahead::Do::Nothing);    // a frame's rest
     EXPECT_EQ(a.next(1520, true, true, ram), Ahead::Do::Part);
     EXPECT_EQ(a.next(1530, false, true, ram), Ahead::Do::Nothing);   // a press: at once out of the way
-    EXPECT_EQ(a.next(1600, true, true, ram), Ahead::Do::Nothing);
     EXPECT_EQ(a.next(2000, true, true, ram), Ahead::Do::Part);
     a.ran(2000, 2030, true);                                         // no game to leave the GPU to
     EXPECT_EQ(a.next(2060, true, true, ram), Ahead::Do::Part);
@@ -136,7 +151,6 @@ TEST(HomeAhead, AShortOfRamHomeIsNotKeptAwake) {
     long mb = Ahead::kHomePace.buildMb - 1;
     int looks = 0;
     auto ram = [&] { looks++; return mb; };
-    a.next(0, true, true, ram);
     EXPECT_EQ(a.next(400, true, true, ram), Ahead::Do::Nothing);
     EXPECT_EQ(a.waitMs(400, true, 1000), 1000);
     EXPECT_EQ(a.next(1400, true, true, ram), Ahead::Do::Nothing);
@@ -144,8 +158,59 @@ TEST(HomeAhead, AShortOfRamHomeIsNotKeptAwake) {
     mb = 500;
     EXPECT_EQ(a.next(5400, true, true, ram), Ahead::Do::Part);
     mb = 100;
-    EXPECT_EQ(a.next(6400, true, true, ram), Ahead::Do::Drop);       // the home stops there for good
+    EXPECT_EQ(a.next(6400, true, true, ram), Ahead::Do::Drop);       // nothing more until a press
     EXPECT_EQ(a.waitMs(6400, true, 1000), 1000);
+    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);
+}
+
+// 120 to 220 MB free: no reason to begin, but what a press has begun is finished.
+TEST(HomeAhead, APressWithLittleRamIsFinished) {
+    Ahead a(Ahead::kHomePace);
+    long mb = 150;
+    auto ram = [&] { return mb; };
+    EXPECT_EQ(a.next(1000, true, true, ram), Ahead::Do::Nothing);
+    a.opened();
+    EXPECT_EQ(a.next(1400, true, true, ram), Ahead::Do::Part);
+    a.ran(1400, 1404);
+    EXPECT_EQ(a.waitMs(1404, true, 1000), Ahead::kRestMs);           // and the home is kept up for it
+    EXPECT_EQ(a.next(1420, true, true, ram), Ahead::Do::Part);
+    mb = 110;                                                        // looked at every second
+    EXPECT_EQ(a.next(2500, true, true, ram), Ahead::Do::Drop);
+}
+
+TEST(HomeAhead, APressWithHardlyAnyRamGetsNoMoreThanItsPicture) {
+    Ahead a(Ahead::kHomePace);
+    long mb = 100;
+    auto ram = [&] { return mb; };
+    a.opened();
+    EXPECT_EQ(a.next(1000, true, true, ram), Ahead::Do::Drop);
+    EXPECT_EQ(a.next(1500, true, true, ram), Ahead::Do::Nothing);
+    mb = 400;                                                        // a later press finds room again
+    a.opened();
+    EXPECT_EQ(a.next(9000, true, true, ram), Ahead::Do::Part);
+}
+
+// Built and not opened yet: the RAM is still looked at, in passes the loop makes anyway.
+TEST(HomeAhead, AnUnopenedMenuIsGivenBackWhenRamRunsShort) {
+    Ahead a(Ahead::kHomePace);
+    long mb = 500;
+    auto ram = [&] { return mb; };
+    ASSERT_EQ(a.next(1000, true, true, ram), Ahead::Do::Part);
+    EXPECT_EQ(a.next(3000, true, false, ram), Ahead::Do::Nothing);   // all built
+    EXPECT_EQ(a.waitMs(3000, false, 1000), 1000);
+    mb = 80;
+    EXPECT_EQ(a.next(7900, true, false, ram), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(8000, true, false, ram), Ahead::Do::Drop);
+}
+
+TEST(HomeAhead, AnEventsAgeInEitherClock) {
+    const long long real = 1798500000000LL, mono = 90000;
+    EXPECT_EQ(eventAgeMs(real - 240, real, mono), 240);              // evdev's own
+    EXPECT_EQ(eventAgeMs(mono - 35, real, mono), 35);                // the menu feed's
+    EXPECT_EQ(eventAgeMs(real, real, mono), 0);
+    EXPECT_EQ(eventAgeMs(0, real, mono), 0);                         // not stamped
+    EXPECT_EQ(eventAgeMs(real + 900, real, mono), 0);                // the clock was set back meanwhile
+    EXPECT_EQ(eventAgeMs(real - 3600000, real, mono), 0);            // or forward
 }
 
 TEST(HomeAhead, AParkKeepsThePace) {

@@ -616,8 +616,11 @@ struct WaveSeq {
     std::vector<float> lut, lutMean;
 };
 
-// All of it that needs no GL: on any thread.
-static bool readWaveSeq(WaveSeq* seq) {
+// All of it that needs no GL: on any thread. `stop`, where given: not wanted any more (looked at between
+// the frames).
+static bool readWaveSeq(WaveSeq* seq, const std::atomic<bool>* stop = nullptr) {
+    auto stopped = [stop] { return stop && stop->load(std::memory_order_relaxed); };
+    if (stopped()) return false;
     // seqOk checked the length against the header: a truncated or corrupt file (e.g. an
     // interrupted flash) would otherwise overread the heap at boot, since the wave loads on
     // startup. frameCount is 1 to kSeqMaxFrames.
@@ -633,7 +636,7 @@ static bool readWaveSeq(WaveSeq* seq) {
 
     std::vector<std::vector<float>>& frames = seq->frames;
     frames.resize(frameCount);
-    for (uint32_t f = 0; f < frameCount; f++) {
+    for (uint32_t f = 0; f < frameCount && !stopped(); f++) {
         std::vector<float>& fr = frames[f];
         fr.assign((size_t)NV * 4, 0.0f);
         size_t off = (size_t)f * NV * vstride;
@@ -645,6 +648,7 @@ static bool readWaveSeq(WaveSeq* seq) {
         }
     }
     free(raw);
+    if (stopped()) return false;
 
     // Flatten the crest amplitude (per-vertex Y deviation from temporal mean).
     const float flat = 0.72f;
@@ -702,18 +706,20 @@ static bool readWaveSeq(WaveSeq* seq) {
 struct WaveSeqAhead {
     WaveSeq seq;
     bool ok = false;
+    std::atomic<bool> stop{false};
     std::atomic<bool> done{false};
     pthread_t thread;
 };
 static WaveSeqAhead* sSeqAhead = nullptr;
 
 void prepareSeq() {
+    if (sSeqAhead && sSeqAhead->stop.load() && sSeqAhead->done.load()) dropPreparedSeq();   // wanted again
     if (sSeqAhead || sSeqReady || android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return;
     sSeqAhead = new WaveSeqAhead();
     const int rc = nanoSmallThread(&sSeqAhead->thread, [](void* arg) -> void* {
         nanoThreadNormalPriority();   // not the render thread's SCHED_FIFO
         WaveSeqAhead* ahead = static_cast<WaveSeqAhead*>(arg);
-        ahead->ok = readWaveSeq(&ahead->seq);
+        ahead->ok = readWaveSeq(&ahead->seq, &ahead->stop);
         ahead->done.store(true);
         return nullptr;
     }, sSeqAhead);
@@ -736,7 +742,14 @@ static bool takeSeqAhead(WaveSeq* seq) {
     return ok;
 }
 
-void dropPreparedSeq() { takeSeqAhead(nullptr); }
+void stopPreparingSeq() {
+    if (sSeqAhead && !sSeqAhead->done.load()) sSeqAhead->stop.store(true);
+}
+
+void dropPreparedSeq() {
+    stopPreparingSeq();
+    takeSeqAhead(nullptr);
+}
 
 static void loadWaveSeq() {
     WaveSeq seq;

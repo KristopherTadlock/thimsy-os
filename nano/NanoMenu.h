@@ -1218,6 +1218,7 @@ private:
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
+    void menuIconsFree();             // the menu's icon caches, but for what an open level shows
     // The menu built behind the running app, ahead of its first raise, where the platform asks for it
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
@@ -1230,23 +1231,36 @@ private:
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
     long mAheadFreeMb = 0;            // free RAM at its first part
+    int mAheadHold = -2;              // a host scenario: a slice ends before this kind of part
     // The same at an ES-DE home, which draws none of that menu until the Quick Menu is asked for.
-    void homeAheadTick();             // each pass of the home's loop; two compares once it is done
+    void homeAheadTick();             // each pass of the home's loop; a few compares once it is done
+    void homeAheadBegin();
     bool homeAheadMay(int64_t nowMs); // the home stands still and has nothing else to do
+    bool homeAheadLeft() const;       // something is still to be built
+    int64_t homeAheadReadyMs() const; // when it has stood still for long enough
     int64_t homeAheadWaitMs(int64_t idleMs) const;
-    void homeAheadEnd(const char* why);
+    bool homeMenuWave() const;        // the Quick Menu opened there shows the wave
+    void homeAheadDrop();             // RAM runs short
+    void homeAheadLetGo();            // a game starts
+    void homeAheadParked();           // each pass behind an app
+    void homeAheadLog(const char* what) const;
     bool mHomeAheadBegun = false, mHomeAheadDone = false;
+    bool mHomeWasParked = false;
     bool mHomeMenuUnseen = false;     // built ahead, and not opened since
     int64_t mHomeUpMs = 0;            // the home's first frame
     // A press for the Quick Menu at the home, from its release to the first frame with it (homePressLog).
     struct HomePress {
-        int64_t keyMs = 0;            // 0: none
+        int64_t pressMs = 0;          // the key's own stamp; 0: none
+        int64_t readMs = 0;           // when this thread got to it
+        const char* what = "";
         int64_t setupMs = 0;          // the menu's set-up on the press
         int icons = 0;                // mIconsNow then
         const char* found = "";       // what the press found
     } mHomePress;
-    void homePressNote();
+    void homePressNote(int64_t pressMs, const char* what);
     void homePressLog();
+    int64_t mLastEventStampMs = 0;    // of the input event read last (its device's clock)
+    int64_t lastEventMs() const;
     // This raise's parts, for its one log line (after its first frame).
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
     OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
@@ -3034,7 +3048,7 @@ private:
     bool ndsAccentIsDefault() const;                                // true = Colour "Original" (keep the baked blue sprites)
     void ndsRecolor(float& r, float& g, float& b) const;            // hue-rotate a DSi blue shade toward the accent
     GLuint ndsFrameTexAccented();                                   // selection-frame sprite hue-rotated toward the accent (cached)
-    bool minimaSolidBg(float* r, float* g, float* b);               // Theme > Background Colour: solid backdrop (else black)
+    bool minimaSolidBg(float* r, float* g, float* b) const;               // Theme > Background Colour: solid backdrop (else black)
     void minimaSfx(int which);                                      // trigger a Minima SFX (MIN_SFX_* id, NanoMenuPS3Boot.cpp)
     void minimaSfxTick();                                           // per-frame: fire nav/drill/back/launch by state diff
     // Minima render/animation state (NextUI feel: pill glides between rows, list windows to keep sel visible).
@@ -3104,6 +3118,7 @@ private:
     bool  ndsInModal() const;              // a chooser/dialog/OSK/player owns nav -> delegate to XMB handlers
     int   ndsFocusSel() const;             // current selection index of the focused carousel
     int   ndsFocusCount() const;           // number of cards in the focused carousel
+    bool  minimaXmbModal(bool oskOnSecondary) const;
     bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
     bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
     void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit

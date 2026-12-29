@@ -258,6 +258,7 @@ NanoMenu::NanoMenu()
 }
 
 NanoMenu::~NanoMenu() {
+    homeAheadLetGo();   // first: their joins come last
     // Shutdown: the render loop has stopped bumping the watchdog heartbeat, and this
     // destructor makes several blocking teardown joins (net/photo/scraper workers and, the
     // slow one, videoHardFree -> NanoVideo::finishRelease, which joins the async-release
@@ -1508,6 +1509,7 @@ bool NanoMenu::threadLoop() {
         gHomePagesLocked = false;
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
             gHomePagesLocked = true;
+            FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
         });
@@ -3388,7 +3390,7 @@ bool NanoMenu::threadLoop() {
                 if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
-                ps3bg::dropPreparedSeq();   // nor the wave's file, read for a menu that waits now
+                homeAheadParked();     // nor a menu nobody opened, where RAM is short
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
                 // is back.
                 propEdge(mScreenSwapEdge);
@@ -3856,7 +3858,7 @@ bool NanoMenu::threadLoop() {
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
         render();
         if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
-        if (mHomePress.keyMs != 0) homePressLog();
+        if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);
         // DSi theme: decode the launch clip once the home has settled (both the DRM/SF home and
         // the resident overlay-home, which never takes the idle-skip branch); on the launch's first

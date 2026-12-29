@@ -45,10 +45,12 @@ namespace ps3bg {
 bool init(bool onePart = false);
 
 // Read the 21 MB sequence on a thread of its own, for the init() to come: init() then only uploads it, and
-// waits where the thread is not through yet (preparingSeq). dropPreparedSeq gives one back that no
-// init() took. Render thread, as all here.
+// waits where the thread is not through yet (preparingSeq). stopPreparingSeq ends the reading without
+// waiting for it (a game starts); dropPreparedSeq also waits, and gives back what no init() took. Render
+// thread, as all here.
 void prepareSeq();
 bool preparingSeq();
+void stopPreparingSeq();
 void dropPreparedSeq();
 
 // Free all GL objects and CPU keyframe buffers.

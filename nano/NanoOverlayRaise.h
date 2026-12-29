@@ -19,6 +19,8 @@
 // game, so its raise skips the XMB's lists and GPU working set and the map draws at once.
 #pragma once
 
+#include <initializer_list>
+
 namespace android {
 namespace overlayraise {
 
@@ -64,7 +66,7 @@ class Ahead {
     static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
     static constexpr long kDropMb = 120;         // below this the set is given back
 
-    // What differs at the home. Its short settling time runs from the last movement.
+    // What differs at the home. It has settled already when it may build (homeReadyMs).
     struct Pace {
         int settleMs;
         int sliceMs;
@@ -72,7 +74,7 @@ class Ahead {
         long buildMb;
     };
     static constexpr Pace kGamePace{kSettleMs, kSliceMs, kExtraRest, kBuildMb};
-    static constexpr Pace kHomePace{400, 4, 1, 220};
+    static constexpr Pace kHomePace{0, 4, 1, 220};
 
     enum class Do { Nothing, Part, Drop };
 
@@ -84,6 +86,14 @@ class Ahead {
 
     // The overlay parked (again): the app settles anew, and a set given back may be built again.
     void parked() { *this = Ahead(pace_); }
+
+    // The menu is opened: what is left of it is finished with less RAM free than a start needs, down to
+    // kDropMb, and after a Drop too. The next pass looks at the RAM first.
+    void opened() {
+        begun_ = true;
+        gone_ = false;
+        ramMs_ = 0;
+    }
 
     // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
     // built. freeMb() is asked only when a look is due.
@@ -140,6 +150,27 @@ class Ahead {
     bool begun_ = false;       // there was RAM to build
     bool gone_ = false;        // given back: nothing more until the next park
 };
+
+// When an ES-DE home has stood still long enough to build the menu: a second after its first frame, and
+// 400 ms after the last key or touch, or 3 s where the theme moves by itself (pictures that slide in, a
+// marquee: over by then, or there to stay).
+constexpr int kHomeUpMs = 1000;
+constexpr int kHomeStillMs = 400;
+constexpr int kHomeMovingMs = 3000;
+inline long long homeReadyMs(long long firstFrameMs, long long lastInputMs, bool moves) {
+    const long long up = firstFrameMs + kHomeUpMs;
+    const long long still = lastInputMs + (moves ? kHomeMovingMs : kHomeStillMs);
+    return up > still ? up : still;
+}
+
+// How long ago an input event was stamped: evdev stamps in the real time, a feed of Nano's own in the
+// monotonic one. 0 where the stamp is neither's (none at all, or the clock was set meanwhile).
+inline long long eventAgeMs(long long stampMs, long long realNowMs, long long monoNowMs) {
+    constexpr long long kMostMs = 5000;
+    for (const long long now : {realNowMs, monoNowMs})
+        if (now >= stampMs && now - stampMs <= kMostMs) return now - stampMs;
+    return 0;
+}
 
 }  // namespace overlayraise
 }  // namespace android

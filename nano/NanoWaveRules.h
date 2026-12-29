@@ -83,6 +83,20 @@ inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, floa
            !fading && musicAt == musicTo;
 }
 
+// ---- the settings of an ES-DE home in the Minima look (its default) ----
+// Whether the Quick Menu opened there shows the wave: Minima paints a background of its own over the
+// whole screen, but for a wave the user chose and no Background Colour hides. The other look, the XMB,
+// always shows it.
+inline bool homeMenuShowsWave(bool minimaLook, bool waveChosen, bool solidBackground) {
+    return !minimaLook || (waveChosen && !solidBackground);
+}
+
+// This frame is Minima's alone, so nothing under it is drawn (a chosen wave it draws itself). Not with a
+// screen that has no Minima look: the players, the PSP clock, a modal in the XMB's, the glass buttons.
+inline bool minimaCovers(bool lent, bool player, bool clock, bool xmbModal, bool glassScreen) {
+    return lent && !player && !clock && !xmbModal && !glassScreen;
+}
+
 // ---- one picture, two screens ----
 // The part of the picture's width a screen shows, centred. The picture is built once a frame, for the
 // first screen; a narrower screen (a smaller LAYOUT_FIT) shows the wave as wide as its own would be.

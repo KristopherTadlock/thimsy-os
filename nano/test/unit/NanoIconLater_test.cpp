@@ -168,6 +168,62 @@ TEST(IconLater, StoppedWorkersLeaveTheRestToTheRenderThread) {
     EXPECT_EQ(made.load(), 40);
 }
 
+// RAM runs short with work waiting: no more is made, what was made is given back, and a draw still gets
+// its picture.
+TEST(IconLater, StoppedWithWorkWaitingHoldsNoPictures) {
+    Later later;
+    std::atomic<int> made{0};
+    constexpr int kIcons = 60;
+    for (int i = 1; i <= kIcons; i++) later.add(i, 100 + i, picture(i, &made));
+    later.start();
+    for (int i = 0; i < 5000 && later.made() < Later::kMostDone; i++) usleep(1000);
+    later.stop();
+    EXPECT_FALSE(later.working());
+    EXPECT_GE(later.made(), Later::kMostDone);
+    later.forgetMade();
+    EXPECT_EQ(later.made(), 0);
+    EXPECT_EQ(later.left(), (size_t)kIcons);   // none of them is lost
+    const int before = made.load();
+    usleep(20000);
+    EXPECT_EQ(made.load(), before);
+    Made m;
+    ASSERT_TRUE(later.take(1, &m));            // one that was made and given back
+    EXPECT_EQ(m.px[0].w, 1);
+    ASSERT_TRUE(later.take(100 + kIcons, &m)); // one that never was
+    EXPECT_EQ(m.px[1].w, -kIcons);
+    EXPECT_EQ(made.load(), before + 2);
+    later.start();                             // a press: the rest after all
+    for (int i = 0; i < kIcons - 2; i++) ASSERT_TRUE(nextWithin(later, &m)) << i;
+    EXPECT_FALSE(later.any());
+}
+
+// A game starts: nothing waits for the worker, which makes no other picture.
+TEST(IconLater, LetGoDoesNotWait) {
+    Later later;
+    std::atomic<bool> begun{false}, go{false};
+    std::atomic<int> made{0};
+    later.add(1, 0, [&](Pixels* p) {
+        begun = true;
+        while (!go) usleep(1000);
+        p[0].w = 1;
+        return true;
+    });
+    for (int i = 2; i <= 5; i++) later.add(i, 0, picture(i, &made));
+    later.start(1);
+    while (!begun) usleep(1000);
+    later.letGo();        // returns with the worker still at it, or this test hangs
+    later.letGo();
+    go = true;
+    usleep(20000);
+    EXPECT_EQ(made.load(), 0);
+    Made m;
+    ASSERT_TRUE(later.take(3, &m));
+    EXPECT_EQ(m.px[0].w, 3);
+    later.start(2);       // the launch came to nothing: on again
+    for (int i = 0; i < 4; i++) ASSERT_TRUE(nextWithin(later, &m)) << i;
+    EXPECT_FALSE(later.any());
+}
+
 TEST(IconLater, AnUnreadablePictureIsSaidSo) {
     Later later;
     later.add(5, 0, [](Pixels*) { return false; });

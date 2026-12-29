@@ -18,7 +18,8 @@
 // built before the textures have names; their pixels (a PNG each, 10 to 30 ms on an A55) can come
 // after. The render thread makes the names and gives each picture's work here; worker threads do it,
 // oldest first, and the render thread uploads what is done (next). What is drawn before its pixels
-// are there is asked for by its name (take): made on the spot, or waited for if a worker is at it.
+// are there is asked for by its name (take): made on the spot, or waited for if a worker is at it. So
+// the workers can be stopped at any time, and what is left comes as it is drawn.
 // No GL here. Every call is the render thread's; the workers touch only the jobs.
 #pragma once
 
@@ -33,6 +34,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -76,6 +78,8 @@ class Later {
         job->out.tex[0] = tex;
         job->out.tex[1] = second;
         job->make = std::move(make);
+        for (const unsigned t : job->out.tex)
+            if (t) byTex_[t] = job;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             jobs_.push_back(std::move(job));
@@ -85,27 +89,24 @@ class Later {
 
     // The job of `tex`, for a draw that needs it now. False: it has its pixels, or is not one of these.
     bool take(unsigned tex, Made* out) {
-        if (tex == 0 || jobs_.empty()) return false;
+        const auto it = byTex_.find(tex);   // no lock: jobs can wait for long, and most draws are not theirs
+        if (it == byTex_.end()) return false;
+        const std::shared_ptr<Job> job = it->second;
         std::unique_lock<std::mutex> lock(mutex_);
-        for (auto it = jobs_.begin(); it != jobs_.end(); ++it) {
-            const std::shared_ptr<Job> job = *it;
-            if (job->out.tex[0] != tex && job->out.tex[1] != tex) continue;
-            if (job->state == State::Waiting) {
-                job->state = State::Making;
-                lock.unlock();
-                job->out.ok = job->make(job->out.px);
-                lock.lock();
-            } else {
-                made_.wait(lock, [&] { return job->state == State::Done; });
-                done_--;
-            }
-            remove(job);
-            *out = std::move(job->out);
+        if (job->state == State::Waiting) {
+            job->state = State::Making;
             lock.unlock();
-            work_.notify_all();   // there may be room again
-            return true;
+            job->out.ok = job->make(job->out.px);
+            lock.lock();
+        } else {
+            made_.wait(lock, [&] { return job->state == State::Done; });
+            done_--;
         }
-        return false;
+        remove(job);
+        *out = std::move(job->out);
+        lock.unlock();
+        work_.notify_all();   // there may be room again
+        return true;
     }
 
     // The oldest job that is done. With no worker (none could be started) the oldest is made here.
@@ -130,24 +131,24 @@ class Later {
 
     // `tex` is deleted: GL gives its name to another texture, which this work must not reach.
     void cancel(unsigned tex) {
-        if (tex == 0 || jobs_.empty()) return;
+        const auto it = byTex_.find(tex);
+        if (it == byTex_.end()) return;
+        const std::shared_ptr<Job> job = it->second;
+        byTex_.erase(it);
         std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& it : jobs_) {
-            const std::shared_ptr<Job> job = it;
-            unsigned* t = job->out.tex;
-            if (t[0] != tex && t[1] != tex) continue;
-            (t[0] == tex ? t[0] : t[1]) = 0;
-            if (t[0] || t[1]) return;
-            if (job->state == State::Done) done_--;
-            job->dropped = true;
-            remove(job);
-            return;
-        }
+        unsigned* t = job->out.tex;
+        (t[0] == tex ? t[0] : t[1]) = 0;
+        if (t[0] || t[1]) return;
+        if (job->state == State::Done) done_--;
+        job->dropped = true;
+        remove(job);
     }
 
-    // Starts the workers, unless they are there or nothing is left.
+    // Starts the workers, unless they are there or nothing is left; after letGo, anew.
     void start(int workers = kWorkers) {
-        if (jobs_.empty() || !threads_.empty()) return;
+        if (jobs_.empty()) return;
+        if (ending_) stop();
+        if (!threads_.empty()) return;
         ending_ = false;
         for (int i = 0; i < workers; i++) {
             pthread_t t;
@@ -156,16 +157,38 @@ class Later {
     }
     bool working() const { return !threads_.empty(); }
 
-    // Ends the workers, each after the picture it is at. What is left stays to be made.
-    void stop() {
-        if (threads_.empty()) return;
+    // Tells the workers to end, each after the picture it is at, without waiting for them: a game starts,
+    // and they are gone by the time stop() or the destructor joins them.
+    void letGo() {
+        if (threads_.empty() || ending_) return;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             ending_ = true;
         }
         work_.notify_all();
+    }
+
+    // Ends the workers. What is left stays to be made.
+    void stop() {
+        letGo();
         for (pthread_t t : threads_) pthread_join(t, nullptr);
         threads_.clear();
+        ending_ = false;
+    }
+
+    // Gives back the memory of the pictures that wait for their upload. They are made again when asked for.
+    void forgetMade() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& job : jobs_) {
+            if (job->state != State::Done) continue;
+            for (Pixels& p : job->out.px) p = Pixels();
+            job->state = State::Waiting;
+            done_--;
+        }
+    }
+    int made() {   // that wait for their upload
+        std::lock_guard<std::mutex> lock(mutex_);
+        return done_;
     }
 
  private:
@@ -209,16 +232,19 @@ class Later {
 
     // mutex_ is held.
     void remove(const std::shared_ptr<Job>& job) {
+        for (const unsigned t : job->out.tex)
+            if (t) byTex_.erase(t);
         for (auto it = jobs_.begin(); it != jobs_.end(); ++it)
             if (*it == job) { jobs_.erase(it); return; }
     }
 
     std::deque<std::shared_ptr<Job>> jobs_;   // changed by the render thread alone, under mutex_
+    std::unordered_map<unsigned, std::shared_ptr<Job>> byTex_;   // the render thread's: the jobs by texture
     std::vector<pthread_t> threads_;          // the render thread's
     std::mutex mutex_;                        // the jobs' states, done_, ending_, and jobs_ against the workers
     std::condition_variable work_, made_;
     int done_ = 0;
-    bool ending_ = false;
+    bool ending_ = false;                     // written by the render thread alone, under mutex_
 };
 
 }  // namespace iconlater

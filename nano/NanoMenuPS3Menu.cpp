@@ -824,21 +824,24 @@ void NanoMenu::initPs3Menu(bool warmText) {
 
 // The menu for a press that opens it now. On an ES-DE home, which draws none of it, homeAheadTick has
 // built it before the press, or is at it: then only what the first picture shows is made here (its icons
-// as they are drawn), and the rest after that picture. The other homes draw this menu from their first
-// frame on and build all of it there.
+// as they are drawn), and homeAheadTick makes the rest after that picture, with less RAM free too. The
+// other homes draw this menu from their first frame on and build all of it there.
 void NanoMenu::ps3MenuNow() {
-    if (mPs3MenuBuilt) {
-        if (mHomeMenuUnseen) quickMenuRefresh();   // its rows as things are now
-        mHomeMenuUnseen = false;
-        return;
-    }
     if (mOverlayMode || (!mEsdeTheme && !mEsdeSettingsMinima)) { initPs3Menu(); return; }
-    mHomePress.setupMs = -uptimeMillis();
-    ps3bg::prepareSeq();   // beside the work here
-    mIconsLater = true;
-    initPs3Menu(false);
-    mIconsLater = false;
-    mHomePress.setupMs += uptimeMillis();
+    const int64_t startMs = uptimeMillis();
+    if (!mPs3MenuBuilt) {
+        if (homeMenuWave()) ps3bg::prepareSeq();   // beside the work here
+        mIconsLater = true;
+        initPs3Menu(false);
+        mIconsLater = false;
+    } else if (mHomeMenuUnseen) {
+        quickMenuRefresh();   // its rows as things are now
+    }
+    mHomePress.setupMs = uptimeMillis() - startMs;
+    mHomeMenuUnseen = false;
+    homeAheadBegin();
+    mAhead.opened();
+    mHomeAheadDone = false;
 }
 
 // initPs3Menu's pre-warm, a part at a time: a root row of the static tree with all below it, then a
@@ -2949,6 +2952,7 @@ void NanoMenu::openQuickPowerMenu() {
     }
     esdeOverlayCloseAll();   // the ES-DE media viewer / game information would hide it
     mAppsReturn = QsReturn(); mAppsSummoned = false;
+    homePressNote(uptimeMillis(), "the power hold");
     ps3MenuNow();
     int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
     if (quickIdx < 0 || quickIdx >= (int)mPs3Cats.size()) return;

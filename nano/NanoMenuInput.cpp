@@ -2513,7 +2513,7 @@ void NanoMenu::quickMenuButtonReleased() {
         if (mPs3DlgActive || mPs3OptActive) return;   // a dialog that must stay up
     }
     if (ndsInModal()) return;
-    homePressNote();
+    if (!quickMenuOpen()) homePressNote(lastEventMs(), "the key's release");
     toggleQuickMenu();
 }
 
@@ -3887,6 +3887,8 @@ void NanoMenu::pollInput() {
             }
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
+            if (!mKeyReplaying)     // a replayed key goes by the event that made it
+                mLastEventStampMs = (int64_t)ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
             if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
                 menuSummon(ev.code);
                 continue;
