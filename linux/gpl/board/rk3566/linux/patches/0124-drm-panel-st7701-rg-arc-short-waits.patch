@@ -1,0 +1,180 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1S-KERNEL, boot plan step 2.6, 2026-12-28) against linux-7.3.5; off without its parameter
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm/panel: st7701: RG Arc: short waits when the supply was off
+
+The driver wakes the RG Arc's panel with 495 ms of fixed waits, sends sleep
+out twice and resets it by hardware and by command. That is right for a panel
+whose state is not known. When its supply was off, the hardware reset leaves
+it in sleep mode with its defaults, so the settings can go in at once and one
+sleep out is enough: 20 ms after power, 10 after reset, 120 after sleep out.
+
+panel_sitronix_st7701.rg_arc_short_waits=1 turns this on, for that panel only
+and only when the supply was off. It is off by default: the times are not from
+a data sheet, and a panel woken too fast stays black without anyone in the
+system noticing. rg_arc_short_ms has the three waits. Both files in
+/sys/module/panel_sitronix_st7701/parameters can be written while the system
+runs, and the next wake-up of the panel follows them.
+
+---
+diff --git a/drivers/gpu/drm/panel/panel-sitronix-st7701.c b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+--- a/drivers/gpu/drm/panel/panel-sitronix-st7701.c
++++ b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+@@ -106,10 +106,11 @@ struct st7701;
+ struct st7701_panel_desc {
+ 	const struct drm_display_mode *mode;
+ 	unsigned int lanes;
+ 	enum mipi_dsi_pixel_format format;
+ 	unsigned int panel_sleep_delay;
++	bool can_wake_fast;	/* rg_arc_short_waits is for this panel */
+ 
+ 	/* TFT matrix driver configuration, panel specific. */
+ 	const u8	pv_gamma[16];	/* Positive voltage gamma control */
+ 	const u8	nv_gamma[16];	/* Negative voltage gamma control */
+ 	const u8	nlinv;		/* Inversion selection */
+@@ -137,16 +138,31 @@ struct st7701 {
+ 	const struct st7701_panel_desc *desc;
+ 
+ 	struct regulator_bulk_data supplies[2];
+ 	struct gpio_desc *reset;
+ 	unsigned int sleep_delay;
++	bool wake_fast;			/* this wake-up is a short one */
++	unsigned int sleep_out_ms;	/* the RG Arc's wait at its end */
+ 	enum drm_panel_orientation orientation;
+ 
+ 	int (*write_command)(struct st7701 *st7701, u8 cmd, const u8 *seq,
+ 			     size_t len);
+ };
+ 
++/*
++ * The RG Arc's panel, woken without the waits that are only for a panel whose
++ * state is not known. Off, because the times are not from its data sheet. Both
++ * can be changed while the system runs and count from the next wake-up on.
++ */
++static bool rg_arc_short_waits;
++module_param(rg_arc_short_waits, bool, 0644);
++MODULE_PARM_DESC(rg_arc_short_waits, "RG Arc: shorter waits when the panel's supply was off (default: off)");
++
++static unsigned int rg_arc_short_ms[] = { 20, 10, 120 };
++module_param_array(rg_arc_short_ms, uint, NULL, 0644);
++MODULE_PARM_DESC(rg_arc_short_ms, "RG Arc: the shorter waits after power, reset and sleep out, in ms (default: 20,10,120)");
++
+ static inline struct st7701 *panel_to_st7701(struct drm_panel *panel)
+ {
+ 	return container_of(panel, struct st7701, panel);
+ }
+ 
+@@ -210,18 +226,25 @@ static void st7701_init_sequence(struct st7701 *st7701)
+ 	const struct st7701_panel_desc *desc = st7701->desc;
+ 	const struct drm_display_mode *mode = desc->mode;
+ 	const u8 linecount8 = mode->vdisplay / 8;
+ 	const u8 linecountrem2 = (mode->vdisplay % 8) / 2;
+ 
+-	ST7701_WRITE(st7701, MIPI_DCS_SOFT_RESET, 0x00);
++	/*
++	 * After power-on and a hardware reset the panel has its defaults and is
++	 * in sleep mode: its settings go in as it is, and gip_sequence() sends
++	 * the one sleep out.
++	 */
++	if (!st7701->wake_fast) {
++		ST7701_WRITE(st7701, MIPI_DCS_SOFT_RESET, 0x00);
+ 
+-	/* We need to wait 5ms before sending new commands */
+-	msleep(5);
++		/* We need to wait 5ms before sending new commands */
++		msleep(5);
+ 
+-	ST7701_WRITE(st7701, MIPI_DCS_EXIT_SLEEP_MODE, 0x00);
++		ST7701_WRITE(st7701, MIPI_DCS_EXIT_SLEEP_MODE, 0x00);
+ 
+-	msleep(st7701->sleep_delay);
++		msleep(st7701->sleep_delay);
++	}
+ 
+ 	/* Command2, BK0 */
+ 	st7701_switch_cmd_bkx(st7701, true, 0);
+ 
+ 	st7701->write_command(st7701, ST7701_CMD2_BK0_PVGAMCTRL, desc->pv_gamma,
+@@ -467,11 +490,11 @@ static void rg_arc_gip_sequence(struct st7701 *st7701)
+ 	ST7701_WRITE(st7701, 0xEF, 0x08, 0x08, 0x08, 0x45, 0x3F, 0x54);
+ 	st7701_switch_cmd_bkx(st7701, false, 0);
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_ADDRESS_MODE, 0x17);
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_PIXEL_FORMAT, 0x77);
+ 	ST7701_WRITE(st7701, MIPI_DCS_EXIT_SLEEP_MODE, 0x00);
+-	msleep(120);
++	msleep(st7701->sleep_out_ms);
+ }
+ 
+ static void rg28xx_gip_sequence(struct st7701 *st7701)
+ {
+ 	st7701_switch_cmd_bkx(st7701, true, 3);
+@@ -541,25 +564,55 @@ static void wf40eswaa6mnn0_gip_sequence(struct st7701 *st7701)
+ 	ST7701_WRITE(st7701, 0xED, 0xAB, 0x89, 0x76, 0x54, 0x02, 0xFF, 0xFF,
+ 		   0xFF, 0xFF, 0xFF, 0xFF, 0x20, 0x45, 0x67, 0x98, 0xBA);
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_ADDRESS_MODE, 0);
+ }
+ 
++/*
++ * A supply that is on, or that does not say, means a panel that may be awake:
++ * it needs the long waits. To be asked before the supplies are switched on.
++ */
++static bool st7701_can_wake_fast(struct st7701 *st7701)
++{
++	int i;
++
++	if (!st7701->desc->can_wake_fast || !READ_ONCE(rg_arc_short_waits))
++		return false;
++
++	for (i = 0; i < ARRAY_SIZE(st7701->supplies); i++)
++		if (regulator_is_enabled(st7701->supplies[i].consumer))
++			return false;
++
++	return true;
++}
++
+ static int st7701_prepare(struct drm_panel *panel)
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
++	unsigned int power_ms = 20, reset_ms = 150;
+ 	int ret;
+ 
++	st7701->sleep_out_ms = 120;
++	st7701->wake_fast = st7701_can_wake_fast(st7701);
++	if (st7701->wake_fast) {
++		/* A slip in the numbers must not hold the picture up for long */
++		power_ms = min(READ_ONCE(rg_arc_short_ms[0]), 500U);
++		reset_ms = min(READ_ONCE(rg_arc_short_ms[1]), 500U);
++		st7701->sleep_out_ms = min(READ_ONCE(rg_arc_short_ms[2]), 500U);
++		dev_info(panel->dev, "short waits: %u, %u and %u ms\n",
++			 power_ms, reset_ms, st7701->sleep_out_ms);
++	}
++
+ 	gpiod_set_value(st7701->reset, 0);
+ 
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(st7701->supplies),
+ 				    st7701->supplies);
+ 	if (ret < 0)
+ 		return ret;
+-	msleep(20);
++	msleep(power_ms);
+ 
+ 	gpiod_set_value(st7701->reset, 1);
+-	msleep(150);
++	msleep(reset_ms);
+ 
+ 	st7701_init_sequence(st7701);
+ 
+ 	if (st7701->desc->gip_sequence)
+ 		st7701->desc->gip_sequence(st7701);
+@@ -981,10 +1034,11 @@ static const struct drm_display_mode rg_arc_mode = {
+ static const struct st7701_panel_desc rg_arc_desc = {
+ 	.mode = &rg_arc_mode,
+ 	.lanes = 2,
+ 	.format = MIPI_DSI_FMT_RGB888,
+ 	.panel_sleep_delay = 80,
++	.can_wake_fast = true,
+ 
+ 	.pv_gamma = {
+ 		CFIELD_PREP(ST7701_CMD2_BK0_GAMCTRL_AJ_MASK, 0x01) |
+ 		CFIELD_PREP(ST7701_CMD2_BK0_GAMCTRL_VC0_MASK, 0),
+ 		CFIELD_PREP(ST7701_CMD2_BK0_GAMCTRL_AJ_MASK, 0) |

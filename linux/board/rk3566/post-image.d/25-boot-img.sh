@@ -30,9 +30,11 @@ DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops 
 # the "#" off a line here and commit; a card made without it is as before. The first runs the
 # power chip's bus at 400 kHz, only to compare the chips' registers and voltages with those of
 # a card without it. The second makes the boot slot's first tuning sweep fail (2: the full one
-# after it too), and the card must start all the same.
+# after it too), and the card must start all the same. The third wakes the RG Arc's panel with
+# short waits, for the filmed test (patch 0124).
 #DEV_BOOTARGS="$DEV_BOOTARGS i2c_rk3x.bus_hz=400000"
 #DEV_BOOTARGS="$DEV_BOOTARGS dw_mmc_rockchip.fail_sweeps=1"
+#DEV_BOOTARGS="$DEV_BOOTARGS panel_sitronix_st7701.rg_arc_short_waits=1"
 
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do

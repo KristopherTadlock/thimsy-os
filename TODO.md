@@ -37,7 +37,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 6. Sharp bilinear (owner54-6): after the update, go to the home once, then `adb shell ls /sdcard/GammaShader/thimsy` lists the two presets and `shaders/`. YabaSanshiro 2: Settings shows Filter Custom shader with sharp-bilinear-simple.glslp, and a game is sharp (log: `adb logcat -s yabause | grep "Thimsy: custom shader"`). RetroArch: a game shows the shader (Quick Menu > Shaders lists the global preset); turn shaders off and back at the home: they stay off. Dolphin: Graphics > Enhancements > Output Resampling is Sharp Bilinear. PPSSPP: the post-processing shader is Sharp Bilinear Upscaler. Joey64: Video > Shader is Sharp pixels. WatermelonDS: the picture uses Thimsy's sharp-bilinear (frame rate as before: the no-performance-regression check of dslayout53-5). Change one in an app, go home and back: it stays.
 - [ ] 7. YabaSanshiro 2 build 7 after an Update (owner54-7): from a Cube with build 6, Update, go to the home and wait a minute. Pass: `adb logcat -d -s NanoMenu | grep "apps:"` says it was brought to the image's build; `adb shell dumpsys package org.devmiyax.yabasanshioro2 | grep -E "versionName|lastUpdateTime"` shows a new lastUpdateTime; its saves and settings are kept; its list plays every game.
 
-## BOOT-1S, the kernel (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-KERNEL-1 to 4): host-tested and compiled, not started on a device
+## BOOT-1S, the kernel (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-KERNEL-1 to 5): host-tested and compiled, not started on a device
 
 - [ ] CU-BOOT-1S-KERNEL-1, once per model: pair a Bluetooth controller, join a WPA3 network, open an encrypted share, `mount -t btrfs` a drive by hand, start a PortMaster game and Syncthing.
 - [ ] CU-BOOT-1S-KERNEL-2, a start's `dmesg`: "Waited N ms for the pads' voltage" once at most, one "Successfully tuned phase" for the boot slot, no "All phases bad" and no "The quick sweep failed". Compare the phase and the time of `/init` with the start before.
@@ -45,6 +45,8 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-BOOT-1S-KERNEL-2, at least four makes of card: 10 cold starts, 20 sleeps and 10 restarts each, with the card's full read speed and no mmc error; one series with a cold device. On an RG ARC-D, an RG ARC-S and an RG353.
 - [ ] CU-BOOT-1S-KERNEL-4: cards with `dw_mmc_rockchip.fail_sweeps=1` and `=2` start all the same; with 2 the log says "50 MHz without tuning".
 - [ ] CU-BOOT-1S-KERNEL-3, per model, before any card gets it: with `i2c_rk3x.bus_hz=400000`, 20 cold starts and 20 sleeps with no bus error, and the same RK817 and CPU regulator registers and voltages as without it.
+- [ ] CU-BOOT-1S-KERNEL-5, filmed, on an RG ARC-D and an RG ARC-S, also with a cold unit: a card with `panel_sitronix_st7701.rg_arc_short_waits=1` (25-boot-img.sh), 30 cold starts, 30 wake-ups from sleep and 10 forced crashes, each with a right picture. `dmesg` says "short waits: 20, 10 and 120 ms" at each wake-up; if it does not, the supply was on.
+- [ ] CU-BOOT-1S-KERNEL-5: write 0 to `/sys/module/panel_sitronix_st7701/parameters/rg_arc_short_waits` while the system runs; the next sleep and wake-up has no such line.
 
 ## RG ARC-D, after its second run (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-7 to 14)
 

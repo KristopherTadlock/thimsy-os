@@ -4800,7 +4800,7 @@ The owner wants the RK3566 start under 1.5 s, the less risky steps first. These 
 
 ## BOOT-1S, the kernel (2026-12-28)
 
-CU-BOOT-1S-KERNEL: steps 1.2 and 1.4 of the plan for a menu 1 s after the boot loader. Host-tested and compiled, not started on a device. No saving below is measured as a saving: where it says [measured], the time the part takes today was read from the RG ARC-D's logs.
+CU-BOOT-1S-KERNEL: steps 1.2 and 1.4 and the kernel's part of 2.6 of the plan for a menu 1 s after the boot loader. Host-tested and compiled, not started on a device. No saving below is measured as a saving: where it says [measured], the time the part takes today was read from the RG ARC-D's logs.
 
 - **CU-BOOT-1S-KERNEL-1, small waits out of the kernel (`linux.d/boot-small.fragment`).**
   - *Random generator for certified systems and its self test:* off, 69 ms [measured]. It serves FIPS 140 only. Without `fips=1` the kernel's own users (Bluetooth pairing's keys, the network's ciphers) take `get_random_bytes()` with or without it, and programs take `getrandom()`. The ciphers for WPA3, Bluetooth and encrypted shares stay built in; a test holds the list.
@@ -4817,3 +4817,8 @@ CU-BOOT-1S-KERNEL: steps 1.2 and 1.4 of the plan for a menu 1 s after the boot l
   - *Way back:* without 0123 all three are off. 0121 does not apply without 0120, on purpose: every start would end in the slower mode.
 - **CU-BOOT-1S-KERNEL-3, the power chip's bus stays at 100 kHz, with a word for a test card (patch 0122).** As in U-Boot (CU-BOOT-1500-LOADER-3): a wrong bit is acknowledged like a right one, and the CPU's regulator is on this bus. `i2c_rk3x.bus_hz=400000` on the kernel's command line turns it on; `25-boot-img.sh` has the line for a test card, commented out. Worth about 90 ms [measured elsewhere, by FlipBase]. A board that has been checked gets the speed in its device tree. There is no fall back to 100 kHz after errors: a check must see them.
 - **CU-BOOT-1S-KERNEL-4, forced failures.** `dw_mmc_rockchip.fail_sweeps=1` makes the quick sweep fail and `=2` the full one after it too. Both are for test cards and must still end in a start.
+- **CU-BOOT-1S-KERNEL-5, short waits for the RG Arc's panel, off (patch 0124, the kernel's part of step 2.6).** The driver wakes the panel with 495 ms of fixed waits, two resets and two sleep outs [read in source]. With `rg_arc_short_waits` on, and only when the panel's supply was off, it is 20 ms after power, 10 after reset, the settings, one sleep out and 120 ms: the panel is lit about 340 ms sooner [arithmetic, not measured].
+  - *Off by default:* the times are not from a data sheet, and a black panel tells nobody. They go on after the filmed test.
+  - *A supply that is on, or does not say:* the long waits, since the panel may be awake.
+  - *Changeable while the system runs:* `rg_arc_short_waits` and `rg_arc_short_ms` in `/sys/module/panel_sitronix_st7701/parameters`, for the next wake-up. That is what the way back without a picture (a held key) will use; that part, the question on the trial start and Nano's skipped first frame are not in this patch.
+  - *Only the RG Arc's panel:* the driver's other panels keep their waits, switch or no switch.
