@@ -1,0 +1,671 @@
+SPDX-License-Identifier: MIT
+Thimsy-Provenance: written for Thimsy (2026-12-29) against jtothebell/fake-08 814991a2; docs/linux/DECISIONS.md CU-PICO8-STATES
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] save states hold the whole cart, or fail
+
+Since 47c48ad (January 2024) the call that tells eris which functions
+belong to the API is commented out. Saving the cart's Lua state then stops
+at the first C function, nobody hears of it, and the state holds the memory
+and the music alone. Loading one shows the old picture for a frame, and the
+cart goes on from where it was.
+
+- Call eris.init_persist_all again. The API's functions go by their names,
+  not by their places in a sorted list.
+- Keep the garbage collector still while a state is read: eris links
+  unfinished functions, which a step of the collector would free.
+- Point the registry at the restored globals, and save the cart's own lines
+  of the pause menu.
+- Save the rest of what a cart can see: the whole sound state, the frame
+  counter behind time(), the open pause menu and the cartdata names.
+- Start a waiting cart before a state is loaded or saved. It used to start
+  with the first frame and wiped a state that was loaded before.
+- retro_serialize and retro_unserialize say when they fail, and why in the
+  log. A state that cannot be read leaves the running cart alone. States of
+  version 1 are refused.
+- Room for 2 MB of Lua state (it was 1 MB, with no check).
+
+Upstream: not sent. Its open pull request 288 repairs the first three points
+in its own way; take this patch out when a release has them all.
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+diff --git a/platform/libretro/libretro.cpp b/platform/libretro/libretro.cpp
+index 589d4f2..43760af 100644
+--- a/platform/libretro/libretro.cpp
++++ b/platform/libretro/libretro.cpp
+@@ -1,6 +1,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <array>
++#include <type_traits>
+ 
+ #include "libretro.h"
+ #include "libretro_core_options.h"
+@@ -508,230 +509,122 @@ EXPORT void retro_run()
+     frame++;
+ }
+ 
+-//lua memory is 2 MB in size. 1 MB enough for non-globals?
+-//https://www.lexaloffle.com/dl/docs/pico-8_manual.html
+-//section 6.7: Memory
+-#define LUASTATEBUFFSIZE 1024*1024
+-char luaStateBuffer[LUASTATEBUFFSIZE];
++// A save state: the header, then the four parts, each behind its size.
++//  - the cart's Lua state (eris), without which only the picture would come back
++//  - the memory
++//  - the sound
++//  - the rest of the VM
++// Version 1 states hold no Lua state, or one of another build, and are refused.
++#define LUASTATEBUFFSIZE (2 * 1024 * 1024)
++#define SAVE_STATE_HEADER_SIZE 4
++static const char saveStateHeader[SAVE_STATE_HEADER_SIZE] = {'f', '8', 0, 2};
++
++static_assert(std::is_trivially_copyable<audioState_t>::value, "the sound's state is copied as it is");
+ 
+ EXPORT size_t retro_serialize_size()
+ {
+-    return 
+-    //header
+-    4 + 
+-    //size plus ram state
+-    sizeof(size_t) + sizeof(PicoRam) + 
+-    //size plus audio state
+-    sizeof(size_t) + sizeof(audioState_t) + 
+-    //size plus lua state
+-    sizeof(size_t) + LUASTATEBUFFSIZE;
++    return SAVE_STATE_HEADER_SIZE + 4 * sizeof(size_t) +
++        LUASTATEBUFFSIZE + sizeof(PicoRam) + sizeof(audioState_t) + sizeof(vmSessionState_t);
+ }
+ 
+-#define SAVE_STATE_HEADER_SIZE 4
+-
+-EXPORT bool retro_serialize(void *data, size_t size)
++static char* putStatePart(char* to, const void* part, size_t size)
+ {
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "retro_serialize. Checking size\n");
+-    }
+-    const size_t expectedSize = retro_serialize_size();
+-    if (size > expectedSize) {
+-        size = expectedSize;
+-    }
+-    else if (size < expectedSize) {
+-        return false;
+-    }
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "got size %d\n", size);
+-    }
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "setting up lua state buffer\n");
+-    }
+-    char headerBuffer[SAVE_STATE_HEADER_SIZE] = {'f', '8', 0, 1};
+-    memcpy((char*)data, &headerBuffer, SAVE_STATE_HEADER_SIZE);
+-    
+-    memset(luaStateBuffer, 0, LUASTATEBUFFSIZE);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "serializing lua state\n");
+-    }
+-    size_t offset = SAVE_STATE_HEADER_SIZE;
+-    size_t luaStateSize = _vm->serializeLuaState(luaStateBuffer);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying lua state size to buffer\n");
+-    }
+-    memcpy(((char*)data + offset), &luaStateSize, sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying lua state to buffer\n");
+-    }
+-
+-    memcpy(((char*)data + offset), luaStateBuffer, luaStateSize);
+-    offset += luaStateSize;
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying pico 8 memory to buffer\n");
+-    }
+-
+-    size_t picoRamSize = sizeof(PicoRam);
+-    memcpy(((char*)data + offset), &picoRamSize, sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    memcpy(((char*)data + offset), _memory->data, sizeof(PicoRam));
+-    offset += sizeof(PicoRam);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying audio state size to buffer\n");
+-    }
+-
+-    size_t musicChannelSize = sizeof(musicChannel);
+-    memcpy(((char*)data + offset), &musicChannelSize, sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    memcpy(((char*)data + offset), &_audio->getAudioState()->_musicChannel, sizeof(musicChannel));
+-    offset += sizeof(musicChannel);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "returning true\n");
+-    }
+-
+-    return true;
++    memcpy(to, &size, sizeof(size_t));
++    memcpy(to + sizeof(size_t), part, size);
++    return to + sizeof(size_t) + size;
+ }
+ 
+-
+-bool deserialize_legacy(const void *data, size_t size) {
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY lua deserialize LEGACY\n");
+-    }
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY setting up lua state buffer\n");
++// The next part, or null when the state ends before it does.
++static const char* getStatePart(const char** from, const char* end, size_t* size)
++{
++    if ((size_t)(end - *from) < sizeof(size_t)) {
++        return nullptr;
+     }
+-    memset(luaStateBuffer, 0, LUASTATEBUFFSIZE);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY copying lua state from buffer to var\n");
+-    }
+-    size_t offset = 0;
+-    size_t luaStateSize;
+-    memcpy(&luaStateSize, ((char*)data + offset),  sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY got lua state size %d\n", luaStateSize);
++    memcpy(size, *from, sizeof(size_t));
++    *from += sizeof(size_t);
++    if ((size_t)(end - *from) < *size) {
++        return nullptr;
+     }
++    const char* part = *from;
++    *from += *size;
++    return part;
++}
+ 
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY copying lua state\n");
++EXPORT bool retro_serialize(void *data, size_t size)
++{
++    if (size < retro_serialize_size()) {
++        return false;
+     }
++    // A cart starts with its first frame: until then there is only the shell.
++    _vm->StartQueuedCart();
+ 
+-    memcpy(luaStateBuffer, ((char*)data + offset), luaStateSize);
+-    offset += luaStateSize;
++    memset(data, 0, size);
++    char* to = (char*)data;
++    memcpy(to, saveStateHeader, SAVE_STATE_HEADER_SIZE);
++    to += SAVE_STATE_HEADER_SIZE;
+ 
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY deserializing lua state\n");
+-    }
+-    _vm->deserializeLuaState(luaStateBuffer, luaStateSize);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY copying pico 8 memory\n");
++    size_t luaStateSize = _vm->serializeLuaState(to + sizeof(size_t), LUASTATEBUFFSIZE);
++    if (luaStateSize == 0) {
++        if (log_cb) {
++            log_cb(RETRO_LOG_ERROR, "the cart cannot be saved: %s\n", _vm->getStateError().c_str());
++        }
++        return false;
+     }
++    memcpy(to, &luaStateSize, sizeof(size_t));
++    to += sizeof(size_t) + luaStateSize;
+ 
+-    memcpy(_memory->data, ((char*)data + offset), sizeof(PicoRam));
+-    offset += sizeof(PicoRam);
++    to = putStatePart(to, _memory->data, sizeof(PicoRam));
++    to = putStatePart(to, _audio->getAudioState(), sizeof(audioState_t));
+ 
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "LEGACY copying audio state\n");
+-    }
++    vmSessionState_t session;
++    _vm->getSessionState(&session);
++    putStatePart(to, &session, sizeof(session));
+ 
+-    memcpy(&_audio->getAudioState()->_musicChannel, ((char*)data + offset), sizeof(musicChannel));
+-    offset += sizeof(audioState_t);
+-    
+     return true;
+ }
+ 
+-
+ EXPORT bool retro_unserialize(const void *data, size_t size)
+ {
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "lua deserialize\n");
+-    }
++    const char* from = (const char*)data;
++    const char* end = from + size;
+ 
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "setting up lua state buffer\n");
+-    }
+-    memset(luaStateBuffer, 0, LUASTATEBUFFSIZE);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying lua state from buffer to var\n");
+-    }
+-    //read header
+-    char headerBuffer[SAVE_STATE_HEADER_SIZE];
+-    memcpy(&headerBuffer, data, SAVE_STATE_HEADER_SIZE);
+-    bool legacy = true;
+-    if (headerBuffer[0] == 'f' && headerBuffer[1] == '8') {
+-        legacy = false;
+-    }
+-
+-    if (legacy) {
+-        return deserialize_legacy(data, size);
+-    }
+-
+-    size_t offset = SAVE_STATE_HEADER_SIZE;
+-    size_t luaStateSize;
+-    memcpy(&luaStateSize, ((char*)data + offset),  sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "got lua state size %d\n", luaStateSize);
+-    }
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying lua state\n");
+-    }
+-
+-    memcpy(luaStateBuffer, ((char*)data + offset), luaStateSize);
+-    offset += luaStateSize;
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "deserializing lua state\n");
+-    }
+-    _vm->deserializeLuaState(luaStateBuffer, luaStateSize);
+-
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying pico 8 memory\n");
++    if (size < SAVE_STATE_HEADER_SIZE || memcmp(from, saveStateHeader, SAVE_STATE_HEADER_SIZE) != 0) {
++        if (log_cb) {
++            log_cb(RETRO_LOG_WARN, "the save state is not one that holds the whole game\n");
++        }
++        return false;
+     }
+-
+-    size_t picoRamSize;
+-    memcpy(&picoRamSize, ((char*)data + offset),  sizeof(size_t));
+-    offset += sizeof(size_t);
+-
+-    if (picoRamSize != sizeof(PicoRam)) {
+-        log_cb(RETRO_LOG_WARN, "mismatch in expected PicoRam size\n");
++    from += SAVE_STATE_HEADER_SIZE;
++
++    size_t luaSize, ramSize, audioSize, sessionSize;
++    const char* lua = getStatePart(&from, end, &luaSize);
++    const char* ram = lua ? getStatePart(&from, end, &ramSize) : nullptr;
++    const char* audio = ram ? getStatePart(&from, end, &audioSize) : nullptr;
++    const char* sessionPart = audio ? getStatePart(&from, end, &sessionSize) : nullptr;
++    if (sessionPart == nullptr || ramSize != sizeof(PicoRam) ||
++        audioSize != sizeof(audioState_t) || sessionSize != sizeof(vmSessionState_t)) {
++        if (log_cb) {
++            log_cb(RETRO_LOG_WARN, "the save state is damaged or of another build\n");
++        }
++        return false;
+     }
+ 
+-    memcpy(_memory->data, ((char*)data + offset), picoRamSize);
+-    offset += picoRamSize;
++    // A cart that starts after this would replace what is loaded here.
++    _vm->StartQueuedCart();
+ 
+-    if (log_cb) {
+-        log_cb(RETRO_LOG_INFO, "copying audio state\n");
++    if (!_vm->deserializeLuaState(lua, luaSize)) {
++        if (log_cb) {
++            log_cb(RETRO_LOG_ERROR, "the cart cannot be loaded: %s\n", _vm->getStateError().c_str());
++        }
++        return false;
+     }
++    memcpy(_memory->data, ram, sizeof(PicoRam));
++    memcpy(_audio->getAudioState(), audio, sizeof(audioState_t));
+ 
+-    size_t musicChannelSize;
+-    memcpy(&musicChannelSize, ((char*)data + offset),  sizeof(size_t));
+-    offset += sizeof(size_t);
++    vmSessionState_t session;
++    memcpy(&session, sessionPart, sizeof(session));
++    _vm->setSessionState(&session);
+ 
+-    if (musicChannelSize != sizeof(musicChannel)) {
+-        log_cb(RETRO_LOG_WARN, "mismatch in expected music channel size\n");
+-    }
+-
+-    memcpy(&_audio->getAudioState()->_musicChannel, ((char*)data + offset), musicChannelSize);
+-    offset += musicChannelSize;
+-    
+     return true;
+ }
+ 
+diff --git a/source/p8GlobalLuaFunctions.h b/source/p8GlobalLuaFunctions.h
+index 3158b96..5ac3d0b 100644
+--- a/source/p8GlobalLuaFunctions.h
++++ b/source/p8GlobalLuaFunctions.h
+@@ -350,17 +350,25 @@ eris.init_persist_all = function()
+     keyset[n]=k
+   end
+   table.sort(keyset)
+-  local i=0
++  -- The names stand for the API's functions in a state: their places in the list change with
++  -- every function that a new version adds.
+   for i=1,n do
+     local k=keyset[i]
+     local v=_G[k]
+-    eris.perm[v] = i
+-    eris.unperm[i] = v
++    eris.perm[v] = k
++    eris.unperm[k] = v
+     eris.original_G[k] = v
+   end
++  -- ipairs' iterator, for a cart that is in the middle of such a loop
++  local iter = ipairs({})
++  if not eris.perm[iter] then
++    eris.perm[iter] = "ipairs iterator"
++    eris.unperm["ipairs iterator"] = iter
++  end
+ end
+ 
+ eris.persist_all = function()
++  if (__cart_sandbox == nil) error("no cart is running")
+   local new_symbols = {}
+   for k,v in pairs(_G) do
+     if eris.original_G[k] != v then
+@@ -368,14 +376,26 @@ eris.persist_all = function()
+     end
+   end
+ 
+-  return eris.persist(eris.perm, new_symbols)
++  -- the cart's own lines of the pause menu; their callbacks belong to the cart
++  local menu = {}
++  for i=1,8 do
++    local item = __f08_menu_items[i]
++    if (item) menu[i] = {item[1], item[2]}
++  end
++
++  return eris.persist(eris.perm, {symbols = new_symbols, menu = menu})
+ end
+ 
+ eris.restore_all = function(persisted)
+-  local new_symbols = eris.unpersist(eris.unperm, persisted)
+-  for k,v in pairs(new_symbols) do
++  local state = eris.unpersist(eris.unperm, persisted)
++  for k,v in pairs(state.symbols) do
+     _G[k] = v
+   end
++  for i=1,8 do
++    __f08_menu_items[i] = state.menu[i]
++  end
++  -- The VM finds the cart's globals here when the cart has changed _ENV.
++  rawset(debug.getregistry(), "__PICO8_SANDBOX", __cart_sandbox)
+ end
+ 
+ function __z8_strlen(s)
+diff --git a/source/vm.cpp b/source/vm.cpp
+index 63a6a63..93279a5 100644
+--- a/source/vm.cpp
++++ b/source/vm.cpp
+@@ -171,18 +171,17 @@ bool _initializeLuaState(lua_State* luaState) {
+     // we call this function to establish the default global state of things not to save in the save state
+     // needs to be called after globals are loaded but before the cart is run, or _init is called
+     //TODO: move these calls to the glue code?
+-    // lua_getglobal(luaState, "eris");
+-	// lua_getfield(luaState, -1, "init_persist_all");
++    lua_getglobal(luaState, "eris");
++    lua_getfield(luaState, -1, "init_persist_all");
+ 
+-    // if (lua_pcall(luaState, 0, 0, 0)){
+-    //     Logger_Write("Error setting up lua persistence: %s\n", lua_tostring(luaState, -1));
+-    //     lua_pop(luaState, 1);
+-    //     return false;
+-    // }
+-
+-    // //pop the eris.init_persist_all fuction off the stack now that we're done with it
+-    // lua_pop(luaState, 1);
++    if (lua_pcall(luaState, 0, 0, 0)){
++        Logger_Write("Error setting up lua persistence: %s\n", lua_tostring(luaState, -1));
++        lua_pop(luaState, 2);
++        return false;
++    }
+ 
++    //pop the eris table
++    lua_pop(luaState, 1);
+ 
+     return true;
+ }
+@@ -611,6 +610,31 @@ void Vm::deserializeCartDataToMemory(std::string cartDataStr) {
+     }
+ }
+ 
++void Vm::StartQueuedCart(){
++    // Process any queued cart change (from reset, load, etc.)
++    if (_cartChangeQueued) {
++        Logger_Write("Processing cart change, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
++        _prevCartKey = CurrentCartFilename();
++        if (_nextCartSize > 0){
++            LoadCart(_nextCartData, _nextCartSize);
++        }
++        else {
++            LoadCart(_nextCartKey);
++        }
++        // Only run if cart loaded successfully (has Lua code)
++        if (_loadedCart && !_loadedCart->LuaString.empty()) {
++            Logger_Write("Before vm_run, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
++            vm_run();
++            Logger_Write("After vm_run, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
++        }
++        else {
++            Logger_Write("Cart load failed, not running vm_run()\n");
++            // Clear cart change queue to prevent infinite retry loop
++            _cartChangeQueued = false;
++        }
++    }
++}
++
+ bool Vm::Step(){
+     _picoFrameCount++;
+     bool ret = false;
+@@ -638,28 +662,7 @@ bool Vm::Step(){
+     }
+     lua_pop(_luaState, 1);
+ 
+-    // Process any queued cart change (from reset, load, etc.)
+-    if (_cartChangeQueued) {
+-        Logger_Write("Processing cart change, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
+-        _prevCartKey = CurrentCartFilename();
+-        if (_nextCartSize > 0){
+-            LoadCart(_nextCartData, _nextCartSize);
+-        }
+-        else {
+-            LoadCart(_nextCartKey);
+-        }
+-        // Only run if cart loaded successfully (has Lua code)
+-        if (_loadedCart && !_loadedCart->LuaString.empty()) {
+-            Logger_Write("Before vm_run, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
+-            vm_run();
+-            Logger_Write("After vm_run, _pauseMenu = %s\n", _pauseMenu ? "true" : "false");
+-        }
+-        else {
+-            Logger_Write("Cart load failed, not running vm_run()\n");
+-            // Clear cart change queue to prevent infinite retry loop
+-            _cartChangeQueued = false;
+-        }
+-    }
++    StartQueuedCart();
+ 
+     return ret;
+ }
+@@ -1490,34 +1493,83 @@ std::string Vm::getLuaLine(string filename, int linenumber) {
+ }
+ 
+ 
+-size_t Vm::serializeLuaState(char* dest) {
++// Writes the cart's Lua state, or returns 0 when it cannot be saved or is larger than capacity.
++size_t Vm::serializeLuaState(char* dest, size_t capacity) {
+     lua_getglobal(_luaState, "eris");
+-	lua_getfield(_luaState, -1, "persist_all");
++    lua_getfield(_luaState, -1, "persist_all");
+ 
+-	if (lua_pcall(_luaState, 0, 1, 0) != 0) {
+-		std::string e = lua_tostring(_luaState, -1);
+-		lua_pop(_luaState, 1);
+-		return 0;
+-	}
++    if (lua_pcall(_luaState, 0, 1, 0) != LUA_OK) {
++        const char* message = lua_tostring(_luaState, -1);
++        _stateError = message ? message : "?";
++        lua_pop(_luaState, 2);
++        return 0;
++    }
+ 
+-	size_t len;
+-	const char* result = lua_tolstring(_luaState, -1, &len);
+-    memcpy(dest, result, len);
+-	lua_pop(_luaState, 2);
++    size_t len = 0;
++    const char* result = lua_tolstring(_luaState, -1, &len);
++    if (result == nullptr || len > capacity) {
++        _stateError = std::to_string(len) + " bytes are more than a state has room for";
++        len = 0;
++    }
++    else {
++        memcpy(dest, result, len);
++    }
++    lua_pop(_luaState, 2);
+ 
+     return len;
+ }
+ 
+-void Vm::deserializeLuaState(const char* src, size_t len) {
++// False when the state cannot be read; the running cart is then as it was.
++bool Vm::deserializeLuaState(const char* src, size_t len) {
++    // eris hangs unfinished functions into objects that the incremental collector may have
++    // marked already, and a step of it in between would free them.
++    lua_gc(_luaState, LUA_GCSTOP, 0);
++
+     lua_getglobal(_luaState, "eris");
+-	lua_getfield(_luaState, -1, "restore_all");
+-	lua_pushlstring(_luaState, src, len);
++    lua_getfield(_luaState, -1, "restore_all");
++    lua_pushlstring(_luaState, src, len);
+ 
+-	if (lua_pcall(_luaState, 1, 0, 0) != 0) {
+-		std::string e = lua_tostring(_luaState, -1);
+-		lua_pop(_luaState, 1);
+-		return;
+-	}
+-	lua_pop(_luaState, 1);
++    bool restored = lua_pcall(_luaState, 1, 0, 0) == LUA_OK;
++    if (!restored) {
++        const char* message = lua_tostring(_luaState, -1);
++        _stateError = message ? message : "?";
++        lua_pop(_luaState, 1);
++    }
++    lua_pop(_luaState, 1);
++
++    // The restart forgets what was allocated while it was stopped, so the old state goes now.
++    lua_gc(_luaState, LUA_GCRESTART, 0);
++    lua_gc(_luaState, LUA_GCCOLLECT, 0);
++
++    return restored;
+ }
+ 
++std::string Vm::getStateError() {
++    return _stateError;
++}
++
++void Vm::getSessionState(vmSessionState_t* state) {
++    memset(state, 0, sizeof(*state));
++    state->frameCount = _picoFrameCount;
++    state->paused = _pauseMenu ? 1 : 0;
++    memcpy(state->drawStateCopy, _drawStateCopy, sizeof(state->drawStateCopy));
++    state->cartdataKeyCount = _cartdataKeyCount;
++    for (int i = 0; i < _cartdataKeyCount; i++) {
++        _cartdataKeys[i].copy(state->cartdataKeys[i], sizeof(state->cartdataKeys[i]) - 1);
++    }
++    _currentCartdataKey.copy(state->currentCartdataKey, sizeof(state->currentCartdataKey) - 1);
++}
++
++void Vm::setSessionState(const vmSessionState_t* state) {
++    _picoFrameCount = state->frameCount;
++    _pauseMenu = state->paused != 0;
++    memcpy(_drawStateCopy, state->drawStateCopy, sizeof(_drawStateCopy));
++    _audio->setPaused(_pauseMenu);
++    _cartdataKeyCount = std::min(std::max((int)state->cartdataKeyCount, 0), 4);
++    for (int i = 0; i < _cartdataKeyCount; i++) {
++        _cartdataKeys[i] = std::string(state->cartdataKeys[i],
++            strnlen(state->cartdataKeys[i], sizeof(state->cartdataKeys[i])));
++    }
++    _currentCartdataKey = std::string(state->currentCartdataKey,
++        strnlen(state->currentCartdataKey, sizeof(state->currentCartdataKey)));
++}
+diff --git a/source/vm.h b/source/vm.h
+index 7206d7f..bd46ea8 100644
+--- a/source/vm.h
++++ b/source/vm.h
+@@ -18,6 +18,16 @@ using namespace std;
+ 
+ using namespace z8;
+ 
++// What a save state holds of the VM beside the cart's Lua state, the memory and the sound.
++struct vmSessionState_t {
++    int32_t frameCount;       // time() counts these
++    int32_t paused;           // the pause menu is open
++    uint8_t drawStateCopy[64];
++    int32_t cartdataKeyCount;
++    char cartdataKeys[4][65];
++    char currentCartdataKey[65];
++};
++
+ class Vm {
+     Host* _host;
+     PicoRam* _memory;
+@@ -47,6 +57,7 @@ class Vm {
+     size_t _nextCartSize;
+ 
+     string _cartLoadError;
++    string _stateError;
+ 
+     string _cartdataKeys[4];
+     int _cartdataKeyCount;
+@@ -79,6 +90,8 @@ class Vm {
+ 
+     // void UpdateAndDraw();
+     bool Step();
++    // Starts the cart that waits for the next frame (after a load or a reset), if one does.
++    void StartQueuedCart();
+ 
+     uint8_t* GetPicoInteralFb();
+     uint8_t* GetScreenPaletteMap();
+@@ -173,7 +186,11 @@ class Vm {
+     string getCartBreadcrumb();
+     string getCartParam();
+ 
+-    size_t serializeLuaState(char* dest);
+-    void deserializeLuaState(const char* src, size_t len);
++    size_t serializeLuaState(char* dest, size_t capacity);
++    bool deserializeLuaState(const char* src, size_t len);
++    void getSessionState(vmSessionState_t* state);
++    void setSessionState(const vmSessionState_t* state);
++    // Why the last save or load of a state failed.
++    std::string getStateError();
+ };
+ 
