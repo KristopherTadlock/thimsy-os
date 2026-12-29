@@ -307,6 +307,75 @@ class GptCheckTest(unittest.TestCase):
         self.assertFails(self.check(card_layout="rk3566-1"), "root is 1048576 bytes; the card layout rk3566-1 has 512 MiB")
         self.assertFails(self.check(card_layout="rk3566-test1g"), "has 1024 MiB")
 
+    # -- a new card's bundle (linux/docs/programs.md 2)
+
+    def bundled(self, *, start=GAMES + 8 * MIB_S, copy=3 << 20, total=None, content=b"tar" * 1000, guard_at=GAMES):
+        """An image with a guard and a bundle, and what bundle.conf says of them."""
+        content = content.ljust(2 << 20, b"\0")
+        ident = hashlib.sha256(content).hexdigest()
+        conf = {"bundle.start": start, "bundle.size": 3 << 20, "bundle.copy": copy, "bundle.id": ident}
+        text = "THIMSYCARD1\nbundle.start=%d\nbundle.size=%d\nbundle.id=%s\n" % (start, 3 << 20, ident)
+        write_image(self.img, None, start + 4 * MIB_S if total is None else total, fs={
+            DATA_END: fat12_boot_sector(), guard_at: text.encode().ljust(512, b"\0") + b"THIMSY NEW CARD\n" * 4064,
+            start: (b"THIMSYBUNDLE1\nid=%s\n" % ident.encode()).ljust(1 << 20, b"\0") + content})
+        return conf
+
+    def test_an_image_with_a_bundle(self):
+        self.assertEqual(self.check(bundle=self.bundled()).errors, [])
+        # Without --bundle the rules are as they were: such an image is too long.
+        self.assertFails(self.check(), "it must end 1 MiB after its last entry")
+
+    def test_a_bundle_missing_or_changed(self):
+        conf = self.bundled()
+        write_image(self.img, None, conf["bundle.start"] + 4 * MIB_S)
+        self.assertFails(self.check(bundle=conf), "the guard at byte %d" % (GAMES * SS), "no header of the bundle")
+        conf = self.bundled()
+        patch(self.img, conf["bundle.start"] * SS + (1 << 20) + 5, b"x")
+        self.assertFails(self.check(bundle=conf), "the bundle's content does not fit its id")
+        conf = self.bundled()
+        patch(self.img, GAMES * SS + (60 << 10), b"\0" * 512)       # an empty area a writing program leaves out
+        self.assertFails(self.check(bundle=conf), "the guard at byte %d" % (GAMES * SS))
+        self.assertFails(self.check(bundle=self.bundled(guard_at=GAMES + MIB_S)), "the guard at byte")
+
+    def test_a_bundle_in_the_wrong_place(self):
+        self.assertFails(self.check(bundle=self.bundled(copy=9 << 20)), "the copies of what is in it may reach")
+        conf = self.bundled()
+        self.assertFails(self.check(bundle=dict(conf, **{"bundle.start": DATA_END})), "overlaps the bundle")
+        self.assertFails(self.check(bundle=self.bundled(total=GAMES + 13 * MIB_S)), "it must end 1 MiB after its bundle")
+
+    def test_bundle_conf(self):
+        path = os.path.join(self.tmp, "bundle.conf")
+        good = {"bundle.start": "4096", "bundle.size": str(3 << 20), "bundle.copy": "5", "bundle.id": "0a" * 32}
+
+        def read(**change):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join("%s=%s\n" % kv for kv in dict(good, **change).items() if kv[1]))
+            return gpt_check.read_bundle_conf(path)
+
+        self.assertEqual(read(), {"bundle.start": 4096, "bundle.size": 3 << 20, "bundle.copy": 5, "bundle.id": "0a" * 32})
+        for change in ({"bundle.start": "4097"}, {"bundle.size": "1048576"}, {"bundle.size": "3000000"},
+                       {"bundle.id": "0A" * 32}, {"bundle.copy": ""}, {"bundle.copy": "x"}, {"layout": "rk3566-1"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                read(**change)
+
+    def test_bundle_on_the_command_line(self):
+        conf = self.bundled()
+        path = os.path.join(self.tmp, "bundle.conf")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join("%s=%s\n" % kv for kv in conf.items()))
+
+        def main(*args):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                try:
+                    return gpt_check.main([self.img, "--family", "rk3566", *args])
+                except SystemExit as e:
+                    return e.code
+        self.assertEqual(main("--bundle", path), 0)
+        self.assertEqual(main(), 1)
+        self.assertEqual(main("--bundle", path + ".none"), 2)
+        self.assertEqual(main("--bundle", path, "--mode", "card"), 2)
+        self.assertEqual(main("--bundle", path, "--layout", "none"), 2)
+
     # -- the update record (linux/docs/update.md)
 
     def test_blank_record_is_card_images(self):
