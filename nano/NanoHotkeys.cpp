@@ -1,3 +1,5 @@
+#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
+
 #include "NanoHotkeys.h"
 #include "NanoAbxy.h"
 #include "NanoArcadeRemap.h"

@@ -1618,7 +1618,7 @@ Findings: "mupen64 doesn't have a library preinitialized. attempting to search n
 
 ### romlib52-2: Joey64
 - Joey64's own first-run hook (mods/joey64-first-run.hook) already grants and lists `ROMs/n64`. Nano's seeding now has a writer for Joey64's `rom_folders` (a string set in `launcher_settings.preferences_pb`, a protobuf DataStore; only that setting is touched, every other entry is copied byte for byte) so a folder the hook missed (the bridge was not up at setup, a card put in later, a second N64 folder such as `n64dd`) is added and granted later, and the folder is made when it is missing. The file is not created: Joey64 makes it on its first start.
-- Not provable on the host: whether Joey64's library shows the games on its first start. What the repo records is only that it lists the folders it was given; whether its library is built by a scan at start or only on a refresh needs a device log (`logcat -s romseed` and Joey64's own).
+- Not provable on the host: whether Joey64's library shows the games on its first start. What the repo records is only that it lists the folders it was given; whether its library is built by a scan at start or only on a refresh needs a device log (`logcat -s NanoMenu | grep romseed` and Joey64's own).
 - To change: `mergeJoey64` and its `writers()` row (NanoRomSeed.cpp).
 
 ### romlib52-3: M64Plus FZ keeps no folder
