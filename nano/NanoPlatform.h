@@ -913,6 +913,11 @@ enum class Cap {
     // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
     // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
     Bluetooth,
+    // The user decides whether the emulators' files are on the card: Move Emulator Files to microSD, Keep
+    // Emulator Files on microSD and the setup's row. The firmware: Android's emulators keep them in their own
+    // folders until then. Linux: never; saves are on the games drive or a card by themselves
+    // (Launcher's settleCardFiles, DECISIONS.md CU-CARD-FILES).
+    EmulatorFilesMove,
     Count                // not a capability: how many there are
 };
 
