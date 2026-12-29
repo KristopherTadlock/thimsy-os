@@ -8363,10 +8363,10 @@ index 00000000000..87397f4d843
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..a93fd9e40f1
+index 00000000000..be9bd154b1f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,1025 @@
+@@ -0,0 +1,1168 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8923,6 +8923,143 @@ index 00000000000..a93fd9e40f1
 +    return true;
 +}
 +
++bool validCardFolder(const std::string& s) {
++    if (s.empty() || s.size() > 32) return false;
++    for (char c : s)
++        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
++    return true;
++}
++
++// "PSP/SAVEDATA": a path under another folder that cannot leave it.
++bool validRelative(const std::string& p) {
++    return !p.empty() && p[0] != '/' && p.back() != '/' && p.find_first_of("{}\\") == std::string::npos && validPath("/" + p, false);
++}
++
++// storage.card_folder and files.shared (CU-CARD-FILES). Nano moves the files these name and deletes the old
++// ones, so they are the image's to say: a user's definition that has them is told they are not read.
++bool parseSharedFiles(const njson::Value& root, Origin origin, Definition* out, std::string* why) {
++    const njson::Value* storage = root.find("storage");
++    const njson::Value* files = root.find("files");
++    if (origin == Origin::User) {
++        if (storage) out->notes.push_back("\"storage\" is read from the image's definitions only");
++        if (files) out->notes.push_back("\"files\" is read from the image's definitions only");
++        return true;
++    }
++    if (storage) {
++        if (!storage->isObject() || !onlyKeys(*storage, {"card_folder"}, "storage", why)) {
++            if (why->empty()) *why = "storage is not an object";
++            return false;
++        }
++        if (!readString(*storage, "card_folder", &out->cardFolder, why, true)) return false;
++        if (!validCardFolder(out->cardFolder)) {
++            *why = "storage.card_folder \"" + out->cardFolder + "\" is not [a-z0-9_-]{1,32}";
++            return false;
++        }
++    }
++    if (!files) return true;
++    if (!files->isObject() || !onlyKeys(*files, {"shared"}, "files", why)) {
++        if (why->empty()) *why = "files is not an object";
++        return false;
++    }
++    const njson::Value* list = files->find("shared");
++    if (!list || !list->isArray() || list->arr.empty() || list->arr.size() > kMaxSharedFiles) {
++        *why = "files.shared is not a list of 1 to " + std::to_string(kMaxSharedFiles) + " entries";
++        return false;
++    }
++    if (out->cardFolder.empty()) {
++        *why = "files.shared needs storage.card_folder";
++        return false;
++    }
++    // Both bases are the program's own XDG folders beside each other, never a folder of the user's: what is here
++    // is moved, and the old copy deleted.
++    std::string home = out->configHome;
++    while (home.size() > 1 && home.back() == '/') home.pop_back();
++    const std::string kConfig = "/.config/";
++    const size_t at = home.find(kConfig);
++    if (at == std::string::npos || at == 0) {
++        *why = "files.shared needs a config.home in a .config folder";
++        return false;
++    }
++    const std::string share = home.substr(0, at) + "/.local/share/" + out->cardFolder;
++    static const std::set<std::string> kClasses = {"drive", "saves", "states", "bios", "content"};
++    std::set<std::string> seen;
++    for (const njson::Value& e : list->arr) {
++        if (!e.isObject() || !onlyKeys(e, {"base", "rel", "card", "class", "unit", "point"}, "files.shared", why)) {
++            if (why->empty()) *why = "a files.shared entry is not an object";
++            return false;
++        }
++        std::string base, rel, cls, unit = "file", point = "link";
++        SharedFiles f;
++        if (!readString(e, "base", &base, why, true) || !readString(e, "rel", &rel, why) ||
++            !readString(e, "class", &cls, why, true) || !readString(e, "unit", &unit, why) ||
++            !readString(e, "point", &point, why))
++            return false;
++        const std::string what = "files.shared \"" + rel + "\": ";
++        if (!kClasses.count(cls)) {
++            *why = what + "class \"" + cls + "\" is not drive, saves, states, bios or content";
++            return false;
++        }
++        if (unit != "file" && unit != "folder") {
++            *why = what + "unit \"" + unit + "\" is not file or folder";
++            return false;
++        }
++        if (point != "link" && point != "none") {
++            *why = what + "point \"" + point + "\" is not link or none";
++            return false;
++        }
++        if (base != "config" && base != "share") {
++            *why = what + "base \"" + base + "\" is not config or share";
++            return false;
++        }
++        f.local = base == "config" ? home : share;
++        f.link = point == "link";
++        f.whole = unit == "folder";
++        if (f.whole && !f.link) {   // deleted file by file where they are: a power cut would leave half a save
++            *why = what + "unit folder needs point link";
++            return false;
++        }
++        std::string folder = rel;
++        const size_t star = rel.find('*');
++        if (star != std::string::npos) {
++            const size_t slash = rel.find_last_of('/');
++            f.pattern = slash == std::string::npos ? rel : rel.substr(slash + 1);
++            folder = slash == std::string::npos ? std::string() : rel.substr(0, slash);
++            if (f.link || f.whole || folder.find('*') != std::string::npos || f.pattern.find('*') != f.pattern.rfind('*')) {
++                *why = what + "one '*', in the last name, and only with point none and unit file";
++                return false;
++            }
++        }
++        if ((!folder.empty() && !validRelative(folder)) || (!f.pattern.empty() && !validRelative(f.pattern))) {
++            *why = what + "is not a path inside its base";
++            return false;
++        }
++        // The program's own settings folder stays: the session gives it a view of its own (LaunchViews.cpp).
++        if (folder.empty() && f.link && base == "config") {
++            *why = what + "the config folder itself cannot be a link";
++            return false;
++        }
++        f.card = folder;
++        if (e.find("card")) {
++            if (!readString(e, "card", &f.card, why)) return false;
++            if (!f.card.empty() && (!validRelative(f.card) || f.card.find('*') != std::string::npos)) {
++                *why = what + "card \"" + f.card + "\" is not a path inside the emulator's folder";
++                return false;
++            }
++        }
++        if (!folder.empty()) f.local += "/" + folder;
++        if (f.link && f.card.empty() && !e.find("card")) {
++            *why = what + "a link to the card's folder itself says so with card \"\"";
++            return false;
++        }
++        if (!seen.insert(f.local + "\n" + f.pattern).second) {
++            *why = what + "is there twice";
++            return false;
++        }
++        out->shared.push_back(std::move(f));
++    }
++    return true;
++}
++
 +// The picture Applications shows (CU-APP-ICONS): a PNG in the image, or for a user's definition in its
 +// own folder too. One that breaks the rule refuses a definition of the image's; a user's keeps working
 +// without its picture.
@@ -9068,6 +9205,7 @@ index 00000000000..a93fd9e40f1
 +    }
 +    if (const njson::Value* b = root.find("bios"))
 +        if (!parseBios(*b, origin, &out->bios, &out->notes, &why)) return fail(why);
++    if (!parseSharedFiles(root, origin, out, &why)) return fail(why);
 +    if (const njson::Value* d = root.find("devices")) {
 +        if (!d->isObject() || !onlyKeys(*d, {"families", "not_families", "min_ram_mb"}, "devices", &why))
 +            return fail(why.empty() ? "devices is not an object" : why);
@@ -9201,6 +9339,11 @@ index 00000000000..a93fd9e40f1
 +                for (const std::string& p : old->packages)
 +                    if (std::find(def.packages.begin(), def.packages.end(), p) == def.packages.end())
 +                        def.packages.push_back(p);
++                // The same emulator, built by the user, with the same folders: its saves stay on the card.
++                if (def.configHome == old->configHome) {
++                    def.cardFolder = old->cardFolder;
++                    def.shared = old->shared;
++                }
 +                *old = std::move(def);
 +                continue;
 +            }
@@ -9394,10 +9537,10 @@ index 00000000000..a93fd9e40f1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..f5ba3911f94
+index 00000000000..28949aa33b7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,258 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9449,6 +9592,7 @@ index 00000000000..f5ba3911f94
 +constexpr size_t kMaxFilesPerDir = 128;
 +constexpr size_t kMaxArgv = 64;
 +constexpr size_t kMaxEntries = 16;
++constexpr size_t kMaxSharedFiles = 32;
 +constexpr int kMaxFirstFrameS = 300;
 +
 +enum class Kind { RetroArch, Standalone, Port, App };
@@ -9521,6 +9665,18 @@ index 00000000000..f5ba3911f94
 +    std::string noCardDir;  // where they go with no card in use ("" = dir)
 +};
 +
++// Files an emulator keeps on the card, so they go with it to another device and to Android (the owner,
++// 2026-12-28; LIBRARY-FORMAT.md 4.15; CU-CARD-FILES): saves, states, BIOS files, cheats. Read from an
++// image definition only; the platform moves them and points the emulator at them.
++struct SharedFiles {
++    std::string local;     // where the emulator has them on Linux, absolute
++    std::string card;      // where they are in the card's emulator_config/<cardFolder>; "" is that folder itself
++    std::string pattern;   // only the plain files of `local` with such a name ("*.ram"); "" for all it holds
++    bool link = true;      // `local` becomes a link to the card's folder; false: they are only moved there, and the
++                           // program is told the folder (THIMSY_CARD_FILES) or finds it through another entry
++    bool whole = false;    // each thing at the top of `local` is one save (a PSP save folder), never taken apart
++};
++
 +// OA-22's per-device visibility: the definition's systems show on a device only when it may run it.
 +struct Devices {
 +    std::vector<std::string> families;     // empty = every family
@@ -9545,6 +9701,8 @@ index 00000000000..f5ba3911f94
 +    std::string configMain;               // its main settings file ({config})
 +    std::string gameList;                 // "scummvm_ini": its games are its settings file's list
 +    std::vector<BiosTarget> bios;
++    std::string cardFolder;            // its folder in the card's emulator_config ("ppsspp"); "" for none
++    std::vector<SharedFiles> shared;   // what it keeps there
 +    Devices devices;
 +    bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
 +                           // and its argv may hold {url} as a whole item (CU-BROWSER)
@@ -9643,10 +9801,10 @@ index 00000000000..f5ba3911f94
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..e093fa6af32
+index 00000000000..4c1cafa4a6c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,1006 @@
+@@ -0,0 +1,1007 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -10152,10 +10310,11 @@ index 00000000000..e093fa6af32
 +static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 +
 +bool isVolumeId(const std::string& s) {
-+    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none.
++    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none,
++    // nor have NTFS's 16.
 +    static const char kShort[] = "xxxx-xxxx", kUuid[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
 +    const char* form = s.size() == 9 ? kShort : s.size() == 36 ? kUuid : nullptr;
-+    if (!form && s.size() != 32) return false;
++    if (!form && s.size() != 32 && s.size() != 16) return false;
 +    for (size_t i = 0; i < s.size(); i++)
 +        if ((form && form[i] == '-') ? s[i] != '-' : !isHex(s[i])) return false;
 +    return true;
@@ -10655,7 +10814,7 @@ index 00000000000..e093fa6af32
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..394dca73617
+index 00000000000..c89210c9265
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 @@ -0,0 +1,330 @@
@@ -10807,7 +10966,7 @@ index 00000000000..394dca73617
 +// a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
 +bool recordCounts(const State& s, int64_t card);
 +
-+// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
++// A card volume id as Android names it (XXXX-XXXX, an NTFS drive's 16 hex digits, 32 of them, or a UUID's 8-4-4-4-12 as the
 +// Cube names its card: 00000000-0000-0000-0000-000000000001).
 +bool isVolumeId(const std::string& s);
 +
@@ -28037,10 +28196,10 @@ index 00000000000..6d13ae15691
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoM3u.h b/frameworks/base/cmds/gammaos-nano/NanoM3u.h
 new file mode 100644
-index 00000000000..6feca4bb0bf
+index 00000000000..4711eb224c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoM3u.h
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,449 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28065,6 +28224,7 @@ index 00000000000..6feca4bb0bf
 +
 +#include <stddef.h>
 +#include <stdint.h>
++#include <string.h>
 +
 +#include <algorithm>
 +#include <map>
@@ -28079,7 +28239,8 @@ index 00000000000..6feca4bb0bf
 +
 +// One change to a playlist, by full path. Making one again that is in the file already changes nothing.
 +struct Edit {
-+    enum class Kind { Add = 0, Remove = 1, Move = 2 };
++    // Make: a playlist made in Nano, whose file is not there yet (NanoM3uFile.h makes it); no change else.
++    enum class Kind { Add = 0, Remove = 1, Move = 2, Make = 3 };
 +    Kind kind = Kind::Add;
 +    std::string file;
 +    std::string other;   // Move: the entry it changes places with
@@ -28156,6 +28317,7 @@ index 00000000000..6feca4bb0bf
 +    // Makes the change. false: a name this format cannot hold (one with a line break). An entry to remove
 +    // or move that is not there any more is no failure.
 +    bool apply(const Edit& e) {
++        if (e.kind == Edit::Kind::Make) return true;
 +        const size_t at = find(e.file, 0, 1);
 +        if (e.kind == Edit::Kind::Add) return at != kNone || add(e.file);
 +        if (at == kNone) return true;
@@ -28395,14 +28557,104 @@ index 00000000000..6feca4bb0bf
 +    return differs;
 +}
 +
++// ---- The playlists made in Nano (LIBRARY-FORMAT.md 4.22) ----
++
++// Their folder on a card. Everything in it is a playlist, also one whose songs are all on another device.
++constexpr const char* kCardFolder = "Thimsy/playlists/";
++
++inline bool inCardFolder(const std::string& path) {
++    const std::string dir = folderOf(path), tail = std::string("/") + kCardFolder;
++    return dir.size() > tail.size() && dir.compare(dir.size() - tail.size(), tail.size(), tail) == 0;
++}
++
++// The name as a file on any card can have it: exFAT and FAT forbid some characters and a dot or space at the
++// end, and no scan reads a name that begins with a dot. Cut to maxBytes between two characters.
++inline std::string fileNameFor(const std::string& name, size_t maxBytes = 120) {
++    std::string s;
++    for (const char c : name)
++        s += (unsigned char)c < 0x20 || c == 0x7f || strchr("\"*/:<>?\\|", c) != nullptr ? '_' : c;
++    s.erase(0, s.find_first_not_of(' '));
++    if (!s.empty() && s[0] == '.') s[0] = '_';
++    if (s.size() > maxBytes) {
++        size_t end = maxBytes;
++        while (end > 0 && ((unsigned char)s[end] & 0xC0) == 0x80) end--;
++        s.resize(end);
++    }
++    while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
++    return s.empty() ? "Playlist" : s;
++}
++
++// Names on a card that differ only in case are one file.
++inline bool sameFileName(const std::string& a, const std::string& b) {
++    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
++    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
++                                              [&low](char x, char y) { return low(x) == low(y); });
++}
++
++// Gives the playlist made in Nano the file folder/name.m3u8, which its unsaved changes make with its songs.
++template <typename P>
++void giveFile(P* p, const std::string& folder, const std::string& name, uint64_t* seq) {
++    p->name = name;
++    p->m3uPath = folder + name + ".m3u8";
++    Edit make;
++    make.kind = Edit::Kind::Make;
++    make.seq = ++*seq;
++    p->unsaved.assign(1, make);
++    for (const std::string& f : p->files) {
++        Edit e;
++        e.file = f;
++        e.seq = ++*seq;
++        p->unsaved.push_back(e);
++    }
++    p->editSeq = *seq;
++}
++
++// Playlists kept on the device until now go to folder, which was scanned: where the card has one of that name
++// it stays, and the device's becomes "<name> (<device>)" (OA-64 A29). One the card has with all of its songs
++// is there already, from a move that a power cut kept Nano from noting. True when anything changed.
++template <typename P>
++bool moveToFolder(std::vector<P>* lists, const std::string& folder, const std::string& device, uint64_t* seq) {
++    const auto holder = [lists, &folder](const std::string& name) -> const P* {
++        for (const P& p : *lists)
++            if (sameFileName(p.m3uPath, folder + name + ".m3u8") || sameFileName(p.m3uPath, folder + name + ".m3u"))
++                return &p;
++        return nullptr;
++    };
++    bool changed = false;
++    for (size_t i = 0; i < lists->size();) {
++        P& p = (*lists)[i];
++        if (!p.m3uPath.empty()) {
++            i++;
++            continue;
++        }
++        changed = true;
++        std::string name = fileNameFor(p.name);
++        if (const P* there = holder(name)) {
++            const std::vector<std::string>& has = there->files;
++            if (std::all_of(p.files.begin(), p.files.end(), [&has](const std::string& f) {
++                    return std::find(has.begin(), has.end(), f) != has.end();
++                })) {
++                lists->erase(lists->begin() + (ptrdiff_t)i);
++                continue;
++            }
++            const std::string base = device.empty() ? name : name + " (" + fileNameFor(device, 60) + ")";
++            name = base;
++            for (int n = 2; holder(name) != nullptr; n++) name = base + " " + std::to_string(n);
++        }
++        giveFile(&p, folder, name, seq);
++        i++;
++    }
++    return changed;
++}
++
 +}  // namespace nanom3u
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoM3uFile.h b/frameworks/base/cmds/gammaos-nano/NanoM3uFile.h
 new file mode 100644
-index 00000000000..4fd6a3970f6
+index 00000000000..2e582451314
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoM3uFile.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,152 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28428,6 +28680,7 @@ index 00000000000..4fd6a3970f6
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
++#include <algorithm>
 +#include <functional>
 +#include <string>
 +#include <vector>
@@ -28469,17 +28722,50 @@ index 00000000000..4fd6a3970f6
 +    return (was & 0777) | (groupKept ? lost << 3 : lost);
 +}
 +
++// Whether something is mounted at dir: an empty folder for a card that is out is on the device itself.
++inline bool isMounted(const std::string& dir) {
++    struct stat at, above;
++    return stat(dir.c_str(), &at) == 0 && stat((dir + "/..").c_str(), &above) == 0 && at.st_dev != above.st_dev;
++}
++
++// The file of a playlist made in Nano, in its folder on the card (kCardFolder), with these changes. Only the two
++// folders below the card itself are made. 0 or the errno.
++inline int makeFile(const std::string& path, const std::vector<Edit>& edits, std::vector<Edit>* left,
++                    const std::function<bool(const std::string&)>& mounted = isMounted) {
++    const std::string dir = folderOf(path), folder = kCardFolder;
++    if (!inCardFolder(path)) return ENOENT;
++    const std::string card = dir.substr(0, dir.size() - folder.size() - 1);
++    if (!mounted(card)) return ENXIO;
++    for (size_t at = 0; at < folder.size(); at++) {
++        if (folder[at] != '/') continue;
++        const std::string made = card + "/" + folder.substr(0, at);
++        struct stat st;
++        if (mkdir(made.c_str(), 0775) != 0 && errno != EEXIST) return errno;
++        if (lstat(made.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return ENOTDIR;   // a link leads elsewhere
++    }
++    Playlist list("#EXTM3U\n", path);
++    *left = list.applyAll(edits);
++    return nanoshared::replaceFile(path, list.text(), 0664, true, true) ? 0 : (errno != 0 ? errno : EIO);
++}
++
 +// Makes the changes in the file as it is now, not as the last scan saw it. The old file stays until the
 +// new one is whole and on the disk; the new one has its owner and mode, and a link to a playlist stays a
 +// link. 0, also when there was nothing to change, or the errno, with the file as it was. *left: the
 +// changes the file cannot hold, which do not keep the others out of it. beforeCheck is for the tests:
-+// what another program does while the new file goes to the disk.
++// what another program does while the new file goes to the disk. A file that is not there is made only for a
++// playlist made in Nano (Edit::Kind::Make), never one that was deleted; mounted is for the tests too.
 +inline int writeEdits(const std::string& path, const std::vector<Edit>& edits, std::vector<Edit>* left,
-+                      const std::function<void()>& beforeCheck = nullptr) {
++                      const std::function<void()>& beforeCheck = nullptr,
++                      const std::function<bool(const std::string&)>& mounted = isMounted) {
 +    for (int tries = 0; tries < 3; tries++) {
 +        std::string text, real;
 +        struct stat was = {};
-+        if (const int err = readFile(path, &text, &was, &real)) return err;
++        if (const int err = readFile(path, &text, &was, &real)) {
++            const bool make = err == ENOENT && std::any_of(edits.begin(), edits.end(), [](const Edit& e) {
++                return e.kind == Edit::Kind::Make;
++            });
++            return make ? makeFile(path, edits, left, mounted) : err;
++        }
 +        if (real.empty()) return EIO;
 +        Playlist list(text, path);
 +        *left = list.applyAll(edits);
@@ -37383,7 +37669,7 @@ index dcd7bbaf475..e6c8947d2ea 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..2b1b7191492 100644
+index 88e7cae6699..35603864f36 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -41336,7 +41622,7 @@ index 88e7cae6699..2b1b7191492 100644
      void stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel);
      void stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action);
      void stOpenText(const std::string& prompt, const std::string& prefill, std::function<void(const std::string&)> onSubmit);
-@@ -3242,7 +5240,7 @@ private:
+@@ -3242,20 +5240,32 @@ private:
          double durationSec = 0.0;
          int trackNo = 0;
          int64_t mtime = 0;       // for incremental rescan
@@ -41345,10 +41631,11 @@ index 88e7cae6699..2b1b7191492 100644
                                    // not as a duplicate folder-fallback album
      };
      struct MusicPlaylist {
-@@ -3250,12 +5248,24 @@ private:
+         std::string name;
          std::vector<std::string> files;   // references MusicTrack.file
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
-                                           // empty: user-created (preserved across scans)
+-                                          // empty: user-created (preserved across scans)
++                                          // empty: made in Nano and only on this device
 +        std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
 +                                              // not be written: a scan lays them over the file's list
 +        uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
@@ -41372,13 +41659,14 @@ index 88e7cae6699..2b1b7191492 100644
      // Metadata-parser schema version. Bumped whenever the way we read tags changes
      // so an existing library (mtime-cached) re-probes instead of keeping stale data.
      // v2: read real container tags (title/artist/album) via the fixed getFileFormat.
-@@ -3268,9 +5278,40 @@ private:
+@@ -3268,9 +5278,41 @@ private:
      std::mutex mMusicScanMutex;
      std::vector<MusicTrack> mMusicScanResults;
      std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
 -    bool mMusicScanReady = false;
 -    bool mMusicScanRunning = false;
 -    bool mMusicScanPending = false;        // scan deferred until external storage is mounted
++    std::string mMusicScanCard;            // the playlists' folder on the card when the last scan began
 +    uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
 +    uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
 +    uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
@@ -41416,7 +41704,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool musicStorageReady() const;        // true when the imported folders are reachable
      void musicRefresh();                   // user-triggered rescan of the imported folders
      // Default media directories: nano always scans the standard media folders that
-@@ -3303,22 +5344,43 @@ private:
+@@ -3303,22 +5345,43 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -41463,7 +41751,7 @@ index 88e7cae6699..2b1b7191492 100644
      static constexpr int kCartLabelPx = 128;     // a cart's label is 128x128 PICO-8 pixels
      // Side of a cart label drawn to stand in for something `target` device px wide, kept to an
      // integer multiple (or an integer fraction) of the label and no larger than maxSide.
-@@ -3332,9 +5394,218 @@ private:
+@@ -3332,9 +5395,218 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -41684,7 +41972,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3361,30 +5632,25 @@ private:
+@@ -3361,30 +5633,25 @@ private:
      // ---- DSi theme: DS ROM banner icon + title (NanoMenuNdsBanner.cpp) ----
      // The banner every DS cartridge carries (32x32 icon + title) stands in for the
      // generic cartridge glyph and the file name on the DSi carousel when nothing scraped
@@ -41726,7 +42014,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool scraperFanartEnabled();           // persist.gammaos.scraper.fanart
      nanoscraper::Credentials scraperCredsFor(int sysIdx);   // global + per-system override
      nanoscraper::Engine scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred);
-@@ -3392,38 +5658,132 @@ private:
+@@ -3392,38 +5659,132 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -41887,7 +42175,7 @@ index 88e7cae6699..2b1b7191492 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5791,30 @@ private:
+@@ -3431,10 +5792,30 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -41919,7 +42207,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3443,27 +5823,41 @@ private:
+@@ -3443,27 +5824,41 @@ private:
      std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
@@ -41962,7 +42250,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool mScrapeIndexLoadErr = false;    // index.json (scraped covers/fanart/metadata)
      bool mRomNamesLoadErr    = false;    // names.json (per-game title overrides)
      bool mMusicCfgLoadErr    = false;    // nano_music.json (music library + playlists)
-@@ -3492,6 +5886,7 @@ private:
+@@ -3492,6 +5887,7 @@ private:
      std::deque<SaDecReq> mSaDecQueue;
      std::vector<SaDecRes> mSaDecDone;
      std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
@@ -41970,7 +42258,7 @@ index 88e7cae6699..2b1b7191492 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3501,19 +5896,24 @@ private:
+@@ -3501,19 +5897,24 @@ private:
      void saStopArtWorker();
      void saArtThreadFunc();
      void saRequestArt(const std::string& path, int maxDim, int target, const std::string& key);
@@ -42000,7 +42288,7 @@ index 88e7cae6699..2b1b7191492 100644
      void musicOpenFolders();               // push the music folders screen
      void buildMusicFoldersScreen(Ps3Level& out);
      void musicFolderSelect(const std::string& path);
-@@ -3530,7 +5930,7 @@ private:
+@@ -3530,65 +5931,53 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
      int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
@@ -42009,7 +42297,10 @@ index 88e7cae6699..2b1b7191492 100644
      std::string musicSortLabelCur() const;
      void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
      // playlists
-@@ -3538,57 +5938,43 @@ private:
+-    void musicCreatePlaylist(const std::string& name);
++    int musicCreatePlaylist(const std::string& name);
++    std::string musicPlaylistFolder();
++    void musicPlaylistsToCard();
      void musicAddTrackToPlaylist(int plIdx, const std::string& file);
      void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
      void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -42081,7 +42372,7 @@ index 88e7cae6699..2b1b7191492 100644
      void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
      // Authentic PS3 XMB nav effects (firmware system_plugin: SE02 cursor / SE03 OK / SE04 back /
      // SE05 category / SE08 option / SE09 error). ps3Sfx(PS3_SFX_* id, the namespace-scope Ps3SfxId
-@@ -3624,27 +6010,42 @@ private:
+@@ -3624,27 +6013,42 @@ private:
      };
      std::vector<std::string> mVideoFolders;
      std::vector<VideoItem>   mVideos;
@@ -42133,7 +42424,7 @@ index 88e7cae6699..2b1b7191492 100644
      void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
      void videoRefresh();                    // user-triggered rescan
      void videoOpenFolders();                // push the video folders screen (import)
-@@ -3655,12 +6056,15 @@ private:
+@@ -3655,12 +6059,15 @@ private:
      // Video "Change Icon": grab the current playback frame into the shared thumb cache (keyed by
      // path) and show it as the video's column icon instead of the film badge.
      bool   videoIconWrite(const std::string& videoPath, const uint8_t* rgba, int w, int h);  // (def in NanoMenuPhotos.cpp: reaches the static cache helpers)
@@ -42152,7 +42443,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool mVidIconGrabPending = false;                          // a Change-Icon confirm is waiting for the next rendered frame
      std::string mVidIconGrabPath;                              // video PATH whose icon to set (re-resolved at grab time; index would go stale on a rescan)
      // Auto thumbnail generation: one-off decode of a single frame per fresh video, cached to the
-@@ -3669,6 +6073,7 @@ private:
+@@ -3669,6 +6076,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -42160,7 +42451,7 @@ index 88e7cae6699..2b1b7191492 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3684,7 +6089,7 @@ private:
+@@ -3684,7 +6092,7 @@ private:
      // Video playlists (a nano addition; the web video section has none) - mirror music/photo.
      void buildVideoPlaylistsScreen(Ps3Level& out);
      void buildVideoPlaylistSubmenu(int plIdx, Ps3Level& out);
@@ -42169,7 +42460,7 @@ index 88e7cae6699..2b1b7191492 100644
      void videoAddToPlaylist(int plIdx, const std::string& file);
      void videoRemoveFromPlaylist(int plIdx, const std::string& key, bool isStream);   // drop a file/stream from a video playlist + save
      void videoMoveInPlaylist(int plIdx, const std::string& key, bool isStream, int dir); // reorder a file/stream within its vector + save
-@@ -3717,31 +6122,24 @@ private:
+@@ -3717,31 +6125,24 @@ private:
      // Two-level hierarchy: Group (the m3u group-title - a country or content group) ->
      // Sub (an alphabetical bucket, only when a group is large) -> Channels. A group small
      // enough to list directly has a single unnamed sub and skips straight to its channels.
@@ -42209,7 +42500,7 @@ index 88e7cae6699..2b1b7191492 100644
      void openIptvStream(const std::vector<VidStreamRef>& queue, int startIdx);  // play a channel (queue = the group)
      // (vidOpenStream/vidOpenTitle are now the worker-thread vidOpenStreamRun/vidOpenTitleRun above)
  
-@@ -3754,31 +6152,25 @@ private:
+@@ -3754,31 +6155,25 @@ private:
      // group-title; lists with no groups become one "All Stations" group split into alpha buckets.
      // Activating a station streams its URL through the MUSIC player (openRadioStation) so it gets
      // the Now-Playing screen, visualizers, clock-bar indicator and background playback.
@@ -42249,7 +42540,7 @@ index 88e7cae6699..2b1b7191492 100644
      void openRadioStation(const std::vector<Ps3Item>& list, int listSel);    // play a station in the music player (queue = surrounding stations)
  
      // ---- Video player screen (R4 V2) - the full-screen 1:1 player (web drawVideoPlayer)
-@@ -3838,6 +6230,7 @@ private:
+@@ -3838,6 +6233,7 @@ private:
      std::atomic<bool> mVidAudSwitchDone{true};   // false while a switch worker is in flight
      void vidAudioSwitchJoin();                    // wait out an in-flight async audio-track switch (watchdog-exempt)
      float  mVidAudioResyncT = 0.0f;         // last A/V resync time (cooldown so resync never tight-loops)
@@ -42257,7 +42548,7 @@ index 88e7cae6699..2b1b7191492 100644
      // .ts runs through the in-process single-pass demuxer: ONE read pointer feeds both the
      // HW video codec (NanoVideo fed mode) and the audio (liba52 -> mVidAudio fed ring), so
      // A/V stay in lockstep with no system extractor. Everything else uses the normal path.
-@@ -3845,10 +6238,10 @@ private:
+@@ -3845,10 +6241,10 @@ private:
      bool   mVidTsMode = false;              // current title's PICTURE is fed by mVidTsDemux
      bool   mVidTsAudio = false;             // current title's audio is fed by mVidTsDemux
      NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
@@ -42271,7 +42562,7 @@ index 88e7cae6699..2b1b7191492 100644
      AMediaFormat* mVidTsVideoFmt = nullptr;
      // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
      // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are
-@@ -3881,7 +6274,8 @@ private:
+@@ -3881,7 +6277,8 @@ private:
      };
      struct VidAudTrk { int idx = 0; std::string name; };           // idx = extractor track index
      struct VidSubTrk { std::string name; bool external = false; std::string file; int embIdx = -1;
@@ -42281,7 +42572,7 @@ index 88e7cae6699..2b1b7191492 100644
                         bool cea608 = false; int ccChannel = 0;
                         // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                         // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-@@ -3900,7 +6294,8 @@ private:
+@@ -3900,7 +6297,8 @@ private:
      mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
      int mVidAudCur = 0;                      // current index into mVidAudTracks
      int mVidSubCur = -1;                     // -1 = Off, else index into mVidSubTracks
@@ -42291,7 +42582,7 @@ index 88e7cae6699..2b1b7191492 100644
      void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
      void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
      void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
-@@ -3908,18 +6303,23 @@ private:
+@@ -3908,18 +6306,23 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -42321,7 +42612,7 @@ index 88e7cae6699..2b1b7191492 100644
      void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
      void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
      // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)
-@@ -3981,7 +6381,6 @@ private:
+@@ -3981,7 +6384,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -42329,7 +42620,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +6401,13 @@ private:
+@@ -4002,11 +6404,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -42346,7 +42637,7 @@ index 88e7cae6699..2b1b7191492 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4043,6 +6444,7 @@ private:
+@@ -4043,6 +6447,7 @@ private:
      // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
      void   vidChapterPrecacheBegin(double resumeAt);
      void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
@@ -42354,7 +42645,7 @@ index 88e7cae6699..2b1b7191492 100644
      int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
      int    mVidChapPreIdx = 0;
      double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
-@@ -4053,6 +6455,7 @@ private:
+@@ -4053,6 +6458,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -42362,7 +42653,7 @@ index 88e7cae6699..2b1b7191492 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4065,7 +6468,7 @@ private:
+@@ -4065,7 +6471,7 @@ private:
      // ---- DVB / bitmap subtitles (NanoDvbSub) -----------------------------------
      // Decoded off the render thread (a large .ts can take seconds to stream + the
      // render watchdog would abort on a synchronous decode). Lazy: created only when
@@ -42371,7 +42662,7 @@ index 88e7cae6699..2b1b7191492 100644
      NanoDvbSub*       mVidDvb = nullptr;        // decoded subtitle timeline (or null)
      std::thread       mVidDvbThread;            // background decode worker
      std::atomic<bool> mVidDvbReady{false};      // timeline decoded + safe to read
-@@ -4073,9 +6476,8 @@ private:
+@@ -4073,9 +6479,8 @@ private:
      std::atomic<bool> mVidDvbAbort{false};      // cancel a long decode on deselect/teardown
      std::string       mVidDvbPath;              // .ts being decoded
      int               mVidDvbPid = -1;          // subtitle PID (from probe)
@@ -42383,7 +42674,7 @@ index 88e7cae6699..2b1b7191492 100644
      void vidDvbFree();                                     // join the worker + free all
  
      // ---- Now-Playing screen state (control panel + visualizers in Phase 3-5) ----
-@@ -4111,19 +6513,31 @@ private:
+@@ -4111,19 +6516,31 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -42419,7 +42710,7 @@ index 88e7cae6699..2b1b7191492 100644
      void nanoPublishMediaState();              // publish now-playing state + metadata for the bridge
      void writeMediaMetaJson(const std::string& title, const std::string& artist,
                              const std::string& album, const char* kind, double dur);
-@@ -4140,6 +6554,7 @@ private:
+@@ -4140,6 +6557,7 @@ private:
      // thread snapshots the metadata and hands it to this detached writer, which does
      // the file write THEN the gen-prop bump (that order, so the bridge watching the
      // prop always reads a current file). Single coalesced slot: only the latest matters.
@@ -42427,7 +42718,7 @@ index 88e7cae6699..2b1b7191492 100644
      struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
      std::mutex mMediaWriteMutex;
      std::condition_variable mMediaWriteCv;
-@@ -4159,25 +6574,20 @@ private:
+@@ -4159,25 +6577,20 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -42456,7 +42747,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool mMpAdvancing = false;
      int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
      float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
-@@ -4235,20 +6645,26 @@ private:
+@@ -4235,20 +6648,26 @@ private:
      // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
      // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
      static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
@@ -42485,7 +42776,7 @@ index 88e7cae6699..2b1b7191492 100644
      void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
      void mpDrainAlbumArt();                                // render thread: upload finished work
      void mpClearAlbumArt();                                // free the cached covers (on rescan)
-@@ -4261,24 +6677,16 @@ private:
+@@ -4261,24 +6680,16 @@ private:
      // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
      // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
      // /mnt/media_rw and the mount table, none of which touch a server.
@@ -42515,7 +42806,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool                     mFbCacheValid = false;
      void mpStartArtWorker();
      void mpStopArtWorker();
-@@ -4286,7 +6694,7 @@ private:
+@@ -4286,7 +6697,7 @@ private:
      // how a per-track cover overrides the album one.
      static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                     int* w, int* h, std::vector<uint8_t>* px,
@@ -42524,7 +42815,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      std::mutex               mMpArtLock;
      std::condition_variable  mMpArtCv;
-@@ -4296,6 +6704,8 @@ private:
+@@ -4296,6 +6707,8 @@ private:
      std::thread              mMpArtThread;
      std::atomic<bool>        mMpArtQuit{false};
      bool                     mMpArtStarted = false;
@@ -42533,7 +42824,7 @@ index 88e7cae6699..2b1b7191492 100644
      void renderMusicPlayer();         // the Now-Playing fullscreen draw
      void openMpOpt(bool byTouch = false);  // open the control panel
      float mpPanelUi();                // mpUiScale, enlarged when opened by touch
-@@ -4315,7 +6725,7 @@ private:
+@@ -4315,7 +6728,7 @@ private:
      bool mMpPlChooserActive = false;
      std::vector<std::string> mMpPlChooserOpts;   // "New Playlist..." + existing names
      int   mMpPlChooserSel = 0;
@@ -42542,7 +42833,7 @@ index 88e7cae6699..2b1b7191492 100644
      float mMpPlChooserAnim = 0.0f;               // open fade
      void mpOpenAddChooser(int trackIdx = -1);   // build + open the add-to-playlist chooser (trackIdx <0 = the now-playing track)
      void mpPlChooserMove(int dir);    // up/down through the options
-@@ -4330,11 +6740,13 @@ private:
+@@ -4330,11 +6743,13 @@ private:
      int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
      float mMpDelConfirmAnim = 0.0f;              // open fade
      std::string mMpDelConfirmName;               // track title shown in the prompt
@@ -42557,7 +42848,7 @@ index 88e7cae6699..2b1b7191492 100644
      void drawMpDelConfirm();          // render the confirm modal
  
      // ======================= Photo viewer (PS3 XMB port) =======================
-@@ -4359,7 +6771,13 @@ private:
+@@ -4359,7 +6774,13 @@ private:
      std::vector<std::string>   mPhotoFolders;
      std::vector<PhotoItem>     mPhotos;
      std::vector<PhotoPlaylist> mPhotoPlaylists;
@@ -42572,7 +42863,7 @@ index 88e7cae6699..2b1b7191492 100644
      static const int kPhotoMetaVersion = 1;
      int  mPhotoCfgVersion = 0;
      bool mPhotoLoaded = false;            // library parsed once (lazy, first Photo entry)
-@@ -4418,12 +6836,13 @@ private:
+@@ -4418,12 +6839,13 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -42589,7 +42880,7 @@ index 88e7cae6699..2b1b7191492 100644
      };
      bool mGSearchActive = false;
      std::string mGSearchQuery;
-@@ -4431,8 +6850,46 @@ private:
+@@ -4431,8 +6853,46 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -42637,7 +42928,7 @@ index 88e7cae6699..2b1b7191492 100644
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
      void gsearchActivate();       // launch / open the selected result
-@@ -4441,6 +6898,7 @@ private:
+@@ -4441,6 +6901,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -42645,7 +42936,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4462,34 +6920,43 @@ private:
+@@ -4462,34 +6923,43 @@ private:
      // WORKER is not spawned until it is true: vidBeginOpen DEFERS the spawn (mVidOpenDeferred)
      // and videoTick spawns it once the decoder is free. Nothing blocks the render thread.
      std::atomic<bool> mVidPrevCodecFreed{true};
@@ -42698,7 +42989,7 @@ index 88e7cae6699..2b1b7191492 100644
      void photoOpenFolders();
      void buildPhotoFoldersScreen(Ps3Level& out);
      void photoFolderSelect(const std::string& path);
-@@ -4507,21 +6974,20 @@ private:
+@@ -4507,21 +6977,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -42723,7 +43014,7 @@ index 88e7cae6699..2b1b7191492 100644
      void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
      // Group-folder cover: a centre-square thumbnail of the group's first photo,
      // drawn as the column icon (like the Music album art / the web photo folders).
-@@ -4565,14 +7031,16 @@ private:
+@@ -4565,14 +7034,16 @@ private:
      // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
      // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
      // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
@@ -42742,7 +43033,7 @@ index 88e7cae6699..2b1b7191492 100644
      std::atomic<bool> mPvDecStop{false};
      std::atomic<bool> mPvDecStarted{false};
      std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
-@@ -4582,6 +7050,7 @@ private:
+@@ -4582,6 +7053,7 @@ private:
      void pvDecodeThreadFunc();
      void pvRequestDecode(int photoIdx);
      void pvDrainDecodes();
@@ -42750,7 +43041,7 @@ index 88e7cae6699..2b1b7191492 100644
      void pvStartDecodeWorker();
      void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
      void openPhotoViewer(const std::vector<int>& list, int idx);
-@@ -4634,7 +7103,7 @@ private:
+@@ -4634,7 +7106,7 @@ private:
      void buildPhotoPlaylistsScreen(Ps3Level& out);
      void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
      void photoCreatePlaylist(const std::string& name);
@@ -42759,7 +43050,7 @@ index 88e7cae6699..2b1b7191492 100644
      void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
      void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
      void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild
-@@ -4691,7 +7160,7 @@ private:
+@@ -4691,7 +7163,7 @@ private:
  
      // --- bottom-screen Control Center (NanoControlCenter.cpp) -----------------
      // Live dashboard on the bottom panel while a single-screen (non-dual-stack) app runs on top.
@@ -42768,7 +43059,7 @@ index 88e7cae6699..2b1b7191492 100644
      void  renderControlCenterFrame();      // EGL: set up + present the CC on the secondary panel
      void  ccHideForIme();                  // hide the CC secondary layer so the pinned bottom-panel IME shows
      void  hideControlCenterLayer();        // hide the CC secondary layer on teardown
-@@ -4736,17 +7205,31 @@ private:
+@@ -4736,17 +7208,31 @@ private:
      float mCcPageOffset = 0.0f;
      float mCcPassXoff = 0.0f;
      int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
@@ -42801,7 +43092,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +7273,9 @@ private:
+@@ -4790,8 +7276,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -42812,7 +43103,7 @@ index 88e7cae6699..2b1b7191492 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,16 +7288,19 @@ private:
+@@ -4804,16 +7291,19 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -42835,7 +43126,7 @@ index 88e7cae6699..2b1b7191492 100644
      void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
      // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
      // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
-@@ -4834,7 +7321,7 @@ private:
+@@ -4834,7 +7324,7 @@ private:
      bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
      bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
      bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
@@ -42844,7 +43135,7 @@ index 88e7cae6699..2b1b7191492 100644
      void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
      static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
      // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
-@@ -4890,6 +7377,7 @@ private:
+@@ -4890,6 +7380,7 @@ private:
      // and the first-run setup wizard timezone step.
      void openTimezoneGlobe();              // open the XMB Time Zone view
      void closeTimezoneGlobe(bool apply);   // close it (apply = set persist.sys.timezone)
@@ -42852,7 +43143,7 @@ index 88e7cae6699..2b1b7191492 100644
      void tzGlobeNav(int dir);              // move the zone selection + re-aim the globe
      void renderTimezoneGlobe();            // full-screen globe + zone-list chrome (both flows)
      float ps3TzFadeAlpha();                // 0..1 XMB->globe cross-fade (360ms smoothstep)
-@@ -4900,6 +7388,7 @@ private:
+@@ -4900,6 +7391,7 @@ private:
      // persist.sys.locale applied on confirm. mPs3LangActive gates the XMB view.
      void openLanguagePicker();             // open from the System Language item
      void closeLanguagePicker(bool apply);  // close (apply = persist + keep the locale)
@@ -42860,7 +43151,7 @@ index 88e7cae6699..2b1b7191492 100644
      void langPickerNav(int dir);           // move the highlighted language (clamped)
      void renderLanguagePicker();           // XMB entry: live preview + the shared list
      void renderLanguageList(const char* title, float alpha);  // shared chrome (wizard + XMB)
-@@ -4910,11 +7399,25 @@ private:
+@@ -4910,11 +7402,25 @@ private:
      GLuint uiIconTexForIcon(int iconIndex);// framework UI icon (idx>=kUiIconBase): mono silhouette as a plain tex (else 0)
      GLuint bevelForIconIdx(int iconIdx);   // bevel normal from a console icon's alpha
      GLuint bevelFromRGBA(const uint8_t* px, int w, int h);   // bevel normal from any silhouette buffer
@@ -42886,7 +43177,7 @@ index 88e7cae6699..2b1b7191492 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4922,6 +7425,9 @@ private:
+@@ -4922,6 +7428,9 @@ private:
      // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
      // Resolves the dev override then the bundled set. Used by the grid picker.
      bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
@@ -42896,7 +43187,7 @@ index 88e7cae6699..2b1b7191492 100644
      GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
      // Draw an icon with the glass shader (device px coords, like drawIconTex).
      // Refraction samples the live wave (ps3bg work texture) behind the icon.
-@@ -4935,12 +7441,21 @@ private:
+@@ -4935,12 +7444,21 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -42921,7 +43212,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
      // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
-@@ -4951,15 +7466,15 @@ private:
+@@ -4951,15 +7469,15 @@ private:
  
      // Wi-Fi sub-screen state
      std::vector<WifiNetEntry> mWifiEntries;
@@ -42942,7 +43233,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Pending new-network add: when the user picks an unsaved SSID we pop
      // the OSK password prompt, and stash the SSID+security here so the
      // callback can finish the `cmd wifi connect-network` invocation.
-@@ -4976,29 +7491,42 @@ private:
+@@ -4976,29 +7494,42 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -42990,7 +43281,7 @@ index 88e7cae6699..2b1b7191492 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,37 +7536,50 @@ private:
+@@ -5008,37 +7539,50 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -43046,7 +43337,7 @@ index 88e7cae6699..2b1b7191492 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5046,6 +7587,11 @@ private:
+@@ -5046,6 +7590,11 @@ private:
      void wizRescan();                     // X: re-scan APs on the scan-list screen
      int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
      void renderNetWizard();
@@ -43058,7 +43349,7 @@ index 88e7cae6699..2b1b7191492 100644
      // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
      // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
      // matches the DSi System Menu (scanline field, banner header, glossy list buttons,
-@@ -5053,20 +7599,17 @@ private:
+@@ -5053,20 +7602,17 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -43083,7 +43374,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
      // screen machinery (WS_BT_* screens, renderNetWizard, wizConfirm/Nav/Back)
-@@ -5085,7 +7628,13 @@ private:
+@@ -5085,7 +7631,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -43098,7 +43389,7 @@ index 88e7cae6699..2b1b7191492 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5099,14 +7648,13 @@ private:
+@@ -5099,14 +7651,13 @@ private:
      void btWizStartReceive();                 // discoverable + open inbound bridge
      void btWizStopReceive();                  // stop discoverable + close inbound bridge
      void btWizInboundAcceptAsync(const std::string& addr, int variant);  // confirm + await bond
@@ -43114,7 +43405,7 @@ index 88e7cae6699..2b1b7191492 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,13 +7669,23 @@ private:
+@@ -5121,13 +7672,23 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -43139,7 +43430,7 @@ index 88e7cae6699..2b1b7191492 100644
      void drawIcon(int iconIdx, float x, float y, float size,
                    float r, float g, float b, float a);
      // Draw an arbitrary GL texture handle (PS3 category icons live outside
-@@ -5144,7 +7702,8 @@ private:
+@@ -5144,7 +7705,8 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -43149,7 +43440,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5161,13 +7720,13 @@ private:
+@@ -5161,13 +7723,13 @@ private:
      long    mOskPasteNonce = 0;        // request id echoed back by the bridge in clip_ready
      int64_t mOskPasteReqMs = 0;        // when the request was sent (for timeout)
      // Touchscreen OSK input. The digitizer is read straight from the same evdev
@@ -43167,7 +43458,7 @@ index 88e7cae6699..2b1b7191492 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,49 +7735,118 @@ private:
+@@ -5176,49 +7738,118 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -43308,7 +43599,7 @@ index 88e7cae6699..2b1b7191492 100644
      int mFontSize;  // render pixel size
      GLuint mGlyphAtlasTex;
      int mAtlasW, mAtlasH;
-@@ -5229,7 +7857,11 @@ private:
+@@ -5229,7 +7860,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -43320,7 +43611,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,12 +7871,14 @@ private:
+@@ -5239,12 +7874,14 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -43338,7 +43629,7 @@ index 88e7cae6699..2b1b7191492 100644
  
      // Text shader (per-vertex color for emoji support)
      GLuint mTextProgram;
-@@ -5252,7 +7886,7 @@ private:
+@@ -5252,7 +7889,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -43347,7 +43638,7 @@ index 88e7cae6699..2b1b7191492 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7907,29 @@ private:
+@@ -5273,29 +7910,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -43398,7 +43689,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5361,6 +7995,9 @@ private:
+@@ -5361,6 +7998,9 @@ private:
      // Snapshot the framebuffer region [x,y,w,h] (logical px) into mGlassTex.
      // Returns false if capture is unavailable (e.g. active DRM GL rotation).
      bool captureGlass(float x, float y, float w, float h);
@@ -43408,7 +43699,7 @@ index 88e7cae6699..2b1b7191492 100644
      void freeGlassScratch();   // release glass-blur scratch buffers (parked overlay)
      // Draw a frosted-glass panel over the captured region (call captureGlass
      // first with the same rect). tint rgb darkens; tintA = panel opacity.
-@@ -5400,22 +8037,53 @@ private:
+@@ -5400,22 +8040,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -43466,7 +43757,7 @@ index 88e7cae6699..2b1b7191492 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +8092,177 @@ private:
+@@ -5424,7 +8095,177 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;

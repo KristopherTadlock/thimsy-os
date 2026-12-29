@@ -8356,7 +8356,7 @@ index 61c22621c2a..9238f426320 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..b95b52f35b4 100644
+index b44ae98de35..3284e1f84b7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -9101,7 +9101,7 @@ index b44ae98de35..b95b52f35b4 100644
 +            if (esde && !mSetupSdHasEsde) mSetupSdEsde = true;
 +            mSetupSdHasEsde = esde;
 +            // A card with emulator files (a reinstall, another Thimsy's card): they are the ones to use.
-+            const bool emu = !sd.empty() && stat((sd + "/emulator_config").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++            const bool emu = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) && !sd.empty() && stat((sd + "/emulator_config").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 +            if (emu && !mSetupSdHasEmu) mSetupSdEmu = true;
 +            mSetupSdHasEmu = emu;
 +        } else if (mSetupStep == SETUP_SDMOVE) {
@@ -9230,7 +9230,7 @@ index b44ae98de35..b95b52f35b4 100644
          break;
      }
 +    case SETUP_SDCARD:
-+        if (mSetupSdSel < 1) mSetupSdSel++;
++        if (mSetupSdSel < 1 && nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove)) mSetupSdSel++;
 +        break;
 +    case SETUP_BIOS:
 +        biosDlgNav(1);
@@ -12429,10 +12429,10 @@ index c35725069eb..c5a8c206798 100644
          default: break;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h b/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h
 new file mode 100644
-index 00000000000..59e5520fccf
+index 00000000000..ef9be2fd4fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,122 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12515,19 +12515,18 @@ index 00000000000..59e5520fccf
 +}
 +
 +// The confirm's text: what goes and what stays, where Yes erases (Linux); else the template's own,
-+// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). PortMaster's ports are listed as
-+// games but go where they are on the data partition (/roms/ports is a link to /storage/ports); in the image
-+// file on the games drive (linux/docs/session.md, "The ports' image file") they stay, so the text then warns
-+// of more than happens. The saves of the emulators named go too: they are in the emulator's own folder under
-+// /storage/.config or /storage/.local/share, wherever the game is (linux/tests/test_session_sys.py holds the
-+// list to mods/emulators). In ps3xmb/i18n as this literal.
++// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). Saves are on the games drive or a card,
++// beside the game or in emulator_config (CU-CARD-FILES), and PortMaster's ports in the image file there
++// (linux/docs/session.md, "The ports' image file"): those stay. What was made while there was neither is on
++// the data partition (/storage/.config, /storage/.local/share, /storage/ports) and goes. linux/tests/
++// test_session_sys.py holds this to mods/emulators. In ps3xmb/i18n as this literal.
 +inline const char* restoreDefaultsText(const char* templateText, bool wired) {
 +    return wired
 +        ? "Erases the settings and data stored on this system, then restarts it.\n\n"
 +            "This includes Wi-Fi networks, paired Bluetooth devices, passwords, "
-+            "emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, "
-+            "PortMaster ports with their saves, and the saves and files in internal storage. "
-+            "Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?"
++            "emulator settings, saves and PortMaster ports that are not on the games drive or a card, "
++            "and the files in internal storage. Games, saves and ports on the games drive or a card are kept."
++            "\nDo you want to continue?"
 +        : templateText;
 +}
 +
@@ -13501,7 +13500,7 @@ index 971fea80a7a..5d7d84d6093 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..f8b658cd8d1 100644
+index 0fa4e98c671..b708e0a8ea0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,20 +4,34 @@
@@ -13739,6 +13738,15 @@ index 0fa4e98c671..f8b658cd8d1 100644
  }
  
  // ---------------------------------------------------------------------------
+@@ -302,7 +334,7 @@ std::vector<std::string> NanoMenu::nanoDefaultMediaDirs(int kind) const {
+     std::vector<const char*> subs;
+     if (kind == 0)      subs = {"DCIM", "Pictures"};          // photo
+     else if (kind == 1) subs = {"DCIM", "Movies"};            // video
+-    else                subs = {"Music"};                     // music
++    else                subs = {"Music", "Thimsy/playlists"}; // music, and the playlists made in Nano
+     // Storage roots: internal + every mounted external volume under /storage. The
+     // internal root is "/storage/emulated/0" (NOT "/sdcard"): the folder picker stores
+     // user folders with that prefix, so using the same prefix lets the merge below
 @@ -349,7 +381,33 @@ std::vector<std::string> NanoMenu::nanoMediaScanDirs(int kind, const std::vector
      return out;
  }
@@ -35362,10 +35370,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..0bcca88df6b
+index 00000000000..852074b2e6e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1292 @@
+@@ -0,0 +1,1310 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35619,6 +35627,19 @@ index 00000000000..0bcca88df6b
 +    // The microSD card: the first removable volume Nano can write to (/storage/<id>), the slot's
 +    // before a USB drive's; "" when there is none (NanoMenu::sdCardRoot).
 +    virtual std::string cardRoot() = 0;
++    // The card the emulators keep their files on (CU-CARD-FILES): one rule for the launcher, the BIOS
++    // installer and Joey64's start script.
++    struct EmulatorCard {
++        std::string path;        // "" for none
++        bool onItsWay = false;   // a drive may still come in, which this answer may change: worth a short wait
++        bool readOnly = false;   // no card, though one is in that nothing can be written to
++    };
++    // The card in use, unless the platform knows better (Linux: the boot card's games drive first).
++    virtual EmulatorCard emulatorCard() {
++        EmulatorCard c;
++        c.path = cardRoot();
++        return c;
++    }
 +    // The volume at storagePath (/storage/<id>) is the microSD slot's (an MMC disk), not a USB
 +    // drive's (NanoSdMove.cpp's sdIsSlot).
 +    virtual bool isSlot(const std::string& storagePath) = 0;
@@ -36272,6 +36293,11 @@ index 00000000000..0bcca88df6b
 +    // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
 +    // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
 +    Bluetooth,
++    // The user decides whether the emulators' files are on the card: Move Emulator Files to microSD, Keep
++    // Emulator Files on microSD and the setup's row. The firmware: Android's emulators keep them in their own
++    // folders until then. Linux: never; saves are on the games drive or a card by themselves
++    // (Launcher's settleCardFiles, DECISIONS.md CU-CARD-FILES).
++    EmulatorFilesMove,
 +    Count                // not a capability: how many there are
 +};
 +
@@ -37833,10 +37859,10 @@ index 00000000000..44886e05f25
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
 new file mode 100644
-index 00000000000..93865a0d90b
+index 00000000000..02480e4f1d4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,295 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37926,14 +37952,39 @@ index 00000000000..93865a0d90b
 +// thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
 +// started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
 +// wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
-+// found about when the home first looks.
++// found about when the home first looks. drive_unclean and drive_hibernated, about an NTFS drive that
++// is read-only, are the same. storage_low and storage_full (internal storage has little or no
++// room left) may be found before the boot's first Nano, or as a game has just ended. deep_sleep_failed is
++// written before the boot's first Nano when the last start ended in a deep sleep that did not wake (Linux).
 +// kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 +constexpr const char* kLaunchFailedKey = "launch_failed";
 +constexpr const char* kStorageVolatileKey = "storage_volatile";
 +constexpr const char* kWrongTableKey = "wrong_table";
++// Linux only (CU-DRIVERS-4; thimsy-session's CardNotice).
++constexpr const char* kDriveUncleanKey = "drive_unclean";
++constexpr const char* kDriveHibernatedKey = "drive_hibernated";
++// Linux's launcher writes these as it starts an emulator whose saves belong on the memory card
++// (platform/linux/CardFiles.h; CU-CARD-FILES), so the home says it when it is back.
++constexpr const char* kFilesOnDeviceKey = "files_on_device";
++constexpr const char* kFilesCardFullKey = "files_card_full";
++constexpr const char* kFilesTwoCopiesKey = "files_two_copies";
++constexpr const char* kStorageLowKey = "storage_low";
++constexpr const char* kStorageFullKey = "storage_full";
++constexpr const char* kDeepSleepFailedKey = "deep_sleep_failed";
 +constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
++// What they say, with a %s for the emulator's name (the notice's argument); nullptr for any other notice. In
++// ps3xmb/i18n as these literals.
++inline const char* cardFilesText(const Banner& b) {
++    if (b.key == kFilesOnDeviceKey) return "The memory card can't be used. %s keeps new saves on this device until it can.";
++    if (b.key == kFilesCardFullKey) return "The memory card is full. %s keeps its saves on this device until there is room.";
++    if (b.key == kFilesTwoCopiesKey) return "%s: two different saves were found. The one not in use is in the card's older-saves folder.";
++    return nullptr;
++}
 +inline bool startNotice(const Banner& b) {
-+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey);
++    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey ||
++                        b.key == kDriveUncleanKey || b.key == kDriveHibernatedKey ||
++                        b.key == kStorageLowKey || b.key == kStorageFullKey || b.key == kDeepSleepFailedKey ||
++                        cardFilesText(b));
 +}
 +// Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 +// there is from before.

@@ -37,6 +37,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuShaders.h"
 #include "NanoMenuStrings.h"
+#include "NanoPlatform.h"
 #include "NanoSetupRules.h"   // when the moves can be cancelled
 
 #include <cutils/properties.h>
@@ -1112,7 +1113,9 @@ void NanoMenu::renderSetupSdCard() {
     const float hlX = fr.XC(180.0f), hlW = fr.XC(VW - 180.0f) - hlX;
     const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
     y += step * 0.4f;
-    for (int i = 0; i < 2; i++) {
+    // Linux has the emulators' files on the card by themselves (CU-CARD-FILES): ES-DE's row alone.
+    const int rows = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) ? 2 : 1;
+    for (int i = 0; i < rows; i++) {
         const float cy = y + step * 0.5f;   // the row's middle
         const bool sel = i == mSetupSdSel;
         const TouchRect rr{hlX, y, hlW, step};

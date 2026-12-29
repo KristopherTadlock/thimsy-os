@@ -75,3 +75,9 @@ CONFIG_FB_DEVICE=y
 CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y
 # the driver the SD card's boot slot waits for (kernel-critical.d/boot-small.conf, RK3566; BOOT-1S)
 CONFIG_ROCKCHIP_IODOMAIN=y
+# HDMI sound, a phone's tethering, and one NTFS driver (kernel-critical.d/drivers-tidy.conf, RK3566; CU-DRIVERS)
+CONFIG_DRM_DW_HDMI_I2S_AUDIO=y
+CONFIG_USB_NET_RNDIS_HOST=y
+CONFIG_NTFS_FS=m
+# CONFIG_NTFS3_FS is not set
+CONFIG_NLS_UTF8=y

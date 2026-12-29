@@ -6199,10 +6199,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..517dfe40879
+index 00000000000..8b543e9bb01
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1991 @@
+@@ -0,0 +1,2016 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -7833,6 +7833,31 @@ index 00000000000..517dfe40879
 +  p = install();
 +  EXPECT_TRUE(exists(root + extra + "/MT32_CONTROL.ROM")) << allLines(p);
 +  EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
++}
++
++// Linux, once ScummVM's folder is on the card (CU-CARD-FILES): the files go through the link, and the setting
++// has the folder's fixed name, not that card's. With the card out nothing is made in its place.
++TEST_F(BiosE2e, ScummVmsFolderOnTheCardIsFilledThroughItsLink) {
++  const std::string extra = "/storage/.local/share/scummvm/extra";
++  const std::string card = "/storage/1234-ABCD", there = card + "/emulator_config/scummvm/extra";
++  mkdirs(root + "/storage/.config/thimsy");
++  mkdirs(root + "/storage/.local/share/scummvm");
++  ASSERT_EQ(0, symlink(there.c_str(), (root + extra).c_str()));
++  env.layout.packagesList = "";
++  env.layout.installed = [](const std::string& pkg) { return pkg == "org.scummvm.scummvm"; };
++  env.layout.allowedRoots = {"/storage"};
++  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
++  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
++  env.layout.scummvmExtraDefault = extra;
++  InstallProgress p = install();
++  EXPECT_FALSE(exists(root + card)) << allLines(p);
++  EXPECT_FALSE(exists(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
++  mkdirs(root + there);
++  mkdirs(root + "/mnt/media_rw");   // the session's alias of a mounted card
++  ASSERT_EQ(0, symlink((root + card).c_str(), (root + "/mnt/media_rw/1234-ABCD").c_str()));
++  p = install();
++  EXPECT_TRUE(exists(root + there + "/MT32_CONTROL.ROM")) << allLines(p);
++  EXPECT_EQ("[scummvm]\nextrapath=" + extra + "\n", get(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
 +}
 +
 +// Setup installs before any emulator was started: no retroarch.cfg, no app settings, no folders of theirs.
@@ -31707,10 +31732,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..801661d12f3
+index 00000000000..634d16cf4b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,799 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -32198,6 +32223,7 @@ index 00000000000..801661d12f3
 +    ('NanoMenuShares.cpp', 'This system cannot connect to '),         # an image with shares has all four types
 +    ('NanoFileJob.cpp', 'Thimsy OS is moving files here.'),           # in a file, for a computer
 +    # Notes for the log.
++    ('platform/linux/lazy/LazyLib.cpp', ''),            # what does not work without a library
 +    ('NanoArcadeRemap.cpp', ''),
 +    ('NanoDolphinWii.cpp', 'Wii Remote 1 had '),
 +    ('NanoDsLayout.cpp', "Azahar's Cycle Layout"),

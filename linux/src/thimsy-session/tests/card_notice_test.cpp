@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The CardNotice module (modules/CardNotice.h): one wrong_table notice for each time a card or drive that
-// volumes.json names in wrong_table is put in. Which disks are named is volume_policy_test's.
+// volumes.json names in wrong_table is put in. Which disks are named is volume_policy_test's. And the notice for
+// an NTFS drive that is read-only for what Windows left on it (CU-DRIVERS-4).
 #include <string>
 
 #include "core/UsbGadget.h"
@@ -19,6 +20,11 @@ const char kToastPath[] = "/storage/.config/thimsy/data/system/nano_prompt/toast
 const char kNothing[] = R"({"version": 1, "volumes": []})";
 const char kCard[] = R"({"version": 1, "volumes": [], "wrong_table": ["mmcblk2"]})";
 const char kCardAndUsb[] = R"({"version": 1, "volumes": [], "wrong_table": ["mmcblk2", "sda"]})";
+
+const char kUnclean[] = R"({"version": 1, "volumes": [{"dev": "/dev/sda1", "id": "01D7A5B2C3E4F506",
+  "state": "mounted", "read_only": true, "read_only_why": "unclean"}]})";
+const char kHibernated[] = R"({"version": 1, "volumes": [{"dev": "/dev/sda1", "id": "01D7A5B2C3E4F506",
+  "state": "mounted", "read_only": true, "read_only_why": "hibernated"}]})";
 
 // With the folder Session::init makes.
 struct CardRig : Rig {
@@ -114,6 +120,66 @@ TEST(CardNotice, ASessionStartedAgainDoesNotRepeatIt) {
     publish(&rig, kCardAndUsb);   // a drive put in since is still told of
     rig.advance(cardnotice::kStillMs);
     EXPECT_EQ(notices(&rig), "2");
+}
+
+TEST(CardNotice, AnNtfsDriveThatIsReadOnlySaysWhyOnce) {
+    for (const auto& c : {std::make_pair(kUnclean, "drive_unclean"), std::make_pair(kHibernated, "drive_hibernated")}) {
+        CardRig rig;
+        rig.start(makeCardNoticeModule());
+        publish(&rig, c.first);
+        rig.advance(cardnotice::kStillMs);
+        EXPECT_EQ(notices(&rig), "1");
+        EXPECT_EQ(rig.svc.read(kToastPath), noticeJson(1, c.second, "", 10000));
+        rig.svc.store().set(cardnotice::kShownKey, "1");
+        rig.host->stop();
+        rig.start(makeCardNoticeModule());   // a session started again does not repeat it
+        publish(&rig, c.first);
+        rig.advance(60000);
+        EXPECT_EQ(notices(&rig), "1");
+        publish(&rig, kNothing);             // taken out, and put in again
+        rig.advance(cardnotice::kStillMs);
+        EXPECT_EQ(notices(&rig), "1");
+        publish(&rig, c.first);
+        rig.advance(cardnotice::kStillMs);
+        EXPECT_EQ(notices(&rig), "2");
+    }
+}
+
+TEST(CardNotice, AReadOnlyDriveWithNoReasonOrNotMountedSaysNothing) {
+    CardRig rig;
+    rig.start(makeCardNoticeModule());
+    // A stick with a write-protect switch, a reason this build does not know, and a drive that did not mount.
+    for (const char* v : {R"("state": "mounted", "read_only": true)",
+                          R"("state": "mounted", "read_only": true, "read_only_why": "else")",
+                          R"("state": "mount_failed", "read_only": true, "read_only_why": "unclean")"}) {
+        publish(&rig, std::string(R"({"version": 1, "volumes": [{"dev": "/dev/sda1", )") + v + "}]}");
+        rig.advance(60000);
+        EXPECT_EQ(notices(&rig), "") << v;
+    }
+}
+
+TEST(CardNotice, AReadOnlyDriveNobodyWasToldOfGoesWithItsNotice) {
+    CardRig rig;
+    rig.start(makeCardNoticeModule());
+    publish(&rig, kUnclean);
+    rig.advance(cardnotice::kStillMs);
+    publish(&rig, kNothing);
+    rig.advance(cardnotice::kStillMs);
+    EXPECT_EQ(notices(&rig), "1|hide");
+}
+
+TEST(CardNotice, AWrongTableAndAReadOnlyDriveAreSaidOneAfterTheOther) {
+    CardRig rig;
+    rig.start(makeCardNoticeModule());
+    std::string both = kUnclean;
+    both.insert(both.size() - 1, R"(, "wrong_table": ["mmcblk2"])");
+    publish(&rig, both);
+    rig.advance(cardnotice::kStillMs);
+    EXPECT_EQ(rig.svc.read(kToastPath), noticeJson(1, "wrong_table", "", 10000));
+    rig.advance(cardnotice::kShownMs - 1);
+    EXPECT_EQ(notices(&rig), "1");
+    rig.advance(1);
+    EXPECT_EQ(rig.svc.read(kToastPath), noticeJson(2, "drive_unclean", "", 10000));
 }
 
 // Written while no Nano looked (a game was starting): the home would find it at its next start.

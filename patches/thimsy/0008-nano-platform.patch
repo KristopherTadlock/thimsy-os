@@ -1559,10 +1559,10 @@ index 00000000000..21b4017ae6d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..092f40f873f
+index 00000000000..18e9c34d090
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,134 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1681,6 +1681,7 @@ index 00000000000..092f40f873f
 +        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
 +        case Cap::Wifi:                // every device this firmware is made for has it
 +        case Cap::Bluetooth:           // and this
++        case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
 +            return true;
 +        case Cap::Count:
 +            return false;
@@ -9058,7 +9059,7 @@ index 00000000000..014cecabe81
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 new file mode 100644
-index 00000000000..f01b75bc255
+index 00000000000..3ff810dabe0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 @@ -0,0 +1,93 @@
@@ -9104,8 +9105,8 @@ index 00000000000..f01b75bc255
 +//   main panel's the top one as for the backlights; "" when the device names none.
 +// - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
 +//   display into /sdcard/Pictures/Screenshots. Linux's is the plane hook's picture of the game's
-+//   panel, written into Pictures/Screenshots of the internal storage by platform/linux/Screenshot.cpp
-+//   (CU-SHOT-1).
++//   panel, written into Pictures/Screenshots on the card, or of the internal storage with none, by
++//   platform/linux/Screenshot.cpp (CU-SHOT-1, CU-CARD-FILES-17).
 +//
 +// readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 +// on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a
@@ -11876,10 +11877,10 @@ index 00000000000..0904f119286
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644
-index 00000000000..245df0f73ae
+index 00000000000..f07ecd435cd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,174 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11961,6 +11962,11 @@ index 00000000000..245df0f73ae
 +// A volume id as vold and thimsy-session name volumes: a FAT or exFAT serial "XXXX-XXXX", or a dashed
 +// UUID (an ext4 UUID, or the Cube's mount-order index), hex digits in either case.
 +inline bool volumeIdShape(const std::string& id) {
++    if (id.size() == 16) {   // NTFS (CU-DRIVERS-4)
++        for (char c : id)
++            if (!isxdigit((unsigned char)c)) return false;
++        return true;
++    }
 +    if (id.size() == 9) {
 +        for (size_t i = 0; i < 9; ++i)
 +            if (i == 4 ? id[i] != '-' : !isxdigit((unsigned char)id[i])) return false;

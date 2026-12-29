@@ -90,7 +90,9 @@ from removing or renaming root's files), the store's run dir
 `fs.protected_regular` and `fs.protected_fifos` to 2, so root's `O_CREAT` in a
 group-writable sticky folder never opens a file or FIFO nano made there first,
 and `fs.protected_symlinks` and `fs.protected_hardlinks` to 1 (the kernel's
-default is 0, and the image has no `sysctl.conf`).
+default is 0, and the image has no `sysctl.conf`). Beside them it sets
+`kernel.io_uring_disabled` to 1: io_uring is refused to every program without
+`CAP_SYS_ADMIN` (CU-KERNEL-CLEAN-2).
 
 Neither switch keeps root from following a link nano planted in `/run/thimsy`
 or in the config folder: `protected_symlinks` covers only a sticky folder that
@@ -253,7 +255,9 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
   links in the image, and the folder is for root alone.
 - **Low priority needs a session of its own.** The kernel shares a core between sessions first
   (`CONFIG_SCHED_AUTOGROUP`), and Nano has its own, so `SCHED_IDLE` alone would leave a lone helper a whole
-  session's share. `thimsy-readahead` therefore makes one and gives it the least weight (`/proc/<pid>/autogroup`).
+  session's share. `thimsy-readahead` therefore makes one and gives it the least weight (`/proc/<pid>/autogroup`,
+  through `libthimsy`'s `thimsy/session_weight.h`). `thimsy-readahead --run - PROGRAM` does it for a program of a
+  script's that nothing waits for (`D61ports`); `thimsy-session` does it for what it starts niced (`session.md`).
 - **What the menu does not need waits for it** (`rcD`, "Deferred services" below).
 - **Quick RCU:** `S00base` writes 1 to `/sys/kernel/rcu_expedited` and the session's BootEnd module 0
   (`session.md`).
@@ -394,7 +398,8 @@ a card's first boot: `D60firstboot` then gives the card random GPT GUIDs
 
 Then, **on that disk only**: the partition whose GPT name is `data`
 (`PARTNAME=` in its uevent) is mounted at `/storage` (ext4,
-`noatime,nosuid,nodev`). A second card's `data` partition and the eMMC's are
+`noatime,nosuid,nodev,resuid=1000`: Nano's user may use the 3 % a new card keeps
+in reserve, CU-DATA-ROOM-4). A second card's `data` partition and the eMMC's are
 never looked at. If the user added a partition of the same name to the boot
 card, the lowest entry number wins: the image's own. If the boot disk is an eMMC (`device/type` is `MMC`), none
 of its partitions is used. If there is no data partition, or it won't mount
@@ -530,7 +535,7 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
   ssh/ (0700)           dropbear's host key; root.hash, the SSH password's hash (below)
   root/ (0700)          root's own names made beside Nano: swapfile, swapfile.mb,
                         asound.state, firmware-check.tmp/.key (CU-REVIEW-48),
-                        deep-sleep (thimsy-session, session.md, "Sleep")
+                        deep-sleep, deep-sleep-woke (thimsy-session, session.md, "Sleep")
   home/root/.ssh/       root's home: bind-mounted on /root by S00base (below)
   localtime -> /usr/share/zoneinfo/Etc/UTC   (/etc/localtime links here; Nano rewrites it)
 /storage/.config/retroarch/
@@ -556,8 +561,8 @@ with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
 what a definition, a wrapper script or XDG puts there is made here and given
 to nano below, and the game, whose own these folders are in its view
 (ROOT-ORDERS-2), makes the rest inside. A program that writes
-another name straight into `$HOME` or `$HOME/.config` (some ports do) still
-cannot; a new emulator's folder is added here, to `nano_owner` and to the
+another name straight into `$HOME` or `$HOME/.config` still cannot (a port
+can: its `$HOME` is `.home` beside the ports, CU-CARD-FILES-16); a new emulator's folder is added here, to `nano_owner` and to the
 session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
@@ -792,7 +797,7 @@ A new script that the menu needs goes into `rcD`'s `menu_needs`.
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
-| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at nice 19: to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
+| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
@@ -1085,7 +1090,7 @@ installer's entry, and the kernel does not mount an ext4 that is longer than
 its partition.
 
 Anything else at the start (an exFAT boot sector without its root
-directory, NTFS, which the session cannot mount, zeros) is formatted as at
+directory, NTFS, which the games drive never is, zeros) is formatted as at
 a first boot, so a second-hand card still gets a fresh library. Not
 covered: a format that was cut after the root directory's entries were
 written and then re-written over (its half-made exFAT is adopted; the

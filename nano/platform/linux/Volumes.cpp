@@ -135,6 +135,19 @@ class LinuxVolumes : public nanoplat::Volumes {
         return found.empty() ? std::string() : found[0].path;
     }
 
+    // The boot card's games drive (the default library, I44), else the first card Nano can write to.
+    EmulatorCard emulatorCard() override {
+        EmulatorCard c;
+        c.path = bootGamesDrive();
+        if (!c.path.empty()) return c;
+        c.path = cardRoot();
+        c.onItsWay = !settled();   // also with a card: the games drive, or the one in the slot, may be checked longer
+        if (!c.path.empty()) return c;
+        for (const VolumeEntry& v : snapshot())
+            if (inUse(v) && (v.kind == "sd" || v.bootDisk)) c.readOnly = true;   // in, and cardRoot() refused it
+        return c;
+    }
+
     bool isSlot(const std::string& storagePath) override {
         const std::string id = lastComponent(storagePath);
         for (const VolumeEntry& v : snapshot())
@@ -319,6 +332,11 @@ bool memberBool(const Value& o, const char* key, const std::string& where, bool*
 }  // namespace
 
 bool looksLikeVolumeId(const std::string& id) {
+    if (id.size() == 16) {   // NTFS (CU-DRIVERS-4)
+        for (char c : id)
+            if (!isHex(c)) return false;
+        return true;
+    }
     if (id.size() == 9) {
         for (size_t i = 0; i < 9; ++i)
             if (i == 4 ? id[i] != '-' : !isHex(id[i])) return false;

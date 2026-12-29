@@ -281,7 +281,14 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-NANO-HEAP-2: Music covers from a network share; take the server off the network while the covers load, then start a game from the card. It must start within about 20 s, without a message that it failed.
 - [ ] ARC-D: sleep and wake with a real press of Power, after a game, in a game, and for an hour; note the battery before and after (kernel 0107, CU-ARCD-SLEEP-2).
 - [ ] ARC-D: `thimsy-sleep-test -n 20 s2idle` with both governors at `performance` on a card with patches 0102, 0107 and 0108.
-- [ ] ARC-D: the first `deep`, with the owner at the device: docs/linux/TEST-PLAN.md, DEEPSLEEP, "Deep on the ARC-D, by hand" (CU-ARCD-SLEEP-12 to 14). Then `"mem_sleep": "deep"` in its device file.
+- [ ] ARC-D: the first `deep`, with the owner at the device: docs/linux/TEST-PLAN.md, DEEPSLEEP, "The first deep sleep on the ARC-D, with the owner" (CU-ARCD-SLEEP-15). The image asks for deep already: no release with it before this has passed. Then the ARC-S.
+- [ ] ARC-D, after deep works: its current. If it is well above 15 mA, one at a time on a spare card: `vcc3v3_pmu` at 3.0 V, the Wi-Fi chip's supply off, `vcc_3v3` off (CU-ARCD-SLEEP-19).
+- [ ] Owner's decision, a power-off after long sleep: after N hours asleep the device wakes in the dark by the clock's alarm, closes the game with Quick Resume's saved state and turns off; the next start continues the game. Only at the home or in RetroArch (other programs have no such state), never on outside power. Proposal: 12 h in deep, 4 h on devices that only have s2idle, a row in Display Settings with Never. For: a forgotten device keeps its battery (s2idle empties it in about 35 h). Against: the start takes far longer than a wake. Android has no such power-off, so it is a difference the owner has to want, or Android gets it too.
+- [ ] Owner's decision, a look at the battery during a long sleep: an alarm once an hour, screen dark; near empty, the same closing and power-off. For: no lost game. Against: each wake is one more that can fail and costs a little. It needs the voltage too, as the RK817's counter is reported to be wrong after a sleep. Could come with the row above.
+- [ ] Owner's decision, a saved state before a deep sleep in RetroArch: only as a net under a wake that fails. It costs up to a second at each sleep and one write to the card. Not proposed unless deep turns out to fail now and then.
+- [ ] Clamshells (none on Linux yet): a wake with the lid still closed should sleep again. (A lid opened during the sleep's steps ends them, CU-ARCD-SLEEP-17.)
+- [ ] Release images keep no record of sleeps: consider the last 50 (when, how long, what woke it, the battery) in one small file, for reports from players.
+- [ ] Sleep and Wi-Fi: how long the network takes after a wake on the ARC-D (reported 4 s on an RG353M). Shorten it only if it is felt.
 - [ ] ARC-D: the idle sleep at the home, the cable out and in (CU-ARCD-SLEEP-11; the same place).
 - [x] Run the session's end-to-end classes `SleepWithoutASuspend`, `SessionBackWithTheScreenOff`, `S2idleOnATestCard`, `DockedDozeWake` and `TwoBacklights`: done 2026-12-28 in WSL, all of `test_e2e.py` and `launch_e2e.py`, with a session linked against an empty `sync()` (which hangs there).
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
@@ -2463,7 +2470,7 @@ The catch-up plan's wave 3 package CORES (DECISIONS.md CU-CORES-1 to 13; FEATURE
 - [ ] Phase 3: emulator sets: `NanoEmuSets`, `NanoEmuSync` generalised, `DeviceStore` and `EmulatorFiles` (moves), the card-folder settings files, parked sets for single-card Linux, the attach prompt with the remembered storage device (`nano/NanoStorageUse.h`, written on step/w20-audit-next for OA-64 A2 and A54, uncompiled; phase 3 calls it), the list of storage devices at start and the switch to a new one that holds settings (plan §4, OA-60 Q33), the set in use and the loss of a change a card cannot take with its one notice (plan §5.1, OA-60 Q34), per-device picks on the card (`picks.json`), the copy action and the Settings rows, the before and after steps, the pointing methods and the device's own shared storage (plan §2.7), Android's migration and its one question. AS + LO, 2.5-3.5 weeks *(guess)*.
 - [ ] Phase 3b: RetroArch's live config on Android on device storage (OA-55 Q9): `raLaunchConfig`, `retroarchConfigFile()`, the migration copy, Quick Resume's preview folders; `NanoRetroArchConfig.java` at the next AOSP build. AS + AOSP, 3-5 days *(guess)*.
 - [ ] Phase 4: the theme on the card: `NanoThemeCard`, the call sites in `NanoMenuEsdeMenu.cpp` and `NanoMenuPS3Menu.cpp`, the ES-DE mirror both ways, the wallpaper paths, theme downloads to the card (G14). AS, 1-1.5 weeks *(guess)*.
-- [ ] Phase 5: playlists on the card (OA-48), `nano_music.json` as the scan cache, the migration writing them to the card (OA-64 A29). AS, 3-5 days *(guess)*.
+- [x] Phase 5 (written 2026-12-28, CU-CARD-FILES-18, on no device): playlists on the card (OA-48), `nano_music.json` as the scan cache, the migration writing them to the card (OA-64 A29). AS, 3-5 days *(guess)*.
 - [ ] Phase 6: Linux's cards: slot 2 as the storage device, its library merged with the boot card's, Move Emulator Files to slot 2 carrying this device's set from the boot card, and the boot card's set then used as the device's own whenever slot 2 is not in use (plan §4.8), PortMaster's image in thimsy-session (plan §2.5). LO, 3-4 days *(guess)*.
 - [ ] Phase 7: host scenarios (two devices on one card image, single-card Linux moved between units, two units with one serial, a card from a shipped build, a Linux boot card in an Android device, slot 2 pulled with the boot card's own storage used and nothing merged, single-card Linux then slot 2 set up with the boot card's up-to-date set carried to slot 2 and used with slot 2 out or after "No", never the first-boot ext4 set, the remembered card used at once after a reboot and when put back (OA-64 A2), a second drive that holds settings attached while one is in use, a card pulled during a game losing that run's changes, a power cut with the card attached and no special step (OA-64 A2), two clones in at once (OA-64 A54), a game only on the device keeping its edits on the device, one systems entry per platform), the card contract checks, the ARC-D round trip at the next build window. AS + LO, 4-5 days *(guess)*.
 - About 8.5 to 12.5 person-weeks in all *(guess)*, down from 9.5 to 13: OA-55 drops the save and state machinery and the RetroArch slot, and adds phases 3b and 6. Phases 0, 0b and 1 can start at once; 3 needs 0b and 1; 3b needs 3, and its framework half waits for an AOSP build; 4 needs 1 and does not need 2 or 3; 6 needs 3. Phase 2 lands on `linux-next` before it merges into `linux` (OA-46). Every AS step is an `android-surface:` commit, cherry-picked after the AOSP build; nothing is compiled until the next build window (OA-36).
@@ -3592,6 +3599,18 @@ Linux:
 - [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
 - [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.
 
+## Room on the data partition (2026-12-28, docs/linux/DECISIONS.md CU-DATA-ROOM): host-tested, on no device
+
+Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
+
+- [ ] Joey64: when the fork's next release has the class archives in its package, pin it in `linux/package/joey64/joey64.mk` and `.hash`, and delete the archives an older one left on `/storage`.
+- [ ] The browser's kept pages: 20 MB on `/storage` (as it is), or an ext4 image file of about 200 MB on the games drive (CU-DATA-ROOM-2): the owner's decision.
+- [ ] The firmware partition's padding: OA-63 has 32 MiB after the last 32 MiB step (64 MiB on RK3566, which has at most 3.9 MiB of firmware). The owner, 2026-12-28: "We planned for a dynamic allocation based on 32mb chunks with a 64mb buffer after the last fitted chunk". That would be 96 MiB on RK3566 and move its games drive by 32 MiB: the owner's decision; nothing is changed.
+- [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
+- [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
+- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8).
+- [ ] Thumbnails: 96 MB is much for a data partition of 256 MiB; a smaller limit on a small one (CU-DATA-ROOM-8).
+
 ## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
 
 - [ ] 1. RG ARC-D on a fresh card: RetroArch (Shaders lists the global preset), YabaSanshiro 2 and PPSSPP (post-processing: Thimsy Sharp Bilinear) are sharp, with a thin dark edge. Pick another shader in each, go home and back: it stays.
@@ -3606,3 +3625,19 @@ Linux:
 - [ ] The text cookie file is read and written whole for each changed cookie: its size after a week of use, and the sqlite jar with the old one taken over if it is large.
 - [ ] Finer scroll steps from thimsy-padd (parts of a step) for a slow stick, on Android and Linux together.
 - [ ] Only if check 9 shows that painting on the CPU matters: Skia built with Clang, in one WebKit build with any other option.
+
+## Drivers (CU-DRIVERS, 2026-12-28): written, host-tested, in no build
+
+- [ ] The device checks in docs/linux/TEST-PLAN.md, "Drivers and NTFS".
+- [ ] Drives with NTFS on Android (PA-332): vold says why a drive is read-only or not mounted, and Nano shows the two sentences it has already; an open journal mounts read-only instead of being emptied.
+- [ ] Wi-Fi sticks that first show up as a CD drive (Realtek's 0bda:1a2b, most Wi-Fi 6 ones): they need one SCSI eject command. `usb_modeswitch` does it (GPL-2, a small program), or a few lines in thimsy-session for a fixed list of ids. Without it many of the rtw89 sticks stay a CD drive.
+- [ ] *Proposal:* MediaTek's Wi-Fi 6 and 7 sticks, the best supported ones on Linux and with no CD drive. MT7921U: `CONFIG_MT7921U`, firmware `mediatek/WIFI_RAM_CODE_MT7961_1.bin` and `WIFI_MT7961_patch_mcu_1_2_hdr.bin` (Bluetooth: `BT_RAM_CODE_MT7961_1_2_hdr.bin`). MT7925U: `CONFIG_MT7925U`, `mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin` and `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` (Bluetooth: `BT_RAM_CODE_MT7925_1_1_hdr.bin`). Each needs the kernel option, the files in `extra` firmware and in the `usb-adapters` pack, and `mt7921u` or `mt7925u` in `core/UsbWifi.cpp`. The files' sizes were not looked up; expect one to two MB for each chip.
+- [ ] The `usb-adapters` pack: rtw89's USB files (8851b, 8852a, 8852b, 8852c, 8922a), before cards carry only their own device's firmware (OA-62), or those sticks lose theirs.
+- [ ] A repair program for NTFS (`ntfsfix`, or `ntfsck` if it is good enough by then): none now. `ntfsfix` only clears the marks, so it would not be a repair.
+- [ ] TUN and WireGuard are in the kernel and nothing of ours uses them: keep them for a VPN later, or drop them. Also not used by any RK3566 handheld and not named to the owner: the TPS6586X and ACT8865 power chips, the RTL8723BS and rtw88's 8822BS, 8822CS and 8723CS on SDIO.
+
+## Saves, playlists and screenshots on the card (owner 2026-12-28; docs/linux/DECISIONS.md CU-CARD-FILES): written, host-tested, on no device
+
+- [ ] The device checks in docs/linux/TEST-PLAN.md, "Saves on the card (CU-CARD-FILES)": first the round trip with a card from Linux to Android and back, then a power cut in the first move, a full card and a write-protected one.
+- [ ] Android: the playlist half is shared code and goes on the Cubes with the next Android build; until then a Cube shows none of the card's playlists.
+- [ ] Owner: the four questions of the audit are open (settings shared between the platforms, asking about another platform's card on Android, the same default emulators, 3DS and Xbox). Settings files stay where they are until then.

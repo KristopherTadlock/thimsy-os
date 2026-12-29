@@ -13,6 +13,7 @@
 #include <sys/mount.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -57,8 +58,10 @@
 #include "io/RunPaths.h"
 #include "io/SleepLog.h"
 #include "io/Sysfs.h"
+#include "modules/Battery.h"
 #include "modules/Launch.h"
 #include "modules/Perf.h"
+#include "modules/SleepNotice.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/boot_marks.h"
 #include "thimsy/config.h"
@@ -301,7 +304,7 @@ class Session : public Services {
     bool powerPressed() override;
 
  private:
-    enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
+    enum class Role { Nano, Padd, Scrape, Fsck, NtfsMount, Deferred, Tool, Module };
     struct Child {
         Role role;
         int job;
@@ -340,6 +343,13 @@ class Session : public Services {
 
     void runSup(const std::vector<SupAction>& acts);
     void runVol(const std::vector<VolAction>& acts);
+    bool loadNtfs(std::string* err);
+    ReadOnlyWhy whyReadOnly(const std::string& mountPoint) const;
+    bool startNtfsMount(const VolAction& a, std::string* err);
+    int ntfsMountChild(const VolAction& a);
+    bool ntfsMountUnderWay(const std::string& mountPoint) const;
+    void ntfsMountEnded(int job, int status);
+    void mountDone(const VolAction& a, bool ok, std::string err, Ownership own, ReadOnlyWhy why);
     bool deviceHeld(const std::string& dev);
     void publishVolumes();
     void onKeyEvents(const std::vector<KeyEvent>& events);
@@ -371,6 +381,10 @@ class Session : public Services {
     std::string dozeHeldBy();
     SleepContext sleepContext();
     void runSleep(const SleepPlan& plan);
+    void suspend(const Step& s);
+    std::string wantedUp();
+    void stayDark(const SleepPlan& plan);
+    bool powerSinceSleep(bool* known);
     void wakeFromDoze();
     void finishDoze();
     void finishDozeIfFree();
@@ -445,6 +459,12 @@ class Session : public Services {
     std::map<int, pid_t> fsckPids_;
     std::map<int, std::string> fsckPidFiles_;   // job -> its file under kFsckDir
     std::map<std::string, pid_t> stuckChecks_;  // by device: a check that did not end when stopped
+    struct NtfsMount {
+        VolAction action;
+        int answer = -1;   // the reading end of the pipe the child says on how it went
+    };
+    std::map<int, NtfsMount> ntfsMounts_;       // by job: the children that mount an NTFS drive
+    std::vector<VolAction> ntfsWaiting_;         // mounts that wait for a late one at the same place to end
     std::vector<std::string> nanoJail_;          // the eMMC nodes masked in the running Nano's namespace
     bool rootShared_ = false;                    // "/" was made shared: Nano's namespace sees later mounts
     bool jailRestartPending_ = false;            // checkNanoJail asked for a restart that has not spawned yet
@@ -501,7 +521,11 @@ class Session : public Services {
     bool sleepAgain_ = false;
     Ms sleepAt_ = 0;                    // when the sleep that turned the screen off began
     std::vector<KeyEvent> heldKeys_;    // read, and still to be handled by the loop (powerPressed)
-    bool powerSeen_ = false;            // powerPressed found a press since the last runSleep began
+    bool powerSeen_ = false;            // powerSinceSleep found a press since the last runSleep began
+    bool deepNow_ = false;              // this sleep's mem_sleep is deep
+    bool sleptDeep_ = false;            // and the kernel did not refuse it
+    bool gaveUp_ = false;               // it refused every try, and nobody wants the device up
+    bool powerAtSleep_ = false;         // outside power as this sleep began
     bool quit_ = false;
     bool sleeping_ = false;
     // A sleep asked for while the scraper runs (W37-screen, SleepPlan.h's doze): the screen is off
@@ -745,14 +769,17 @@ bool Session::powerPressed() {
         powerSeen_ = true;              // noteResumed forgets the press, and the wake's own look comes after
         keys_.noteResumed(monoNow());   // its release is no new sleep
     }
-    if (powerSeen_) return true;
     bool known = false;
-    for (int fd : evdev_.fds()) {
-        if (!evdev_.hasPower(fd)) continue;
-        if (!evdev_.read(fd, monoNow(), &heldKeys_)) return true;   // it went away: the loop closes it
-        known = true;
+    return powerSinceSleep(&known) || !known;
+}
+
+// A press of Power since the sleep turned the screen off. known: a device could tell.
+bool Session::powerSinceSleep(bool* known) {
+    if (powerSeen_) return true;
+    for (int fd : evdev_.fds()) {   // the lid's too (wantedUp)
+        // One that went away: the loop closes it.
+        if (evdev_.read(fd, monoNow(), &heldKeys_) && evdev_.hasPower(fd)) *known = true;
     }
-    if (!known) return true;
     for (const KeyEvent& ev : heldKeys_) {
         if (ev.type != EV_KEY || ev.code != KEY_POWER || ev.value != 1 || ev.time < sleepAt_) continue;
         keys_.noteResumed(monoNow());   // it wakes the screen: its release is no new sleep
@@ -799,6 +826,7 @@ void Session::loadDeviceFacts() {
         deepSleep_.start(sysfs_, store_->get("ro.thimsy.build.version") + " " + store_->get("ro.thimsy.build.date.utc"),
                          opts_.fakeHw ? 60000 : kNoteWaitMs);
     if (!deep.empty()) log(deep);
+    if (deepSleep_.turnedOff()) store_->set(sleepnotice::kDeepFailedKey, "1");
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S02props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -842,18 +870,17 @@ std::string Session::chooseAudioCard() {
 
 // The GPU pack's environment (core/GpuEnv.h): read once, as the root is read-only.
 void Session::loadGpuEnv() {
-    std::string text;
-    if (!readFile(P(kGpuJson), &text)) {
-        log("no gpu.json: Nano gets no GPU environment");
-        return;
-    }
-    std::string err;
+    std::string text, err;
     std::vector<std::string> skipped;
-    if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
-        log(err + ": Nano gets no GPU environment");
+    if (!readFile(P(kGpuJson), &text)) {
+        log("no gpu.json: Nano gets no GPU environment of a pack");
+    } else if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
+        log(err + ": Nano gets no GPU environment of a pack");
         gpuEnv_.clear();
-        return;
     }
+    struct statvfs st;
+    const bool known = statvfs(P(kStorageDir).c_str(), &st) == 0;
+    addMesaCacheLimit(known ? static_cast<uint64_t>(st.f_blocks) * st.f_frsize : 0, &gpuEnv_);
     for (const std::string& k : skipped) log("gpu.json: env \"" + k + "\" left out (bad name or value)");
     std::string all;
     for (const std::string& kv : gpuEnv_) all += " " + kv;
@@ -1212,7 +1239,9 @@ void Session::adoptMounts() {
                 (err.empty() ? "" : "; detaching it failed: " + err));
             continue;
         }
-        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
+        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions),
+                           m.fsType == "ntfs" && superblockTakesNoWrites(m.superOptions) ? whyReadOnly(m.mountPoint)
+                                                                                         : ReadOnlyWhy::None);
         log("found " + m.source + " mounted at " + m.mountPoint);
     }
 }
@@ -1628,6 +1657,136 @@ bool Session::deviceHeld(const std::string& dev) {
     return true;
 }
 
+// The kernel's NTFS driver is a module and is loaded for the first such drive: the kernel cannot load one
+// itself here (STATIC_USERMODEHELPER). Only this one name, whatever a drive holds. In the mount's child.
+bool Session::loadNtfs(std::string* err) {
+    std::string known;
+    if (readFile(P("/proc/filesystems"), &known) && known.find("\tntfs\n") != std::string::npos) return true;
+    SpawnSpec s;
+    s.argv = {tool("modprobe"), "ntfs"};
+    s.env = childEnv();
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    std::string why;
+    const int rc = runWait(s, 10000, &why);
+    if (rc == 0) return true;
+    *err = "the NTFS driver did not load (" + (why.empty() ? "modprobe " + std::to_string(rc) : why) + ")";
+    return false;
+}
+
+// Why an NTFS volume mounted there takes no writes. The driver says it in the kernel's log only.
+ReadOnlyWhy Session::whyReadOnly(const std::string& mountPoint) const {
+    return windowsHibernated(P(mountPoint)) ? ReadOnlyWhy::Hibernated : ReadOnlyWhy::Unclean;
+}
+
+// An NTFS drive is mounted by a child. The driver reads and fills the volume's whole journal (64 MB, more on
+// some) before mount(2) returns, whenever Windows had the drive last, and nobody can stop it meanwhile: in
+// the session itself a slow or damaged drive would hold up the Power key and every hotkey for as long.
+bool Session::startNtfsMount(const VolAction& a, std::string* err) {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0) {
+        *err = std::string("pipe: ") + strerror(errno);
+        return false;
+    }
+    SpawnSpec s;
+    s.argv = {"thimsy-ntfs-mount"};   // never executed: preExec does the work and ends the child
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    const int out = ends[1];
+    s.preExec = [this, a, out](std::string*) -> bool {
+        dup2(out, 1);
+        closeInherited();
+        _exit(ntfsMountChild(a));
+    };
+    const pid_t pid = spawnChild(s, Role::NtfsMount, a.job);
+    close(ends[1]);
+    if (pid <= 0) {
+        close(ends[0]);
+        *err = "the mount could not be started";
+        return false;
+    }
+    ntfsMounts_.emplace(a.job, NtfsMount{a, ends[0]});
+    return true;
+}
+
+// The child: 0 when the drive is mounted. What it writes is why the drive is read-only, or why it is not
+// mounted. The session's log and descriptors are closed here.
+int Session::ntfsMountChild(const VolAction& a) {
+    const std::string mp = P(a.mountPoint);
+    std::string say, mountinfo;
+    const bool ok = loadNtfs(&say) && mounter_->mount(P("/dev/" + a.dev), mp, a.fs, a.options, &say);
+    if (ok) {
+        say.clear();
+        if (readFile(P("/proc/self/mountinfo"), &mountinfo) &&
+            superblockReadOnlyAt(parseMountInfo(mountinfo), a.mountPoint)) {
+            say = toString(whyReadOnly(a.mountPoint));
+        }
+        // The driver counts the free space after the mount, and whoever asks for it waits until it has: not
+        // Nano's menu.
+        struct statvfs room;
+        const int r = statvfs(mp.c_str(), &room);
+        (void)r;
+    }
+    const ssize_t n = write(1, say.data(), std::min<size_t>(say.size(), 1000));
+    (void)n;
+    return ok ? 0 : 1;
+}
+
+// Whether a child still mounts at this place: the drive was pulled and is back, or a clone of it is in.
+bool Session::ntfsMountUnderWay(const std::string& mountPoint) const {
+    for (const auto& m : ntfsMounts_) {
+        if (m.second.action.mountPoint == mountPoint) return true;
+    }
+    return false;
+}
+
+void Session::ntfsMountEnded(int job, int status) {
+    const auto it = ntfsMounts_.find(job);
+    if (it == ntfsMounts_.end()) return;
+    const VolAction a = it->second.action;
+    char buf[1024];
+    const ssize_t n = read(it->second.answer, buf, sizeof buf);
+    std::string say(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    close(it->second.answer);
+    ntfsMounts_.erase(it);
+    const bool ok = exitCodeOf(status) == 0;
+    std::string err;
+    if (!WIFEXITED(status)) {   // killed (no memory left): perhaps with the mount already made
+        mounter_->unmount(P(a.mountPoint), /*lazy=*/true, &err);
+        err.clear();
+    }
+    if (!vols_.mountAwaited(a.dev, job)) {
+        // Pulled meanwhile, or changed for another card.
+        if (ok) mounter_->unmount(P(a.mountPoint), /*lazy=*/true, &err);
+        log("the mount of " + a.dev + " at " + a.mountPoint + " came too late: " +
+            (!ok ? "it failed anyway" : err.empty() ? "undone" : "undoing it failed: " + err));
+        std::vector<VolAction> next;
+        next.swap(ntfsWaiting_);
+        for (const VolAction& w : next) {
+            if (vols_.mountAwaited(w.dev, w.job)) runVol({w});
+        }
+        return;
+    }
+    ReadOnlyWhy why = ReadOnlyWhy::None;
+    for (ReadOnlyWhy w : {ReadOnlyWhy::Unclean, ReadOnlyWhy::Hibernated}) {
+        if (ok && say == toString(w)) why = w;
+    }
+    if (why != ReadOnlyWhy::None) log(a.dev + " is read-only: " + say);
+    if (!ok) err = say.empty() ? "the mount ended without a word" : say;
+    mountDone(a, ok, err, Ownership::None, why);
+}
+
+void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership own, ReadOnlyWhy why) {
+    if (ok) {
+        std::string link = P(std::string(kMediaRwDir) + "/" + a.id);
+        unlink(link.c_str());
+        if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
+        log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+    } else {
+        if (err.empty()) err = "cannot make " + a.mountPoint;
+        log("mounting " + a.dev + " failed: " + err);
+    }
+    runVol(vols_.onMountDone(a.dev, ok, err, own, why));
+}
+
 void Session::runVol(const std::vector<VolAction>& acts) {
     for (const VolAction& a : acts) {
         switch (a.kind) {
@@ -1674,6 +1833,11 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 break;
             }
             case VolActKind::Mount: {
+                if (a.fs == "ntfs" && ntfsMountUnderWay(a.mountPoint)) {
+                    log("mounting " + a.dev + " waits for an earlier mount at " + a.mountPoint);
+                    ntfsWaiting_.push_back(a);
+                    break;
+                }
                 std::string mp = P(a.mountPoint);
                 std::string err;
                 const bool held = deviceHeld(a.dev);
@@ -1690,19 +1854,14 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                             std::to_string(res.ownerGid) + ", mounted for nano " + toString(res.access) +
                             (res.idmapError.empty() ? "" : " (no idmapped mount: " + res.idmapError + ")"));
                     }
+                } else if (ok && a.fs == "ntfs") {
+                    if (startNtfsMount(a, &err)) break;   // ntfsMountEnded goes on with it
+                    ok = false;
                 } else {
                     ok = ok && mounter_->mount(P("/dev/" + a.dev), mp, a.fs, a.options, &err);
                 }
-                if (ok) {
-                    std::string link = P(std::string(kMediaRwDir) + "/" + a.id);
-                    unlink(link.c_str());
-                    if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
-                    log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
-                } else {
-                    if (err.empty()) err = held ? std::string(kStillHeldText) : "cannot make " + a.mountPoint;
-                    log("mounting " + a.dev + " failed: " + err);
-                }
-                runVol(vols_.onMountDone(a.dev, ok, err, own));
+                if (held) err = kStillHeldText;
+                mountDone(a, ok, err, own, ReadOnlyWhy::None);
                 break;
             }
             case VolActKind::TakeOwnership: {
@@ -1898,7 +2057,14 @@ void Session::onKeyEvents(const std::vector<KeyEvent>& events) {
         heldKeys_.insert(heldKeys_.end(), events.begin(), events.end());
         return;
     }
+    // Of the lid only where it ended counts: closed and opened behind a dark screen and read after the wake,
+    // the closing would put the device to sleep with the lid open.
+    const KeyEvent* lid = nullptr;
     for (const KeyEvent& ev : events) {
+        if (ev.type == EV_SW && ev.code == SW_LID) lid = &ev;
+    }
+    for (const KeyEvent& ev : events) {
+        if (ev.type == EV_SW && ev.code == SW_LID && &ev != lid) continue;
         KeyContext ctx;
         ctx.nanoRunning = sup_.nanoRunning();
         ctx.gameRunning = gamePgid() > 0;
@@ -2327,25 +2493,74 @@ void Session::execStep(const Step& s) {
                 value = "s2idle";
             }
             if (!sysfs_.write(s.target, value, &err)) log("  " + s.target + ": " + err);
+            if (s.target == kMemSleepFile) deepNow_ = value == "deep";
             break;
         }
-        case StepKind::Suspend: {
-            std::string err;
-            // A card that does not come back must not keep the screen dark: the wake's code, which may
-            // never have run in this start, is read from it now, and given back once the screen is lit.
-            if (!opts_.fakeHw && mlockall(MCL_CURRENT) != 0) log(std::string("  mlockall: ") + strerror(errno));
-            sleepLog_.beforeSuspend(s.value);
-            if (!sysfs_.write(s.target, s.value, &err)) {
-                const std::string where = suspendFailure(sysfs_);
-                log("  " + s.target + ": " + err + (where.empty() ? "" : ", " + where));
-            } else {
-                const std::string why = wakeReason(sysfs_);
-                if (!why.empty()) log("  woken by " + why);
-            }
-            sleepLog_.resumed(err);
-            break;
-        }
+        case StepKind::Suspend: suspend(s); break;
     }
+}
+
+// The write that suspends, again when the kernel refuses it (afterRefusal). The deep sleep's note stays
+// through all of it: woke() takes it away.
+void Session::suspend(const Step& s) {
+    // A card that does not come back must not keep the screen dark: the wake's code, which may
+    // never have run in this start, is read from it now, and given back once the screen is lit.
+    if (!opts_.fakeHw && mlockall(MCL_CURRENT) != 0) log(std::string("  mlockall: ") + strerror(errno));
+    const Ms firstAt = monoNow();
+    for (int refused = 1;; ++refused) {
+        std::string err;
+        sleepLog_.beforeSuspend(s.value);
+        const bool slept = sysfs_.write(s.target, s.value, &err);
+        sleepLog_.resumed(err);
+        if (slept) {
+            const std::string why = wakeReason(sysfs_);
+            if (!why.empty()) log("  woken by " + why);
+            sleptDeep_ = deepNow_;
+            return;
+        }
+        const std::string where = suspendFailure(sysfs_);
+        log("  " + s.target + ": " + err + (where.empty() ? "" : ", " + where));
+        const AfterRefusal next = afterRefusal(refused, monoNow() - firstAt, deepNow_);
+        std::string up;
+        for (Ms waited = 0;; waited += 100) {
+            up = wantedUp();
+            // The charger itself may have ended the suspend: PlugWake's step in the wake decides about
+            // the screen.
+            if (up.empty() && readSupplies(sysfs_).externalPower != powerAtSleep_) up = "the outside power changed";
+            if (!up.empty() || next == AfterRefusal::GiveUp || waited >= kSuspendRetryMs) break;
+            usleep(100 * 1000);
+        }
+        if (!up.empty() || next == AfterRefusal::GiveUp) {
+            log("sleep: refused " + std::to_string(refused) + " time(s), " + (up.empty() ? "given up" : up) +
+                "; the device stays up");
+            gaveUp_ = up.empty();
+            return;
+        }
+        if (next == AfterRefusal::TryS2idle) {
+            deepNow_ = false;
+            std::string e;
+            if (!sysfs_.write(kMemSleepFile, "s2idle", &e)) log(std::string("  ") + kMemSleepFile + ": " + e);
+        }
+        log("sleep: refused; trying again" + std::string(next == AfterRefusal::TryS2idle ? " in s2idle" : ""));
+    }
+}
+
+// Why this sleep is to end before the device suspends, "" when nothing asks for it. The screen went off
+// first, so whoever wants the device back in the seconds until the suspend finds it dark, and presses
+// Power: suspended all the same, it would need a second press. The press that asked for the sleep is
+// from before it. Nano's home hears that press itself and asks for a wake.
+std::string Session::wantedUp() {
+    if (wakeWaits(store_->get(kKeyRequest), lastRequest_)) return "Nano woke meanwhile";
+    // Sleeping again after a wake kept dark: the press may be from that wake, and a device that cannot tell
+    // counts as one.
+    if (screenDark_) return powerPressed() ? "Power was pressed while the screen was kept dark" : "";
+    bool known = false;
+    if (powerSinceSleep(&known)) return "Power was pressed";
+    bool opened = false;   // and not closed again
+    for (const KeyEvent& ev : heldKeys_) {
+        if (ev.type == EV_SW && ev.code == SW_LID && ev.time >= sleepAt_) opened = ev.value == 0;
+    }
+    return opened ? "the lid was opened" : "";
 }
 
 SleepContext Session::sleepContext() {
@@ -2487,26 +2702,27 @@ void Session::runSleep(const SleepPlan& plan) {
     sleeping_ = true;
     sleepAgain_ = false;   // this is that sleep, whoever asked for it
     powerSeen_ = false;
+    deepNow_ = sleptDeep_ = gaveUp_ = false;
+    powerAtSleep_ = readSupplies(sysfs_).externalPower;
     if (!screenDark_) sleepAt_ = monoNow();   // sleeping again after a dark wake is the same sleep
     bool suspends = false;
     kmsg("sleep");
     for (const Step& s : plan.sleep) {
-        // The steps before it take seconds (Wi-Fi's stop). Nano's home has woken by then on a second Power
-        // press: suspended all the same, the device would go dark under the player.
-        if (s.kind == StepKind::Suspend && wakeWaits(store_->get(kKeyRequest), lastRequest_)) {
-            log("sleep: Nano woke meanwhile; no suspend");
-            suspends = true;
-            break;
-        }
-        // Sleeping again after a wake kept dark: a press since then found a dark screen, and lights it.
-        if (s.kind == StepKind::Suspend && screenDark_ && powerPressed()) {
-            log("sleep: Power was pressed while the screen was kept dark; no suspend");
-            suspends = true;
-            break;
+        if (s.kind == StepKind::Suspend) {
+            const std::string up = wantedUp();
+            if (!up.empty()) {
+                log("sleep: " + up + "; no suspend");
+                suspends = true;
+                break;
+            }
         }
         log("sleep: " + describe(s));
         execStep(s);
         if (s.kind == StepKind::Suspend) suspends = true;
+    }
+    if (gaveUp_) {
+        stayDark(plan);
+        return;
     }
     if (!suspends) log("sleep: the kernel offers no sleep state; waking at once");
     keys_.noteResumed(monoNow());
@@ -2515,7 +2731,7 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
-    deepSleep_.woke();
+    deepSleep_.woke(sleptDeep_);
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
     if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
@@ -2524,6 +2740,26 @@ void Session::runSleep(const SleepPlan& plan) {
         keepDark_ = false;
         sleepAgain_ = true;
     }
+}
+
+// Every try was refused and nobody has asked for the device: lit, it would stay so over a game until the
+// battery is empty, maybe in a bag. All but the suspend is done, so it goes on as a sleep without one
+// (holdScreenOff), which Power, the lid and a charger end.
+void Session::stayDark(const SleepPlan& plan) {
+    deepSleep_.woke(false);
+    if (!opts_.fakeHw) munlockall();
+    const Ms now = monoNow();
+    dozeAt_ = now;
+    dozeWake_ = plan.wake;
+    keys_.noteScreenOff(sleepAt_);     // a press since then wakes it
+    powerWatch_.noteResumed(now);      // the tap's release is not read yet: no 7 s hold
+    store_->set(kKeyPowerHeld, "1");
+    log("sleep: the screen stays off, the kernel up");
+    kmsg("sleep without a suspend");
+    if (sleepContext().hookSavesPower) execStep(Step(StepKind::Hook, "", "perf-powersave"));
+    sleeping_ = false;
+    dozing_ = true;
+    holding_ = true;
 }
 
 void Session::handleRequest(const Request& req, bool wantsAnswer) {
@@ -2826,6 +3062,9 @@ void Session::reap() {
                 runVol(vols_.onFsckDone(c.job, exitCodeOf(st)));
                 break;
             }
+            case Role::NtfsMount:
+                ntfsMountEnded(c.job, st);
+                break;
             case Role::Deferred:
                 log("deferred services: rcD finished (" + how + ")");
                 // The events rcD's scripts sent (D60firstboot's games drive above all) were
@@ -3014,7 +3253,8 @@ int Session::loop() {
     sup_.shutdown();
     pid_t nano = sup_.nanoPid();
     for (const auto& kv : children_) {
-        if (kv.second.role == Role::Nano || kv.second.role == Role::Scrape || kv.second.role == Role::Fsck) {
+        if (kv.second.role == Role::Nano || kv.second.role == Role::Scrape || kv.second.role == Role::Fsck ||
+            kv.second.role == Role::NtfsMount) {
             kill(-kv.first, SIGTERM);
         }
     }

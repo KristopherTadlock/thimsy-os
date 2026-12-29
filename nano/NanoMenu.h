@@ -5303,7 +5303,7 @@ private:
         std::string name;
         std::vector<std::string> files;   // references MusicTrack.file
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
-                                          // empty: user-created (preserved across scans)
+                                          // empty: made in Nano and only on this device
         std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
                                               // not be written: a scan lays them over the file's list
         uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
@@ -5334,6 +5334,7 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
+    std::string mMusicScanCard;            // the playlists' folder on the card when the last scan began
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
     uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
@@ -5990,7 +5991,9 @@ private:
     std::string musicSortLabelCur() const;
     void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
     // playlists
-    void musicCreatePlaylist(const std::string& name);
+    int musicCreatePlaylist(const std::string& name);
+    std::string musicPlaylistFolder();
+    void musicPlaylistsToCard();
     void musicAddTrackToPlaylist(int plIdx, const std::string& file);
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save

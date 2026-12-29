@@ -967,10 +967,10 @@ index 00000000000..0b404537a07
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..f82ae488d76
+index 00000000000..08e13eb789f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,750 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -1178,6 +1178,81 @@ index 00000000000..f82ae488d76
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
 +}
 +
++// CU-CARD-FILES: what an emulator keeps on the card.
++std::string withShared(const std::string& entries, const std::string& folder = "ppsspp",
++                       const std::string& home = "/storage/.config/ppsspp") {
++    return R"({"schema": 1, "id": "ppsspp", "name": "P", "kind": "standalone", "systems": ["psp"],
++      "config": {"home": ")" + home + R"("},)" +
++           (folder.empty() ? "" : R"("storage": {"card_folder": ")" + folder + R"("},)") + R"("files": {"shared": [)" +
++           entries + R"(]}, "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})";
++}
++
++TEST(NanoEmuDefs, ReadsWhatGoesOnTheCard) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withShared(R"(
++        {"base": "config", "rel": "PSP/SAVEDATA", "class": "saves", "unit": "folder"},
++        {"base": "share", "rel": "data", "card": "data", "class": "bios", "point": "none"},
++        {"base": "share", "rel": "", "card": "data", "class": "saves"},
++        {"base": "config", "rel": "*.ram", "class": "saves", "point": "none"})"),
++                            defs::Origin::Image, &d, &error))
++            << error;
++    EXPECT_EQ("ppsspp", d.cardFolder);
++    ASSERT_EQ(4u, d.shared.size());
++    EXPECT_EQ("/storage/.config/ppsspp/PSP/SAVEDATA", d.shared[0].local);
++    EXPECT_EQ("PSP/SAVEDATA", d.shared[0].card);   // the same path on the card unless it says another
++    EXPECT_TRUE(d.shared[0].link && d.shared[0].whole);
++    EXPECT_EQ("/storage/.local/share/ppsspp/data", d.shared[1].local);
++    EXPECT_FALSE(d.shared[1].link || d.shared[1].whole);
++    EXPECT_EQ("/storage/.local/share/ppsspp", d.shared[2].local);   // the folder itself
++    EXPECT_EQ("data", d.shared[2].card);
++    EXPECT_EQ("/storage/.config/ppsspp", d.shared[3].local);
++    EXPECT_EQ("", d.shared[3].card);
++    EXPECT_EQ("*.ram", d.shared[3].pattern);
++}
++
++TEST(NanoEmuDefs, RefusesAFolderThatIsNotTheEmulatorsToMove) {
++    const char* good = R"({"base": "config", "rel": "saves", "class": "saves"})";
++    EXPECT_EQ("(accepted)", refusal(withShared(good)));
++    EXPECT_NE("(accepted)", refusal(withShared(good, "")));           // no folder on the card
++    EXPECT_NE("(accepted)", refusal(withShared(good, "PSP")));        // exFAT ignores case: one spelling
++    EXPECT_NE("(accepted)", refusal(withShared(good, "../psp")));
++    EXPECT_NE("(accepted)", refusal(withShared(good, "ppsspp", "/storage/ports")));   // not a settings folder
++    EXPECT_NE("(accepted)", refusal(withShared("")));
++    EXPECT_NE("(accepted)", refusal(withShared(std::string(good) + "," + good)));     // twice
++    for (const char* entry : {
++                 R"({"base": "config", "rel": "../other", "class": "saves"})",
++                 R"({"base": "config", "rel": "/etc", "class": "saves"})",
++                 R"({"base": "config", "rel": "a/../../b", "class": "saves"})",
++                 R"({"base": "config", "rel": "", "class": "saves"})",   // the settings folder itself as a link
++                 R"({"base": "share", "rel": "", "class": "saves"})",    // the card's folder itself must be said
++                 R"({"base": "home", "rel": "saves", "class": "saves"})",
++                 R"({"base": "config", "rel": "saves"})",
++                 R"({"base": "config", "rel": "saves", "class": "settings"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "game"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "point": "ini"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "folder", "point": "none"})",
++                 R"({"base": "config", "rel": "*.ram", "class": "saves"})",   // files cannot be one link
++                 R"({"base": "config", "rel": "a*/b", "class": "saves", "point": "none"})",
++                 R"({"base": "config", "rel": "*.*", "class": "saves", "point": "none"})",
++                 R"({"base": "config", "rel": "saves", "card": "../up", "class": "saves"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "owner": "nano"})"})
++        EXPECT_NE("(accepted)", refusal(withShared(entry))) << entry;
++}
++
++// Nano moves and deletes what these name, so a user's definition cannot; it works without.
++TEST(NanoEmuDefs, AUsersDefinitionMovesNothingToTheCard) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withShared(R"({"base": "config", "rel": "saves", "class": "saves"})"), defs::Origin::User, &d,
++                            &error))
++            << error;
++    EXPECT_TRUE(d.cardFolder.empty() && d.shared.empty());
++    ASSERT_EQ(2u, d.notes.size());
++    EXPECT_NE(std::string::npos, d.notes[0].find("\"storage\""));
++    EXPECT_NE(std::string::npos, d.notes[1].find("\"files\""));
++}
++
 +// Flycast's (CU-CLOSE58-1): Close Game asks the program to end and waits for it.
 +TEST(NanoEmuDefs, ACleanCloseIsRead) {
 +    defs::Definition d;
@@ -1344,6 +1419,33 @@ index 00000000000..f82ae488d76
 +    EXPECT_EQ("Mine", r.defs[0].name);
 +    EXPECT_TRUE(r.errors.empty());
 +    EXPECT_TRUE(says(r.notes, "unknown key \"colour\""));   // a replacement's notes are kept too
++}
++
++// The user's own build of a shipped emulator keeps its saves on the card while it uses the same settings
++// folder; one with a folder of its own has nothing there (CU-CARD-FILES).
++TEST(NanoEmuDefs, AReplacementKeepsTheSavesOnTheCard) {
++    nanotest::TempDir dir("emudefs");
++    ASSERT_FALSE(dir.path().empty());
++    const std::string root = dir.path();
++    ASSERT_TRUE(mkdirs(root + defs::kImageDir) && mkdirs(root + kUserDir) && mkdirs(root + "/usr/bin"));
++    ASSERT_TRUE(writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0755));
++    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json",
++                          withShared(R"({"base": "config", "rel": "PSP/SAVEDATA", "class": "saves"})")));
++    defs::LoadOptions o;
++    o.root = root;
++    o.userDirs = {kUserDir};
++    for (const char* home : {"/storage/.config/ppsspp", "/storage/.config/my-ppsspp"}) {
++        ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json",
++                              std::string(R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone",
++          "systems": ["psp"], "config": {"home": ")") + home + R"("},
++          "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})"));
++        const defs::LoadResult r = defs::load(o);
++        ASSERT_EQ(1u, r.defs.size());
++        EXPECT_EQ("Mine", r.defs[0].name);
++        const bool same = std::string(home) == "/storage/.config/ppsspp";
++        EXPECT_EQ(same ? 1u : 0u, r.defs[0].shared.size()) << home;
++        EXPECT_EQ(same ? "ppsspp" : "", r.defs[0].cardFolder) << home;
++    }
 +}
 +
 +// PR 160: what a user's definition says to no effect is said in the log.
@@ -1621,10 +1723,10 @@ index 00000000000..f82ae488d76
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..94585b2460f
+index 00000000000..20033d82c19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,1300 @@
+@@ -0,0 +1,1302 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -1779,6 +1881,8 @@ index 00000000000..94585b2460f
 +TEST(EmuSync, VolumeIds) {
 +    EXPECT_TRUE(emusync::isVolumeId("1A2B-3C4D"));
 +    EXPECT_TRUE(emusync::isVolumeId("0123456789abcdef0123456789ABCDEF"));
++    EXPECT_TRUE(emusync::isVolumeId("01D7A5B2C3E4F506"));   // NTFS
++    EXPECT_FALSE(emusync::isVolumeId("01D7A5B2C3E4F50G"));
 +    EXPECT_FALSE(emusync::isVolumeId("emulated"));
 +    EXPECT_FALSE(emusync::isVolumeId("primary"));
 +    EXPECT_FALSE(emusync::isVolumeId("1A2B3C4D"));
@@ -12025,10 +12129,10 @@ index 00000000000..30ad197bcea
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp
 new file mode 100644
-index 00000000000..3f769ea3317
+index 00000000000..03308afe49d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,547 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12072,6 +12176,10 @@ index 00000000000..3f769ea3317
 +using android::nanom3u::removeFile;
 +using android::nanom3u::settle;
 +using android::nanom3u::Written;
++using android::nanom3u::fileNameFor;
++using android::nanom3u::giveFile;
++using android::nanom3u::inCardFolder;
++using android::nanom3u::moveToFolder;
 +
 +namespace {
 +
@@ -12151,6 +12259,7 @@ index 00000000000..3f769ea3317
 +
 +// NanoMenu::MusicPlaylist, as far as a scan's results go.
 +struct List {
++    std::string name;
 +    std::string m3uPath;
 +    std::vector<std::string> files;
 +    std::vector<Edit> unsaved;
@@ -12466,6 +12575,110 @@ index 00000000000..3f769ea3317
 +    EXPECT_EQ(1u, now[0].unsaved.size());
 +    EXPECT_TRUE(now[0].saveFailed && now[0].saveTold);   // not told again at each scan
 +    EXPECT_EQ(1u, now[1].unsaved.size());
++}
++
++// ---- Playlists made in Nano go on the card (LIBRARY-FORMAT.md 4.22) ----
++
++namespace {
++const char* const kLists = "/storage/1234-ABCD/Thimsy/playlists/";
++
++List madeInNano(const std::string& name, const std::vector<std::string>& files) {
++    List l;
++    l.name = name;
++    l.files = files;
++    return l;
++}
++List onCard(const std::string& name, const std::vector<std::string>& files) {
++    List l = madeInNano(name, files);
++    l.m3uPath = std::string(kLists) + name + ".m3u8";
++    return l;
++}
++}  // namespace
++
++TEST(M3uCard, ANameIsOneEveryCardCanHave) {
++    EXPECT_EQ("Road Trip", fileNameFor("Road Trip"));
++    EXPECT_EQ("AC_DC_ best_", fileNameFor("AC/DC: best?"));
++    EXPECT_EQ("_hidden", fileNameFor(".hidden"));
++    EXPECT_EQ("a", fileNameFor("  a. . "));
++    EXPECT_EQ("Playlist", fileNameFor(""));
++    EXPECT_EQ("a_b", fileNameFor("a\nb"));
++    // Cut between two characters: 100 of three bytes each.
++    std::string kana;
++    for (int i = 0; i < 100; i++) kana += "\xE3\x81\x82";
++    EXPECT_EQ(120u, fileNameFor(kana).size());
++    EXPECT_EQ(117u, fileNameFor(kana, 119).size());
++}
++
++TEST(M3uCard, TheDevicesPlaylistsGoToTheCardWithTheirSongs) {
++    std::vector<List> lists = {madeInNano("Mix", {song("a.mp3"), "/storage/emulated/0/Music/b.mp3"}),
++                               listOf(kList, {song("a.mp3")}), madeInNano("Empty", {})};
++    uint64_t seq = 7;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    EXPECT_EQ((std::vector<std::string>{std::string(kLists) + "Mix.m3u8", kList, std::string(kLists) + "Empty.m3u8"}),
++              pathsOf(lists));
++    EXPECT_EQ((std::vector<uint64_t>{8, 9, 10}), numbersOf(lists[0].unsaved));
++    EXPECT_EQ(Edit::Kind::Make, lists[0].unsaved[0].kind);
++    EXPECT_EQ(10u, lists[0].editSeq);   // a scan that runs now does not take it away
++    EXPECT_EQ(11u, seq);
++    EXPECT_FALSE(moveToFolder(&lists, kLists, "RG Cube", &seq));   // once
++}
++
++TEST(M3uCard, ANameTheCardHasGetsTheDevicesBehindIt) {
++    std::vector<List> lists = {onCard("mix", {song("x.mp3")}), madeInNano("Mix", {song("a.mp3")}),
++                               onCard("Mix (RG Cube)", {song("y.mp3")})};
++    uint64_t seq = 0;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    ASSERT_EQ(3u, lists.size());
++    EXPECT_EQ(std::vector<std::string>{song("x.mp3")}, lists[0].files);
++    EXPECT_EQ("Mix (RG Cube) 2", lists[1].name);
++    EXPECT_EQ(std::string(kLists) + "Mix (RG Cube) 2.m3u8", lists[1].m3uPath);
++}
++
++// The power went after the file was written and before nano_music.json said so.
++TEST(M3uCard, APlaylistThatIsThereAlreadyIsNotMadeTwice) {
++    std::vector<List> lists = {onCard("Mix", {song("a.mp3"), song("b.mp3")}), madeInNano("Mix", {song("a.mp3")})};
++    uint64_t seq = 0;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    EXPECT_EQ(1u, lists.size());
++}
++
++TEST(M3uCard, TheFileIsMadeOnACardThatIsIn) {
++    const nanotest::TempDir card("m3u");
++    const std::string folder = card / "Thimsy/playlists/";
++    List l = madeInNano("Mix", {card / "Music/a.mp3", "/elsewhere/b.mp3"});
++    uint64_t seq = 0;
++    giveFile(&l, folder, "Mix", &seq);
++    std::vector<Edit> left;
++    const auto in = [&card](const std::string& dir) { return dir == card.path(); };
++    // A folder of a card that is out is on the device: nothing is made in it.
++    EXPECT_EQ(ENXIO, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left));
++    EXPECT_EQ(0, filesIn(card.path()));
++    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left, nullptr, in));
++    EXPECT_TRUE(left.empty());
++    // From the playlist's own folder, so the other device finds the song wherever it mounts the card.
++    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n", slurp(l.m3uPath));
++    EXPECT_EQ(1, filesIn(folder));   // no temporary file
++    // One the card had meanwhile keeps its songs.
++    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, {l.unsaved[0], add(card / "Music/c.mp3")}, &left, nullptr, in));
++    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n../../Music/c.mp3\n", slurp(l.m3uPath));
++    // Deleted by another program: a later change does not make it again.
++    ASSERT_EQ(0, unlink(l.m3uPath.c_str()));
++    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(l.m3uPath, {add(card / "Music/c.mp3")}, &left, nullptr, in));
++}
++
++TEST(M3uCard, NothingIsMadeBehindALinkOrElsewhere) {
++    const nanotest::TempDir card("m3u"), other("m3u");
++    ASSERT_EQ(0, symlink(other.path().c_str(), (card / "Thimsy").c_str()));
++    Edit make;
++    make.kind = Edit::Kind::Make;
++    std::vector<Edit> left;
++    const auto in = [](const std::string&) { return true; };
++    EXPECT_NE(0, android::nanom3u::writeEdits(card / "Thimsy/playlists/a.m3u8", {make}, &left, nullptr, in));
++    EXPECT_EQ(0, filesIn(other.path()));
++    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(card / "Music/a.m3u8", {make}, &left, nullptr, in));
++    EXPECT_TRUE(inCardFolder(std::string(kLists) + "a.m3u8"));
++    EXPECT_FALSE(inCardFolder(kList));
++    EXPECT_FALSE(inCardFolder("/Thimsy/playlists/a.m3u8"));   // no card before it
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
 new file mode 100644
@@ -24944,10 +25157,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..4dfe071252f
+index 00000000000..d28a6492be1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,889 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -25589,6 +25802,29 @@ index 00000000000..4dfe071252f
 +    EXPECT_EQ(portsFilesText(b), nullptr);
 +}
 +
++// The three notices of the saves on the card (CU-CARD-FILES): shown at the home's start, each with room for the
++// emulator's name; no other notice has their words.
++TEST(Prompt, TheNoticesAboutSavesOnTheCard) {
++    for (const char* key : {kFilesOnDeviceKey, kFilesCardFullKey, kFilesTwoCopiesKey}) {
++        Banner b;
++        b.gen = 7;
++        b.notice = true;
++        b.key = key;
++        b.arg = "PPSSPP";
++        const char* text = cardFilesText(b);
++        ASSERT_TRUE(text != nullptr) << key;
++        const std::string s = text;
++        EXPECT_NE(s.find("%s"), std::string::npos) << key;
++        EXPECT_EQ(s.find('%'), s.rfind('%')) << key;   // the one value it is given
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "")) << key;
++        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
++    }
++    Banner b;
++    b.notice = true;
++    b.key = "saved";
++    EXPECT_EQ(cardFilesText(b), nullptr);
++}
++
 +// Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
 +// takes to its first look, and if it ends before it, the home that looks first says it, once.
 +TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {
@@ -25610,6 +25846,41 @@ index 00000000000..4dfe071252f
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// The same for an NTFS drive that is read-only for what Windows left on it.
++TEST(Prompt, TheReadOnlyDriveNoticesOfABootAreShownAtTheHomesFirstLook) {
++    for (const char* key : {"drive_unclean", "drive_hibernated"}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":5,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 5, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "4")) << key;
++        EXPECT_FALSE(shownAtStart(b, false, "5")) << key;
++        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
++    }
++}
++
++// The start after a deep sleep that did not wake: written before the boot's first home looks.
++TEST(Prompt, TheDeepSleepNoticeWaitsForTheHomesFirstLook) {
++    Banner b;
++    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"deep_sleep_failed\",\"arg\":\"\","
++                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
++    EXPECT_EQ(b.key, kDeepSleepFailedKey);
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// Internal storage that runs out may be found before the first home, or as a game ends.
++TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
++    for (const char* key : {kStorageLowKey, kStorageFullKey}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":4,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 4, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "3"));
++        EXPECT_FALSE(shownAtStart(b, false, "4"));   // shown by the last start
++        EXPECT_FALSE(shownAtStart(b, true, ""));     // the overlay is not the home
++    }
 +}
 +
 +// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
@@ -56358,7 +56629,7 @@ index 00000000000..3240e889634
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 new file mode 100644
-index 00000000000..3433bdd0c3a
+index 00000000000..5223b8de007
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 @@ -0,0 +1,82 @@
@@ -56420,8 +56691,8 @@ index 00000000000..3433bdd0c3a
 +    EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
 +    const std::string text = menusys::restoreDefaultsText(tmpl, true);
 +    for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
-+                             "the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus",
-+                             "PortMaster ports with their saves", "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
++                             "saves and PortMaster ports that are not on the games drive or a card", "files in internal storage",
++                             "Games, saves and ports on the games drive or a card are kept", "Do you want to continue?"})
 +        EXPECT_NE(text.find(part), std::string::npos) << part;
 +}
 +

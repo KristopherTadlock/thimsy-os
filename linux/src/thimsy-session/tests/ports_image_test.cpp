@@ -353,12 +353,46 @@ TEST(PortsImageSteps, MadeAtPortMastersFirstStart) {
     EXPECT_EQ(io.files.size(), 1u);   // no work file left
 }
 
-TEST(PortsImageSteps, APortOrADriveMakesNone) {
-    for (Goal g : {Goal::Port, Goal::Attach}) {
+TEST(PortsImageSteps, ADriveMakesNone) {
+    FakeIo io;
+    EXPECT_EQ(job(io, Goal::Attach), Result::Folder);
+    EXPECT_TRUE(io.steps.empty());
+}
+
+// The game that comes with the image is in the plain folder: it and its saves move in at its first start.
+TEST(PortsImageSteps, MadeAtAPortsFirstStart) {
+    FakeIo io;
+    io.plain = {"game"};
+    EXPECT_EQ(job(io, Goal::Port), Result::Mounted);
+    EXPECT_EQ(io.files[kImg].inside, std::vector<std::string>{"game"});
+    EXPECT_EQ(io.mounts[kPortsDir], kImg);
+}
+
+// Whatever fails, the port starts where it is; only once it has moved in there is nothing else to start.
+TEST(PortsImageSteps, APortStartsInTheFolderWhereNoImageCanBeMade) {
+    FakeIo full;
+    full.cardFree = 300 * kMiB;
+    full.dataFree = 0;   // which PortMaster would refuse
+    full.plain = {"game"};
+    EXPECT_EQ(job(full, Goal::Port), Result::Folder);
+    for (const char* bad : {"allocate", "mke2fs", "write", "mount", "copy", "sync", "unmount", "rename", "set aside"}) {
         FakeIo io;
-        EXPECT_EQ(job(io, g), Result::Folder);
-        EXPECT_TRUE(io.steps.empty());
+        io.plain = {"game"};
+        io.dataFree = 0;
+        io.fails[bad] = strcmp(bad, "mke2fs") == 0 ? 1 : EIO;
+        const Result r = job(io, Goal::Port);
+        if (strcmp(bad, "set aside") == 0) {   // both have it, and the image is the ports' now
+            EXPECT_EQ(r, Result::Mounted);
+        } else {
+            EXPECT_EQ(r, Result::Folder) << bad;
+            EXPECT_EQ(io.plain, std::vector<std::string>{"game"}) << bad;
+        }
     }
+    // Empty, so nothing is mounted for a copy: the mount that fails is the last step.
+    FakeIo last;
+    last.fails["mount"] = EIO;
+    EXPECT_EQ(job(last, Goal::Port), Result::Failed);
+    EXPECT_EQ(last.files.count(kImg), 1u);
 }
 
 // The owner's card: PortMaster and its ports are in the plain folder.
@@ -591,6 +625,7 @@ struct FakeSystem : PortsSystem {
         Lines jobs;                    // "browser A", "browser A mounted"
         std::function<void(Result)> done;
         std::vector<pid_t> cancelled;
+        std::vector<pid_t> waitedFor;
         int detached = 0, synced = 0;
         pid_t nextPid = 40;
 
@@ -615,6 +650,7 @@ struct FakeSystem : PortsSystem {
         s_->done = std::move(done);
         return s_->nextPid++;
     }
+    void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
     int unmount(int) override {
         if (s_->unmountError == 0) s_->mounted.clear();
@@ -722,7 +758,6 @@ TEST(PortsImageModule, NoImageNoJobAtBoot) {
     r.drives({"A"});
     r.start();
     EXPECT_TRUE(r.sys.jobs.empty());
-    EXPECT_TRUE(r.start(kPort));   // it can only be in the plain folder
     EXPECT_TRUE(r.start(PortsRig::game("retroarch", "retroarch")));
     EXPECT_TRUE(r.start(PortsRig::game("app", "cog")));
 }
@@ -747,6 +782,50 @@ TEST(PortsImageModule, PortMastersFirstStartWaitsForTheImage) {
     EXPECT_EQ(folder.mounted(), "");
 }
 
+TEST(PortsImageModule, APortsFirstStartMakesTheImage) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs, (Lines{"port A"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    EXPECT_EQ(r.mounted(), "A");
+    EXPECT_TRUE(r.start(kPort));
+    // No drive: no job.
+    PortsRig none;
+    none.sys.folder = false;
+    none.start();
+    EXPECT_TRUE(none.start(kPort));
+    EXPECT_TRUE(none.sys.jobs.empty());
+}
+
+TEST(PortsImageModule, APortWithNoImageDoesNotTryAgainWhileTheCardStays) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_FALSE(r.start(kPort));
+    r.sys.end(Result::Folder, "");
+    EXPECT_EQ(r.launch.files, "ok");   // it starts, and nothing is said
+    EXPECT_EQ(r.notice(), "");
+    EXPECT_TRUE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs.size(), 1u);
+    r.drives({});
+    r.drives({"A"});
+    EXPECT_FALSE(r.start(kPort));
+    r.sys.end(Result::Folder, "");
+    // A port parked in the plain folder was in the way: tried again at the next start.
+    PortsRig parked;
+    parked.drives({"A"});
+    parked.start();
+    parked.svc.write("/run/thimsy/parked.json", R"([{"n":2,"definition":"portmaster"}])");
+    EXPECT_FALSE(parked.start(kPort));
+    parked.sys.end(Result::Folder, "");
+    parked.svc.write("/run/thimsy/parked.json", "[]");
+    EXPECT_FALSE(parked.start(kPort));
+    EXPECT_EQ(parked.sys.jobs, (Lines{"port A parked", "port A"}));
+}
+
 TEST(PortsImageModule, AParkedPortIsTold) {
     EXPECT_FALSE(portsParked(""));
     EXPECT_FALSE(portsParked("[]\n"));
@@ -766,8 +845,10 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     r.sys.images = {"A"};
     r.drives({"A"});
     r.start();
+    EXPECT_TRUE(r.sys.waitedFor.empty());
     EXPECT_FALSE(r.start(kPort));
     EXPECT_EQ(r.sys.jobs, (Lines{"attach A"}));   // one job
+    EXPECT_EQ(r.sys.waitedFor, (std::vector<pid_t>{40}));   // which no longer gives way
     r.sys.end(Result::Mounted, kImageA);
     EXPECT_EQ(r.launch.files, "ok");
     // The quick check was not enough: the launch has it repaired.
@@ -781,6 +862,41 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     EXPECT_EQ(dirty.launch.files, "");
     dirty.sys.end(Result::Mounted, kImageA);
     EXPECT_EQ(dirty.launch.files, "ok");
+}
+
+// A mount that has only just started lowers itself after the first time it is raised.
+TEST(PortsImageModule, TheMountALaunchWaitsForIsRaisedUntilItEnds) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.drives({"A"});
+    r.start();
+    const auto pass = [&r](Ms ms) {
+        r.svc.clock += ms;
+        r.host->tick();
+        return r.sys.waitedFor.size();
+    };
+    EXPECT_EQ(pass(kWaitedAgainMs), 0u);   // nothing waits for it
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.waitedFor.size(), 1u);
+    EXPECT_EQ(pass(kWaitedAgainMs - 1), 1u);
+    EXPECT_EQ(pass(1), 2u);
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    EXPECT_EQ(r.sys.waitedFor.back(), 40);
+    // The launch's own job after it is not lowered, so nothing raises it.
+    r.sys.end(Result::NeedsRepair, "");
+    EXPECT_EQ(r.sys.jobs, (Lines{"attach A", "port A"}));
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    r.sys.end(Result::Mounted, kImageA);
+    // A launch that was called off waits for nothing.
+    PortsRig off;
+    off.sys.images = {"A"};
+    off.drives({"A"});
+    off.start();
+    EXPECT_FALSE(off.start(kPort));
+    off.launch.ctx->launchEnded();
+    off.svc.clock += kWaitedAgainMs;
+    off.host->tick();
+    EXPECT_EQ(off.sys.waitedFor.size(), 1u);
 }
 
 TEST(PortsImageModule, GrowsBeforePortMaster) {

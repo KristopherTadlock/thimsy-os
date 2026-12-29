@@ -1259,7 +1259,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         forceStop("org.scummvm.scummvm");
         std::string ini;
         if (settingsForEdit(R + L.scummvmIni, false, &ini, R) && iniMainGet(ini, "extrapath").empty()
-            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
+            // Linux: the folder by its fixed name, a link when it is on the card: another card has another path.
+            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", L.packagesList.empty() ? L.scummvmExtraDefault : shown(scummExtra)),
+                             env.run, R))
             ALOGW("bios: ScummVM's extra path could not be written");
     }
 
