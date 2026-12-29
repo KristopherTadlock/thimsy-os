@@ -1187,6 +1187,7 @@ TEST(Discs, SortingSwitchedOffAndOnAgainForgetsTheStatesDisc) {
     g.play("A", 0, "on 1");
     g.sort(true, false);
     EXPECT_EQ(g.pick("A", 1).stashedAs, -1);
-    EXPECT_EQ(g.text("G.nano-prev.state.auto"), "on 2");
-    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "on 1");
+    // Both in free places, as nothing is known of either.
+    EXPECT_EQ(g.text("G.nano-prev2.state.auto"), "on 2");
+    EXPECT_EQ(g.text("G.nano-prev3.state.auto"), "on 1");
 }
