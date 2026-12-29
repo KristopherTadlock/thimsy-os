@@ -15,12 +15,18 @@
  */
 
 // The startup worker's work (NanoStartupWork.h, BOOT-1500): the icons it shrinks are the ones the render
-// thread would make, and files shared by two threads are each parsed once and come back in order.
+// thread would make, and files shared by two threads are each parsed once and come back in order. What the
+// first picture does not need (BOOT-1S) is made once, when it is first used or a step at a time.
 
 #include <gtest/gtest.h>
 
+#include <stdlib.h>
+#include <sys/stat.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <string>
@@ -165,4 +171,124 @@ TEST(SharedFilesTest, EachFileOnceAndInOrderWithSeveralThreads) {
         EXPECT_EQ(times.size(), 40u);
         for (const auto& t : times) EXPECT_EQ(t.second, 1) << t.first;
     }
+}
+
+TEST(FirstUseTest, OnlyWhatIsUsedIsMade) {
+    std::vector<size_t> made;
+    FirstUse late;
+    late.start(4, [&](size_t i) { made.push_back(i); });
+    EXPECT_TRUE(late.pending());
+    EXPECT_TRUE(made.empty());
+    late.need(2);
+    late.need(2);
+    EXPECT_EQ(made, (std::vector<size_t>{2}));
+}
+
+TEST(FirstUseTest, AStepMakesOneThatIsLeft) {
+    std::vector<size_t> made;
+    FirstUse late;
+    late.start(3, [&](size_t i) { made.push_back(i); });
+    late.need(1);
+    late.step();
+    EXPECT_EQ(made, (std::vector<size_t>{1, 0}));
+    EXPECT_TRUE(late.pending());
+    late.step();
+    EXPECT_FALSE(late.pending());
+    late.step();
+    late.need(0);
+    EXPECT_EQ(made, (std::vector<size_t>{1, 0, 2}));
+}
+
+TEST(FirstUseTest, AllAtOnceInOrder) {   // Nano through SurfaceFlinger, and the overlay
+    std::vector<size_t> made;
+    FirstUse late;
+    late.start(3, [&](size_t i) { made.push_back(i); });
+    late.all();
+    EXPECT_EQ(made, (std::vector<size_t>{0, 1, 2}));
+    EXPECT_FALSE(late.pending());
+}
+
+TEST(FirstUseTest, BeforeItsStartAndPastItsEndThereIsNothingToMake) {
+    FirstUse late;
+    late.need(0);
+    late.step();
+    late.all();
+    EXPECT_FALSE(late.pending());
+    int made = 0;
+    late.start(1, [&](size_t) { made++; });
+    late.need(1);
+    EXPECT_EQ(made, 0);
+}
+
+TEST(FirstUseTest, OneThatNeedsItselfIsNotMadeTwice) {
+    int made = 0;
+    FirstUse late;
+    late.start(1, [&](size_t i) { made++; late.need(i); });
+    late.need(0);
+    EXPECT_EQ(made, 1);
+}
+
+TEST(LateHandlesTest, AreReadLikeAnArray) {
+    LateHandles<unsigned, 3> icons;
+    EXPECT_EQ(icons[1], 0u);   // before the start's setup: none, as in an empty array
+    int made = 0;
+    icons.late.start(3, [&](size_t i) {
+        made++;
+        icons.made[i] = i == 2 ? 0 : (unsigned)(100 + i);   // the last one's file cannot be read
+    });
+    EXPECT_EQ(icons[1], 101u);
+    EXPECT_EQ(icons[1], 101u);
+    EXPECT_EQ(icons[2], 0u);
+    EXPECT_EQ(icons[2], 0u);   // and is not tried again
+    EXPECT_EQ(made, 2);
+    icons.late.all();
+    EXPECT_EQ(icons[0], 100u);
+    EXPECT_EQ(made, 3);
+}
+
+class ReadAheadTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        char t[] = "/tmp/nano_readahead_XXXXXX";
+        ASSERT_NE(mkdtemp(t), nullptr);
+        top = t;
+        for (const char* d : {"/gamelists", "/gamelists/nes", "/gamelists/snes", "/gamelists/.old"})
+            ASSERT_EQ(mkdir((top + d).c_str(), 0755), 0) << d;
+        write("/gamelists/nes/gamelist.xml", 100 * 1000);
+        write("/gamelists/.old/gamelist.xml", 5);
+    }
+    void TearDown() override {
+        if (!top.empty()) EXPECT_EQ(system(("rm -rf '" + top + "'").c_str()), 0);
+    }
+    void write(const std::string& name, size_t size) {
+        FILE* f = fopen((top + name).c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        const std::string text(size, 'x');
+        EXPECT_EQ(fwrite(text.data(), 1, size, f), size);
+        fclose(f);
+    }
+    std::string top;
+};
+
+TEST_F(ReadAheadTest, EachSystemsGamelist) {
+    std::vector<std::string> files = gamelistFiles(top);
+    std::sort(files.begin(), files.end());
+    EXPECT_EQ(files, (std::vector<std::string>{top + "/gamelists/nes/gamelist.xml", top + "/gamelists/snes/gamelist.xml"}));
+    EXPECT_EQ(readAhead(files, SIZE_MAX), 100000u);   // snes has none: passed over
+}
+
+TEST_F(ReadAheadTest, ACardThatIsNotInHasNone) {
+    EXPECT_TRUE(gamelistFiles(top + "/other").empty());
+    EXPECT_EQ(readAhead({}, SIZE_MAX), 0u);
+}
+
+TEST_F(ReadAheadTest, AVeryLargeLibraryStopsAtTheLimit) {
+    write("/gamelists/snes/gamelist.xml", 100 * 1000);
+    EXPECT_EQ(readAhead(gamelistFiles(top), 130 * 1000), 130000u);
+    EXPECT_EQ(readAhead(gamelistFiles(top), 100 * 1000), 100000u);
+}
+
+TEST_F(ReadAheadTest, AFolderInAFilesPlaceIsPassedOver) {
+    ASSERT_EQ(mkdir((top + "/gamelists/snes/gamelist.xml").c_str(), 0755), 0);
+    EXPECT_EQ(readAhead(gamelistFiles(top), SIZE_MAX), 100000u);
 }

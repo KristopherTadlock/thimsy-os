@@ -274,6 +274,22 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
 - [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
+## Nano's own work before its first picture (CU-BOOT-1S-NANO, branch boot-r1-nano): written and host-tested, on no device
+
+- [ ] ARC-D: five cold starts against five of the image before (`linux/tools/boot_times.py`). In nano.log: the time from `NanoMenu: DRM boot path` to `entering main loop`; `the games' folders took ... their gamelists ...` (expected a few ms and, with the read-ahead, well under 0.1 s); `esde: adopted set theme ... render thread waited 0 ms` still 0.
+- [ ] ARC-D: `startup: the programs and icons the first picture did not need are made` comes within about a second of `the menu's first frame is on the screen`; no stutter in between, also with a direction held from the first picture on.
+- [ ] Right after the menu shows, open Settings, the Quick Menu's glass panels, the on-screen keyboard and the PSP clock: nothing missing, black or turned the wrong way. The same with the XMB, DSi and Minima homes, and with a Background Effect (particles, a full-screen one, the ribbon) set before the restart.
+- [ ] The same on a device with a turned panel, and on one with two screens (RG DS): the effects and glass upright on both.
+- [ ] Text edges without dots or lines around letters and emoji, small and large, after a start and after a language change: one Mali and one Adreno device, on Linux and on Android, in the home and in the overlay.
+- [ ] Favourites, hidden games and titles are right at the first picture and after the first scan; with the games' card out at the start and put in later; with the card swapped for another; with folders named `Roms` and `SNES`.
+- [ ] Android: a boot through SurfaceFlinger and one with the display driven by Nano: the home's icons and glass as before.
+- [ ] ARC-D: nano.log has `13 libraries left out of the start are loaded in ... ms, 0 missing` about 1 s after the menu and no `cannot be loaded`; no stutter at that moment with a direction held; the time from `launch-nano` to Nano's first line against the image before (CU-BOOT-1S-NANO-7).
+- [ ] ARC-D, each once within the first second after the menu shows and once later: the scraper, the online themes, an update check, internet radio, a .cbr and a .cbz manual, a 7z, a video preview, music, box art in JPEG, WebP, GIF and AVIF, the BIOS check. `VmLck` of Nano against the image before.
+- [ ] On a test card with `/usr/lib/libcurl.so.4` moved away, then `/usr/lib/libavcodec.so.63`: the home starts, the scraper and a video say that they failed, nano.log names the library once.
+- [ ] ARC-D, filmed at 240 frames a second from the key press: the menu's first picture against the image before (CU-BOOT-1S-NANO-9; expected some 40 ms earlier, which nano.log's `first frame is on the screen` does not show). In nano.log `the first picture is with the screen, before the ring's other buffers`, then `XMB ring ENABLED`. No flash, tear or upside-down picture in the first ten frames, with a direction held too; frame times over 60 s not worse than before.
+- [ ] The same on the RG DS (two screens, one turned) and on a device with a monitor in at the start; sleep right after the first picture; a Quick Resume start; the home back after a game.
+- [ ] The browser with ICU out of libxml2 and libpsl (CU-BOOT-1S-NANO-8): a Japanese and an Arabic page, a site with a name that is not ASCII, a sign-in that keeps its cookie.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:

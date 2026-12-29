@@ -1509,12 +1509,18 @@ bool NanoMenu::threadLoop() {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
         gHomePagesLocked = false;
+        nanopagelock::Calls calls;
+        const auto lock = calls.lock;
+        calls.lock = [lock] {
+            nanoplat::get().boot->loadBeforeLateLock();
+            return lock();
+        };
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
             gHomePagesLocked = true;
             FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
-        });
+        }, calls);
         if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
         else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
         if (rc != 0) gHomePagesLocked = true;
@@ -3885,6 +3891,8 @@ bool NanoMenu::threadLoop() {
                 if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
                     waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
                 waitMs = homeAheadWaitMs(waitMs);
+                if (mLatePrograms.pending() || mIconTextures.late.pending())   // lateStartTick, a turn each
+                    waitMs = std::min<int64_t>(waitMs, 16);
                 if (waitMs < 1) waitMs = 1;
                 mIdleWaitReason = idleWait((int)waitMs, seenSeq);
                 fpsLogTick(false);
@@ -3957,6 +3965,7 @@ bool NanoMenu::threadLoop() {
             }
         }
         }   // !ndsIdleSkip
+        lateStartTick();
 
         // Frame pacing, clock-based: measure actual elapsed time so variable
         // swap durations don't cause frame-to-frame jitter. This now ALSO runs

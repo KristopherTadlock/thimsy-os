@@ -246,13 +246,14 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     }
     if (const Value* d = root.find("display")) {
         const std::string w = top + ".display";
-        if (!r.object(*d, w, {"width", "height", "refresh_hz", "count", "rotation", "pace"}) ||
+        if (!r.object(*d, w, {"width", "height", "refresh_hz", "count", "rotation", "pace", "late_ring"}) ||
             !r.integer(*d, "width", w, 1, 16384, &c.display.width) ||
             !r.integer(*d, "height", w, 1, 16384, &c.display.height) ||
             !r.integer(*d, "refresh_hz", w, 1, 1000, &c.display.refreshHz) ||
             !r.integer(*d, "count", w, 1, 4, &c.display.count) ||
             !r.integer(*d, "rotation", w, 0, 270, &c.display.rotationDeg) ||
-            !r.boolean(*d, "pace", w, &c.display.pace))
+            !r.boolean(*d, "pace", w, &c.display.pace) ||
+            !r.boolean(*d, "late_ring", w, &c.display.lateRing))
             return false;
         if (c.display.rotationDeg % 90 != 0) return r.fail(w + ".rotation", "not 0, 90, 180 or 270");
     }

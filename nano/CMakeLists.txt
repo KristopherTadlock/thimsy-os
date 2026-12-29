@@ -71,6 +71,8 @@
 #   NANO_REQUIRE_IMAGE_LIBS  a missing PNG, JPEG, WebP, GIF or AVIF library is an error, not a format
 #                       the photo viewer quietly lacks (the Buildroot recipe turns it on; AVIF is
 #                       libavif, which linux/package/thimsy-nano/deps.d/img.mk adds, CU-IMG)
+#   NANO_LAZY_LIBS      thimsy-nano loads libcurl, OpenSSL, libarchive, FFmpeg and the picture libraries
+#                       at their first use, not at its start (ON; platform/linux/lazy/LazyLib.h)
 #   NANO_USE_SYSTEM_GTEST, NANO_UNIT_SANITIZE, NANO_DATA, NANO_TEST_LAUNCHER   for the unit tests
 #   NANO_TEST_FONTS     the folder with the image's fonts, for the button map's layout test
 #   NANO_LIBTHIMSY_SOURCE_DIR   build libthimsy from this tree (default: a parent's thimsy::thimsy,
@@ -100,6 +102,7 @@ option(NANO_WITH_ARCHIVE "Build zip/7z browsing (needs libziparchive and the LZM
 option(NANO_WITH_MEDIA "Build the Linux media back end on FFmpeg instead of the layer-2 media stubs" OFF)
 option(NANO_WERROR "Treat warnings as errors in the device build" OFF)
 option(NANO_REQUIRE_IMAGE_LIBS "Fail when an image library the photo viewer uses is missing" OFF)
+option(NANO_LAZY_LIBS "thimsy-nano loads the libraries its first picture does not need at their first use" ON)
 option(NANO_USE_SYSTEM_GTEST "Unit tests: use an installed GoogleTest, else libthimsy's stand-in" ON)
 option(NANO_UNIT_SANITIZE "Unit tests: build with AddressSanitizer and UBSan" ON)
 if(EXISTS "${NANO_DIR}/../work/nano-composed")
@@ -495,6 +498,59 @@ if(NANO_BUILD_LINUX)
     target_link_libraries(thimsy-nano PRIVATE nano_linux_main nano_flags)
     nano_link_group(thimsy-nano nano_platform_linux nano_core)
     nano_wrap(thimsy-nano ${NANO_LINUX_WRAPS})
+    # The libraries the first picture does not need (platform/linux/lazy/LazyLib.h): lazy_libs.py gives the
+    # functions to wrap, writes the libraries' names as the linker finds them, and stops the build when the
+    # program would load one at its start after all. Only thimsy-nano: the small programs link what they use.
+    if(NANO_LAZY_LIBS)
+        if(NOT CMAKE_OBJDUMP)
+            message(FATAL_ERROR "nano: NANO_LAZY_LIBS needs objdump (CMAKE_OBJDUMP is not set)")
+        endif()
+        set(_lazy_libs "")
+        set(_lazy_deps "")
+        foreach(_l curl crypto archive avutil swresample swscale avcodec avformat jpeg webp webpdemux gif avif)
+            set(_dep "${_l}")
+            if(_l STREQUAL "archive")
+                set(_dep libarchive)
+            endif()
+            if(TARGET nano::${_dep})
+                list(APPEND _lazy_libs "${_l}")
+                list(APPEND _lazy_deps "nano::${_dep}")
+            endif()
+        endforeach()
+        list(JOIN _lazy_libs "," _lazy_libs)
+        set(_lazy_script "${NANO_DIR}/cmake/lazy_libs.py")
+        set(_lazy_sources ${NANO_SRC_linux})
+        list(FILTER _lazy_sources INCLUDE REGEX "^platform/linux/lazy/")
+        list(TRANSFORM _lazy_sources PREPEND "${NANO_DIR}/")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_lazy_script}" ${_lazy_sources})
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${_lazy_script}" wraps ${_lazy_sources} --libs "${_lazy_libs}"
+                        OUTPUT_VARIABLE _lazy_wraps RESULT_VARIABLE _lazy_rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT _lazy_rc EQUAL 0 OR _lazy_wraps STREQUAL "")
+            message(FATAL_ERROR "nano: lazy_libs.py found no functions to wrap (${_lazy_rc})")
+        endif()
+        string(REPLACE "\n" ";" _lazy_wraps "${_lazy_wraps}")
+        nano_wrap(thimsy-nano ${_lazy_wraps})
+        nano_link_only_used(thimsy-nano)
+
+        set(_lazy_dir "${CMAKE_CURRENT_BINARY_DIR}/lazy")
+        file(WRITE "${_lazy_dir}/probe.c" "int nano_lazy_probe;\n")
+        add_library(nano_lazy_probe SHARED "${_lazy_dir}/probe.c")
+        target_link_libraries(nano_lazy_probe PRIVATE "-Wl,--no-as-needed" ${_lazy_deps})
+        add_custom_command(OUTPUT "${_lazy_dir}/NanoLazySonames.gen.h"
+            COMMAND "${Python3_EXECUTABLE}" "${_lazy_script}" header --objdump "${CMAKE_OBJDUMP}"
+                    --probe "$<TARGET_FILE:nano_lazy_probe>" --out "${_lazy_dir}/NanoLazySonames.gen.h"
+                    --libs "${_lazy_libs}"
+            DEPENDS nano_lazy_probe "${_lazy_script}"
+            COMMENT "nano: the names of the libraries loaded at first use"
+            VERBATIM)
+        target_sources(nano_platform_linux PRIVATE "${_lazy_dir}/NanoLazySonames.gen.h")
+        target_include_directories(nano_platform_linux PRIVATE "${_lazy_dir}")
+        add_custom_command(TARGET thimsy-nano POST_BUILD
+            COMMAND "${Python3_EXECUTABLE}" "${_lazy_script}" check --objdump "${CMAKE_OBJDUMP}"
+                    --program "$<TARGET_FILE:thimsy-nano>" --libs "${_lazy_libs}"
+            VERBATIM)
+        message(STATUS "nano: loaded at first use: ${_lazy_libs}")
+    endif()
     install(TARGETS thimsy-nano RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-rescue (RESCUE, CU-W40-D13-1): the CPU Quick Menu, [rescue] (nano-rescue's shared core)

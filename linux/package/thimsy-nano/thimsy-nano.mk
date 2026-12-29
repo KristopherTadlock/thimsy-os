@@ -101,6 +101,17 @@ define THIMSY_NANO_SS_CREDS
 endef
 THIMSY_NANO_PRE_CONFIGURE_HOOKS += THIMSY_NANO_SS_CREDS
 
+# The libraries Nano loads at their first use (nano/platform/linux/lazy, NANO_LAZY_LIBS) are not in its list of
+# needed ones, where a missing one stops it at once: that each is in the image is checked here.
+define THIMSY_NANO_CHECK_LAZY_LIBS
+	@names=`sed -n 's/^.define NANO_LAZY_SONAME_[A-Z]* "\(.*\)"$$/\1/p' $(@D)/lazy/NanoLazySonames.gen.h`; \
+	test -n "$$names" || { echo "thimsy-nano: lazy/NanoLazySonames.gen.h names no library"; exit 1; }; \
+	for n in $$names; do \
+		test -e $(TARGET_DIR)/usr/lib/$$n || { echo "thimsy-nano: $$n, which Nano loads at its first use, is not in the image"; exit 1; }; \
+	done
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS
+
 # Follow Screen's sampler at the home is Nano's own since W40-D12 (NanoMenuRgbFollow.cpp with the
 # shared NanoRgbFollow.h; DECISIONS.md CU-W40-D12): its led-follow marker
 # (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>) shows the sampler's rows.

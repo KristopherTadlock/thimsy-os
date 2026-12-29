@@ -33,6 +33,7 @@
 #include <cutils/properties.h>
 
 #include "compat_test_util.h"
+#include "lazy/LazyLib.h"
 
 using compat_test::ScratchDir;
 using Reader = nanoplat::Boot::SettingsReader;
@@ -109,6 +110,12 @@ TEST_F(LinuxBootTest, SettingsAreLoadedAndNothingWaits) {
 // The RG ARC-D's menu waited 1.4 s for the lock.
 TEST_F(LinuxBootTest, ThePageLockDoesNotHoldTheMenu) {
     EXPECT_FALSE(boot->locksPagesBeforeMenu());
+}
+
+// The lock's thread first loads the libraries the start left out (lazylibs_test has each case).
+TEST_F(LinuxBootTest, TheLateLockFindsTheLibrariesLoaded) {
+    boot->loadBeforeLateLock();
+    EXPECT_EQ(nanolinux::lazy::loadAll(), 0);
 }
 
 TEST_F(LinuxBootTest, SoundSystemNeedsNoService) {

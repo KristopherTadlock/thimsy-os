@@ -1,0 +1,5 @@
+# Boot to the home as Linux does (BOOT-1S, NanoDrmRing.h): the first picture is shown from slot 0 before the
+# ring's other buffers exist, and the ring goes on at slot 1.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb"}, "display": {"width": 640, "height": 480, "late_ring": true}}}
+{"expect": {"present_count_at_least": 8}, "within_ms": 30000}
+{"expect_order": [{"ev": "splash"}, {"ev": "ring", "op": "first"}, {"ev": "present", "n": 1, "slot": 0}, {"ev": "ring", "op": "rest", "ok": true}, {"ev": "present", "n": 2, "slot": 1}, {"ev": "present", "n": 3, "slot": 2}, {"ev": "present", "n": 6, "slot": 0}]}

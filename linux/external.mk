@@ -22,6 +22,15 @@ $(error Mesa $(MESA3D_VERSION) from $(MESA3D_PKGDIR): BR2_PACKAGE_OVERRIDE_FILE 
 endif
 endif
 
+# ICU is the browser's alone (CU-BOOT-1S-NANO): WebKit and HarfBuzz's own library for it link it
+# themselves. With ICU in the image Buildroot also gives it to libxml2 and libpsl, and so to everything that
+# loads libarchive or libcurl: 35 MB more to map and relocate for Nano, which needs none of it. libxml2 reads
+# UTF-8 and UTF-16 itself and the rest through iconv. libpsl has the list of public suffixes in both spellings
+# and only needs ICU for psl_str_to_utf8lower on names that are not ASCII, which nothing here calls. Buildroot
+# has read both recipes by now, and of an option given twice configure and Meson take the last.
+LIBXML2_CONF_OPTS += --without-icu
+LIBPSL_CONF_OPTS += -Druntime=no
+
 # linux/build.sh --fetch (BUILD-4): the downloads whose hashes wait for their
 # first download (tools/pin_hashes.py --placeholders), so the fetch run takes
 # them. Buildroot passes this list to its download wrapper only while
