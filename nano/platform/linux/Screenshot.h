@@ -44,7 +44,7 @@ std::string fileName(std::time_t when);
 bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& dir, std::time_t when);
 
 // Where a picture goes on the card (Volumes::emulatorCard()'s path): Pictures/Screenshots; "" for none, or
-// where one of the two is a link, which on an ext4 card a game could have made to lead root elsewhere.
+// where one of the two is a link, which on an ext4 card a game could have made to lead Nano elsewhere.
 std::string cardDir(const std::string& card);
 
 // save() into the first of the folders that takes it (a full card, one that has just gone).

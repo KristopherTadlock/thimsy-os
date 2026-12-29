@@ -950,7 +950,7 @@ void NanoMenu::musicRemoveFolder(int idx) {
 // playlists a card has are shown either way.
 std::string NanoMenu::musicPlaylistFolder() {
     const nanoplat::Volumes::EmulatorCard card = nanoplat::get().volumes->emulatorCard();
-    if (card.path.empty() || card.readOnly) return std::string();
+    if (card.path.empty() || card.readOnly || card.onItsWay) return std::string();
     if (nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) && !emuSdMode() &&
         esdeDataDir().compare(0, card.path.size() + 1, card.path + "/") != 0)
         return std::string();

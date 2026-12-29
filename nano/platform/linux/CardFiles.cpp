@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <utility>
 
@@ -105,6 +106,19 @@ bool nameMatches(const std::string& pattern, const std::string& name) {
            name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
 }
 
+// How many bytes the character at s[i] has, 0 when it is none: exFAT keeps names as UTF-16 and refuses the rest.
+size_t utf8Length(const std::string& s, size_t i) {
+    const auto at = [&s](size_t k) { return k < s.size() ? (unsigned char)s[k] : 0u; };
+    const unsigned a = at(i), b = at(i + 1);
+    if (a < 0x80) return 1;
+    const size_t n = a >= 0xC2 && a <= 0xDF ? 2 : a >= 0xE0 && a <= 0xEF ? 3 : a >= 0xF0 && a <= 0xF4 ? 4 : 0;
+    for (size_t k = 1; k < n; k++)
+        if ((at(i + k) & 0xC0) != 0x80) return 0;
+    // Longer than needed, half of a UTF-16 pair, or past the last character.
+    if ((a == 0xE0 && b < 0xA0) || (a == 0xED && b > 0x9F) || (a == 0xF0 && b < 0x90) || (a == 0xF4 && b > 0x8F)) return 0;
+    return n;
+}
+
 // One file or folder of a save, `rel` under the item's folder.
 struct Node {
     std::string rel;
@@ -176,7 +190,9 @@ class Mover {
             return true;
         }
         if (there && !S_ISDIR(st.st_mode)) return usersOwn(item.local);
-        if (!roomFor(0, 0)) return false;   // a first link to a card with no room left would only make saves fail
+        // A first link to a card with no room left would only make saves fail. One to saves that are there, with
+        // none here, is made all the same: without it the emulator would start as if there were none.
+        if ((anyFile(parent.get(), name, 0) || !anyFile(folderFd_.get(), item.card, 0)) && !roomFor(0, 0)) return false;
         if (!makeTarget(item)) return false;
         if (!finishAside(item, parent.get(), name)) return false;
         if (!there) return putLink(parent.get(), name, target);
@@ -328,6 +344,19 @@ class Mover {
         flushDir(parent);
         ALOGI("card files: %s: %s is on %s", e_.id.c_str(), name.c_str(), target.c_str());
         return true;
+    }
+
+    // Whether there is a file in the folder. One that cannot be read counts as none.
+    bool anyFile(int base, const std::string& rel, int depth) const {
+        Fd dir = openDir(base, rel, false);
+        std::vector<std::string> names;
+        if (!dir.ok() || depth > kMaxDepth || !namesIn(dir.get(), &names)) return false;
+        for (const std::string& name : names) {
+            struct stat st;
+            if (fstatat(dir.get(), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+            if (S_ISREG(st.st_mode) || (S_ISDIR(st.st_mode) && anyFile(dir.get(), name, depth + 1))) return true;
+        }
+        return false;
     }
 
     std::string freeName(int parent, const std::string& name) const {
@@ -482,15 +511,18 @@ class Mover {
             failure_ = before;   // unreadable is only different: it stays, put aside
             return There::Other;
         }
-        for (const Node& n : have)
+        std::map<std::string, const Node*> byName;
+        for (const Node& n : have) {
+            byName[n.rel] = &n;
             if (!n.dir) *newest = std::max(*newest, (long long)n.st.st_mtime);
+        }
         if (!part && have.size() != unit.nodes.size() - 1) return There::Other;
         for (size_t i = 1; i < unit.nodes.size(); i++) {
             const Node& n = unit.nodes[i];
             const std::string at = cardRel + "/" + onCard(n.rel.substr(unit.rel.size() + 1));
-            const auto found = std::find_if(have.begin(), have.end(), [&](const Node& h) { return h.rel == at; });
-            if (found == have.end() || found->dir != n.dir) return There::Other;
-            if (!n.dir && (found->st.st_size != n.st.st_size || !sameBytes(src, n.rel, folderFd_.get(), at)))
+            const auto found = byName.find(at);
+            if (found == byName.end() || found->second->dir != n.dir) return There::Other;
+            if (!n.dir && (found->second->st.st_size != n.st.st_size || !sameBytes(src, n.rel, folderFd_.get(), at)))
                 return There::Other;
         }
         return There::Same;
@@ -550,14 +582,14 @@ class Mover {
         return failed("move to", folder_);
     }
 
-    // Copies src/rel to dstDir/name, flushed, and reads the copy back from the card.
+    // Copies src/rel to dstDir/name. Not on the card yet: flushStaged.
     bool copyFile(int src, const Node& n, int dstDir, const std::string& name) {
         Fd in = openFile(src, n.rel);
         if (!in.ok()) return failed("read", n.rel);
         if (hit("create")) return failed("write", n.rel);
         Fd out(openat(dstDir, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0664));
         if (!out.ok()) return failed("write", n.rel);
-        std::unique_ptr<char[]> buf(new char[kBuffer]), back(new char[kBuffer]);
+        std::unique_ptr<char[]> buf(new char[kBuffer]);
         for (;;) {
             const ssize_t got = readSome(in.get(), buf.get());
             if (got < 0) return failed("read", n.rel);
@@ -572,31 +604,48 @@ class Mover {
         }
         const struct timespec times[2] = {n.st.st_mtim, n.st.st_mtim};
         futimens(out.get(), times);   // which of two saves is newer is told by it
-        if (hit("flush") || (o_.flush && fsync(out.get()) != 0)) return failed("flush", n.rel);
-        posix_fadvise(out.get(), 0, 0, POSIX_FADV_DONTNEED);   // from the card, not from memory
-        if (lseek(in.get(), 0, SEEK_SET) != 0 || lseek(out.get(), 0, SEEK_SET) != 0) return failed("read", n.rel);
-        for (;;) {
-            size_t a = 0, b = 0;
-            if (!readBlock(in.get(), buf.get(), &a) || !readBlock(out.get(), back.get(), &b)) return failed("read back", n.rel);
-            if (hit("compare") || a != b || memcmp(buf.get(), back.get(), a) != 0) {
-                errno = EIO;
-                return failed("compare", n.rel);
-            }
-            if (a < kBuffer) return true;
-        }
+        return true;
     }
 
-    bool stage(int src, const Unit& unit, int staging, const std::string& name) {
-        if (!unit.dir) return copyFile(src, unit.nodes[0], staging, name);
+    // A file in the staging folder and the one it is a copy of.
+    struct Staged {
+        std::string from;
+        std::string at;
+    };
+
+    bool stage(int src, const Unit& unit, int staging, const std::string& name, std::vector<Staged>* staged) {
         for (const Node& n : unit.nodes) {
-            const std::string at = join(name, onCard(n.rel.substr(std::min(n.rel.size(), unit.rel.size() + 1))));
+            std::string at = join(name, onCard(n.rel.substr(std::min(n.rel.size(), unit.rel.size() + 1))));
+            // Names in one save that the card takes for the same: folders become one, a file gets a number.
             if (n.dir) {
-                if (hit("mkdir") || mkdirat(staging, at.c_str(), 0775) != 0) return failed("make", n.rel);
+                if (hit("mkdir") || (mkdirat(staging, at.c_str(), 0775) != 0 && (errno != EEXIST || at == name)))
+                    return failed("make", n.rel);
                 continue;
             }
             Fd dir = openDir(staging, dirPart(at), false);
             if (!dir.ok()) return failed("open", at);
+            struct stat st;
+            const std::string wanted = at;
+            for (int k = 2; fstatat(dir.get(), namePart(at).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0; k++)
+                at = wanted + " (" + std::to_string(k) + ")";
             if (!copyFile(src, n, dir.get(), namePart(at))) return false;
+            staged->push_back({n.rel, at});
+        }
+        return true;
+    }
+
+    // All copies go to the card with one flush (one for each of a texture pack's thousands of files would take
+    // minutes), and then each is read back from it.
+    bool flushStaged(int src, int staging, const std::vector<Staged>& staged) {
+        if (hit("flush") || (o_.flush && syncfs(staging) != 0)) return failed("flush", kStagingName);
+        for (const Staged& s : staged) {
+            Fd back = openFile(staging, s.at);
+            if (!back.ok()) return failed("read back", s.from);
+            posix_fadvise(back.get(), 0, 0, POSIX_FADV_DONTNEED);   // from the card, not from memory
+            if (hit("compare") || !sameBytes(src, s.from, staging, s.at)) {
+                errno = EIO;
+                return failed("compare", s.from);
+            }
         }
         return true;
     }
@@ -673,7 +722,7 @@ class Mover {
         for (const Node& f : folders)
             if (!openDir(folderFd_.get(), join(item.card, onCard(f.rel)), true).ok())
                 return failed("make", f.rel);
-        if (!copies.empty() && !copyAll(item, src, units, copies, bytes, files)) return false;
+        if (!copies.empty() && !copyAll(item, src, units, copies, bytes, files, part)) return false;
         if (!units.empty()) {
             if (hit("flush-card") || (o_.flush && syncfs(folderFd_.get()) != 0)) return failed("flush", folder_);
         }
@@ -685,29 +734,33 @@ class Mover {
         return true;
     }
 
+    // left: src is what a cut deletion left (kGoneSuffix). All of it was on a card, and a save may have lost files
+    // since, so nothing of it becomes the one in use: this may be another card, or its save was deleted there.
     template <class Copies>
     bool copyAll(const Item& item, int src, const std::vector<Unit>& units, const Copies& copies,
-                 unsigned long long bytes, size_t files) {
+                 unsigned long long bytes, size_t files, bool left) {
         if (!roomFor(bytes, files)) return false;
         if (hit("mkdir-staging") || (mkdirat(folderFd_.get(), kStagingName, 0775) != 0 && errno != EEXIST))
             return failed("make", kStagingName);
         Fd staging = openDir(folderFd_.get(), kStagingName, false);
         if (!staging.ok()) return failed("open", kStagingName);
         bool ok = true;
+        std::vector<Staged> copied;
         for (size_t i = 0; ok && i < copies.size(); i++)
-            ok = stage(src, units[copies[i].unit], staging.get(), std::to_string(i));
+            ok = stage(src, units[copies[i].unit], staging.get(), std::to_string(i), &copied);
+        ok = ok && flushStaged(src, staging.get(), copied);
         for (size_t i = 0; ok && i < copies.size(); i++) {
             const Unit& u = units[copies[i].unit];
             const std::string at = join(item.card, onCard(u.rel)), staged = std::to_string(i);
             // Looked at again: two names that differ only in case are one on exFAT.
             long long cardTime = 0;
-            const There there = compare(src, u, at, &cardTime);
+            const There there = compare(src, u, at, &cardTime, left);
             if (there == There::Same) continue;
-            if (there == There::No) {
+            if (there == There::No && !left) {
                 ok = place(staging.get(), staged, at);
                 continue;
             }
-            if (localIsNewer(u.newest, cardTime, now_)) {
+            if (!left && localIsNewer(u.newest, cardTime, now_)) {
                 twoCopies_ = true;
                 ok = place(folderFd_.get(), at, olderPlaceForCards(at)) && place(staging.get(), staged, at);
             } else {
@@ -852,9 +905,15 @@ bool localIsNewer(long long localTime, long long cardTime, long long now) {
 }
 
 std::string cardName(const std::string& name) {
-    std::string out = name;
-    for (char& c : out)
-        if ((unsigned char)c < 0x20 || strchr("\\/:*?\"<>|", c) != nullptr) c = '_';
+    std::string out;
+    for (size_t i = 0; i < name.size();) {
+        const size_t n = utf8Length(name, i);
+        const bool refused = n == 0 || (unsigned char)name[i] < 0x20 || strchr("\\/:*?\"<>|", name[i]) != nullptr;
+        out += refused ? "_" : name.substr(i, n);
+        i += std::max<size_t>(n, 1);
+    }
+    // The kernel leaves these out: "a." would be "a", and a name of dots alone nothing.
+    for (size_t i = out.size(); i > 0 && out[i - 1] == '.'; i--) out[i - 1] = '_';
     return out;
 }
 
@@ -866,9 +925,10 @@ std::string settle(const Emulator& emulator, const Options& options) {
 
     const njson::Value record = readRecord(options.recordFile);
     const Entry was = entryIn(record, emulator.id);
-    // The saves are on a card that the boot has not got to yet: without this wait a game would start with none.
-    if (card.path.empty() && !was.card.empty())
-        for (int waited = 0; card.path.empty() && card.onItsWay && waited < options.cardWaitMs; waited += 100) {
+    // The saves are on a card that the boot has not got to yet, though another may be in: without this wait a game
+    // would start with none, or with the other card's.
+    if (!was.card.empty())
+        for (int waited = 0; card.path != was.card && card.onItsWay && waited < options.cardWaitMs; waited += 100) {
             sleepFor(options, 100);
             card = cardOf(options);
         }
@@ -890,7 +950,10 @@ std::string settle(const Emulator& emulator, const Options& options) {
                 // A folder whose own part could not be moved out first stays as it is (Flycast's old data/).
                 const bool holds = std::any_of(stuck.begin(), stuck.end(),
                                                [&](const std::string& s) { return isUnder(s, item.local); });
-                if (!holds && mover.settleItem(item, told)) continue;
+                if (!holds && mover.settleItem(item, told)) {
+                    if (item.link) next.card = card.path;   // also when another folder stays: this one is there
+                    continue;
+                }
                 stuck.push_back(item.local);
                 mover.settleWithout(item);   // a link to a card that is not there would keep it from saving
             }

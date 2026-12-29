@@ -10,13 +10,15 @@
 // settle() runs before each start of an emulator whose files nobody has open. When all is in place it
 // reads one small file and looks at each link. Else it moves what /storage still has, once, so that a
 // save is never lost, and a power cut at any point leaves one whole copy:
-//   1. each file is copied to the card under a temporary name, flushed, read back and compared;
+//   1. the files are copied to the card under temporary names, flushed, read back and compared;
 //   2. it is renamed to its own name. Where the card has another save of that name, both stay: the newer
 //      one is used, the older goes to emulator_config/<folder>/older-saves/<date>/. With no clock to tell
 //      by, the card's is used;
 //   3. the card is flushed, the folder on /storage makes way for the link, and only then each old file
 //      that was found on the card, unchanged since, is deleted.
-// A failure before step 3 leaves /storage as it was, and the emulator goes on with it.
+// A failure before step 3 leaves /storage as it was, and the emulator goes on with it. What a power cut in step
+// 3 leaves undeleted is looked for on the card at the next start; what is not there (another card is in, or the
+// save was deleted on a PC) goes to older-saves, never in use: it may be half a save by then.
 //
 // With no card, a full one, or one that cannot be written to, the emulator gets real folders on /storage
 // and the user is told, once until it works again. What it saves there is moved at the next start with a
@@ -69,7 +71,7 @@ struct Options {
     std::function<long long()> now;        // seconds since 1970; empty: the clock
     // Tells the user: one of NanoPrompt.h's files_ notices, with the emulator's name.
     std::function<void(const std::string& key, const std::string& arg)> notice;
-    // How long to wait for a card that is still being checked, when the files are on one.
+    // How long to wait for a card that is still being checked, when the files are on one and it is not in yet.
     int cardWaitMs = 10000;
     int fatNames = -1;                     // whether the card refuses some characters in names; -1: by its file system
     std::function<void(int ms)> sleep;     // empty: nanosleep
@@ -89,7 +91,8 @@ std::string current(const Emulator& emulator, const Options& options);
 // (FAT keeps even seconds).
 bool localIsNewer(long long localTime, long long cardTime, long long now);
 
-// `name` as exFAT takes it: the characters it refuses become '_'.
+// `name` as exFAT takes it: the characters it refuses become '_', and so do bytes that are no UTF-8 and dots at the
+// end, which the kernel would leave out.
 std::string cardName(const std::string& name);
 
 }  // namespace cardfiles

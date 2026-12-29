@@ -139,9 +139,10 @@ class LinuxVolumes : public nanoplat::Volumes {
     EmulatorCard emulatorCard() override {
         EmulatorCard c;
         c.path = bootGamesDrive();
-        if (c.path.empty()) c.path = cardRoot();
         if (!c.path.empty()) return c;
-        c.onItsWay = !settled();
+        c.path = cardRoot();
+        c.onItsWay = !settled();   // also with a card: the games drive, or the one in the slot, may be checked longer
+        if (!c.path.empty()) return c;
         for (const VolumeEntry& v : snapshot())
             if (inUse(v) && (v.kind == "sd" || v.bootDisk)) c.readOnly = true;   // in, and cardRoot() refused it
         return c;

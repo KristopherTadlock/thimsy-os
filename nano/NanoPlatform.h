@@ -255,7 +255,7 @@ class Volumes {
     // installer and Joey64's start script.
     struct EmulatorCard {
         std::string path;        // "" for none
-        bool onItsWay = false;   // no card yet, and a drive may still come in: worth a short wait
+        bool onItsWay = false;   // a drive may still come in, which this answer may change: worth a short wait
         bool readOnly = false;   // no card, though one is in that nothing can be written to
     };
     // The card in use, unless the platform knows better (Linux: the boot card's games drive first).

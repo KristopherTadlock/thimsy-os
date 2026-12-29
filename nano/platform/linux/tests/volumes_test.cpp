@@ -324,6 +324,12 @@ TEST_F(VolumesTest, TheEmulatorsCard) {
     publish({entry("0000-0001", "mounted", usb, "usb"), entry("AAAA-0002", "mounted", slot, "sd")});
     EXPECT_EQ(v->emulatorCard().path, slot);   // an install on the internal storage with a card
     EXPECT_FALSE(v->emulatorCard().onItsWay || v->emulatorCard().readOnly);
+    // The boot card's games drive is checked longer than another card: not the answer yet.
+    publish({entry("AAAA-0002", "mounted", slot, "sd"), entry("BBBB-0003", "checking", boot, "sd", true)});
+    EXPECT_EQ(v->emulatorCard().path, slot);
+    EXPECT_TRUE(v->emulatorCard().onItsWay);
+    publish({entry("AAAA-0002", "checking", slot, "sd"), entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_FALSE(v->emulatorCard().onItsWay);   // nothing comes before it
     publish({entry("BBBB-0003", "mounted", boot, "sd", true, /*readOnly=*/true)});
     EXPECT_EQ(v->emulatorCard().path, "");
     EXPECT_TRUE(v->emulatorCard().readOnly);

@@ -472,6 +472,47 @@ TEST_F(CardFilesTest, AFullCardMovesNothingAndIsTriedAgain) {
     EXPECT_EQ(notices.size(), 1u);
 }
 
+TEST_F(CardFilesTest, AFullCardsSavesAreUsedByADeviceThatHasNone) {
+    put(pspCard + "/PSP/SAVEDATA/ULUS1/DATA.BIN", "card");
+    makeDirs(pspLocal + "/SAVEDATA");   // the emulator makes its folders itself
+    cf::Options o = options();
+    o.before = [](const std::string& what) { return what == "room" ? ENOSPC : 0; };
+    EXPECT_EQ(cf::settle(psp(), o), "");   // the states have no room
+    EXPECT_EQ(readFile(pspLocal + "/SAVEDATA/ULUS1/DATA.BIN"), "card");
+    EXPECT_TRUE(isRealDir(pspLocal + "/PPSSPP_STATE"));
+    EXPECT_EQ(notices, (std::vector<std::string>{"files_card_full PPSSPP"}));
+}
+
+TEST_F(CardFilesTest, TheCardIsNotedThoughOneFolderStaysOnTheDevice) {
+    put(pspLocal + "/PPSSPP_STATE/a.ppst", "state");
+    cf::Options o = options();
+    o.before = [](const std::string& what) { return what == "write" ? EIO : 0; };
+    EXPECT_EQ(cf::settle(psp(), o), "");
+    ASSERT_TRUE(isLink(pspLocal + "/SAVEDATA"));
+    // At the next boot the card is late: the saves behind that link are waited for.
+    cardNow = {"", true, false};
+    onSleep = [&] { cardNow = {card, false, false}; };
+    EXPECT_EQ(run(psp()), pspCard);
+    EXPECT_EQ(slept, 100);
+}
+
+TEST_F(CardFilesTest, AnotherCardThatIsInFirstDoesNotGetTheSaves) {
+    run(psp());
+    const std::string other = storage + "/BBBB-0002";
+    makeDirs(other);
+    cardNow = {other, true, false};   // the boot card's games drive is still being checked
+    onSleep = [&] {
+        if (slept >= 300) cardNow = {card, false, false};
+    };
+    EXPECT_EQ(run(psp()), pspCard);
+    EXPECT_EQ(slept, 300);
+    EXPECT_FALSE(there(other + "/emulator_config"));
+    // One put in for good, with nothing else on its way, is used at once.
+    cardNow = {other, false, false};
+    EXPECT_EQ(run(psp()), other + "/emulator_config/ppsspp");
+    EXPECT_EQ(slept, 300);
+}
+
 TEST_F(CardFilesTest, ACardStillBeingCheckedIsWaitedForWhenTheSavesAreOnOne) {
     run(psp());
     cardNow = {"", true, false};
@@ -553,6 +594,50 @@ TEST_F(CardFilesTest, TwoNamesThatAreOneOnTheCardAreBothKept) {
     EXPECT_EQ(cf::settle(psp(), o), pspCard);
     EXPECT_EQ(readFile(pspCard + "/PSP/PPSSPP_STATE/a_b.ppst"), "one");
     EXPECT_EQ(readFile(pspCard + "/" + cf::kOlderName + "/2027-01-15/PSP/PPSSPP_STATE/a_b.ppst"), "two");
+}
+
+TEST_F(CardFilesTest, NamesTheKernelWouldRefuseOrCut) {
+    EXPECT_EQ(cf::cardName("save."), "save_");
+    EXPECT_EQ(cf::cardName("..."), "___");
+    EXPECT_EQ(cf::cardName("Pok\xC3\xA9mon \xE3\x83\x9D \xF0\x9F\x8E\xAE.sav"), "Pok\xC3\xA9mon \xE3\x83\x9D \xF0\x9F\x8E\xAE.sav");
+    EXPECT_EQ(cf::cardName("Pok\xE9mon.sav"), "Pok_mon.sav");                    // Latin-1
+    EXPECT_EQ(cf::cardName("a\xC0\x80" "b\xED\xA0\x80" "c\xF4\x90\x80\x80"), "a__b___c____");   // no characters
+    EXPECT_EQ(cf::cardName("cut\xE3\x83"), "cut__");
+    put(pspLocal + "/PPSSPP_STATE/Pok\xE9mon.ppst", "one");
+    cf::Options o = options();
+    o.fatNames = 1;
+    EXPECT_EQ(cf::settle(psp(), o), pspCard);
+    EXPECT_EQ(all(pspCard), (std::map<std::string, std::string>{{"PSP/PPSSPP_STATE/Pok_mon.ppst", "one"}}));
+}
+
+TEST_F(CardFilesTest, OneSaveWithNamesThatAreOneOnTheCardKeepsAll) {
+    put(pspLocal + "/SAVEDATA/ULUS1/a:b", "one");
+    put(pspLocal + "/SAVEDATA/ULUS1/a?b", "two");
+    put(pspLocal + "/SAVEDATA/ULUS1/d:/x", "three");
+    put(pspLocal + "/SAVEDATA/ULUS1/d?/x", "four");
+    cf::Options o = options();
+    o.fatNames = 1;
+    EXPECT_EQ(cf::settle(psp(), o), pspCard);   // and it does not keep the others from the card for good
+    EXPECT_EQ(all(pspCard), (std::map<std::string, std::string>{{"PSP/SAVEDATA/ULUS1/a_b", "one"},
+                                                                {"PSP/SAVEDATA/ULUS1/a_b (2)", "two"},
+                                                                {"PSP/SAVEDATA/ULUS1/d_/x", "three"},
+                                                                {"PSP/SAVEDATA/ULUS1/d_/x (2)", "four"}}));
+    EXPECT_TRUE(all(pspLocal).empty());
+}
+
+TEST_F(CardFilesTest, ManyFilesGoWithOneFlush) {
+    for (int i = 0; i < 3000; i++) put(pspLocal + "/SAVEDATA/ULUS1/t" + std::to_string(i) + ".png", std::to_string(i));
+    int flushes = 0;
+    cf::Options o = options();
+    o.before = [&](const std::string& what) {
+        flushes += what == "flush" || what == "flush-card";
+        return 0;
+    };
+    EXPECT_EQ(cf::settle(psp(), o), pspCard);
+    EXPECT_EQ(flushes, 2);
+    EXPECT_EQ(all(pspCard).size(), 3000u);
+    EXPECT_EQ(readFile(pspCard + "/PSP/SAVEDATA/ULUS1/t2999.png"), "2999");
+    EXPECT_TRUE(all(pspLocal).empty());
 }
 
 // ---- Asked while a copy of the emulator is open ----
@@ -687,6 +772,37 @@ TEST_F(CardFilesStopTest, APowerCutWithTheCardGoneAfterItLeavesTheDevicesSaves) 
         cardNow = {card, false, false};
         allIsWell(k);
     }
+}
+
+// The card is changed after the power cut: what the deletion had left of a save is no save for the other one.
+TEST_F(CardFilesStopTest, APowerCutAndThenAnotherCardNeverUsesHalfASave) {
+    const std::string other = storage + "/BBBB-0002", there2 = other + "/emulator_config/ppsspp";
+    const int n = changes();
+    int halves = 0;
+    for (int k = 1; k <= n; k++) {
+        begin();
+        cut = true;
+        stopAt = k;
+        EXPECT_TRUE(isCut()) << k;
+        cut = false;
+        stopAt = -1;
+        halves += there(pspLocal + "/SAVEDATA" + cf::kGoneSuffix + "/ULUS1/ICON0.PNG") &&
+                  !there(pspLocal + "/SAVEDATA" + cf::kGoneSuffix + "/ULUS1/DATA.BIN");
+        makeDirs(other);
+        put(there2 + "/PSP/SAVEDATA/ULUS3/DATA.BIN", "other card", kOld - 100000);
+        cardNow = {other, false, false};
+        EXPECT_EQ(run(psp()), there2) << k;
+        EXPECT_EQ(there(there2 + "/PSP/SAVEDATA/ULUS1/DATA.BIN"), there(there2 + "/PSP/SAVEDATA/ULUS1/ICON0.PNG")) << k;
+        std::set<std::string> want = kTexts;
+        want.insert("other card");
+        EXPECT_EQ(texts(), want) << k;
+        // The first card has what it had, or all of the device's.
+        cardNow = {card, false, false};
+        EXPECT_EQ(run(psp()), pspCard) << k;
+        EXPECT_EQ(there(pspCard + "/PSP/SAVEDATA/ULUS1/DATA.BIN"), there(pspCard + "/PSP/SAVEDATA/ULUS1/ICON0.PNG")) << k;
+        EXPECT_EQ(texts(), want) << k;
+    }
+    EXPECT_GT(halves, 0);   // the case this is for did come up
 }
 
 TEST_F(CardFilesStopTest, AnErrorAnywhereLosesNothingAndTheNextStartEndsIt) {
