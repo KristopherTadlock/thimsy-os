@@ -43,6 +43,21 @@
 #include "NanoPlatform.h"
 #include "ShellGate.h"
 #include "compat_test_util.h"
+#include "display/DisplayOverlayPlane.h"
+
+// The plane's part of a switch (display/DisplayOverlayPlane.cpp; overlay_plane_test): what the new game's
+// launch.json says.
+static nanolinux::overlayplane::NextGame gNextGame;
+static int gNextGames = 0;
+
+namespace nanolinux {
+namespace overlayplane {
+NextGame nextGame() {
+    gNextGames++;
+    return gNextGame;
+}
+}  // namespace overlayplane
+}  // namespace nanolinux
 
 namespace {
 
@@ -510,6 +525,48 @@ TEST_F(OverlayLaunchTest, AFailedStartPutsNothingInFront) {
     gLauncher->switchOk = false;
     EXPECT_FALSE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why));
     EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", "org.ppsspp.ppsspp"));
+}
+
+// ---- how long a start may take ----
+
+namespace {
+nanolaunchguard::StartLimit limitAfterStart(int firstFrameTimeoutMs, bool port) {
+    gNextGame.firstFrameTimeoutMs = firstFrameTimeoutMs;
+    gNextGame.port = port;
+    std::string why;
+    EXPECT_TRUE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why)) << why;
+    return nanoseam::overlaylaunch::startLimit();
+}
+}  // namespace
+
+TEST_F(OverlayLaunchTest, AStartMayTakeAsLongAsItsDefinitionSaysAndThirtySecondsAtLeast) {
+    nanolaunchguard::StartLimit limit = limitAfterStart(60000, false);
+    EXPECT_EQ(limit.ms, 60000);
+    EXPECT_FALSE(limit.leaveRunning);   // an emulator that hangs is still given up
+    limit = limitAfterStart(20000, false);   // the definitions' default, and a launch.json that names none
+    EXPECT_EQ(limit.ms, nanolaunchguard::kStartWatchMs);
+    EXPECT_FALSE(limit.leaveRunning);
+}
+
+TEST_F(OverlayLaunchTest, APortIsLeftRunning) {
+    const nanolaunchguard::StartLimit limit = limitAfterStart(60000, true);
+    EXPECT_EQ(limit.ms, 60000);
+    EXPECT_TRUE(limit.leaveRunning);
+}
+
+// After a port: a start that failed, or one that waits for a park, has nothing of the port's.
+TEST_F(OverlayLaunchTest, AStartThatDidNotRunHasTheUsualLimit) {
+    limitAfterStart(60000, true);
+    const int asked = gNextGames;
+    gLauncher->switchOk = false;
+    std::string why;
+    EXPECT_FALSE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why));
+    EXPECT_EQ(nanoseam::overlaylaunch::startLimit().ms, nanolaunchguard::kStartWatchMs);
+    EXPECT_FALSE(nanoseam::overlaylaunch::startLimit().leaveRunning);
+    gLauncher->switchOk = true;
+    EXPECT_TRUE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why, true));
+    EXPECT_FALSE(nanoseam::overlaylaunch::startLimit().leaveRunning);
+    EXPECT_EQ(gNextGames, asked);   // no game was started under this overlay
 }
 
 // ---- quit ----

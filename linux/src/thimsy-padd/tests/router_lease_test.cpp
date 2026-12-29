@@ -783,14 +783,17 @@ TEST(RouterHoldHome, AKeptAppIsLeftRunning) {
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
-    BackDev d;
-    d.host.store[pp::kOverlayPathKey] = "none";
-    d.router->applySettings(10 * kMs);
-    d.back(1, 2000);
-    d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
-    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1"));
-    EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1);
-    EXPECT_FALSE(d.router->intercept());
+    // "" too: a port that has shown nothing yet (the stage clears the key for each game).
+    for (const char* path : {"none", "none no hook within 60 s", ""}) {
+        BackDev d;
+        d.host.store[pp::kOverlayPathKey] = path;
+        d.router->applySettings(10 * kMs);
+        d.back(1, 2000);
+        d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
+        EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1")) << path;
+        EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1) << path;
+        EXPECT_FALSE(d.router->intercept()) << path;
+    }
 }
 
 // Keep Running in Background (parity item 19): Back held 3 s over a kept package goes home without the

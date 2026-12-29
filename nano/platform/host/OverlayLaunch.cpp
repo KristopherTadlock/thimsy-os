@@ -69,5 +69,7 @@ bool startedInFront(const std::string& pkg, const std::string& resolvedForegroun
            (!pkg.empty() && android::base::GetProperty("sys.thimsy.host.overlay_launch_front", "") == pkg);
 }
 
+nanolaunchguard::StartLimit startLimit() { return nanolaunchguard::StartLimit(); }
+
 }  // namespace overlaylaunch
 }  // namespace nanoseam
