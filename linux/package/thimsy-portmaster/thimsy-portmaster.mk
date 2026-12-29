@@ -27,6 +27,8 @@
 # innoextract, xdelta3, the LÖVE runtime, the Python libraries, the fonts), but
 # for the music of its patch screen (utils/patcher, Eternity.ogg), which its
 # author allows "for the portmaster project" (TODO.md, for the owner).
+# With a new version, run tests/test_portmaster.py with THIMSY_PORTMASTER_ZIP naming its zip: only then
+# does the test with the release's own code run (the first start asks the network for nothing).
 THIMSY_PORTMASTER_VERSION = 2026.06.23-0015
 THIMSY_PORTMASTER_SOURCE = PortMaster.zip
 THIMSY_PORTMASTER_SITE = https://github.com/PortsMaster/PortMaster-GUI/releases/download/$(THIMSY_PORTMASTER_VERSION)

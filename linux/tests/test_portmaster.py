@@ -1101,7 +1101,7 @@ class SeedPackage(unittest.TestCase):
 RELEASE_ZIP = os.environ.get("THIMSY_PORTMASTER_ZIP", "")
 
 
-@unittest.skipUnless(RELEASE_ZIP and os.name == "posix", "needs the release: THIMSY_PORTMASTER_ZIP=PortMaster.zip")
+@unittest.skipUnless(RELEASE_ZIP and os.name == "posix", "THIMSY_PORTMASTER_ZIP (the pinned release's PortMaster.zip) is not set")
 class SeedWithTheRelease(unittest.TestCase):
     """make-seed.py and seed.py with the pinned release's own code."""
     CHECK = """
