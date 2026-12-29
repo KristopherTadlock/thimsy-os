@@ -111,6 +111,7 @@ class FakeBoot : public nanoplat::Boot {
         gRecord.qrReadyChecks++;
         return true;
     }
+    bool quickResumeStaysArmed() override { return linuxQr_; }
     void quickResumeStarting() override {
         {
             std::lock_guard<std::mutex> lock(gRecordMu);

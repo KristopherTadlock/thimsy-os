@@ -738,8 +738,15 @@ class Boot {
     // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
     // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
     // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
-    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
+    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android. A ROM on
+    // a network share is Nano's own check on both (nanoshare::pathShare): without its share it is not
+    // launched, and the home shows.
     virtual bool quickResumeReady(const std::string& rom) = 0;
+    // quickResumeStaysArmed: whether the prime may stay armed while the home shows, so that a game whose
+    // share did not come is resumed at a later start. Linux: yes, the saved record stays with it until
+    // the next launch. The firmware: no, a stray home request starts RetroArch while qr_prepared is 1
+    // (OWNER_DECISIONS_43.md fix-review2-5); the save state stays, as after a cancel with Back.
+    virtual bool quickResumeStaysArmed() = 0;
     // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
     // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
     // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own

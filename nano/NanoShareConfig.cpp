@@ -282,16 +282,39 @@ std::string shareMountPoint(const std::string& name) {
     return nanoseam::sharesecrets::mountRoot() + "/" + name;
 }
 
-bool isShareMounted(const std::string& name) {
-    if (name.empty()) return false;
-    FILE* f = fopen("/proc/self/mountinfo", "re");
-    if (!f) return false;
+// The kernel's mount table ("" when unreadable).
+static std::string readMountInfo() {
     std::string text;
+    FILE* f = fopen("/proc/self/mountinfo", "re");
+    if (!f) return text;
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
     fclose(f);
-    return mountInfoHasMountPoint(text, shareMountPoint(name));
+    return text;
+}
+
+bool isShareMounted(const std::string& name) {
+    if (name.empty()) return false;
+    return mountInfoHasMountPoint(readMountInfo(), shareMountPoint(name));
+}
+
+// The name of the share `path` lies on, "" when it is on none.
+static std::string shareNameOf(const std::string& path) {
+    const std::string root = shareMountPoint("");   // with its slash
+    if (path.compare(0, root.size(), root) != 0) return std::string();
+    return path.substr(root.size(), path.find('/', root.size()) - root.size());
+}
+
+PathShare pathShareIn(const std::string& path, const std::string& mountinfo) {
+    const std::string name = shareNameOf(path);
+    if (name.empty() || mountInfoHasMountPoint(mountinfo, shareMountPoint(name))) return PathShare::kReady;
+    return otherShareNamed(name, 0, true) != 0 ? PathShare::kAwaited : PathShare::kOff;
+}
+
+PathShare pathShare(const std::string& path) {
+    if (shareNameOf(path).empty()) return PathShare::kReady;   // no file is read for these
+    return pathShareIn(path, readMountInfo());
 }
 
 std::string shareProblem(const ShareConfig& cfg) {

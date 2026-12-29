@@ -145,6 +145,7 @@ TEST_F(BootTest, FakeQuickResumeAnswersTheFirmwaresByDefault) {
     std::unique_ptr<nanoplat::Boot> boot = createFakeBoot(true);
     EXPECT_TRUE(boot->quickResumePreview());
     EXPECT_TRUE(boot->quickResumeAllowed());   // no record needed
+    EXPECT_FALSE(boot->quickResumeStaysArmed());
     EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
     const BootRecord r = bootRecord();
     EXPECT_EQ(r.qrPreviewChecks, 1);
@@ -168,6 +169,7 @@ TEST_F(BootTest, FakeQuickResumeAnswersLinuxsWhenAsked) {
     EXPECT_FALSE(boot->quickResumeAllowed());
     ASSERT_EQ(property_set("persist.thimsy.qr.closed", "saved"), 0);
     EXPECT_TRUE(boot->quickResumeAllowed());
+    EXPECT_TRUE(boot->quickResumeStaysArmed());
     EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
     boot->quickResumeStarting();
     EXPECT_EQ(bootRecord().qrStartings, 1);
@@ -243,6 +245,8 @@ TEST_F(BootTest, FirmwareQuickResumeIsAndroids) {
     std::unique_ptr<nanoplat::Boot> boot = nanofirmware::createBoot();
     EXPECT_TRUE(boot->quickResumePreview());
     EXPECT_TRUE(boot->quickResumeAllowed());
+    // While qr_prepared is 1 a stray home request starts RetroArch: it never stays armed over the home.
+    EXPECT_FALSE(boot->quickResumeStaysArmed());
 }
 
 TEST_F(BootTest, FirmwareSoundSystemIsAndroidsAudioService) {
