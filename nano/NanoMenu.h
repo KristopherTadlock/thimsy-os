@@ -6486,6 +6486,7 @@ private:
     bool musicKeepsAwake(bool screenOff);      // screen off by the framework: the music holds the device up
     bool mpLoaded() const { return mMpIsRadio ? !mMpRadioQueue.empty() : !mMpQueue.empty(); }   // music or radio
     void nanoMediaDispatch(const char* cmd);   // one-shot transport command -> active player
+    void vidMediaButton(const char* cmd);      // the same for the film that is up (mediakeys::filmButton); START too
     void nanoPublishMediaState();              // publish now-playing state + metadata for the bridge
     void writeMediaMetaJson(const std::string& title, const std::string& artist,
                             const std::string& album, const char* kind, double dur);
