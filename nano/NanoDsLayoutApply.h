@@ -34,6 +34,8 @@ namespace nanodsl {
 // game (NanoMenu::startAppOnScreen), whose launch_game is that other game's, so the system's choice is
 // written and nothing is read or recorded for a game. Under the RetroArch config lock (provisioning's),
 // waited for at most nanohotkeys::kLaunchLockWaitMs; never while the app has a process. Logs "ds layouts: N ms".
+// The app's hotkey rules have run by then (nanohotkeys::provisionBeforeLaunch); when this step changes the
+// moves of SeedlessDS's screens, on which its L3 and R3 depend (seedlessMoved), they run once more.
 void beforeLaunch(const std::string& pkg, bool withGame = true);
 
 }  // namespace nanodsl

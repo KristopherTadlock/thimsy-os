@@ -77,7 +77,7 @@
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
-#include "platform/seams/MenuFeed.h"       // a touch-only menu's chords, where there is a feed
+#include "platform/seams/MenuFeed.h"       // the number of the summon a raise answers; a touch-only menu's chords
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
@@ -1475,6 +1475,7 @@ void NanoMenu::overlayShow() {
     const int summon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
     if (summon) property_set("sys.gammaos.nano.qs_summon", "0");
     if (mOverlayShown) return;
+    mRaiseSummonSeq = summon ? nanoseam::menuFeedSummonSeq() : 0;
     overlayReadGoHome();   // it can have come since this poll read it
     mRaiseGoingHome = mGoHomePending;
     const int64_t raiseStartMs = uptimeMillis();
@@ -4276,7 +4277,7 @@ void NanoMenu::overlayPoll() {
         // key is the only word of the chord. Read as the feed's record is (menuSummon): the overlay's own chord
         // closes it, another's opens nothing, a pop-up yields. Android has no feed: Nano reads the button itself.
         property_set("sys.gammaos.nano.qs_summon", "0");
-        menuSummon(summon);
+        menuSummon(summon, 0);   // no record, so never the raise's own
     } else if (summon != 0 && mMenuFeedFd >= 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.

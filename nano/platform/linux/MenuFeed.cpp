@@ -21,7 +21,10 @@
 
 #include <linux/input.h>
 
+#include <cutils/properties.h>
+
 #include "InputPolicy.h"
+#include "thimsy/padd_protocol.h"
 
 static_assert(nanoseam::kMenuSummonEvent == nanolinux::input::kTapSummonRecord,
               "the menu feed's summons are padd's summon records");
@@ -39,6 +42,8 @@ int menuFeedFd() {
     nanolinux::input::LinuxInputPolicy* in = nanolinux::input::active();
     return in && in->silenced() ? in->tapFd() : -1;
 }
+
+int menuFeedSummonSeq() { return property_get_int32(thimsy::padd::kSummonSeqKey, 0); }
 
 size_t readMenuFeed(std::vector<struct input_event>* out, std::vector<int>* ruleCodes) {
     nanolinux::input::LinuxInputPolicy* in = nanolinux::input::active();

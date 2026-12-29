@@ -73,6 +73,7 @@ int provision(const std::string& id, const std::string& device, const std::strin
 }
 
 const char kSeedless[] = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml";
+const char kSeedlessKeys[] = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
 const char kMelon[] = "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
 const char kHead[] = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
 
@@ -249,12 +250,14 @@ TEST(Provision, SeedlessDsShortcutsStillBind) {
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/keymap.xml";
     spit(file, std::string(kHead) + "<map>\n    <int name=\"s_1\" value=\"0\" />\n</map>\n");
-    ASSERT_EQ(provision("seedlessds", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", file), 1);
+    ASSERT_EQ(provision("seedlessds", kSeedlessKeys, file), 2);
     EXPECT_EQ(slurp(file), std::string(kHead) +
                                "<map>\n"
                                "    <int name=\"s_1\" value=\"136\" />\n"
                                "    <int name=\"s_2\" value=\"132\" />\n"
                                "    <int name=\"s_3\" value=\"134\" />\n"
+                               "    <int name=\"s_4\" value=\"106\" />\n"
+                               "    <int name=\"s_5\" value=\"107\" />\n"
                                "</map>\n");
 }
 
@@ -388,6 +391,142 @@ TEST(Provision, WatermelonDsL3R3NeverOverTheUsersBinds) {
     provision("watermelonds", kMelonControls, moved, state(sc, true));
     EXPECT_EQ(melonBind(slurp(moved), "CYCLE_LAYOUT"), "key:107");
     EXPECT_EQ(melonBind(slurp(moved), "SWAP_SCREENS"), "none");
+}
+
+std::string seedlessKey(const std::string& name, int code) {
+    return "    <int name=\"" + name + "\" value=\"" + std::to_string(code) + "\" />\n";
+}
+
+// CU-ARCD-21, CU-DS-SIDE-DEFAULT: SeedlessDS's L3 (Swap Screens, s_4) and R3 (swap layouts 1 and 2, s_5), never over a bind of the
+// user's. "is" is what the file has, "wanted" what it has after a run.
+TEST(Provision, SeedlessDsL3R3NeverOverTheUsersBinds) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
+    const std::string file = app + "/shared_prefs/keymap.xml", sc = app + "/owned";
+    const std::string hot = seedlessKey("s_1", 136) + seedlessKey("s_2", 132) + seedlessKey("s_3", 134);
+    const struct {
+        const char* what;
+        std::string is, added;
+    } cases[] = {
+        {"nothing of the user's", "", seedlessKey("s_4", 106) + seedlessKey("s_5", 107)},
+        {"their own keys for both", seedlessKey("s_4", 104) + seedlessKey("s_5", 105), ""},
+        {"their own swap on R3", seedlessKey("s_4", 107), ""},
+        {"L3 is their DS button", seedlessKey("k_6", 106), seedlessKey("s_5", 107)},
+        {"L3 is their noise", seedlessKey("s_7", 106), seedlessKey("s_5", 107)},
+        {"R3 is their touch pointer (Linux)", seedlessKey("s_10", 107), seedlessKey("s_4", 106)},
+        {"another key map has them", seedlessKey("p1_s_1", 106) + seedlessKey("p2_k_4", 107),
+         seedlessKey("s_4", 106) + seedlessKey("s_5", 107)},
+        {"unbound with a 0", seedlessKey("s_4", 0) + seedlessKey("s_5", 107), "="},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        nanoowned::testOwnedFiles().erase(sc);
+        spit(file, std::string(kHead) + "<map>\n" + hot + c.is + "</map>\n");
+        provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+        const std::string want = std::string(c.added) == "=" ? seedlessKey("s_4", 106) + seedlessKey("s_5", 107) : c.is + c.added;
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + want + "</map>\n", slurp(file));
+        // A second run changes nothing.
+        provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + want + "</map>\n", slurp(file));
+        // The combo becomes L3 + R3: only what Nano bound goes.
+        provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+        const std::string left = std::string(c.added) == "=" ? seedlessKey("s_5", 107) : c.is;
+        EXPECT_EQ(std::string(kHead) + "<map>\n" + hot + left + "</map>\n", slurp(file));
+    }
+    nanoowned::testOwnedFiles().erase(sc);
+}
+
+TEST(Provision, SeedlessDsL3R3FollowTheCombo) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
+    const std::string file = app + "/shared_prefs/keymap.xml", sc = app + "/owned";
+    nanoowned::testOwnedFiles().erase(sc);
+    auto has = [&](const std::string& entry) { return slurp(file).find(entry) != std::string::npos; };
+    // The combo on the sticks before the first game: the hotkeys, and neither of the two.
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_TRUE(has(seedlessKey("s_2", 132)));
+    EXPECT_FALSE(has("s_4") || has("s_5"));
+    // Another combo: both. Back again: neither, and once more both.
+    provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    EXPECT_TRUE(has(seedlessKey("s_4", 106)) && has(seedlessKey("s_5", 107)));
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    EXPECT_EQ("106", rec.values["s_4"]);
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_FALSE(has("s_4") || has("s_5"));
+    EXPECT_FALSE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    // The user gives the layouts L2: theirs, the combo leaves it.
+    std::string t = slurp(file);
+    const std::string from = seedlessKey("s_5", 107);
+    ASSERT_NE(t.find(from), std::string::npos);
+    t.replace(t.find(from), from.size(), seedlessKey("s_5", 104));
+    spit(file, t);
+    provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+    EXPECT_TRUE(has(seedlessKey("s_5", 104)));
+    EXPECT_FALSE(has("s_4"));
+    nanoowned::testOwnedFiles().erase(sc);
+}
+
+// CU-DS-SIDE-DEFAULT: only while SeedlessDS lays its screens out itself. With moves in ctrl_layout.xml
+// (Nano's Stacked and Stacked Big + Little, or the user's own) both would push the screens off the display:
+// Nano's binds go, the user's stay, and they come back with the moves gone.
+TEST(Provision, SeedlessDsL3R3OnlyInItsOwnLayouts) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
+    const std::string file = app + "/shared_prefs/keymap.xml", sc = app + "/owned";
+    const std::string both = seedlessKey("s_4", 106) + seedlessKey("s_5", 107);
+    const std::string hot = seedlessKey("s_1", 136) + seedlessKey("s_2", 132) + seedlessKey("s_3", 134);
+    auto moves = [&](const std::string& body) {
+        spit(app + "/shared_prefs/ctrl_layout.xml", std::string(kHead) + "<map>\n" + body + "</map>\n");
+    };
+    auto number = [](const char* name, const char* v) {
+        return "    <float name=\"" + std::string(name) + "\" value=\"" + v + "\" />\n";
+    };
+    const std::string own = number("top_scale", "1.0") + number("top_offx", "0.0") + number("bot_scale", "1.0000001")
+                            + number("bot_offy", "-0.0") + number("ext_scale", "0.5") + number("dpad_x", "0.2")
+                            + number("dpad_scale", "1.4");   // its touch buttons and second display are no matter
+    const struct {
+        const char* what;
+        std::string ctrl;
+        bool bound;
+    } steps[] = {
+        {"Stacked Big + Little on the Cube", number("top_scale", "2.0") + number("top_offx", "0.5") + number("top_offy", "-0.125")
+                                                 + number("bot_scale", "0.6666667"), false},
+        {"the app's own layout", own, true},
+        {"Stacked at 4:3: places alone", number("top_scale", "1.0") + number("top_offx", "0.25") + number("top_offy", "-0.25"), false},
+        {"no settings", "", true},
+        {"the bottom screen alone", number("bot_offy", "0.375"), false},
+        {"an older file: one move for both", number("screen_scale", "1.2"), false},
+        {"the app's own again", own, true},
+    };
+    nanoowned::testOwnedFiles().erase(sc);
+    for (const auto& s : steps) {
+        SCOPED_TRACE(s.what);
+        moves(s.ctrl);
+        for (int again = 0; again < 2; again++) {   // a second run changes nothing
+            provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+            const std::string t = slurp(file);
+            EXPECT_EQ(s.bound, t.find(both) != std::string::npos);
+            EXPECT_TRUE(s.bound || (t.find("s_4") == std::string::npos && t.find("s_5") == std::string::npos));
+            EXPECT_NE(t.find(hot), std::string::npos);   // the hotkeys do not depend on it
+        }
+        // The combo on the sticks has the last word.
+        provision("seedlessds", kSeedlessKeys, file, state(sc, true));
+        EXPECT_EQ(slurp(file).find("s_4"), std::string::npos);
+        provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    }
+    // The user's own binds of the same keys stay with the moves.
+    nanoowned::testOwnedFiles().erase(sc);
+    const std::string mine = std::string(kHead) + "<map>\n" + hot + seedlessKey("s_4", 106) + seedlessKey("s_8", 107) + "</map>\n";
+    spit(file, mine);
+    moves(number("top_scale", "2.0"));
+    provision("seedlessds", kSeedlessKeys, file, state(sc, false));
+    EXPECT_EQ(mine, slurp(file));
+    nanoowned::testOwnedFiles().erase(sc);
 }
 
 // With the combo already L3 + R3 before Nano ever bound them: nothing bound.

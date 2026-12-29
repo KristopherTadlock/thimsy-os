@@ -2750,8 +2750,9 @@ private:
     // A summon on the feed (nanoseam::kMenuSummonEvent, NanoOverlayRaise.h's kSummon*): padd's
     // hotkey layer keeps the function button from the menu and sends its chords instead; each is
     // handled as nano-144's evdev path handles the button (CU-W40-D3-2).
-    void menuSummon(int which);
+    void menuSummon(int which, int seq);
     bool mGamePadSilenced = false;
+    int mRaiseSummonSeq = 0;   // the summon that raised the overlay (menuFeedSummonSeq), until its record came
     int mMenuFeedFd = -1;
     std::deque<::input_event> mMenuFeed;
     // Beside each event of mMenuFeed, the code a Custom Button Actions capture stores for it

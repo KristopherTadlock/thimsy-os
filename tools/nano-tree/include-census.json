@@ -3444,6 +3444,7 @@
     "nano:platform/host/FakeMenuFeed.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/MenuFeed.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -4127,8 +4128,10 @@
   },
   "platform/linux/MenuFeed.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/InputPolicy.h",
-    "nano:platform/seams/MenuFeed.h"
+    "nano:platform/seams/MenuFeed.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/MonitorModes.cpp": {

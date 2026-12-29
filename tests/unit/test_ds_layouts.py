@@ -95,8 +95,9 @@ class Rules(util.TestCase):
         their own settings by one rule each, marked "stickClicks" (not while the hotkey combo is
         L3 + R3) and "always" (they are no universal hotkey: also with Universal Hotkeys off). Azahar's
         only on a free button ("freeKey"); WatermelonDS's mapper never binds a key in use. SeedlessDS
-        1.0.1 gets neither: its Swap screens (s_4) and Cycle layouts (s_8) misplace Thimsy's layouts
-        (its nudges are solved for the unswapped layout 0), and Swap layouts (s_5) as well."""
+        too since CU-ARCD-21 (owner 2026-12-28), Swap screens (s_4) and, since CU-DS-SIDE-DEFAULT, swap
+        layouts 1 and 2 (s_5), with a key free of its other shortcuts and buttons ("unique"), and only
+        while Nano has not moved its screens ("while")."""
         melon = [r for r in profile("watermelonds")["provision"] if r.get("stickClicks")]
         self.assertEqual(len(melon), 1)
         self.assertEqual((melon[0]["format"], melon[0]["file"], melon[0].get("always")),
@@ -108,12 +109,28 @@ class Rules(util.TestCase):
                           azahar[0].get("always"), azahar[0].get("freeKey")), ("ini", "Controls", "add", True, True))
         self.assertEqual(azahar[0]["values"], {"hotkey_swap": "engine:gamepad,code:106",
                                                "hotkey_cycle_layout": "engine:gamepad,code:107"})
+        seedless = [r for r in profile("seedlessds")["provision"] if r.get("stickClicks")]
+        self.assertEqual(len(seedless), 1)
+        self.assertEqual((seedless[0]["format"], seedless[0]["type"], seedless[0]["file"], seedless[0].get("mode"),
+                          seedless[0].get("always"), seedless[0].get("unique")),
+                         ("xml_prefs", "int", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", "add", True,
+                          ["s_", "k_"]))
+        self.assertEqual(seedless[0]["values"], {"s_4": "106", "s_5": "107"})
+        # No move in ctrl_layout.xml: every number SeedlessDS 1.0.1 places its two screens by
+        # (ControlLayout.kt load), at its default.
+        self.assertEqual(seedless[0]["while"], {"file": "ctrl_layout.xml", "values": {
+            "%s_%s" % (screen, what): int(what == "scale")
+            for screen in ("top", "bot", "screen") for what in ("scale", "offx", "offy")}})
+        for name in ("watermelonds", "azahar"):
+            self.assertNotIn('"while"', json.dumps(profile(name)))
         # The other rules never bind a stick click.
         for name in ("watermelonds", "azahar", "seedlessds"):
             for r in profile(name)["provision"]:
                 if not r.get("stickClicks"):
                     self.assertIsNone(re.search(r'(?<![\d.])10[67](?![\d.])', json.dumps(r)), (name, r))
-        self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_[458]"')
+        # Next layout (s_8, which has a turned, a dead and a stretched stop) stays the user's, and so does
+        # Linux's touch pointer (s_10).
+        self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_(8|10)"')
 
     def test_l3_r3_follow_the_combo(self):
         """The hotkey combo's own change runs provisioning (the rules, which read the combo themselves,
@@ -245,6 +262,10 @@ class Engine(util.TestCase):
                      # merged with hkfirst53 (dslayout53-9): a key in a user's chord is in use too
                      "Provision.WatermelonDsL3R3ChordCountsAsInUse",
                      # CU-BORDER-DEFAULT: the border shader, set once
+                     # CU-ARCD-21: SeedlessDS too
+                     "Provision.SeedlessDsL3R3NeverOverTheUsersBinds", "Provision.SeedlessDsL3R3FollowTheCombo",
+                     # CU-DS-SIDE-DEFAULT: not over Nano's moved screens
+                     "Provision.SeedlessDsL3R3OnlyInItsOwnLayouts",
                      "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
                      "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",
                      "Provision.DolphinSharpBilinearResamplingOnce", "Provision.Joey64SharpPixelsOnceInItsVideoFile",
@@ -352,6 +373,7 @@ class ScreenProfiles(util.TestCase):
         src = shipped("NanoDsLayoutApply.cpp")
         for want in ("nanora::raLockWithin(lock, nanohotkeys::kLaunchLockWaitMs)", "nanoseam::dsLayoutPlaces(pkg, &p);",
                      "if (p.io.relabel) p.io.relabel(r.written);",
+                     "        nanohotkeys::provisionBeforeLaunch(pkg);   // L3 and R3 follow",
                      '"ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms"'):
             self.assertIn(want, src)
         fw = shipped("platform/firmware/EmulatorPaths.cpp")
@@ -434,6 +456,7 @@ class ScreenProfiles(util.TestCase):
                                 os.path.join(work, "NanoDsLayoutApply.cpp"), "-o", exe], timeout=300))
         proc = self.assertOk(util.run([exe], env=dict(os.environ, THIMSY_WORK=os.path.realpath(work)), timeout=120))
         for name in ("WaitsForAMultitapPass", "DoesNotWaitWithoutEnd", "OtherAppsDoNotWait",
+                     "SeedlessDsRulesFollowTheMoves",
                      "AnAppOpenedBesideAGameTakesNoGame"):
             self.assertIn("[       OK ] DsApply." + name + "\n", proc.stdout)
 
