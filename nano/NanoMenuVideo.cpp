@@ -1812,7 +1812,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
         const int64_t startNs = vidbox::ticksToNs(clusterTC, rel, tcScale);
         if (startNs < 0) return;                         // a time that does not fit
         const int64_t durNs = (durTicks >= 0) ? vidbox::ticksToNs(durTicks, 0, tcScale) : -1;
-        if (!isAss) txt.clear();
+        if (!isAss) std::string().swap(txt);             // clear() would keep the block's room
         held += disp.size() + txt.size();
         raw.push_back({ startNs, durNs, std::move(disp), std::move(txt) });
     };

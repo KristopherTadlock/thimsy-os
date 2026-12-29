@@ -170,6 +170,19 @@ TEST(NanoVidContainer, ShownTextIsCutAtAWholeCharacter) {
     EXPECT_EQ(std::string(kMaxCueText - 1, 'a'), s);
 }
 
+// A small packed block unpacks to 256 KB: thousands of cues that kept that room filled the memory.
+TEST(NanoVidContainer, ShownTextGivesBackItsBlocksRoom) {
+    std::string cut((size_t)kMaxCueRaw, 'a');
+    cutCueText(cut);
+    EXPECT_EQ(kMaxCueText, cut.size());
+    EXPECT_LE(cut.capacity(), 2 * kMaxCueText);
+    std::string shortText = "Hi";                            // all but this was tags
+    shortText.reserve((size_t)kMaxCueRaw);
+    cutCueText(shortText);
+    EXPECT_EQ("Hi", shortText);
+    EXPECT_LE(shortText.capacity(), 2 * kMaxCueText);
+}
+
 TEST(NanoVidContainer, StyleNumbersStayInRange) {
     EXPECT_EQ(42, styleInt("42", 0, 100));
     EXPECT_EQ(100, styleInt("99999999999999999999", 0, 100));
