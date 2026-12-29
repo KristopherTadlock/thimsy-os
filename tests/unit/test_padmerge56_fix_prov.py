@@ -51,14 +51,15 @@ BASE_HOTKEYS = {
     # players 2-4 are given it then as well. What the rule writes is nano-144's.
     "mupen64plus-fz.json": ("a2606f7a9bea03a3", ["c1582bb98af4d63e", "8dfa0028e03e1e33"]),
     "ppsspp.json": ("fa4c739d74c0b1f7", ["280ce517ebfb0c9a", "29a3edae84d4d5a2", "bb733f2a0cfe8c84"]),
-    "retroarch.json": ("5738c8c04614756d", ["2803d3bc84e09539", "26c6aa1751e7a5b9", "795fe0e9d6b81494",
-                                            "dc7d21e4fa863216"]),
+    # RetroArch's and YabaSanshiro 2's shader rules name the border shader, not sharp bilinear (CU-BORDER-DEFAULT-1).
+    "retroarch.json": ("5738c8c04614756d", ["2803d3bc84e09539", "b8809f44e9d39f23", "ce035b365776c6a2",
+                                            "bbf333889b5c8643"]),
     "scummvm.json": ("a4529c95891927bd", []),
     "seedlessds.json": ("e0e7c9ee7532ceb1", ["3ccc542d466df695", "dd8edf53741755db", "b21d388af60a99c1",
                                              "8b6f11c7c29013ab"]),
     "vita3k.json": ("e0753cb2356dbce4", []),
     "watermelonds.json": ("ba5a11a16c7a9c88", ["c0dd1b5bba297a8e", "f2c736eff489f4ee", "666b0b981ce6f7ce"]),
-    "yabasanshiro2.json": ("8a83b36dbce7dfa3", ["dd6372c1e48fa44a"]),
+    "yabasanshiro2.json": ("8a83b36dbce7dfa3", ["9954a7d19efeeb1c"]),
 }
 
 # The one action added since, for L1 + R1 + Start + Select (CU-ARCD-RA-MENU-8), checked apart from the digests.
