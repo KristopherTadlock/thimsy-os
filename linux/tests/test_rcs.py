@@ -2686,14 +2686,14 @@ class TestPropsAndFamily(WorldCase):
     def test_radio_modules_load_at_the_lowest_priority(self) -> None:
         # BOOT-1500: through thimsy-readahead --run, the GPU's driver as ever; the tests around this one
         # have no such program, as an older libthimsy, and load them all by themselves.
-        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 ${2##*/} $3" >> "$THIMSY_ROOT/idle"\n'
-                                                  'shift\nexec "$@"\n')
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 ${2#"$THIMSY_ROOT"} ${3##*/} $4" >> '
+                                                  '"$THIMSY_ROOT/idle"\nshift 2\nexec "$@"\n')
         os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
         self.w.run(INITD + "/S01props", "start",
                    env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
         self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
         self.wait_for(self.BOOT + "late-modules-done")
-        self.assertEqual(self.w.read("idle").splitlines(), ["--run modprobe rtw88_8821cs", "--run modprobe hci_uart"])
+        self.assertEqual(self.w.read("idle").splitlines(), ["--run /%slate-modules-wanted modprobe %s" % (self.BOOT, m) for m in ("rtw88_8821cs", "hci_uart")])
         self.assertEqual(sorted(self.modprobes()), ["hci_uart", "panfrost", "rtw88_8821cs"])
         self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())   # its answer still comes back
 
@@ -2736,6 +2736,8 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual([o.split()[0] for o in order], ["D05family", "D20sound", "D30net", "D35bluetooth"])
         self.assertEqual(order[2:], ["D30net", "D35bluetooth"])   # neither was early
         self.assertNotIn("still loading", self.w.boot_log())
+        # What thimsy-readahead --run looks for: the drivers have the usual priority from here on.
+        self.assertTrue((self.w.root / self.BOOT / "late-modules-wanted").exists())
 
     def menu_world(self, first_frame: str = "1") -> None:
         # Each deferred script writes its name, and " held" once the menu is there.

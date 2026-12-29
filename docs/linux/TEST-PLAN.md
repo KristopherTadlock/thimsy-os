@@ -923,9 +923,12 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 
 - [x] `test_rcs`, `test_readahead`, `test_post_image`, `test_boot_times`, `test_fit`, `test_defconfig`, `thimsy_readahead_test`, `boot_end_test`, `volumes_test`, `NanoStartupWork_test`, `NanoSystemsHeal_test`, and the session's E2E (`DrivesScannedBeforeRcDEnds`, `FirstStartHasNoGamesDriveYet`).
 - [ ] Image: `/usr/share/thimsy/readahead.list` is there and the build's log has no "no read-ahead list"; the kernel's config has `CONFIG_DEFERRED_STRUCT_PAGE_INIT=y`.
-- [ ] Five cold starts of a test card, nothing on the USB port, against five of the image before: `linux/tools/boot_times.py`. The rows to compare: touchscreen ready, `readahead-done`, icons, menu, and "Nano waited for the card".
+- [ ] Five cold starts of a test card, nothing on the USB port, against five of the image before: `linux/tools/boot_times.py`. Compare on the hardware counter (`boot/clock` is there), not on the kernel's clock: the page records' set-up moves from before that clock starts to after it. The rows to compare: touchscreen ready, `readahead-done`, icons, menu, and "Nano waited for the card".
 - [ ] One card made without `/usr/share/thimsy/readahead.list`: it starts, and the difference is what the read-ahead gives.
-- [ ] `readahead.txt` in `/run/thimsy/boot`: nothing missing, and it was done before the menu.
+- [ ] `readahead.txt` in `/run/thimsy/boot`: nothing missing, no read error, and it was done before the menu.
+- [ ] While it reads, `/proc/<its pid>/autogroup` says `nice 19` and is not Nano's group. Nano's boot marks with and without the list: its files are unpacked at high priority, and that must not make a stage of Nano's longer.
+- [ ] Bluetooth on and Quick Resume into a heavy game at the start: a paired controller connects.
+- [ ] On a test card, the power cut two seconds after the logo: the start's folder in `/storage/.bootlog` has a `dmesg.txt`.
 - [ ] `cat /sys/kernel/rcu_expedited` is 0 at the menu, and 30 s into the charge screen.
 - [ ] `ls -l /sys/class/drm`: card0 has the connectors; `cat /proc/asound/cards` and `/dev/mmcblk1` as before; the touchscreen works from the first moment.
 - [ ] At the menu Wi-Fi, Bluetooth pads and SSH come up by themselves a moment later, and the menu's first second is smooth while they do.

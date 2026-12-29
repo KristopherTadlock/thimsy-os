@@ -127,7 +127,7 @@ nano removed in between gives `/dev/null` (`session.md`, step 3).
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
 `deferred-start`, `menu-wait-done`, `deferred-done`) holding `/proc/uptime` at that moment,
-read with shell builtins (no fork). `late-modules` and `late-modules-done` are
+read with shell builtins (no fork). `late-modules`, `late-modules-wanted` and `late-modules-done` are
 there only when the device has Wi-Fi or Bluetooth modules ("Modules" below).
 The log is `/run/thimsy/log/boot.log`;
 warnings also go to `/dev/kmsg`. The two `deferred-*` ones are read too: D30net and
@@ -170,7 +170,8 @@ GPU's, and any it does not know, are loaded before it returns. The Wi-Fi and
 Bluetooth drivers, known by name (`radio_module`), load in a background job in
 the list's order, because Nano's first frame needs neither and on the RG ARC-D
 they took 0.9 s of `rcS`. `thimsy-readahead --run` starts their modprobe at the lowest CPU and
-card priorities. `rcD` waits before
+card priorities, and gives it the usual ones once `rcD` waits for it (`late-modules-wanted`), so that a
+game that is running by then cannot starve it. `rcD` waits before
 `D30net`, the first script that looks for a radio, until
 `/run/thimsy/boot/late-modules-done` is there, at most
 `THIMSY_MODULES_WAIT_S` (10) seconds: `D30net` waits only 5 s for a
@@ -187,22 +188,27 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
 | What | Where | Until |
 |---|---|---|
 | The way to the menu: rcS, the session, then Nano's render thread | | the menu |
-| The files it will need are read from the card before it asks (`thimsy-readahead`, idle CPU and card priority) | `S00base`, first of all; the list is `/usr/share/thimsy/readahead.list` | the list's end, or the menu |
+| The files it will need are read from the card before it asks (`thimsy-readahead`, idle CPU and card priority; the kernel unpacks them at high priority) | `S00base`, first of all; the list is `/usr/share/thimsy/readahead.list` | the list's end, or the menu |
 | The boot screen (`thimsy-splash`); then Nano's worker: fonts, icons, the players' catalogue | `S00base`; `nano/NanoMenuRender.cpp` | the menu's first frames |
-| One of: thimsy-padd's start, the radios' drivers (idle priority), Nano's theme worker | `S02padd`, `S03modules`, Nano | |
+| One of: thimsy-padd's start, the radios' drivers (idle priority until `rcD` waits for them), Nano's theme worker | `S02padd`, `S03modules`, Nano | |
 
 - **The read-ahead's list** is made with the image, for each device (`board/common/post-image.d/lib/readahead_list.py`)
   from `readahead.src`, which names Nano, the session, padd, the GPU's libraries, the fonts and the
   menu's files. A file the image does not have is left out; the libraries a program needs are found from the program.
   A new file the menu reads at its start goes into `readahead.src`. An image without a list starts as it did
-  before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when.
+  before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when. It ends at the menu, after 30 s, or at
+  the first read error.
+- **Low priority needs a session of its own.** The kernel shares a core between sessions first
+  (`CONFIG_SCHED_AUTOGROUP`), and Nano has its own, so `SCHED_IDLE` alone would leave a lone helper a whole
+  session's share. `thimsy-readahead` therefore makes one and gives it the least weight (`/proc/<pid>/autogroup`).
 - **What the menu does not need waits for it** (`rcD`, "Deferred services" below).
 - **Quick RCU:** `S00base` writes 1 to `/sys/kernel/rcu_expedited` and the session's BootEnd module 0
   (`session.md`).
 - **The kernel** probes the touchscreen beside the other drivers (`driver_async_probe`, `tools/fit.py`) and
-  sets up most of the memory's page records on a thread (`linux.d/boot-parallel.fragment`). Both are done
-  before `/init`.
-- On a test card `S00devlog` copies its logs once the menu shows, or after 5 s.
+  sets up most of the memory's page records on up to four cores at once
+  (`linux.d/boot-parallel.fragment`), waiting for that before its drivers start. Both are done before `/init`.
+- On a test card `S00devlog` puts the kernel's log on the card at once (about 100 KB) and copies the rest
+  once the menu shows, or after 5 s.
 
 ### The kernel's text and the panel
 

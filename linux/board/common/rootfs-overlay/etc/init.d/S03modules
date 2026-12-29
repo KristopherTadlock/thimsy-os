@@ -15,8 +15,9 @@
 # rcD waits for them (boot/late-modules-done) before the first deferred script
 # that looks for a radio. Any other module is loaded before this returns: the
 # GPU's, or one S04board or the pad needs. The background ones load at the
-# lowest priority (thimsy-readahead --run; BOOT-1500), so that they take only
-# the time and the card's reads that Nano leaves.
+# lowest priority (thimsy-readahead --run; BOOT-1500), so that their modprobe
+# gives way to Nano, until rcD waits for them (boot/late-modules-wanted): a
+# game that is already running then must not keep Bluetooth off.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S03modules
@@ -30,11 +31,22 @@ radio_module() {
 	return 1
 }
 
-# load_modules NAME...: with $idle, a program that runs modprobe, or by itself.
-idle=
 load_modules() {
 	for m in "$@"; do
-		$idle "$MODPROBE" "$m" || thimsy_warn $TAG "modprobe $m failed"
+		"$MODPROBE" "$m" || thimsy_warn $TAG "modprobe $m failed"
+	done
+}
+
+# load_idle NAME...: the same at the lowest priority, as long as nothing waits;
+# as above where the program is missing.
+load_idle() {
+	if ! command -v "$READAHEAD" > /dev/null 2>&1; then
+		load_modules "$@"
+		return
+	fi
+	for m in "$@"; do
+		"$READAHEAD" --run "$R/run/thimsy/boot/late-modules-wanted" "$MODPROBE" "$m" ||
+			thimsy_warn $TAG "modprobe $m failed"
 	done
 }
 
@@ -52,9 +64,7 @@ start)
 	if [ -n "$late" ]; then
 		thimsy_mark late-modules
 		{
-			# As before where the program is missing.
-			command -v "$READAHEAD" > /dev/null 2>&1 && idle="$READAHEAD --run"
-			load_modules $late
+			load_idle $late
 			thimsy_mark late-modules-done
 		} < /dev/null >> "$R/run/thimsy/log/modules.log" 2>&1 &
 	fi

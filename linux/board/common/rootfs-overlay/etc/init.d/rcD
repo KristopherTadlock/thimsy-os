@@ -21,8 +21,10 @@
 
 # late_modules_wait: until S03modules' background modules are loaded, at most
 # THIMSY_MODULES_WAIT_S seconds (a driver that hangs must not hold the rest).
+# The mark gives them back their usual priority (S03modules).
 late_modules_wait() {
 	[ -e "$R/run/thimsy/boot/late-modules" ] || return 0
+	[ -e "$R/run/thimsy/boot/late-modules-done" ] || thimsy_mark late-modules-wanted
 	i=0
 	while [ ! -e "$R/run/thimsy/boot/late-modules-done" ]; do
 		if [ "$i" -ge $((THIMSY_MODULES_WAIT_S * 10)) ]; then

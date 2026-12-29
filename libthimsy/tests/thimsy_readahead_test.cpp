@@ -123,19 +123,71 @@ TEST_F(ReadAheadTool, WaitingForStorageEndsWithTheTime) {
     said(readList("0 0 /lib\nwait /boot/s00-done\n0 0 /lib\n", {"--limit", "10"}), " 600 KiB read, 2 parts");
 }
 
+TEST_F(ReadAheadTool, AReadErrorEndsTheWholeList) {
+    // A failing card: the next file's retries would hold up Nano's own reads. Reading a process's memory
+    // at address 0 is a regular file that fails with EIO.
+    ASSERT_EQ(symlink("/proc", (dir / "p").c_str()), 0);
+    said(readList("0 4096 /lib\n0 4096 /p/self/mem\n0 0 /lib\n"), " 4 KiB read, 2 parts, 0 missing; a read error");
+}
+
+TEST_F(ReadAheadTool, ItsSessionHasTheLeastWeight) {
+    // CONFIG_SCHED_AUTOGROUP shares a core between sessions before it looks at SCHED_IDLE.
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir / "proc/self").c_str(), 0755), 0);
+    thimsy_test::spit(dir / "proc/self/autogroup", "0");
+    readList("0 0 /lib\n");
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup"), "19");
+}
+
+TEST_F(ReadAheadTool, TheWeightIsSetOnceProcIsMounted) {
+    // S00base starts this before it mounts /proc. The list waits for a file that comes after it.
+    thimsy_test::spit(dir / "list", "wait /boot/go\n");
+    const std::vector<std::string> script = {"/bin/sh", "-c",
+        "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/proc/self\"; "
+        "echo 0 > \"$2/new\"; mv \"$2/new\" \"$2/proc/self/autogroup\"; sleep 0.3; : > \"$2/boot/go\"; wait $!",
+        "x", tool, dir.path()};
+    EXPECT_TRUE(thimsy_test::exitedWith(thimsy_test::runTool(script).status, 0));
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup").substr(0, 2), "19");
+}
+
+TEST_F(ReadAheadTool, RunRaisesTheProgramOnceItIsWaitedFor) {
+    // rcD waits for the radios' drivers: from then on a busy game must not starve them.
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir / "proc/self").c_str(), 0755), 0);
+    thimsy_test::spit(dir / "proc/self/autogroup", "0");
+    const std::string program =
+        "cat \"$1/proc/self/autogroup\"; echo; mkdir \"$1/proc/$$\"; : > \"$1/proc/$$/autogroup\"; : > \"$1/wanted\"; "
+        "i=0; while [ ! -s \"$1/proc/$$/autogroup\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done; "
+        "sleep 0.1; cat \"$1/proc/$$/autogroup\"; echo; sed -n 's/^policy *: *//p' /proc/$$/sched; exit 5";
+    auto r = run({"--run", "--root", dir.path(), dir / "wanted", "sh", "-c", program, "x", dir.path()});
+    EXPECT_TRUE(thimsy_test::exitedWith(r.status, 5));
+    if (geteuid() == 0 && r.out != "19\n0\n") {   // only root may leave SCHED_IDLE again
+        EXPECT_EQ(r.out, "19\n0\n" + std::to_string(SCHED_OTHER) + "\n");
+    } else {
+        EXPECT_EQ(r.out.substr(0, 5), "19\n0\n");
+    }
+    // One that is waited for already starts at the usual priorities.
+    thimsy_test::spit(dir / "proc/self/autogroup", "0");
+    r = run({"--run", "--root", dir.path(), dir / "wanted", "sh", "-c", "sed -n 's/^policy *: *//p' /proc/$$/sched"});
+    EXPECT_TRUE(r.out.empty() || r.out == std::to_string(SCHED_OTHER) + "\n") << r.out;
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup"), "0");
+}
+
 TEST_F(ReadAheadTool, RunGivesTheProgramTheLowPriority) {
-    auto r = run({"--run", "sh", "-c", "sed -n 's/^policy *: *//p' /proc/self/sched; echo \"$1\"; exit 3", "x", "a b"});
+    const std::string wanted = dir / "wanted";   // never there
+    auto r = run({"--run", wanted, "sh", "-c", "sed -n 's/^policy *: *//p' /proc/self/sched; echo \"$1\"; exit 3", "x", "a b"});
     EXPECT_TRUE(thimsy_test::exitedWith(r.status, 3));
     EXPECT_NE(r.out.find("a b\n"), std::string::npos);
     if (r.out != "a b\n") {   // a kernel with SCHED_DEBUG says the policy
         EXPECT_EQ(r.out, std::to_string(SCHED_IDLE) + "\na b\n");
     }
-    EXPECT_TRUE(thimsy_test::exitedWith(run({"--run", dir / "none"}).status, 127));
+    EXPECT_TRUE(thimsy_test::exitedWith(run({"--run", wanted, dir / "none"}).status, 127));
 }
 
 TEST_F(ReadAheadTool, WrongArgumentsAreAUsageError) {
     for (const std::vector<std::string>& args :
-         std::vector<std::vector<std::string>>{{}, {"--run"}, {"--limit", "x", "list"}, {"--what", "1", "list"},
+         std::vector<std::vector<std::string>>{{}, {"--run"}, {"--run", "wanted"}, {"--run", "--root", "/x", "wanted"},
+                                               {"--limit", "x", "list"}, {"--what", "1", "list"},
                                                {"a", "b"}, {"--limit"}}) {
         EXPECT_TRUE(thimsy_test::exitedWith(run(args).status, 64)) << args.size();
     }

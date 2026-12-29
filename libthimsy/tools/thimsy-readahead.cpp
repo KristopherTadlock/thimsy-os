@@ -4,17 +4,24 @@
 // thimsy-readahead: a start's files are read from the card before they are asked for (BOOT-1500, step 4).
 //
 //   thimsy-readahead [--root DIR] [--until FILE] [--limit SECONDS] [--report DIR] LIST
-//   thimsy-readahead --run PROGRAM [ARGUMENT ...]
+//   thimsy-readahead --run [--root DIR] WANTED PROGRAM [ARGUMENT ...]
 //
 // The first form reads what LIST names into the kernel's page cache, in LIST's order, so that Nano and
-// its libraries find their pages in memory. It gives way to everything else: it runs only on a core no
-// one wants (SCHED_IDLE), its requests go to the card only when there is no other (the idle I/O class),
-// and it has one request of at most 128 KiB on its way at any moment. S00base starts it as the start's
-// first action, before any mount, and nothing ever waits for it: a missing list, a file that has gone or
-// changed, or no program at all only means that the start is as slow as without it.
+// its libraries find their pages in memory. It gives way to the rest of the start: its own work runs at
+// the lowest CPU priority (SCHED_IDLE), its requests ask for the idle I/O class, and it has one request of
+// at most 128 KiB on its way at any moment. Unpacking what it reads is not at that priority: EROFS does
+// that in the kernel, mostly in a worker of high priority, while this waits. S00base starts it as the
+// start's first action, before any mount, and nothing ever waits for it: a missing list, a file that has
+// gone or changed, or no program at all only means that the start is as slow as without it.
 //
-// It ends when the list does, when FILE of --until starts with "1" (the menu is on the screen), or after
-// --limit seconds (30 unless given). LIST is made with the image (linux/board/common/post-image.d/lib/readahead_list.py). Its
+// SCHED_IDLE is not enough by itself: the kernel shares a core between sessions first
+// (CONFIG_SCHED_AUTOGROUP), and Nano has one of its own, so a lone idle program in another one would get
+// that session's full share. So this makes itself a session too and gives it the least weight there is
+// (nice 19 in /proc/self/autogroup: 15 against 1024), as soon as /proc is mounted.
+//
+// It ends when the list does, when FILE of --until starts with "1" (the menu is on the screen), at the
+// first read error (a failing card: its retries would hold up Nano's own reads), or after --limit seconds
+// (30 unless given; a read the card is still busy with is not cut short). LIST is made with the image (linux/board/common/post-image.d/lib/readahead_list.py). Its
 // lines:
 //   OFFSET LENGTH PATH   that part of the file; LENGTH 0 is up to its end
 //   dir MAX PATH         every regular file in the folder and two folders below it, MAX bytes in all
@@ -26,20 +33,24 @@
 // (seconds since the kernel's start, as lib.sh's thimsy_mark does) and readahead.txt into DIR when done,
 // if DIR exists.
 //
-// The second form becomes PROGRAM at the same low priorities, for work the start does beside Nano's
-// (S03modules' radio drivers). It exits 127 when PROGRAM cannot be started.
+// The second form runs PROGRAM at the same low priorities, for work the start does beside Nano's
+// (S03modules' radio drivers), until the file WANTED is there: from then on something waits for PROGRAM,
+// and it has the usual priorities, so that a busy game cannot starve it. It exits as PROGRAM does (128 and
+// the signal's number when one ended it), 127 when PROGRAM cannot be started.
 //
 // C's library alone, linked without C++'s: this has to be on its way before it reads what others need.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -50,11 +61,14 @@ constexpr int kLookEvery = 8;          // pieces between two looks at --until
 constexpr long kWaitStepNs = 20000000;
 constexpr int kDirDepth = 2;
 constexpr int kIoIdle = 3 << 13;       // linux/ioprio.h: IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0)
+constexpr long kWantedStepNs = 50000000;
+constexpr const char* kReadError = "a read error";
 
 struct State {
     const char* root = "";
     const char* until = nullptr;
     double deadline = 0;
+    bool grouped = false;              // the session's weight is set, or there is none to set
     int pieces = 0;
     long files = 0, missing = 0;
     unsigned long long bytes = 0;
@@ -69,14 +83,38 @@ double secondsUp() {
     return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) / 1e9;
 }
 
-void beIdle() {
+// pid 0: this process.
+void setPriorities(pid_t pid, bool idle) {
     struct sched_param p;
     memset(&p, 0, sizeof p);
-    sched_setscheduler(0, SCHED_IDLE, &p);
-    syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, kIoIdle);
+    sched_setscheduler(pid, idle ? SCHED_IDLE : SCHED_OTHER, &p);
+    syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, pid, idle ? kIoIdle : 0);
+}
+
+// A session of its own. False: this stays in its parent's, whose weight is not this program's to change.
+bool ownSession() {
+    return setsid() != -1 || getsid(0) == getpid();
+}
+
+// The weight of the session of the process pid ("self" or a number), as a nice value. True when there is
+// nothing more to do: it is set, or this kernel has no such groups. False while /proc is not mounted.
+bool weighSession(const char* root, const char* pid, const char* nice) {
+    char path[4096];
+    int n = snprintf(path, sizeof path, "%s/proc/%s/autogroup", root, pid);
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof path) return true;
+    const int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        const ssize_t w = write(fd, nice, strlen(nice));
+        (void)w;   // refused: the priorities above are what is left
+        close(fd);
+        return true;
+    }
+    *strrchr(path, '/') = '\0';
+    return access(path, F_OK) == 0;
 }
 
 bool over(State& s) {
+    if (!s.grouped) s.grouped = weighSession(s.root, "self", "19");
     if (s.ended) return true;
     if (secondsUp() >= s.deadline) {
         s.ended = "the time was up";
@@ -102,6 +140,7 @@ unsigned long long readPart(State& s, int at, const char* path, unsigned long lo
                             unsigned long long length) {
     const int fd = openat(at, path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     struct stat st;
+    if (fd < 0 && (errno == EIO || errno == EUCLEAN)) s.ended = kReadError;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         if (fd >= 0) close(fd);
         ++s.missing;
@@ -117,6 +156,7 @@ unsigned long long readPart(State& s, int at, const char* path, unsigned long lo
         if (length != 0 && length - done < want) want = static_cast<size_t>(length - done);
         const ssize_t n = pread(fd, gBuffer, want, static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
+        if (n < 0) s.ended = kReadError;
         if (n <= 0) break;
         done += static_cast<unsigned long long>(n);
     }
@@ -199,19 +239,64 @@ void report(const State& s, const char* dir, double start) {
 
 int usage() {
     fputs("usage: thimsy-readahead [--root DIR] [--until FILE] [--limit SECONDS] [--report DIR] LIST\n"
-          "       thimsy-readahead --run PROGRAM [ARGUMENT ...]\n", stderr);
+          "       thimsy-readahead --run [--root DIR] WANTED PROGRAM [ARGUMENT ...]\n", stderr);
     return 64;
+}
+
+int become(char** argv) {
+    execvp(argv[0], argv);
+    fprintf(stderr, "thimsy-readahead: %s: %s\n", argv[0], strerror(errno));
+    return 127;
+}
+
+// The program is lowered before it starts and raised by this process, which keeps the usual priority: a
+// starved program could not raise itself. It stops itself once it has its own session, so that nothing it
+// still does on its own can undo a raise.
+int run(const char* root, const char* wanted, char** argv) {
+    if (access(wanted, F_OK) == 0) return become(argv);
+    signal(SIGCHLD, SIG_DFL);   // ignored, there would be no exit status
+    sigset_t child, before;
+    sigemptyset(&child);
+    sigaddset(&child, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &child, &before);   // for sigtimedwait below
+    const pid_t pid = fork();
+    if (pid <= 0) {
+        if (pid == 0) {
+            if (ownSession()) weighSession(root, "self", "19");
+            raise(SIGSTOP);
+        }
+        sigprocmask(SIG_SETMASK, &before, nullptr);
+        return become(argv);   // no second process: as without this program
+    }
+    int status = 0;
+    pid_t r;
+    while ((r = waitpid(pid, &status, WUNTRACED)) < 0 && errno == EINTR) {}
+    if (r == pid && WIFSTOPPED(status)) {
+        setPriorities(pid, true);
+        kill(pid, SIGCONT);
+        const struct timespec step = {0, kWantedStepNs};
+        while ((r = waitpid(pid, &status, WNOHANG)) == 0 && access(wanted, F_OK) != 0)
+            sigtimedwait(&child, nullptr, &step);
+        if (r == 0) {
+            char number[16];
+            snprintf(number, sizeof number, "%d", static_cast<int>(pid));
+            weighSession(root, number, "0");
+            setPriorities(pid, false);
+            while ((r = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
+        }
+    }
+    if (r != pid) return 127;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "--run") == 0) {
-        if (argc < 3) return usage();
-        beIdle();
-        execvp(argv[2], argv + 2);
-        fprintf(stderr, "thimsy-readahead: %s: %s\n", argv[2], strerror(errno));
-        return 127;
+        const bool rooted = argc > 3 && strcmp(argv[2], "--root") == 0;
+        const int at = rooted ? 4 : 2;
+        if (argc < at + 2) return usage();
+        return run(rooted ? argv[3] : "", argv[at], argv + at + 1);
     }
     State s;
     const char* reportDir = nullptr;
@@ -236,7 +321,8 @@ int main(int argc, char** argv) {
     if (argc - i != 1 || argv[i][0] == '\0' || argv[i][0] == '-') return usage();
     const double start = secondsUp();
     s.deadline = start + static_cast<double>(limit);
-    beIdle();
+    setPriorities(0, true);
+    s.grouped = !ownSession();
     FILE* list = fopen(argv[i], "re");
     if (!list) return 0;   // no list: the start goes on as it did without one
     char* text = nullptr;
