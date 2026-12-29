@@ -49,6 +49,7 @@
 #include "NanoPlatform.h"
 #include "NanoSharedFiles.h"
 #include "NanoSystemsHeal.h"
+#include "platform/seams/PackIns.h"
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
 
@@ -1493,12 +1494,94 @@ void NanoMenu::esdeStoreTick() {
         return;
     }
     if (ok == mEsdeStoreWasOk) {
-        if (ok) esdeStoreSweep();
+        if (ok) {
+            esdeStoreSweep();
+            packInsTick();
+        }
         return;
     }
     mEsdeStoreWasOk = ok;
     ALOGI("esde: ES-DE folder %s %s", esdeDataDir().c_str(), ok ? "available" : "gone");
     esdeStoreReload(ok);
+}
+
+// The pack-in games the library never got (platform/seams/PackIns.h), once per start of the home and per
+// ES-DE folder: a worker copies them, the library is scanned again when it did, and their rows go in as a
+// scrape's do, filling only what the lists have not (scraperDrainResults). Android has none and says so once.
+struct NanoMenu::PackInsRun {
+    std::mutex mu;
+    bool done = false;             // under mu
+    nanoseam::packins::Work work;   // the worker's until done
+};
+
+void NanoMenu::packInsTick() {
+    static const bool kAny = nanoseam::packins::any();
+    if (!kAny || mOverlayMode) return;
+    const int64_t now = (int64_t)uptimeMillis();
+    if (now - mPackInsLookMs < 1000) return;
+    mPackInsLookMs = now;
+    if (mBgScanThreadRunning || mBgScanResultReady || mBgScanAgain) return;   // the games' folders are known after it
+    if (mPackInsDir != esdeDataDir()) {
+        if (!mLibraryRead.known() || property_get_bool("sys.gammaos.nano.app_launched", false)) return;
+        mPackInsDir = esdeDataDir();
+        mPackInsRun = std::make_shared<PackInsRun>();
+        mPackInsRowsGiven = false;
+        std::thread([run = mPackInsRun, dir = mPackInsDir, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker()] {
+            nanoseam::packins::Work work = nanoseam::packins::bring(dir, quit);
+            std::lock_guard<std::mutex> lk(run->mu);
+            run->work = std::move(work);
+            run->done = true;
+        }).detach();
+        return;
+    }
+    if (!mPackInsRun) return;
+    {
+        std::lock_guard<std::mutex> lk(mPackInsRun->mu);
+        if (!mPackInsRun->done) return;
+    }
+    nanoseam::packins::Work& work = mPackInsRun->work;
+    if (work.rescan) {   // then the rows, with their games in the lists
+        work.rescan = false;
+        forceRescanAllSystems();
+        return;
+    }
+    if (work.rows.empty()) {
+        mPackInsRun.reset();
+        return;
+    }
+    if (!mPackInsRowsGiven) {
+        mPackInsRowsGiven = true;
+        ALOGI("esde: %zu pack-in games go into the lists", work.rows.size());
+        scraperEnsureLoaded();
+        for (const auto& row : work.rows) {
+            ScrapeEntry e;
+            e.box = row.box;
+            e.fan = row.fan;
+            e.title = row.title;
+            e.scraper = "pack-in";
+            e.synopsis = row.synopsis;
+            e.genre = row.genre;
+            e.players = row.players;
+            e.releaseDate = row.releaseDate;
+            e.developer = row.developer;
+            e.publisher = row.publisher;
+            if (scrapeIndexLookup(row.rom)) {   // scraped here already: only the gamelist's empty fields
+                esdeGamelistPushScrape(row.rom, e);
+                continue;
+            }
+            std::lock_guard<std::mutex> lk(mScrapeMutex);
+            mScrapePending.emplace_back(row.rom, std::move(e));
+        }
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mScrapeMutex);
+        if (!mScrapePending.empty()) return;
+    }
+    if (!scrapeIndexSaved()) return;   // the gamelists are written: esdeStoreTick waited for them
+    mPackInsRowsGiven = false;
+    mPackInsRun.reset();
+    std::thread([dir = mPackInsDir, running = mWorkerExit.enter()] { nanoseam::packins::rowsListed(dir); }).detach();
 }
 
 // Everything read from the ES-DE folder, read again (the card came back, another card, or Nano moved

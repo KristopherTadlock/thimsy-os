@@ -250,6 +250,8 @@ platform/firmware/Network.cpp
 platform/firmware/OverlayLaunch.cpp
 # platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/OverlayLayerSf.cpp
+# platform/firmware/PackIns.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/PackIns.cpp
 # platform/firmware/PadAxes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/PadAxes.cpp
 # platform/firmware/PadOpen.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

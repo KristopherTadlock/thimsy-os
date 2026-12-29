@@ -541,6 +541,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/PackIns.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -3168,6 +3169,11 @@
     "stub:compat/stubs/include/utils/String8.h"
    ]
   },
+  "platform/firmware/PackIns.cpp": {
+   "includes": [
+    "nano:platform/seams/PackIns.h"
+   ]
+  },
   "platform/firmware/PadAxes.cpp": {
    "includes": [
     "nano:platform/seams/PadAxes.h"
@@ -3755,6 +3761,11 @@
     "shim:compat/include/android-base/properties.h"
    ]
   },
+  "platform/host/PackIns.cpp": {
+   "includes": [
+    "nano:platform/seams/PackIns.h"
+   ]
+  },
   "platform/host/PadAxes.cpp": {
    "includes": [
     "nano:platform/seams/PadAxes.h"
@@ -4332,6 +4343,32 @@
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/PackIns.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:NanoRaConfig.h",
+    "nano:NanoScummvmList.h",
+    "nano:platform/linux/PackInsFiles.h",
+    "nano:platform/linux/Volumes.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/PackIns.h"
+   ]
+  },
+  "platform/linux/PackInsFiles.cpp": {
+   "includes": [
+    "nano:NanoAtomicFile.h",
+    "nano:NanoJson.h",
+    "nano:NanoProvisionFile.h",
+    "nano:NanoScummvmList.h",
+    "nano:platform/linux/PackInsFiles.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/PackInsFiles.h": {
+   "includes": [
+    "nano:platform/seams/PackIns.h"
    ]
   },
   "platform/linux/PadAxes.cpp": {
@@ -5562,6 +5599,14 @@
     "lib:egl:EGL/egl.h",
     "missing:compat_test_util.h",
     "nano:platform/seams/OverlayLayer.h"
+   ]
+  },
+  "platform/linux/tests/packins_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:PackInsFiles.h",
+    "missing:compat_test_util.h",
+    "nano:NanoScummvmList.h"
    ]
   },
   "platform/linux/tests/padopen_test.cpp": {
@@ -10954,6 +10999,12 @@
     ]
    }
   },
+  "platform/firmware/PackIns.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/PadAxes.cpp": {
    "modules": [
     "gammaos-nano"
@@ -12770,6 +12821,7 @@
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLaunch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/PackIns.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadAxes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Panels.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
