@@ -3315,6 +3315,8 @@
  "Address bar": "주소 표시줄",
  "Bookmarks": "북마크",
  "Cursor mode on/off": "커서 모드 켜기/끄기",
+ "Block ads on/off": "광고 차단 켜기/끄기",
+ "Mobile or desktop pages": "모바일 또는 데스크톱 페이지",
  "Passes through to the system (hotkeys, hold to quit)": "시스템으로 전달됨 (단축키, 길게 눌러 종료)",
  "Save state": "상태 저장",
  "Load state": "상태 불러오기",

@@ -3315,6 +3315,8 @@
  "Address bar": "Barra degli indirizzi",
  "Bookmarks": "Segnalibri",
  "Cursor mode on/off": "Attiva/disattiva modalità cursore",
+ "Block ads on/off": "Attiva/disattiva blocco pubblicità",
+ "Mobile or desktop pages": "Pagine mobili o desktop",
  "Passes through to the system (hotkeys, hold to quit)": "Passa al sistema (scorciatoie, tieni premuto per uscire)",
  "Save state": "Salva stato",
  "Load state": "Carica stato",

@@ -1427,6 +1427,10 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
             EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
+            Context cog = ctx;   // what thimsy-padd sends for it to Cog
+            cog.browserNoBookmarks = true;
+            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
         }
     }
 }
@@ -1452,7 +1456,7 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
 }
 
 // CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
-// bookmark rows grey everywhere on Linux.
+// bookmarks row greys everywhere on Linux, where Y has its own action (CU-BROWSER-SPEED-1).
 TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
     EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
@@ -1473,10 +1477,18 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
         EXPECT_TRUE(byAction[action]->dim) << action;
         EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
     }
-    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
-        ASSERT_TRUE(byAction.count(action)) << action;
-        EXPECT_TRUE(byAction[action]->dim) << action;
-        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
+    ASSERT_TRUE(byAction.count("Bookmarks"));
+    EXPECT_TRUE(byAction["Bookmarks"]->dim);
+    EXPECT_EQ("Not in this browser", rowKeys(*byAction["Bookmarks"], cube(true)));
+    EXPECT_FALSE(byAction.count("Bookmark this page"));
+    // Y is the top button, printed X on the Cube.
+    const std::map<std::string, std::string> own = {{"Block ads on/off", "X"}, {"Mobile or desktop pages", "Select + X"}};
+    for (const auto& a : own) {
+        ASSERT_TRUE(byAction.count(a.first)) << a.first;
+        EXPECT_FALSE(byAction[a.first]->dim) << a.first;
+        EXPECT_EQ(a.second, rowKeys(*byAction[a.first], cube(true))) << a.first;
+        EXPECT_EQ(1, std::count_if(uiStrings().begin(), uiStrings().end(),
+                                   [&](const char* s) { return a.first == s; })) << a.first;
     }
     const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const Row& row : r.rows)
@@ -1486,6 +1498,12 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     const MapResult d = build(env, ctx, cube(true), catalog());
     for (const Row& row : d.rows)
         if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
+    // Android's browsers keep their bookmark rows and have none of Cog's.
+    ctx.browserNoBookmarks = false;
+    std::set<std::string> android;
+    for (const Row& row : build(env, ctx, cube(true), catalog()).rows) android.insert(row.consoleName);
+    EXPECT_TRUE(android.count("Bookmark this page"));
+    for (const auto& a : own) EXPECT_FALSE(android.count(a.first)) << a.first;
 }
 
 // CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
@@ -1746,7 +1764,11 @@ TEST(ButtonMapStrings, ListedOnceAndNonEmpty) {
     }
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kNeedsControllerEnable)));
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kBindingsOff)));
-    for (const auto& r : catalog().browser) EXPECT_TRUE(seen.count(r.action)) << r.action;
+    for (const auto& r : catalog().browser) {
+        EXPECT_FALSE(r.action.empty() && r.noBookmarks.empty()) << r.control;
+        if (!r.action.empty()) EXPECT_TRUE(seen.count(r.action)) << r.action;
+        if (!r.noBookmarks.empty()) EXPECT_TRUE(seen.count(r.noBookmarks)) << r.noBookmarks;
+    }
 }
 
 // The arcade panels (arcade_controls_plan.md §7.4, phase 4): each drawing has the anchors the
