@@ -664,6 +664,7 @@ void NanoMenu::esdeMoveStart() {
         ~StagingRomDir() { m.clear(); }
     } stagingRomDir(mEsdeStagingRomDir, romDir.empty() ? std::string("/") : romDir);
     mEsdeRootsCache.clear();
+    mEsdeRootsLook.reset();
     // A file the card has already is merged with it, entry by entry (the card's entries win), and
     // replaces it (kEsdeStageMerged); another goes beside what is there (kEsdeStage).
     auto stage = [&](const std::string& rel, const std::string& text) {

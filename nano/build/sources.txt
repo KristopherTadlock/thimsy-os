@@ -530,6 +530,7 @@ test/unit/NanoRescueShm_test.cpp
 test/unit/NanoRescueText_test.cpp
 test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoReturnPlace_test.cpp
+test/unit/NanoRomFolders_test.cpp
 test/unit/NanoRomSeed_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
 test/unit/NanoScrapeFetch_test.cpp

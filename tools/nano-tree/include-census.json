@@ -878,6 +878,7 @@
     "nano:NanoRelaxed.h",
     "nano:NanoRescueShm.h",
     "nano:NanoReturnPlace.h",
+    "nano:NanoRomFolders.h",
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
@@ -885,6 +886,7 @@
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
     "nano:NanoSlots.h",
+    "nano:NanoStartupWork.h",
     "nano:NanoStreamList.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSyncthingWorker.h",
@@ -7320,6 +7322,12 @@
     "nano:NanoReturnPlace.h"
    ]
   },
+  "test/unit/NanoRomFolders_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRomFolders.h"
+   ]
+  },
   "test/unit/NanoRomSeed_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11623,6 +11631,12 @@
    "needs": {}
   },
   "test/unit/NanoReturnPlace_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRomFolders_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

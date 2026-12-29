@@ -80,6 +80,7 @@ NanoRescueShm_test	-	-
 NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
+NanoRomFolders_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapeFetch_test	-	-

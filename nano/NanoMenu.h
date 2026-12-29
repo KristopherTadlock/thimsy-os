@@ -44,6 +44,7 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoRomFolders.h"
 #include "NanoStartupWork.h"
 #include "NanoListMove.h"   // listmove::DeletedFiles
 #include "NanoPosterCache.h"   // the video rows' posters
@@ -625,7 +626,8 @@ private:
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
-    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true,
+                                                 RomFolders* folders = nullptr);
     static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
@@ -5439,6 +5441,8 @@ private:
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
     std::unordered_map<std::string, EsdeRoots> mEsdeRootsCache;   // by system id
+    std::unique_ptr<RomFolders> mEsdeRootsLook;   // shared by the systems asked for one after another
+    int64_t mEsdeRootsLookMs = 0;
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> mEsdeGlPending;
     int64_t mEsdeGlDueMs = 0;
     // The gamelist writer (NanoEsdeStore.cpp): a thread of its own writes each flush's edits, one batch
