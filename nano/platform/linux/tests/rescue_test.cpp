@@ -1503,6 +1503,50 @@ TEST(RescueSock, BuffersThatComeLateAreAMoveSoTheMenuIsPaintedAgain) {
     EXPECT_FALSE(backend.follow(true).moved);
 }
 
+// The menu's opens on the wire, through the render thread as in the program. The first after the game
+// started asks for the buffers: a hook slow to make them delays the show by kAllocWaitMs at most, and
+// their coming asks for the lost frame again. Later opens send the frame and then the show, as the hook
+// expects (libthimsy-plane core/menu.c, tp_menu_rescue_frame).
+TEST(RescueSock, TheMenuIsShownWithItsFrameAndAlsoWhenTheBuffersAreLate) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 0");
+    nrc::AsyncSurface surface(backend, nrc::Geometry());
+    const auto waitFor = [](const std::function<bool()>& pred) {
+        for (int i = 0; i < 600 && !pred(); i++) usleep(5000);
+        return pred();
+    };
+    ASSERT_TRUE(waitFor([&] {
+        int w = 0, h = 0;
+        surface.logicalSize(&w, &h);
+        return w == 320 && h == 240;
+    }));
+    const uint64_t moves = surface.layerMoves();
+    const auto paint = [&surface] {
+        android::nanoraster::Canvas c;
+        if (!surface.lock(&c, {})) return false;
+        surface.post();
+        return true;
+    };
+    ASSERT_TRUE(paint());
+    surface.show(true);
+    EXPECT_EQ(hook.hear(), "alloc");
+    EXPECT_EQ(hook.hear(), "show");   // not answered in time: shown all the same
+    hook.sendBuffers(320, 240);
+    ASSERT_TRUE(waitFor([&] { return surface.layerMoves() > moves; }));
+    ASSERT_TRUE(paint());   // as the core does for a move
+    EXPECT_EQ(hook.hear(), "frame 0");
+    surface.show(false);
+    EXPECT_EQ(hook.hear(), "hide");
+    ASSERT_TRUE(paint());
+    surface.show(true);
+    EXPECT_EQ(hook.hear(), "frame 1");
+    EXPECT_EQ(hook.hear(), "show");
+}
+
 // The second buffer refused after the first was mapped: the first is unmapped again (its length is
 // known by then), and the backend holds no buffer.
 TEST(RescueSock, ARefusedSecondBufferLeavesTheFirstUnmapped) {

@@ -25,6 +25,7 @@
 #include "Volumes.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -35,10 +36,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include "NanoEmuSync.h"   // volumeSerial
 #include "NanoPlatform.h"
 
 namespace nanoplat {
@@ -119,6 +123,52 @@ static bool sdRawMounted(const std::string& card) {
            && stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev;
 }
 
+// The volume's block device: vold makes the node when a card (or drive) goes in and removes it when it
+// is out, so the node's inode and time say which time it is. Zeros when it cannot be looked at.
+struct VolumeNode {
+    std::string path;
+    dev_t dev = 0;
+    ino_t ino = 0;
+    int64_t sec = 0, nsec = 0;
+    bool sameTime(const VolumeNode& o) const { return dev == o.dev && ino == o.ino && sec == o.sec && nsec == o.nsec; }
+};
+
+VolumeNode volumeNode(const std::string& id) {
+    VolumeNode n;
+    struct stat st;
+    if (stat(("/mnt/media_rw/" + id).c_str(), &st) != 0) return n;
+    n.dev = st.st_dev;
+    char path[64];
+    snprintf(path, sizeof path, "/dev/block/vold/public:%u,%u", major(st.st_dev), minor(st.st_dev));
+    n.path = path;
+    if (stat(path, &st) != 0) return n;
+    n.ino = st.st_ino;
+    n.sec = st.st_ctim.tv_sec;
+    n.nsec = st.st_ctim.tv_nsec;
+    return n;
+}
+
+// Read only, and only the start, which the kernel read when it mounted the card. The node is root's, 0600.
+// SELinux: the RG Cube boots permissive. A device that enforces it for Nano's domain needs
+// "allow bootanim block_device:dir search; allow bootanim vold_device:blk_file r_file_perms;"; without
+// them, or once Nano is not root, this is "" and a card is known by its id alone, as before.
+std::string readSerial(const std::string& node) {
+    if (node.empty()) return std::string();
+    const int fd = open(node.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return std::string();
+    std::string head(2048, '\0');
+    size_t got = 0;
+    while (got < head.size()) {
+        const ssize_t n = pread(fd, &head[got], head.size() - got, (off_t)got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    head.resize(got);
+    return android::emusync::volumeSerial(head);
+}
+
 class FirmwareVolumes : public Volumes {
  public:
     std::string cardRoot() override;
@@ -130,6 +180,11 @@ class FirmwareVolumes : public Volumes {
     bool rawMounted(const std::string& id) override { return sdRawMounted(id); }
     bool slotVolumePresent() override { return sdSlotVolumeThere(); }
     bool directMountOk(const std::string& id) override;
+    bool serial(const std::string& id, bool mayRead, std::string* out) override;
+
+ private:
+    std::mutex mSerialMutex;   // never held while the card is read
+    std::map<std::string, std::pair<VolumeNode, std::string>> mSerials;   // by id: read when the node was this one
 };
 
 // The microSD card: the first removable volume Nano can write to, as apps see it (/storage/XXXX-XXXX),
@@ -170,6 +225,24 @@ bool FirmwareVolumes::directMountOk(const std::string& id) {
     struct stat st;
     return stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
            && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
+}
+
+bool FirmwareVolumes::serial(const std::string& id, bool mayRead, std::string* out) {
+    out->clear();
+    const VolumeNode node = volumeNode(id);
+    {
+        std::lock_guard<std::mutex> lk(mSerialMutex);
+        const auto it = mSerials.find(id);
+        if (it != mSerials.end() && it->second.first.sameTime(node)) {
+            *out = it->second.second;
+            return true;
+        }
+    }
+    if (!mayRead) return false;
+    *out = readSerial(node.path);
+    std::lock_guard<std::mutex> lk(mSerialMutex);
+    mSerials[id] = {node, *out};
+    return true;
 }
 
 std::vector<std::string> FirmwareVolumes::writableFolders(const std::string& vol, const std::string& rel) {

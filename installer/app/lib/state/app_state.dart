@@ -420,6 +420,9 @@ class AppState extends ChangeNotifier {
   final RunState prepareRun = RunState();
   EngineRun? _prepareHandle;
 
+  /// The last stop of a preparation, done once its engine has exited.
+  Future<void>? _prepareStop;
+
   /// The build [prepareRun] is for.
   String? _preparedJob;
 
@@ -945,19 +948,17 @@ class AppState extends ChangeNotifier {
     _package = package;
     final d = deviceId!, p = profileId!, sel = _selection;
     final w = workspace.trim(), files = imports, delete = deleteDownloads;
+    // The folder, the package or the delete option changed meanwhile: what
+    // is shown now was not asked to be built.
+    bool changed() =>
+        workspace.trim() != w ||
+        !listEquals(imports, files) ||
+        deleteDownloads != delete;
     _spaceDebounce?.cancel();
     final info = await checkSpace();
     // The device or profile changed (or a build started) while checking.
     if (sel != _selection || deviceId != d || profileId != p || busy) return;
-    if (_shutDown) return;
-    // The folder or the package changed: the answer is for the old choice,
-    // and what is shown now was not asked to be built.
-    if (workspace.trim() != w ||
-        !listEquals(imports, files) ||
-        deleteDownloads != delete) {
-      return;
-    }
-    if (info == null) return;
+    if (_shutDown || changed() || info == null) return;
     if (!info.ok) {
       spaceProblem = SpaceProblem(
         SpaceProblemKind.build,
@@ -972,7 +973,9 @@ class AppState extends ChangeNotifier {
     // A new build replaces the image being prepared (and both need the
     // workspace).
     await _cancelPrepare();
-    if (sel != _selection || busy || _shutDown) return;
+    // That can take seconds. A finished build still counts when none starts
+    // here: the install does the preparation that was stopped.
+    if (sel != _selection || busy || _shutDown || changed()) return;
     buildRun.reset();
     buildRun.running = true;
     _builtDevice = d;
@@ -1024,13 +1027,14 @@ class AppState extends ChangeNotifier {
   }
 
   /// Stops [prepareRun] (waiting for its engine to exit, so the workspace
-  /// is free).
+  /// is free; also when an earlier call is still stopping it).
   Future<void> _cancelPrepare() async {
     final h = _prepareHandle;
     _prepareHandle = null;
     _preparedJob = null;
     prepareRun.reset();
-    await h?.cancel();
+    if (h != null) _prepareStop = h.cancel();
+    await _prepareStop;
   }
 
   Future<void> cancelBuild() async {

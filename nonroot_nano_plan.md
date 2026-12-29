@@ -245,6 +245,7 @@ Columns: what Nano does, with evidence; how Linux does it today; how Android doe
 | What | Evidence | Linux today | Android today | Non-root |
 |---|---|---|---|---|
 | `baseparameter` partition write (screen calibration) | `NanoScreenCal.cpp:335,377,467` (`/dev/block/by-name/baseparameter`, `O_RDWR`, `pwrite`) | no node (`IMPLEMENTATION.md:257`); the jail masks eMMC nodes | root | Android: a helper verb "write calibration" with the block checked to be that partition |
+| A card's serial, read once when it goes in (`Volumes::serial`; review 729) | `platform/firmware/Volumes.cpp` (`/dev/block/vold/public:<major>,<minor>`, `O_RDONLY`, 2 KB) | not used: the id is the serial | root (the node is root's, 0600) | Android: vold naming volumes by serial (OA-19), or a helper verb "serial of the card"; without either a card is known by its mount-order id alone |
 | `/dev/dma_heap/system` | `DrasticRunner.cpp:7308,7359` | not reached | root | Android: `ueventd.rc` gives it `0444 system system` in AOSP [verify on the device] |
 | `/proc/sysrq-trigger`, `reboot(2)` | `powerwatch/nano_powerwatch.cpp:127,138` | not used | a separate root service with `SYS_BOOT` | already separate |
 

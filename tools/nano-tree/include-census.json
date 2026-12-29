@@ -749,6 +749,7 @@
   },
   "NanoMediaFetch.h": {
    "includes": [
+    "nano:NanoHttpAddress.h",
     "nano:platform/seams/Http.h"
    ]
   },
@@ -792,6 +793,7 @@
     "nano:NanoPreviewRules.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoShareConfig.h",
     "nano:NanoSlots.h",
     "nano:NanoSoc.h",
     "nano:NanoTriggerKeys.h",
@@ -1914,6 +1916,7 @@
    "includes": [
     "nano:NanoDvbSub.h",
     "nano:NanoHls.h",
+    "nano:NanoHttpAddress.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoListMove.h",
@@ -2378,7 +2381,8 @@
   },
   "NanoStreamList.h": {
    "includes": [
-    "nano:NanoAtomicFile.h"
+    "nano:NanoAtomicFile.h",
+    "nano:NanoHttpAddress.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -3217,6 +3221,7 @@
   },
   "platform/firmware/Volumes.cpp": {
    "includes": [
+    "nano:NanoEmuSync.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Volumes.h"
    ]
@@ -4165,6 +4170,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/OverlayLaunch.h",
     "shim:compat/include/android-base/properties.h",
@@ -5279,6 +5285,7 @@
     "missing:actions/Network.h",
     "missing:actions/Run.h",
     "missing:actions/SystemActions.h",
+    "missing:actions/WpaJoinEvents.h",
     "missing:compat_test_util.h",
     "nano:NanoBtRows.h",
     "nano:platform/seams/WiredNet.h",
@@ -5292,6 +5299,7 @@
     "missing:Launcher.h",
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
+    "missing:display/DisplayOverlayPlane.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/OverlayLaunch.h",
@@ -5672,6 +5680,11 @@
    "includes": [
     "android:media/YuvLayout.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/seams/OverlayLaunch.h": {
+   "includes": [
+    "nano:NanoLaunchGuard.h"
    ]
   },
   "platform/seams/RgbFollow.h": {

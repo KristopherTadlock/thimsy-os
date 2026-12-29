@@ -108,7 +108,9 @@ static void sdListFiles(const std::string& dir, const std::string& rel, std::vec
     closedir(d);
 }
 static const char* const kEmuSdProp = "persist.gammaos.nano.emu_sd";   // emulator files kept on the card: "1"
-static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";   // the card adopted last (its id)
+// The card adopted last. This, kEmuSdSkipProp, kEmuSdAdoptFailedProp and kEmuSdAppWinsProp name a card by
+// its id and serial (emusync::cardKey); builds before wrote the id alone. Compared with emusync::sameCard.
+static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";
 static const char* const kEmuSdSkipProp = "sys.gammaos.nano.emu_sd_skip";   // a card left alone this boot (Not Now)
 // A card whose adoption move failed: not adopted again until it comes in again or the next start.
 static const char* const kEmuSdAdoptFailedProp = "sys.gammaos.nano.emu_sd_adopt_failed";
@@ -540,6 +542,22 @@ static bool sdIsSlot(const std::string& storagePath) {
 // no FUSE layer, so the answer there is no.
 static bool sdDirectOk(const std::string& id) {
     return emusync::isVolumeId(id) && nanoplat::get().volumes->directMountOk(id);
+}
+
+// The card at card (/storage/<id>) by its id and its own serial, in *key. false: its serial was not read
+// since it went in, and mayRead is false (the render thread, which never waits for the card).
+static bool sdCardKey(const std::string& card, bool mayRead, std::string* key) {
+    const std::string id = card.substr(card.find_last_of('/') + 1);
+    std::string serial;
+    const bool known = nanoplat::get().volumes->serial(id, mayRead, &serial);
+    *key = emusync::cardKey(id, serial);
+    return known;
+}
+
+// Read here (a worker thread) so that sdCardKey knows it on the render thread.
+void sdCardSerialRead(const std::string& card) {
+    std::string key;
+    sdCardKey(card, true, &key);
 }
 
 // What system_server says of pkg's card groups (NanoPermGrantBridge's decision, emusync::kCardGroupsProp):
@@ -2637,7 +2655,9 @@ bool NanoMenu::emuMoveAuto() {
     if (sd.empty()) return false;
     property_set(kEmuSdProp, "1");
     mSdMoveRoot = sd;
-    mEmuSdAdoptingId = sd.substr(sd.find_last_of('/') + 1);   // adopted once the move is done (the home doesn't again)
+    // Adopted once the move is done (the home doesn't again). Its sync read the serial: not known, it is
+    // another card than the one synced, and the home looks at it (emuSdTick).
+    if (!sdCardKey(sd, false, &mEmuSdAdoptingId)) { mEmuSdAdoptingId.clear(); return false; }
     emuMoveStart();
     if (mFileJobKind != 4) emuSdAdoptDone(!mEmuMoveBusy && !mEmuMoveRefused);
     return mFileJobKind == 4;
@@ -2654,6 +2674,7 @@ void NanoMenu::emuSettingsSyncAsync(const std::string& card, bool appWins, bool 
     mEmuSyncRunning++;
     std::thread([this, card, appWins, adopt]() {
         nanoThreadNormalPriority();   // not the render thread's real-time priority, nor its children's
+        sdCardSerialRead(card);   // also when the sync stops before it asks: setup adopts the card next (emuMoveAuto)
         mEmuSyncRestored += emuSettingsSync(card, std::string(), false, appWins, adopt);
         mEmuSyncRunning--;
         mEmuSyncDone = true;   // the home looks at once (an adoption's move waits on it)
@@ -2891,16 +2912,21 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
     const std::string cardId = card.substr(card.find_last_of('/') + 1);
     emuCardLinksForm(cardId);   // before the emulator starts: its links name the card as it allows
     const uint64_t cardTag = emusync::hash(cardId);
-    char appWinsCard[PROPERTY_VALUE_MAX] = {};
+    std::string cardKey;
+    sdCardKey(card, true, &cardKey);
+    char appWinsCard[PROPERTY_VALUE_MAX] = {}, adoptedBefore[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdAppWinsProp, appWinsCard, "");
-    appWins = appWins || cardId == appWinsCard;
+    property_get(kEmuSdCardProp, adoptedBefore, "");
+    appWins = appWins || emusync::sameCard(cardKey, appWinsCard);
     bool skipped = false;   // a file left for next time
     // The card itself, not the empty folder it was mounted on (another file system).
     struct stat cardSt;
     if (stat(card.c_str(), &cardSt) != 0 || !S_ISDIR(cardSt.st_mode)) return 0;
     auto cardThere = [&]() {
         struct stat cs;
-        return stat(card.c_str(), &cs) == 0 && S_ISDIR(cs.st_mode) && cs.st_dev == cardSt.st_dev;
+        std::string now;   // nor another card put in its place meanwhile, at the same path
+        return stat(card.c_str(), &cs) == 0 && S_ISDIR(cs.st_mode) && cs.st_dev == cardSt.st_dev
+               && sdCardKey(card, false, &now) && now == cardKey;
     };
     std::string text;
     sdReadFile(kEmuSyncBase, &text);
@@ -2916,6 +2942,25 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dfd >= 0) { fsync(dfd); close(dfd); }
     };
+    // Another card with the adopted one's id (every Cube names its card ...0001; review 729): by the other
+    // card's records its files would go over the emulators' and the ones it lacks be deleted there.
+    switch (emusync::cardSync(base, cardKey, adoptedBefore, adopt)) {
+        case emusync::CardSync::Go: break;
+        case emusync::CardSync::Forget:
+            ALOGI("emusync: %s is another card than the one synced under its name: taken as never synced", cardKey.c_str());
+            emusync::forgetCard(&base, cardKey);
+            break;
+        case emusync::CardSync::Refuse:
+            ALOGW("emusync: %s is not the card adopted: not synced", cardKey.c_str());
+            if (emusync::sameCard(cardKey, adoptedBefore)) property_set(kEmuSdCardProp, "");   // the home asks (emuSdTick)
+            return 0;
+    }
+    if (!emusync::cardMarked(base, cardKey)) {   // the first time with its serial: whose records these are, at once
+        emusync::markCard(&base, cardKey);
+        saveBase();
+    }
+    // Adopted by a build before: from now on by its serial too, once the records say so.
+    if (cardId == adoptedBefore && cardKey != cardId && base == before) property_set(kEmuSdCardProp, cardKey.c_str());
     auto run = [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); };
     std::set<std::string> stopped;
     std::map<std::string, bool> remade;   // app folder -> made again since this card's last sync
@@ -3137,8 +3182,9 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 struct stat cs;
                 if (!missing(f.c) || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
             }
-            // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there.
-            if ((act == emusync::Act::ToCard || act == emusync::Act::DeleteCard) && !cardThere()) {
+            // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there. Nor does
+            // what was read above go into the app: another card put in has the same path, and is asked about first.
+            if (act != emusync::Act::None && !cardThere()) {
                 skipped = true;
                 held.insert(appRoot);
                 continue;
@@ -3276,7 +3322,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
     static int sAppWinsSyncs = 0;
     char adoptedCard[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdCardProp, adoptedCard, "");
-    if (cardId == appWinsCard && onlyPkg.empty() && !stopEarly && cardId == adoptedCard) {
+    if (emusync::sameCard(cardKey, appWinsCard) && onlyPkg.empty() && !stopEarly && emusync::sameCard(cardKey, adoptedCard)) {
         if ((!skipped && held.empty()) || ++sAppWinsSyncs >= 5) {
             property_set(kEmuSdAppWinsProp, "");
             sAppWinsSyncs = 0;
@@ -3547,11 +3593,13 @@ static bool sdRawMounted(const std::string& card) {
 // The card emulator files are kept on is still mounting: a launch waits for it, 15 s at most, once
 // (nanomovegate::CardWait). The system says storage is ready seconds before a card mounts (test 43:
 // 7.7 s), and an emulator started then finds the links to its folders on the card broken.
+// With no card adopted (another card's adoption did not finish: emuSdAdoptBegin) they still point at
+// one, so the slot's card is waited for, whichever it is.
 bool NanoMenu::emuCardWaiting() const {
     char mode[PROPERTY_VALUE_MAX] = {}, id[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdProp, mode, "");
     property_get(kEmuSdCardProp, id, "");
-    const std::string card = id;
+    const std::string card = emusync::cardKeyId(id);
     bool expected = mode[0] == '1' && !card.empty() && card.find('/') == std::string::npos && card[0] != '.';
     bool ready = false;
     if (expected) {
@@ -3567,11 +3615,16 @@ bool NanoMenu::emuCardWaiting() const {
         // Its own mount is there and /storage follows, or a card is on its way that may be this one;
         // else (no microSD card in, or only another one) there is nothing to wait for.
         if (!ready) expected = raw || sdSlotVolumeThere();
+    } else if (mode[0] == '1' && card.empty()) {
+        const std::string sd = sdCardRoot();
+        ready = !sd.empty() && sdIsSlot(sd);
+        // Mounted, it is no longer on its way, a moment before apps can reach it: a wait that began goes on.
+        expected = ready || sdSlotVolumeThere() || mEmuCardWait.waiting();
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
     if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
         mEmuCardWaitLogged = true;
-        ALOGW("sdmove: the card %s did not mount in %lld s; launches go on", card.c_str(),
+        ALOGW("sdmove: the card %s did not mount in %lld s; launches go on", card.empty() ? "in the slot" : card.c_str(),
               (long long)(nanomovegate::kCardWaitMs / 1000));
     }
     return waits;
@@ -3685,7 +3738,9 @@ void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
     if (!card.empty() && !(beside && sdPkgRunning(pkg))) {
         char v[PROPERTY_VALUE_MAX] = {};
         property_get(kEmuSdCardProp, v, "");
-        if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
+        std::string cardKey;
+        sdCardKey(card, true, &cardKey);
+        if (emusync::sameCard(cardKey, v)) emuSettingsSync(card, pkg, true, false);
     }
     nanohotkeys::provisionBeforeLaunch(pkg, kept);
     nanodsl::beforeLaunch(pkg, !beside);
@@ -3731,21 +3786,18 @@ void NanoMenu::firePanelStart() {
 }
 
 // A card new to this device (never synced here) that has emulator files while this device kept its
-// own with another card: whose settings win is asked (emuSdForeignDialog).
-static bool emuSdForeign(const std::string& card, const std::string& cardId) {
+// own with another card: whose settings win is asked (emuSdForeignDialog). cardKey: the card by its
+// id and serial, so another card of the same id is a new one.
+static bool emuSdForeign(const std::string& card, const std::string& cardKey) {
     struct stat st;
     if (stat((card + "/emulator_config").c_str(), &st) != 0 || !S_ISDIR(st.st_mode)
         || !sdHasFiles(card + "/emulator_config", {}))
         return false;
     std::string text;
     sdReadFile(kEmuSyncBase, &text);
-    bool other = false;
-    for (const auto& kv : emusync::baseLoad(text)) {
-        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
-        if (id == cardId) return false;
-        other = other || !id.empty();
-    }
-    if (!other) {
+    const emusync::Seen seen = emusync::cardSeen(emusync::baseLoad(text), cardKey);
+    if (seen == emusync::Seen::This) return false;
+    if (seen == emusync::Seen::None) {
         // Never synced here (or its record is lost): a reinstall (its emulators' settings still empty)
         // takes the card's; a device that has been used asks.
         for (const auto& it : emusync::items()) {
@@ -3782,8 +3834,10 @@ void NanoMenu::emuSdForeignChoice(int sel) {
     mEmuSdAsking = false;
     const std::string card = emuSdSlotCard();
     if (card.empty() || card != mEmuSdCard) return;   // taken out meanwhile: asked again when it is back
+    std::string cardKey;
+    if (!sdCardKey(card, false, &cardKey) || cardKey != mEmuSdKey) { mEmuSdCard.clear(); return; }   // so too with another card in
     if (sel != 1 && sel != 2) {
-        property_set(kEmuSdSkipProp, card.substr(card.find_last_of('/') + 1).c_str());
+        property_set(kEmuSdSkipProp, cardKey.c_str());
         return;
     }
     if (biosWorkerBusy()) { mEmuSdCard.clear(); return; }   // its settings are being written: asked again after
@@ -3809,15 +3863,21 @@ void NanoMenu::emuSdAdoptBegin(const std::string& card, bool appWins) {
         mEmuSdLockFd = fd;
     }
     // Keep This Device's, chosen for this card before an adoption that didn't finish, still holds.
-    const std::string cardId = card.substr(card.find_last_of('/') + 1);
-    char held[PROPERTY_VALUE_MAX] = {};
+    std::string cardKey;
+    sdCardKey(card, false, &cardKey);   // read before it was asked about
+    char held[PROPERTY_VALUE_MAX] = {}, adopted[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdAppWinsProp, held, "");
-    appWins = appWins || cardId == held;
+    appWins = appWins || emusync::sameCard(cardKey, held);
+    // The card adopted before has this one's id and gives way now: its records go with this one's sync, so
+    // it is asked about when it comes back, also when this adoption does not finish.
+    property_get(kEmuSdCardProp, adopted, "");
+    if (emusync::cardKeyId(adopted) == emusync::cardKeyId(cardKey) && !emusync::sameCard(cardKey, adopted))
+        property_set(kEmuSdCardProp, "");
     mEmuSdAdoptPending = true;
     mEmuSdAdoptCard = card;
     mEmuSdAppWins = appWins;
     mEmuSdAdoptSynced = false;
-    property_set(kEmuSdAppWinsProp, appWins ? cardId.c_str() : "");
+    property_set(kEmuSdAppWinsProp, appWins ? cardKey.c_str() : "");
     emuSettingsSyncAsync(card, appWins, true);
 }
 
@@ -3866,29 +3926,45 @@ void NanoMenu::emuSdTick() {
         return;
     }
     const std::string card = emuSdSlotCard();   // a USB drive is never adopted
-    if (card != mEmuSdCard) mEmuSdAdoptPending = false;   // the card being adopted went
+    std::string cardKey;
+    if (!card.empty() && !sdCardKey(card, false, &cardKey)) {
+        // Just mounted: which card it is, read off this thread, then looked at at once.
+        mEmuSyncRunning++;
+        std::thread([this, card, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker()]() {
+            nanoThreadNormalPriority();
+            std::string key;
+            sdCardKey(card, true, &key);
+            if (quit()) return;   // the menu may be gone
+            mEmuSyncRunning--;
+            mEmuSyncDone = true;
+        }).detach();
+        return;
+    }
+    const bool cardIn = card != mEmuSdCard || cardKey != mEmuSdKey;   // came in, or another one at the same path
+    if (cardIn) mEmuSdAdoptPending = false;   // the card being adopted went
     if (card.empty()) {
         // An adoption that failed is tried again when a card comes in (or at the next start).
         if (!mEmuSdCard.empty()) property_set(kEmuSdAdoptFailedProp, "");
         mEmuSdCard.clear();
         return;
     }
-    const std::string cardId = card.substr(card.find_last_of('/') + 1);
     char adopted[PROPERTY_VALUE_MAX] = {}, skipped[PROPERTY_VALUE_MAX] = {}, failed[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdCardProp, adopted, "");
     property_get(kEmuSdSkipProp, skipped, "");
     property_get(kEmuSdAdoptFailedProp, failed, "");
-    if (card != mEmuSdCard) {
+    if (cardIn) {
         if (mPs3DlgActive) return;   // asked once the dialog open is closed
         mEmuSdCard = card;
+        mEmuSdKey = cardKey;
         mEmuSdSyncMs = now;
-        if (cardId == skipped || (cardId != adopted && cardId == failed)) return;
-        if (cardId == adopted) {   // the card adopted before: kept in step, nothing waits for it
+        const emusync::CardStep step = emusync::cardStep(cardKey, adopted, skipped, failed);
+        if (step == emusync::CardStep::Leave) return;
+        if (step == emusync::CardStep::Keep) {   // the card adopted before: kept in step, nothing waits for it
             emuSettingsSyncAsync(card);
             mEmuSdRecheck = true;
             return;
         }
-        if (emuSdForeign(card, cardId)) { emuSdForeignDialog(); return; }
+        if (emuSdForeign(card, cardKey)) { emuSdForeignDialog(); return; }
         emuSdAdoptBegin(card, false);
         return;
     }
@@ -3908,7 +3984,7 @@ void NanoMenu::emuSdTick() {
         mSdMoveRoot = card;
         mSdMoveAuto = !mEmuSdAppWins;
         mSdMoveAdopt = !mEmuSdAppWins;
-        mEmuSdAdoptingId = cardId;
+        mEmuSdAdoptingId = cardKey;
         emuMoveStart();
         if (mFileJobKind == 4 || !mEmuMoveBusy) {   // started, or nothing to do; else tried again
             mEmuSdAdoptPending = false;
@@ -3924,7 +4000,11 @@ void NanoMenu::emuSdTick() {
         }
         return;
     }
-    if (cardId != adopted) return;
+    if (!emusync::sameCard(cardKey, adopted)) {
+        // No card is adopted any more (its sync found another card's records under the name): looked at anew.
+        if (!adopted[0] && !emusync::sameCard(cardKey, skipped) && !emusync::sameCard(cardKey, failed)) mEmuSdCard.clear();
+        return;
+    }
     char failedGroups[PROPERTY_VALUE_MAX] = {};
     property_get(kEmuSdFailedProp, failedGroups, "");
     if (mEmuSdRecheck && strcmp(failedGroups, "all") != 0) {
@@ -4358,10 +4438,13 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     // keeping this device's settings: the move promised nothing is overwritten.
     if (kind == 4 && mEmuSdAdoptingId.empty() && !mSdMoveQuietJob && committed && !cancelled && !mSdMoveRoot.empty()
         && mSdMoveRoot == emuSdSlotCard()) {
-        mEmuSdAdoptingId = mSdMoveRoot.substr(mSdMoveRoot.find_last_of('/') + 1);
-        char adopted[PROPERTY_VALUE_MAX] = {};
-        property_get(kEmuSdCardProp, adopted, "");
-        if (mEmuSdAdoptingId != adopted) property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());
+        if (sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId)) {   // the job read its serial
+            char adopted[PROPERTY_VALUE_MAX] = {};
+            property_get(kEmuSdCardProp, adopted, "");
+            if (!emusync::sameCard(mEmuSdAdoptingId, adopted)) property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());
+        } else {
+            mEmuSdAdoptingId.clear();   // another card is in by now: the home looks at it (emuSdTick)
+        }
     }
     if (kind == 4) emuSdAdoptDone(committed && !cancelled);
     if (kind == 4 && mSdMoveQuietJob) {   // the look after a game: what failed is not tried again this boot

@@ -8179,6 +8179,7 @@ private:
     int mEmuMoveLockFd = -1;       // a move of emulator files holds it (kEmuMoveLock) until it ends
     std::atomic<int> mEmuSyncRestored{0};   // files the syncs brought into apps (setup's page)
     std::string mEmuSdCard;   // the card this Nano looked at ("" none yet, or out)
+    std::string mEmuSdKey;    // that card by its id and serial (emusync::cardKey): another one has the same path
     int64_t mEmuSdCheckMs = 0, mEmuSdSyncMs = 0;
     bool mEmuSdAdoptPending = false;
     bool mEmuSdAppWins = false;   // the card being adopted takes this device's files
@@ -8186,7 +8187,7 @@ private:
     bool mSdMoveQuiet = false;    // that check's notices only go to the log
     bool mSdMoveQuietJob = false; // the move it started: its notices too
     bool mEmuSdAdoptStalled = false;   // the adoption waits on a scrape, a BIOS install or setup
-    std::string mEmuSdAdoptingId;      // the card the adoption's move is for (kEmuSdCardProp once done)
+    std::string mEmuSdAdoptingId;      // the card the adoption's move is for, by its key (kEmuSdCardProp once done)
     int mEmuSdLockFd = -1;
     // What waits while emulator files move (NanoMoveGate.h; NanoSdMove.cpp). An overlay launch waits
     // only for a move that touches it, a game for any; after a game's move (or for the card to

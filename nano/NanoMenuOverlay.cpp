@@ -3396,9 +3396,9 @@ void restoreLaunchRecord(const LaunchRecord& r) {
 }
 }  // namespace
 
-// A launch Nano started drew no window within kStartWatchMs (overlayPoll's watch): the game or app is
-// stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it can be saved:
-// it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
+// A launch Nano started drew no window within its limit (overlayPoll's watch; kStartWatchMs on Android):
+// the game or app is stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it
+// can be saved: it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
 // thread of its own.
 void NanoMenu::overlayLaunchFailed(const std::string& target) {
     const std::string pkg = target;   // a copy: TARGET is mOverlayLaunchTarget, which is cleared below
@@ -4178,14 +4178,16 @@ void NanoMenu::overlayPoll() {
                         watching, drawn,
                         nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
             }
-            // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
-            // The app is stopped, the menu says so and works again; nothing waits on it.
+            // No window 30 s (kStartWatchMs; Linux: at least that, by the program's definition) after the start
+            // command: the start hung (bad content or core, a broken state). The app is stopped, the menu says so
+            // and works again; nothing waits on it. A Linux port is left running instead: the ceiling below.
             // The times count from the start command (0 until the worker has closed the old app and given it:
             // that can take 10+ s with an ESC wait, and is not the new app's time).
             const int64_t startedAt = mOverlayLaunchStartedMs.load();
             const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;
             (void)power.takePowerHold();   // parity item 5: a hold during a launch is dropped
-            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
+            const nanolaunchguard::StartLimit limit = nanoseam::overlaylaunch::startLimit();
+            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart, limit)) {
                 overlayLaunchFailed(mOverlayLaunchTarget);
                 return;
             }
@@ -4194,10 +4196,11 @@ void NanoMenu::overlayPoll() {
             // worker's post-launch confirm poll. The `ready` check (after killing clears)
             // dismisses the instant the new app is up; the ceiling is only a backstop. A watched start
             // that has not drawn is not dismissed onto nothing by it: startFailed ends it (and the
-            // ceiling stays as the backstop at 90 s, should that ever not run).
+            // ceiling stays as the backstop at 90 s, should that ever not run). Only one that is left
+            // running (undrawnCeilingMs) is dismissed at its limit.
             // Before the start command (startedAt 0) only a long backstop applies: the worker is bounded
             // (the ESC wait 10 s + the stop + the waits), so 45 s ends it if it never gets there.
-            const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;
+            const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;
             if (ready || (startedAt > 0 ? sinceStart > ceiling : el > 45000)) {
                 mOverlayLaunchPending = false;
                 mOverlayLaunchWatch = false;

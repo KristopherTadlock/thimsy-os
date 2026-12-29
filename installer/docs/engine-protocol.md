@@ -40,7 +40,7 @@ the real catalog.
 | `prepare.jsonl` | `prepare --mode full` |
 | `flash-full.jsonl` | `flash --mode full`, after `prepare` |
 | `error-wrong-device.jsonl` | `flash`, another device's partition table |
-| `error-device-not-found.jsonl` | `flash`, the device never shows up in download mode |
+| `error-device-not-found.jsonl` | `flash`, the device never shows up in download mode (Linux, no USB rule) |
 | `error-full-install-needed.jsonl` | `flash --mode update`, the device runs another base |
 | `error-newer-package.jsonl` | `build` when the server has a newer package than the one in the cache |
 | `error-busy.jsonl` | `build` while another run holds the workspace |
@@ -72,7 +72,8 @@ the real catalog.
 - `prompt` asks the user to do something physical (hold a key, plug in). The
   engine keeps going on its own once it sees the device; the app just shows the
   prompt until the next `stage`/`result`.
-- `error.hint` is translated (or null); `error.message` is English detail.
+- `error.hint` is translated (or null; two hints are two lines);
+  `error.message` is English detail.
 - `log_file` is the first line of a run that keeps a log (see "Run logs"
   below): the absolute path of this run's log file. Show it, and a way to
   open its folder, with an error from that run.
@@ -582,7 +583,11 @@ Errors while flashing:
 - `device_not_found`: `spd_dump` gave up without the device ever answering
   in download mode (nothing was written). The hint says to repeat the
   download-mode steps; on Linux, when the device is connected but couldn't be
-  opened, it says to set up USB access (`drivers --install`). On Windows,
+  opened, it says to set up USB access (`drivers --install`). When the
+  device isn't connected any more (it leaves download mode by itself within
+  seconds) and the driver step found no USB rule for it, the hint says both,
+  each on its own line: `spd_dump` can't tell a device that isn't there from
+  one it may not open. On Windows,
   `spd_dump` (32-bit, so it can load Unisoc's 32-bit `Channel9.dll`) opens
   the device through WinUSB (logging `connected through libusb (WinUSB)`)
   or, when it has Unisoc's own driver ("SPRD U2S Diag", sprdvcom), through
