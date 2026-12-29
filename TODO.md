@@ -143,12 +143,12 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
 - [ ] CU-PM-READY: docs/linux/TEST-PLAN.md PM-READY-1 to -6: PortMaster ready at its first start, and Mr. Rescue. Nothing of it was built or run on a device.
 - [ ] CU-PM-READY-5, owner: should PortMaster load newer lists and the pictures by itself in the background? Now only when asked to in its Options.
-- [ ] CU-PM-READY-3, owner: Mr. Rescue's `TSerial.lua` names its author and no licence (the game's licence says it is not covered). Keep, ask the author, or take another game.
+- [ ] PortMaster's release, owner: `utils/patcher/assets/sfx/Eternity.ogg`, the music of its patch screen, may be used "for the portmaster project until further notice" (its author's note beside it). It has been in the image since W40-D10. Keep, ask the author, or put a sound of ours in its place (the screen needs the file).
 - [ ] At each PortMaster or list update in `thimsy-portmaster`: pin newer `ports.json` files too. `seed.py` replaces older lists on devices.
 - [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
 - [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
 - [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.
-- [ ] At the next PortMaster release: check that read-timeout.py still applies, or drop it if upstream's fetch() catches a read timeout.
+- [ ] At the next PortMaster release: check that read-timeout.py's two lines still apply, or drop them if upstream's fetch() catches a read timeout and its load_info() heeds force_load.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Press C and let go. An arrow appears on the DS's lower screen, with a hint for 5 seconds. Press C again: it goes.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: With the arrow on, tap the D-pad: small steps. Hold it: it gets faster and stops at the edges. B touches. The intro is skipped by a touch.

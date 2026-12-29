@@ -24,7 +24,9 @@
 # Builds for other machines (.armhf, .x86_64, libs.x86_64) are left out too.
 # What stays is MIT (PortMaster itself, its scripts, sdl_resolution and
 # sdl2imgshow under the repository's licence) or permissive (astcenc,
-# innoextract, xdelta3, the LÖVE runtime, the Python libraries, the fonts).
+# innoextract, xdelta3, the LÖVE runtime, the Python libraries, the fonts), but
+# for the music of its patch screen (utils/patcher, Eternity.ogg), which its
+# author allows "for the portmaster project" (TODO.md, for the owner).
 THIMSY_PORTMASTER_VERSION = 2026.06.23-0015
 THIMSY_PORTMASTER_SOURCE = PortMaster.zip
 THIMSY_PORTMASTER_SITE = https://github.com/PortsMaster/PortMaster-GUI/releases/download/$(THIMSY_PORTMASTER_VERSION)
@@ -85,7 +87,7 @@ endef
 
 # Counted up when the image's copy of the same release changes: .thimsy-pin has
 # it, so a control folder with the old copy gets the new one.
-THIMSY_PORTMASTER_CHANGES = -thimsy1
+THIMSY_PORTMASTER_CHANGES = -thimsy2
 
 # What the image leaves out of the zip (see above); the find names are globs.
 THIMSY_PORTMASTER_LEAVE_OUT = \
@@ -124,7 +126,7 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            functions, structures and symbol
 #                                            version (libtheoradec_1.0) are 1.1.1's
 #
-# read-timeout.py changes one line of the release's Python (its docstring).
+# read-timeout.py changes two lines of the release's Python (its docstring).
 # The last step stops the build when a binary of the release (the LÖVE runtime,
 # sdl2imgshow and the rest) needs a library, or a symbol version of one, that
 # neither the release nor the image has.

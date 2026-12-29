@@ -532,15 +532,18 @@ class PortMasterScripts(unittest.TestCase):
                          ["/else/in /else/done"])
 
     def test_a_slow_server_does_not_end_portmaster(self) -> None:
-        """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know."""
-        member = "pylibs/harbourmaster/util.py"
+        """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know. The same for
+        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date."""
+        member, other = "pylibs/harbourmaster/util.py", "pylibs/harbourmaster/harbour.py"
+        late = "        if TIME_SINCE_CHECK < self.INFO_CHECK_INTERVAL%s:\n            return\n"
         util = "    except requests.exceptions.%s as err:\n        return None\n"
         pylibs = self.root / "pylibs.zip"
 
-        def make(text: str) -> None:
+        def make(text: str, info: str = late % "") -> None:
             with zipfile.ZipFile(pylibs, "w") as z:
                 z.writestr("pylibs/a.txt", "kept", zipfile.ZIP_DEFLATED)
                 z.writestr(member, text)
+                z.writestr(other, info)
 
         def run() -> int:
             return subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(pylibs)],
@@ -550,12 +553,14 @@ class PortMasterScripts(unittest.TestCase):
         for _ in range(2):   # an install that runs again changes nothing more
             self.assertEqual(run(), 0)
             with zipfile.ZipFile(pylibs) as z:
-                self.assertEqual(z.namelist(), ["pylibs/a.txt", member])
+                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other])
                 self.assertEqual(z.read(member).decode(), util % "RequestException")
+                self.assertEqual(z.read(other).decode(), late % " and not force_load")
                 self.assertEqual(z.read("pylibs/a.txt"), b"kept")
                 self.assertEqual(z.getinfo("pylibs/a.txt").compress_type, zipfile.ZIP_DEFLATED)
-        make(util % "SomethingElse")
-        self.assertEqual(run(), 1)
+        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n")):
+            make(*texts)
+            self.assertEqual(run(), 1)
         self.assertFalse(Path(str(pylibs) + ".new").exists())
         mk = (PKG / "thimsy-portmaster.mk").read_text()
         self.assertIn("$(HOST_DIR)/bin/python3 $(THIMSY_PORTMASTER_PKGDIR)/read-timeout.py", mk)
@@ -795,7 +800,7 @@ def load(name: str):
 
 
 def ports_list(newest: str, *names: str, **more) -> dict:
-    return dict({"prefix": "pm", "version": 4, "last_checked": "2099-01-01T00:00:00", "thimsy-list": newest,
+    return dict({"thimsy-list": newest, "prefix": "pm", "version": 4, "last_checked": "2099-01-01T00:00:00",
                  "data": {"ports": list(names), "utils": [], "data": {}, "info": {}}}, **more)
 
 
@@ -817,7 +822,7 @@ class SeedConfig(unittest.TestCase):
 
     @staticmethod
     def put(path: Path, data) -> None:
-        path.write_text(json.dumps(data), encoding="utf-8")
+        path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
 
     def get(self, name: str):
         return json.loads((self.config / name).read_text(encoding="utf-8"))
@@ -875,6 +880,18 @@ class SeedConfig(unittest.TestCase):
         self.assertEqual(now["data"]["ports"], ["a.zip", "b.zip", "c.zip"])
         self.assertEqual(now["last_checked"], "2099-01-01T00:00:00")     # nothing to wait for
         self.assertEqual(now["thimsy-list"], "2027-01-05")
+        # Not read again at the next start: only its first bytes are.
+        self.tool.read_json, real = lambda p: self.fail(p) if p.name == self.LIST else real(p), self.tool.read_json
+        self.assertEqual(self.run_config(), 0)
+
+    def test_a_list_loaded_again_by_portmaster_is_dated_again(self) -> None:
+        # PortMaster writes its list with the key it found there, in its own form.
+        mine = ports_list("2027-01-05", "a.zip", "b.zip", "c.zip", last_checked="2027-03-01T10:00:00")
+        (self.config / self.LIST).write_text(json.dumps(mine, indent=4), encoding="utf-8")
+        self.assertEqual(self.run_config(), 0)
+        now = self.get(self.LIST)
+        self.assertEqual((now["thimsy-list"], now["last_checked"]), ("2027-03-01", "2099-01-01T00:00:00"))
+        self.assertEqual(len(now["data"]["ports"]), 3)
 
     def test_a_later_image_brings_its_newer_list(self) -> None:
         self.put(self.config / self.LIST, ports_list("2026-06-01", "a.zip"))
@@ -887,6 +904,12 @@ class SeedConfig(unittest.TestCase):
         self.assertEqual(r["r.squashfs"]["remote"]["aarch64"]["md5"], "new")
         self.assertEqual(r["r.squashfs"]["local"], {"status": "Verified"})
         self.assertIn("mine.squashfs", r)
+
+    def test_a_list_in_a_form_of_a_newer_portmaster_does_not_stop_the_rest(self) -> None:
+        self.put(self.config / self.LIST, {"version": 9, "data": ["a.zip"]})
+        self.assertEqual(self.run_config(), 1)
+        self.assertEqual(self.get(self.LIST), {"version": 9, "data": ["a.zip"]})
+        self.assertIn("r.squashfs", self.get("runtimes.json"))
 
     def test_the_users_own_source_is_not_touched(self) -> None:
         self.put(self.config / "050_mine.source.json", {"mine": 1})
@@ -1099,7 +1122,9 @@ from pathlib import Path
 tools = Path(control).parent
 hm = harbourmaster.HarbourMaster({"quiet": True}, tools_dir=tools, ports_dir=tools, scripts_dir=tools,
                                  temp_dir=Path(work) / "tmp")
-print(json.dumps({"calls": calls, "lists": {k: len(s.ports) for k, s in hm.sources.items()},
+before = list(calls)
+hm.load_info(force_load=True)       # Options > Update Ports
+print(json.dumps({"calls": before, "asked": calls, "lists": {k: len(s.ports) for k, s in hm.sources.items()},
                   "runtimes": len(hm.runtimes_info),
                   "status": {k: v.get("status") for k, v in hm.installed_ports.items()}}))
 """
@@ -1109,6 +1134,7 @@ print(json.dumps({"calls": calls, "lists": {k: len(s.ports) for k, s in hm.sourc
             root = Path(tmp)
             with zipfile.ZipFile(RELEASE_ZIP) as z:
                 (root / "pylibs.zip").write_bytes(z.read("PortMaster/pylibs.zip"))
+            subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(root / "pylibs.zip")], check=True)
             game = SeedPackage.game_zip(self, root)
 
             def remote(name: str) -> dict:
@@ -1141,6 +1167,7 @@ print(json.dumps({"calls": calls, "lists": {k: len(s.ports) for k, s in hm.sourc
             self.assertEqual(r.returncode, 0, r.stderr)
             got = json.loads(r.stdout.splitlines()[-1])
             self.assertEqual(got["calls"], [])
+            self.assertEqual(len(got["asked"]), 1)      # PortMaster-Info, for Featured Ports
             self.assertEqual(got["lists"], {"pm": 2, "pmmv": 1})
             self.assertEqual(got["runtimes"], 1)
             self.assertEqual(got["status"]["mrrescue.zip"]["status"], "Installed")

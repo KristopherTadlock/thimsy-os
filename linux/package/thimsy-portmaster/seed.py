@@ -14,6 +14,7 @@ seed.py game SEED PORTS ESDE    (D61ports) installs the game in SEED in the fold
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,28 +67,37 @@ def seed_settings(seed: Path, path: Path) -> None:
         write(path, json.dumps(want, indent=4, sort_keys=True))
 
 
+def list_day(path: Path) -> str:
+    """The day of a list as make-seed.py and seed_list write it, "" for any other: from its first bytes, so that
+    the usual start does not have to read 4 MB of JSON."""
+    try:
+        with open(path, "rb") as f:
+            m = re.match(rb'\{"thimsy-list":"([-0-9]+)",', f.read(64))
+    except FileNotFoundError:
+        return ""
+    return m.group(1).decode() if m else ""
+
+
 def seed_list(seed: Path, path: Path) -> bool:
     """True when the image's list went in."""
-    if path.is_file() and path.read_bytes() == seed.read_bytes():
-        return False            # the usual start: 4 MB of JSON need not be read
+    ours = list_day(seed)
+    if list_day(path) >= ours:
+        return False
     try:
         now = read_json(path)
     except ValueError:
         now = None              # cut: PortMaster would leave the whole list out
-    old = now is None or not (now.get("data") or {}).get("ports")
-    checked = "" if old else str(now.get("last_checked") or "")
-    if not old and checked != NEVER:
-        # Loaded by PortMaster itself, on that day.
-        now["thimsy-list"] = checked[:10]
-        now["last_checked"] = NEVER
-        write(path, json.dumps(now))
-    if not old:
-        with open(seed, encoding="utf-8") as f:
-            text = f.read()
-        old = json.loads(text)["thimsy-list"] > str(now.get("thimsy-list") or "")
-    if old:
-        write(path, seed.read_text(encoding="utf-8"))
-    return old
+    if now is not None and (now.get("data") or {}).get("ports"):
+        # Loaded by PortMaster itself, on that day; an earlier image's list has its own day.
+        checked = str(now.get("last_checked") or "")
+        had = str(now.pop("thimsy-list", ""))
+        day = had if checked == NEVER else checked[:10]
+        if day >= ours:
+            now["last_checked"] = NEVER
+            write(path, json.dumps({"thimsy-list": day, **now}, separators=(",", ":")))
+            return False
+    write(path, seed.read_text(encoding="utf-8"))
+    return True
 
 
 def seed_runtimes(seed: Path, path: Path, new_lists: bool) -> None:
@@ -117,7 +127,7 @@ def config(seed: Path, control: Path) -> int:
     for step in steps:
         try:
             step()
-        except (OSError, ValueError) as e:   # a full card, a settings file PortMaster cannot read either
+        except Exception as e:   # a full card, a settings file PortMaster cannot read, a list in a newer form
             print("seed.py: %s" % e, file=sys.stderr)
             rc = 1
     return rc

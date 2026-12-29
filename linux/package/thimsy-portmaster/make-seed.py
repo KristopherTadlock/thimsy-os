@@ -77,7 +77,10 @@ def make_config(pylibs: Path, lists: dict, out: Path, work: Path) -> None:
             fail("%s has %d ports, %s has %d" % (lists[prefix], len(pinned["ports"]), name, len(ports)))
         # The day of the newest port, for seed.py: a later image's list replaces an older one.
         dates = [str((info.get("source") or {}).get("date_updated") or "") for info in made["data"]["info"].values()]
-        made.update({"last_checked": NEVER, "thimsy-list": max(dates)})
+        if not max(dates):
+            fail("%s has no dates" % lists[prefix])
+        made["last_checked"] = NEVER
+        made = {"thimsy-list": max(dates), **made}   # first: seed.py reads only the file's first bytes
         write_json(out / name, made)
         print("make-seed.py: %s: %d ports, newest of %s" % (name, len(ports), made["thimsy-list"]))
     with open(kept / "runtimes.json", encoding="utf-8") as f:
@@ -92,7 +95,7 @@ def make_config(pylibs: Path, lists: dict, out: Path, work: Path) -> None:
 
 def write_json(path: Path, data) -> None:
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, sort_keys=True, separators=(",", ":"))
+        json.dump(data, f, separators=(",", ":"))
 
 
 def make_game(archive: Path, gptk: Path, out: Path) -> None:

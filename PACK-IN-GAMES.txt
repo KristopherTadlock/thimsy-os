@@ -194,7 +194,8 @@ PortMaster (the Linux image only)
   An arcade firefighting game: put out fires and carry people out.
   License: code Zlib; art, music and text CC BY-SA 3.0. The license files
   are in the game's folder, mrrescue/licenses. mrrescue.love holds the
-  game's Lua source.
+  game's Lua source. Its libraries: slam (Matthias Richter) and AnAL
+  (Bart Bes) are MIT, TSerial (Taehl) is Zlib.
   Source: https://github.com/SimonLarsen/mrrescue
   Note: the port's files are PortMaster's, except mrrescue.gptk (the
   buttons) and the "status" added to port.json.
