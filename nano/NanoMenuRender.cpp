@@ -1241,8 +1241,9 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     }
 }
 
-// walk up one level: pop a submenu, else leave the category back to the categories root.
-void NanoMenu::ndsNavBack() {
+// walk up one level: pop a submenu, else leave the category back to the categories root; there, at the home,
+// Back opens Game (not the D-pad's Up, key false).
+void NanoMenu::ndsNavBack(bool key) {
     // Minima Applications grid: back to where it was opened from (resuming the app it was raised over).
     if (minimaAppGridActive() && !ndsInModal()) { closeApplicationsView(); return; }
     if (ndsInModal() || quickMenuBackResumes()) { ps3XmbBack(); return; }
@@ -1254,6 +1255,8 @@ void NanoMenu::ndsNavBack() {
         mNdsAtRoot = true;
         mNdsCamera = (float)mPs3CatIdx; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
         mDisplayDirty = true;
+    } else if (key && backToGames()) {
+        // The home's top level: Game, or the ES-DE platforms list.
     } else if (mOverlayMode) {
         // At the DSi root inside the resume overlay there is nothing more to walk up, so B/Back
         // dismisses the overlay and resumes the running app (ps3XmbBack -> overlayResume). User

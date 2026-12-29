@@ -79,6 +79,7 @@
 #include "NanoNdsBanner.h"   // DS ROM banner icon + title (DSi theme)   // ES-DE theme engine model (fourth home theme)
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 #include "NanoManual.h"      // a game's manual: what its viewer keeps of the pages
+#include "NanoBackToGames.h"  // Back at a home theme's top level (CU-BACK-GAMES)
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMoveGate.h"    // what waits while emulator files move
@@ -2882,7 +2883,7 @@ private:
     // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
     bool         mEsdeRootMenu = false;
     void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
-    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
+    void         esdeCloseRootMenu(int sfx = 2);  // its Game entry, and Back at its top: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -3250,7 +3251,9 @@ private:
     void  ndsNavHoriz(int dir);            // cycle the focused carousel's selection
     void  ndsSettleGlide();                // a button press: a glide of the bottom panel's hit-testers ends where it is
     void  ndsNavSelect(bool allowLaunch = true);  // enter/drill the focused card; allowLaunch=false (D-pad/buttons) navigates the hierarchy but never launches a leaf (launch is touch-only)
-    void  ndsNavBack();                    // walk up one level (pop submenu / leave category / at root: noop)
+    // Walk up one level: pop a submenu, leave a category; at the root of the home Back opens Game (backToGames).
+    // key: false for the DSi's D-pad Up, which walks up too but opens nothing at the root.
+    void  ndsNavBack(bool key = true);
     bool  ndsCurLevelIsList() const;       // current drill level is a settings screen -> DSi vertical list, not the carousel
     void  ndsBumperSkip(int dir);          // L1/R1 page-skip through a drilled DSi/Minima list (bumper scrolling)
     int   ndsNavDepth() const;             // 0 = root categories, 1 = a category, 2+ = submenu levels
@@ -7461,6 +7464,8 @@ private:
     void ps3XmbBumperSkip(int dir);
     void ps3XmbSelect();
     void ps3XmbBack();
+    nanobackgames::Act backToGamesAct() const;   // what Back does at the top level shown now (CU-BACK-GAMES)
+    bool backToGames();                          // does it; false: not at a top level of the home, or no Game
     // Time Zone 3D-globe selector (NanoMenuPS3Globe.cpp). Shared 1:1 web tzglobe
     // screen used by BOTH the XMB Date and Time -> Time Zone view (mPs3TzActive)
     // and the first-run setup wizard timezone step.

@@ -373,6 +373,7 @@ void NanoMenu::handleBack() {
                 else esdeOpenRootMenu(3);
             }
         }
+        else if (!ndsInModal() && backToGames()) {}   // the XMB's bar at the home: Game
         else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
         if (esdeReturn && mPs3Stack.empty()) esdeMenuReopen();
         return;
@@ -622,7 +623,7 @@ void NanoMenu::handleUp() {
         // DSi stacked carousel: UP walks up to the parent level (the parent carousel is drawn
         // above the focused one). A modal keeps normal vertical list nav.
         // A settings LIST level moves the selection up a row; a carousel level walks up to the parent.
-        if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavHoriz(-1); else ndsNavBack(); }
+        if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavHoriz(-1); else ndsNavBack(/*key=*/false); }
         else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-1);   // Minima: flat list, UP moves the selection up a row
         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuMove(-1);  // ES-DE menu row up
         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(0, -1);       // ES-DE: previous system / game
