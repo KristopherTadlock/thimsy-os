@@ -7204,7 +7204,8 @@
   "test/unit/NanoHudPark_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoHudPark.h"
+    "nano:NanoHudPark.h",
+    "nano:NanoSliderHud.h"
    ]
   },
   "test/unit/NanoI18n_test.cpp": {

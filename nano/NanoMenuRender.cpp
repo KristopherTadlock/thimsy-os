@@ -6706,6 +6706,10 @@ void NanoMenu::hudParkedTick() {
 void NanoMenu::drawParkedHudBars() {
     if (mShowVolumeBar) mVolumeBarTimer = 90;
     if (mShowBrightnessBar) mBrightnessBarTimer = 90;
+    // The UI's blending, whatever ran before: a parked overlay's last picture ends with it off, and
+    // the 25% white track then replaces the panel under it instead of tinting it. The game's plane
+    // adds such a pixel as full white, so the bar looked full at every level (CU-VOLUME-BAR-1).
+    setUiBlend();
     mHudParkedDraw = true;
     renderBrightnessBar();   // brightness on top, as at the home (the volume slot stacks below it)
     renderVolumeBar();

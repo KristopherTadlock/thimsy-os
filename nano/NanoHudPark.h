@@ -30,6 +30,13 @@ inline constexpr bool stepsOwnBar(bool overlayMode, bool overlayShown, bool plat
     return overlayMode && overlayShown && platformSteps;
 }
 
+// Whether a volume key's event moves Nano's own bar: its press, and where the platform steps the level at
+// every repeat of a held key too (thimsy-session), each repeat. The bar took the press alone there: held
+// down from 60 it stopped at 65 while the volume went to 100. The firmware's bar is as it was.
+inline constexpr bool keyStepsBar(int value, bool platformSteps) {
+    return value == 1 || (value == 2 && platformSteps);
+}
+
 enum class Action {
     None,                // nothing now
     Draw,                // draw the bar's frame (the banner too when it is up), shown; then drawn()
