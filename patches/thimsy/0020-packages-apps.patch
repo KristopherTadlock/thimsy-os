@@ -7504,10 +7504,10 @@ index 02751bf7950..1c55f8eb998 100755
              // Ensure this button is visible even if hidden by default
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
 new file mode 100644
-index 00000000000..c3852245930
+index 00000000000..a4c9639839a
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,106 @@
 +package com.gammaos.shadercontrol;
 +
 +import java.util.List;
@@ -7575,6 +7575,16 @@ index 00000000000..c3852245930
 +    }
 +
 +    /**
++     * Whether a request to show the keyboard asks Nano for the field again. After Next / Previous that moved
++     * nowhere (idle) the input method is still shown, at 1 px, so Android starts no input view for a tap or A
++     * on the same field. Not for a configuration change (nobody touched the field), nor while Nano has the
++     * field, nor with no field.
++     */
++    static boolean askAgain(boolean configChange, boolean idle, boolean withNano, boolean haveField) {
++        return !configChange && idle && !withNano && haveField;
++    }
++
++    /**
 +     * imefix52: the height NanoImeService gives its (see-through, untouchable) input view, in pixels of a
 +     * w x h screen: the area Nano's keyboard covers at the bottom of the screen, so the app sees a keyboard
 +     * of a real size. With the old 1 px view M64Plus FZ's game search dropped the keyboard one frame after
@@ -7606,10 +7616,10 @@ index 00000000000..c3852245930
 +}
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
 new file mode 100644
-index 00000000000..c128d65c36a
+index 00000000000..849985337b9
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,553 @@
 +package com.gammaos.shadercontrol;
 +
 +import android.content.pm.ApplicationInfo;
@@ -7683,7 +7693,9 @@ index 00000000000..c128d65c36a
 +    private String mSwitchTarget;     // the keyboard it switches to
 +    private String mFieldPkg;         // the package of the field being started
 +
-+    private EditorInfo mInfo;     // declared before mStartAgain, which reads it (no forward reference)
++    // The field started with Nano, null once it is gone. Declared before mStartAgain, which reads it (no
++    // forward reference).
++    private EditorInfo mInfo;
 +    private int mStartTries;      // looks at a field whose input connection was not bound yet
 +    private final Runnable mStartAgain = () -> {
 +        if (mInfo != null && isInputViewShown()) startWithNano(mInfo);
@@ -7702,11 +7714,18 @@ index 00000000000..c128d65c36a
 +    private static final long MOVE_CHECK_MS = 500;
 +    private int mStartSeq;   // counts onStartInputView
 +    private int mMoveSeq;    // mStartSeq when Next / Previous was sent
++    private boolean mMoveIdle;   // Next / Previous moved nowhere: still shown, at 1 px, the field not with Nano
 +    private final Runnable mMoveCheck = () -> {
 +        if (mReq == null && mStartSeq == mMoveSeq) {
 +            Log.i(TAG, "Next / Previous started no field yet: keyboard area back to 1 px");
 +            setCover(false);
++            mMoveIdle = true;
 +        }
++    };
++    // A tap or A on that same field (a login that showed an error and kept the focus): Android starts no input
++    // view for it, the input method being shown already, so the field is handed over from the show request.
++    private final Runnable mAskAgain = () -> {
++        if (NanoImeChoice.askAgain(false, mMoveIdle, mReq != null, mInfo != null)) startField(mInfo);
 +    };
 +
 +    @Override
@@ -7715,6 +7734,7 @@ index 00000000000..c128d65c36a
 +        mSwitchPending = false;
 +        mMain.removeCallbacks(mPoll);
 +        mMain.removeCallbacks(mStartAgain);
++        mMain.removeCallbacks(mAskAgain);
 +        mMain.removeCallbacks(mMoveCheck);
 +        super.onDestroy();
 +    }
@@ -7735,6 +7755,8 @@ index 00000000000..c128d65c36a
 +    @Override
 +    public boolean onShowInputRequested(int flags, boolean configChange) {
 +        Log.i(TAG, "show requested: flags=" + flags + " default=" + super.onShowInputRequested(flags, configChange));
++        // Posted: Android shows the window, and starts an input view if it is going to, after this returns.
++        if (NanoImeChoice.askAgain(configChange, mMoveIdle, mReq != null, mInfo != null)) mMain.post(mAskAgain);
 +        return true;
 +    }
 +
@@ -7801,6 +7823,12 @@ index 00000000000..c128d65c36a
 +        mMain.removeCallbacks(mMoveCheck);
 +        mFieldPkg = info.packageName;
 +        Log.i(TAG, "start input view: " + info.packageName + " restarting=" + restarting + " open=" + mReq);
++        startField(info);
++    }
++
++    /** Hands a field to Nano, or to another keyboard outside Nano mode and on the second screen. */
++    private void startField(EditorInfo info) {
++        mMoveIdle = false;
 +        if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
 +            setCover(false);
 +            switchAway();
@@ -7871,6 +7899,8 @@ index 00000000000..c128d65c36a
 +    public void onFinishInputView(boolean finishingInput) {
 +        super.onFinishInputView(finishingInput);
 +        mMain.removeCallbacks(mStartAgain);
++        mMoveIdle = false;
++        mInfo = null;
 +        if (mReq != null) {   // the field went away while Nano had it, or before Nano took it
 +            Log.i(TAG, "field gone, withdrawing " + mReq);
 +            if (mReq.equals(SystemProperties.get(PROP + "osk_req", ""))) SystemProperties.set(PROP + "osk_req", "");
