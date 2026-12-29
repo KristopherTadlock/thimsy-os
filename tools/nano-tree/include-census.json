@@ -195,6 +195,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
     "nano:NanoSetupRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -538,7 +539,8 @@
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
-    "shim:compat/include/utils/SystemClock.h"
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoEsdeSystemName.cpp": {
@@ -942,6 +944,7 @@
     "nano:NanoM3u.h",
     "nano:NanoManual.h",
     "nano:NanoMenuBackdrop.h",
+    "nano:NanoMenuMemory.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuSounds.h",
@@ -1286,6 +1289,7 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPhotoRules.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1373,9 +1377,11 @@
     "nano:NanoLaunchCommit.h",
     "nano:NanoLowMem.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3Particles.h",
+    "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
@@ -2424,6 +2430,11 @@
     "nano:NanoSearchHome.h"
    ]
   },
+  "NanoSettingRows.h": {
+   "includes": [
+    "nano:NanoSwapPlan.h"
+   ]
+  },
   "NanoSetupRules.h": {
    "includes": [
     "nano:platform/seams/SetupInstall.h"
@@ -3129,9 +3140,12 @@
   "platform/firmware/OverlayLayerSf.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
+    "nano:NanoOverlayRaise.h",
     "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/StrongPointer.h",
+    "shim:compat/include/utils/SystemClock.h",
     "stub:compat/stubs/include/android/native_window.h",
     "stub:compat/stubs/include/gui/LayerState.h",
     "stub:compat/stubs/include/gui/Surface.h",
@@ -3942,6 +3956,19 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/CardFiles.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoPrompt.h",
+    "nano:platform/linux/CardFiles.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/CardFiles.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/linux/Clock.cpp": {
    "includes": [
     "nano:platform/linux/SysSeams.h",
@@ -4185,6 +4212,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOrientToken.h",
     "nano:NanoPkgList.h",
+    "nano:NanoPrompt.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoSearchEngines.h",
@@ -4207,6 +4235,7 @@
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",
+    "nano:platform/linux/CardFiles.h",
     "nano:platform/linux/ControlKeys.h"
    ]
   },
@@ -4281,6 +4310,7 @@
   "platform/linux/OverlayLayer.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoCanvasTurn.h",
     "nano:NanoOrientToken.h",
     "nano:NanoPlatform.h",
@@ -4368,6 +4398,7 @@
   "platform/linux/Screenshot.cpp": {
    "includes": [
     "lib:libpng:png.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/Screenshot.h",
     "shim:compat/include/log/log.h"
    ]
@@ -5207,6 +5238,12 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/cardfiles_test.cpp": {
+   "includes": [
+    "missing:CardFiles.h",
+    "missing:compat_test_util.h"
+   ]
+  },
   "platform/linux/tests/controlcenter_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5387,6 +5424,7 @@
     "nano:NanoKeepRule.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPrompt.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -7320,6 +7358,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoMenuBackdrop.h"
+   ]
+  },
+  "test/unit/NanoMenuMemory_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuMemory.h"
    ]
   },
   "test/unit/NanoMenuSounds_test.cpp": {
@@ -9421,15 +9465,22 @@
    ],
    "needs": {
     "lib:egl": [
-     "EGL/egl.h"
+     "EGL/egl.h",
+     "EGL/eglext.h"
     ],
     "lib:freetype": [
      "ft2build.h"
     ],
     "lib:gles": [
-     "GLES2/gl2.h"
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
     ],
     "stub": [
+     "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
      "binder/IBinder.h",
@@ -11838,6 +11889,12 @@
    "needs": {}
   },
   "test/unit/NanoMenuBackdrop_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMenuMemory_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

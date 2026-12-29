@@ -304,7 +304,7 @@ bool NanoMenu::iconTexMake(iconlater::Make make, GLuint* first, GLuint* second) 
     *first = uploadRGBA(kClear, 1, 1);
     if (second) *second = uploadRGBA(kClear, 1, 1);
     mIconLater.add(*first, second ? *second : 0, std::move(make));
-    mIconLater.start();
+    if (!mOverlayMode) mIconLater.start();   // behind an app they are made one by one (overlayAheadPart)
     return true;
 }
 
@@ -1510,6 +1510,8 @@ void NanoMenu::drawGlassIcon(GLuint nmapTex, float x, float y, float w, float h,
     if (!mIconGlassReady || nmapTex == 0) return;
     GLuint bgTex = ps3bg::workTex();
     if (bgTex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(nmapTex);
 
     // device px -> NDC (pre-rotation logical), matching drawIconTex.

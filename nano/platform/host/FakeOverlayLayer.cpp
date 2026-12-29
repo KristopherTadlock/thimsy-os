@@ -81,7 +81,18 @@ bool available() { return nanohost::gOverlayLayerAvailable; }
 
 bool needsComposer() { return false; }   // as Linux
 
-AppBehind appBehind() { return AppBehind::NotAsked; }   // as Android: the scenarios' raises build as before
+// As Android: the scenarios' raises build as before. sys.thimsy.host.overlay_app_up 1: a platform that has the
+// menu built behind the app, whose picture is up.
+AppBehind appBehind() {
+    return property_get_bool("sys.thimsy.host.overlay_app_up", false) ? AppBehind::Up : AppBehind::NotAsked;
+}
+
+// With that, as Linux; sys.thimsy.host.overlay_stays 1: as Android, whose overlay lives across launches.
+bool endsWithApp() {
+    return appBehind() != AppBehind::NotAsked && !property_get_bool("sys.thimsy.host.overlay_stays", false);
+}
+
+PressKeys pressKeys() { return {"sys.thimsy.padd.fn", "sys.thimsy.padd.fn_hold"}; }   // as Linux
 
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;

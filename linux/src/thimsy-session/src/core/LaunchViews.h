@@ -119,7 +119,7 @@ struct LaunchDrive {
     // cannot be mapped twice, so the view is made from a second mount of the device.
     bool mapped = false;
 };
-// The drives mounted directly under /storage, from mountinfo: ext2/3/4, vfat and exfat. The topmost
+// The drives mounted directly under /storage, from mountinfo: ext2/3/4, vfat, exfat and ntfs. The topmost
 // mount at a path counts. A folder the plan has a view of is not a drive, whatever is mounted there:
 // the ports folder may be an image file's (OA-55 Q22), and a drive's view lets no program run.
 // Network shares are not here: they are open to group library as they are.

@@ -1104,7 +1104,7 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 |---|---|---|
 | RetroArch | RetroArch's system folder (system_directory in retroarch.cfg; by default Internal storage/RetroArch/system) | microSD card/emulator_config/retroarch/system |
 | ARMSX2 | Internal storage/Android/data/com.armsx2/files/bios | unchanged (the BIOS stays on internal storage) |
-| YabaSanshiro 2 | YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting | unchanged |
+| YabaSanshiro 2 | YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: emulator_config/yabasanshiro2/bios on the card, with no card /storage/.config/yabasanshiro2/bios) and its BIOS setting | unchanged |
 | Dolphin | Internal storage/Android/data/org.dolphinemu.dolphinemu/files/GC | microSD card/emulator_config/dolphin/GC (the GC folder becomes a link to it) |
 | Flycast | Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data) | microSD card/emulator_config/flycast/data |
 | M64Plus FZ | Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting) | unchanged |

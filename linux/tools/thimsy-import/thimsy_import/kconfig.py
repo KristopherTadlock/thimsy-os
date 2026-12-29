@@ -11,7 +11,8 @@ The base config is ROCKNIX's file as kernel_config_path() (config/functions) fin
 The conformance check merges the base config and Thimsy's fragments the way
 merge_config.sh does (a later value wins) and compares the result with the Thimsy-critical
 options of kernel-critical.conf and kernel-critical.d/*.conf. Thimsy's fragments are
-board/<family>/linux.d/*.fragment in name order (CU-REG-BUILD: a package adds its kernel
+board/common/linux.d/*.fragment (every board's, CU-MEMORY), then
+board/<family>/linux.d/*.fragment, each in name order (CU-REG-BUILD: a package adds its kernel
 options as its own file there, and a critical one as its own kernel-critical.d/<name>.conf). It is a text merge: Kconfig dependencies resolved later by
 olddefconfig are not modelled, so it catches a flipped option, not an unmet dependency.
 """

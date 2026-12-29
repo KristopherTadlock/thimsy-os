@@ -60,7 +60,7 @@ thimsy_tool SPLASH thimsy-splash
 thimsy_tool READAHEAD thimsy-readahead
 
 # Tunables; /etc/thimsy/init.conf may override them.
-THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
+THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev,resuid=1000
 THIMSY_GAMES_NAME=games
 THIMSY_GAMES_LABEL=THIMSY
 THIMSY_GAMES_MIN_MIB=64
@@ -82,9 +82,8 @@ fi
 THIMSY_CONFIG=$R/storage/.config/thimsy
 # Root's own folder in it (0700, S00base's config_names, as wifi/ and
 # bluetooth/): names root makes and removes again while Nano runs, which
-# S00base therefore cannot make before Nano and keep -- D15swap's swap
-# file and size, D20sound's state (alsactl writes STATE.new beside it),
-# D62fwcheck's temporary file and key. In the config folder itself
+# S00base therefore cannot make before Nano and keep -- D20sound's state
+# (alsactl writes STATE.new beside it), D62fwcheck's temporary file and key. In the config folder itself
 # (1770) nano could plant a link or a FIFO under such a name between
 # its removal and its making, and a noclobber create does not refuse
 # either: ash stats through the link and opens a FIFO's target, which

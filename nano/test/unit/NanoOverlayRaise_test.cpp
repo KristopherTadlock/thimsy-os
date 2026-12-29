@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "NanoOverlayRaise.h"
 
 using namespace android::overlayraise;
@@ -109,6 +111,62 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_TRUE(Ahead::keep(1200));
     EXPECT_FALSE(Ahead::keep(150));
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
+}
+
+// The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
+TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
+    Ahead a;
+    long mb = Ahead::kSmallMb - 1;
+    int asked = 0;
+    const auto ram = [&] { asked++; return mb; };
+    a.next(0, true, true, ram, true);
+    EXPECT_EQ(a.next(2000, true, true, ram, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(2000, true, 250, true), 250);                          // not kept awake for it
+    mb = Ahead::kSmallMb;
+    EXPECT_EQ(a.next(3000, true, true, ram, true), Ahead::Do::Nothing);       // looked at every 5 s
+    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
+    EXPECT_EQ(asked, 2);
+    a.ran(7000, 7008);
+    EXPECT_EQ(a.waitMs(7008, true, 250, true), Ahead::kRestMs);
+    mb = 20;                                                                  // the game takes the RAM meanwhile
+    EXPECT_EQ(a.next(20000, true, true, ram, true), Ahead::Do::Part);
+    // Built: the rest waits for more, and too little gives the rest back, once.
+    EXPECT_TRUE(a.busy(true, false));                                         // not asked yet whether there is room
+    EXPECT_FALSE(a.busy(false, false));
+    mb = Ahead::kSmallMb;
+    EXPECT_EQ(a.next(21000, true, true, ram), Ahead::Do::Nothing);
+    EXPECT_FALSE(a.busy(true, false));
+    mb = Ahead::kBuildMb;
+    EXPECT_EQ(a.next(21000 + Ahead::kRamCheckKeptMs, true, true, ram), Ahead::Do::Part);
+    EXPECT_TRUE(a.busy(true, false));
+    mb = Ahead::kDropMb - 1;
+    EXPECT_EQ(a.next(40000, true, true, ram), Ahead::Do::Drop);
+    EXPECT_FALSE(a.busy(true, false));
+    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);
+    // The picture is drawn again (another look, the memory kept): that is the small set's, after a Drop too.
+    EXPECT_EQ(a.next(60001, true, true, ram, true), Ahead::Do::Part);
+}
+
+TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
+    android::overlayraise::FocusedFor f;
+    const int k = android::overlayraise::FocusedFor::kPictureMs;
+    EXPECT_FALSE(f.up(1000, ""));
+    EXPECT_FALSE(f.up(1000 + k, ""));                    // the home, however long
+    EXPECT_FALSE(f.up(20000, "org.a"));
+    EXPECT_FALSE(f.up(20000 + k - 1, "org.a"));
+    EXPECT_TRUE(f.up(20000 + k, "org.a"));
+    EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
+    EXPECT_FALSE(f.up(20002 + k, "org.a"));
+    EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
+}
+
+TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {
+    using android::overlayraise::lookHasNoWave;
+    EXPECT_FALSE(lookHasNoWave(false, false, false, false));   // the XMB
+    EXPECT_TRUE(lookHasNoWave(true, false, false, false));
+    EXPECT_TRUE(lookHasNoWave(false, true, false, false));     // ES-DE, whose Quick Menu is Minima's
+    EXPECT_TRUE(lookHasNoWave(false, false, true, false));
+    EXPECT_FALSE(lookHasNoWave(true, false, false, true));     // the DSi look
 }
 
 // The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay), which it
@@ -226,4 +284,152 @@ TEST(OverlayRaise, TheMapAloneDrawsNoScrimWave) {
     EXPECT_FALSE(scrimWave(false, false, false));
     EXPECT_FALSE(scrimWave(true, false, true));    // ps3bg::render would init it, unfrozen, for nothing
     EXPECT_FALSE(scrimWave(true, true, true));
+}
+
+// The owner, 2026-12-28: "Keep the fade in short". Over a game alone; the home's entrance stays.
+TEST(OverlayFade, ShortOverAnApp) {
+    EXPECT_EQ(fadeMs(true, -1), 150);        // nothing set
+    EXPECT_EQ(fadeMs(true, 520), 520);       // the look before it back
+    EXPECT_EQ(fadeMs(true, 0), 0);
+    EXPECT_EQ(fadeMs(true, 90000), kFadeMostMs);
+}
+
+TEST(OverlayFade, TheHomeKeepsItsEntrance) {
+    EXPECT_EQ(fadeMs(false, -1), 520);
+    EXPECT_EQ(fadeMs(false, 0), 520);        // the setting is for over an app
+}
+
+// The Quick Menu over a game waited for lists it does not show: after a minute the folders of every system
+// were looked for again before its first frame. They are read behind the picture, a step in each frame.
+TEST(LateLists, AStepInEachFrameOnceThePictureIsUpAndFadedIn) {
+    using S = LateLists::Step;
+    LateLists l;
+    EXPECT_FALSE(l.pending());                                               // never raised
+    EXPECT_EQ(l.now(true, 5, false, false), LateLists::Do::Nothing);
+    l.arm();
+    EXPECT_EQ(l.now(true, 0, false, false), LateLists::Do::Nothing);         // no picture yet
+    EXPECT_EQ(l.now(true, 1, true, false), LateLists::Do::Nothing);          // it fades in
+    std::vector<S> order;
+    for (int frame = 2; l.pending() && frame < 50; frame++) {
+        ASSERT_EQ(l.now(true, frame, false, false), LateLists::Do::Step);
+        order.push_back(l.step());
+        l.ran(l.step() == S::Folders && order.size() < 4);                   // the folders take three parts
+    }
+    EXPECT_EQ(order, (std::vector<S>{S::Edits, S::Folders, S::Folders, S::Folders, S::Store, S::ThemeSet,
+                                     S::Collections, S::Flags}));
+    l.ran(false);                                                            // nothing after the last
+    EXPECT_EQ(l.step(), S::Done);
+}
+
+TEST(LateLists, AllAtOnceWhereGamesAreShown) {
+    LateLists l;
+    l.arm();
+    EXPECT_EQ(l.now(true, 0, false, true), LateLists::Do::All);              // raised into a game list
+    EXPECT_EQ(l.now(true, 3, true, true), LateLists::Do::All);               // left the menu while it fades in
+    EXPECT_EQ(l.now(false, 3, false, true), LateLists::Do::Nothing);         // not up
+}
+
+TEST(LateLists, AMenuClosedEarlyStartsAgainAtTheNextRaise) {
+    LateLists l;
+    l.arm();
+    l.ran(false);
+    l.ran(false);
+    ASSERT_EQ(l.step(), LateLists::Step::Store);
+    EXPECT_EQ(l.now(false, 9, false, false), LateLists::Do::Nothing);        // hidden: nothing goes on behind the game
+    EXPECT_TRUE(l.pending());
+    l.arm();
+    EXPECT_EQ(l.step(), LateLists::Step::Edits);
+}
+
+namespace {
+long long gNow = 0;
+long long testClock() { return gNow; }
+
+// A picture of n things, each taking `cost` ms the first time it is drawn; what was drawn, part by part.
+std::vector<std::vector<int>> rehearse(Rehearsal& r, int n, int budgetMs, int cost) {
+    std::vector<std::vector<int>> parts;
+    bool more = true;
+    for (int part = 0; more && part < 1000; part++) {
+        r.begin(part, testClock, budgetMs);
+        parts.emplace_back();
+        for (int i = 0; i < n; i++) {
+            const Rehearsal::Share share(r);
+            if (!share) continue;
+            gNow += cost;
+            parts.back().push_back(i);
+        }
+        more = r.end();
+    }
+    return parts;
+}
+}  // namespace
+
+// The Quick Menu's first picture (28 to 63 ms on the RG ARC-D) is drawn once behind the game, in parts.
+TEST(Rehearsal, EachThingIsDrawnOnceAndNoPartGoesOnPastItsTime) {
+    Rehearsal r;
+    using P = std::vector<std::vector<int>>;
+    EXPECT_EQ(rehearse(r, 7, 8, 3), (P{{0, 1, 2}, {3, 4, 5}, {6}}));         // 0, 3 and 6 ms: begun within 8
+    EXPECT_EQ(r.drawn(), 7);
+    EXPECT_FALSE(r.on());
+    EXPECT_EQ(rehearse(r, 3, 8, 0), (P{{0, 1, 2}}));                         // again, from the start
+    EXPECT_EQ(rehearse(r, 0, 8, 3), (P{{}}));                                // an empty menu
+}
+
+TEST(Rehearsal, AThingLongerThanAPartStillGetsDone) {
+    Rehearsal r;
+    using P = std::vector<std::vector<int>>;
+    EXPECT_EQ(rehearse(r, 3, 8, 40), (P{{0}, {1}, {2}}));
+}
+
+TEST(Rehearsal, TheTimeRunsFromThePartsOwnFirstThing) {
+    Rehearsal r;
+    r.begin(0, testClock, 8);
+    gNow += 100;   // the layout before it
+    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
+    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
+    gNow += 8;
+    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }
+    gNow -= 8;
+    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }                  // and nothing after the first left out
+    EXPECT_TRUE(r.end());
+}
+
+// A glowing label draws its text itself: one thing, or the parts would count differently.
+TEST(Rehearsal, WhatAThingDrawsItselfCountsAsIt) {
+    Rehearsal r;
+    for (int part = 0; part < 2; part++) {
+        r.begin(part, testClock, 8);
+        for (int i = 0; i < 2; i++) {
+            const Rehearsal::Share label(r);
+            EXPECT_EQ((bool)label, i == part) << part << i;
+            if (!label) continue;
+            gNow += 9;
+            const Rehearsal::Share text(r);
+            EXPECT_TRUE((bool)text);
+        }
+        EXPECT_EQ(r.end(), part == 0);
+    }
+    EXPECT_EQ(r.drawn(), 2);
+}
+
+TEST(Rehearsal, OutsideItEverythingIsDrawn) {
+    Rehearsal r;
+    for (int i = 0; i < 3; i++) {
+        const Rehearsal::Share s(r);
+        EXPECT_TRUE((bool)s);
+    }
+    EXPECT_EQ(r.drawn(), 0);
+}
+
+TEST(Rehearsal, APictureThatNeverEndsTheSameWayIsLeft) {
+    Rehearsal r;
+    EXPECT_EQ((int)rehearse(r, 5000, 8, 20).size(), Rehearsal::kMostParts);
+}
+
+TEST(Rehearsal, AgainOnlyForAnotherLook) {
+    EXPECT_FALSE(rehearseAgain(true, true, "xmb en", "xmb en"));
+    EXPECT_TRUE(rehearseAgain(true, true, "xmb en", "xmb de"));              // the language changed
+    EXPECT_TRUE(rehearseAgain(true, true, "", "xmb en"));                    // built, and never drawn
+    EXPECT_FALSE(rehearseAgain(false, true, "", "xmb en"));                  // the build comes first, and ends with it
+    EXPECT_FALSE(rehearseAgain(true, false, "", "xmb en"));                  // given back: the next raise loads it
 }

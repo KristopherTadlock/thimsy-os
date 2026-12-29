@@ -22,6 +22,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <algorithm>
 #include <map>
@@ -36,7 +37,8 @@ namespace nanom3u {
 
 // One change to a playlist, by full path. Making one again that is in the file already changes nothing.
 struct Edit {
-    enum class Kind { Add = 0, Remove = 1, Move = 2 };
+    // Make: a playlist made in Nano, whose file is not there yet (NanoM3uFile.h makes it); no change else.
+    enum class Kind { Add = 0, Remove = 1, Move = 2, Make = 3 };
     Kind kind = Kind::Add;
     std::string file;
     std::string other;   // Move: the entry it changes places with
@@ -113,6 +115,7 @@ public:
     // Makes the change. false: a name this format cannot hold (one with a line break). An entry to remove
     // or move that is not there any more is no failure.
     bool apply(const Edit& e) {
+        if (e.kind == Edit::Kind::Make) return true;
         const size_t at = find(e.file, 0, 1);
         if (e.kind == Edit::Kind::Add) return at != kNone || add(e.file);
         if (at == kNone) return true;
@@ -350,6 +353,96 @@ bool mergeScan(std::vector<P>* now, std::vector<P> found, uint64_t scanSeq,
     }
     *now = std::move(merged);
     return differs;
+}
+
+// ---- The playlists made in Nano (LIBRARY-FORMAT.md 4.22) ----
+
+// Their folder on a card. Everything in it is a playlist, also one whose songs are all on another device.
+constexpr const char* kCardFolder = "Thimsy/playlists/";
+
+inline bool inCardFolder(const std::string& path) {
+    const std::string dir = folderOf(path), tail = std::string("/") + kCardFolder;
+    return dir.size() > tail.size() && dir.compare(dir.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// The name as a file on any card can have it: exFAT and FAT forbid some characters and a dot or space at the
+// end, and no scan reads a name that begins with a dot. Cut to maxBytes between two characters.
+inline std::string fileNameFor(const std::string& name, size_t maxBytes = 120) {
+    std::string s;
+    for (const char c : name)
+        s += (unsigned char)c < 0x20 || c == 0x7f || strchr("\"*/:<>?\\|", c) != nullptr ? '_' : c;
+    s.erase(0, s.find_first_not_of(' '));
+    if (!s.empty() && s[0] == '.') s[0] = '_';
+    if (s.size() > maxBytes) {
+        size_t end = maxBytes;
+        while (end > 0 && ((unsigned char)s[end] & 0xC0) == 0x80) end--;
+        s.resize(end);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
+    return s.empty() ? "Playlist" : s;
+}
+
+// Names on a card that differ only in case are one file.
+inline bool sameFileName(const std::string& a, const std::string& b) {
+    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+                                              [&low](char x, char y) { return low(x) == low(y); });
+}
+
+// Gives the playlist made in Nano the file folder/name.m3u8, which its unsaved changes make with its songs.
+template <typename P>
+void giveFile(P* p, const std::string& folder, const std::string& name, uint64_t* seq) {
+    p->name = name;
+    p->m3uPath = folder + name + ".m3u8";
+    Edit make;
+    make.kind = Edit::Kind::Make;
+    make.seq = ++*seq;
+    p->unsaved.assign(1, make);
+    for (const std::string& f : p->files) {
+        Edit e;
+        e.file = f;
+        e.seq = ++*seq;
+        p->unsaved.push_back(e);
+    }
+    p->editSeq = *seq;
+}
+
+// Playlists kept on the device until now go to folder, which was scanned: where the card has one of that name
+// it stays, and the device's becomes "<name> (<device>)" (OA-64 A29). One the card has with all of its songs
+// is there already, from a move that a power cut kept Nano from noting. True when anything changed.
+template <typename P>
+bool moveToFolder(std::vector<P>* lists, const std::string& folder, const std::string& device, uint64_t* seq) {
+    const auto holder = [lists, &folder](const std::string& name) -> const P* {
+        for (const P& p : *lists)
+            if (sameFileName(p.m3uPath, folder + name + ".m3u8") || sameFileName(p.m3uPath, folder + name + ".m3u"))
+                return &p;
+        return nullptr;
+    };
+    bool changed = false;
+    for (size_t i = 0; i < lists->size();) {
+        P& p = (*lists)[i];
+        if (!p.m3uPath.empty()) {
+            i++;
+            continue;
+        }
+        changed = true;
+        std::string name = fileNameFor(p.name);
+        if (const P* there = holder(name)) {
+            const std::vector<std::string>& has = there->files;
+            if (std::all_of(p.files.begin(), p.files.end(), [&has](const std::string& f) {
+                    return std::find(has.begin(), has.end(), f) != has.end();
+                })) {
+                lists->erase(lists->begin() + (ptrdiff_t)i);
+                continue;
+            }
+            const std::string base = device.empty() ? name : name + " (" + fileNameFor(device, 60) + ")";
+            name = base;
+            for (int n = 2; holder(name) != nullptr; n++) name = base + " " + std::to_string(n);
+        }
+        giveFile(&p, folder, name, seq);
+        i++;
+    }
+    return changed;
 }
 
 }  // namespace nanom3u

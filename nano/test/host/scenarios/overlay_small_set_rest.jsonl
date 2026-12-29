@@ -1,0 +1,12 @@
+# CU-QUICK-RAISE-4: with room the rest follows the small set; when the RAM runs short it alone is given back, and the menu
+# still opens. Applications, whose icons went, open too: they come as they are drawn.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_app_up": "1", "sys.gammaos.nano.raise_ram": "900"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}}, "within_ms": 120000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_rest", "value": "built"}, "none": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 240000}
+{"set_prop": {"sys.gammaos.nano.raise_ram": "100"}}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_rest", "value": "given back"}}, "within_ms": 15000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"wait_ms": 1500}
+{"quit": true}

@@ -967,10 +967,10 @@ index 00000000000..0b404537a07
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..f82ae488d76
+index 00000000000..08e13eb789f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,750 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -1178,6 +1178,81 @@ index 00000000000..f82ae488d76
 +    EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
 +}
 +
++// CU-CARD-FILES: what an emulator keeps on the card.
++std::string withShared(const std::string& entries, const std::string& folder = "ppsspp",
++                       const std::string& home = "/storage/.config/ppsspp") {
++    return R"({"schema": 1, "id": "ppsspp", "name": "P", "kind": "standalone", "systems": ["psp"],
++      "config": {"home": ")" + home + R"("},)" +
++           (folder.empty() ? "" : R"("storage": {"card_folder": ")" + folder + R"("},)") + R"("files": {"shared": [)" +
++           entries + R"(]}, "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})";
++}
++
++TEST(NanoEmuDefs, ReadsWhatGoesOnTheCard) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withShared(R"(
++        {"base": "config", "rel": "PSP/SAVEDATA", "class": "saves", "unit": "folder"},
++        {"base": "share", "rel": "data", "card": "data", "class": "bios", "point": "none"},
++        {"base": "share", "rel": "", "card": "data", "class": "saves"},
++        {"base": "config", "rel": "*.ram", "class": "saves", "point": "none"})"),
++                            defs::Origin::Image, &d, &error))
++            << error;
++    EXPECT_EQ("ppsspp", d.cardFolder);
++    ASSERT_EQ(4u, d.shared.size());
++    EXPECT_EQ("/storage/.config/ppsspp/PSP/SAVEDATA", d.shared[0].local);
++    EXPECT_EQ("PSP/SAVEDATA", d.shared[0].card);   // the same path on the card unless it says another
++    EXPECT_TRUE(d.shared[0].link && d.shared[0].whole);
++    EXPECT_EQ("/storage/.local/share/ppsspp/data", d.shared[1].local);
++    EXPECT_FALSE(d.shared[1].link || d.shared[1].whole);
++    EXPECT_EQ("/storage/.local/share/ppsspp", d.shared[2].local);   // the folder itself
++    EXPECT_EQ("data", d.shared[2].card);
++    EXPECT_EQ("/storage/.config/ppsspp", d.shared[3].local);
++    EXPECT_EQ("", d.shared[3].card);
++    EXPECT_EQ("*.ram", d.shared[3].pattern);
++}
++
++TEST(NanoEmuDefs, RefusesAFolderThatIsNotTheEmulatorsToMove) {
++    const char* good = R"({"base": "config", "rel": "saves", "class": "saves"})";
++    EXPECT_EQ("(accepted)", refusal(withShared(good)));
++    EXPECT_NE("(accepted)", refusal(withShared(good, "")));           // no folder on the card
++    EXPECT_NE("(accepted)", refusal(withShared(good, "PSP")));        // exFAT ignores case: one spelling
++    EXPECT_NE("(accepted)", refusal(withShared(good, "../psp")));
++    EXPECT_NE("(accepted)", refusal(withShared(good, "ppsspp", "/storage/ports")));   // not a settings folder
++    EXPECT_NE("(accepted)", refusal(withShared("")));
++    EXPECT_NE("(accepted)", refusal(withShared(std::string(good) + "," + good)));     // twice
++    for (const char* entry : {
++                 R"({"base": "config", "rel": "../other", "class": "saves"})",
++                 R"({"base": "config", "rel": "/etc", "class": "saves"})",
++                 R"({"base": "config", "rel": "a/../../b", "class": "saves"})",
++                 R"({"base": "config", "rel": "", "class": "saves"})",   // the settings folder itself as a link
++                 R"({"base": "share", "rel": "", "class": "saves"})",    // the card's folder itself must be said
++                 R"({"base": "home", "rel": "saves", "class": "saves"})",
++                 R"({"base": "config", "rel": "saves"})",
++                 R"({"base": "config", "rel": "saves", "class": "settings"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "game"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "point": "ini"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "folder", "point": "none"})",
++                 R"({"base": "config", "rel": "*.ram", "class": "saves"})",   // files cannot be one link
++                 R"({"base": "config", "rel": "a*/b", "class": "saves", "point": "none"})",
++                 R"({"base": "config", "rel": "*.*", "class": "saves", "point": "none"})",
++                 R"({"base": "config", "rel": "saves", "card": "../up", "class": "saves"})",
++                 R"({"base": "config", "rel": "saves", "class": "saves", "owner": "nano"})"})
++        EXPECT_NE("(accepted)", refusal(withShared(entry))) << entry;
++}
++
++// Nano moves and deletes what these name, so a user's definition cannot; it works without.
++TEST(NanoEmuDefs, AUsersDefinitionMovesNothingToTheCard) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(withShared(R"({"base": "config", "rel": "saves", "class": "saves"})"), defs::Origin::User, &d,
++                            &error))
++            << error;
++    EXPECT_TRUE(d.cardFolder.empty() && d.shared.empty());
++    ASSERT_EQ(2u, d.notes.size());
++    EXPECT_NE(std::string::npos, d.notes[0].find("\"storage\""));
++    EXPECT_NE(std::string::npos, d.notes[1].find("\"files\""));
++}
++
 +// Flycast's (CU-CLOSE58-1): Close Game asks the program to end and waits for it.
 +TEST(NanoEmuDefs, ACleanCloseIsRead) {
 +    defs::Definition d;
@@ -1344,6 +1419,33 @@ index 00000000000..f82ae488d76
 +    EXPECT_EQ("Mine", r.defs[0].name);
 +    EXPECT_TRUE(r.errors.empty());
 +    EXPECT_TRUE(says(r.notes, "unknown key \"colour\""));   // a replacement's notes are kept too
++}
++
++// The user's own build of a shipped emulator keeps its saves on the card while it uses the same settings
++// folder; one with a folder of its own has nothing there (CU-CARD-FILES).
++TEST(NanoEmuDefs, AReplacementKeepsTheSavesOnTheCard) {
++    nanotest::TempDir dir("emudefs");
++    ASSERT_FALSE(dir.path().empty());
++    const std::string root = dir.path();
++    ASSERT_TRUE(mkdirs(root + defs::kImageDir) && mkdirs(root + kUserDir) && mkdirs(root + "/usr/bin"));
++    ASSERT_TRUE(writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0755));
++    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json",
++                          withShared(R"({"base": "config", "rel": "PSP/SAVEDATA", "class": "saves"})")));
++    defs::LoadOptions o;
++    o.root = root;
++    o.userDirs = {kUserDir};
++    for (const char* home : {"/storage/.config/ppsspp", "/storage/.config/my-ppsspp"}) {
++        ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json",
++                              std::string(R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone",
++          "systems": ["psp"], "config": {"home": ")") + home + R"("},
++          "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})"));
++        const defs::LoadResult r = defs::load(o);
++        ASSERT_EQ(1u, r.defs.size());
++        EXPECT_EQ("Mine", r.defs[0].name);
++        const bool same = std::string(home) == "/storage/.config/ppsspp";
++        EXPECT_EQ(same ? 1u : 0u, r.defs[0].shared.size()) << home;
++        EXPECT_EQ(same ? "ppsspp" : "", r.defs[0].cardFolder) << home;
++    }
 +}
 +
 +// PR 160: what a user's definition says to no effect is said in the log.
@@ -1621,10 +1723,10 @@ index 00000000000..f82ae488d76
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..94585b2460f
+index 00000000000..20033d82c19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,1300 @@
+@@ -0,0 +1,1302 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -1779,6 +1881,8 @@ index 00000000000..94585b2460f
 +TEST(EmuSync, VolumeIds) {
 +    EXPECT_TRUE(emusync::isVolumeId("1A2B-3C4D"));
 +    EXPECT_TRUE(emusync::isVolumeId("0123456789abcdef0123456789ABCDEF"));
++    EXPECT_TRUE(emusync::isVolumeId("01D7A5B2C3E4F506"));   // NTFS
++    EXPECT_FALSE(emusync::isVolumeId("01D7A5B2C3E4F50G"));
 +    EXPECT_FALSE(emusync::isVolumeId("emulated"));
 +    EXPECT_FALSE(emusync::isVolumeId("primary"));
 +    EXPECT_FALSE(emusync::isVolumeId("1A2B3C4D"));
@@ -12025,10 +12129,10 @@ index 00000000000..30ad197bcea
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp
 new file mode 100644
-index 00000000000..3f769ea3317
+index 00000000000..03308afe49d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM3u_test.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,547 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12072,6 +12176,10 @@ index 00000000000..3f769ea3317
 +using android::nanom3u::removeFile;
 +using android::nanom3u::settle;
 +using android::nanom3u::Written;
++using android::nanom3u::fileNameFor;
++using android::nanom3u::giveFile;
++using android::nanom3u::inCardFolder;
++using android::nanom3u::moveToFolder;
 +
 +namespace {
 +
@@ -12151,6 +12259,7 @@ index 00000000000..3f769ea3317
 +
 +// NanoMenu::MusicPlaylist, as far as a scan's results go.
 +struct List {
++    std::string name;
 +    std::string m3uPath;
 +    std::vector<std::string> files;
 +    std::vector<Edit> unsaved;
@@ -12466,6 +12575,110 @@ index 00000000000..3f769ea3317
 +    EXPECT_EQ(1u, now[0].unsaved.size());
 +    EXPECT_TRUE(now[0].saveFailed && now[0].saveTold);   // not told again at each scan
 +    EXPECT_EQ(1u, now[1].unsaved.size());
++}
++
++// ---- Playlists made in Nano go on the card (LIBRARY-FORMAT.md 4.22) ----
++
++namespace {
++const char* const kLists = "/storage/1234-ABCD/Thimsy/playlists/";
++
++List madeInNano(const std::string& name, const std::vector<std::string>& files) {
++    List l;
++    l.name = name;
++    l.files = files;
++    return l;
++}
++List onCard(const std::string& name, const std::vector<std::string>& files) {
++    List l = madeInNano(name, files);
++    l.m3uPath = std::string(kLists) + name + ".m3u8";
++    return l;
++}
++}  // namespace
++
++TEST(M3uCard, ANameIsOneEveryCardCanHave) {
++    EXPECT_EQ("Road Trip", fileNameFor("Road Trip"));
++    EXPECT_EQ("AC_DC_ best_", fileNameFor("AC/DC: best?"));
++    EXPECT_EQ("_hidden", fileNameFor(".hidden"));
++    EXPECT_EQ("a", fileNameFor("  a. . "));
++    EXPECT_EQ("Playlist", fileNameFor(""));
++    EXPECT_EQ("a_b", fileNameFor("a\nb"));
++    // Cut between two characters: 100 of three bytes each.
++    std::string kana;
++    for (int i = 0; i < 100; i++) kana += "\xE3\x81\x82";
++    EXPECT_EQ(120u, fileNameFor(kana).size());
++    EXPECT_EQ(117u, fileNameFor(kana, 119).size());
++}
++
++TEST(M3uCard, TheDevicesPlaylistsGoToTheCardWithTheirSongs) {
++    std::vector<List> lists = {madeInNano("Mix", {song("a.mp3"), "/storage/emulated/0/Music/b.mp3"}),
++                               listOf(kList, {song("a.mp3")}), madeInNano("Empty", {})};
++    uint64_t seq = 7;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    EXPECT_EQ((std::vector<std::string>{std::string(kLists) + "Mix.m3u8", kList, std::string(kLists) + "Empty.m3u8"}),
++              pathsOf(lists));
++    EXPECT_EQ((std::vector<uint64_t>{8, 9, 10}), numbersOf(lists[0].unsaved));
++    EXPECT_EQ(Edit::Kind::Make, lists[0].unsaved[0].kind);
++    EXPECT_EQ(10u, lists[0].editSeq);   // a scan that runs now does not take it away
++    EXPECT_EQ(11u, seq);
++    EXPECT_FALSE(moveToFolder(&lists, kLists, "RG Cube", &seq));   // once
++}
++
++TEST(M3uCard, ANameTheCardHasGetsTheDevicesBehindIt) {
++    std::vector<List> lists = {onCard("mix", {song("x.mp3")}), madeInNano("Mix", {song("a.mp3")}),
++                               onCard("Mix (RG Cube)", {song("y.mp3")})};
++    uint64_t seq = 0;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    ASSERT_EQ(3u, lists.size());
++    EXPECT_EQ(std::vector<std::string>{song("x.mp3")}, lists[0].files);
++    EXPECT_EQ("Mix (RG Cube) 2", lists[1].name);
++    EXPECT_EQ(std::string(kLists) + "Mix (RG Cube) 2.m3u8", lists[1].m3uPath);
++}
++
++// The power went after the file was written and before nano_music.json said so.
++TEST(M3uCard, APlaylistThatIsThereAlreadyIsNotMadeTwice) {
++    std::vector<List> lists = {onCard("Mix", {song("a.mp3"), song("b.mp3")}), madeInNano("Mix", {song("a.mp3")})};
++    uint64_t seq = 0;
++    EXPECT_TRUE(moveToFolder(&lists, kLists, "RG Cube", &seq));
++    EXPECT_EQ(1u, lists.size());
++}
++
++TEST(M3uCard, TheFileIsMadeOnACardThatIsIn) {
++    const nanotest::TempDir card("m3u");
++    const std::string folder = card / "Thimsy/playlists/";
++    List l = madeInNano("Mix", {card / "Music/a.mp3", "/elsewhere/b.mp3"});
++    uint64_t seq = 0;
++    giveFile(&l, folder, "Mix", &seq);
++    std::vector<Edit> left;
++    const auto in = [&card](const std::string& dir) { return dir == card.path(); };
++    // A folder of a card that is out is on the device: nothing is made in it.
++    EXPECT_EQ(ENXIO, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left));
++    EXPECT_EQ(0, filesIn(card.path()));
++    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, l.unsaved, &left, nullptr, in));
++    EXPECT_TRUE(left.empty());
++    // From the playlist's own folder, so the other device finds the song wherever it mounts the card.
++    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n", slurp(l.m3uPath));
++    EXPECT_EQ(1, filesIn(folder));   // no temporary file
++    // One the card had meanwhile keeps its songs.
++    ASSERT_EQ(0, android::nanom3u::writeEdits(l.m3uPath, {l.unsaved[0], add(card / "Music/c.mp3")}, &left, nullptr, in));
++    EXPECT_EQ("#EXTM3U\n../../Music/a.mp3\n/elsewhere/b.mp3\n../../Music/c.mp3\n", slurp(l.m3uPath));
++    // Deleted by another program: a later change does not make it again.
++    ASSERT_EQ(0, unlink(l.m3uPath.c_str()));
++    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(l.m3uPath, {add(card / "Music/c.mp3")}, &left, nullptr, in));
++}
++
++TEST(M3uCard, NothingIsMadeBehindALinkOrElsewhere) {
++    const nanotest::TempDir card("m3u"), other("m3u");
++    ASSERT_EQ(0, symlink(other.path().c_str(), (card / "Thimsy").c_str()));
++    Edit make;
++    make.kind = Edit::Kind::Make;
++    std::vector<Edit> left;
++    const auto in = [](const std::string&) { return true; };
++    EXPECT_NE(0, android::nanom3u::writeEdits(card / "Thimsy/playlists/a.m3u8", {make}, &left, nullptr, in));
++    EXPECT_EQ(0, filesIn(other.path()));
++    EXPECT_EQ(ENOENT, android::nanom3u::writeEdits(card / "Music/a.m3u8", {make}, &left, nullptr, in));
++    EXPECT_TRUE(inCardFolder(std::string(kLists) + "a.m3u8"));
++    EXPECT_FALSE(inCardFolder(kList));
++    EXPECT_FALSE(inCardFolder("/Thimsy/playlists/a.m3u8"));   // no card before it
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
 new file mode 100644
@@ -15831,6 +16044,448 @@ index 00000000000..1dd36e3c5d3
 +    k.forget();
 +    EXPECT_FALSE(k.have());
 +    EXPECT_TRUE(k.due(home(), false, 1));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
+new file mode 100644
+index 00000000000..417746795ec
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
+@@ -0,0 +1,436 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoMenuMemory.h: which of the overlay's memory is kept in RAM for the Quick Menu, how much, and what a press
++// of the function button reads in. The maps are written after what the two systems print; the last tests ask
++// this process's own.
++#include <gtest/gtest.h>
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <algorithm>
++#include <atomic>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "NanoMenuMemory.h"
++
++using namespace android::menumemory;
++
++namespace {
++
++const char kLinuxMaps[] =
++    "5581e000-55c1e000 r-xp 00000000 b3:02 1201                               /usr/bin/nano\n"
++    "55c2d000-55c4d000 r--p 003ff000 b3:02 1201                               /usr/bin/nano\n"
++    "55c4d000-55c5d000 rw-p 0041f000 b3:02 1201                               /usr/bin/nano\n"
++    "55c5d000-55c9d000 rw-p 00000000 00:00 0 \n"
++    "5a000000-5b000000 rw-p 00000000 00:00 0                                  [heap]\n"
++    "7f00000000-7f00100000 rw-p 00000000 00:00 0 \n"
++    "7f00100000-7f04000000 ---p 00000000 00:00 0 \n"
++    "7f10000000-7f10010000 ---p 00000000 00:00 0 \n"
++    "7f10010000-7f10810000 rw-p 00000000 00:00 0 \n"
++    "7f20000000-7f20400000 rw-s 100000000 00:05 212                           /dev/dri/renderD128\n"
++    "7f21000000-7f21400000 rw-s 00000000 00:0b 991                            /dmabuf:\n"
++    "7f30000000-7f32000000 r-xp 00000000 b3:02 2201                           /usr/lib/libgallium-25.2.so\n"
++    "7f32000000-7f32100000 r--p 02000000 b3:02 2201                           /usr/lib/libgallium-25.2.so\n"
++    "7f33000000-7f34800000 r--p 00000000 b3:02 2301                           /system/fonts/NotoSansCJK-Regular.ttc\n"
++    "7f35000000-7f35a00000 r--p 00000000 b3:02 2302                           /system/fonts/NotoColorEmoji.ttf\n"
++    "7f36000000-7f36040000 r--p 00000000 b3:02 2303                           /system/fonts/Roboto-Regular.ttf\n"
++    "7f36040000-7f36060000 r--p 00000000 b3:02 2304                           /system/etc/nano_xmb/fonts/akrobat-semibold.ttf\n"
++    "7f37000000-7f37900000 r-xp 00000000 b3:02 2401                           /usr/lib/libavcodec.so.61\n"
++    "7f38000000-7f38200000 r-xp 00000000 b3:02 2402                           /usr/lib/libicuuc.so.75\n"
++    "7f39000000-7f39080000 r-xp 00000000 b3:02 2403                           /usr/lib/libcurl.so.4\n"
++    "7ffc000000-7ffc021000 rw-p 00000000 00:00 0                              [stack]\n"
++    "7ffc100000-7ffc102000 r-xp 00000000 00:00 0                              [vdso]\n";
++
++const char kAndroidMaps[] =
++    "5c00000000-5c00500000 r-xp 00000000 fd:05 88                             /system/bin/gammaos-nano\n"
++    "5c00510000-5c00530000 r--p 00500000 fd:05 88                             /system/bin/gammaos-nano\n"
++    "7100000000-7100400000 rw-p 00000000 00:00 0                              [anon:scudo:primary]\n"
++    "7101000000-7101100000 rw-p 00000000 00:00 0                              [anon:scudo:secondary]\n"
++    "7102000000-7102100000 rw-p 00000000 00:00 0                              [anon:.bss]\n"
++    "7103000000-7103100000 rw-p 00000000 00:00 0                              [anon:stack_and_tls:1234]\n"
++    "7104000000-7105000000 rw-s 00000000 00:13 7                              /dev/mali0\n"
++    "7106000000-7107800000 r-xp 00000000 fd:03 12                             /vendor/lib64/egl/libGLES_mali.so\n"
++    "7108000000-7108200000 rw-p 01800000 fd:03 12                             /vendor/lib64/egl/libGLES_mali.so\n"
++    "7109000000-7109040000 r--p 00000000 fd:05 90                             /system/fonts/Roboto-Regular.ttf\n"
++    "710a000000-710b200000 r--p 00000000 fd:05 91                             /system/fonts/NotoSansCJK-Regular.ttc\n";
++
++std::vector<uintptr_t> starts(const std::vector<Range>& ranges, Kind kind) {
++    std::vector<uintptr_t> out;
++    for (const Range& r : ranges)
++        if (r.kind == kind) out.push_back(r.from);
++    return out;
++}
++using Starts = std::vector<uintptr_t>;
++
++// The kernel's part, as a book of what is locked.
++struct Kernel {
++    std::string maps = kAndroidMaps;
++    long swapKb = 1 << 20;
++    int lockErr = 0;
++    long lockedMb[5] = {0, 5, 20, 2, 9};   // by Kind, once locked
++    std::vector<Range> locked;
++    int unlockAlls = 0, pagedOut = 0;
++    size_t largest = 0;
++    std::vector<std::string> order;
++
++    Calls calls() {
++        Calls c;
++        c.maps = [this] { return maps; };
++        c.swapTotalKb = [this] { return swapKb; };
++        c.rest = [](int) {};
++        c.pageOut = [this](uintptr_t, size_t n) {
++            pagedOut++;
++            largest = std::max(largest, n);
++            order.push_back("out");
++            return 0;
++        };
++        c.lock = [this](uintptr_t at, size_t) {
++            order.push_back("lock");
++            if (lockErr) return lockErr;
++            for (const Range& r : choose(maps))
++                if (r.from == at) locked.push_back(r);
++            return 0;
++        };
++        c.unlock = [this](uintptr_t at, size_t) {
++            locked.erase(std::remove_if(locked.begin(), locked.end(), [&](const Range& r) { return r.from == at; }),
++                         locked.end());
++            return 0;
++        };
++        c.unlockAll = [this] { unlockAlls++; locked.clear(); };
++        c.lockedKb = [this] {
++            long mb = 0;
++            for (const Kind k : {Kind::Code, Kind::Driver, Kind::Font, Kind::Heap})
++                if (!starts(locked, k).empty()) mb += lockedMb[(int)k];
++            return mb * 1024;
++        };
++        return c;
++    }
++};
++
++}  // namespace
++
++TEST(MenuMemory, LinuxsRanges) {
++    const auto got = choose(kLinuxMaps);
++    EXPECT_EQ(starts(got, Kind::Code), Starts({0x5581e000}));                  // text alone, not its data
++    EXPECT_EQ(starts(got, Kind::Driver), Starts({0x7f30000000}));
++    EXPECT_EQ(starts(got, Kind::Font), Starts({0x7f36000000}));                // two neighbours are one range
++    EXPECT_EQ(starts(got, Kind::Heap), Starts({0x55c5d000, 0x5a000000, 0x7f00000000}));   // no thread's stack
++    for (const Range& r : got) EXPECT_LT(r.from, 0x7f37000000u);               // FFmpeg, ICU, curl, [stack], [vdso]
++}
++
++TEST(MenuMemory, AndroidsRanges) {
++    const auto got = choose(kAndroidMaps);
++    EXPECT_EQ(starts(got, Kind::Code), Starts({0x5c00000000}));
++    EXPECT_EQ(starts(got, Kind::Driver), Starts({0x7106000000}));
++    EXPECT_EQ(starts(got, Kind::Font), Starts({0x7109000000}));                // not CJK
++    EXPECT_EQ(starts(got, Kind::Heap), Starts({0x7100000000, 0x7101000000}));  // no stack, no .bss, no Mali buffer
++}
++
++TEST(MenuMemory, OddMaps) {
++    EXPECT_TRUE(choose("").empty());
++    EXPECT_TRUE(choose("not a line\n\n12-").empty());
++    EXPECT_EQ(choose("1000-2000 rw-p 00000000 00:00 0").size(), 1u);           // no end of line
++}
++
++TEST(MenuMemory, TheCap) {
++    EXPECT_EQ(lockCapMb(0, 2048 * 1024, 1024), 0);          // off
++    EXPECT_EQ(lockCapMb(kLockSetMb, 2048 * 1024, 0), 0);
++    EXPECT_EQ(lockCapMb(30, 1024 * 1024, 0), 30);           // said
++    EXPECT_EQ(lockCapMb(999, 1024 * 1024, 0), kLockMostMb);
++    EXPECT_EQ(lockCapMb(-1, 2048 * 1024, 0), 0);            // by itself: nothing can leave the RAM
++    EXPECT_EQ(lockCapMb(-1, 2048 * 1024, 1024), kLockMb);
++    EXPECT_EQ(lockCapMb(-1, 980 * 1024, 1024), kLockSmallMb);
++}
++
++TEST(MenuMemory, KbOfReadsWholeNames) {
++    const std::string text = "VmSwapX:  1 kB\nOldVmSwap: 2 kB\nVmSwap:     345 kB\n";
++    EXPECT_EQ(kbOf(text, "VmSwap"), 345);
++    EXPECT_EQ(kbOf(text, "VmLck"), -1);
++}
++
++TEST(MenuKeeper, PagesOutFirstThenLocks) {
++    Kernel k;
++    Keeper keeper(k.calls());
++    std::atomic<bool> stop{false};
++    ASSERT_TRUE(keeper.prepare(stop));
++    EXPECT_EQ(k.locked.size(), choose(kAndroidMaps).size());
++    EXPECT_LE(k.largest, Keeper::kPieceBytes);
++    const auto lastOut = std::find(k.order.rbegin(), k.order.rend(), "out");
++    const auto firstLock = std::find(k.order.begin(), k.order.end(), "lock");
++    EXPECT_LE(lastOut.base(), firstLock);
++    EXPECT_EQ(keeper.check(40), 36);
++}
++
++TEST(MenuKeeper, WithoutSwapTheHeapIsLeftAlone) {
++    Kernel k;
++    k.swapKb = 0;
++    Keeper keeper(k.calls());
++    std::atomic<bool> stop{false};
++    ASSERT_TRUE(keeper.prepare(stop));
++    EXPECT_TRUE(starts(k.locked, Kind::Heap).empty());
++    EXPECT_FALSE(starts(k.locked, Kind::Code).empty());
++}
++
++TEST(MenuKeeper, OverTheCapTheDriverGoesThenTheFontsThenAll) {
++    std::atomic<bool> stop{false};
++    {
++        Kernel k;
++        Keeper keeper(k.calls());
++        ASSERT_TRUE(keeper.prepare(stop));
++        EXPECT_EQ(keeper.check(24), 16);
++        EXPECT_TRUE(starts(k.locked, Kind::Driver).empty());
++        EXPECT_FALSE(starts(k.locked, Kind::Font).empty());
++    }
++    {
++        Kernel k;
++        Keeper keeper(k.calls());
++        ASSERT_TRUE(keeper.prepare(stop));
++        EXPECT_EQ(keeper.check(15), 14);
++        EXPECT_TRUE(starts(k.locked, Kind::Font).empty());
++        EXPECT_FALSE(starts(k.locked, Kind::Heap).empty());
++    }
++    {
++        Kernel k;
++        Keeper keeper(k.calls());
++        ASSERT_TRUE(keeper.prepare(stop));
++        EXPECT_EQ(keeper.check(10), -1);
++        EXPECT_TRUE(k.locked.empty());
++    }
++}
++
++TEST(MenuKeeper, ARefusalLocksNothing) {
++    std::atomic<bool> stop{false};
++    for (const int err : {ENOSYS, EPERM, ENOMEM}) {
++        Kernel k;
++        k.lockErr = err;
++        Keeper keeper(k.calls());
++        EXPECT_FALSE(keeper.prepare(stop)) << err;
++        EXPECT_EQ(keeper.why(), err);
++        EXPECT_TRUE(k.locked.empty());
++    }
++}
++
++TEST(MenuKeeper, RefusedInPartNothingStaysLocked) {
++    // ENOMEM on every range, each with pages locked before the refusal: the kernel keeps those until told.
++    Kernel k;
++    k.lockErr = ENOMEM;
++    Keeper keeper(k.calls());
++    std::atomic<bool> stop{false};
++    const int before = k.unlockAlls;
++    EXPECT_FALSE(keeper.prepare(stop));
++    EXPECT_EQ(k.order.back(), "lock");
++    EXPECT_EQ(k.unlockAlls, before + 2);   // before the paging out, and after the refusal
++}
++
++TEST(MenuKeeper, NothingToLockSaysWhy) {
++    Kernel k;
++    k.maps = "";
++    Keeper keeper(k.calls());
++    std::atomic<bool> stop{false};
++    EXPECT_FALSE(keeper.prepare(stop));
++    EXPECT_NE(keeper.why(), 0);
++}
++
++TEST(MenuKeeper, AMenuAskedForMeanwhileStopsIt) {
++    Kernel k;
++    std::atomic<bool> stop{false};
++    Calls calls = k.calls();
++    calls.rest = [&](int) { stop = true; };   // after the first piece
++    Keeper keeper(calls);
++    EXPECT_TRUE(keeper.prepare(stop));
++    EXPECT_EQ(k.pagedOut, 1);
++    EXPECT_TRUE(k.locked.empty());
++}
++
++TEST(MenuKeepSteps, OnceThroughAndAgainAfterARaise) {
++    using Do = KeepSteps::Do;
++    KeepSteps s;
++    EXPECT_EQ(s.next(false), Do::Nothing);   // the menu is not built yet
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    EXPECT_EQ(s.next(true), Do::Nothing);
++    s.prepared(true, false);
++    EXPECT_EQ(s.next(true), Do::Draw);
++    EXPECT_EQ(s.next(false), Do::Nothing);   // the picture is being drawn
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(true);
++    EXPECT_EQ(s.at(), KeepSteps::At::Kept);
++    EXPECT_EQ(s.next(true), Do::Nothing);
++    s.parked();                              // a raise was here: what it touched is locked too
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(true);
++    EXPECT_EQ(s.at(), KeepSteps::At::Kept);
++}
++
++TEST(MenuKeepSteps, TooMuchAfterALongLookAroundBeginsAgain) {
++    // A long browse in Settings or the home touches more than the cap: the next prepare locks the picture alone.
++    using Do = KeepSteps::Do;
++    KeepSteps s;
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    s.prepared(true, false);
++    EXPECT_EQ(s.next(true), Do::Draw);
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(true);
++    s.parked();
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(false);
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    s.prepared(true, false);
++    EXPECT_EQ(s.next(true), Do::Draw);
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(true);
++    EXPECT_EQ(s.at(), KeepSteps::At::Kept);
++}
++
++TEST(MenuKeepSteps, ThePictureAloneTooBigIsOffForGood) {
++    using Do = KeepSteps::Do;
++    KeepSteps s;
++    s.parked();                              // a menu before the preparing does not count
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    s.prepared(true, false);
++    EXPECT_EQ(s.next(true), Do::Draw);
++    EXPECT_EQ(s.next(true), Do::Check);
++    s.checked(false);
++    EXPECT_EQ(s.at(), KeepSteps::At::Off);
++    s.parked();
++    EXPECT_EQ(s.next(true), Do::Nothing);
++}
++
++TEST(MenuKeepSteps, StoppedByARaiseItBeginsAgain) {
++    using Do = KeepSteps::Do;
++    KeepSteps s;
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    s.parked();                              // raised and closed before the thread has answered
++    EXPECT_EQ(s.next(true), Do::Nothing);
++    s.prepared(true, true);
++    EXPECT_EQ(s.next(true), Do::Prepare);
++    s.prepared(false, false);                // refused
++    EXPECT_EQ(s.next(true), Do::Nothing);
++    EXPECT_EQ(s.at(), KeepSteps::At::Off);
++}
++
++TEST(MenuPress, ATapReadsToItsEnd) {
++    Press p;
++    ASSERT_TRUE(p.begin(1000, true, Press::kSwapKb));
++    EXPECT_TRUE(p.goOn(true, false));        // the button is told before its clean hold
++    EXPECT_TRUE(p.goOn(true, true));
++    EXPECT_TRUE(p.goOn(false, true));        // let go: the menu opens
++    EXPECT_TRUE(p.goOn(false, false));
++}
++
++TEST(MenuPress, AnotherHotkeyStopsIt) {
++    Press p;
++    ASSERT_TRUE(p.begin(1000, true, 1 << 20));
++    EXPECT_TRUE(p.goOn(true, true));
++    EXPECT_FALSE(p.goOn(true, false));
++}
++
++TEST(MenuPress, AHoldIsReadOnce) {
++    Press p;
++    ASSERT_TRUE(p.begin(1000, true, 1 << 20));
++    for (int i = 0; i < 500; i++) EXPECT_TRUE(p.goOn(true, true));
++}
++
++TEST(MenuPress, OnceInFiveSecondsAndOnlyWhenItHelps) {
++    Press p;
++    EXPECT_FALSE(p.begin(1000, false, 1 << 20));                  // the menu is up: the press closes it
++    EXPECT_FALSE(p.begin(1000, true, Press::kSwapKb - 1));        // all of it is in RAM
++    EXPECT_FALSE(p.begin(1000, true, -1));                        // not known
++    EXPECT_TRUE(p.begin(1000, true, 1 << 20));
++    EXPECT_FALSE(p.begin(1000 + Press::kEveryMs - 1, true, 1 << 20));
++    EXPECT_TRUE(p.begin(1000 + Press::kEveryMs, true, 1 << 20));
++}
++
++// This process's own memory.
++TEST(MenuMemory, AThreadsStackIsNoHeapHere) {
++    // A stack as pthread_create makes one: a page nobody may touch below it.
++    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
++    char* m = (char*)mmap(nullptr, 4 * page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    ASSERT_NE(m, MAP_FAILED);
++    ASSERT_EQ(mprotect(m + page, 2 * page, PROT_READ | PROT_WRITE), 0);
++    const auto now = choose(readAll("/proc/self/maps"));
++    EXPECT_FALSE(now.empty());
++    for (const Range& r : now) EXPECT_FALSE(r.from <= (uintptr_t)m + page && r.to > (uintptr_t)m + page);
++    munmap(m, 4 * page);
++#if defined(__SANITIZE_ADDRESS__)
++    GTEST_SKIP() << "the sanitizer has a heap and stacks of its own";
++#endif
++    const std::vector<char> small(64, 1);   // glibc's [heap]; a large block may have become one with a stack
++    std::vector<Range> got;
++    uintptr_t onStack = 0;
++    std::thread([&] {
++        volatile char here = 1;
++        onStack = (uintptr_t)&here;
++        got = choose(readAll("/proc/self/maps"));
++    }).join();
++    const auto inHeap = [&](uintptr_t at) {
++        return std::any_of(got.begin(), got.end(),
++                           [&](const Range& r) { return r.kind == Kind::Heap && at >= r.from && at < r.to; });
++    };
++    EXPECT_TRUE(inHeap((uintptr_t)small.data()));
++    EXPECT_FALSE(inHeap(onStack));
++}
++
++TEST(MenuPress, ReadingFreedMemoryIsNoCrash) {
++    const size_t page = (size_t)sysconf(_SC_PAGESIZE), n = 256 * page;
++    char* m = (char*)mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    ASSERT_NE(m, MAP_FAILED);
++    memset(m, 7, n);
++    munmap(m + n / 2, n / 4);
++    const std::vector<Range> ranges = {{(uintptr_t)m, (uintptr_t)m + n, Kind::Heap}};
++    int asked = 0;
++    touch(ranges, 0, 1, [&] { asked++; return true; });
++    EXPECT_GE(asked, 1);
++    int half[2] = {0, 0};
++    for (int i = 0; i < 2; i++) touch(ranges, i, 2, [&] { half[i]++; return true; });
++    EXPECT_EQ(half[0] + half[1], 4);
++    EXPECT_EQ(half[0], half[1]);
++    munmap(m, n / 2);
++    munmap(m + n / 2 + n / 4, n / 4);
++}
++
++// calloc's zeros with the heap locked as the Keeper locks it (what broke Mali's driver, NanoMenu.cpp). A system
++// that lets a test lock nothing (a container) leaves nothing to look at.
++TEST(MenuKeeper, CallocStaysZeroedOverALockedHeap) {
++    Calls c;
++    c.pageOut = [](uintptr_t, size_t) { return EINVAL; };
++    c.swapTotalKb = [] { return 1L; };
++    Keeper keeper(c);
++    std::atomic<bool> stop{false};
++    if (!keeper.prepare(stop)) GTEST_SKIP() << "mlock2: " << strerror(keeper.why());
++    std::vector<char*> held;
++    unsigned seed = 1;
++    for (int i = 0; i < 20000; i++) {
++        seed = seed * 1103515245u + 12345u;
++        const size_t n = 16 + (seed >> 8) % ((i % 50) == 0 ? (size_t)300000 : (size_t)4000);
++        char* p = (char*)calloc(1, n);
++        ASSERT_NE(p, nullptr);
++        ASSERT_TRUE(std::all_of(p, p + n, [](char b) { return b == 0; })) << i << " of " << n;
++        memset(p, 0xa5, n);
++        held.push_back(p);
++        if (held.size() > 200) {
++            const size_t at = (seed >> 4) % held.size();
++            free(held[at]);
++            held[at] = held.back();
++            held.pop_back();
++        }
++    }
++    for (char* p : held) free(p);
++    keeper.letGo();
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuSounds_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuSounds_test.cpp
 new file mode 100644
@@ -21574,14 +22229,16 @@ index 00000000000..eeed4b6f8d5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
 new file mode 100644
-index 00000000000..3eb52117394
+index 00000000000..18fe7c4d0aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,435 @@
 +// The overlay raise for a chord: the button map alone over a game skips the XMB, and anything else
 +// shown later catches it up.
 +
 +#include <gtest/gtest.h>
++
++#include <vector>
 +
 +#include "NanoOverlayRaise.h"
 +
@@ -21689,6 +22346,62 @@ index 00000000000..3eb52117394
 +    EXPECT_TRUE(Ahead::keep(1200));
 +    EXPECT_FALSE(Ahead::keep(150));
 +    EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
++}
++
++// The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
++TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
++    Ahead a;
++    long mb = Ahead::kSmallMb - 1;
++    int asked = 0;
++    const auto ram = [&] { asked++; return mb; };
++    a.next(0, true, true, ram, true);
++    EXPECT_EQ(a.next(2000, true, true, ram, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.waitMs(2000, true, 250, true), 250);                          // not kept awake for it
++    mb = Ahead::kSmallMb;
++    EXPECT_EQ(a.next(3000, true, true, ram, true), Ahead::Do::Nothing);       // looked at every 5 s
++    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
++    EXPECT_EQ(asked, 2);
++    a.ran(7000, 7008);
++    EXPECT_EQ(a.waitMs(7008, true, 250, true), Ahead::kRestMs);
++    mb = 20;                                                                  // the game takes the RAM meanwhile
++    EXPECT_EQ(a.next(20000, true, true, ram, true), Ahead::Do::Part);
++    // Built: the rest waits for more, and too little gives the rest back, once.
++    EXPECT_TRUE(a.busy(true, false));                                         // not asked yet whether there is room
++    EXPECT_FALSE(a.busy(false, false));
++    mb = Ahead::kSmallMb;
++    EXPECT_EQ(a.next(21000, true, true, ram), Ahead::Do::Nothing);
++    EXPECT_FALSE(a.busy(true, false));
++    mb = Ahead::kBuildMb;
++    EXPECT_EQ(a.next(21000 + Ahead::kRamCheckKeptMs, true, true, ram), Ahead::Do::Part);
++    EXPECT_TRUE(a.busy(true, false));
++    mb = Ahead::kDropMb - 1;
++    EXPECT_EQ(a.next(40000, true, true, ram), Ahead::Do::Drop);
++    EXPECT_FALSE(a.busy(true, false));
++    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);
++    // The picture is drawn again (another look, the memory kept): that is the small set's, after a Drop too.
++    EXPECT_EQ(a.next(60001, true, true, ram, true), Ahead::Do::Part);
++}
++
++TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
++    android::overlayraise::FocusedFor f;
++    const int k = android::overlayraise::FocusedFor::kPictureMs;
++    EXPECT_FALSE(f.up(1000, ""));
++    EXPECT_FALSE(f.up(1000 + k, ""));                    // the home, however long
++    EXPECT_FALSE(f.up(20000, "org.a"));
++    EXPECT_FALSE(f.up(20000 + k - 1, "org.a"));
++    EXPECT_TRUE(f.up(20000 + k, "org.a"));
++    EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
++    EXPECT_FALSE(f.up(20002 + k, "org.a"));
++    EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
++}
++
++TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {
++    using android::overlayraise::lookHasNoWave;
++    EXPECT_FALSE(lookHasNoWave(false, false, false, false));   // the XMB
++    EXPECT_TRUE(lookHasNoWave(true, false, false, false));
++    EXPECT_TRUE(lookHasNoWave(false, true, false, false));     // ES-DE, whose Quick Menu is Minima's
++    EXPECT_TRUE(lookHasNoWave(false, false, true, false));
++    EXPECT_FALSE(lookHasNoWave(true, false, false, true));     // the DSi look
 +}
 +
 +// The home on an ES-DE theme: "the app" is the home standing still (NanoMenu::homeAheadMay), which it
@@ -21806,6 +22519,154 @@ index 00000000000..3eb52117394
 +    EXPECT_FALSE(scrimWave(false, false, false));
 +    EXPECT_FALSE(scrimWave(true, false, true));    // ps3bg::render would init it, unfrozen, for nothing
 +    EXPECT_FALSE(scrimWave(true, true, true));
++}
++
++// The owner, 2026-12-28: "Keep the fade in short". Over a game alone; the home's entrance stays.
++TEST(OverlayFade, ShortOverAnApp) {
++    EXPECT_EQ(fadeMs(true, -1), 150);        // nothing set
++    EXPECT_EQ(fadeMs(true, 520), 520);       // the look before it back
++    EXPECT_EQ(fadeMs(true, 0), 0);
++    EXPECT_EQ(fadeMs(true, 90000), kFadeMostMs);
++}
++
++TEST(OverlayFade, TheHomeKeepsItsEntrance) {
++    EXPECT_EQ(fadeMs(false, -1), 520);
++    EXPECT_EQ(fadeMs(false, 0), 520);        // the setting is for over an app
++}
++
++// The Quick Menu over a game waited for lists it does not show: after a minute the folders of every system
++// were looked for again before its first frame. They are read behind the picture, a step in each frame.
++TEST(LateLists, AStepInEachFrameOnceThePictureIsUpAndFadedIn) {
++    using S = LateLists::Step;
++    LateLists l;
++    EXPECT_FALSE(l.pending());                                               // never raised
++    EXPECT_EQ(l.now(true, 5, false, false), LateLists::Do::Nothing);
++    l.arm();
++    EXPECT_EQ(l.now(true, 0, false, false), LateLists::Do::Nothing);         // no picture yet
++    EXPECT_EQ(l.now(true, 1, true, false), LateLists::Do::Nothing);          // it fades in
++    std::vector<S> order;
++    for (int frame = 2; l.pending() && frame < 50; frame++) {
++        ASSERT_EQ(l.now(true, frame, false, false), LateLists::Do::Step);
++        order.push_back(l.step());
++        l.ran(l.step() == S::Folders && order.size() < 4);                   // the folders take three parts
++    }
++    EXPECT_EQ(order, (std::vector<S>{S::Edits, S::Folders, S::Folders, S::Folders, S::Store, S::ThemeSet,
++                                     S::Collections, S::Flags}));
++    l.ran(false);                                                            // nothing after the last
++    EXPECT_EQ(l.step(), S::Done);
++}
++
++TEST(LateLists, AllAtOnceWhereGamesAreShown) {
++    LateLists l;
++    l.arm();
++    EXPECT_EQ(l.now(true, 0, false, true), LateLists::Do::All);              // raised into a game list
++    EXPECT_EQ(l.now(true, 3, true, true), LateLists::Do::All);               // left the menu while it fades in
++    EXPECT_EQ(l.now(false, 3, false, true), LateLists::Do::Nothing);         // not up
++}
++
++TEST(LateLists, AMenuClosedEarlyStartsAgainAtTheNextRaise) {
++    LateLists l;
++    l.arm();
++    l.ran(false);
++    l.ran(false);
++    ASSERT_EQ(l.step(), LateLists::Step::Store);
++    EXPECT_EQ(l.now(false, 9, false, false), LateLists::Do::Nothing);        // hidden: nothing goes on behind the game
++    EXPECT_TRUE(l.pending());
++    l.arm();
++    EXPECT_EQ(l.step(), LateLists::Step::Edits);
++}
++
++namespace {
++long long gNow = 0;
++long long testClock() { return gNow; }
++
++// A picture of n things, each taking `cost` ms the first time it is drawn; what was drawn, part by part.
++std::vector<std::vector<int>> rehearse(Rehearsal& r, int n, int budgetMs, int cost) {
++    std::vector<std::vector<int>> parts;
++    bool more = true;
++    for (int part = 0; more && part < 1000; part++) {
++        r.begin(part, testClock, budgetMs);
++        parts.emplace_back();
++        for (int i = 0; i < n; i++) {
++            const Rehearsal::Share share(r);
++            if (!share) continue;
++            gNow += cost;
++            parts.back().push_back(i);
++        }
++        more = r.end();
++    }
++    return parts;
++}
++}  // namespace
++
++// The Quick Menu's first picture (28 to 63 ms on the RG ARC-D) is drawn once behind the game, in parts.
++TEST(Rehearsal, EachThingIsDrawnOnceAndNoPartGoesOnPastItsTime) {
++    Rehearsal r;
++    using P = std::vector<std::vector<int>>;
++    EXPECT_EQ(rehearse(r, 7, 8, 3), (P{{0, 1, 2}, {3, 4, 5}, {6}}));         // 0, 3 and 6 ms: begun within 8
++    EXPECT_EQ(r.drawn(), 7);
++    EXPECT_FALSE(r.on());
++    EXPECT_EQ(rehearse(r, 3, 8, 0), (P{{0, 1, 2}}));                         // again, from the start
++    EXPECT_EQ(rehearse(r, 0, 8, 3), (P{{}}));                                // an empty menu
++}
++
++TEST(Rehearsal, AThingLongerThanAPartStillGetsDone) {
++    Rehearsal r;
++    using P = std::vector<std::vector<int>>;
++    EXPECT_EQ(rehearse(r, 3, 8, 40), (P{{0}, {1}, {2}}));
++}
++
++TEST(Rehearsal, TheTimeRunsFromThePartsOwnFirstThing) {
++    Rehearsal r;
++    r.begin(0, testClock, 8);
++    gNow += 100;   // the layout before it
++    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
++    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
++    gNow += 8;
++    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }
++    gNow -= 8;
++    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }                  // and nothing after the first left out
++    EXPECT_TRUE(r.end());
++}
++
++// A glowing label draws its text itself: one thing, or the parts would count differently.
++TEST(Rehearsal, WhatAThingDrawsItselfCountsAsIt) {
++    Rehearsal r;
++    for (int part = 0; part < 2; part++) {
++        r.begin(part, testClock, 8);
++        for (int i = 0; i < 2; i++) {
++            const Rehearsal::Share label(r);
++            EXPECT_EQ((bool)label, i == part) << part << i;
++            if (!label) continue;
++            gNow += 9;
++            const Rehearsal::Share text(r);
++            EXPECT_TRUE((bool)text);
++        }
++        EXPECT_EQ(r.end(), part == 0);
++    }
++    EXPECT_EQ(r.drawn(), 2);
++}
++
++TEST(Rehearsal, OutsideItEverythingIsDrawn) {
++    Rehearsal r;
++    for (int i = 0; i < 3; i++) {
++        const Rehearsal::Share s(r);
++        EXPECT_TRUE((bool)s);
++    }
++    EXPECT_EQ(r.drawn(), 0);
++}
++
++TEST(Rehearsal, APictureThatNeverEndsTheSameWayIsLeft) {
++    Rehearsal r;
++    EXPECT_EQ((int)rehearse(r, 5000, 8, 20).size(), Rehearsal::kMostParts);
++}
++
++TEST(Rehearsal, AgainOnlyForAnotherLook) {
++    EXPECT_FALSE(rehearseAgain(true, true, "xmb en", "xmb en"));
++    EXPECT_TRUE(rehearseAgain(true, true, "xmb en", "xmb de"));              // the language changed
++    EXPECT_TRUE(rehearseAgain(true, true, "", "xmb en"));                    // built, and never drawn
++    EXPECT_FALSE(rehearseAgain(false, true, "", "xmb en"));                  // the build comes first, and ends with it
++    EXPECT_FALSE(rehearseAgain(true, false, "", "xmb en"));                  // given back: the next raise loads it
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOwnedFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOwnedFiles_test.cpp
 new file mode 100644
@@ -24944,10 +25805,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..4dfe071252f
+index 00000000000..d28a6492be1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,889 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -25589,6 +26450,29 @@ index 00000000000..4dfe071252f
 +    EXPECT_EQ(portsFilesText(b), nullptr);
 +}
 +
++// The three notices of the saves on the card (CU-CARD-FILES): shown at the home's start, each with room for the
++// emulator's name; no other notice has their words.
++TEST(Prompt, TheNoticesAboutSavesOnTheCard) {
++    for (const char* key : {kFilesOnDeviceKey, kFilesCardFullKey, kFilesTwoCopiesKey}) {
++        Banner b;
++        b.gen = 7;
++        b.notice = true;
++        b.key = key;
++        b.arg = "PPSSPP";
++        const char* text = cardFilesText(b);
++        ASSERT_TRUE(text != nullptr) << key;
++        const std::string s = text;
++        EXPECT_NE(s.find("%s"), std::string::npos) << key;
++        EXPECT_EQ(s.find('%'), s.rfind('%')) << key;   // the one value it is given
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "")) << key;
++        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
++    }
++    Banner b;
++    b.notice = true;
++    b.key = "saved";
++    EXPECT_EQ(cardFilesText(b), nullptr);
++}
++
 +// Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
 +// takes to its first look, and if it ends before it, the home that looks first says it, once.
 +TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {
@@ -25610,6 +26494,41 @@ index 00000000000..4dfe071252f
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// The same for an NTFS drive that is read-only for what Windows left on it.
++TEST(Prompt, TheReadOnlyDriveNoticesOfABootAreShownAtTheHomesFirstLook) {
++    for (const char* key : {"drive_unclean", "drive_hibernated"}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":5,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 5, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "4")) << key;
++        EXPECT_FALSE(shownAtStart(b, false, "5")) << key;
++        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
++    }
++}
++
++// The start after a deep sleep that did not wake: written before the boot's first home looks.
++TEST(Prompt, TheDeepSleepNoticeWaitsForTheHomesFirstLook) {
++    Banner b;
++    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"deep_sleep_failed\",\"arg\":\"\","
++                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
++    EXPECT_EQ(b.key, kDeepSleepFailedKey);
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// Internal storage that runs out may be found before the first home, or as a game ends.
++TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
++    for (const char* key : {kStorageLowKey, kStorageFullKey}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":4,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 4, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "3"));
++        EXPECT_FALSE(shownAtStart(b, false, "4"));   // shown by the last start
++        EXPECT_FALSE(shownAtStart(b, true, ""));     // the overlay is not the home
++    }
 +}
 +
 +// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
@@ -29859,10 +30778,10 @@ index 00000000000..c7f88400473
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueShm_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueShm_test.cpp
 new file mode 100644
-index 00000000000..eb535a6b3f0
+index 00000000000..e61ab5482bb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueShm_test.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,203 @@
 +// The overlay's heartbeat shared with nano-rescue (NanoRescueShm.h, PLAN.md section 4.2): the writer
 +// and a separate read-only mapping of the same file see the same values.
 +
@@ -30012,6 +30931,26 @@ index 00000000000..eb535a6b3f0
 +        EXPECT_EQ(hb.gpuOpStartNs.load(), 5000u);   // alone: its own section
 +        uploads.end(6000);
 +    }
++    EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
++}
++
++TEST(RescueShm, ALoadInsideAPictureDrawnUnseenIsNoStuckGpu) {
++    // The rehearsal's part is a GPU section and no build (NanoMenuOverlay.cpp's overlayAheadTick); the wave's
++    // files read inside a section, its own or a frame's, are a build for as long as the reading takes.
++    OverlayHeartbeat hb{};
++    BuildScope notThis(nullptr, fakeNow);
++    GpuSub unseen(&hb, 1000);
++    EXPECT_EQ(hb.gpuOpStartNs.load(), 1000u);
++    EXPECT_FALSE(hb.flags.load() & kFlagBuilding);
++    {
++        sFakeNow = 7000;
++        BuildScope load(&hb, fakeNow);
++        EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
++        EXPECT_TRUE(hb.flags.load() & kFlagBuilding);
++    }
++    EXPECT_EQ(hb.gpuOpStartNs.load(), 7000u);
++    EXPECT_FALSE(hb.flags.load() & kFlagBuilding);
++    unseen.end(8000);
 +    EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
 +}
 +
@@ -36030,10 +36969,10 @@ index 00000000000..e0d2894566a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
 new file mode 100644
-index 00000000000..b26db023107
+index 00000000000..9f13c1ca850
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,151 @@
 +// What a Settings tree row stores, what its toggle does, and the choices a list row offers
 +// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
 +
@@ -36098,6 +37037,29 @@ index 00000000000..b26db023107
 +    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
 +    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
 +    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
++}
++
++// CU-MEMORY: Virtual Memory is Automatic or Off where the system finds the swap file's size itself,
++// and Android's sizes everywhere else.
++TEST(SettingRows, VirtualMemoryIsAutomaticOrOffWhereTheSystemFindsTheSize) {
++    const std::string sizes = "0:Off,256:256 MB,1024:1 GB";
++    const char* key = "persist.gammaos.swap.size_mb";
++    ListCaps linuxOs;
++    linuxOs.automaticSwap = true;
++    EXPECT_EQ(listOptionsShown(key, sizes, ListCaps{}), sizes);
++    EXPECT_EQ(listOptionsShown(key, sizes, linuxOs), "auto:Automatic,0:Off");
++    EXPECT_EQ(listOptionsShown("persist.gammaos.fan_mode", sizes, linuxOs), sizes);
++    EXPECT_FALSE(automaticSwapRow(key, ListCaps{}));
++    EXPECT_TRUE(automaticSwapRow(key, linuxOs));
++    EXPECT_FALSE(automaticSwapRow("persist.gammaos.fan_mode", linuxOs));
++    EXPECT_FALSE(automaticSwapRow(nullptr, linuxOs));
++}
++
++TEST(SettingRows, AnOlderSizeShowsAsAutomatic) {
++    EXPECT_STREQ(automaticSwapChoice(""), "auto");       // never set
++    EXPECT_STREQ(automaticSwapChoice("auto"), "auto");
++    EXPECT_STREQ(automaticSwapChoice("2048"), "auto");   // chosen when the file had a size
++    EXPECT_STREQ(automaticSwapChoice("0"), "0");
 +}
 +
 +// SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
@@ -56358,7 +57320,7 @@ index 00000000000..3240e889634
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 new file mode 100644
-index 00000000000..3433bdd0c3a
+index 00000000000..5223b8de007
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 @@ -0,0 +1,82 @@
@@ -56420,8 +57382,8 @@ index 00000000000..3433bdd0c3a
 +    EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
 +    const std::string text = menusys::restoreDefaultsText(tmpl, true);
 +    for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
-+                             "the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus",
-+                             "PortMaster ports with their saves", "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
++                             "saves and PortMaster ports that are not on the games drive or a card", "files in internal storage",
++                             "Games, saves and ports on the games drive or a card are kept", "Do you want to continue?"})
 +        EXPECT_NE(text.find(part), std::string::npos) << part;
 +}
 +

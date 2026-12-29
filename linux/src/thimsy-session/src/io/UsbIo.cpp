@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "core/NanoJail.h"
+#include "io/LaunchViews.h"
 #include "io/Mounter.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
@@ -263,17 +264,11 @@ class SystemUsbIo : public UsbIo {
     bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) override {
         const std::string to = ctx_.path(slotPath(slot));
         if (fake_) return fakeLog("bind " + fill.path + " " + slotPath(slot) + (fill.readOnly ? " ro" : " rw"), err);
-        if (mount(fill.path.c_str(), to.c_str(), nullptr, MS_BIND, nullptr) != 0) {
-            *err = "bind " + fill.path + " on " + to + ": " + strerror(errno);
-            return false;
-        }
-        // A bind takes its flags only on a remount.
-        if (mount(nullptr, to.c_str(), nullptr, MS_REMOUNT | MS_BIND | slotMountFlags(fill.readOnly), nullptr) != 0) {
-            *err = "remount " + to + ": " + strerror(errno);
-            umount2(to.c_str(), MNT_DETACH);
-            return false;
-        }
-        return true;
+        // With the swap folder's cover, which goes from here when it goes from the drive (the Swap module
+        // takes it off before an eject), and never the other way.
+        const int e = bindFollowing(realViewSys(), fill.path, to, slotMountFlags(fill.readOnly));
+        if (e != 0) *err = "bind " + fill.path + " on " + to + ": " + strerror(e);
+        return e == 0;
     }
 
     void unbindSlot(size_t slot) override {

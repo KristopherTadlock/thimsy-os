@@ -25,6 +25,7 @@
 #include "io/RunPaths.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/session_weight.h"
 
 namespace thimsy {
 namespace session {
@@ -59,6 +60,8 @@ CompileEnd endOf(int waitStatus, Ended killedFor, bool oomKill) {
     }
     return e;
 }
+
+int sessionNice(bool idle, int jobNice) { return idle ? kLeastSessionNice : jobNice; }
 
 long rssKbOf(const std::string& text) {
     std::istringstream in(text);
@@ -146,7 +149,8 @@ class SystemShaderCompileIo : public ShaderCompileIo {
         for (const std::string& a : shade::shadercArgs(job)) s.argv.push_back(a);
         s.env = nanoHomeEnvironment(ctx_.path(""));   // it runs as Nano's user
         s.newSession = true;   // its own process group, so a kill reaches all of it
-        s.nice = job.nice;
+        s.nice = nice_ = job.nice;
+        s.sessionNice = sessionNice(idle, nice_);
         s.oomScoreAdj = kOomScoreAdj;
         s.ioprioIdle = true;
         const std::string stderrPath = ctx_.path(ls::kStderrFile);
@@ -200,7 +204,9 @@ class SystemShaderCompileIo : public ShaderCompileIo {
     }
 
     void setIdle(pid_t pid, bool idle) override {
-        if (fake_ || pid <= 1) return;
+        if (pid <= 1) return;
+        setSessionNice(pid, sessionNice(idle, nice_), ctx_.path(""));
+        if (fake_) return;
         // Every thread: a policy is per thread.
         const std::string taskDir = "/proc/" + std::to_string(pid) + "/task";
         DIR* d = opendir(taskDir.c_str());
@@ -226,6 +232,7 @@ class SystemShaderCompileIo : public ShaderCompileIo {
     const bool fake_;
     CgroupTree tree_;
     std::string dir_;
+    int nice_ = 0;   // the running job's
 };
 
 }  // namespace

@@ -1559,10 +1559,10 @@ index 00000000000..21b4017ae6d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..092f40f873f
+index 00000000000..239fc9cabe4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1681,7 +1681,9 @@ index 00000000000..092f40f873f
 +        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
 +        case Cap::Wifi:                // every device this firmware is made for has it
 +        case Cap::Bluetooth:           // and this
++        case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
 +            return true;
++        case Cap::SwapAutomatic:   // gammaos-swap.sh makes a file of the size chosen
 +        case Cap::Count:
 +            return false;
 +        }
@@ -5952,10 +5954,10 @@ index 00000000000..731ce36af61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
 new file mode 100644
-index 00000000000..8a310d8a6e0
+index 00000000000..3a4ea69b167
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,208 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5988,7 +5990,10 @@ index 00000000000..8a310d8a6e0
 +
 +#include "platform/seams/OverlayLayer.h"
 +
++#include "NanoOverlayRaise.h"   // FocusedFor
++
 +#include <EGL/egl.h>
++#include <cutils/properties.h>
 +#include <android/native_window.h>   // ANATIVEWINDOW_FRAME_RATE_* for setFrameRate
 +#include <gui/LayerState.h>
 +#include <gui/Surface.h>
@@ -5999,6 +6004,7 @@ index 00000000000..8a310d8a6e0
 +#include <ui/Rect.h>
 +#include <utils/Log.h>
 +#include <utils/String8.h>
++#include <utils/SystemClock.h>
 +#include <utils/StrongPointer.h>
 +
 +namespace nanoseam {
@@ -6025,7 +6031,19 @@ index 00000000000..8a310d8a6e0
 +
 +bool needsComposer() { return true; }
 +
-+AppBehind appBehind() { return AppBehind::NotAsked; }   // the overlay lives across launches
++// SurfaceFlinger would have to be asked for the app's layers to know its picture: focus is told for nothing.
++// Render thread only, as every call here.
++AppBehind appBehind() {
++    if (!property_get_bool("persist.gammaos.nano.raise.small_set", true)) return AppBehind::NotAsked;
++    static android::overlayraise::FocusedFor focus;
++    char app[PROPERTY_VALUE_MAX] = {};
++    if (property_get_bool("sys.gammaos.nano.app_launched", false)) property_get("sys.gammaos.gamepad.fg_pkg", app, "");
++    return focus.up(android::uptimeMillis(), app) ? AppBehind::Up : AppBehind::Starting;
++}
++
++bool endsWithApp() { return false; }
++
++PressKeys pressKeys() { return {}; }   // PhoneWindowManager does not tell yet (TODO.md, CU-QUICK-RAISE-6)
 +
 +bool create(const Spec& spec, Created* out) {
 +    if (out == nullptr) return false;
@@ -9058,7 +9076,7 @@ index 00000000000..014cecabe81
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 new file mode 100644
-index 00000000000..f01b75bc255
+index 00000000000..3ff810dabe0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 @@ -0,0 +1,93 @@
@@ -9104,8 +9122,8 @@ index 00000000000..f01b75bc255
 +//   main panel's the top one as for the backlights; "" when the device names none.
 +// - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
 +//   display into /sdcard/Pictures/Screenshots. Linux's is the plane hook's picture of the game's
-+//   panel, written into Pictures/Screenshots of the internal storage by platform/linux/Screenshot.cpp
-+//   (CU-SHOT-1).
++//   panel, written into Pictures/Screenshots on the card, or of the internal storage with none, by
++//   platform/linux/Screenshot.cpp (CU-SHOT-1, CU-CARD-FILES-17).
 +//
 +// readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 +// on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a
@@ -10607,10 +10625,10 @@ index 00000000000..0b4260d5aa4
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..f0a267ca67b
+index 00000000000..946d0584c28
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,267 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10720,12 +10738,25 @@ index 00000000000..f0a267ca67b
 +// The app the parked layer waits behind, for the menu built ahead of its first raise
 +// (NanoOverlayRaise.h's Ahead). Render thread, at each pass of the parked loop: it never waits.
 +//   - NotAsked: this platform does not build ahead; the overlay warms at its start and keeps or drops
-+//     the menu by the device's RAM alone (Android, whose overlay lives across launches; the host).
++//     the menu by the device's RAM alone (the host; Android with persist.gammaos.nano.raise.small_set 0).
 +//   - Starting: it does, but the app has no picture yet, so it is still loading.
 +//   - Up: the app's picture is on the screen (Linux: the hook in the game has sent its buffers, which
-+//     it makes once the game has set its video mode).
++//     it makes once the game has set its video mode; Android: it has had focus for a while, FocusedFor).
 +enum class AppBehind { NotAsked, Starting, Up };
 +AppBehind appBehind();
++
++// Whether this overlay ends with its app, and a new home takes over then (Linux). Android's lives across
++// launches and becomes the home itself.
++bool endsWithApp();
++
++// The function button as the platform tells it at the press, before the release that opens the menu
++// (NanoMenuMemory.h's Press). Names of properties, each null where nobody tells (Android, until
++// PhoneWindowManager does; TODO.md).
++struct PressKeys {
++    const char* down = nullptr;    // "1" while the button is down
++    const char* clean = nullptr;   // above 0 while it is held on its own; back to 0 at another hotkey
++};
++PressKeys pressKeys();
 +
 +// Makes the layer, hidden and translucent. false (and *out cleared) when the platform has no layer,
 +// when it could not be made, or when this process already has one.
@@ -11876,10 +11907,10 @@ index 00000000000..0904f119286
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644
-index 00000000000..245df0f73ae
+index 00000000000..f07ecd435cd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,174 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11961,6 +11992,11 @@ index 00000000000..245df0f73ae
 +// A volume id as vold and thimsy-session name volumes: a FAT or exFAT serial "XXXX-XXXX", or a dashed
 +// UUID (an ext4 UUID, or the Cube's mount-order index), hex digits in either case.
 +inline bool volumeIdShape(const std::string& id) {
++    if (id.size() == 16) {   // NTFS (CU-DRIVERS-4)
++        for (char c : id)
++            if (!isxdigit((unsigned char)c)) return false;
++        return true;
++    }
 +    if (id.size() == 9) {
 +        for (size_t i = 0; i < 9; ++i)
 +            if (i == 4 ? id[i] != '-' : !isxdigit((unsigned char)id[i])) return false;

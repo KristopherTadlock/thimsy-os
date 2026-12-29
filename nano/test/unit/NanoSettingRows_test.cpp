@@ -64,6 +64,29 @@ TEST(SettingRows, ScreenOrientationOffersAutoOnlyWithAnAccelerometer) {
     EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
 }
 
+// CU-MEMORY: Virtual Memory is Automatic or Off where the system finds the swap file's size itself,
+// and Android's sizes everywhere else.
+TEST(SettingRows, VirtualMemoryIsAutomaticOrOffWhereTheSystemFindsTheSize) {
+    const std::string sizes = "0:Off,256:256 MB,1024:1 GB";
+    const char* key = "persist.gammaos.swap.size_mb";
+    ListCaps linuxOs;
+    linuxOs.automaticSwap = true;
+    EXPECT_EQ(listOptionsShown(key, sizes, ListCaps{}), sizes);
+    EXPECT_EQ(listOptionsShown(key, sizes, linuxOs), "auto:Automatic,0:Off");
+    EXPECT_EQ(listOptionsShown("persist.gammaos.fan_mode", sizes, linuxOs), sizes);
+    EXPECT_FALSE(automaticSwapRow(key, ListCaps{}));
+    EXPECT_TRUE(automaticSwapRow(key, linuxOs));
+    EXPECT_FALSE(automaticSwapRow("persist.gammaos.fan_mode", linuxOs));
+    EXPECT_FALSE(automaticSwapRow(nullptr, linuxOs));
+}
+
+TEST(SettingRows, AnOlderSizeShowsAsAutomatic) {
+    EXPECT_STREQ(automaticSwapChoice(""), "auto");       // never set
+    EXPECT_STREQ(automaticSwapChoice("auto"), "auto");
+    EXPECT_STREQ(automaticSwapChoice("2048"), "auto");   // chosen when the file had a size
+    EXPECT_STREQ(automaticSwapChoice("0"), "0");
+}
+
 // SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
 TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
     LatestToggle latest;

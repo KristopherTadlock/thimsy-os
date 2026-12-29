@@ -52,6 +52,27 @@ std::string get(const char* key, const char* def = "") {
 
 class Props : public StoreTest {};
 
+// A setting the full disk does not take: the call fails, the old settings stay, and the key that tells the
+// session is set (CU-DATA-ROOM-6). A folder without write access stands for the full disk. A key in RAM
+// that is refused sets nothing.
+TEST(PropsOnAFullDisk, AFailedSettingTellsTheSession) {
+    if (geteuid() == 0) GTEST_SKIP() << "root writes anyway";
+    compat_test::ScratchDir dir;
+    nanocompat::InitOptions o = compat_test::storeOptions(dir);
+    const std::string data = dir / "data";
+    ASSERT_EQ(mkdir(data.c_str(), 0755), 0);
+    o.persistFile = data + "/persist.props";
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(o, &err)) << err;
+    ASSERT_EQ(property_set("persist.gammaos.test", "old"), 0);
+    EXPECT_EQ(get("sys.thimsy.storage.write_failed"), "");
+    ASSERT_EQ(chmod(data.c_str(), 0555), 0);
+    EXPECT_NE(property_set("persist.gammaos.test", "new"), 0);
+    ASSERT_EQ(chmod(data.c_str(), 0755), 0);
+    EXPECT_EQ(get("persist.gammaos.test"), "old");
+    EXPECT_EQ(get("sys.thimsy.storage.write_failed"), "1");
+}
+
 // The keyboard bridge's keys in a folder of their own (InitOptions::oskDir, ROOT-ORDERS-4): what a
 // game or an app, which may not write the store, leaves there is read as Nano's keys, and Nano's
 // answers land there.

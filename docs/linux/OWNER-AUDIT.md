@@ -254,6 +254,7 @@ After the list: an appendix of open questions that have a recommendation but no 
 - Why: keeps `ROMs/` clean.
 - You would notice: Linux screenshots do not travel with the card.
 - Sources: DECISIONS.md W7-INTEROP-10 (l.1235); LIBRARY-FORMAT.md §10.
+- Replaced 2026-12-28 (CU-CARD-FILES-11): beside the game on the card, as on Android.
 
 **A32. Linux's default cores match the Cube's, except PlayStation.** ATTENTION
 - **Answered (`DECISIONS.md` OA-64, 2026-11-29):** deferred: Linux's default emulators and cores are decided later; the Linux build mainly targets low-end devices, so its defaults will probably differ from the RG Cube's. Today's table is a placeholder (linux_handheld_plan.md section 6.2).

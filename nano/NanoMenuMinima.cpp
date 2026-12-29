@@ -204,7 +204,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     setUiBlend();
     const int minPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // Minima text is flat: no drop shadow / outline
     if (!mPs3MenuBuilt) initPs3Menu();   // build the shared XMB hierarchy that feeds the rows
-    minimaSfxTick();
+    if (!mRehearsal.on()) minimaSfxTick();
 
     const bool inGameScrim = minimaBackdrop(rx, ry, rw, rh);
 

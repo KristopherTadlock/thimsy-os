@@ -512,6 +512,7 @@ test/unit/NanoListMove_test.cpp
 test/unit/NanoLocaleCode_test.cpp
 test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoManual_test.cpp
+test/unit/NanoMenuMemory_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
 test/unit/NanoMonitorPolicy_test.cpp

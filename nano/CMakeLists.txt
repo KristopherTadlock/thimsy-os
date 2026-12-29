@@ -439,11 +439,14 @@ if(NANO_LINUX_SHELLGATE IN_LIST NANO_SRC_linux)
     target_link_libraries(nano_shellgate PUBLIC nano_compat PRIVATE nano_flags)
 endif()
 
-# Links <exe> with <a> and <b> inside one group (they call each other), then the targets themselves
-# for their usage requirements and the build order.
+# Links <exe> with <a>, <b> and any others inside one group (they call each other), then the targets
+# themselves for their usage requirements and the build order.
 function(nano_link_group exe a b)
-    target_link_libraries(${exe} PRIVATE "-Wl,--start-group" "$<TARGET_FILE:${a}>" "$<TARGET_FILE:${b}>"
-                                         "-Wl,--end-group" ${a} ${b})
+    set(_files "")
+    foreach(_t IN ITEMS ${a} ${b} ${ARGN})
+        list(APPEND _files "$<TARGET_FILE:${_t}>")
+    endforeach()
+    target_link_libraries(${exe} PRIVATE "-Wl,--start-group" ${_files} "-Wl,--end-group" ${a} ${b} ${ARGN})
 endfunction()
 
 # --- Linux: nano_platform_linux and thimsy-nano (G9) -----------------------------------------------
@@ -496,7 +499,9 @@ if(NANO_BUILD_LINUX)
         FROM ${NANO_STUBGEN_FROM})
     add_executable(thimsy-nano "${_linux_stubs}")
     target_link_libraries(thimsy-nano PRIVATE nano_linux_main nano_flags)
-    nano_link_group(thimsy-nano nano_platform_linux nano_core)
+    # nano_compat too: its picture decoder calls the __wrap_ functions of platform/linux/lazy, and nothing
+    # else does, so a linker that has already passed nano_platform_linux would not find them.
+    nano_link_group(thimsy-nano nano_platform_linux nano_core nano_compat)
     nano_wrap(thimsy-nano ${NANO_LINUX_WRAPS})
     # The libraries the first picture does not need (platform/linux/lazy/LazyLib.h): lazy_libs.py gives the
     # functions to wrap, writes the libraries' names as the linker finds them, and stops the build when the

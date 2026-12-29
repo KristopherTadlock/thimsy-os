@@ -1510,6 +1510,11 @@ bool NanoMenu::threadLoop() {
     gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
+    } else if (mOverlayMode && overlayLockCapMb() > 0) {
+        // It would read in every mapped page only for the first park to let go of it, and all of it would count
+        // as used: this overlay locks what its menu draws from, behind the app (overlayMemoryTick).
+        mOverlayPagesLocked = false;
+        ALOGI("NanoMenu: no mlockall: the Quick Menu's own memory is locked behind the app");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
         gHomePagesLocked = false;
         nanopagelock::Calls calls;
@@ -2801,7 +2806,7 @@ bool NanoMenu::threadLoop() {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
-                overlayAheadTick();   // the menu built behind the app, for its first raise (Linux)
+                overlayAheadTick();   // the menu built behind the app, for its first raise
                 // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
                 // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
                 // nothing where Nano does not draw them, as on Android).
@@ -3177,7 +3182,9 @@ bool NanoMenu::threadLoop() {
                     // instant show_overlay changes. We rely on the wait's out-param for
                     // the serial because this bionic does not export
                     // __system_property_serial.
-                    struct timespec to = { 0, 250000000 };  // 250ms safety re-poll
+                    // The menu built behind the app shortens it, to its next part.
+                    const int64_t waitMs = std::min<int64_t>(hudWaitMs, 250);   // 250ms safety re-poll
+                    struct timespec to = { 0, (long)waitMs * 1000000L };
                     __system_property_wait(sShowPi, sShowSerial, &sShowSerial, &to);
                 } else {
                     usleep(100000);  // prop not created yet; poll at 10Hz until it appears
@@ -3912,7 +3919,9 @@ bool NanoMenu::threadLoop() {
         mMinimaWantsFrame = false;   // the Minima renderer re-arms it while anything animates
         mDrawnSeq = FrameFlag::seq();   // what was asked for before this frame is in it
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
+        if (mOverlayMode) overlayBeforeFrame();
         render();
+        if (mOverlayMode) overlayAfterFrame();
         if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
         if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);

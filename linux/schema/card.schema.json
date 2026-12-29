@@ -44,6 +44,7 @@
     "volume_id": {
       "anyOf": [
         {"type": "string", "pattern": "^[0-9A-F]{4}-[0-9A-F]{4}$", "description": "FAT or exFAT serial, upper case: the id Linux and stock Android use."},
+        {"type": "string", "pattern": "^[0-9A-F]{16}$", "description": "NTFS serial, upper case: the id both use (not an interop card, listed for completeness)."},
         {"type": "string", "pattern": "^00000000-0000-0000-0000-[0-9A-Fa-f]{12}$", "description": "The Thimsy Android build's mount-order index (GammaOS Next vold)."},
         {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "ext4 UUID, lower case (not an interop card, listed for completeness)."}
       ]
