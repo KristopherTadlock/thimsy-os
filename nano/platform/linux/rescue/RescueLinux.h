@@ -198,7 +198,8 @@ public:
 // The function button's own key never comes: padd keeps it from every menu and sends a tap of it as a
 // Quick Menu summon record (padd's core/Chords.h, "Menu shown"). That record is Key::Function here, so
 // the button that opens the menu closes it, as on Android. The release of the press that opened the
-// menu sends none (padd counts a button held while the menu opens as used).
+// menu sends none (padd counts a button held while the menu opens as used), nor does that of a second
+// press this menu opened under, with the pad already a stuck overlay's (Chords::anotherMenuShown).
 class TapKeys {
 public:
     TapKeys(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
