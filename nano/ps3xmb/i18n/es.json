@@ -2657,6 +2657,7 @@
  "Set the stick deadzone": "Establece la zona muerta del stick",
  "Set the stick sensitivity": "Establece la sensibilidad del stick",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Establece el tamaño del archivo de intercambio usado para ampliar la RAM. Valores mayores permiten mantener más apps abiertas pero usan más almacenamiento.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Usa el espacio libre de la tarjeta de juegos cuando queda poca memoria. Automático ocupa solo lo necesario, nunca más que la memoria del dispositivo, y deja sitio para tus archivos. Desactivado lo mantiene todo en la memoria.",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "Establece tu clave de API de TheGamesDB en la configuración del extractor de carátulas.",
  "Sets the cooling fan speed, on devices with a fan.": "Establece la velocidad del ventilador de refrigeración, en dispositivos con ventilador.",
  "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Establece la orientación del menú de inicio y las apps. Elige Automático para seguir el acelerómetro, o fija una orientación.",

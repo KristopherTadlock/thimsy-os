@@ -1907,6 +1907,7 @@
  "Set the stick sensitivity": "Ορίστε την ευαισθησία του μοχλού",
  "Set the strength of the PWM rumble output.": "Ορίστε την ένταση της δόνησης PWM.",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Ορίστε το μέγεθος του swap αρχείου που επεκτείνει τη RAM. Μεγαλύτερες τιμές επιτρέπουν περισσότερες ανοιχτές εφαρμογές αλλά χρησιμοποιούν περισσότερο αποθηκευτικό χώρο.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Χρησιμοποιεί ελεύθερο χώρο στην κάρτα παιχνιδιών όταν η μνήμη λιγοστεύει. Το Αυτόματο παίρνει μόνο όσο χρειάζεται, ποτέ περισσότερο από τη μνήμη της συσκευής, και αφήνει χώρο για τα αρχεία σου. Το Ανενεργό κρατά τα πάντα στη μνήμη.",
  "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Ορίστε την ώρα και την ημερομηνία.\n\nΧρησιμοποιήστε τα πλήκτρα βέλους για να ρυθμίσετε κάθε πεδίο και πατήστε Cross για εφαρμογή.",
  "Set via Internet": "Ορισμός μέσω Διαδικτύου",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "Ορίστε το κλειδί API του TheGamesDB στις ρυθμίσεις Λήψης εξωφύλλων.",

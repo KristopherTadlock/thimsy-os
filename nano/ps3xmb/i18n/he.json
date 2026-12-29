@@ -1907,6 +1907,7 @@
  "Set the stick sensitivity": "הגדר את רגישות המקל",
  "Set the strength of the PWM rumble output.": "הגדר את עוצמת פלט הרטט PWM.",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "הגדר את גודל קובץ ההחלפה המשמש להרחבת ה-RAM. ערכים גדולים מאפשרים להשאיר יותר אפליקציות פתוחות אך תופסים יותר אחסון.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "משתמש בשטח פנוי בכרטיס המשחקים כשהזיכרון אוזל. במצב אוטומטי נלקח רק מה שנחוץ, לעולם לא יותר מזיכרון המכשיר, ונשאר מקום לקבצים שלך. במצב כבוי הכול נשאר בזיכרון.",
  "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "קבע את השעה והתאריך.\n\nהשתמש במקשי החצים לכוונון כל שדה, ואז לחץ על Cross להחלה.",
  "Set via Internet": "הגדרה דרך האינטרנט",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "הגדר את מפתח ה-API של TheGamesDB בהגדרות סקרייפר עטיפות.",

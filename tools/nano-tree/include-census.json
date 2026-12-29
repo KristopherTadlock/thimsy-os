@@ -2345,6 +2345,11 @@
     "nano:NanoSearchHome.h"
    ]
   },
+  "NanoSettingRows.h": {
+   "includes": [
+    "nano:NanoSwapPlan.h"
+   ]
+  },
   "NanoSetupRules.h": {
    "includes": [
     "nano:platform/seams/SetupInstall.h"

@@ -1907,6 +1907,7 @@
  "Set the stick sensitivity": "Angi spakens følsomhet",
  "Set the strength of the PWM rumble output.": "Angi styrken på PWM-vibrasjonsutgangen.",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "Angi størrelsen på vekslefilen som brukes til å utvide RAM. Større verdier lar flere apper forbli åpne, men bruker mer lagring.",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "Bruker ledig plass på spillkortet når det er lite minne igjen. Automatisk tar bare det som trengs, aldri mer enn enhetens minne, og lar det være plass til filene dine. Av beholder alt i minnet.",
  "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "Angi klokkeslett og dato.\n\nBruk piltastene for å justere hvert felt, og trykk deretter Cross for å bruke.",
  "Set via Internet": "Angi via Internett",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "Angi TheGamesDB API-nøkkelen din i innstillingene for Omslagsskraper.",

@@ -1907,6 +1907,7 @@
  "Set the stick sensitivity": "ตั้งความไวของก้าน",
  "Set the strength of the PWM rumble output.": "ตั้งความแรงของเอาต์พุตแรงสั่น PWM",
  "Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.": "ตั้งขนาดไฟล์สว็อปที่ใช้ขยาย RAM ค่ามากช่วยให้เปิดแอปค้างไว้ได้มากขึ้นแต่ใช้พื้นที่เก็บข้อมูลมากขึ้น",
+ "Uses free space on the games card when memory runs short. Automatic takes only what is needed, never more than the device's memory, and leaves room for your files. Off keeps everything in memory.": "ใช้พื้นที่ว่างบนการ์ดเกมเมื่อหน่วยความจำเหลือน้อย โหมดอัตโนมัติจะใช้เท่าที่จำเป็น ไม่เกินหน่วยความจำของเครื่อง และเหลือที่ว่างไว้สำหรับไฟล์ของคุณ หากปิดไว้ ทุกอย่างจะอยู่ในหน่วยความจำ",
  "Set the time and date.\n\nUse the arrow keys to adjust each field, then press Cross to apply.": "ตั้งเวลาและวันที่\n\nใช้ปุ่มลูกศรปรับแต่ละช่อง แล้วกด Cross เพื่อใช้",
  "Set via Internet": "ตั้งผ่านอินเทอร์เน็ต",
  "Set your TheGamesDB API key in Boxart Scraper settings.": "ตั้งค่า API key ของ TheGamesDB ในการตั้งค่าตัวสแครปภาพกล่อง",

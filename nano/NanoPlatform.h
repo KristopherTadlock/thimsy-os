@@ -829,6 +829,7 @@ enum class Cap {
     NetworkSharesFuse,   // WebDAV and FTP shares (a user-space file system)
     Syncthing,           // the Syncthing service and its rows
     Swap,                // a swap file (Swap Size)
+    SwapAutomatic,       // the system finds the swap file's size itself: Virtual Memory is Automatic or Off
     SpeakerEq,           // the speaker equaliser (GammaEQ)
     AirplaneMode,        // airplane mode: every radio off, then back as it was
     WebBrowser,          // a web browser Nano can open a page in

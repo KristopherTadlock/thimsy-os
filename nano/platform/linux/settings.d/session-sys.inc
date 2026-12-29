@@ -11,9 +11,9 @@
 // ro.thimsy.device.fan).
 THIMSY_SETTING_IF(Fan, Prop, "persist.gammaos.fan_mode", "", AsIs)
 
-// Toolbox > Virtual Memory (S-14): the swap file's size in MB, 0 off. D15swap makes it on the data
-// partition (the session's Swap module runs it when the key changes); shown where the image has it
-// (Cap::Swap, the marker /usr/share/thimsy/features/swap).
+// Toolbox > Virtual Memory (S-14, CU-MEMORY): "auto" or 0 for off; a size in MB, from before, is
+// "auto". The session's Swap module follows it. Compressed memory does not depend on it. Shown where
+// the image has the swap file (Cap::Swap, the marker /usr/share/thimsy/features/swap).
 THIMSY_SETTING_IF(Swap, Prop, "persist.gammaos.swap.size_mb", "", AsIs)
 
 // Safe mode (S-26b): "1" for the boot the Quick Menu's Safe Mode started (the session's SafeMode

@@ -95,6 +95,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::NetworkSharesFuse: return "NetworkSharesFuse";
     case Cap::Syncthing: return "Syncthing";
     case Cap::Swap: return "Swap";
+    case Cap::SwapAutomatic: return "SwapAutomatic";
     case Cap::SpeakerEq: return "SpeakerEq";
     case Cap::AirplaneMode: return "AirplaneMode";
     case Cap::WebBrowser: return "WebBrowser";
