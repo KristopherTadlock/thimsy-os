@@ -79,7 +79,7 @@ class UpdateModule : public Module {
  public:
     const char* name() const override { return "Update"; }
 
-    void declare(Declarations& d) override { 
+    void declare(Declarations& d) override {
         d.verb(update::kVerb).watch(update::kMenuShownKey).watch(update::kNanoCrashesKey);
     }
 

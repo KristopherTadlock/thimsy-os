@@ -3835,7 +3835,7 @@ class WebdavWithoutTheClient(SessionCase):
 
 
 class SystemUpdate(SessionCase):
-    """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
+    """The Update module (src/modules/Update.h, CU-UPDATER, CU-ONE-COPY) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
     it, a refused path, and Nano's first frame settling once (not a trial boot here)."""
 
@@ -3890,6 +3890,25 @@ class UpdateTrialSwitchOff(SessionCase):
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         order = [c.strip() for c in self.commands() if c.startswith(("thimsy-update", "poweroff"))]
         self.assertEqual(order, ["thimsy-update commit", "thimsy-update over", "poweroff"])
+
+
+class UpdateTrialMenuCrashes(SessionCase):
+    """CU-ONE-COPY-5: a new version on trial whose Nano dies of a fault: nothing is kept, and the third
+    crash restarts the device, which uses up one of the trial's starts."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n")
+        r.write("/run/thimsy/boot/deferred-done", "3.00\n")
+        r.tool("thimsy-update", TOOL)
+        r.tool("thimsy-nano", TOOL + 'printf 1 > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.nano.menu_shown"\n'
+               "sleep 1\nkill -SEGV $$\n")
+
+    def test_the_third_crash_restarts(self):
+        wait_for(lambda: self.ran("reboot"), what="reboot")
+        self.assertEqual(self.prop("sys.thimsy.nano.crashes"), "3")
+        self.logs("the menu has crashed 3 times: restarting")
+        self.assertEqual(self.ran("thimsy-update"), [])
 
 
 # CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test
