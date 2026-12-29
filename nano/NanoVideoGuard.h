@@ -325,6 +325,12 @@ inline YuvToRgb yuvToRgb(bool full, bool hd) {
 // it ("X-FFMPEG-MJPEG").
 inline bool innerCodecName(const std::string& name) { return name.compare(0, 9, "X-FFMPEG-") == 0; }
 
+// Whether a film in the library of a version before 8 is read again: for such a name, or because it has a
+// picture and no sound (Linux could not play AMR, an old phone's, and found no sound track).
+inline bool codecsStale(const std::string& vcodec, const std::string& acodec) {
+    return innerCodecName(vcodec) || innerCodecName(acodec) || (!vcodec.empty() && acodec.empty());
+}
+
 // The name the library shows for a track's MIME type.
 inline std::string codecShortName(const char* mime) {
     if (!mime) return "";

@@ -24,6 +24,7 @@
 #include "NanoVideoGuard.h"
 
 using nanovideo::codecShortName;
+using nanovideo::codecsStale;
 using nanovideo::decoderTurn;
 using nanovideo::FilmEnd;
 using nanovideo::fullRange;
@@ -411,6 +412,14 @@ TEST(NanoVideoCodecName, OnlyFfmpegsNamesAreStale) {
     EXPECT_FALSE(innerCodecName("MJPEG"));
     EXPECT_FALSE(innerCodecName("AVC"));
     EXPECT_FALSE(innerCodecName(""));
+}
+
+// An old phone's .3gp was kept without a sound codec while its AMR sound could not be played.
+TEST(NanoVideoCodecName, AFilmKeptWithoutSoundIsReadAgain) {
+    EXPECT_TRUE(codecsStale("H263", ""));
+    EXPECT_TRUE(codecsStale("AVC", "X-FFMPEG-PCM_S16BE"));
+    EXPECT_FALSE(codecsStale("AVC", "AAC"));
+    EXPECT_FALSE(codecsStale("", ""));           // nothing in it could be read: nor can it now
 }
 
 TEST(NanoVideoTurn, OnlyQuarterTurnsCount) {

@@ -449,12 +449,12 @@ void NanoMenu::videoRefresh() {
 void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
                                    int cfgVersion, uint64_t gone) {
     // What an older version found is read again: every file before 5, .avi before 6, what is labelled
-    // "SCRAMBLED" before 7, what has FFmpeg's inner codec name before 8 (see kVideoMetaVersion).
+    // "SCRAMBLED" before 7, what has FFmpeg's inner codec name or no sound before 8 (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
     for (const auto& v : cacheVec) {
         const bool stale = cfgVersion < 5 || (cfgVersion < 6 && vidFileIsAvi(v.file)) ||
                            (cfgVersion < 7 && v.vcodec == "SCRAMBLED") ||
-                           (cfgVersion < 8 && (nanovideo::innerCodecName(v.vcodec) || nanovideo::innerCodecName(v.acodec)));
+                           (cfgVersion < 8 && nanovideo::codecsStale(v.vcodec, v.acodec));
         if (!stale) cache[v.file] = &v;
     }
     // Resume positions must survive a re-probe / metaVersion bump (the file is not in
