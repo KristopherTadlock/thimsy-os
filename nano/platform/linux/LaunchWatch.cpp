@@ -40,7 +40,7 @@ namespace {
 
 // The launch's definition, which the session keeps for the launch's length (libthimsy's spelling).
 const char* const kAppKey = ::thimsy::padd::kGameDefinitionKey;
-// The stage's keys (linux/src/thimsy-stage/src/core/StageCore.h; linux/docs/session.md). The stage is
+// The stage's keys (rust/crates/thimsy-stage/src/core/stage_core.rs; linux/docs/session.md). The stage is
 // MIT and reads no Nano header, so each side names them; launchwatch_test and stage_core_test pin both.
 const char kDrawnKey[] = "sys.thimsy.game.drawn";      // the stage: the definition at the first frame
 const char kStartKey[] = "sys.thimsy.game.start_ms";   // the stage: its start, CLOCK_BOOTTIME ms

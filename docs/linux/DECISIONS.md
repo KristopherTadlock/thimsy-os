@@ -5248,4 +5248,14 @@ The owner: "Move to porting work stage 2". The first of four parts: libthimsy's 
 - **RUST-12, SIGPIPE.** Rust ignores it from a program's start and a child inherits that. Each `main` puts the usual action back first.
 - **RUST-13, two small differences.** A message on stderr that quotes a text that is no UTF-8 has U+FFFD for those bytes, where C++ passed them on. A watcher's folder is known before the kernel can report on it: in C++ an event for a folder just added could be dropped.
 - **Kept as it was, though wrong:** the largest number there is, 1.7976931348623157e308, is written with 15 digits, which is more than a reader takes, so a document with it cannot be read again. Nothing writes such a number.
+
+### Stage 2, the game supervisor (2026-12-29)
+
+`thimsy-stage` in Rust: `rust/crates/thimsy-stage`, from `linux-next` at `f8d6b14d`. The C++ is gone; the README, the end-to-end test and a small Makefile stay in `linux/src/thimsy-stage`.
+
+- **RUST-14, a program has a crate of its own, and its unit tests go with it.** Every C++ test has its Rust one, with the same steps and expectations (265), and `tests/run.sh rust` runs them. The end-to-end test starts the real program and is unchanged. `thimsy-rust` builds the program and leaves the marker `/usr/share/thimsy/features/stage`; the package `thimsy-stage` and its fragment are gone, since every image had it.
+- **RUST-15, how old and new were held together.** Both cores were given the same 120,000 random launches (4.7 million events: verbs, exits, freezes, switches, parks, times) and answered with the same actions, status lines and deadlines. That program is not in the tree, as the old code is not.
+- **RUST-16, RetroArch's rule is there twice.** Android's Nano has it in `nano/NanoRetroArchCmd.h`, and a program in Rust cannot use that. `tests/unit/test_rust.py` fails when a word or a number of one changes alone; so for the other numbers that both languages have (the users' ids, the lease's descriptor, a summon's keys). The copy in C++ goes with Nano's own port.
+- **RUST-17, small differences.** The descriptors that the session leaves are taken before the stage opens any: a stage started with no channel now always says so, where the signals' descriptor could take its number. Two options with one number no longer both close it. Text that is no UTF-8 in a log line or in the answer to an unknown verb has U+FFFD (RUST-13); a game's own output goes into `game.log` as it is.
+- **Memory and size,** on a PC with a game running: 2.6 MB resident instead of 4.2, since C++'s library is no longer loaded; 649 KB on disk instead of 486.
 - **Owed on a device:** as in stage 1 (`docs/linux/TEST-PLAN.md`, "RUST"), and the times of the start.

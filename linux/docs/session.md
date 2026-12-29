@@ -1022,7 +1022,7 @@ network share) stand as they are, and the session and the stage keep them.
 | `rom` and any other string field | Kept, and offered to the modules' game-environment contributions (`GameInfo::extra`), as is `hook`. |
 
 **The launch channel** (fd 3 of the stage; a `SOCK_SEQPACKET` socketpair, one ASCII message per
-packet, a trailing newline ignored; the same format as thimsy-stage's `src/core/Protocol.h`):
+packet, a trailing newline ignored; the same format as thimsy-stage's `core/protocol.rs`):
 
 | Direction | Message | Meaning |
 |---|---|---|

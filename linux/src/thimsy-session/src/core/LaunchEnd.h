@@ -26,7 +26,7 @@ constexpr size_t kEndLogLines = 20;
 constexpr size_t kEndLogColumns = 300;
 // How much of the end of game.log is read for them.
 constexpr size_t kEndLogBytes = 16384;
-// "1" while the stage closes the game (thimsy-stage's core/StageCore.h). RetroArch is asked on its own
+// "1" while the stage closes the game (thimsy-stage's core/stage_core.rs). RetroArch is asked on its own
 // socket, which the session does not see.
 constexpr const char* kKeyGameClosing = "sys.thimsy.game.closing";
 

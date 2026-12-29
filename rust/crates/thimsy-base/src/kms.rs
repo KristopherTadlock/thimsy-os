@@ -36,6 +36,11 @@ fn failed(what: impl std::fmt::Display) -> impl FnOnce(i32) -> Error {
 /// hot-added).
 const TRIES: usize = 4;
 
+/// How a lease reaches the program that draws on it: inherited as this descriptor, with [`LEASE_FD_ENV`] set to its
+/// number (libthimsy/include/thimsy/kms.h).
+pub const LEASE_FD: i32 = 9;
+pub const LEASE_FD_ENV: &str = "THIMSY_DRM_LEASE_FD";
+
 /// The kernel's name of a connector type (drm_connector.c's drm_connector_enum_list): "HDMI-A", "DSI", "DP"
 /// ...; "Unknown" for a type it does not list.
 pub fn connector_type_name(kind: u32) -> &'static CStr {

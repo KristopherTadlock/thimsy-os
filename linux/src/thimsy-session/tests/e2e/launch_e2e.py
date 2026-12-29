@@ -52,7 +52,7 @@ echo "game says hello" >&2
 exec sleep 60
 """
 
-# The stage, as STAGE-CORE's thimsy-stage speaks the launch channel (src/core/Protocol.h): hello,
+# The stage, as STAGE-CORE's thimsy-stage speaks the launch channel (core/protocol.rs): hello,
 # spawn with the write end of the game's stderr pipe, then it answers freeze and thaw, and exits 0
 # once the session reports the game's exit.
 FAKE_STAGE = r"""#!/usr/bin/env python3

@@ -77,7 +77,7 @@ namespace gamepause {
 constexpr const char* kDefaultStagePath = "/run/thimsy/stage.sock";
 constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
 // thimsy-stage's: "1" once the game was asked to end, "" from the next launch or the stage's exit
-// (linux/src/thimsy-stage/src/core/StageCore.h kKeyGameClosing; stage_core_test pins the name). A menu
+// (rust/crates/thimsy-stage/src/core/stage_core.rs KEY_GAME_CLOSING; its tests pin the name). A menu
 // raised meanwhile does not hold the game.
 constexpr const char* kClosingKey = thimsy::padd::kGameClosingKey;
 

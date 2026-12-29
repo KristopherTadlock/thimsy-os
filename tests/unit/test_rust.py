@@ -82,6 +82,29 @@ class Rust(util.TestCase):
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])
 
+    def test_what_rust_has_a_copy_of(self):
+        """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what
+        RetroArch says and is told, the keys of a summon, who is who, the display lease's descriptor."""
+        base, stage = "rust/crates/thimsy-base/src/", "rust/crates/thimsy-stage/src/core/"
+        for header, there, crate, here in (
+                ("nano/NanoRetroArchCmd.h", r'kRaSaveOnQuit = "(.*)"', stage + "retroarch.rs", r'SAVE_ON_QUIT: &str = "(.*)"'),
+                ("nano/NanoRetroArchCmd.h", r"kRaPlayingAnswers = (\d+)", stage + "retroarch.rs", r"PLAYING_ANSWERS: i32 = (\d+)"),
+                ("nano/NanoRetroArchCmd.h", r'"(THIMSY_STATE \w+|GET_STATUS )"', stage + "retroarch.rs",
+                 r'b"(THIMSY_STATE \w+|GET_STATUS )"'),
+                ("nano/NanoLaunchGuard.h", r"kStartWatchMs = (\d+)", stage + "stage_core.rs", r"start_watch: (\d+)"),
+                ("libthimsy/include/thimsy/padd_protocol.h", r'kSummonKey = "(.*?)"', stage + "stage_core.rs",
+                 r'KEY_SUMMON: &str = "(.*)"'),
+                ("libthimsy/include/thimsy/padd_protocol.h", r'kShowOverlayKey = "(.*?)"', stage + "stage_core.rs",
+                 r'KEY_SHOW_OVERLAY: &str = "(.*)"'),
+                ("libthimsy/include/thimsy/users.h", r"THIMSY_UID_GAME (\d+)", base + "users.rs", r"UID_GAME: u32 = (\d+)"),
+                ("libthimsy/include/thimsy/users.h", r"THIMSY_UID_APP (\d+)", base + "users.rs", r"UID_APP: u32 = (\d+)"),
+                ("libthimsy/include/thimsy/kms.h", r"kLeaseFdNumber = (\d+)", base + "kms.rs", r"LEASE_FD: i32 = (\d+)"),
+                ("libthimsy/include/thimsy/kms.h", r'kLeaseFdEnv\[\] = "(.*)"', base + "kms.rs", r'LEASE_FD_ENV: &str = "(.*)"')):
+            with self.subTest(there):
+                cpp = set(re.findall(there, text(*header.split("/"))))
+                self.assertTrue(cpp)
+                self.assertEqual(set(re.findall(here, text(*crate.split("/")))), cpp)
+
     @unittest.skipUnless(util.find_bash(), "needs bash")
     def test_the_manifests_sum_covers_what_the_library_is_made_from(self):
         """thimsy_rust_sha: a change to it makes scripts/build.sh refuse the earlier system image."""

@@ -26,6 +26,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "thimsy-stage"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+]
+
+[[package]]
 name = "thimsy-tools"
 version = "0.1.0"
 dependencies = [

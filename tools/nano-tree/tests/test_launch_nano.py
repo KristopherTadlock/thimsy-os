@@ -27,7 +27,7 @@ LAUNCHER = os.path.join(ROOT, "nano", "platform", "linux", "Launcher.cpp")
 LOCALES = os.path.join(ROOT, "linux", "configs", "fragments", "features", "locales.fragment")
 SESSION_DOC = os.path.join(ROOT, "linux", "docs", "session.md")
 RETROARCH_DEF = os.path.join(ROOT, "mods", "emulators", "retroarch.json")
-STAGE_INFO = os.path.join(ROOT, "linux", "src", "thimsy-stage", "src", "core", "LaunchInfo.cpp")
+STAGE_INFO = os.path.join(ROOT, "rust", "crates", "thimsy-stage", "src", "core", "launch_info.rs")
 
 
 def _read(path: str) -> str:

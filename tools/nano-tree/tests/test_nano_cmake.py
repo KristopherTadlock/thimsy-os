@@ -1151,7 +1151,7 @@ class Options(Base):
         self.assertEqual(self.options["NANO_PLATFORM"], "linux")
 
     def test_local_site_packages_have_their_licence(self):
-        for pkg in ("thimsy-session", "thimsy-padd", "thimsy-stage"):
+        for pkg in ("thimsy-session", "thimsy-padd"):
             d = os.path.dirname(CMAKE_PACKAGES[pkg])
             mk = _read(os.path.join(PACKAGES, pkg, pkg + ".mk"))
             files = re.search(r"^%s_LICENSE_FILES\s*=\s*(.*)$" % pkg.upper().replace("-", "_"), mk, re.M).group(1)
@@ -1168,7 +1168,7 @@ class Options(Base):
             self.assertEqual(_read(os.path.join(d, "LICENSE")), _read(os.path.join(LIBTHIMSY, "LICENSE")))
 
     def test_session_and_padd(self):
-        for pkg in ("thimsy-session", "thimsy-padd", "thimsy-stage"):
+        for pkg in ("thimsy-session", "thimsy-padd"):
             text = _read(CMAKE_PACKAGES[pkg])
             cmds = cmake_commands(text)
             self.assertIn("THIMSY_BUILD_TESTS", cmake_options(cmds), pkg)
@@ -1353,7 +1353,7 @@ class Recipes(Base):
             self.assertEqual(sorted((want | read) - set(v["NANO_HEADERS"])), [], "%s.mk does not unpack these" % pkg)
             for h in v["NANO_HEADERS"]:
                 self.assertTrue(os.path.isfile(os.path.join(NANO, h)), "%s.mk unpacks nano/%s" % (pkg, h))
-        self.assertEqual(seen, {"thimsy-session", "thimsy-padd", "thimsy-stage", "thimsy-eq"})
+        self.assertEqual(seen, {"thimsy-session", "thimsy-padd", "thimsy-eq"})
 
     def test_no_source_file_is_left_out_of_a_program(self):
         # GitHub builds these programs with their Makefiles; a file added there alone would fail the

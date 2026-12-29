@@ -981,7 +981,7 @@ class TestS00Base(WorldCase):
 
     # Review fix for #58 to #60 (C2). The log folder stays root's, and the logs Nano's user opens by
     # name are nano's files in it: Nano's ring (log.cpp opens nano.log again and cuts it back) and
-    # the stage's game.log, overlay.log and rescue.log (Stage.cpp; the stage runs as nano).
+    # the stage's game.log, overlay.log and rescue.log (stage.rs; the stage runs as nano).
     def test_nanos_logs_are_nanos_files_in_nanos_log_folder(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
@@ -1005,11 +1005,10 @@ class TestS00Base(WorldCase):
         for c in chown:   # the folder itself, and root's logs in it, are never given away
             self.assertNotIn("/run/thimsy/log", c)
             self.assertNotIn("/run/thimsy/log/boot.log", c)
-        stage = (LINUX / "src/thimsy-stage/src/Stage.cpp").read_text(encoding="utf-8")
+        stage = (LINUX.parent / "rust/crates/thimsy-stage/src/stage.rs").read_text(encoding="utf-8")
         for n in names[1:]:
-            self.assertIn('opts_.logDir + "/%s"' % n, stage)
-        self.assertIn('std::string logDir = "/run/thimsy/log/nano";',
-                      (LINUX / "src/thimsy-stage/src/Stage.h").read_text(encoding="utf-8"))
+            self.assertIn('"/%s"' % n, stage)
+        self.assertIn('log_dir: b"/run/thimsy/log/nano".to_vec(),', stage)
         self.assertIn('kLogFile = "/run/thimsy/log/nano/nano.log";',
                       (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
 

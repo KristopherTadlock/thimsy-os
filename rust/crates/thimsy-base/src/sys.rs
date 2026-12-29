@@ -5,13 +5,14 @@
 //! call. Declared here and not taken from the `libc` crate: rust/ has no outside crates (rust/README.md), and
 //! these are few. For 64-bit Linux only, the image's and the tests'.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64", target_env = "gnu")))]
 compile_error!("thimsy-base: its C declarations are for 64-bit Linux with glibc");
 
+pub const EPERM: i32 = 1;
 pub const ENOENT: i32 = 2;
 pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
@@ -21,6 +22,7 @@ pub const EEXIST: i32 = 17;
 pub const EINVAL: i32 = 22;
 pub const EFBIG: i32 = 27;
 pub const ELOOP: i32 = 40;
+pub const ENOBUFS: i32 = 105;
 pub const EUCLEAN: i32 = 117;
 
 pub const O_RDONLY: c_int = 0;
@@ -74,17 +76,38 @@ struct Dirent {
     name: [c_char; 256],
 }
 
+/// glibc's struct tm.
+#[repr(C)]
+struct Tm {
+    second: c_int,
+    minute: c_int,
+    hour: c_int,
+    day: c_int,
+    month: c_int,
+    year: c_int,
+    weekday: c_int,
+    yearday: c_int,
+    summer: c_int,
+    offset: c_long,
+    zone: *const c_char,
+}
+
 unsafe extern "C" {
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn clock_gettime(clock: c_int, out: *mut [i64; 2]) -> c_int;
     fn close(fd: c_int) -> c_int;
     fn closedir(dir: *mut c_void) -> c_int;
+    fn dup2(from: c_int, to: c_int) -> c_int;
+    fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
     fn fdopendir(fd: c_int) -> *mut c_void;
+    fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     fn openat(dir: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
+    fn read(fd: c_int, buffer: *mut c_void, size: usize) -> isize;
     fn preadv(fd: c_int, parts: *const IoVec, count: c_int, offset: i64) -> isize;
     fn readdir(dir: *mut c_void) -> *const Dirent;
     fn geteuid() -> c_uint;
+    fn getuid() -> c_uint;
     fn getegid() -> c_uint;
     fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
     fn eventfd(initval: c_uint, flags: c_int) -> c_int;
@@ -92,6 +115,8 @@ unsafe extern "C" {
     fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn signal(number: c_int, handler: usize) -> usize;
+    fn sysconf(name: c_int) -> c_long;
+    fn time(out: *mut i64) -> i64;
     fn uname(out: *mut Utsname) -> c_int;
 }
 
@@ -127,6 +152,60 @@ pub fn strerror(code: i32) -> String {
 pub fn close_checked(fd: OwnedFd) -> io::Result<()> {
     // SAFETY: into_raw_fd gives up the descriptor, so nothing closes or uses it after this.
     check(unsafe { close(fd.into_raw_fd()) }).map(drop)
+}
+
+const F_GETFD: c_int = 1;
+const F_SETFD: c_int = 2;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const F_DUPFD_CLOEXEC: c_int = 1030;
+const FD_CLOEXEC: c_int = 1;
+
+/// A descriptor that this program's parent left open for it under this number, now closed at an exec. An error when
+/// nothing is open there. For numbers from the command line, each asked for once: what it returns owns the descriptor.
+pub fn inherited(fd: RawFd) -> io::Result<OwnedFd> {
+    // SAFETY: no memory is passed.
+    check(unsafe { fcntl(fd, F_GETFD) })?;
+    // SAFETY: as above.
+    check(unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) })?;
+    // SAFETY: it is open, and the parent left it to this program, where nothing else knows of it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+pub fn set_nonblocking(fd: RawFd, on: bool) -> io::Result<()> {
+    // SAFETY: no memory is passed.
+    let flags = check(unsafe { fcntl(fd, F_GETFL) })?;
+    let flags = if on {
+        flags | O_NONBLOCK
+    } else {
+        flags & !O_NONBLOCK
+    };
+    // SAFETY: as above.
+    check(unsafe { fcntl(fd, F_SETFL, flags) }).map(drop)
+}
+
+/// A copy of `fd` with a number of `least` or more, closed at an exec.
+pub(crate) fn copy_above(fd: RawFd, least: c_int) -> io::Result<OwnedFd> {
+    // SAFETY: no memory is passed.
+    let copy = check(unsafe { fcntl(fd, F_DUPFD_CLOEXEC, least) })?;
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
+}
+
+/// Makes `to` the same open file as `from`, kept at an exec. What `to` was before is closed.
+///
+/// # Safety
+///
+/// `to` is a standard descriptor, or one that nothing in this program owns: a forked child's, before its exec.
+pub(crate) unsafe fn copy_to(from: RawFd, to: RawFd) {
+    // SAFETY: the caller's.
+    unsafe { dup2(from, to) };
+}
+
+/// The user this process runs as.
+pub fn real_user() -> u32 {
+    // SAFETY: no arguments, and it cannot fail.
+    unsafe { getuid() }
 }
 
 pub fn effective_ids() -> (u32, u32) {
@@ -255,6 +334,13 @@ pub fn advise_random(fd: RawFd) {
     unsafe { posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) };
 }
 
+/// One read. For a descriptor that is no std type's; end of file is 0.
+pub fn read_some(fd: RawFd, buffer: &mut [u8]) -> io::Result<usize> {
+    // SAFETY: the pointer and the size are the slice's, which the kernel writes into.
+    let n = unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+    usize::try_from(n).map_err(|_| io::Error::last_os_error())
+}
+
 /// The most parts of one [`read_and_drop`].
 pub const MOST_PARTS: usize = 16;
 
@@ -319,4 +405,23 @@ impl Drop for Names {
         // SAFETY: open until here, and closed once.
         unsafe { closedir(self.0.as_ptr()) };
     }
+}
+
+/// Clock ticks in a second, as /proc counts processor time.
+pub fn clock_ticks() -> Option<i64> {
+    const SC_CLK_TCK: c_int = 2;
+    // SAFETY: no memory is passed.
+    Some(unsafe { sysconf(SC_CLK_TCK) }).filter(|hz| *hz > 0)
+}
+
+/// Today's date where the device is: year, month and day.
+pub fn today() -> Option<(i32, i32, i32)> {
+    // SAFETY: a struct tm is numbers and a pointer, for which zero is a value.
+    let mut out: Tm = unsafe { std::mem::zeroed() };
+    // SAFETY: time writes nothing when given null, and localtime_r one struct tm.
+    let done = unsafe {
+        let now = time(std::ptr::null_mut());
+        localtime_r(&now, &mut out)
+    };
+    (!done.is_null()).then_some((out.year + 1900, out.month + 1, out.day))
 }

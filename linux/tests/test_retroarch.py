@@ -407,7 +407,7 @@ class Patches(unittest.TestCase):
         self.assertIn("video_driver_set_rotation(retroarch_get_rotation());", added)
         ((_, hunks),) = parse_patch(read(PATCHES / "0006-command-THIMSY_ROTATION.patch"))
         self.assertEqual(hunks[0][4][0], " static void command_parse_sub_msg(command_t *handle, const char *tok)")
-        # The verb the stage passes on (thimsy-stage's validRaCommand: upper-case name, ASCII args).
+        # The verb the stage passes on (thimsy-stage's valid_ra_command: upper-case name, ASCII args).
         self.assertRegex("THIMSY_ROTATION 3", r"^[A-Z0-9_]+ [ -~]*$")
 
     def test_the_hook_turns_the_picture(self):

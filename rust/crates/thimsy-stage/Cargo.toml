@@ -1,0 +1,15 @@
+[package]
+name = "thimsy-stage"
+description = "The supervisor of one running game on the Linux image (linux/src/thimsy-stage/README.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

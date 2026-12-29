@@ -5,11 +5,14 @@
 //! one's own, a child that is stopped or lowered before it runs, the exit of any child, a blocked signal waited for.
 
 use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::time::Duration;
 
-use crate::sys::{EINTR, check, code, errno};
+use crate::sys::{self, EINTR, check, code, errno};
 
 pub const SIGHUP: c_int = 1;
 pub const SIGINT: c_int = 2;
@@ -35,6 +38,7 @@ const SCHED_IDLE: c_int = 5;
 const SYS_IOPRIO_SET: c_long = 30;
 #[cfg(target_arch = "x86_64")]
 const SYS_IOPRIO_SET: c_long = 251;
+const SYS_PIDFD_OPEN: c_long = 434;
 const IOPRIO_WHO_PROCESS: c_long = 1;
 /// linux/ioprio.h: IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0)
 const IOPRIO_IDLE: c_long = 3 << 13;
@@ -61,6 +65,7 @@ unsafe extern "C" {
     fn sched_setscheduler(pid: c_int, policy: c_int, param: *const c_int) -> c_int;
     fn setsid() -> c_int;
     fn signal(number: c_int, handler: usize) -> usize;
+    fn signalfd(fd: c_int, set: *const SignalSet, flags: c_int) -> c_int;
     fn sigprocmask(how: c_int, set: *const SignalSet, old: *mut SignalSet) -> c_int;
     fn sigtimedwait(set: *const SignalSet, info: *mut c_void, timeout: *const Timespec) -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
@@ -92,6 +97,14 @@ impl SignalSet {
         unsafe { sigprocmask(SIG_SETMASK, self, std::ptr::null_mut()) };
     }
 
+    /// A non-blocking descriptor to read these signals from, which are blocked ([`read_signal`]).
+    pub fn descriptor(&self) -> io::Result<OwnedFd> {
+        // SAFETY: a sigset_t to read; -1 asks for a new descriptor.
+        let fd = check(unsafe { signalfd(-1, self, sys::O_NONBLOCK | sys::O_CLOEXEC) })?;
+        // SAFETY: a new descriptor that nothing else owns.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
     /// Waits for one of these signals, which are blocked, for `timeout` at most.
     pub fn wait(&self, timeout: Duration) {
         let timeout = Timespec {
@@ -101,6 +114,27 @@ impl SignalSet {
         // SAFETY: a sigset_t and a timespec to read; what the signal says is not asked for.
         unsafe { sigtimedwait(self, std::ptr::null_mut(), &timeout) };
     }
+}
+
+/// The next signal that waits at a [`SignalSet::descriptor`]; None when none does.
+pub fn read_signal(fd: &OwnedFd) -> Option<c_int> {
+    let mut about = [0; 128]; // struct signalfd_siginfo, the signal's number first
+    match sys::read_some(fd.as_raw_fd(), &mut about) {
+        Ok(n) if n == about.len() => {
+            let number = u32::from_ne_bytes([about[0], about[1], about[2], about[3]]);
+            c_int::try_from(number).ok()
+        }
+        _ => None,
+    }
+}
+
+/// A descriptor that becomes readable when the process ends. An error from a kernel without them (before 5.3).
+pub fn open_pidfd(pid: i32) -> io::Result<OwnedFd> {
+    // SAFETY: two numbers.
+    let fd = unsafe { syscall(SYS_PIDFD_OPEN, c_long::from(pid), c_long::from(0)) };
+    let fd = check(fd as c_int)?; // the kernel closes it at an exec by itself
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 /// The system's own action for a signal again.
@@ -297,6 +331,101 @@ impl Program {
         }
         errno()
     }
+}
+
+/// A program started in a session of its own, so that a signal to its process group (-pid) reaches its helpers too.
+pub struct Child<'a> {
+    pub program: &'a Program,
+    /// Its name in the message of an exec that failed
+    pub name: &'a [u8],
+    /// This program's, for the same message
+    pub parent: &'a str,
+    /// Takes stdout and stderr, appended. Nothing is followed or waited for there: a link or a FIFO is left alone, and
+    /// the output goes to /dev/null, as it does when this is None.
+    pub log: Option<&'a [u8]>,
+    /// A descriptor it inherits, and the number it has there
+    pub keep: Option<(RawFd, RawFd)>,
+}
+
+impl Child<'_> {
+    /// Its pid. A program that cannot be run is no error here: the child says so in its log and exits with 127. Its
+    /// signals are as at the system's start, whatever this process blocked or ignored.
+    pub fn start(&self) -> io::Result<i32> {
+        // SAFETY: the child makes system calls, opens files and at last formats one message. That may allocate, which
+        // glibc allows after a fork, whatever the other threads did.
+        match unsafe { fork_process() }? {
+            0 => self.become_it(),
+            pid => Ok(pid),
+        }
+    }
+
+    fn become_it(&self) -> ! {
+        // Above the standard ones and the number it gets first, so that nothing below closes it.
+        let keep = self
+            .keep
+            .and_then(|(from, to)| Some((sys::copy_above(from, 64).ok()?, to)));
+        SignalSet::new(&[]).set();
+        for number in [SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE] {
+            default_action(number);
+        }
+        own_session();
+        let null = |write: bool| {
+            OpenOptions::new()
+                .read(!write)
+                .write(write)
+                .open("/dev/null")
+        };
+        let input = null(false);
+        let output = self.log.and_then(open_log).or_else(|| null(true).ok());
+        // SAFETY: the three standard descriptors, and one that this new process has not opened.
+        unsafe {
+            if let Ok(input) = &input {
+                sys::copy_to(input.as_raw_fd(), 0);
+            }
+            if let Some(output) = &output {
+                sys::copy_to(output.as_raw_fd(), 1);
+                sys::copy_to(output.as_raw_fd(), 2);
+            }
+            // Each is closed now, unless it is one of the three itself.
+            for file in input.into_iter().chain(output) {
+                if file.as_raw_fd() <= 2 {
+                    std::mem::forget(file);
+                }
+            }
+            if let Some((from, to)) = &keep {
+                sys::copy_to(from.as_raw_fd(), *to);
+            }
+        }
+        let error = sys::strerror(self.program.exec());
+        let message = [
+            self.parent.as_bytes(),
+            b": exec ",
+            self.name,
+            b": ",
+            error.as_bytes(),
+            b"\n",
+        ];
+        let _ = io::stderr().write_all(&message.concat());
+        exit_now(127)
+    }
+}
+
+/// A program's log, to append to. In a folder of Nano's user a link or a FIFO can be planted under its name: only a
+/// regular file or a device such as /dev/null is opened, and nothing is waited for.
+pub fn open_log(path: &[u8]) -> Option<std::fs::File> {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .custom_flags(sys::O_NOFOLLOW | sys::O_NONBLOCK)
+        .open(crate::path(path))
+        .ok()?;
+    let kind = file.metadata().ok()?.file_type();
+    if !kind.is_file() && !kind.is_char_device() {
+        return None;
+    }
+    let _ = sys::set_nonblocking(file.as_raw_fd(), false);
+    Some(file)
 }
 
 #[cfg(test)]

@@ -52,12 +52,12 @@ portable one says in its "linux" field where Linux will keep it.
 
 Other Linux components keep keys in the same store: thimsy-session (`persist.thimsy.audio.volume`) and
 the init scripts (`thimsy_persist persist.thimsy.time.ntp 1` in D40time). With linux_root, scan() also
-reads the C and C++ sources under linux/src (tests left out; the same checks as nano/'s, with no
-runtime families) and the shell scripts in linux/board's root file system overlays: `property:K`, and
+reads the C and C++ sources under linux/src and the programs in Rust under rust/crates (tests left out;
+the same checks as nano/'s, with no runtime families) and the shell scripts in linux/board's root file system overlays: `property:K`, and
 the KEY of thimsy_persist, thimsy_ro, thimsy_build_prop, setprop and getprop, bare or quoted. A KEY the
 scan cannot read is a problem: a variable (`thimsy_persist "$KEY" 1`), a key with a $-expansion in it
 (`persist.thimsy.bar.$x`), or persist.* text in a grep, sed or awk line (`grep "^persist.thimsy.qux=1"`).
-Their files are named from the repository root ("linux/src/..."); nano/'s from nano/. A pref-namespace
+Their files are named from the repository root ("linux/src/...", "rust/crates/..."); nano/'s from nano/. A pref-namespace
 key that only those files name has an exact row with an "owner": the component that keeps it.
 Not scanned: rust/crates/thimsy-tools/src/bin/thimsy-prop and linux/board/common/post-build.d/20-build-props.sh.
 The ro.* keys they write (device.json's scalars, build.props) are all under the ro.* glob row (class R).
@@ -414,7 +414,11 @@ def scan_script(text: str, rel: str, out: Dict[str, Use]) -> None:
 # Where the Linux components outside nano/ keep their keys (relative to the repository root).
 LINUX_SRC = "linux/src"
 LINUX_BOARD = "linux/board"
-OUTSIDE = "linux/"  # a file named from the repository root; nano/ has no linux/ folder
+RUST_CRATES = "rust/crates"
+OUTSIDE = ("linux/", "rust/")  # a file named from the repository root; nano/ has neither folder
+# What the C++ tokens read of Rust: 'a and 'static are no beginning of a character there.
+_RUST_LIFETIME = re.compile(r"'(?=[a-z_]\w*\b(?!'))")
+_RUST_BUILT = re.compile(r"\"((?:%s)\.[^\"\s]*\{[^\"\s]*)\"" % "|".join(PROP_NAMESPACES))
 # The init library's readers: thimsy_persist KEY DEFAULT (persist.props), thimsy_ro KEY DEFAULT,
 # thimsy_build_prop KEY DEFAULT (usr/share/thimsy/init/lib.sh); and setprop K V, getprop K. A word is
 # bare or quoted, or both joined (persist.thimsy."$x").
@@ -484,6 +488,16 @@ def scan_linux_script(text: str, rel: str, out: Dict[str, Use]) -> None:
                                     % (rel, n, m.group(0)))
 
 
+def scan_rust(text: str, rel: str, out: Dict[str, Use], ctx: Context) -> None:
+    """The key literals of a Rust source, as scan_text reads C++'s. A key with a {} in it is built at run
+    time: a problem."""
+    if isinstance(out, Found):
+        for n, ln in enumerate(text.split("\n"), 1):
+            for m in _RUST_BUILT.finditer(ln):
+                out.problems.append("%s:%d builds key %s at run time, which has no row" % (rel, n, m.group(1)))
+    scan_text(_RUST_LIFETIME.sub("", text), rel, out, ctx)
+
+
 def scan_props_file(root: str, src: str, where: str, out: Found) -> None:
     """The keys of SRC (a key file of KEY_FILES, from the repository root) that WHERE stores: each is
     set, with its value as a default. A missing file, a line that is not a comment or KEY=VALUE, or a
@@ -515,8 +529,9 @@ def scan_props_file(root: str, src: str, where: str, out: Found) -> None:
 
 def linux_files(root: str) -> List[str]:
     """Paths (relative to the repository root) of the C and C++ sources under linux/src (tests left
-    out) and the shell scripts in linux/board's root file system overlays (*/rootfs-overlay*/: a .sh
-    file or a file whose #! line names a shell). Nothing else outside nano/ is scanned: not libthimsy
+    out), of the Rust programs that have a crate of their own, and the shell scripts in linux/board's root
+    file system overlays (*/rootfs-overlay*/: a .sh file or a file whose #! line names a shell). Nothing
+    else outside nano/ is scanned: not libthimsy
     (rust/crates/thimsy-tools/src/bin/thimsy-prop writes device.json's scalars as ro.thimsy.*), and not
     linux/board's build scripts (post-build.d/20-build-props.sh writes build.props, ro.* only). Every
     key those two write is under the ro.* glob row (class R)."""
@@ -537,6 +552,15 @@ def linux_files(root: str) -> List[str]:
                     head = f.read(64)
                 if nm.endswith(".sh") or (head.startswith(b"#!") and b"sh" in head.split(b"\n", 1)[0]):
                     out.append(rel)
+    crates = os.path.join(root, *RUST_CRATES.split("/"))
+    for crate in sorted(os.listdir(crates)) if os.path.isdir(crates) else ():
+        src = os.path.join(crates, crate, "src")
+        if not os.path.isfile(os.path.join(src, "main.rs")):
+            continue
+        for dirpath, dirnames, names in os.walk(src):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            out += [os.path.relpath(os.path.join(dirpath, nm), root).replace(os.sep, "/")
+                    for nm in sorted(names) if nm.endswith(".rs") and nm != "tests.rs"]
     return out
 
 
@@ -733,6 +757,8 @@ def scan(nano_dir: str, files: Optional[List[str]] = None, linux_root: Optional[
                 text = f.read().decode("utf-8", "replace")
             if rel.startswith(LINUX_SRC + "/"):
                 scan_text(text, rel, out, lctx)
+            elif rel.startswith(RUST_CRATES + "/"):
+                scan_rust(text, rel, out, lctx)
             else:
                 scan_linux_script(text, rel, out)
         for src in KEY_FILES:
@@ -974,7 +1000,7 @@ def check_table(table: dict, found: Dict[str, Use]) -> List[str]:
             if not any(covering_row(k, rows) is r for k in found):
                 problems.append("glob row %s covers nothing" % m)
         elif m not in found:
-            problems.append("stale row %s: nothing in nano/, linux/src or linux/board names it (drop it, or mark "
+            problems.append("stale row %s: nothing in nano/, linux/src, linux/board or rust/crates names it (drop it, or mark "
                             "it \"source\": \"manual\" with a reason)" % m)
     return problems
 
