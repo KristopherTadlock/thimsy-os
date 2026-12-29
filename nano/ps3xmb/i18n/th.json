@@ -1141,6 +1141,8 @@
  "Storage space running out. Some system functions may not work.": "พื้นที่เก็บข้อมูลใกล้เต็ม ฟังก์ชันบางอย่างของระบบอาจไม่ทำงาน",
  "Internal storage is full. Changes to settings may be lost.": "ที่เก็บข้อมูลภายในเต็ม การเปลี่ยนแปลงการตั้งค่าอาจหายไป",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "ใช้การ์ดหรือไดรฟ์นี้ไม่ได้: ตารางพาร์ติชันไม่ถูกต้อง คัดลอกไฟล์ไปยังคอมพิวเตอร์ แล้วแบ่งพาร์ติชันใหม่",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "ไดรฟ์นี้อ่านได้อย่างเดียว: ไม่ได้ถอดอย่างปลอดภัย ให้คอมพิวเตอร์ Windows ตรวจสอบ แล้วนำออกจากที่นั่น",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "ไดรฟ์นี้อ่านได้อย่างเดียว: Windows ในไดรฟ์แค่หลับอยู่ เปิด Windows นั้นแล้วปิดเครื่องให้สมบูรณ์",
  "Internet Browser": "เบราว์เซอร์อินเทอร์เน็ต",
  "Internet Connection": "การเชื่อมต่ออินเทอร์เน็ต",
  "Internet Connection Settings": "การตั้งค่าการเชื่อมต่ออินเทอร์เน็ต",

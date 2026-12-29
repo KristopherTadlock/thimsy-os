@@ -503,10 +503,11 @@ bool recordCounts(const State& s, int64_t card) {
 static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
 bool isVolumeId(const std::string& s) {
-    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none.
+    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none,
+    // nor have NTFS's 16.
     static const char kShort[] = "xxxx-xxxx", kUuid[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
     const char* form = s.size() == 9 ? kShort : s.size() == 36 ? kUuid : nullptr;
-    if (!form && s.size() != 32) return false;
+    if (!form && s.size() != 32 && s.size() != 16) return false;
     for (size_t i = 0; i < s.size(); i++)
         if ((form && form[i] == '-') ? s[i] != '-' : !isHex(s[i])) return false;
     return true;

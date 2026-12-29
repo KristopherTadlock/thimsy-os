@@ -785,6 +785,8 @@
  "Storage space running out. Some system functions may not work.": "存储空间即将用完。部分系统功能可能无法使用。",
  "Internal storage is full. Changes to settings may be lost.": "内部存储已满。设置的更改可能会丢失。",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "无法使用此存储卡或驱动器：分区表有误。请先将文件复制到电脑，然后重新分区。",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "此驱动器为只读：上次未安全移除。请在 Windows 电脑上检查它，然后在那里弹出。",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "此驱动器为只读：其中的 Windows 只是在休眠。请启动该 Windows，然后将其完全关机。",
  "Internet Browser": "互联网浏览器",
  "Internet Browser Start Control": "互联网浏览器启动控制",
  "Internet Connection": "互联网连接",

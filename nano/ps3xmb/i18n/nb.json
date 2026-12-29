@@ -1141,6 +1141,8 @@
  "Storage space running out. Some system functions may not work.": "Lite lagringsplass igjen. Enkelte systemfunksjoner virker kanskje ikke.",
  "Internal storage is full. Changes to settings may be lost.": "Den interne lagringen er full. Endrede innstillinger kan gå tapt.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller stasjon kan ikke brukes: feil partisjonstabell. Kopier filene til en datamaskin, og partisjoner på nytt.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Stasjonen er skrivebeskyttet: den ble ikke fjernet trygt sist. La en Windows-maskin sjekke den, og løs den ut der.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Stasjonen er skrivebeskyttet: Windows på den sover bare. Start den Windowsen og slå den helt av.",
  "Internet Browser": "Internett-nettleser",
  "Internet Connection": "Internett-tilkobling",
  "Internet Connection Settings": "Innstillinger for Internett-tilkobling",

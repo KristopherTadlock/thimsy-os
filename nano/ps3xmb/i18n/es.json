@@ -785,6 +785,8 @@
  "Storage space running out. Some system functions may not work.": "Queda poco espacio. Algunas funciones del sistema podrían fallar.",
  "Internal storage is full. Changes to settings may be lost.": "Almacenamiento interno lleno. Los cambios de configuración podrían perderse.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Tarjeta o unidad inservible: tabla de particiones errónea. Copia los archivos a un ordenador y crea otra tabla.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Unidad de solo lectura: no se extrajo de forma segura. Revísala en un ordenador con Windows y expúlsala allí.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Unidad de solo lectura: su Windows solo está suspendido. Inicia ese Windows y apágalo por completo.",
  "Internet Browser": "Navegador de Internet",
  "Internet Browser Start Control": "Control de inicio del navegador de Internet",
  "Internet Connection": "Conexión a Internet",

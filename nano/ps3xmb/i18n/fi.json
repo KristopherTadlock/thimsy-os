@@ -1141,6 +1141,8 @@
  "Storage space running out. Some system functions may not work.": "Tallennustila loppumassa. Osa järjestelmän toiminnoista ei ehkä toimi.",
  "Internal storage is full. Changes to settings may be lost.": "Sisäinen tallennustila on täynnä. Asetusten muutokset voivat kadota.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Korttia tai asemaa ei voi käyttää: väärä osiotaulu. Kopioi tiedostot tietokoneelle ja osioi se sitten uudelleen.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Asema on vain luku -tilassa: sitä ei poistettu turvallisesti. Tarkista ja poista se Windows-tietokoneessa.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Asema on vain luku -tilassa: sen Windows on vain lepotilassa. Käynnistä se Windows ja sammuta se kokonaan.",
  "Internet Browser": "Internet-selain",
  "Internet Connection": "Internet-yhteys",
  "Internet Connection Settings": "Internet-yhteyden asetukset",

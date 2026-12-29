@@ -662,6 +662,18 @@ TEST(Prompt, TheCardNoticeOfABootIsShownAtTheHomesFirstLook) {
     EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 }
 
+// The same for an NTFS drive that is read-only for what Windows left on it.
+TEST(Prompt, TheReadOnlyDriveNoticesOfABootAreShownAtTheHomesFirstLook) {
+    for (const char* key : {"drive_unclean", "drive_hibernated"}) {
+        Banner b;
+        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":5,\"kind\":\"notice\",\"key\":\"") + key +
+                             "\",\"arg\":\"\",\"duration_ms\":10000}", 5, &b), ParseResult::Ok);
+        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "4")) << key;
+        EXPECT_FALSE(shownAtStart(b, false, "5")) << key;
+        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
+    }
+}
+
 // Internal storage that runs out may be found before the first home, or as a game ends.
 TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
     for (const char* key : {kStorageLowKey, kStorageFullKey}) {

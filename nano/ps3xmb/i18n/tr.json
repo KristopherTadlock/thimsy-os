@@ -785,6 +785,8 @@
  "Storage space running out. Some system functions may not work.": "Depolama alanı azalıyor. Bazı sistem işlevleri çalışmayabilir.",
  "Internal storage is full. Changes to settings may be lost.": "Dahili depolama dolu. Ayar değişiklikleri kaybolabilir.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kart/sürücü kullanılamıyor: bölüm tablosu yanlış. Dosyaları bilgisayara kopyalayın, sonra yeniden bölümlendirin.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Bu sürücü salt okunur: son seferde güvenle çıkarılmadı. Bir Windows bilgisayarda denetleyip oradan çıkarın.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Bu sürücü salt okunur: içindeki Windows yalnızca uykuda. O Windows'u başlatıp tamamen kapatın.",
  "Internet Browser": "İnternet Tarayıcı",
  "Internet Browser Start Control": "İnternet Tarayıcı Başlat Denetimi",
  "Internet Connection": "İnternet Bağlantısı",

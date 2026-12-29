@@ -845,6 +845,10 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == nanoprompt::kStorageFullKey) return trDyn("Internal storage is full. Changes to settings may be lost.");
     if (b.key == nanoprompt::kWrongTableKey)
         return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
+    if (b.key == nanoprompt::kDriveUncleanKey)
+        return trDyn("This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.");
+    if (b.key == nanoprompt::kDriveHibernatedKey)
+        return trDyn("This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.");
     if (b.key == "battery_low") {
         char buf[160];
         snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));

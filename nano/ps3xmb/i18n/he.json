@@ -1141,6 +1141,8 @@
  "Storage space running out. Some system functions may not work.": "שטח האחסון עומד להיגמר. ייתכן שחלק מתפקודי המערכת לא יפעלו.",
  "Internal storage is full. Changes to settings may be lost.": "האחסון הפנימי מלא. שינויים בהגדרות עלולים ללכת לאיבוד.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "לא ניתן להשתמש בכרטיס או בכונן: טבלת המחיצות שגויה. יש להעתיק את הקבצים למחשב ואז לחלק מחדש למחיצות.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "הכונן לקריאה בלבד: הוא לא הוסר בבטחה בפעם האחרונה. יש לבדוק אותו במחשב Windows ולהוציא אותו שם.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "הכונן לקריאה בלבד: מערכת Windows שעליו רק ישנה. יש להפעיל אותה ולכבות אותה לגמרי.",
  "Internet Browser": "דפדפן אינטרנט",
  "Internet Connection": "חיבור לאינטרנט",
  "Internet Connection Settings": "הגדרות חיבור לאינטרנט",
