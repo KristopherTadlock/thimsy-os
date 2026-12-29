@@ -276,7 +276,7 @@ This list holds features to build. The Linux branch's device checks, build check
 
 ## The fonts, read when a text needs them (CU-FONTS, docs/linux/DECISIONS.md FONTS-1 to 16; branch fonts-when-needed): host-tested, on no device
 
-- [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected about 30 MB less each time; with a list of Japanese names on the screen about 26 less.
+- [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected about 35 MB less in English and 31 with a list of Japanese names on the screen, for Nano; `VmLck` most of all.
 - [ ] Time from the start to the menu's first picture against the image before, in English and in Japanese (at most 0.25 s of waiting, nano.log).
 - [ ] English menu, a system with Japanese names: the names come whole, never letter by letter; the list does not move when they come; scrolling fast through a long one stays smooth and buttons answer at once. The same with Korean, Chinese, Arabic, Thai, Hebrew and emoji names, in each home.
 - [ ] ARC-D with a slow card (an old one, or during a big copy to it): the names are missing at first, the rest of the menu works, nothing crashes; no name stays empty.

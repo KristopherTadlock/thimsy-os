@@ -5223,9 +5223,9 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         g.awaited = key;
         g.asked = asked;
         g.color = isColorFace;
-        g.scaleW = g.scaleH = isColorFace ? (float)mFontSize / 128.0f : 1.0f;   // the emoji font's pictures are 128 high
+        g.scaleW = g.scaleH = isColorFace ? (float)mFontSize / 128.0f : 1.0f;   // Noto's emoji: pictures of 136 by 128
         const int size = useFrac ? (int)lroundf(fracEm * 64.0f) : px * 64;
-        g.advance = isColorFace ? mFontSize : dsvecFace ? -1 : mFonts->width(inSet, cp, size);
+        g.advance = isColorFace ? 136 : dsvecFace ? -1 : mFonts->width(inSet, cp, size);
         if (g.advance < 0) {
             g.guessed = true;
             g.advance = guessedWidth(cp, px);
