@@ -72,6 +72,11 @@ int pcmEncodingOf(const char* ffName);
 // is "video/mp4"); "" when unknown.
 const char* containerMime(const char* inputFormatName);
 
+// Whether the extractor lists the subtitle streams of such a file. Not Matroska's and WebM's: Android's does
+// not, and Nano reads those itself, a track's text only once it is chosen (NanoMenuVideo.cpp). Listed here
+// they came twice, and each was read through the whole film before it opened.
+bool listsSubtitles(const char* inputFormatName);
+
 // Android's "rotation-degrees" (clockwise: 0, 90, 180 or 270) for a track's 3x3 display matrix, as FFmpeg
 // gives it (AV_PKT_DATA_DISPLAYMATRIX, the MP4 track header's). A mirrored picture is not turned: Android has
 // no number for one. An angle in between goes to the nearest of the four.

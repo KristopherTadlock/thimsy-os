@@ -22,6 +22,7 @@
 #include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
+#include "NanoMkvText.h"   // which of a Matroska file's subtitles can be shown, and their blocks
 #include "NanoHttpAddress.h"   // a saved channel's address, as the lists read it
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
@@ -1367,7 +1368,7 @@ void NanoMenu::vidReadEmbeddedCues(const std::string& file, int trackIdx, std::v
         std::vector<std::pair<double, std::string>> raw;
         std::vector<uint8_t> buf(8192);
         size_t held = 0;                               // text kept so far
-        for (int guard = 0; guard < 100000 && held < vidbox::kMaxCueBytes; guard++) {
+        for (int guard = 0; guard < 100000 && held < vidbox::kMaxCueBytes && !mVidOpenCancelReq; guard++) {
             ssize_t n = AMediaExtractor_readSampleData(ex, buf.data(), buf.size());
             if (n < 0) break;
             int64_t pts = AMediaExtractor_getSampleTime(ex);
@@ -1631,8 +1632,9 @@ static void mkvParseChapterTree(int fd, int64_t start, int64_t end, std::vector<
 // --- Matroska embedded SUBTITLE demux (Android's MatroskaExtractor exposes NO subtitle tracks, so
 // parse the container directly like the chapters above). Reads the Tracks header for subtitle
 // TrackEntries, then walks the Clusters for that track's SimpleBlock/BlockGroup payloads + timestamps.
-// S_TEXT/UTF8 = SubRip (plain); S_TEXT/ASS|SSA = the Dialogue fields (strip {\...} tags + \N). ------------
-struct MkvSubTrk { int num = 0; std::string codec, name, lang; std::string codecPrivate; };
+// S_TEXT/UTF8 = SubRip (plain); S_TEXT/ASS|SSA = the Dialogue fields (strip {\...} tags + \N); WebVTT as
+// SubRip (mkvtext::cueOf). ------------
+struct MkvSubTrk { int num = 0; std::string codec, name, lang; std::string codecPrivate; mkvtext::Packing packing; };
 
 // Convert one subtitle block payload to plain display text. For ASS/SSA the payload is the Dialogue
 // fields "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text" - keep only Text (after the
@@ -1768,6 +1770,7 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
                         else if (eid == 0x536E && esz > 0 && esz < 256) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.name.assign((char*)cb.data(), esz); }
                         else if (eid == 0x22B59C && esz > 0 && esz < 32) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.lang.assign((char*)cb.data(), esz); }
                         else if (eid == 0x63A2 && esz > 0 && esz < 131072) { std::vector<uint8_t> cb(esz); if (vidbox::readAt(fd, es, cb.data(), esz)) t.codecPrivate.assign((char*)cb.data(), esz); }   // CodecPrivate (ASS [V4+ Styles] header), cap 128KB
+                        else if (eid == 0x6D80 && esz > 0 && esz < 4096) { std::string cb((size_t)esz, '\0'); if (vidbox::readAt(fd, es, &cb[0], (size_t)esz)) t.packing = mkvtext::packingOf(cb); }   // ContentEncodings
                         q = ee;
                     }
                     if (type == 0x11 && !t.codec.empty()) subs.push_back(std::move(t));   // 0x11 = subtitle
@@ -1786,14 +1789,14 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
 // the track number and, only on a match, read the tiny subtitle text. This is the difference between
 // reading ~all of a multi-GB file (buffering whole clusters) and reading only headers + sub payloads.
 static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tcScale,
-                                int wantTrack, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
+                                const MkvSubTrk& want, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
     int64_t clusterTC = 0;
     auto full = [&]() { return raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes; };
     auto emitBlock = [&](int64_t bStart, int64_t bEnd, int64_t durTicks) {
         if (bEnd - bStart < 4) return;
         int64_t p = bStart;
         int64_t trk = ebmlVint(fd, p, bEnd, false);      // block track number (vint, marker stripped)
-        if (trk != wantTrack) return;                    // not our track -> payload never read
+        if (trk != want.num) return;                     // not our track -> payload never read
         uint8_t hdr[3]; if (!vidbox::readAt(fd, p, hdr, 3)) return;
         int16_t rel = (int16_t)((hdr[0] << 8) | hdr[1]); uint8_t flags = hdr[2]; p += 3;
         if (flags & 0x06) return;                        // laced subtitle block (rare) -> skip
@@ -1801,6 +1804,8 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
         if (textLen <= 0 || textLen > vidbox::kMaxCueRaw) return;
         std::string txt((size_t)textLen, '\0');
         if (!vidbox::readAt(fd, p, (uint8_t*)&txt[0], textLen)) return;
+        if (!mkvtext::unpack(want.packing, txt, (size_t)vidbox::kMaxCueRaw)) return;
+        txt = mkvtext::cueOf(want.codec, txt);
         std::string disp = mkvSubToText(txt, isAss);
         if (disp.empty() && !isAss) return;              // ASS: keep (may be pure tags/positioned)
         vidbox::cutCueText(disp);
@@ -1840,7 +1845,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
 // Walk the Clusters collecting one subtitle track's cues; fills missing durations from the next cue
 // (capped) so a subtitle stays up a sensible time. Bounded so a huge file cannot hang. Uses the pread
 // block-skipping walker above so a multi-GB file is not fully read (was minutes; now seconds).
-static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcScale, int trackNum,
+static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcScale, const MkvSubTrk& track,
                            bool isAss, std::vector<MkvRawCue>& raw) {
     int64_t pos = segStart;
     size_t held = 0;                                     // text kept so far
@@ -1849,7 +1854,7 @@ static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcS
         bool unk = false; int64_t size = ebmlVint(fd, pos, segEnd, false, &unk); if (size < 0) break;
         int64_t dStart = pos, dEnd = unk ? segEnd : pos + size; if (dEnd > segEnd || dEnd < dStart) dEnd = segEnd;
         if (id == 0x1F43B675)                            // Cluster: pread-walk, skip non-sub payloads
-            mkvParseClusterFast(fd, dStart, dEnd, tcScale, trackNum, isAss, raw, held);
+            mkvParseClusterFast(fd, dStart, dEnd, tcScale, track, isAss, raw, held);
         pos = dEnd;
         if (raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes) break;
     }
@@ -1915,10 +1920,10 @@ void NanoMenu::vidParseChapters(const std::string& file) {
     VLOGI("NanoMenu: vidParseChapters %s -> %zu chapters", file.c_str(), mVidChapters.size());
 }
 
-// Add Matroska EMBEDDED text-subtitle tracks (SubRip S_TEXT/UTF8, ASS/SSA) to mVidSubTracks by parsing
-// the container directly - Android's MatroskaExtractor exposes ZERO subtitle tracks so vidBuildTracks's
-// extractor pass never sees them. Header (track list) is cheap; the cluster walk that reads each track's
-// cues is bounded. Called from vidBuildTracks only for MKV/WebM files.
+// Add Matroska EMBEDDED text-subtitle tracks (SubRip S_TEXT/UTF8, ASS/SSA, WebVTT) to mVidSubTracks by parsing
+// the container directly - Android's MatroskaExtractor exposes ZERO subtitle tracks, and Linux's extractor
+// leaves them out too, so vidBuildTracks's extractor pass never sees them. Header (track list) is cheap; the
+// cluster walk that reads each track's cues is bounded. Called from vidBuildTracks only for MKV/WebM files.
 void NanoMenu::vidReadMkvEmbeddedSubs(const std::string& file) {
     int fd = ::open(file.c_str(), O_RDONLY);
     if (fd < 0) return;
@@ -1934,13 +1939,17 @@ void NanoMenu::vidReadMkvEmbeddedSubs(const std::string& file) {
     }
     ::close(fd);   // only the (cheap) header was needed here; the cue walk happens lazily on selection
     for (const MkvSubTrk& s : subs) {
-        bool isAss = (s.codec.find("ASS") != std::string::npos) || (s.codec.find("SSA") != std::string::npos);
-        bool isText = isAss || (s.codec.find("UTF8") != std::string::npos) || (s.codec.find("UTF-8") != std::string::npos);
-        if (!isText) continue;   // only text subtitles (skip VobSub/PGS image subs)
+        const mkvtext::Kind kind = mkvtext::kindOf(s.codec);
+        if (kind == mkvtext::Kind::None) continue;   // only text subtitles (skip VobSub/PGS image subs)
+        if (!s.packing.known) {
+            VLOGW("NanoMenu: MKV embedded sub track %d is packed in a way that is not read", s.num);
+            continue;
+        }
+        const bool isAss = kind == mkvtext::Kind::Ass;
         VidSubTrk t; t.external = false; t.embIdx = -1; t.mkvNum = s.num; t.mkvAss = isAss; t.file = file;
         std::string nm = !s.name.empty() ? s.name : (!s.lang.empty() && s.lang != "und" ? s.lang : "");
         if (nm.empty()) { char b[64]; snprintf(b, sizeof(b), "%s %zu", trDyn("Track"), mVidSubTracks.size() + 1); nm = b; }
-        nm += isAss ? "  (ASS)" : "  (SRT)";
+        nm += isAss ? "  (ASS)" : kind == mkvtext::Kind::Vtt ? "  (VTT)" : "  (SRT)";
         t.name = nm;
         // Parse the ASS [V4+ Styles] header now (render thread; subs+codecPrivate still alive). Cheap
         // (a few KB of text). The lazy-cue worker later reads a value COPY of t.assStyles, never indexes
@@ -2264,9 +2273,12 @@ void NanoMenu::vidLoadMkvSubCues(int subIdx) {
             if (fstat(fd, &st) == 0 && st.st_size > 16) {
                 int64_t tcScale = 1000000, segStart = -1, segEnd = st.st_size;
                 std::vector<MkvSubTrk> subs;
-                if (mkvReadSubTracks(fd, st.st_size, tcScale, segStart, segEnd, subs) && segStart >= 0) {
+                const bool listed = mkvReadSubTracks(fd, st.st_size, tcScale, segStart, segEnd, subs) && segStart >= 0;
+                const auto track = std::find_if(subs.begin(), subs.end(),
+                                                [mkvNum](const MkvSubTrk& s) { return s.num == mkvNum; });
+                if (listed && track != subs.end()) {
                     std::vector<MkvRawCue> raw;
-                    mkvReadSubCues(fd, segStart, segEnd, tcScale, mkvNum, isAss, raw);
+                    mkvReadSubCues(fd, segStart, segEnd, tcScale, *track, isAss, raw);
                     for (size_t k = 0; k < raw.size(); k++) {
                         double start = (double)raw[k].startNs / 1e9, dur;
                         if (raw[k].durNs >= 0) dur = (double)raw[k].durNs / 1e9;
@@ -2364,13 +2376,14 @@ void NanoMenu::vidBuildTracks(const std::string& file, bool demuxed) {
     }
     // embedded text-sub cues (separate extractor pass per track)
     size_t held = 0;   // all tracks together: every one stays in memory
-    for (size_t s = 0; s < embSubIdx.size() && held < vidbox::kMaxCueBytes; s++) {
+    for (size_t s = 0; s < embSubIdx.size() && held < vidbox::kMaxCueBytes && !mVidOpenCancelReq; s++) {
         VidSubTrk t; t.external = false; t.embIdx = embSubIdx[s]; t.name = embSubName[s];
         vidReadEmbeddedCues(file, embSubIdx[s], t.cues);
         for (const VidCue& c : t.cues) held += sizeof(VidCue) + c.text.size();
         if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
     }
-    // Matroska embedded subtitles: the platform extractor lists NONE, so demux the container directly
+    // Matroska embedded subtitles: the extractor lists NONE (on Linux ndk_media_ffmpeg.cpp sees to it), so
+    // demux the container directly
     // (checks the MKV magic + early-outs for non-MKV). Runs on the open worker; the DBZ-class MKVs carry
     // ASS + SubRip subtitle tracks the extractor never surfaces.
     vidReadMkvEmbeddedSubs(file);

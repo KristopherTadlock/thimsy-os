@@ -694,6 +694,7 @@ bool adtsExtradata(AVCodecParameters* par) {
 
 void buildTracks(AMediaExtractor* ex) {
     ex->streamTrack.assign(ex->fmt->nb_streams, -1);
+    const bool subtitles = nm::listsSubtitles(ex->fmt->iformat ? ex->fmt->iformat->name : nullptr);
     for (unsigned i = 0; i < ex->fmt->nb_streams; i++) {
         AVStream* st = ex->fmt->streams[i];
         st->discard = AVDISCARD_ALL;   // until selected
@@ -704,6 +705,7 @@ void buildTracks(AMediaExtractor* ex) {
                            : p->codec_type == AVMEDIA_TYPE_SUBTITLE ? "text"
                                                                     : nullptr;
         if (!kind || p->codec_id == AV_CODEC_ID_NONE) continue;
+        if (p->codec_type == AVMEDIA_TYPE_SUBTITLE && !subtitles) continue;
         ExtractorTrack t;
         t.stream = (int)i;
         t.ffName = avcodec_get_name(p->codec_id);

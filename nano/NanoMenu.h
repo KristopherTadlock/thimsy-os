@@ -6362,7 +6362,7 @@ private:
                        bool cea608 = false; int ccChannel = 0;
                        // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                        // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs SubRip.
+                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs plain text.
                        int mkvNum = -1; bool mkvAss = false;
                        // ASS header (Matroska CodecPrivate 0x63A2), parsed once at header build on the render
                        // thread; the lazy-cue worker reads a value copy of this (never indexes mVidSubTracks).
@@ -6380,7 +6380,7 @@ private:
     // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
     void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
-    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
+    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (the extractor lists none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
     void vidPublishMkvSubCues();                            // render thread: adopt a finished lazy cue load
     void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
