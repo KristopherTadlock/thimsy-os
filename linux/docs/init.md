@@ -1086,7 +1086,7 @@ installer's entry, and the kernel does not mount an ext4 that is longer than
 its partition.
 
 Anything else at the start (an exFAT boot sector without its root
-directory, NTFS, which the session cannot mount, zeros) is formatted as at
+directory, NTFS, which the games drive never is, zeros) is formatted as at
 a first boot, so a second-hand card still gets a fresh library. Not
 covered: a format that was cut after the root directory's entries were
 written and then re-written over (its half-made exFAT is adopted; the

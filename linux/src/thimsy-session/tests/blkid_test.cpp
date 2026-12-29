@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// Blkid against images built here byte by byte: exFAT, FAT32, FAT16, ext4, GPT and MBR.
+// Blkid against images built here byte by byte: exFAT, FAT32, FAT16, NTFS, BitLocker, ext4, GPT and MBR.
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -151,6 +152,123 @@ Image ext4() {
     return img;
 }
 
+// NTFS as Windows formats a small drive: 512-byte sectors, 4 KiB clusters, 1 KiB MFT records. The MFT is at
+// cluster 4, the journal at cluster 16. Its places in the image:
+constexpr size_t kNtfsMft = 4 * 4096, kNtfsLog = 16 * 4096, kNtfsVolume = kNtfsMft + 3 * 1024,
+                 kNtfsLogRecord = kNtfsMft + 2 * 1024;
+
+// Puts the block-end marks in place, as a record is written (call it last).
+void ntfsProtect(Image* img, size_t at, size_t size) {
+    const size_t usa = at + img->b[at + 4] + 256u * img->b[at + 5];
+    img->u16(usa, 0x0007);
+    for (size_t i = 0; i < size / 512; ++i) {
+        const size_t end = at + 512 * (i + 1) - 2;
+        img->u16(usa + 2 + 2 * i, static_cast<uint16_t>(img->b[end] | img->b[end + 1] << 8));
+        img->u16(end, 0x0007);
+    }
+}
+
+void ntfsRecordHead(Image* img, size_t at) {
+    img->str(at, "FILE");
+    img->u16(at + 4, 48);    // the update sequence
+    img->u16(at + 6, 3);
+    img->u16(at + 20, 56);   // the first attribute
+    img->u16(at + 22, 1);    // in use
+    img->u32(at + 28, 1024);
+}
+
+struct NtfsOpts {
+    uint16_t volumeFlags = 0;
+    const char* label = "GAMES";
+    int log = 0;                 // 0: emptied (all 0xFF); 1: restart pages
+    uint16_t inUse[2] = {0xFFFF, 0xFFFF}, logFlags[2] = {0, 0}, major[2] = {1, 1};
+    uint64_t lsn[2] = {100, 101};
+};
+
+Image ntfs(const NtfsOpts& o = {}) {
+    Image img(24 * 4096);
+    img.u8(0, 0xEB);
+    img.str(3, "NTFS    ");
+    img.u16(11, 512);
+    img.u8(13, 8);
+    img.u8(21, 0xF8);
+    img.u64(40, 24 * 8);     // sectors
+    img.u64(48, 4);          // $MFT
+    img.u64(56, 12);         // its mirror
+    img.u8(64, 0xF6);        // 1 KiB records
+    img.u8(68, 0x01);        // an index block is one cluster
+    img.u64(72, 0x01D7A5B2C3E4F506ull);
+    img.u16(510, 0xAA55);
+
+    // $Volume: its name and its information.
+    ntfsRecordHead(&img, kNtfsVolume);
+    size_t at = kNtfsVolume + 56;
+    const size_t chars = strlen(o.label), nameLen = (24 + 2 * chars + 7) / 8 * 8;
+    img.u32(at, 0x60);
+    img.u32(at + 4, static_cast<uint32_t>(nameLen));
+    img.u32(at + 16, static_cast<uint32_t>(2 * chars));
+    img.u16(at + 20, 24);
+    img.utf16(at + 24, o.label);
+    at += nameLen;
+    img.u32(at, 0x70);
+    img.u32(at + 4, 40);
+    img.u32(at + 16, 12);
+    img.u16(at + 20, 24);
+    img.u8(at + 24 + 8, 3);
+    img.u8(at + 24 + 9, 1);
+    img.u16(at + 24 + 10, o.volumeFlags);
+    at += 40;
+    img.u32(at, 0xFFFFFFFF);
+    img.u32(kNtfsVolume + 24, static_cast<uint32_t>(at + 8 - kNtfsVolume));
+    ntfsProtect(&img, kNtfsVolume, 1024);
+
+    // $LogFile: 16 KiB in two runs, the second one before the first.
+    ntfsRecordHead(&img, kNtfsLogRecord);
+    at = kNtfsLogRecord + 56;
+    img.u32(at, 0x80);
+    img.u32(at + 4, 72);
+    img.u8(at + 8, 1);
+    img.u64(at + 24, 3);        // the last cluster
+    img.u16(at + 32, 64);       // where the runs are
+    img.u64(at + 40, 16384);
+    img.u64(at + 48, 16384);
+    img.u64(at + 56, 16384);
+    img.u8(at + 64, 0x11);      // 3 clusters at 16
+    img.u8(at + 65, 3);
+    img.u8(at + 66, 16);
+    img.u8(at + 67, 0x11);      // 1 cluster at 16 - 2
+    img.u8(at + 68, 1);
+    img.u8(at + 69, 0xFE);
+    img.u32(at + 72, 0xFFFFFFFF);
+    img.u32(kNtfsLogRecord + 24, 56 + 72 + 8);
+    ntfsProtect(&img, kNtfsLogRecord, 1024);
+
+    memset(&img.b[kNtfsLog], 0xFF, 3 * 4096);
+    for (int i = 0; o.log == 1 && i < 2; ++i) {
+        const size_t p = kNtfsLog + 4096u * static_cast<size_t>(i);
+        memset(&img.b[p], 0, 4096);
+        img.str(p, "RSTR");
+        img.u16(p + 4, 30);
+        img.u16(p + 6, 9);
+        img.u32(p + 16, 4096);
+        img.u32(p + 20, 4096);
+        img.u16(p + 24, 48);
+        img.u16(p + 26, 1);
+        img.u16(p + 28, o.major[i]);
+        img.u64(p + 48, o.lsn[i]);
+        img.u16(p + 48 + 12, o.inUse[i]);
+        img.u16(p + 48 + 14, o.logFlags[i]);
+        ntfsProtect(&img, p, 4096);
+    }
+    return img;
+}
+
+FsInfo probed(const Image& img) {
+    FsInfo fs;
+    probeFs(img.reader(), &fs);
+    return fs;
+}
+
 // A GPT with Thimsy's card layout (E.6): entries 1-4 and optionally 5.
 Image gpt(const char* gamesType) {
     Image img(64 * 512);
@@ -245,6 +363,220 @@ TEST(Blkid, Fat16) {
     Image dirty = fat16(false);
     ASSERT_TRUE(probeFs(dirty.reader(), &fs));
     EXPECT_TRUE(fs.dirty);
+}
+
+TEST(Blkid, NtfsSerialAndLabel) {
+    const FsInfo fs = probed(ntfs());
+    EXPECT_EQ(fs.type, "ntfs");
+    EXPECT_EQ(fs.serial, "01D7A5B2C3E4F506");
+    EXPECT_EQ(fs.label, "GAMES");
+    EXPECT_FALSE(fs.dirty);
+    NtfsOpts none;
+    none.label = "";
+    EXPECT_EQ(probed(ntfs(none)).label, "");
+    EXPECT_FALSE(probed(ntfs(none)).dirty);
+}
+
+TEST(Blkid, ANtfsVolumeWindowsMarkedIsUnclean) {
+    // Dirty, a journal to resize, to upgrade at the next mount, mounted by an old Windows; chkdsk at work.
+    for (uint16_t flag : {0x0001, 0x0002, 0x0004, 0x0020, 0x4000, 0x8000}) {
+        NtfsOpts o;
+        o.volumeFlags = flag;
+        const FsInfo fs = probed(ntfs(o));
+        EXPECT_EQ(fs.type, "ntfs") << flag;
+        EXPECT_TRUE(fs.dirty) << flag;
+        EXPECT_EQ(fs.label, "GAMES") << flag;
+    }
+    NtfsOpts o;
+    o.volumeFlags = 0x0010;   // says nothing of its state (its change journal is being deleted)
+    EXPECT_FALSE(probed(ntfs(o)).dirty);
+}
+
+TEST(Blkid, ANtfsJournalStillOpenIsUnclean) {
+    NtfsOpts closed;
+    closed.log = 1;
+    EXPECT_FALSE(probed(ntfs(closed)).dirty);
+    struct Case {
+        const char* what;
+        uint16_t inUse[2], flags[2], major[2];
+        uint64_t lsn[2];
+        bool dirty;
+    };
+    const Case cases[] = {
+        {"open in the newer page", {0xFFFF, 0}, {0, 0}, {1, 1}, {100, 101}, true},
+        {"open in the newer page, the first", {0, 0xFFFF}, {0, 0}, {1, 1}, {102, 101}, true},
+        {"open in the older page only", {0, 0xFFFF}, {0, 0}, {1, 1}, {100, 101}, false},
+        {"a client is listed, but the volume was let go", {0, 0}, {2, 2}, {1, 1}, {100, 101}, false},
+        {"Windows 8 and later has it in use", {0xFFFF, 0xFFFF}, {2, 2}, {2, 2}, {100, 101}, true},
+        {"the newer of the two only", {0xFFFF, 0xFFFF}, {2, 2}, {1, 2}, {100, 101}, true},
+        {"neither is newer, and one is open", {0xFFFF, 0}, {0, 0}, {1, 1}, {100, 100}, true},
+    };
+    for (const Case& c : cases) {
+        NtfsOpts o;
+        o.log = 1;
+        for (int i = 0; i < 2; ++i) {
+            o.inUse[i] = c.inUse[i];
+            o.logFlags[i] = c.flags[i];
+            o.major[i] = c.major[i];
+            o.lsn[i] = c.lsn[i];
+        }
+        EXPECT_EQ(probed(ntfs(o)).dirty, c.dirty) << c.what;
+    }
+}
+
+TEST(Blkid, ANtfsJournalThatCannotBeUnderstoodIsUnclean) {
+    NtfsOpts o;
+    o.log = 1;
+    const Image good = ntfs(o);
+    struct Case {
+        const char* what;
+        size_t off;
+        uint8_t v;
+    };
+    const Case cases[] = {
+        {"a torn page", kNtfsLog + 4096 + 1022, 0x55},
+        {"no page", kNtfsLog, 'X'},
+        {"a page size of nothing", kNtfsLog + 17, 0},
+        {"an odd page size", kNtfsLog + 16, 1},
+        {"a restart area past its block", kNtfsLog + 25, 0xFF},
+        {"an update sequence past its block", kNtfsLog + 5, 0xFF},
+        {"runs past the attribute", kNtfsLogRecord + 56 + 32, 0xF0},
+        {"a run past the drive", kNtfsLogRecord + 56 + 66, 23},
+        {"a run before the drive", kNtfsLogRecord + 56 + 66, 0x80},
+        {"a sparse run", kNtfsLogRecord + 56 + 64, 0x01},
+        {"a run length of 15 bytes", kNtfsLogRecord + 56 + 64, 0x1F},
+        {"a compressed journal", kNtfsLogRecord + 56 + 12, 1},
+        {"a journal in its record", kNtfsLogRecord + 56 + 8, 0},
+        {"a journal of no size", kNtfsLogRecord + 56 + 49, 0},
+        {"an attribute of no length", kNtfsLogRecord + 56 + 4, 0},
+        {"an attribute past its record", kNtfsLogRecord + 56 + 6, 1},
+        {"a journal that is deleted", kNtfsLogRecord + 22, 0},
+        {"no $Volume", kNtfsVolume, 'B'},
+        {"a torn $Volume", kNtfsVolume + 510, 0x55},
+        {"attributes that start nowhere", kNtfsVolume + 21, 0xFF},
+    };
+    ASSERT_FALSE(probed(good).dirty);
+    for (const Case& c : cases) {
+        Image img = good;
+        img.u8(c.off, c.v);
+        const FsInfo fs = probed(img);
+        EXPECT_EQ(fs.type, "ntfs") << c.what;
+        EXPECT_EQ(fs.serial, "01D7A5B2C3E4F506") << c.what;
+        EXPECT_TRUE(fs.dirty) << c.what;
+    }
+    // One stray byte in a journal that says it is empty.
+    Image stray = ntfs();
+    stray.u8(kNtfsLog + 5000, 0);
+    EXPECT_TRUE(probed(stray).dirty);
+}
+
+TEST(Blkid, ANtfsBootSectorThatCannotBeTrueIsNoFilesystem) {
+    const Image good = ntfs();
+    struct Case {
+        const char* what;
+        size_t off;
+        uint64_t v;
+        int bytes;
+    };
+    const Case cases[] = {
+        {"no signature", 510, 0, 2},
+        {"a sector of 100 bytes", 11, 100, 2},
+        {"no sectors in a cluster", 13, 0, 1},
+        {"three sectors in a cluster", 13, 3, 1},
+        {"a cluster of 4 MiB", 13, 0xF3, 1},
+        {"a FAT's reserved sectors", 14, 32, 2},
+        {"a FAT's sector count", 32, 70000, 4},
+        {"no clusters", 40, 7, 8},
+        {"more clusters than there can be", 40, ~0ull, 8},
+        {"no MFT", 48, 0, 8},
+        {"the MFT past the end", 48, 24, 8},
+        {"its mirror past the end", 56, ~0ull, 8},
+        {"no record size", 64, 0, 1},
+        {"a record of 256 bytes", 64, 0xF8, 1},
+        {"a record of 2 GiB", 64, 0xE1, 1},
+        {"a record of two clusters", 64, 2, 1},
+        {"no index size", 68, 0, 1},
+    };
+    for (const Case& c : cases) {
+        Image img = good;
+        for (int i = 0; i < c.bytes; ++i) img.u8(c.off + static_cast<size_t>(i), (c.v >> (8 * i)) & 0xFF);
+        EXPECT_EQ(probed(img).type, "") << c.what;
+    }
+    // Nor is an ext4 superblock looked for behind it, left from what the drive was before.
+    Image old = good;
+    old.u64(48, 0);
+    const Image ext = ext4();
+    memcpy(&old.b[1024], &ext.b[1024], 1024);
+    EXPECT_EQ(probed(old).type, "");
+}
+
+// Whatever a drive holds, the probe reads inside its own buffers (this runs under the sanitizers) and ends.
+TEST(Blkid, ANtfsImageWithAnyByteChangedIsReadSafely) {
+    NtfsOpts o;
+    o.log = 1;
+    const Image good = ntfs(o);
+    std::vector<size_t> places;
+    for (size_t i = 0; i < 80; ++i) places.push_back(i);
+    for (size_t at : {kNtfsVolume, kNtfsLogRecord, kNtfsLog}) {
+        for (size_t i = 0; i < 160; ++i) places.push_back(at + i);
+    }
+    Image img = good;
+    for (size_t at : places) {
+        for (int v : {0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF}) {
+            img.b[at] = static_cast<uint8_t>(v);
+            const FsInfo fs = probed(img);
+            EXPECT_TRUE(fs.type.empty() || fs.type == "ntfs") << at;
+        }
+        img.b[at] = good.b[at];
+    }
+}
+
+TEST(Blkid, ABitlockerDriveIsKnownByItsOwnSignature) {
+    Image fixed = ntfs();
+    fixed.str(3, "-FVE-FS-");
+    EXPECT_EQ(probed(fixed).type, "bitlocker");
+    EXPECT_EQ(probed(fixed).serial, "");
+    // To Go on a USB drive: a FAT32 drive to look at, which must not be written to as one.
+    const uint8_t toGo[16] = {0x3b, 0xd6, 0x67, 0x49, 0x29, 0x2e, 0xd8, 0x4a,
+                              0x83, 0x99, 0xf6, 0xa3, 0x39, 0xe3, 0xd0, 0x01};
+    const uint8_t usedOnly[16] = {0x3b, 0x4d, 0xa8, 0x92, 0x80, 0xdd, 0x0e, 0x4d,
+                                  0x9e, 0x4e, 0xb1, 0xe3, 0x28, 0x4e, 0xae, 0xd8};
+    for (const uint8_t* id : {toGo, usedOnly}) {
+        Image usb = fat32(false, true, "GAMES");
+        ASSERT_EQ(probed(usb).type, "vfat");
+        memcpy(&usb.b[424], id, 16);
+        EXPECT_EQ(probed(usb).type, "bitlocker");
+        EXPECT_EQ(probed(usb).label, "");
+    }
+}
+
+TEST(Blkid, AHibernatedWindowsIsToldByItsFile) {
+    char tmpl[] = "/tmp/thimsy-hiber-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpl), nullptr);
+    const std::string root = tmpl, file = root + "/hiberfil.sys";
+    auto put = [&](const std::string& bytes) {
+        FILE* f = fopen(file.c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        fwrite(bytes.data(), 1, bytes.size(), f);
+        fclose(f);
+    };
+    EXPECT_FALSE(windowsHibernated(root));   // most drives
+    put(std::string(8192, '\0'));
+    EXPECT_FALSE(windowsHibernated(root));   // Windows is awake, or was shut down
+    std::string asleep(8192, '\0');
+    asleep.replace(0, 4, "HIBR");
+    put(asleep);
+    EXPECT_TRUE(windowsHibernated(root));
+    put("short");
+    EXPECT_TRUE(windowsHibernated(root));
+    unlink(file.c_str());
+    ASSERT_EQ(symlink("/etc/passwd", file.c_str()), 0);
+    EXPECT_FALSE(windowsHibernated(root));   // a link is not followed
+    unlink(file.c_str());
+    ASSERT_EQ(mkfifo(file.c_str(), 0600), 0);
+    EXPECT_FALSE(windowsHibernated(root));   // and nothing is waited for
+    unlink(file.c_str());
+    rmdir(root.c_str());
 }
 
 TEST(Blkid, Ext4UuidAndLabel) {

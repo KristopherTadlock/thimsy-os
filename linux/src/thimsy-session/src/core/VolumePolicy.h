@@ -45,6 +45,12 @@
 // then chowns the top folder and mounts the drive writable (takeOwnership()), and "keep-read-only"
 // records that the user declined (keepReadOnly(), which the session saves per drive id). A drive
 // whose filesystem went read-only by itself (ext4 errors) is a filesystem error, not a decision.
+//
+// NTFS drives (CU-DRIVERS-4) are treated as exFAT ones: the same owner, mount rules and place in the lists.
+// There is no repair program for NTFS here, so none is run. A volume Windows left unclean is mounted
+// read-only, as is one the driver itself mounts so (Windows is hibernated on it), and volumes.json says
+// which it is (ReadOnlyWhy). Never by force. The boot card's games drive is never NTFS: Thimsy makes it
+// exFAT, and D60firstboot looks for no other of its own.
 #pragma once
 
 #include <cstdint>
@@ -66,10 +72,10 @@ extern const char kTypeLinuxReserved[];
 extern const char kTypeLinuxHome[];
 
 struct FsInfo {
-    std::string type;    // "vfat", "exfat", "ext4"; empty when nothing known was found
-    std::string serial;  // vfat/exfat: "XXXX-XXXX"; ext4: the UUID
+    std::string type;    // "vfat", "exfat", "ntfs", "ext4", "bitlocker" (locked); empty when nothing known was found
+    std::string serial;  // vfat/exfat: "XXXX-XXXX"; ntfs: 16 hex digits, upper case; ext4: the UUID
     std::string label;
-    bool dirty = false;  // a dirty flag is set (vfat, exfat)
+    bool dirty = false;  // a dirty flag is set (vfat, exfat); ntfs: not known to be left clean (io/Blkid.h)
 };
 
 struct BlockDev {
@@ -126,6 +132,10 @@ std::string volumeIdFor(const FsInfo& fs);
 // and apps are in too (ROOT-ORDERS-1): uid 1000, gid 1003, files and folders 0775 (fatOwnerOptions).
 // A launch normally gets its own view of the card (core/LaunchViews.h); the group is what it writes
 // with on a card put in while it runs. Nothing on the card changes, so Android sees the same card.
+//
+// NTFS gets the same owner and modes. errors=remount-ro: the driver's default, continue, writes to a volume
+// marked dirty. windows_names and nocase: no name Windows cannot open, and no two that differ only in
+// capitals, as on exFAT. nosymfollow as on ext4, since NTFS can hold links.
 std::string mountOptions(const std::string& fsType, bool readOnly);
 // "uid=1000,gid=1003,fmask=0002,dmask=0002".
 std::string fatOwnerOptions();
@@ -134,6 +144,14 @@ bool fsckNeeded(const FsInfo& fs, bool readOnly);
 // Whether the drive is mounted through the owner check (OA-29): ext2/3/4 (all probed as "ext4")
 // that is not read-only.
 bool mountsForNano(const std::string& fsType, bool readOnly);
+
+// Why an NTFS drive that could be written is mounted read-only (volumes.json "read_only_why").
+enum class ReadOnlyWhy {
+    None,
+    Unclean,      // its last computer was not done with it: Windows must look at it first
+    Hibernated,   // Windows on it is hibernated (Fast Startup's "shut down" too)
+};
+const char* toString(ReadOnlyWhy w);
 
 enum class VolState { Checking, Mounted, Ejected, CheckFailed, MountFailed, Unsupported, NoId, Duplicate };
 const char* toString(VolState s);
@@ -202,6 +220,7 @@ struct Volume {
     std::string error;
     int fsckJob = 0;  // the running check, while Checking
     Ownership ownership = Ownership::None;  // while Mounted
+    ReadOnlyWhy readOnlyWhy = ReadOnlyWhy::None;   // with readOnly, when that is not the device's own doing
 };
 
 enum class VolActKind { Fsck, KillFsck, Mount, Unmount, TakeOwnership };
@@ -227,9 +246,10 @@ class VolumeManager {
     std::vector<VolAction> onRemoved(const std::string& dev);
     // exitCode: the check's exit status, kCheckKilled or kDriveStillHeld.
     std::vector<VolAction> onFsckDone(int job, int exitCode);
-    // own: how the mount came out, for a Mount with forNano (else None).
+    // own: how the mount came out, for a Mount with forNano (else None). why: an NTFS mount came out
+    // read-only, and for what the session found on it.
     std::vector<VolAction> onMountDone(const std::string& dev, bool ok, const std::string& err,
-                                       Ownership own = Ownership::None);
+                                       Ownership own = Ownership::None, ReadOnlyWhy why = ReadOnlyWhy::None);
     std::vector<VolAction> onUnmountDone(const std::string& dev, bool ok, const std::string& err);
     // Unmounts a mounted drive by id. False (with *err) if there is no such mounted drive.
     bool eject(const std::string& id, std::vector<VolAction>* out, std::string* err);
@@ -248,8 +268,10 @@ class VolumeManager {
     void setKeptReadOnly(std::set<std::string> ids);
     const std::set<std::string>& keptReadOnly() const { return keptReadOnly_; }
     // A mount found at start (a respawned session): <storageDir>/<id> from <dev> is mounted, as own
-    // says (read from its mount options).
-    void adoptMounted(const std::string& dev, const std::string& id, Ownership own = Ownership::None);
+    // says (read from its mount options). why as for onMountDone. An NTFS volume in use looks unclean to a
+    // probe, so of one that is mounted only this counts.
+    void adoptMounted(const std::string& dev, const std::string& id, Ownership own = Ownership::None,
+                      ReadOnlyWhy why = ReadOnlyWhy::None);
 
     // The disks that show nothing because of their partition table: at least one partition is ignored for
     // it (Classification::wrongTable) and no partition is listed. One that is listed, in any state, has a
@@ -292,6 +314,7 @@ class VolumeManager {
     struct Adopted {
         std::string id;
         Ownership ownership = Ownership::None;
+        ReadOnlyWhy why = ReadOnlyWhy::None;
     };
     std::map<std::string, Adopted> adopted_;  // by dev
     std::map<std::string, std::string> wrongTable_;   // partitions ignored for the table: dev -> disk

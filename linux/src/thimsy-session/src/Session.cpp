@@ -341,6 +341,8 @@ class Session : public Services {
 
     void runSup(const std::vector<SupAction>& acts);
     void runVol(const std::vector<VolAction>& acts);
+    bool loadNtfs(std::string* err);
+    ReadOnlyWhy whyReadOnly(const std::string& mountPoint) const;
     bool deviceHeld(const std::string& dev);
     void publishVolumes();
     void onKeyEvents(const std::vector<KeyEvent>& events);
@@ -1212,7 +1214,9 @@ void Session::adoptMounts() {
                 (err.empty() ? "" : "; detaching it failed: " + err));
             continue;
         }
-        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
+        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions),
+                           m.fsType == "ntfs" && superblockTakesNoWrites(m.superOptions) ? whyReadOnly(m.mountPoint)
+                                                                                         : ReadOnlyWhy::None);
         log("found " + m.source + " mounted at " + m.mountPoint);
     }
 }
@@ -1628,6 +1632,26 @@ bool Session::deviceHeld(const std::string& dev) {
     return true;
 }
 
+// The kernel's NTFS driver is a module and is loaded for the first such drive: the kernel cannot load one
+// itself here (STATIC_USERMODEHELPER). Only this one name, whatever a drive holds.
+bool Session::loadNtfs(std::string* err) {
+    std::string known;
+    if (readFile(P("/proc/filesystems"), &known) && known.find("\tntfs\n") != std::string::npos) return true;
+    SpawnSpec s;
+    s.argv = {tool("modprobe"), "ntfs"};
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    std::string why;
+    const int rc = runWait(s, 10000, &why);
+    if (rc == 0) return true;
+    *err = "the NTFS driver did not load (" + (why.empty() ? "modprobe " + std::to_string(rc) : why) + ")";
+    return false;
+}
+
+// Why an NTFS volume mounted there takes no writes. The driver says it in the kernel's log only.
+ReadOnlyWhy Session::whyReadOnly(const std::string& mountPoint) const {
+    return windowsHibernated(P(mountPoint)) ? ReadOnlyWhy::Hibernated : ReadOnlyWhy::Unclean;
+}
+
 void Session::runVol(const std::vector<VolAction>& acts) {
     for (const VolAction& a : acts) {
         switch (a.kind) {
@@ -1691,7 +1715,15 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                             (res.idmapError.empty() ? "" : " (no idmapped mount: " + res.idmapError + ")"));
                     }
                 } else {
+                    if (ok && a.fs == "ntfs") ok = loadNtfs(&err);
                     ok = ok && mounter_->mount(P("/dev/" + a.dev), mp, a.fs, a.options, &err);
+                }
+                ReadOnlyWhy why = ReadOnlyWhy::None;
+                std::string mountinfo;
+                if (ok && a.fs == "ntfs" && readFile(P("/proc/self/mountinfo"), &mountinfo) &&
+                    superblockReadOnlyAt(parseMountInfo(mountinfo), a.mountPoint)) {
+                    why = whyReadOnly(a.mountPoint);
+                    log(a.dev + " is read-only: " + toString(why));
                 }
                 if (ok) {
                     std::string link = P(std::string(kMediaRwDir) + "/" + a.id);
@@ -1702,7 +1734,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                     if (err.empty()) err = held ? std::string(kStillHeldText) : "cannot make " + a.mountPoint;
                     log("mounting " + a.dev + " failed: " + err);
                 }
-                runVol(vols_.onMountDone(a.dev, ok, err, own));
+                runVol(vols_.onMountDone(a.dev, ok, err, own, why));
                 break;
             }
             case VolActKind::TakeOwnership: {
