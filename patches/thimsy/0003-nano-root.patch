@@ -9801,10 +9801,10 @@ index 00000000000..28949aa33b7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..e093fa6af32
+index 00000000000..4c1cafa4a6c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,1006 @@
+@@ -0,0 +1,1007 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -10310,10 +10310,11 @@ index 00000000000..e093fa6af32
 +static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 +
 +bool isVolumeId(const std::string& s) {
-+    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none.
++    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none,
++    // nor have NTFS's 16.
 +    static const char kShort[] = "xxxx-xxxx", kUuid[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
 +    const char* form = s.size() == 9 ? kShort : s.size() == 36 ? kUuid : nullptr;
-+    if (!form && s.size() != 32) return false;
++    if (!form && s.size() != 32 && s.size() != 16) return false;
 +    for (size_t i = 0; i < s.size(); i++)
 +        if ((form && form[i] == '-') ? s[i] != '-' : !isHex(s[i])) return false;
 +    return true;
@@ -10813,7 +10814,7 @@ index 00000000000..e093fa6af32
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..394dca73617
+index 00000000000..c89210c9265
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 @@ -0,0 +1,330 @@
@@ -10965,7 +10966,7 @@ index 00000000000..394dca73617
 +// a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
 +bool recordCounts(const State& s, int64_t card);
 +
-+// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
++// A card volume id as Android names it (XXXX-XXXX, an NTFS drive's 16 hex digits, 32 of them, or a UUID's 8-4-4-4-12 as the
 +// Cube names its card: 00000000-0000-0000-0000-000000000001).
 +bool isVolumeId(const std::string& s);
 +

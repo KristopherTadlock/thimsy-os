@@ -1723,10 +1723,10 @@ index 00000000000..08e13eb789f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..94585b2460f
+index 00000000000..20033d82c19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,1300 @@
+@@ -0,0 +1,1302 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -1881,6 +1881,8 @@ index 00000000000..94585b2460f
 +TEST(EmuSync, VolumeIds) {
 +    EXPECT_TRUE(emusync::isVolumeId("1A2B-3C4D"));
 +    EXPECT_TRUE(emusync::isVolumeId("0123456789abcdef0123456789ABCDEF"));
++    EXPECT_TRUE(emusync::isVolumeId("01D7A5B2C3E4F506"));   // NTFS
++    EXPECT_FALSE(emusync::isVolumeId("01D7A5B2C3E4F50G"));
 +    EXPECT_FALSE(emusync::isVolumeId("emulated"));
 +    EXPECT_FALSE(emusync::isVolumeId("primary"));
 +    EXPECT_FALSE(emusync::isVolumeId("1A2B3C4D"));
@@ -25155,10 +25157,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..de5758dbe29
+index 00000000000..d28a6492be1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,877 @@
+@@ -0,0 +1,889 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -25844,6 +25846,18 @@ index 00000000000..de5758dbe29
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// The same for an NTFS drive that is read-only for what Windows left on it.
++TEST(Prompt, TheReadOnlyDriveNoticesOfABootAreShownAtTheHomesFirstLook) {
++    for (const char* key : {"drive_unclean", "drive_hibernated"}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":5,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 5, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "4")) << key;
++        EXPECT_FALSE(shownAtStart(b, false, "5")) << key;
++        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
++    }
 +}
 +
 +// The start after a deep sleep that did not wake: written before the boot's first home looks.
