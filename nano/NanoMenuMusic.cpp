@@ -26,6 +26,7 @@
 #include "NanoAppFiles.h"     // sdOnShare
 #include "NanoListMove.h"     // where a row's song is now
 #include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
+#include "NanoMenuAccent.h"   // menuaccent::kOriginal
 #include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play; the worker's queue
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -2320,6 +2321,7 @@ void NanoMenu::drawMpPlChooser() {
              fmaxf(1.0f, SZ(0.0015f)), 1.0f, 1.0f, 1.0f, 0.25f * a);
     float os = FSZ(19.0f * ui);
     float ry = py + titleH + SZ(0.006f);
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
     for (int i = first; i < first + rows; i++) {
         bool seld = (i == mMpPlChooserSel);
         if (touch)
@@ -2331,7 +2333,7 @@ void NanoMenu::drawMpPlChooser() {
             });
         if (seld)
             drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH,
-                     0.30f, 0.52f, 0.96f, 0.55f * a);
+                     ar, ag, ab, 0.90f * a);
         float c = seld ? 1.0f : 0.85f;
         std::string name = mMpPlChooserOpts[i];
         const float nameW = panelW - 2.0f * padX;
@@ -2481,16 +2483,16 @@ void NanoMenu::drawMpDelConfirm() {
     float ry = py + titleH + msgH;
     for (int i = 0; i < 2; i++) {
         bool seld = (i == mMpDelConfirmSel);
+        // Delete is always on the red, Cancel on the menus' accent.
+        float ar = menuaccent::kOriginal.r, ag = menuaccent::kOriginal.g, ab = menuaccent::kOriginal.b;
+        if (i != 1) minimaAccent(ar, ag, ab);
         if (touch)
             mTouch.tap({px, ry, panelW, rowH}, [this, i]() {
                 if (!mMpDelConfirmActive) return;
                 mMpDelConfirmSel = i;
                 mpDelConfirmSelect();
             });
-        if (seld) {   // Delete highlighted in red, Cancel in blue
-            if (i == 1) drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH, 0.85f, 0.25f, 0.25f, 0.60f * a);
-            else        drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH, 0.30f, 0.52f, 0.96f, 0.55f * a);
-        }
+        if (seld) drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH, ar, ag, ab, 0.90f * a);
         float c = seld ? 1.0f : 0.85f;
         drawText(trDyn(opts[i]), px + padX, ps3::baselineToTopY(ry + rowH * 0.64f, os), os,
                  c, c, c, (seld ? 1.0f : 0.80f) * a);

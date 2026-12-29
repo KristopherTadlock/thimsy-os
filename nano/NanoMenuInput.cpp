@@ -4616,7 +4616,7 @@ void NanoMenu::pollInput() {
                     if (!mPvPaused) mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
                 }
                 // Video player: START toggles play/pause (web START shortcut).
-                else if (ev.value == 1 && mVidActive) { if (!mVidOpenInProgress.load(std::memory_order_relaxed)) vidTogglePlay(); }
+                else if (ev.value == 1 && mVidActive) vidMediaButton("playpause");
                 mStartHeld = (ev.value != 0);
             }
             // Power button handling
@@ -4836,6 +4836,9 @@ void NanoMenu::pollInput() {
                     }
                     // The ES-DE media viewer and game information take every key while up.
                     if (esdeOverlayKey(ev.code)) continue;
+                    // A player opened over a screen of the ES-DE menu (by the search): Back is its own, and
+                    // Start leaves the screens behind it alone.
+                    const bool playerUp = mVidActive || mMpActive || mPvActive;
                     // Only handle menu nav on initial press, not repeat.
                     // For directional keys we route through navPress() so the
                     // hold-to-repeat tick can drive continuous scrolling while
@@ -4871,7 +4874,7 @@ void NanoMenu::pollInput() {
                         else if (mPs3Xmb && applicationsViewOpen() && !ndsInModal()
                                  && !(mPspClockOn || mPspClockReveal > 0.0f)) closeApplicationsView();
                         // ES-DE home: Start toggles the ES-DE options menu, and leaves a screen opened from it.
-                        else if (mEsdeMenuReturn && !mPs3Stack.empty()) esdeMenuExitAll();
+                        else if (mEsdeMenuReturn && !mPs3Stack.empty() && !playerUp) esdeMenuExitAll();
                         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuClose();
                         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeMenuOpen();
                         break;
@@ -4880,7 +4883,7 @@ void NanoMenu::pollInput() {
                         if (!mSetupWizardActive && esdeMenuInContext()) esdeMenuExitAll();
                         break;
                     case KEY_BACK:
-                        if (!mSetupWizardActive && esdeMenuInContext()) { esdeMenuExitAll(); break; }
+                        if (!mSetupWizardActive && !playerUp && esdeMenuInContext()) { esdeMenuExitAll(); break; }
                         [[fallthrough]];
                     case BTN_EAST: case KEY_ESC:
                         if (mSetupWizardActive) handleSetupBack();

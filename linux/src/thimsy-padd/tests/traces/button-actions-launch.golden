@@ -16,8 +16,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 100 set sys.thimsy.padd.open="100 ppsspp"
 100 route button action: launch app ppsspp
 200 route button action 310 short: sh=uptime
-200 set sys.thimsy.padd.shell="uptime"
-200 set sys.thimsy.session.request="pad-shell"
+200 set sys.thimsy.padd.shell.1="uptime"
+200 set sys.thimsy.padd.request="1:pad-shell"
 300 route button action 312 short: app=RetroArch
 300 route button action: launch app refused (not an emulator definition): RetroArch
 400 game on

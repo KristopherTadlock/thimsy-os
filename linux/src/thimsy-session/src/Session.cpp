@@ -120,6 +120,7 @@ const std::string kDeferredStartMark = std::string(bootmarks::kDir) + "/" + boot
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyTaken = "sys.thimsy.session.taken";
+constexpr const char* kKeyPaddRequest = padd::kPaddRequestKey;
 constexpr const char* kKeyPowerctl = "sys.powerctl";
 constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // Android init's state of the scrape service, which Nano reads (nanoscraper::kServiceProp) to tell a
@@ -346,6 +347,7 @@ class Session : public Services {
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void takeRequest(const std::string& v);
+    void takePaddRequests();
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -401,6 +403,7 @@ class Session : public Services {
     VolumeManager vols_;
     RequestFilter reqFilter_;
     std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
+    std::string lastPaddRequest_;   // the same of padd's
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
     std::unique_ptr<UeventSink> udevSink_;   // null when it could not be opened
@@ -1261,6 +1264,9 @@ bool Session::init() {
         return false;
     }
     addFd(inofd_, kTagInotify);
+    // padd's too: a quit or a command from before this session is not to run now. Read once the key is
+    // watched: one written before that would run late, with padd's next one.
+    lastPaddRequest_ = lastRequest(store_->get(kKeyPaddRequest));
     wakeAfterACrash();
     startModules();
 
@@ -2590,7 +2596,30 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
             break;
         }
     }
-    if (answer) store_->set(kKeyDone, doneValue(r, result));
+    if (answer) {
+        store_->set(kKeyDone, doneValue(r, result));
+    } else if (result != "ok") {
+        log("not done: " + result);
+    }
+}
+
+// padd's own key (thimsy/padd_protocol.h's kPaddRequestKey). Its numbers are not Nano's, so RequestFilter
+// never sees them, and nobody waits for an answer: the done key is left to Nano's.
+void Session::takePaddRequests() {
+    const std::string v = store_->get(kKeyPaddRequest);
+    const std::string last = lastRequest(v);
+    if (last == lastPaddRequest_) return;   // the same write seen twice
+    const std::vector<std::string> asked = newRequests(v, lastPaddRequest_);
+    lastPaddRequest_ = last;
+    for (const std::string& one : asked) {
+        Request r;
+        std::string err;
+        if (parseRequest(one, &r, &err, &modules_.verbs())) {
+            handleRequest(r, false);
+        } else {
+            log("padd's bad request '" + one + "': " + err);
+        }
+    }
 }
 
 // One request of the key's.
@@ -2629,6 +2658,8 @@ void Session::onPropChanged(const std::string& key) {
         if (store_->get(kKeyTaken) != taken) store_->set(kKeyTaken, taken);
         if (v.empty()) reqFilter_.forget();
         for (const std::string& one : asked) takeRequest(one);
+    } else if (key == kKeyPaddRequest) {
+        takePaddRequests();
     } else if (key == kKeyPowerctl) {
         Request r;
         if (parsePowerctl(store_->get(key), &r)) handleRequest(r, false);
@@ -2699,6 +2730,8 @@ void Session::drainStore() {
     // First: padd writes its list before Nano goes on, so the players' devices a launch waited for are
     // the games' to open before the request of that launch is taken (CU-BATCH-NEXT3-1).
     if (inputList) updateInputNodes(false);
+    // By name, so padd's requests before Nano's: a game's quit before what Nano starts next, a wake before
+    // its next sleep.
     for (const std::string& k : keys) onPropChanged(k);
     if (persist) modules_.persistChanged();
 }
